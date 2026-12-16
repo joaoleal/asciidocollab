@@ -1,6 +1,9 @@
+import { execFileSync } from 'node:child_process';
+import { rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { createAdocFile, waitCollabSynced } from '../helpers/editor';
-import { clickGitAction, importViaUi, initializeViaUi, type GitTestRemoteConfig } from '../helpers/git';
+import { clickGitAction, fillRemoteCredentialsInDialog, initializeViaUi, type GitTestRemoteConfig } from '../helpers/git';
 import { openFileInEditor } from '../helpers/review';
 import { createProject, createTestFile, createTestFolder, deleteTestFileNode } from '../helpers/test-project';
 import { expect, test, type Narrator } from './narration';
@@ -23,6 +26,34 @@ import {
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
+/** Where `scripts/dev.sh` keeps project working trees (`ASCIIDOCOLLAB_STORAGE_PATH`). */
+const STORAGE_ROOT = process.env.ASCIIDOCOLLAB_STORAGE_PATH ?? path.resolve(__dirname, '../../../../.dev-storage');
+
+/** The dev stack's PostgreSQL container (`docker/docker-compose.dev.yml`). */
+const POSTGRES_CONTAINER = process.env.DEMO_POSTGRES_CONTAINER ?? 'asciidocollab-postgres-1';
+
+/**
+ * Runs one SQL statement against the dev database. Used only to stage a state no local server can
+ * produce (a Bitbucket Data Center connection); every scene that does so says so on camera.
+ */
+function runDevelopmentSql(statement: string): string {
+  return execFileSync('docker', [
+    'exec', POSTGRES_CONTAINER, 'psql', '-U', 'asciidocollab', '-d', 'asciidocollab', '-v', 'ON_ERROR_STOP=1', '-tAc', statement,
+  ]).toString().trim();
+}
+
+/** `git status --porcelain` of a project's working tree, read straight from disk (never recorded). */
+function workingTreeStatus(projectId: string): string {
+  // The platform's own `.collab/` files are never offered for commit; leave them out of the read-out.
+  return execFileSync('git', ['-C', path.join(STORAGE_ROOT, projectId), 'status', '--porcelain'], {
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+  })
+    .toString()
+    .split('\n')
+    .filter((line) => line.length > 0 && !line.endsWith(' .collab/'))
+    .join('\n');
+}
+
 const GUIDE = `= Field Guide
 :toc:
 
@@ -37,6 +68,24 @@ Pull before you start, commit small changes, push often.
 
 function remoteFor(repo: string): GitTestRemoteConfig {
   return { configured: true, remoteUrl: localRemoteUrl(repo), token: DEV_REMOTE_TOKEN, provider: 'github', accountUsername: '' };
+}
+
+/**
+ * Imports `repo` in the unrecorded setup page. Unlike the shared e2e `importViaUi`, this waits for
+ * the token check to finish before clicking Start import: a click made while the check is about to
+ * start is swallowed (see the open finding on G12), which would stall the setup.
+ */
+async function importRepo(setup: Page, remote: GitTestRemoteConfig): Promise<string> {
+  await setup.goto('/dashboard');
+  await setup.getByRole('button', { name: 'Import from Git' }).click();
+  const dialog = setup.getByRole('dialog').filter({ has: setup.getByText('Import a repository') });
+  await fillRemoteCredentialsInDialog(dialog, remote);
+  await expect(dialog.getByText(/Token accepted/)).toBeVisible({ timeout: 30_000 });
+  await dialog.getByRole('button', { name: 'Start import' }).click();
+  await setup.waitForURL(/\/dashboard\/projects\/[^/?#]+/, { timeout: 120_000 });
+  const match = /\/dashboard\/projects\/([^/?#]+)/.exec(setup.url());
+  if (!match) throw new Error(`import did not land on a project: ${setup.url()}`);
+  return match[1];
 }
 
 /** Creates a project holding `guide.adoc`, published (unrecorded) to a fresh local remote. */
@@ -137,6 +186,7 @@ test('G01 import: branches load as soon as the credentials are in', async ({ rec
     summary:
       'Typing the remote URL and token is enough: the dialog checks the token and loads the repository\'s branches into a searchable list, with the default branch already chosen.',
     lookFor: [
+      'The provider picker: four providers, each with its own URL placeholder and token guide.',
       'The status line under the branch field while the token is checked, then "Token accepted. 3 branches found."',
       'The branch field turning into a searchable list with the default branch pre-selected.',
       'Filtering the list by typing, then importing.',
@@ -148,7 +198,10 @@ test('G01 import: branches load as soon as the credentials are in', async ({ rec
   await demo.click(page.getByRole('button', { name: 'Import from Git' }));
   const dialog = page.getByRole('dialog').filter({ has: page.getByText('Import a repository') });
   await expect(dialog).toBeVisible();
-  await demo.click(dialog.getByRole('radiogroup', { name: 'Git hosting provider' }).getByRole('radio', { name: 'GitHub' }));
+  const providers = dialog.getByRole('radiogroup', { name: 'Git hosting provider' });
+  await demo.point(providers, 1200);
+  await demo.say('First the provider: GitHub, GitLab, Bitbucket Cloud or Bitbucket Data Center. The local test server stands in for GitHub.', 4500);
+  await demo.click(providers.getByRole('radio', { name: 'GitHub' }));
   await demo.point(dialog.getByText('Enter the remote URL and token to load its branches.'), 1500);
   await demo.say('Until the URL and token are in, the branch field just says what it is waiting for.');
   await demo.type(dialog.getByLabel('Remote URL'), localRemoteUrl('handbook'));
@@ -187,7 +240,7 @@ test('G01 import: branches load as soon as the credentials are in', async ({ rec
 test('G02 history of a repository with thousands of commits', async ({ setup, record }) => {
   const repo = freshRepoName('release-handbook');
   publishLongHistory(repo, 3000);
-  const projectId = await importViaUi(setup, remoteFor(repo));
+  const projectId = await importRepo(setup, remoteFor(repo));
 
   const demo = await record({
     id: 'G02',
@@ -197,6 +250,7 @@ test('G02 history of a repository with thousands of commits', async ({ setup, re
     lookFor: [
       'How quickly the first page appears.',
       'Scrolling: the "Loading more commits…" row and the list continuing without a jump.',
+      'Big scrollbar-style jumps: rows are on screen in the very first frame (the count of visible rows is read and shown).',
       'Filtering by message, then by author — across all 3,000 commits, not just the loaded ones.',
     ],
   });
@@ -225,6 +279,33 @@ test('G02 history of a repository with thousands of commits', async ({ setup, re
   }
   await expect.poll(loadedCommits, { timeout: 20_000 }).toBeGreaterThanOrEqual(200);
   await demo.say(`…and it keeps going page by page — ${await loadedCommits()} of 3,000 loaded, never all of them at once.`, 4500);
+  await demo.say('Now big jumps, like dragging the scrollbar: each one lands far outside the rows already drawn.', 4000);
+  const jumps: string[] = [];
+  for (const fraction of [0.15, 0.85, 0.45, 0.05, 0.7]) {
+    // Jump, then look at the very next frame: are rows already drawn inside the visible area?
+    const drawn = await viewport.evaluate(async (element, at) => {
+      element.scrollTop = Math.round(element.scrollHeight * at);
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+      const box = element.getBoundingClientRect();
+      return [...element.querySelectorAll('[role="option"]')].filter((option) => {
+        const rect = option.getBoundingClientRect();
+        return rect.bottom > box.top && rect.top < box.bottom;
+      }).length;
+    }, fraction);
+    jumps.push(String(drawn));
+    await demo.beat(900);
+  }
+  const blankJumps = jumps.filter((count) => count === '0').length;
+  await demo.say(
+    blankJumps === 0
+      ? `Rows on screen in the first frame after each jump: ${jumps.join(', ')}. No empty frame.`
+      : `Rows on screen in the first frame after each jump: ${jumps.join(', ')}. ${blankJumps} jump(s) showed an empty frame.`,
+    5000,
+  );
+  await viewport.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await demo.beat(600);
   await demo.type(history.getByLabel('Filter commits'), 'chapter 17 ');
   await expect(list.getByRole('option').first()).toContainText('chapter 17 (change 2976)', { timeout: 20_000 });
   await demo.say('The filter runs on the server over the whole history, not just the rows already loaded.', 4500);
@@ -250,7 +331,7 @@ async function projectWithAssortedChanges(setup: Page): Promise<string> {
     'docs/legacy.adoc': '= Legacy notes\n\nNo longer relevant.\n',
     'chapters/one.adoc': '= Chapter One\n\nThe beginning.\n',
   });
-  const projectId = await importViaUi(setup, remoteFor(repo));
+  const projectId = await importRepo(setup, remoteFor(repo));
   // Modified: a live edit through the editor, written back by the collaboration server.
   await setupOpen(setup, projectId, 'guide.adoc');
   await appendToLine(setup, 'Install the tools', ' Ask for access on day one.');
@@ -277,9 +358,10 @@ test('G03 commit dialog: tree or flat list, colours per kind, ignored files', as
     id: 'G03',
     title: 'Changes to commit',
     summary:
-      'The commit dialog with modified, deleted, renamed and new files across folders: a flat list or a folder tree using the file tree\'s icons, a coloured letter badge per kind of change, per-folder checkboxes, and a collapsed "Ignored files" section.',
+      'The commit dialog with modified, deleted, renamed and new files across folders: a rename made in the file tree is one R row (old → new), a flat list or a folder tree using the file tree\'s icons, a coloured letter badge per kind of change, per-folder checkboxes, and a collapsed "Ignored files" section.',
     lookFor: [
-      'Letter badge + colour per kind (M modified, D deleted, U untracked/new; A added, R renamed, C copied when staged).',
+      'Letter badge + colour per kind (M modified, D deleted, U untracked/new, R renamed).',
+      'The file-tree rename shown as ONE row, R, docs/faq.adoc → docs/questions.adoc (hover title), not D + U.',
       'Flat list vs folder tree toggle; the same file icons as the project tree.',
       'A folder checkbox selecting or clearing everything under it (with a partial state).',
       'The collapsed Ignored files section, loaded only when opened.',
@@ -297,7 +379,14 @@ test('G03 commit dialog: tree or flat list, colours per kind, ignored files', as
   for (const label of ['Modified', 'Deleted', 'Untracked']) {
     await demo.point(list.getByTitle(label).first(), 1100);
   }
-  await demo.say('A rename made in the file tree reads as the old path deleted and the new one untracked until it is committed.', 5000);
+  const renamedRow = list.getByTitle('docs/faq.adoc → docs/questions.adoc');
+  await expect(renamedRow).toBeVisible({ timeout: 10_000 });
+  await demo.point(list.getByTitle('Renamed').first(), 1200);
+  await demo.point(renamedRow, 1500);
+  await demo.say(
+    `faq.adoc was renamed in the file tree: ${await list.getByTitle('Renamed').count()} row, marked R, from the old path to the new — not a deletion plus a new file.`,
+    5500,
+  );
   await demo.click(dialog.getByRole('button', { name: 'Folder tree' }));
   await expect(list.getByRole('button', { name: 'Collapse docs' })).toBeVisible();
   await demo.say('The folder tree groups the same changes under their folders, with the project tree\'s icons.', 4000);
@@ -458,11 +547,11 @@ async function projectWithHistory(setup: Page): Promise<{ projectId: string; rep
     write(
       'guide.adoc',
       read('guide.adoc')
-        .replace('push often.', 'push often.\n\nEvery change gets one reviewer before it is merged.')
+        .replace('push often.', 'push often.\n\nOne reviewer approves every change before anyone merges it.')
         .replace('Install the tools and clone the repository.', 'Install the tools, then clone the repository.'),
     );
   });
-  const projectId = await importViaUi(setup, remoteFor(repo));
+  const projectId = await importRepo(setup, remoteFor(repo));
   return { projectId, repo };
 }
 
@@ -575,6 +664,18 @@ test('G08 discard uncommitted changes', async ({ setup, record }) => {
 
 // ─── G09 / G10 ───────────────────────────────────────────────────────────────────────────────────
 
+/** Your rewrite of the workflow line — long on purpose, so the resolver has to wrap it. */
+const LOCAL_LINE =
+  'Always pull before you start, commit small changes with a message that says why, push often, and open the merge request as a draft so reviewers can follow along early.';
+
+/** The teammate's rewrite of the same line, differing near its end. */
+const TEAMMATE_LINE =
+  'Pull every Monday before the stand-up, commit small changes with a message that says why, push often, and ask for a review only once the checks pass.';
+
+/** The hand-merged line typed into the resolver's result. */
+const MERGED_LINE =
+  'Pull every Monday and before you start, commit small changes with a message that says why, push often, and open the merge request as a draft.';
+
 /** A project with an unpushed local commit that rewrites the line a teammate will also change. */
 async function projectWithLocalCommit(setup: Page): Promise<{ projectId: string; repo: string }> {
   const { projectId, repo } = await publishedProject(setup, 'Field Guide');
@@ -582,14 +683,14 @@ async function projectWithLocalCommit(setup: Page): Promise<{ projectId: string;
   await setup.locator('.cm-line', { hasText: 'Pull before you start' }).click();
   await setup.keyboard.press('Home');
   await setup.keyboard.press('Shift+End');
-  await setup.keyboard.type('Always pull before you start, commit small changes, push often.');
+  await setup.keyboard.type(LOCAL_LINE);
   await setupCommit(setup, 'Stress pulling first');
   return { projectId, repo };
 }
 
 function teammateChangesTheSameLine(repo: string): void {
   teammatePushes(repo, 'main', 'Weekly instead of daily', ({ read, write }) => {
-    write('guide.adoc', read('guide.adoc').replace('Pull before you start', 'Pull every Monday'));
+    write('guide.adoc', read('guide.adoc').replace('Pull before you start, commit small changes, push often.', TEAMMATE_LINE));
   });
 }
 
@@ -627,9 +728,12 @@ test('G09 resolve a conflict in a three-way editor', async ({ setup, record }) =
     id: 'G09',
     title: 'Three-way merge',
     summary:
-      'Your unpushed commit and a teammate\'s push changed the same line. The resolver opens nearly full-screen in three panes — your version, the editable result, theirs — with AsciiDoc highlighting, per-conflict buttons, next/previous navigation and a running count.',
+      'Your unpushed commit and a teammate\'s push rewrote the same long line. The resolver opens nearly full-screen in three panes — your version, the editable result, theirs — unscrolled, with long lines wrapped, fitting a 1440×900 window so only the panes scroll; AsciiDoc highlighting, per-conflict buttons, next/previous navigation and a running count.',
     lookFor: [
       'Width and readability: three highlighted panes, the result in the middle.',
+      'The panes open at the left edge (":toc:", "Install" not clipped); the measured horizontal scroll is read out.',
+      'Long conflicting lines wrap in all three panes, so the part that differs (near the end) is visible.',
+      'At 1440×900 the dialog itself does not scroll: title and buttons stay in view, only the panes scroll.',
       'The toolbar: "N conflicts remaining", previous/next, Accept left/right, Left then right, Right then left, Ignore.',
       'Editing the result by hand, then Save merge and Complete.',
     ],
@@ -644,6 +748,38 @@ test('G09 resolve a conflict in a three-way editor', async ({ setup, record }) =
   const result = panel.getByRole('textbox', { name: 'Result (editable)' });
   await expect(result).toBeVisible({ timeout: 30_000 });
   await demo.say('Three panes, nearly full-screen, with the editor\'s AsciiDoc highlighting.', 3500);
+  await demo.beat(800);
+  const layout = await panel.evaluate((dialog) => {
+    const scrollers = [...dialog.querySelectorAll('.cm-scroller')];
+    const editors = [...dialog.querySelectorAll('.cm-editor')];
+    // The dialog itself (or any ancestor inside it other than the panes) must not need to scroll.
+    const outerScroll = [dialog, ...dialog.querySelectorAll('*')]
+      .filter((element) => !element.closest('.cm-editor'))
+      .some((element) => {
+        const style = getComputedStyle(element);
+        return /(auto|scroll)/.test(style.overflowY) && element.scrollHeight > element.clientHeight + 1;
+      });
+    const box = dialog.getBoundingClientRect();
+    return {
+      panes: editors.length,
+      maxScrollLeft: Math.max(0, ...scrollers.map((element) => element.scrollLeft)),
+      wrapping: editors.filter((element) => element.querySelector('.cm-lineWrapping')).length,
+      horizontalOverflow: scrollers.filter((element) => element.scrollWidth > element.clientWidth + 1).length,
+      fits: box.top >= 0 && box.bottom <= window.innerHeight,
+      outerScroll,
+    };
+  });
+  await demo.point(panel.getByRole('textbox', { name: /ours, read-only/ }).locator('.cm-line').first(), 1200);
+  await demo.say(
+    `Measured as it opened: horizontal scroll ${layout.maxScrollLeft} px, so ":toc:" and "Install" start at the left edge; ${layout.wrapping} of ${layout.panes} panes wrap long lines (${layout.horizontalOverflow} need a horizontal scrollbar).`,
+    6500,
+  );
+  await demo.say(
+    layout.fits && !layout.outerScroll
+      ? 'At 1440×900 the whole resolver fits the window: only the panes scroll, the title and the buttons stay put.'
+      : `At 1440×900 the resolver does NOT fit: fits=${String(layout.fits)}, outer scroll=${String(layout.outerScroll)}.`,
+    5000,
+  );
   await demo.point(panel.getByRole('textbox', { name: /ours, read-only/ }), 1500);
   await demo.say('Left: your version. Right: the teammate\'s. Both read-only.', 3000);
   await demo.point(result, 1500);
@@ -656,13 +792,14 @@ test('G09 resolve a conflict in a three-way editor', async ({ setup, record }) =
   await demo.say('Per conflict: accept left, accept right, keep both in either order, or ignore it.', 4000);
   await demo.click(toolbar.getByRole('button', { name: 'Right then left' }));
   await expect(toolbar.getByText('All conflicts resolved')).toBeVisible({ timeout: 10_000 });
-  await demo.say('Both lines are now in the result, theirs first. Tidy it into one line by hand.', 4000);
-  await result.locator('.cm-line', { hasText: 'Pull every Monday' }).click();
+  await demo.point(result.locator('.cm-line', { hasText: 'Pull every Monday' }), 1500);
+  await demo.say('Both long lines are now in the result, theirs first, each wrapped so the whole sentence is readable. Merge them by hand.', 5000);
+  // The two conflicting lines are the last in the file; wrapped rows make Home/End visual, so select
+  // from the first one's start to the end of the document instead.
+  await result.locator('.cm-line', { hasText: 'Pull every Monday' }).click({ position: { x: 3, y: 6 } });
   await page.keyboard.press('Home');
-  await page.keyboard.press('Shift+End');
-  await page.keyboard.press('Shift+ArrowDown');
-  await page.keyboard.press('Shift+End');
-  await demo.typeHere('Pull every Monday and before you start, commit small changes, push often.', 22);
+  await page.keyboard.press('Control+Shift+End');
+  await demo.typeHere(`${MERGED_LINE}\n`, 14);
   await demo.click(panel.getByRole('button', { name: 'Save merge' }));
   const complete = panel.getByRole('button', { name: 'Complete' });
   await expect(complete).toBeEnabled({ timeout: 30_000 });
@@ -775,19 +912,18 @@ test('G11 rotating the token verifies it first; disconnect', async ({ setup, rec
 
 // ─── G12 ─────────────────────────────────────────────────────────────────────────────────────────
 
-test('G12 a bad token keeps the form; a blocked host says so', async ({ setup, record }) => {
+test('G12 a refused token holds Start import until something is edited; a blocked host says so', async ({ setup, record }) => {
   const projectId = await createProject(setup, `Errors ${Date.now().toString(36)}`);
 
   const demo = await record({
     id: 'G12',
     title: 'Errors keep your input',
     summary:
-      'A mistyped token is flagged before submitting and refused with an inline message; every field keeps its value, so fixing only the token is enough. A host outside the server\'s allowlist gets its own message naming the host.',
+      'A mistyped token is refused by the pre-check, and Start import stays disabled while the check runs and after it refused — so a doomed import is never queued. Editing any looked-up field releases it, and nothing typed is cleared. A host outside the server\'s allowlist gets its own message naming the host, and holds the submit the same way.',
     lookFor: [
-      'The token problem shown under the branch field as soon as it is typed.',
-      'After submitting anyway: the inline error, and every field still filled in.',
-      'Fixing only the token, then importing successfully.',
-      'The blocked-host message — specific, naming the host and who can fix it.',
+      'Start import disabled while "Checking the token…" is shown, and still disabled after the refusal.',
+      'Every field keeping its value; fixing only the token re-enables Start import once it is accepted.',
+      'The blocked-host message — specific, naming the host and who can fix it — with Initialize & publish held back.',
     ],
   });
   const page = demo.page;
@@ -795,29 +931,40 @@ test('G12 a bad token keeps the form; a blocked host says so', async ({ setup, r
   await demo.say('What happens when something is wrong? First, a mistyped token.');
   await demo.click(page.getByRole('button', { name: 'Import from Git' }));
   const dialog = page.getByRole('dialog').filter({ has: page.getByText('Import a repository') });
+  const start = dialog.getByRole('button', { name: 'Start import' });
   await demo.click(dialog.getByRole('radiogroup', { name: 'Git hosting provider' }).getByRole('radio', { name: 'GitHub' }));
   await demo.type(dialog.getByLabel('Remote URL'), localRemoteUrl('handbook'));
   await demo.type(dialog.getByLabel('Access token'), 'dev-git-tokne', 30);
   const status = dialog.locator('[id$="-lookup-status"]');
+  const sawCheckingDisabled = await status
+    .getByText('Checking the token')
+    .waitFor({ timeout: 3000 })
+    .then(async () => start.isDisabled())
+    .catch(() => null);
   await expect(status).not.toContainText('Checking', { timeout: 20_000 });
   await expect(status).not.toBeEmpty();
   await demo.point(status, 1500);
-  await demo.say(`Flagged before anything is submitted: “${(await status.textContent()) ?? ''}”`, 5000);
-  await demo.click(dialog.getByRole('button', { name: 'Start import' }));
-  const alert = dialog.getByRole('alert');
-  await expect(alert).toBeVisible({ timeout: 60_000 });
-  await demo.point(alert, 1500);
-  await demo.say('Submitting anyway gives an inline error — and the dialog stays open.', 3500);
-  await expect(dialog.getByLabel('Remote URL')).toHaveValue(localRemoteUrl('handbook'));
-  await expect(dialog.getByLabel('Access token')).toHaveValue('dev-git-tokne');
+  await demo.say(`Checked as soon as it is typed and refused: “${(await status.textContent()) ?? ''}”`, 5000);
+  await expect(start).toBeDisabled();
+  await demo.point(start, 1500);
+  await demo.say(
+    sawCheckingDisabled === true
+      ? 'Start import was disabled while the check ran, and stays disabled now it refused: an import that cannot succeed is never queued.'
+      : 'Start import stays disabled now the check refused: an import that cannot succeed is never queued.',
+    5000,
+  );
   await demo.point(dialog.getByLabel('Remote URL'), 900);
   await demo.point(dialog.getByLabel('Access token'), 900);
-  await demo.say('Provider, URL and token are all still there. Fix only the token.', 3500);
+  await expect(dialog.getByLabel('Remote URL')).toHaveValue(localRemoteUrl('handbook'));
+  await expect(dialog.getByLabel('Access token')).toHaveValue('dev-git-tokne');
+  await demo.say('Provider, URL and token are all still there. Fix only the token: one keystroke releases the hold.', 4000);
   await dialog.getByLabel('Access token').fill('');
   await demo.type(dialog.getByLabel('Access token'), DEV_REMOTE_TOKEN, 30);
   await expect(dialog.getByText(/Token accepted/)).toBeVisible({ timeout: 20_000 });
-  await demo.say('Accepted — the branches load. Import.', 2500);
-  await demo.click(dialog.getByRole('button', { name: 'Start import' }));
+  await expect(start).toBeEnabled();
+  await demo.point(start, 1200);
+  await demo.say('Accepted — the branches load and Start import is enabled again. Import.', 3500);
+  await demo.click(start);
   await demo.fastForward('the import to finish', async () => {
     await page.waitForURL(/\/dashboard\/projects\/[^/?#]+$/, { timeout: 120_000 });
     await expect(page.getByTestId('tree-node-handbook.adoc')).toBeVisible({ timeout: 60_000 });
@@ -835,8 +982,349 @@ test('G12 a bad token keeps the form; a blocked host says so', async ({ setup, r
   await expect(initStatus).toContainText('not allowed', { timeout: 20_000 });
   await demo.point(initStatus, 1500);
   await demo.say('It says exactly that — naming the host, and who can change it.', 4000);
-  await demo.click(init.getByRole('button', { name: 'Initialize & publish', exact: true }));
-  await expect(init.getByRole('alert').first()).toBeVisible({ timeout: 60_000 });
-  await demo.point(init.getByRole('alert').first(), 1500);
-  await demo.say('Submitting anyway gives the same specific answer; nothing left the server.', 4000);
+  const publish = init.getByRole('button', { name: 'Initialize & publish', exact: true });
+  await expect(publish).toBeDisabled();
+  await demo.point(publish, 1500);
+  await demo.say('And, like the refused token, it holds Initialize & publish until the URL changes. Nothing left the server.', 4500);
+});
+
+// ─── G13 ─────────────────────────────────────────────────────────────────────────────────────────
+
+test('G13 provider picker and Bitbucket Data Center fields', async ({ setup, record }) => {
+  const projectId = await createProject(setup, `Providers ${Date.now().toString(36)}`);
+  const repo = freshRepoName('providers');
+  publishFiles(repo, { 'guide.adoc': GUIDE });
+
+  const demo = await record({
+    id: 'G13',
+    title: 'Providers & Data Center',
+    summary:
+      'The connect dialog\'s provider picker (the import and initialize dialogs share it). Bitbucket Data Center adds an Account username and a Data Center server URL; pasting a /scm/ clone URL pre-fills the server. No Data Center server exists locally, so the dialog is pointed at the local git server (which is not Bitbucket) and at a loopback name to show two of the server refusals, then the local remote is connected as GitHub — which exposes an open bug: the link is saved but git status fails, so the page still reads "not connected".',
+    lookFor: [
+      'Four providers, each changing the URL placeholder, the token placeholder and the token guide link.',
+      'Data Center only: the "Data Center server URL" and "Account username" fields, with their hints.',
+      'The server field filling itself from a pasted /scm/ URL, including a context path, and following the URL until edited.',
+      'The refusal wording: "didn\'t identify itself as Bitbucket Data Center", then "address is not one this service may reach"; Connect held back.',
+      'Switching to GitHub drops the Data Center fields; the token is accepted and Connect is enabled.',
+      'OPEN BUG shown at the end: Connect is saved (201) but the page keeps saying "not connected" because git status fails with 500.',
+    ],
+  });
+  const page = demo.page;
+  await page.goto(`/dashboard/projects/${projectId}/settings?section=repository`);
+  await expect(page.getByText('This project is not connected to a remote git repository.')).toBeVisible({ timeout: 30_000 });
+  await demo.say('Connect an existing project to a remote repository.', 2500);
+  await demo.click(page.getByRole('button', { name: 'Connect to a remote' }));
+  const dialog = page.getByRole('dialog').filter({ has: page.getByText('Connect a remote repository') });
+  const providers = dialog.getByRole('radiogroup', { name: 'Git hosting provider' });
+  await demo.point(providers, 1200);
+  await demo.say('The provider picker — the same one the import and initialize dialogs use.', 3500);
+  const remoteUrl = dialog.getByLabel('Remote URL');
+  for (const name of ['GitHub', 'GitLab', 'Bitbucket Cloud']) {
+    await demo.click(providers.getByRole('radio', { name, exact: true }));
+    await demo.point(remoteUrl, 700);
+    await demo.say(`${name}: the URL example is “${(await remoteUrl.getAttribute('placeholder')) ?? ''}”, and the token guide is ${name}'s.`, 3200);
+  }
+  await demo.click(providers.getByRole('radio', { name: 'Bitbucket Data Center', exact: true }));
+  const server = dialog.getByLabel('Data Center server URL');
+  const username = dialog.getByLabel('Account username');
+  await expect(server).toBeVisible();
+  await demo.point(server, 1500);
+  await demo.say('Bitbucket Data Center is self-hosted, so the dialog also asks where the server is…', 3500);
+  await demo.point(username, 1500);
+  await demo.say('…and, for a personal HTTP access token, whose it is. A project or repository token leaves it blank.', 4500);
+  await demo.type(remoteUrl, 'https://bitbucket.example.com/bitbucket/scm/DOCS/handbook.git', 22);
+  await expect(server).toHaveValue('https://bitbucket.example.com/bitbucket');
+  await demo.point(server, 1800);
+  await demo.say('Paste a clone URL and the server fills itself in — the context path (/bitbucket) included.', 4500);
+
+  await demo.say('There is no Data Center server here. Point the dialog at the local git server instead, which is not Bitbucket.', 4500);
+  await remoteUrl.fill('');
+  await demo.type(remoteUrl, 'https://127.0.0.1:4020/scm/docs/handbook.git', 22);
+  await expect(server).toHaveValue('https://127.0.0.1:4020');
+  await demo.point(server, 1200);
+  await demo.type(dialog.getByLabel('Access token'), DEV_REMOTE_TOKEN, 25);
+  await demo.type(username, 'rita', 60);
+  const status = dialog.locator('[id$="-lookup-status"]');
+  const connect = dialog.getByRole('button', { name: 'Connect', exact: true });
+  await expect(status).toContainText(/Bitbucket Data Center|not one this service may reach|reached|turned off/, { timeout: 45_000 });
+  await demo.point(status, 1500);
+  await demo.say(`The server is asked to identify itself first: “${(await status.textContent()) ?? ''}”`, 6000);
+  await demo.point(connect, 1200);
+  await demo.say(`Connect is ${(await connect.isDisabled()) ? 'held back' : 'still enabled'} until the address changes.`, 3000);
+
+  await demo.say('A name that resolves to this machine is refused before anything is sent to it.', 3500);
+  await remoteUrl.fill('');
+  await demo.type(remoteUrl, 'https://localhost:4020/scm/docs/handbook.git', 22);
+  await expect(server).toHaveValue('https://localhost:4020');
+  await remoteUrl.blur();
+  await expect(status).toContainText(/not one this service may reach|identify itself|reached|turned off/, { timeout: 45_000 });
+  await demo.point(status, 1500);
+  await demo.say(`“${(await status.textContent()) ?? ''}”`, 6000);
+
+  await demo.say('To finish, connect for real: the local remote, as GitHub.', 3000);
+  await demo.click(providers.getByRole('radio', { name: 'GitHub', exact: true }));
+  await expect(server).toHaveCount(0);
+  await expect(username).toHaveCount(0);
+  await demo.say('The Data Center fields are gone — and their values are never sent for GitHub.', 3500);
+  await remoteUrl.fill('');
+  await demo.type(remoteUrl, localRemoteUrl(repo), 22);
+  await remoteUrl.blur();
+  await expect(dialog.getByText(/Token accepted/)).toBeVisible({ timeout: 30_000 });
+  await demo.point(dialog.getByText(/Token accepted/), 1200);
+  await expect(connect).toBeEnabled();
+  const connectResponse = page.waitForResponse((response) => response.url().endsWith('/git/connect'));
+  const statusResponse = page.waitForResponse(
+    (response) => response.url().endsWith('/git/status') && response.request().method() === 'GET',
+  );
+  await demo.click(connect);
+  const connectReply = await connectResponse;
+  const connected = connectReply.status();
+  const statusAfter = await statusResponse;
+  await expect(dialog).toBeHidden({ timeout: 30_000 });
+  const disconnect = page.getByRole('button', { name: 'Disconnect' });
+  if (await disconnect.isVisible({ timeout: 10_000 }).catch(() => false)) {
+    await demo.point(page.getByText('Connected', { exact: true }), 1500);
+    await demo.say('Connected.', 2500);
+    return;
+  }
+  // The connect call succeeds, but the section reads the connection back from git status, which
+  // fails for a project that has no working tree yet. Shown as it is; recorded as an open bug.
+  const statusBody = await statusAfter.text();
+  await demo.point(page.getByText('This project is not connected to a remote git repository.'), 1800);
+  await demo.say(
+    `BUG: the connect was saved (HTTP ${connected}), but reading git status back fails (HTTP ${statusAfter.status()}: ${statusBody.slice(0, 90)}), so the page still says "not connected".`,
+    7500,
+  );
+  await page.reload();
+  await expect(page.getByText('This project is not connected to a remote git repository.')).toBeVisible({ timeout: 30_000 });
+  await demo.point(page.getByText('This project is not connected to a remote git repository.'), 1500);
+  await demo.say('Still the same after a reload: Connect stores the link but never creates the project\'s working tree. Recorded as an open finding.', 6000);
+});
+
+// ─── G14 ─────────────────────────────────────────────────────────────────────────────────────────
+
+test('G14 rotating a Data Center credential shows its own fields', async ({ setup, record }) => {
+  const { projectId, repo } = await publishedProject(setup, 'Data Center');
+  // No Bitbucket Data Center server is available locally, so the connection made above (to the local
+  // remote) is relabelled as a Data Center connection directly in the dev database. The scene says so.
+  const dataCenterRemote = `https://127.0.0.1:4020/scm/docs/${repo}.git`;
+  runDevelopmentSql(
+    `update "GitRepository" set provider = 'BITBUCKET_DATACENTER', "remoteUrl" = '${dataCenterRemote}' where "projectId" = '${projectId}'`,
+  );
+  runDevelopmentSql(
+    `update "GitCredential" set provider = 'BITBUCKET_DATACENTER', "serverUrl" = 'https://127.0.0.1:4020', "accountUsername" = 'rita' where "projectId" = '${projectId}'`,
+  );
+  runDevelopmentSql(`update "GitRepositoryWebhook" set provider = 'BITBUCKET_DATACENTER' where "projectId" = '${projectId}'`);
+
+  const demo = await record({
+    id: 'G14',
+    title: 'Rotate — provider fields',
+    summary:
+      'The rotate dialog of a Bitbucket Data Center connection: the stored server is shown read-only and the account username field is offered. There is no Data Center server locally, so this connection was relabelled as Data Center in the dev database before recording, pointing at the local git server; the new token is therefore refused with the "not Bitbucket Data Center" wording, and the stored credential is left alone.',
+    lookFor: [
+      'The stored "Data Center server URL", read-only, with the hint saying how to change servers.',
+      'The "Account username" field and its hint (absent from the GitHub rotate dialog in G11).',
+      'The refusal ending "The current credential is unchanged."',
+    ],
+  });
+  const page = demo.page;
+  await page.goto(`/dashboard/projects/${projectId}/settings?section=repository`);
+  await expect(page.getByRole('button', { name: 'Rotate credential' })).toBeVisible({ timeout: 30_000 });
+  await demo.say('A project connected to a Bitbucket Data Center server (staged in the database: there is no such server here).', 4500);
+  await demo.click(page.getByRole('button', { name: 'Rotate credential' }));
+  const rotate = page.getByRole('dialog').filter({ has: page.getByText('New access token') });
+  const server = rotate.getByLabel('Data Center server URL');
+  await expect(server).toHaveValue('https://127.0.0.1:4020');
+  await demo.point(server, 1500);
+  await demo.say(
+    `The server the connection uses is shown, read-only (${(await server.getAttribute('readonly')) === null ? 'editable!' : 'not editable'}): a new token is checked against it, and changing servers means reconnecting.`,
+    5500,
+  );
+  const username = rotate.getByLabel('Account username');
+  await demo.point(username, 1500);
+  await demo.say('A Data Center personal token needs its owner\'s username, so the field is offered here too.', 4000);
+  await demo.type(rotate.getByLabel('New access token'), DEV_REMOTE_TOKEN, 25);
+  await demo.type(username, 'rita', 60);
+  await demo.click(rotate.getByRole('button', { name: 'Rotate credential' }));
+  const refusal = rotate.getByRole('alert');
+  await demo.fastForward('the server check', async () => {
+    await expect(refusal).toBeVisible({ timeout: 60_000 });
+  });
+  await demo.point(refusal, 1500);
+  await demo.say(`“${(await refusal.textContent()) ?? ''}”`, 6500);
+  await demo.say('The local server is not Bitbucket, so the token is not stored; the dialog keeps what was typed.', 4000);
+  await expect(username).toHaveValue('rita');
+});
+
+// ─── G15 ─────────────────────────────────────────────────────────────────────────────────────────
+
+test('G15 live updates: polling with its reason, then a teammate\'s push arriving', async ({ setup, record }) => {
+  const { projectId, repo } = await publishedProject(setup, 'Field Guide');
+
+  const demo = await record({
+    id: 'G15',
+    title: 'Live updates indicator',
+    summary:
+      'The Repository settings say how remote changes reach the project: instantly through a provider webhook, or by periodic checks with the reason. Locally webhooks are off (no public URL is configured): right after connecting it reads "Setting up instant updates from the provider" until the worker\'s first sweep, and only after a reload "Instant updates are not enabled on this server". A teammate then pushes and the periodic refresh picks it up with no click; a clean pull brings it into the open document.',
+    lookFor: [
+      'The indicator right after connecting ("Setting up instant updates…"), then after a reload ("not enabled on this server").',
+      'The time from the teammate\'s push to "pull available" — not cut from the video.',
+      'The pulled paragraph appearing in the open document.',
+    ],
+  });
+  const page = demo.page;
+  await page.goto(`/dashboard/projects/${projectId}/settings?section=repository`);
+  const indicator = page.getByText(/Remote changes (arrive instantly|are checked periodically)/);
+  await expect(indicator).toBeVisible({ timeout: 30_000 });
+  await demo.point(indicator, 1800);
+  await demo.say(`Right after connecting: “${(await indicator.textContent()) ?? ''}”`, 5500);
+  await demo.say('The worker has not looked at this repository yet. The line is read once, so reload once it has.', 4500);
+  await demo.fastForward('the worker\'s first sweep to record the webhook state', async () => {
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByText(/Instant updates are not enabled on this server|arrive instantly/)).toBeVisible({
+        timeout: 3000,
+      });
+    }).toPass({ timeout: 90_000 });
+  });
+  await demo.point(indicator, 1800);
+  await demo.say(`After a reload: “${(await indicator.textContent()) ?? ''}” — webhooks are off here because no public address is configured.`, 6500);
+  await demo.say('With a public address configured, the server registers a push webhook and this reads “arrive instantly”.', 4500);
+  await openFile(demo, projectId, 'guide.adoc');
+  await demo.say('Now a teammate pushes a new section while the document is open…', 3000);
+  teammatePushes(repo, 'main', 'Add a section on releases', ({ read, write }) => {
+    write('guide.adoc', `${read('guide.adoc')}\n== Releases\n\nTag every release from main.\n`);
+  });
+  const pushedAt = Date.now();
+  await demo.say('…pushed. Nothing is clicked here; watch the header.', 1500);
+  const pull = page.getByRole('button', { name: /pull available/i });
+  await expect(pull).toBeVisible({ timeout: 60_000 });
+  const seconds = Math.round((Date.now() - pushedAt) / 1000);
+  await demo.point(page.getByTestId('git-sync-readout'), 1200);
+  await demo.say(`Noticed ${seconds} s after the push by the periodic check.`, 3500);
+  await demo.click(pull);
+  const dialog = dialogTitled(page, 'Pull from remote');
+  await expect(dialog.getByText('Add a section on releases')).toBeVisible({ timeout: 30_000 });
+  await demo.say('The incoming commit, before anything changes.', 2500);
+  await demo.click(dialog.getByRole('button', { name: /^Pull( anyway)?$/ }));
+  await demo.fastForward('the pull to finish', async () => {
+    await expect(page.locator('.cm-editor .cm-content')).toContainText('Tag every release from main.', { timeout: 60_000 });
+  });
+  await demo.point(page.locator('.cm-line', { hasText: 'Tag every release' }), 1500);
+  await demo.say('The teammate\'s section is in the open document.', 3000);
+});
+
+// ─── G16 ─────────────────────────────────────────────────────────────────────────────────────────
+
+test('G16 a failed commit leaves the staging area as it was', async ({ setup, record }) => {
+  const repo = freshRepoName('manual');
+  publishFiles(repo, { 'guide.adoc': GUIDE, 'docs/install.adoc': '= Install\n\nRun the installer.\n' });
+  const projectId = await importRepo(setup, remoteFor(repo));
+  await setupOpen(setup, projectId, 'guide.adoc');
+  await appendToLine(setup, 'Install the tools', ' Ask for access on day one.');
+  await createTestFile(setup, projectId, await nodeIdOf(setup, projectId, 'docs'), 'troubleshooting.adoc');
+  await expect.poll(() => workingTreeStatus(projectId), { timeout: 30_000 }).toContain('guide.adoc');
+  const before = workingTreeStatus(projectId);
+  // A lock on the branch ref, as a concurrent git process would hold: `git add` still works, the
+  // commit itself fails. Removed again before the successful retry.
+  const branchLock = path.join(STORAGE_ROOT, projectId, '.git', 'refs', 'heads', 'main.lock');
+
+  const demo = await record({
+    id: 'G16',
+    title: 'Failed commit',
+    summary:
+      'A commit that git refuses after staging (here: a lock on the branch, as another git process would hold) used to leave the selected files staged. Now the staging area is put back exactly as it was: the dialog stays open with the error, the change list is unchanged, and the retry commits normally.',
+    lookFor: [
+      'The error shown inline; the dialog, message and selection kept.',
+      'The new file still "U" (untracked), not "A" (staged) — and git\'s own status before and after, read out.',
+      'The retry succeeding once the lock is gone.',
+    ],
+  });
+  const page = demo.page;
+  await openFile(demo, projectId, 'guide.adoc');
+  await demo.say('One edited file and one new file. Commit only the new one.', 3000);
+  await gitAction(demo, 'Commit…');
+  const dialog = page.getByRole('dialog').filter({ has: page.getByText('Commit changes') });
+  const list = dialog.getByTestId('pending-changes-list');
+  await expect(list.getByText('troubleshooting.adoc')).toBeVisible({ timeout: 30_000 });
+  await demo.click(list.getByRole('checkbox', { name: 'guide.adoc' }));
+  await demo.point(list.getByTitle('Untracked').first(), 1200);
+  await demo.say('The new file is untracked (U): nothing is staged yet.', 3000);
+  writeFileSync(branchLock, '');
+  await demo.say('Meanwhile another git process holds a lock on the branch, so git will refuse the commit.', 4000);
+  await demo.type(dialog.getByLabel('Commit message'), 'Add troubleshooting page');
+  await demo.click(dialog.getByRole('button', { name: 'Commit', exact: true }));
+  const alert = dialog.getByRole('alert');
+  await expect(alert).toBeVisible({ timeout: 30_000 });
+  await demo.point(alert, 1500);
+  await demo.say(`Refused: “${(await alert.textContent()) ?? ''}” The dialog, message and selection stay.`, 4500);
+  const after = workingTreeStatus(projectId);
+  await demo.say(
+    before === after
+      ? `git status before the attempt: ${before.split('\n').join(' · ')}. After: identical — the file it staged was unstaged again.`
+      : `git status changed! Before: ${before.split('\n').join(' · ')}. After: ${after.split('\n').join(' · ')}.`,
+    6500,
+  );
+  await demo.click(dialog.getByRole('button', { name: 'Cancel' }));
+  await gitAction(demo, 'Commit…');
+  await expect(list.getByText('troubleshooting.adoc')).toBeVisible({ timeout: 30_000 });
+  await demo.point(list.getByText('troubleshooting.adoc'), 1500);
+  await demo.say('Reopened: the same two changes, the new file still untracked — not left staged.', 4000);
+  rmSync(branchLock, { force: true });
+  await demo.say('The lock is released. Try again.', 2500);
+  await demo.click(list.getByRole('checkbox', { name: 'guide.adoc' }));
+  await demo.type(dialog.getByLabel('Commit message'), 'Add troubleshooting page');
+  await demo.click(dialog.getByRole('button', { name: 'Commit', exact: true }));
+  const busy = dialog.getByRole('alert').filter({ hasText: 'already in progress' });
+  await expect(async () => {
+    if (await busy.isVisible()) throw new Error('busy');
+    await expect(dialog).toBeHidden({ timeout: 1000 });
+  })
+    .toPass({ timeout: 30_000 })
+    .catch(async () => {
+      if (!(await busy.isVisible())) throw new Error('the retry neither committed nor reported the busy state');
+      // Recorded as an open finding: a background refresh that is running refuses the commit.
+      await demo.point(busy, 1500);
+      await demo.say('Refused again — this time because the background refresh was fetching at that moment. Commit once more.', 5000);
+      await demo.click(dialog.getByRole('button', { name: 'Commit', exact: true }));
+      await expect(dialog).toBeHidden({ timeout: 30_000 });
+    });
+  await demo.say('Committed. Only the edit to guide.adoc is still pending.', 3000);
+});
+
+// ─── G17 ─────────────────────────────────────────────────────────────────────────────────────────
+
+// Needs the git-worker restarted with ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled; skipped
+// unless DEMO_DATACENTER_DISABLED=1 says the stack was started that way.
+test('G17 an administrator turned off Data Center servers by URL', async ({ record }) => {
+  test.skip(process.env.DEMO_DATACENTER_DISABLED !== '1', 'needs a git-worker with user Data Center servers disabled');
+
+  const demo = await record({
+    id: 'G17',
+    title: 'Data Center turned off',
+    summary:
+      'The third Data Center refusal, recorded with the git-worker restarted with ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled: a server named by URL is no longer reached at all, and the import dialog says an administrator turned it off. Start import stays disabled.',
+    lookFor: [
+      'The provider picker in the import dialog, Data Center selected.',
+      'The wording "An administrator has turned off connecting to Bitbucket Data Center servers by URL…".',
+      'Start import held back.',
+    ],
+  });
+  const page = demo.page;
+  await page.goto('/dashboard');
+  await demo.say('On this server an administrator has turned off Data Center servers named by URL.', 4000);
+  await demo.click(page.getByRole('button', { name: 'Import from Git' }));
+  const dialog = page.getByRole('dialog').filter({ has: page.getByText('Import a repository') });
+  await demo.click(dialog.getByRole('radiogroup', { name: 'Git hosting provider' }).getByRole('radio', { name: 'Bitbucket Data Center' }));
+  await demo.type(dialog.getByLabel('Remote URL'), 'https://bitbucket.example.com/scm/DOCS/handbook.git', 22);
+  await expect(dialog.getByLabel('Data Center server URL')).toHaveValue('https://bitbucket.example.com');
+  await demo.type(dialog.getByLabel('Access token'), DEV_REMOTE_TOKEN, 25);
+  await dialog.getByLabel('Access token').blur();
+  const status = dialog.locator('[id$="-lookup-status"]');
+  await expect(status).toContainText(/turned off|not allowed|identify itself|not one this service/, { timeout: 45_000 });
+  await demo.point(status, 1500);
+  await demo.say(`“${(await status.textContent()) ?? ''}”`, 6500);
+  const start = dialog.getByRole('button', { name: 'Start import' });
+  await demo.point(start, 1200);
+  await demo.say(`Start import is ${(await start.isDisabled()) ? 'held back' : 'still enabled'}: nothing was sent to that server.`, 3500);
 });

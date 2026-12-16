@@ -48,7 +48,7 @@ const HANDBOOK = {
 :toc:
 :imagesdir: images
 
-Welcome to the team handbook. Each chapter lives in its own file.
+How we onboard new people and ship releases. Each chapter lives in its own file.
 
 include::chapters/onboarding.adoc[]
 
@@ -63,7 +63,7 @@ include::chapters/release-process.adoc[]
   'chapters/release-process.adoc': `[[release-process]]
 == Release Process
 
-Releases are cut every second Tuesday.
+We cut a release every second Tuesday.
 
 * Freeze the main branch at noon.
 * Run the full test suite.
@@ -91,7 +91,7 @@ function seedHandbook() {
     };
     git(['init', '--initial-branch=main', work]);
     git(['-C', work, 'add', '.'], { env });
-    git(['-C', work, 'commit', '-m', 'Add the team handbook'], { env });
+    git(['-C', work, '-c', 'commit.gpgsign=false', 'commit', '-m', 'Add the team handbook'], { env });
     git(['-C', work, 'push', bare, 'main'], { env });
     log('seeded handbook.git');
   } finally {
