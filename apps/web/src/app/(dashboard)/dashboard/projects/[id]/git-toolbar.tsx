@@ -1,5 +1,5 @@
 'use client';
-import { Check, GitBranch, History, Trash2 } from 'lucide-react';
+import { Check, GitBranch } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { GitConnectionStatusBar } from '@/components/git/git-connection-status-bar';
 import { GitActivityIndicator } from '@/components/git/git-activity-indicator';
@@ -12,18 +12,21 @@ interface GitToolbarProperties {
   canEdit: boolean;
 }
 
-/** The header's git-sync controls: activity, branch switcher, sync status bar, and action buttons. */
+/**
+ * The header's git cluster: activity, branch switcher, sync readout with its one primary action and
+ * the "Git actions" menu (see `GitConnectionStatusBar`), and the transient "Undo" after a clean pull
+ * or branch switch. Everything secondary lives in the menu, so the cluster's width barely changes as
+ * the repository's state does and the header never overflows at laptop widths.
+ */
 export function GitToolbar({ git, canEdit }: GitToolbarProperties) {
-  // Whether the actions cluster (Resolve conflicts / History / Discard changes) has anything to
-  // show — kept out of the JSX below so an empty cluster never renders its divider with nothing in it.
-  const hasActions =
-    git.gitStatus?.syncStatus === 'CONFLICTED' ||
-    git.gitConnected ||
-    (canEdit && git.discardablePaths.length > 0);
-
+  const conflicted = git.gitStatus?.syncStatus === 'CONFLICTED';
   return (
-    <div className="flex items-center gap-2 shrink-0 overflow-x-auto">
-      <div className="flex items-center gap-2 shrink-0">
+    <div className="flex min-w-0 items-center gap-2">
+      <div
+        role="group"
+        aria-label="Git"
+        className="flex min-w-0 items-center gap-1.5"
+      >
         <GitActivityIndicator activeOperation={git.activeGitOperation} />
         {git.canSwitchBranches ? (
           <BranchSwitcher
@@ -39,11 +42,11 @@ export function GitToolbar({ git, canEdit }: GitToolbarProperties) {
           // branch a connected repo is on — otherwise a connected repo shows no branch name at all.
           git.gitConnected && (
             <span
-              className="flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap text-sm text-muted-foreground"
+              className="flex min-w-0 shrink items-center gap-2 whitespace-nowrap text-sm text-muted-foreground"
               title={git.branches.current ?? undefined}
             >
               <GitBranch className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="max-w-[10rem] truncate">
+              <span className="max-w-[8rem] truncate">
                 {git.branches.current ?? (git.branches.loading ? 'Loading…' : 'Branch')}
               </span>
             </span>
@@ -62,54 +65,41 @@ export function GitToolbar({ git, canEdit }: GitToolbarProperties) {
           canPush={git.canPush}
           onPushClick={git.push.start}
           pushPending={git.push.pending}
+          onCheckForUpdates={git.remoteRefresh.start}
+          checkingForUpdates={git.remoteRefresh.pending}
+          onHistoryClick={() => git.setHistoryPanelOpen(true)}
+          onDiscardClick={
+            canEdit && git.discardablePaths.length > 0 ? () => git.setDiscardDialogOpen(true) : undefined
+          }
+          onResolveConflictsClick={conflicted ? () => git.setConflictPanelOpen(true) : undefined}
         />
-        {canEdit && git.undoable && (
-          <span className="flex items-center gap-1.5 shrink-0 whitespace-nowrap text-sm">
-            <span
-              role="status"
-              aria-live="polite"
-              className="flex items-center gap-1 text-[hsl(var(--success))]"
-            >
-              <Check className="h-3.5 w-3.5" aria-hidden="true" />
-              {git.undoable.label}
-            </span>
-            <span className="text-muted-foreground" aria-hidden="true">
-              —
-            </span>
-            <Button
-              type="button"
-              variant="link"
-              size="sm"
-              className="h-auto p-0 text-sm"
-              onClick={git.undoLast}
-              disabled={git.undoPending}
-              aria-label={`Undo the last ${git.undoable.kind === 'pull' ? 'pull' : 'branch switch'}`}
-            >
-              {git.undoPending ? 'Undoing…' : 'Undo'}
-            </Button>
-          </span>
-        )}
       </div>
-      {hasActions && (
-        <div className="flex items-center gap-2 shrink-0 border-l pl-2">
-          {git.gitStatus?.syncStatus === 'CONFLICTED' && (
-            <Button variant="destructive" size="sm" onClick={() => git.setConflictPanelOpen(true)}>
-              Resolve conflicts
-            </Button>
-          )}
-          {git.gitConnected && (
-            <Button variant="outline" size="sm" onClick={() => git.setHistoryPanelOpen(true)}>
-              <History className="mr-2 h-4 w-4" aria-hidden="true" />
-              History
-            </Button>
-          )}
-          {canEdit && git.discardablePaths.length > 0 && (
-            <Button variant="outline" size="sm" onClick={() => git.setDiscardDialogOpen(true)}>
-              <Trash2 className="mr-2 h-4 w-4" aria-hidden="true" />
-              Discard changes
-            </Button>
-          )}
-        </div>
+      {canEdit && git.undoable && (
+        <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-sm">
+          <span
+            role="status"
+            aria-live="polite"
+            className="flex min-w-0 items-center gap-1 text-[hsl(var(--success))]"
+            title={git.undoable.label}
+          >
+            <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="max-w-[10rem] truncate">{git.undoable.label}</span>
+          </span>
+          <span className="text-muted-foreground" aria-hidden="true">
+            —
+          </span>
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="h-auto shrink-0 p-0 text-sm"
+            onClick={git.undoLast}
+            disabled={git.undoPending}
+            aria-label={`Undo the last ${git.undoable.kind === 'pull' ? 'pull' : 'branch switch'}`}
+          >
+            {git.undoPending ? 'Undoing…' : 'Undo'}
+          </Button>
+        </span>
       )}
     </div>
   );

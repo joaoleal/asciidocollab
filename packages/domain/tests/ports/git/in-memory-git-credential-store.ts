@@ -27,6 +27,8 @@ export class InMemoryGitCredentialStore implements GitCredentialStore {
     this.storage.set(projectId.value, {
       encryptedToken: `encrypted:${credential.token}`,
       tokenHint: deriveTokenHint(credential.token),
+      accountUsername: credential.accountUsername ?? null,
+      serverUrl: credential.serverUrl ?? null,
     });
   }
 

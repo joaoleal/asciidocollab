@@ -26,7 +26,7 @@ function buildHarness(options: HarnessOptions = {}) {
     role = 'editor',
     clientResult = {
       ok: true,
-      data: { commit: { hash: 'def456', message: 'Amended message', authoredAt: '2026-08-24T12:00:00.000Z' } },
+      data: { commit: { hash: 'def456', message: 'Amended message', authorName: 'Admin User', authoredAt: '2026-08-24T12:00:00.000Z' } },
     },
     clientError,
   } = options;
@@ -75,6 +75,7 @@ describe('POST /projects/:projectId/git/amend', () => {
         hash: 'def456',
         message: 'Amended message',
         authorUserId: ACTOR_ID,
+        authorName: 'Admin User',
         authoredAt: '2026-08-24T12:00:00.000Z',
       },
     });

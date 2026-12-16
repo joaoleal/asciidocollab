@@ -74,7 +74,7 @@ describe('git oauth config', () => {
         clientId: '',
         clientSecret: '',
         redirectUri: '',
-        scopes: 'read_repository write_repository',
+        scopes: 'read_repository write_repository api',
         authorizeUrl: 'https://gitlab.com/oauth/authorize',
         tokenUrl: 'https://gitlab.com/oauth/token',
       },
@@ -82,11 +82,39 @@ describe('git oauth config', () => {
         clientId: '',
         clientSecret: '',
         redirectUri: '',
-        scopes: 'repository repository:write',
+        scopes: 'repository repository:write webhook',
         authorizeUrl: 'https://bitbucket.org/site/oauth2/authorize',
         tokenUrl: 'https://bitbucket.org/site/oauth2/access_token',
       },
     });
+  });
+
+  // Each provider's documented scope for managing a repository's webhooks: GitHub's `repo` covers
+  // repository hooks, GitLab's hooks API needs `api`, and Bitbucket Cloud's hooks endpoints require
+  // `webhook`. Without it the worker's webhook registration is refused and the repository polls.
+  it.each([
+    ['github', 'repo'],
+    ['gitlab', 'api'],
+    ['bitbucket', 'webhook'],
+  ] as const)('requests %s’s webhook-management scope by default, so an OAuth connection gets live updates', (provider, webhookScope) => {
+    const scopes = createConfig().get(`git.oauth.${provider}.scopes`).split(' ');
+
+    expect(scopes).toContain(webhookScope);
+  });
+
+  it.each([
+    ['gitlab', ['read_repository', 'write_repository']],
+    ['bitbucket', ['repository', 'repository:write']],
+  ] as const)('keeps %s’s git-over-HTTPS scopes alongside the webhook scope', (provider, gitScopes) => {
+    const scopes = createConfig().get(`git.oauth.${provider}.scopes`).split(' ');
+
+    expect(scopes).toEqual(expect.arrayContaining([...gitScopes]));
+  });
+
+  it('lets an operator drop the webhook scope, leaving exactly the configured set', () => {
+    process.env.ASCIIDOCOLLAB_GIT_OAUTH_BITBUCKET_SCOPES = 'repository repository:write';
+
+    expect(createConfig().get('git.oauth.bitbucket.scopes')).toBe('repository repository:write');
   });
 
   it('validates cleanly with every OAuth field left at its default (OAuth fully unconfigured)', () => {

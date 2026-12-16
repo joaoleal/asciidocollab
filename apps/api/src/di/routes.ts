@@ -52,6 +52,7 @@ import { gitCommitRoutes } from '../routes/projects/git/commit';
 import { gitDiscardRoutes } from '../routes/projects/git/discard';
 import { gitAmendRoutes } from '../routes/projects/git/amend';
 import { gitPushRoutes } from '../routes/projects/git/push';
+import { gitFetchRoutes } from '../routes/projects/git/fetch';
 import { gitPullRoutes } from '../routes/projects/git/pull';
 import { gitBranchesRoutes } from '../routes/projects/git/branches';
 import { gitCheckoutRoutes } from '../routes/projects/git/checkout';
@@ -61,12 +62,16 @@ import { gitUndoPullRoutes } from '../routes/projects/git/undo-pull';
 import { gitHistoryRoutes } from '../routes/projects/git/history';
 import { gitDiffRoutes } from '../routes/projects/git/diff';
 import { gitBlameRoutes } from '../routes/projects/git/blame';
+import { gitFileDiffRoutes } from '../routes/projects/git/file-diff';
 import { gitPreviewPullRoutes } from '../routes/projects/git/preview-pull';
 import { gitPreviewPushRoutes } from '../routes/projects/git/preview-push';
 import { cloneRoutes } from '../routes/projects/clone';
 import { gitImportRoutes } from '../routes/git/import';
+import { gitRemoteBranchesRoutes } from '../routes/git/remote-branches';
 import { gitOAuthCallbackRoutes } from '../routes/git/oauth-callback';
 import { gitOAuthProvidersRoutes } from '../routes/git/oauth-providers';
+import { gitWebhookRoutes } from '../routes/git/webhooks';
+import { gitLiveUpdatesRoutes } from '../routes/projects/git/live-updates';
 import { dictionaryRoutes } from '../routes/grammar/dictionary';
 import { ignoredLintsRoutes } from '../routes/grammar/ignored-lints';
 import { pdfExtensionRoutes } from '../routes/projects/pdf-extensions';
@@ -109,6 +114,11 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   // connect it performs is OWNER-re-checked downstream. See the route's own docs.
   await app.register(gitOAuthCallbackRoutes);
 
+  // Provider webhook deliveries are PUBLIC for the same reason: the caller is the provider, which
+  // holds no session. Each delivery authenticates itself by its signature over the raw body, under the
+  // per-repository secret the git-worker registered — see the route's own docs.
+  await app.register(gitWebhookRoutes);
+
   // Protected routes — require authentication
   await app.register(async function protectedRoutes(scopedApp: FastifyInstance) {
     scopedApp.addHook('preHandler', requireAuth);
@@ -140,6 +150,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await innerApp.register(gitDisconnectRoutes);
       await innerApp.register(gitCredentialRoutes);
       await innerApp.register(gitBehindAheadRoutes);
+      await innerApp.register(gitLiveUpdatesRoutes);
       await innerApp.register(gitTreeStatusRoutes);
       await innerApp.register(gitStageRoutes);
       await innerApp.register(gitUnstageRoutes);
@@ -147,6 +158,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await innerApp.register(gitDiscardRoutes);
       await innerApp.register(gitAmendRoutes);
       await innerApp.register(gitPushRoutes);
+      await innerApp.register(gitFetchRoutes);
       await innerApp.register(gitPullRoutes);
       await innerApp.register(gitBranchesRoutes);
       await innerApp.register(gitCheckoutRoutes);
@@ -156,10 +168,12 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await innerApp.register(gitHistoryRoutes);
       await innerApp.register(gitDiffRoutes);
       await innerApp.register(gitBlameRoutes);
+      await innerApp.register(gitFileDiffRoutes);
       await innerApp.register(gitPreviewPullRoutes);
       await innerApp.register(gitPreviewPushRoutes);
       await innerApp.register(cloneRoutes);
       await innerApp.register(gitImportRoutes);
+      await innerApp.register(gitRemoteBranchesRoutes);
       await innerApp.register(gitOAuthProvidersRoutes);
       await innerApp.register(dictionaryRoutes);
       await innerApp.register(ignoredLintsRoutes);

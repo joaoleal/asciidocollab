@@ -18,6 +18,19 @@ function fakeClock(startIso: string) {
   };
 }
 
+/** Starts a guarded action on `projectId` that parks until the returned `release` is called. */
+async function holdGuard(repo: InMemoryGitOperationRepository, projectId: ProjectId) {
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  const { promise: entered, resolve: markEntered } = Promise.withResolvers<void>();
+  const guarded = repo.withGuard(projectId, async () => {
+    markEntered();
+    await released;
+    return 'held';
+  });
+  await entered;
+  return { guarded, release };
+}
+
 describe('InMemoryGitOperationRepository', () => {
   const projectA = ProjectId.create('550e8400-e29b-41d4-a716-446655440020');
   const projectB = ProjectId.create('550e8400-e29b-41d4-a716-446655440021');
@@ -220,6 +233,62 @@ describe('InMemoryGitOperationRepository', () => {
       expect(result.success).toBe(false);
       expect(!result.success && result.error).toBeInstanceOf(GitOperationInProgressError);
       expect(action).not.toHaveBeenCalled();
+    });
+
+    describe('while a guarded action is in flight', () => {
+      it('refuses a second guard on the same project without calling its action', async () => {
+        const repo = new InMemoryGitOperationRepository();
+        const { guarded, release } = await holdGuard(repo, projectA);
+        const action = jest.fn(async () => 'should not run');
+
+        const second = await repo.withGuard(projectA, action);
+        release();
+
+        expect(second.success).toBe(false);
+        expect(!second.success && second.error).toBeInstanceOf(GitOperationInProgressError);
+        expect(action).not.toHaveBeenCalled();
+        expect(await guarded).toEqual({ success: true, value: 'held' });
+      });
+
+      it('refuses an enqueue on the same project, and accepts it once the action is done', async () => {
+        const repo = new InMemoryGitOperationRepository();
+        const { guarded, release } = await holdGuard(repo, projectA);
+
+        await expect(
+          repo.enqueue({ projectId: projectA, kind: 'PULL', triggeredByUserId: user }),
+        ).rejects.toBeInstanceOf(GitOperationInProgressError);
+        release();
+        await guarded;
+
+        const queued = await repo.enqueue({ projectId: projectA, kind: 'PULL', triggeredByUserId: user });
+        expect(queued.state).toBe('QUEUED');
+      });
+
+      it('does not block a guard or an enqueue on another project', async () => {
+        const repo = new InMemoryGitOperationRepository();
+        const { guarded, release } = await holdGuard(repo, projectA);
+
+        const otherGuard = await repo.withGuard(projectB, async () => 'other');
+        const otherQueued = await repo.enqueue({ projectId: projectB, kind: 'PULL', triggeredByUserId: user });
+        release();
+        await guarded;
+
+        expect(otherGuard).toEqual({ success: true, value: 'other' });
+        expect(otherQueued.state).toBe('QUEUED');
+      });
+
+      it('releases the guard when the action throws', async () => {
+        const repo = new InMemoryGitOperationRepository();
+        const boom = new Error('action failed');
+
+        await expect(
+          repo.withGuard(projectA, async () => {
+            throw boom;
+          }),
+        ).rejects.toBe(boom);
+
+        expect(await repo.withGuard(projectA, async () => 'free again')).toEqual({ success: true, value: 'free again' });
+      });
     });
   });
 

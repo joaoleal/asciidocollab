@@ -20,6 +20,12 @@ describe('extractRemoteHost', () => {
     expect(extractRemoteHost('git@github.com:org/repo.git')).toBe('github.com');
   });
 
+  it('extracts the host of a self-hosted Bitbucket Data Center URL, ignoring its port and context path', () => {
+    expect(extractRemoteHost('https://Bitbucket.Example.com:7990/bitbucket/scm/DOCS/handbook.git')).toBe(
+      'bitbucket.example.com',
+    );
+  });
+
   it('lowercases the extracted host', () => {
     expect(extractRemoteHost('https://GitHub.COM/org/repo.git')).toBe('github.com');
   });
@@ -125,6 +131,21 @@ describe('isPrivateOrLinkLocalAddress', () => {
   });
 });
 
+/** Runs the egress check and returns the reason it refused the remote with. */
+async function reasonFor(
+  remoteUrl: string,
+  allowedHosts: readonly string[],
+  resolveHost: (host: string) => Promise<ReadonlyArray<{ address: string }>>,
+): Promise<string> {
+  try {
+    await assertRemoteHostAllowed(remoteUrl, allowedHosts, resolveHost);
+  } catch (error) {
+    if (error instanceof RemoteHostNotAllowedError) return error.reason;
+    throw error;
+  }
+  throw new Error('expected the remote to be rejected');
+}
+
 describe('assertRemoteHostAllowed', () => {
   it('permits a remote whose host is on the allowlist and resolves to a public address', async () => {
     const resolveHost = jest.fn().mockResolvedValue([{ address: '93.184.216.34' }]);
@@ -133,6 +154,18 @@ describe('assertRemoteHostAllowed', () => {
       assertRemoteHostAllowed('https://git.example.com/org/repo.git', ['git.example.com'], resolveHost),
     ).resolves.toBeUndefined();
     expect(resolveHost).toHaveBeenCalledWith('git.example.com');
+  });
+
+  it('reaches a self-hosted Bitbucket Data Center server only once an administrator allowlists its host', async () => {
+    const resolveHost = jest.fn().mockResolvedValue([{ address: '93.184.216.34' }]);
+    const remoteUrl = 'https://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git';
+
+    await expect(assertRemoteHostAllowed(remoteUrl, DEFAULT_ALLOWED_GIT_HOSTS, resolveHost)).rejects.toBeInstanceOf(
+      RemoteHostNotAllowedError,
+    );
+    await expect(
+      assertRemoteHostAllowed(remoteUrl, [...DEFAULT_ALLOWED_GIT_HOSTS, 'bitbucket.example.com'], resolveHost),
+    ).resolves.toBeUndefined();
   });
 
   it('rejects a remote whose host is not on the allowlist, before attempting any resolution', async () => {
@@ -217,6 +250,62 @@ describe('assertRemoteHostAllowed', () => {
     expect(resolveHost).not.toHaveBeenCalled();
   });
 
+  describe('rejection reason', () => {
+    it('marks a host missing from the allowlist as not allowlisted', async () => {
+      const resolveHost = jest.fn().mockResolvedValue([{ address: '93.184.216.34' }]);
+
+      await expect(reasonFor('https://git.internal.example/team/notes.git', ['github.com'], resolveHost)).resolves.toBe(
+        'not_allowlisted',
+      );
+    });
+
+    it('marks a URL with no extractable host as not allowlisted', async () => {
+      const resolveHost = jest.fn().mockResolvedValue([{ address: '93.184.216.34' }]);
+
+      await expect(reasonFor('/var/repos/example.git', ['github.com'], resolveHost)).resolves.toBe('not_allowlisted');
+    });
+
+    it('marks an allowlisted host resolving to a private address as a private address', async () => {
+      const resolveHost = jest.fn().mockResolvedValue([{ address: '192.168.1.20' }]);
+
+      await expect(reasonFor('https://git.example.com/org/repo.git', ['git.example.com'], resolveHost)).resolves.toBe(
+        'private_address',
+      );
+    });
+
+    it('marks an allowlisted host resolving to an unrecognizable address as a private address (fail closed)', async () => {
+      const resolveHost = jest.fn().mockResolvedValue([{ address: 'not-an-ip' }]);
+
+      await expect(reasonFor('https://git.example.com/org/repo.git', ['git.example.com'], resolveHost)).resolves.toBe(
+        'private_address',
+      );
+    });
+
+    it('marks an allowlisted host that cannot be resolved as unresolvable', async () => {
+      const resolveHost = jest.fn().mockRejectedValue(new Error('ENOTFOUND'));
+
+      await expect(reasonFor('https://git.example.com/org/repo.git', ['git.example.com'], resolveHost)).resolves.toBe(
+        'unresolvable',
+      );
+    });
+
+    it('marks an allowlisted host that resolves to no addresses as unresolvable', async () => {
+      const resolveHost = jest.fn().mockResolvedValue([]);
+
+      await expect(reasonFor('https://git.example.com/org/repo.git', ['git.example.com'], resolveHost)).resolves.toBe(
+        'unresolvable',
+      );
+    });
+
+    it('never names the resolved private address in the message', async () => {
+      const resolveHost = jest.fn().mockResolvedValue([{ address: '10.1.2.3' }]);
+
+      await expect(
+        assertRemoteHostAllowed('https://git.example.com/org/repo.git', ['git.example.com'], resolveHost),
+      ).rejects.toThrow(expect.objectContaining({ message: expect.not.stringContaining('10.1.2.3') }));
+    });
+  });
+
   describe('with the real default resolver (no injected resolveHost)', () => {
     it('permits an allowlisted host that is itself a public IP literal', async () => {
       await expect(assertRemoteHostAllowed('https://93.184.216.34/org/repo.git', ['93.184.216.34'])).resolves.toBeUndefined();
@@ -226,6 +315,54 @@ describe('assertRemoteHostAllowed', () => {
       await expect(assertRemoteHostAllowed('https://10.0.0.5/org/repo.git', ['10.0.0.5'])).rejects.toBeInstanceOf(
         RemoteHostNotAllowedError,
       );
+    });
+  });
+
+  describe('loopback exemption (local development remotes only)', () => {
+    it('rejects a loopback remote when no host is exempted', async () => {
+      await expect(
+        assertRemoteHostAllowed('http://127.0.0.1:4020/demo.git', ['127.0.0.1'], undefined, []),
+      ).rejects.toBeInstanceOf(RemoteHostNotAllowedError);
+    });
+
+    it('permits an exempted, allowlisted host that resolves to IPv4 or IPv6 loopback', async () => {
+      const resolveHost = jest.fn().mockResolvedValue([{ address: '127.0.0.1' }, { address: '::1' }]);
+
+      await expect(
+        assertRemoteHostAllowed('http://localhost:4020/demo.git', ['localhost'], resolveHost, ['localhost']),
+      ).resolves.toBeUndefined();
+    });
+
+    it('still rejects an exempted host that is not also on the allowlist', async () => {
+      await expect(
+        assertRemoteHostAllowed('http://127.0.0.1:4020/demo.git', ['github.com'], undefined, ['127.0.0.1']),
+      ).rejects.toBeInstanceOf(RemoteHostNotAllowedError);
+    });
+
+    it('still rejects an exempted host that resolves to a non-loopback private address', async () => {
+      const resolveHost = jest.fn().mockResolvedValue([{ address: '127.0.0.1' }, { address: '10.0.0.5' }]);
+
+      await expect(
+        assertRemoteHostAllowed('http://localhost:4020/demo.git', ['localhost'], resolveHost, ['localhost']),
+      ).rejects.toBeInstanceOf(RemoteHostNotAllowedError);
+    });
+
+    it('does not extend the exemption to a different allowlisted host that resolves to loopback', async () => {
+      const resolveHost = jest.fn().mockResolvedValue([{ address: '127.0.0.1' }]);
+
+      await expect(
+        assertRemoteHostAllowed('https://git.example.com/org/repo.git', ['git.example.com', 'localhost'], resolveHost, [
+          'localhost',
+        ]),
+      ).rejects.toBeInstanceOf(RemoteHostNotAllowedError);
+    });
+
+    it('does not treat an IPv4-mapped loopback as exempt loopback', async () => {
+      const resolveHost = jest.fn().mockResolvedValue([{ address: '::ffff:127.0.0.1' }]);
+
+      await expect(
+        assertRemoteHostAllowed('http://localhost:4020/demo.git', ['localhost'], resolveHost, ['localhost']),
+      ).rejects.toBeInstanceOf(RemoteHostNotAllowedError);
     });
   });
 });

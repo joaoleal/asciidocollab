@@ -3,13 +3,14 @@
 /**
  * Orchestrates the editor's branch switcher: loads the project's local branches and which one is
  * current, creates new branches, and starts/polls a branch switch to completion — mirroring
- * `usePull`'s own-operation polling exactly, with one added wrinkle: `checkoutBranch` has TWO
- * distinct synchronous refusals (`409 uncommitted_changes` and `409 open_files_need_confirm`,
- * checked in that order by the route) rather than pull's one, so the confirm state tracks which of
- * the two fired and the confirm dialog itself performs the flagged retry (see
- * `BranchSwitchDialog`), exactly like `PullConfirmForm` retries the pull.
+ * `usePull`'s own-operation polling exactly, with one added wrinkle: `checkoutBranch` can need
+ * TWO acknowledgements (uncommitted changes and open files) rather than pull's one, and its refusal
+ * reports every one still missing. The confirm state carries ALL of them, so the confirm dialog's
+ * single flagged retry (see `BranchSwitchDialog`) acknowledges them together, exactly like
+ * `PullConfirmForm` retries the pull.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { readBranchSwitchConfirmCodes, type BranchDto } from '@asciidocollab/shared';
 import { describeCheckoutFailure } from '@/components/git/branch-switch-dialog';
 import {
   checkoutBranch,
@@ -22,7 +23,6 @@ import {
 } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
 import { describeDrift } from '@/lib/git/describe-drift';
-import type { BranchDto } from '@asciidocollab/shared';
 
 /** How often a queued branch-switch operation's status is re-read while it is queued or running. */
 const POLL_INTERVAL_MS = 1500;
@@ -66,12 +66,17 @@ export interface UseBranches {
   switchPending: boolean;
   /** The outcome message from the most recent switch attempt that did not simply succeed, or null. */
   switchMessage: BranchSwitchMessage | null;
+  /**
+   * Dismisses `switchMessage`. The caller uses it once a paused switch is completed or undone in the
+   * conflict panel, which this hook never hears about, so its "paused" message would otherwise stay.
+   */
+  clearSwitchMessage: () => void;
   /** Whether the switch confirm dialog should be shown. */
   confirmOpen: boolean;
-  /** The branch the confirm dialog would switch to. Set together with `confirmOpen`/`confirmCode`. */
+  /** The branch the confirm dialog would switch to. Set together with `confirmOpen`/`confirmCodes`. */
   confirmBranchName: string | null;
-  /** Which of the two synchronous refusals opened the confirm dialog. */
-  confirmCode: BranchSwitchConfirmCode | null;
+  /** Every condition the refusal asked to acknowledge; empty while the confirm dialog is closed. */
+  confirmCodes: BranchSwitchConfirmCode[];
   /** Closes the confirm dialog without switching. */
   closeConfirm: () => void;
   /**
@@ -80,14 +85,6 @@ export interface UseBranches {
    * @param result - The queued switch operation's checkout result.
    */
   handleConfirmed: (result: CheckoutBranchResult) => void;
-}
-
-/** The two `ApiError.code`s that open the confirm dialog rather than surfacing as an error. */
-const CONFIRMABLE_CODES: ReadonlySet<string> = new Set(['uncommitted_changes', 'open_files_need_confirm']);
-
-/** Narrows an `ApiError.code` string to one of the two confirmable checkout-refusal codes. */
-function isConfirmableCode(code: string): code is BranchSwitchConfirmCode {
-  return CONFIRMABLE_CODES.has(code);
 }
 
 /** ApiError status codes that mean "this project has no connected git repository" — not a failure. */
@@ -117,7 +114,7 @@ export function useBranches(projectId: string, onSucceeded: () => void, onPaused
   const [operationId, setOperationId] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmBranchName, setConfirmBranchName] = useState<string | null>(null);
-  const [confirmCode, setConfirmCode] = useState<BranchSwitchConfirmCode | null>(null);
+  const [confirmCodes, setConfirmCodes] = useState<BranchSwitchConfirmCode[]>([]);
 
   // Guards the branch-list loader against an older `load`/`refetch` call's response resolving
   // after a newer one's — only the latest-started call is allowed to write state.
@@ -180,9 +177,11 @@ export function useBranches(projectId: string, onSucceeded: () => void, onPaused
           setOperationId(result.operationId);
         })
         .catch((caughtError: unknown) => {
-          if (caughtError instanceof ApiError && isConfirmableCode(caughtError.code)) {
+          const required =
+            caughtError instanceof ApiError ? readBranchSwitchConfirmCodes(caughtError.code, caughtError.details) : [];
+          if (required.length > 0) {
             setConfirmBranchName(name);
-            setConfirmCode(caughtError.code);
+            setConfirmCodes(required);
             setConfirmOpen(true);
             setSwitchPending(false);
             return;
@@ -197,7 +196,7 @@ export function useBranches(projectId: string, onSucceeded: () => void, onPaused
   const handleConfirmed = useCallback((result: CheckoutBranchResult) => {
     setConfirmOpen(false);
     setConfirmBranchName(null);
-    setConfirmCode(null);
+    setConfirmCodes([]);
     setSwitchMessage(null);
     setSwitchPending(true);
     setOperationId(result.operationId);
@@ -206,7 +205,7 @@ export function useBranches(projectId: string, onSucceeded: () => void, onPaused
   const closeConfirm = useCallback(() => {
     setConfirmOpen(false);
     setConfirmBranchName(null);
-    setConfirmCode(null);
+    setConfirmCodes([]);
   }, []);
 
   // Guards the switch-operation poll against an older tick's response resolving after a newer
@@ -268,6 +267,8 @@ export function useBranches(projectId: string, onSucceeded: () => void, onPaused
     };
   }, [operationId, projectId, onSucceeded, onPaused, refetch]);
 
+  const clearSwitchMessage = useCallback(() => setSwitchMessage(null), []);
+
   return {
     current,
     branches,
@@ -278,9 +279,10 @@ export function useBranches(projectId: string, onSucceeded: () => void, onPaused
     switchBranch,
     switchPending,
     switchMessage,
+    clearSwitchMessage,
     confirmOpen,
     confirmBranchName,
-    confirmCode,
+    confirmCodes,
     closeConfirm,
     handleConfirmed,
   };

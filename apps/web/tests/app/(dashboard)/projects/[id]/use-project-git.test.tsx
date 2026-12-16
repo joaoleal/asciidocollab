@@ -15,8 +15,9 @@ import { ApiError } from '@/lib/api/transport';
 // poll, and `start`/`handleConfirmed`/`switchBranch`/`createBranch` are spies so a test can both
 // invoke `use-project-git.ts`'s wrapped versions AND assert they still delegate to the real ones.
 
+const mockRefetchGitTreeStatus = jest.fn();
 jest.mock('@/hooks/use-git-tree-status', () => ({
-  useGitTreeStatus: () => ({ statusByFileNodeId: {}, loading: false, error: null, refetch: jest.fn() }),
+  useGitTreeStatus: () => ({ statusByFileNodeId: {}, loading: false, error: null, refetch: mockRefetchGitTreeStatus }),
 }));
 // The git status is a NON-polling read model: it changes only when something calls its `refetch`.
 // This stub therefore stands in for the server's own transition — `refetch` flips the value the next
@@ -25,19 +26,45 @@ jest.mock('@/hooks/use-git-tree-status', () => ({
 const mockRefetchGitStatus = jest.fn(() => {
   mockGitStatusValue = { syncStatus: 'CONFLICTED', unstaged: [], untracked: [] };
 });
-let mockGitStatusValue: { syncStatus: string; unstaged: { path: string }[]; untracked: { path: string }[] } | null =
-  null;
+let mockGitStatusValue: {
+  syncStatus: string;
+  unstaged: { path: string; previousPath?: string; changeType?: string }[];
+  untracked: { path: string }[];
+  staged?: { path: string }[];
+  lastSyncAt?: string | null;
+} | null = null;
+let mockGitConnected = true;
 jest.mock('@/hooks/use-git-status', () => ({
   useGitStatus: () => ({
     status: mockGitStatusValue,
-    connected: true,
+    connected: mockGitConnected,
     loading: false,
     error: null,
     refetch: mockRefetchGitStatus,
   }),
 }));
+const mockRefetchBehindAhead = jest.fn().mockResolvedValue(undefined);
+let mockBehindAheadValue: { behind: number; ahead: number; syncStatus?: string; lastSyncAt?: string | null } | null =
+  null;
 jest.mock('@/hooks/use-behind-ahead', () => ({
-  useBehindAhead: () => ({ behindAhead: null, loading: false, error: null, refetch: jest.fn().mockResolvedValue(undefined) }),
+  useBehindAhead: () => ({ behindAhead: mockBehindAheadValue, loading: false, error: null, refetch: mockRefetchBehindAhead }),
+}));
+
+// The auto-refresh and "Check for updates" hooks are captured so a test can prove what they are
+// wired to: which read models each re-reads, and that nothing auto-refreshes without a repository.
+let capturedAutoRefresh: { projectId: string; enabled: boolean; onRefresh: () => void } | null = null;
+jest.mock('@/hooks/use-git-auto-refresh', () => ({
+  useGitAutoRefresh: (options: { projectId: string; enabled: boolean; onRefresh: () => void }) => {
+    capturedAutoRefresh = options;
+  },
+}));
+let capturedRemoteRefreshSettled: (() => void) | null = null;
+const mockRemoteRefreshStart = jest.fn();
+jest.mock('@/hooks/use-remote-refresh', () => ({
+  useRemoteRefresh: (_projectId: string, onSettled: () => void) => {
+    capturedRemoteRefreshSettled = onSettled;
+    return { pending: false, message: null, start: mockRemoteRefreshStart, clear: jest.fn() };
+  },
 }));
 jest.mock('@/hooks/use-git-activity', () => ({
   useGitActivity: () => ({ activeOperation: null, loading: false, error: null }),
@@ -49,6 +76,7 @@ let capturedPullSucceeded: (() => void) | null = null;
 let capturedPullPaused: (() => void) | null = null;
 const mockPullStart = jest.fn();
 const mockPullHandleConfirmed = jest.fn();
+const mockPullClearMessage = jest.fn();
 jest.mock('@/hooks/use-pull', () => ({
   usePull: (_projectId: string, onSucceeded: () => void, onPaused?: () => void) => {
     capturedPullSucceeded = onSucceeded;
@@ -57,6 +85,7 @@ jest.mock('@/hooks/use-pull', () => ({
       confirmOpen: false, closeConfirm: jest.fn(),
       handleConfirmed: mockPullHandleConfirmed,
       pending: false, message: null, start: mockPullStart, openPreview: jest.fn(),
+      clearMessage: mockPullClearMessage,
     };
   },
 }));
@@ -74,6 +103,7 @@ let capturedBranchSwitchSucceeded: (() => void) | null = null;
 let capturedBranchSwitchPaused: (() => void) | null = null;
 const mockSwitchBranch = jest.fn();
 const mockCreateBranch = jest.fn().mockResolvedValue(undefined);
+const mockClearSwitchMessage = jest.fn();
 jest.mock('@/hooks/use-branches', () => ({
   useBranches: (_projectId: string, onSucceeded: () => void, onPaused?: () => void) => {
     capturedBranchSwitchSucceeded = onSucceeded;
@@ -81,8 +111,8 @@ jest.mock('@/hooks/use-branches', () => ({
     return {
       current: 'main', branches: [], loading: false, error: null, refetch: jest.fn(),
       createBranch: mockCreateBranch, switchBranch: mockSwitchBranch, switchPending: false,
-      switchMessage: null, confirmOpen: false, confirmBranchName: null, confirmCode: null,
-      closeConfirm: jest.fn(), handleConfirmed: jest.fn(),
+      switchMessage: null, confirmOpen: false, confirmBranchName: null, confirmCodes: [],
+      closeConfirm: jest.fn(), handleConfirmed: jest.fn(), clearSwitchMessage: mockClearSwitchMessage,
     };
   },
 }));
@@ -90,9 +120,11 @@ jest.mock('@/hooks/use-branches', () => ({
 // The conflict list is fetched only while the panel is open, so the `enabled` flag this hook is
 // handed is captured to prove the panel's own open state is what gates it.
 let capturedConflictsEnabled: boolean | undefined;
+let capturedConflictsSettled: (() => void) | null = null;
 jest.mock('@/hooks/use-conflicts', () => ({
-  useConflicts: (_projectId: string, _onResolvedAndCleared: () => void, options?: { enabled?: boolean }) => {
+  useConflicts: (_projectId: string, onResolvedAndCleared: () => void, options?: { enabled?: boolean }) => {
     capturedConflictsEnabled = options?.enabled;
+    capturedConflictsSettled = onResolvedAndCleared;
     return {
       operationId: null, files: [], loading: false, error: null, allResolved: false,
       resolve: jest.fn(), complete: jest.fn(), undo: jest.fn(), completing: false,
@@ -115,7 +147,16 @@ beforeEach(() => {
   capturedBranchSwitchSucceeded = null;
   capturedBranchSwitchPaused = null;
   capturedConflictsEnabled = undefined;
+  capturedConflictsSettled = null;
+  mockPullClearMessage.mockClear();
+  mockClearSwitchMessage.mockClear();
   mockGitStatusValue = null;
+  mockGitConnected = true;
+  capturedAutoRefresh = null;
+  capturedRemoteRefreshSettled = null;
+  mockRemoteRefreshStart.mockClear();
+  mockRefetchGitTreeStatus.mockClear();
+  mockRefetchBehindAhead.mockClear();
   mockRefetchGitStatus.mockClear();
   mockPullStart.mockClear();
   mockPullHandleConfirmed.mockClear();
@@ -231,6 +272,21 @@ describe('useProjectGit — undoLast failure wording is undo-specific, not pull-
     expect(result.current.undoMessage?.text).not.toContain('pull');
   });
 
+  test('a refusal while another operation runs keeps Undo on offer and says to press it again', async () => {
+    mockUndoPull.mockRejectedValue(new ApiError(409, 'git_operation_in_progress', 'busy'));
+    const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+    act(() => capturedPullSucceeded?.());
+
+    await act(async () => {
+      result.current.undoLast();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(result.current.undoMessage?.text).toBe('Another git operation is still running, so nothing was undone. Undo stays available — press it again when that finishes.');
+    expect(result.current.undoable).not.toBeNull();
+  });
+
   test('a nothing_to_undo refusal clears the affordance without any message', async () => {
     mockUndoPull.mockRejectedValue(new ApiError(409, 'nothing_to_undo', 'nothing to undo'));
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
@@ -344,6 +400,23 @@ describe('useProjectGit — a pull/switch PAUSED on conflicts refreshes the git 
   });
 });
 
+// The "paused — conflicts need resolving" banner belongs to the pull or switch that paused, and that
+// hook only replaces it when the user starts another one. Completing or undoing the paused operation
+// happens in the conflict panel instead, so without this the banner outlived the conflict it
+// announced, contradicting the readout beside it.
+describe('useProjectGit — settling the conflicts dismisses the paused banner', () => {
+  test('completing or undoing a paused operation clears both the pull and the branch-switch message', () => {
+    renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+    act(() => capturedPullPaused?.());
+    expect(mockPullClearMessage).not.toHaveBeenCalled();
+
+    act(() => capturedConflictsSettled?.());
+
+    expect(mockPullClearMessage).toHaveBeenCalledTimes(1);
+    expect(mockClearSwitchMessage).toHaveBeenCalledTimes(1);
+  });
+});
+
 // The conflict list is loaded by the panel's own open state, exactly like the history panel gates
 // `useGitHistory`: the editor mounts this hook against a (usually healthy) repository long before
 // any pull pauses, so a mount-only load left the panel showing an empty list forever.
@@ -355,5 +428,117 @@ describe('useProjectGit — the conflict list is gated on the panel being open',
     act(() => result.current.setConflictPanelOpen(true));
 
     expect(capturedConflictsEnabled).toBe(true);
+  });
+});
+
+// Typing changes the working tree, but the status/tree-status read models never poll — so without
+// this wiring the toolbar stayed on "Up to date" and "Discard changes" never appeared until a reload.
+describe('useProjectGit — the git read models follow edits', () => {
+  test('auto-refresh re-reads both the status and the per-file badges', () => {
+    renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+    expect(capturedAutoRefresh?.projectId).toBe('p1');
+    expect(capturedAutoRefresh?.enabled).toBe(true);
+
+    act(() => capturedAutoRefresh?.onRefresh());
+
+    expect(mockRefetchGitStatus).toHaveBeenCalledTimes(1);
+    expect(mockRefetchGitTreeStatus).toHaveBeenCalledTimes(1);
+  });
+
+  test('a project with no connected repository never auto-refreshes', () => {
+    mockGitConnected = false;
+    renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+
+    expect(capturedAutoRefresh?.enabled).toBe(false);
+  });
+});
+
+describe('useProjectGit — checking the remote for updates', () => {
+  test('exposes the check and, once it settles, re-reads the status and the ahead/behind counts', () => {
+    const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: false }));
+
+    act(() => result.current.remoteRefresh.start());
+    expect(mockRemoteRefreshStart).toHaveBeenCalledTimes(1);
+
+    act(() => capturedRemoteRefreshSettled?.());
+
+    expect(mockRefetchGitStatus).toHaveBeenCalledTimes(1);
+    expect(mockRefetchBehindAhead).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The ahead/behind read is the one an open tab polls, and it carries the stored sync status and the
+// last fetch time — so a background fetch that lands is noticed without polling the status as well.
+describe('useProjectGit — picking up a background fetch', () => {
+  afterEach(() => {
+    mockBehindAheadValue = null;
+    mockGitStatusValue = null;
+  });
+
+  test('re-reads the status once the polled counts report a newer fetch, and only once per fetch', () => {
+    mockGitStatusValue = { syncStatus: 'UP_TO_DATE', unstaged: [], untracked: [], lastSyncAt: '2026-12-15T10:00:00.000Z' };
+    mockBehindAheadValue = { behind: 0, ahead: 0, syncStatus: 'UP_TO_DATE', lastSyncAt: '2026-12-15T10:00:10.000Z' };
+
+    const { rerender } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+    expect(mockRefetchGitStatus).toHaveBeenCalledTimes(1);
+
+    rerender();
+    expect(mockRefetchGitStatus).toHaveBeenCalledTimes(1);
+  });
+
+  test('leaves the status alone while the polled counts agree with it', () => {
+    mockGitStatusValue = { syncStatus: 'UP_TO_DATE', unstaged: [], untracked: [], lastSyncAt: '2026-12-15T10:00:00.000Z' };
+    mockBehindAheadValue = { behind: 2, ahead: 0, syncStatus: 'UP_TO_DATE', lastSyncAt: '2026-12-15T10:00:00.000Z' };
+
+    renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+
+    expect(mockRefetchGitStatus).not.toHaveBeenCalled();
+  });
+
+  test('re-reads the status when a fetch changed the sync status, e.g. a rejected credential', () => {
+    mockGitStatusValue = { syncStatus: 'UP_TO_DATE', unstaged: [], untracked: [], lastSyncAt: '2026-12-15T10:00:00.000Z' };
+    mockBehindAheadValue = { behind: 0, ahead: 0, syncStatus: 'NEEDS_REAUTH', lastSyncAt: '2026-12-15T10:00:00.000Z' };
+
+    renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+
+    expect(mockRefetchGitStatus).toHaveBeenCalledTimes(1);
+  });
+
+  test('ignores counts from an older API that carries no fetch time', () => {
+    mockGitStatusValue = { syncStatus: 'UP_TO_DATE', unstaged: [], untracked: [] };
+    mockBehindAheadValue = { behind: 1, ahead: 0 };
+
+    renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+
+    expect(mockRefetchGitStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe('useProjectGit — discardable paths', () => {
+  test('a file moved but not yet committed discards both of its paths, so the old file comes back and the new one goes', () => {
+    mockGitStatusValue = {
+      syncStatus: 'DIRTY',
+      unstaged: [
+        { path: 'moved/new.adoc', previousPath: 'chapters/old.adoc', changeType: 'renamed' },
+        { path: 'edited.adoc', changeType: 'modified' },
+      ],
+      untracked: [{ path: 'fresh.adoc' }],
+    };
+
+    const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+
+    expect(result.current.discardablePaths).toEqual(['moved/new.adoc', 'chapters/old.adoc', 'edited.adoc', 'fresh.adoc']);
+  });
+
+  test('a copy discards only its new path — the file it was copied from is not part of the change', () => {
+    mockGitStatusValue = {
+      syncStatus: 'DIRTY',
+      unstaged: [{ path: 'copy.adoc', previousPath: 'source.adoc', changeType: 'copied' }],
+      untracked: [],
+    };
+
+    const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+
+    expect(result.current.discardablePaths).toEqual(['copy.adoc']);
   });
 });

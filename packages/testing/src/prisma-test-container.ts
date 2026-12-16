@@ -73,7 +73,7 @@ function isTransientStartFailure(error: unknown): boolean {
  *
  * The one entry today is the `GitOperation_one_active_per_project` partial-unique index (the
  * one-active-op-per-project single-flight guard); see the file's own header and the migration at
- * packages/db/prisma/migrations/20260828120000_git_operation_active_op_unique_index/.
+ * packages/db/prisma/migrations/0_init/migration.sql.
  */
 const RAW_SQL_MIGRATION_FILES: readonly string[] = [
   'packages/infrastructure/src/persistence/git/git-operation-active-op-unique-index.sql',

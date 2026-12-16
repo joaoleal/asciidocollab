@@ -22,9 +22,17 @@ cap (raise for large docs as needed).
   `apps/api/src/di/stores.ts` / the git-worker composition root using `collab.editUrl` + `collab.editSecret`
   + `collab.editTls`.
 
-Used when a PULL/CHECKOUT/UNDO lands new content into a document that currently has an **active
-session** (FR-006/007). For dormant docs the worker writes the file-store projection directly and the
-next room open re-seeds from it.
+Used whenever a PULL/CHECKOUT/UNDO lands new content into an existing co-editable document — with
+an **active session** (FR-006/007) **or dormant**. A dormant document is NOT re-seeded from the file
+on its next open: the persistence extension loads its persisted Yjs state in preference to the file,
+so a projection-only landing would reopen the pre-landing text and that session's writeback would
+overwrite the landed file. For a dormant room the direct connection loads the persisted state,
+reconciles it, and the disconnect writeback persists both the Yjs state and the file. Routing every
+landing through the server is also what makes it race-safe: the server holds the only in-memory copy,
+so a session that opens mid-landing shares the document the landing reconciles. The worker still
+writes the file-store projection first. Exempt: a newly created document (fresh `yjsStateId`, no
+persisted state — its first open seeds from the file) and binary content (never decoded into a
+collaborative text).
 
 ## 2. Git-worker job model (no queue library)
 
@@ -64,9 +72,9 @@ request/response to a worker (same transport as §1), split by whether they touc
      project's `<storageRoot>/<projectId>/` working tree, workspace cleaned before the job; `.collab/` and
      internal paths git-ignored (D10). Credential supplied out-of-band (askpass/env, never argv/URL/
      config/logs — D5).
-  5. For content **landing** (pull/checkout/undo): for each changed file, call
-     `CollaborativeContentWriter.replaceContent` (minimal diff) if a session is active, else write the
-     file-store projection; reconcile `FileNode`/`Document` rows (creates/renames/deletes) in a DB
+  5. For content **landing** (pull/checkout/undo): for each changed file, write the file-store
+     projection and, for an existing co-editable document (session active or not — see §1), call
+     `CollaborativeContentWriter.replaceContent` (minimal diff); reconcile `FileNode`/`Document` rows (creates/renames/deletes) in a DB
      transaction. Git-sourced renames are applied as-is — no AsciiDoc reference rewrite (FR-015a).
   6. On conflicts: persist `GitConflict` rows, set `AWAITING_CONFLICT`, stop (client resolves, then
      `pull/complete` enqueues a continue-merge op).

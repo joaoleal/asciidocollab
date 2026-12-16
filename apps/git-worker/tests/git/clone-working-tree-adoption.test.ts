@@ -1,13 +1,13 @@
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ProjectId } from '@asciidocollab/domain';
 import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
 import { type HostAddressResolver } from '../../src/git/egress-allowlist.js';
 import { createPushedRepoPair, commitAll, pushBranch } from '../helpers/temporary-git-repo.js';
 import { startGitHttpServer, type GitHttpServer } from '../helpers/git-http-server.js';
+import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -54,7 +54,7 @@ describe('RealGitCommandRunner.clone (real git, real served remote) — working-
 
     // Storage root exists, but the project's own working-tree directory under it does NOT — clone
     // must create it (mirroring an import onto a project that has no working tree yet).
-    const storageRoot = await mkdtemp(path.join(tmpdir(), 'git-worker-test-clone-storage-'));
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-clone-storage-');
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440088');
     const projectWorkingTree = path.join(storageRoot, projectId.value);
 
@@ -62,7 +62,7 @@ describe('RealGitCommandRunner.clone (real git, real served remote) — working-
     const result = await runner.clone({
       projectId,
       remoteUrl: `${server.url}/repo.git`,
-      token: TOKEN,
+      token: TOKEN, username: USERNAME,
     });
 
     expect(result.success).toBe(true);
@@ -103,7 +103,7 @@ describe('RealGitCommandRunner.clone (real git, real served remote) — working-
       requireAuth: { username: USERNAME, password: TOKEN },
     });
 
-    const storageRoot = await mkdtemp(path.join(tmpdir(), 'git-worker-test-clone-storage-'));
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-clone-storage-');
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440099');
     const projectWorkingTree = path.join(storageRoot, projectId.value);
 
@@ -116,7 +116,7 @@ describe('RealGitCommandRunner.clone (real git, real served remote) — working-
     const result = await runner.clone({
       projectId,
       remoteUrl: `${server.url}/repo.git`,
-      token: TOKEN,
+      token: TOKEN, username: USERNAME,
     });
 
     expect(result.success).toBe(true);
@@ -128,5 +128,61 @@ describe('RealGitCommandRunner.clone (real git, real served remote) — working-
     await expect(readFile(path.join(projectWorkingTree, 'stale-leftover.txt'), 'utf8')).rejects.toThrow();
     const adoptedFile = await readFile(path.join(projectWorkingTree, 'f.txt'), 'utf8');
     expect(adoptedFile).toBe('hello\n');
+  });
+  it('imports a requested branch from a remote whose HEAD names a branch that does not exist', async () => {
+    // A bare remote created with `init --initial-branch=main` that only ever received another branch
+    // (exactly what "Initialize & publish" onto a new branch leaves on a plain git server): `HEAD`
+    // still says `main`, so a plain clone checks nothing out.
+    const { workingTree, remotePath, remoteProjectRoot } = await createPushedRepoPair();
+    await pushBranch(workingTree, 'feature');
+    await execFile('git', ['--git-dir', remotePath, 'update-ref', '-d', 'refs/heads/main']);
+    const featureTip = await readReference(workingTree, 'HEAD');
+
+    server = await startGitHttpServer({
+      projectRoot: remoteProjectRoot,
+      requireAuth: { username: USERNAME, password: TOKEN },
+    });
+
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-clone-storage-');
+    const projectId = ProjectId.create('550e8400-e29b-41d4-a716-4466554400aa');
+    const projectWorkingTree = path.join(storageRoot, projectId.value);
+
+    const runner = new RealGitCommandRunner(storageRoot, [LOOPBACK_HOST], resolveToPublicAddress);
+    const result = await runner.clone({
+      projectId,
+      remoteUrl: `${server.url}/repo.git`,
+      token: TOKEN, username: USERNAME,
+      branch: 'feature',
+    });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.value.headCommit).toBe(featureTip);
+    // The remote names no usable default, so the imported branch is the only one to record.
+    expect(result.value.defaultBranch).toBe('feature');
+    const checkedOut = await execFile('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: projectWorkingTree });
+    expect(checkedOut.stdout.trim()).toBe('feature');
+    expect(result.value.entries.map((entry) => entry.path)).toEqual(['f.txt']);
+  });
+
+  it('refuses, naming the cause, to import the default branch of a remote whose HEAD names a missing branch', async () => {
+    const { workingTree, remotePath, remoteProjectRoot } = await createPushedRepoPair();
+    await pushBranch(workingTree, 'feature');
+    await execFile('git', ['--git-dir', remotePath, 'update-ref', '-d', 'refs/heads/main']);
+
+    server = await startGitHttpServer({
+      projectRoot: remoteProjectRoot,
+      requireAuth: { username: USERNAME, password: TOKEN },
+    });
+
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-clone-storage-');
+    const projectId = ProjectId.create('550e8400-e29b-41d4-a716-4466554400bb');
+
+    const runner = new RealGitCommandRunner(storageRoot, [LOOPBACK_HOST], resolveToPublicAddress);
+    const result = await runner.clone({ projectId, remoteUrl: `${server.url}/repo.git`, token: TOKEN, username: USERNAME });
+
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error.message).toMatch(/default branch/i);
   });
 });

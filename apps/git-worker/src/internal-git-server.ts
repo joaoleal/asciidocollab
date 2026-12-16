@@ -7,30 +7,40 @@ import {
   type AmendCommitResult,
   type CommitChangesResult,
   type CreateBranchResult,
+  type DeregisterRepositoryWebhookResult,
   type DiscardChangesResult,
+  type FileDiff,
   type GetBranchesResult,
   type GetConflictStagesResult,
   type GetGitStatusResult,
   type GitBehindAhead,
   type GitDiffResult,
+  type GitRemoteBranchListing,
+  type RotateGitCredentialResult,
   type ResolveConflictsResult,
   type Result,
   type StageChangesResult,
 } from '@asciidocollab/domain';
 import { SECRET_HEADER, secretMatches } from './internal-git-server/auth.js';
 import { toEnvelope } from './internal-git-server/envelope.js';
+import type { DeregisterWebhookRequest } from './webhooks/webhook-op-functions.js';
 import { isKnownGitOpsPath, dispatchGitOpsRequest } from './internal-git-server/dispatch.js';
 import type {
   GitStatusRequest,
+  StatusReadRequest,
   StageChangesRequest,
   CommitChangesRequest,
   ConnectRequest,
+  RemoteBranchesRequest,
+  RotateCredentialRequest,
   CreateBranchRequest,
   ConflictPathRequest,
   ResolveConflictRequest,
   HistoryRequest,
   DiffRequest,
   BlameRequest,
+  ChangedFilesRequest,
+  FileDiffRequest,
   DiscardRequest,
   AmendRequest,
   PreviewRequest,
@@ -44,6 +54,7 @@ import type {
   PreviewPullWireResult,
   PreviewPushWireResult,
   GetBlameWireResult,
+  ChangedFilesWireResult,
 } from './internal-git-wire.js';
 
 // Re-exported so the API's internal client, the composition root, and this app's tests keep a single
@@ -54,28 +65,38 @@ export {
   parseStageChangesBody,
   parseCommitChangesBody,
   parseConnectBody,
+  parseRemoteBranchesBody,
+  parseRotateCredentialBody,
   parseCreateBranchBody,
   parseConflictPathBody,
   parseResolveConflictBody,
   parseHistoryBody,
   parseDiffBody,
   parseBlameBody,
+  parseChangedFilesBody,
+  parseFileDiffBody,
   parseDiscardBody,
   parseAmendBody,
   parsePreviewPullBody,
   parsePreviewPushBody,
+  parseStatusReadBody,
 } from './internal-git-server/request-parsers.js';
 export type {
   GitStatusRequest,
+  StatusReadRequest,
   StageChangesRequest,
   CommitChangesRequest,
   ConnectRequest,
+  RemoteBranchesRequest,
+  RotateCredentialRequest,
   CreateBranchRequest,
   ConflictPathRequest,
   ResolveConflictRequest,
   HistoryRequest,
   DiffRequest,
   BlameRequest,
+  ChangedFilesRequest,
+  FileDiffRequest,
   DiscardRequest,
   AmendRequest,
   PreviewRequest,
@@ -96,6 +117,8 @@ export type {
   PreviewPushWireResult,
   BlameWireLine,
   GetBlameWireResult,
+  ChangedFilesWireResult,
+  ChangedFileWire,
 } from './internal-git-wire.js';
 
 // Re-exported so every existing import site (this app's tests, and any future caller) can keep
@@ -108,6 +131,8 @@ export {
   GIT_UNSTAGE_PATH,
   GIT_COMMIT_PATH,
   GIT_CONNECT_PATH,
+  GIT_REMOTE_BRANCHES_PATH,
+  GIT_ROTATE_CREDENTIAL_PATH,
   GIT_BRANCHES_PATH,
   GIT_BRANCH_CREATE_PATH,
   GIT_PULL_COMPLETE_PATH,
@@ -118,10 +143,13 @@ export {
   GIT_HISTORY_PATH,
   GIT_DIFF_PATH,
   GIT_BLAME_PATH,
+  GIT_CHANGED_FILES_PATH,
+  GIT_FILE_DIFF_PATH,
   GIT_DISCARD_PATH,
   GIT_AMEND_PATH,
   GIT_PREVIEW_PULL_PATH,
   GIT_PREVIEW_PUSH_PATH,
+  GIT_WEBHOOK_DEREGISTER_PATH,
 } from './internal-git-server/paths.js';
 
 /**
@@ -162,7 +190,7 @@ export interface GitOpsHandlerDeps {
    * @param request - The validated status request.
    * @returns The use case's own `Result`.
    */
-  getStatus: (request: GitStatusRequest) => Promise<Result<GetGitStatusResult, DomainError>>;
+  getStatus: (request: StatusReadRequest) => Promise<Result<GetGitStatusResult, DomainError>>;
   /**
    * Compares the current branch to its already-fetched remote-tracking ref.
    *
@@ -200,6 +228,22 @@ export interface GitOpsHandlerDeps {
    *   value-object `{_value}` leakage).
    */
   connect: (request: ConnectRequest) => Promise<Result<ConnectRepositoryWireResult, DomainError>>;
+  /**
+   * Lists a remote's branches and default branch with a token the user has typed but not yet
+   * submitted — no project, nothing stored.
+   *
+   * @param request - The validated remote-branches request.
+   * @returns The use case's own `Result` (plain strings only, so no wire mapping is needed).
+   */
+  listRemoteBranches: (request: RemoteBranchesRequest) => Promise<Result<GitRemoteBranchListing, DomainError>>;
+  /**
+   * Rotates a connected project's stored credential, verifying the new token against the remote
+   * first and storing it only if it works.
+   *
+   * @param request - The validated credential-rotate request.
+   * @returns The use case's own `Result` (the new token's display hint).
+   */
+  rotateCredential: (request: RotateCredentialRequest) => Promise<Result<RotateGitCredentialResult, DomainError>>;
   /**
    * Lists a project's local branches and the one currently checked out.
    *
@@ -273,6 +317,20 @@ export interface GitOpsHandlerDeps {
    */
   getBlame: (request: BlameRequest) => Promise<Result<GetBlameWireResult, DomainError>>;
   /**
+   * Lists the files a commit, or the uncommitted working tree, changed.
+   *
+   * @param request - The validated changed-files request.
+   * @returns The binding's wire-mapped `Result` (`changeType` already renamed to `status`).
+   */
+  listChangedFiles: (request: ChangedFilesRequest) => Promise<Result<ChangedFilesWireResult, DomainError>>;
+  /**
+   * Reads both full sides of one changed file.
+   *
+   * @param request - The validated file-diff request.
+   * @returns The use case's own `Result` (already plain strings and booleans, no mapping needed).
+   */
+  getFileDiff: (request: FileDiffRequest) => Promise<Result<FileDiff, DomainError>>;
+  /**
    * Discards a file's uncommitted working-tree changes, or restores it to a chosen commit.
    *
    * @param request - The validated discard request.
@@ -302,6 +360,14 @@ export interface GitOpsHandlerDeps {
    * @returns The binding's wire-mapped `Result` (`authorUserId`/`authoredAt` already plain strings).
    */
   previewPush: (request: PreviewRequest) => Promise<Result<PreviewPushWireResult, DomainError>>;
+  /**
+   * Deletes a project's push webhook from its provider (best-effort) while the project is being
+   * disconnected, before the credential that authorizes the deletion is removed.
+   *
+   * @param request - The validated request (the project id).
+   * @returns Whether a registered hook was deleted from the provider.
+   */
+  deregisterWebhook: (request: DeregisterWebhookRequest) => Promise<Result<DeregisterRepositoryWebhookResult, DomainError>>;
   /** Optional shared secret; when set, requests without a matching header are rejected (401). */
   secret?: string;
   /** Logger for failures. */
@@ -392,6 +458,10 @@ export interface InternalGitServerOptions {
   commit: GitOpsHandlerDeps['commit'];
   /** Connects a project to an existing remote. */
   connect: GitOpsHandlerDeps['connect'];
+  /** Lists a remote's branches with an unsubmitted token. */
+  listRemoteBranches: GitOpsHandlerDeps['listRemoteBranches'];
+  /** Rotates a connected project's stored credential after verifying the new token. */
+  rotateCredential: GitOpsHandlerDeps['rotateCredential'];
   /** Lists a project's local branches and the one currently checked out. */
   getBranches: GitOpsHandlerDeps['getBranches'];
   /** Creates a new branch from the working tree's current branch tip. */
@@ -412,6 +482,10 @@ export interface InternalGitServerOptions {
   getDiff: GitOpsHandlerDeps['getDiff'];
   /** Reads a single project-relative file's per-line authorship (a "blame"). */
   getBlame: GitOpsHandlerDeps['getBlame'];
+  /** Lists the files a commit, or the uncommitted working tree, changed. */
+  listChangedFiles: GitOpsHandlerDeps['listChangedFiles'];
+  /** Reads both full sides of one changed file. */
+  getFileDiff: GitOpsHandlerDeps['getFileDiff'];
   /** Discards a file's uncommitted working-tree changes, or restores it to a chosen commit. */
   discard: GitOpsHandlerDeps['discard'];
   /** Amends the project's most-recent commit. */
@@ -420,6 +494,8 @@ export interface InternalGitServerOptions {
   previewPull: GitOpsHandlerDeps['previewPull'];
   /** Previews what a push would send out, without applying it. */
   previewPush: GitOpsHandlerDeps['previewPush'];
+  /** See {@link GitOpsHandlerDeps.deregisterWebhook}. */
+  deregisterWebhook: GitOpsHandlerDeps['deregisterWebhook'];
 }
 
 /**
@@ -440,6 +516,8 @@ export function startInternalGitServer(options: InternalGitServerOptions): Promi
     unstage: options.unstage,
     commit: options.commit,
     connect: options.connect,
+    listRemoteBranches: options.listRemoteBranches,
+    rotateCredential: options.rotateCredential,
     getBranches: options.getBranches,
     createBranch: options.createBranch,
     completePull: options.completePull,
@@ -450,10 +528,13 @@ export function startInternalGitServer(options: InternalGitServerOptions): Promi
     getHistory: options.getHistory,
     getDiff: options.getDiff,
     getBlame: options.getBlame,
+    listChangedFiles: options.listChangedFiles,
+    getFileDiff: options.getFileDiff,
     discard: options.discard,
     amend: options.amend,
     previewPull: options.previewPull,
     previewPush: options.previewPush,
+    deregisterWebhook: options.deregisterWebhook,
     ...(options.secret ? { secret: options.secret } : {}),
     logger: options.logger,
   });

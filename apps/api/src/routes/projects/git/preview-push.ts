@@ -13,6 +13,7 @@ export function toPushPreviewDto(data: GitWorkerPreviewPushData): PushPreviewDto
       hash: commit.hash,
       message: commit.message,
       ...(commit.authorUserId === undefined ? {} : { authorUserId: commit.authorUserId }),
+      authorName: commit.authorName,
       authoredAt: commit.authoredAt,
     })),
     changedPaths: [...data.changedPaths],

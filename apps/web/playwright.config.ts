@@ -21,6 +21,21 @@ const SETUP_SPEC = '**/auth-first-run.spec.ts';
 const EMAIL_GATE_SPEC = '**/email-verification-gate.spec.ts';
 const OPEN_REG_TOGGLE_SPEC = '**/open-registration-toggle.spec.ts';
 
+// Environment maintenance, not a test: this spec DELETES every project the signed-in account can
+// see. It has no place in any run that is checking the product, and it was in one — nothing excluded
+// it, so the default `chromium` project claimed it like any other spec. `chromium` is
+// `fullyParallel` across three workers and Playwright orders nothing between FILES, so the `zz`
+// prefix bought exactly nothing: the deletion could land in the middle of another spec's project.
+// Run against a developer's own stack (NEXT_PUBLIC_API_URL defaults to :4000) it emptied their
+// dashboard.
+//
+// So it is excluded from `chromium` below AND given no owning project unless
+// RUN_DESTRUCTIVE_CLEANUP=1 is set — matching the RUN_WASM / RUN_DOCKER opt-in style the CI scripts
+// already use for the steps you must ask for by name. The spec carries the same gate internally, so
+// re-adding it to a project here still does not make it run.
+const DESTRUCTIVE_CLEANUP_SPEC = '**/zz-cleanup-all-projects.spec.ts';
+const RUN_DESTRUCTIVE_CLEANUP = process.env.RUN_DESTRUCTIVE_CLEANUP === '1';
+
 // Run under their own stack-free configs (playwright.pdf-parity.config.ts,
 // playwright.render-equivalence.config.ts): they drive the wasm engine / render worker + shims
 // directly and must not depend on the `setup` project or a live web server. pdf-parity additionally
@@ -171,6 +186,7 @@ export default defineConfig({
         ...PDF_ENGINE_SPECS,
         ...PREVIEW_TIMING_SPECS,
         ...PREFERENCE_SPECS,
+        DESTRUCTIVE_CLEANUP_SPEC,
       ],
       dependencies: ['setup'],
     },
@@ -261,5 +277,22 @@ export default defineConfig({
       // serialized path CI does, which is what makes it a rehearsal rather than a different run.
       dependencies: process.env.CI ? ['chromium-pdf'] : ['setup'],
     },
+
+    // Opt-in only: the destructive environment cleanup (see DESTRUCTIVE_CLEANUP_SPEC above). With
+    // RUN_DESTRUCTIVE_CLEANUP unset this project does not exist, so no run — `pnpm e2e`, a bare
+    // `npx playwright test`, or naming the file directly — can reach the spec, and it does not even
+    // appear in `--list`. It depends on no other project: this is maintenance against a stack that
+    // is ALREADY populated, so dragging the first-run registration in ahead of it would be wrong.
+    ...(RUN_DESTRUCTIVE_CLEANUP
+      ? [
+          {
+            name: 'env-cleanup',
+            use: { ...devices['Desktop Chrome'] },
+            testMatch: DESTRUCTIVE_CLEANUP_SPEC,
+            workers: 1,
+            fullyParallel: false,
+          },
+        ]
+      : []),
   ],
 });

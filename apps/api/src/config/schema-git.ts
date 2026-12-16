@@ -1,8 +1,9 @@
 import type convict from 'convict';
 
 /**
- * Git provider hostnames the egress allowlist covers by default, so a fresh install
- * can reach the three supported providers without any operator configuration.
+ * Git provider hostnames the egress allowlist covers by default, so a fresh install can reach the
+ * hosted providers (GitHub, GitLab.com, Bitbucket Cloud) without any operator configuration. A
+ * self-hosted server — Bitbucket Data Center, a self-managed GitLab — must be added explicitly.
  */
 const DEFAULT_ALLOWED_GIT_HOSTS = ['github.com', 'gitlab.com', 'bitbucket.org'];
 
@@ -51,7 +52,7 @@ export interface GitOAuthConfig {
   github: GitOAuthProviderConfig;
   /** GitLab's OAuth app configuration. */
   gitlab: GitOAuthProviderConfig;
-  /** Bitbucket's OAuth app configuration. */
+  /** Bitbucket Cloud's OAuth consumer configuration (the provider is stored as `bitbucket`). */
   bitbucket: GitOAuthProviderConfig;
 }
 
@@ -93,18 +94,90 @@ export interface GitConfig {
     /** Path to the PEM file containing the CA certificate used to verify the git-worker server. */
     ca: string;
   };
+  /** Limits on the public inbound provider-webhook endpoint (`POST /api/git/webhooks/:provider/:webhookId`). */
+  webhook: GitWebhookConfig;
   /** The guided OAuth authorization-code + PKCE connect flow's configuration. */
   oauth: GitOAuthConfig;
 }
 
-/** One {@link GitOAuthProviderConfig} convict schema fragment, parameterized by its per-provider defaults. */
-function gitOAuthProviderSchema(input: {
-  envPrefix: string;
-  defaultScopes: string;
-  defaultAuthorizeUrl: string;
-  defaultTokenUrl: string;
-}): convict.Schema<GitOAuthProviderConfig> {
-  const { envPrefix, defaultScopes, defaultAuthorizeUrl, defaultTokenUrl } = input;
+/**
+ * Limits on the inbound provider-webhook endpoint. The endpoint is unauthenticated by necessity (the
+ * provider cannot hold a session) and authenticates each delivery by its signature instead, so these
+ * bound what an unsigned request can cost before it is rejected.
+ */
+export interface GitWebhookConfig {
+  /** Largest delivery body (bytes) accepted; a bigger one is refused with 413 before it is buffered whole. */
+  maxBodyBytes: number;
+  /** Maximum deliveries per client IP per window. */
+  rateLimitMax: number;
+  /** Webhook rate-limit window in milliseconds. */
+  rateLimitWindow: number;
+}
+
+/**
+ * What differs between the guided-OAuth providers' built-in defaults, kept per provider so adding a
+ * provider means adding one descriptor. Scopes are listed by purpose, so the reason each one is
+ * requested stays next to it:
+ *  - `gitScopes` let git clone, fetch and push over HTTPS with the token;
+ *  - `webhookScopes` let the git worker register (and later delete) the repository's push webhook,
+ *    which is what gives an OAuth-connected repository live updates instead of periodic polling.
+ *    Empty when a git scope already grants webhook management.
+ */
+interface GitOAuthProviderDefaults {
+  /** The `ASCIIDOCOLLAB_GIT_OAUTH_<PREFIX>_*` env-var infix. */
+  readonly envPrefix: string;
+  /** Scopes git needs over HTTPS. */
+  readonly gitScopes: readonly string[];
+  /** Scopes the webhook registration needs beyond {@link GitOAuthProviderDefaults.gitScopes}. */
+  readonly webhookScopes: readonly string[];
+  /** The provider's public authorization endpoint. */
+  readonly authorizeUrl: string;
+  /** The provider's public token endpoint. */
+  readonly tokenUrl: string;
+}
+
+/**
+ * Each guided-OAuth provider's defaults. Scopes verified against the providers' documentation:
+ *  - GitHub OAuth app: `repo` grants full repository access "including repository hooks", so it
+ *    already covers webhook management; adding `admin:repo_hook` would request nothing new.
+ *  - GitLab: an OAuth token reaches Git over HTTPS through `read_repository`/`write_repository`; the
+ *    project hooks API is a REST API and needs `api`, which GitLab documents as also covering Git over
+ *    HTTP only for personal access tokens — so the git scopes stay alongside it.
+ *  - Bitbucket Cloud: the repository hooks endpoints require the `webhook` scope
+ *    ("Read and modify your repositories' webhooks").
+ */
+const GIT_OAUTH_PROVIDER_DEFAULTS: Readonly<Record<GitOAuthProviderName, GitOAuthProviderDefaults>> = {
+  github: {
+    envPrefix: 'GITHUB',
+    gitScopes: ['repo'],
+    webhookScopes: [],
+    authorizeUrl: 'https://github.com/login/oauth/authorize',
+    tokenUrl: 'https://github.com/login/oauth/access_token',
+  },
+  gitlab: {
+    envPrefix: 'GITLAB',
+    gitScopes: ['read_repository', 'write_repository'],
+    webhookScopes: ['api'],
+    authorizeUrl: 'https://gitlab.com/oauth/authorize',
+    tokenUrl: 'https://gitlab.com/oauth/token',
+  },
+  bitbucket: {
+    envPrefix: 'BITBUCKET',
+    gitScopes: ['repository', 'repository:write'],
+    webhookScopes: ['webhook'],
+    authorizeUrl: 'https://bitbucket.org/site/oauth2/authorize',
+    tokenUrl: 'https://bitbucket.org/site/oauth2/access_token',
+  },
+};
+
+/** The space-separated default scope string a provider requests: its git scopes, then its webhook scopes. */
+function defaultScopeString(defaults: GitOAuthProviderDefaults): string {
+  return [...defaults.gitScopes, ...defaults.webhookScopes].join(' ');
+}
+
+/** One {@link GitOAuthProviderConfig} convict schema fragment, built from the provider's defaults. */
+function gitOAuthProviderSchema(defaults: GitOAuthProviderDefaults): convict.Schema<GitOAuthProviderConfig> {
+  const { envPrefix } = defaults;
   return {
     clientId: {
       doc: "The OAuth app's client id. Empty (the default) means this provider's guided OAuth connect is unavailable — PAT connect is unaffected.",
@@ -126,21 +199,21 @@ function gitOAuthProviderSchema(input: {
       env: `ASCIIDOCOLLAB_GIT_OAUTH_${envPrefix}_REDIRECT_URI`,
     },
     scopes: {
-      doc: 'Space-separated OAuth scopes requested at the authorize step.',
+      doc: "Space-separated OAuth scopes requested at the authorize step. The defaults include the provider's webhook-management scope; without it an OAuth-connected repository gets no push webhook and falls back to periodic polling.",
       format: String,
-      default: defaultScopes,
+      default: defaultScopeString(defaults),
       env: `ASCIIDOCOLLAB_GIT_OAUTH_${envPrefix}_SCOPES`,
     },
     authorizeUrl: {
       doc: "The provider's authorization endpoint the browser is redirected to.",
       format: String,
-      default: defaultAuthorizeUrl,
+      default: defaults.authorizeUrl,
       env: `ASCIIDOCOLLAB_GIT_OAUTH_${envPrefix}_AUTHORIZE_URL`,
     },
     tokenUrl: {
       doc: "The provider's token endpoint the server exchanges `code` for an access token against. Overridable so a test can point it at a local mock.",
       format: String,
-      default: defaultTokenUrl,
+      default: defaults.tokenUrl,
       env: `ASCIIDOCOLLAB_GIT_OAUTH_${envPrefix}_TOKEN_URL`,
     },
   };
@@ -156,7 +229,7 @@ export const gitSchema: convict.Schema<GitConfig> = {
   },
   egress: {
     allowedHosts: {
-      doc: 'Comma-separated hostnames git-worker containers are permitted to reach at the network layer. Defaults cover the supported providers (GitHub, GitLab, Bitbucket); extend for a self-hosted remote.',
+      doc: 'Comma-separated hostnames git-worker containers are permitted to reach at the network layer. Defaults cover the hosted providers (GitHub, GitLab.com, Bitbucket Cloud); add the host of a self-hosted remote such as Bitbucket Data Center.',
       format: 'comma-separated-strings',
       default: DEFAULT_ALLOWED_GIT_HOSTS,
       env: 'ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS',
@@ -232,6 +305,26 @@ export const gitSchema: convict.Schema<GitConfig> = {
       env: 'ASCIIDOCOLLAB_GIT_WORKER_TLS_CA',
     },
   },
+  webhook: {
+    maxBodyBytes: {
+      doc: 'Largest provider-webhook delivery body (bytes) the API accepts. Push payloads are a few KiB; GitHub caps its own at 25 MiB, but anything this endpoint needs fits well inside the default.',
+      format: 'positive-int',
+      default: 2_097_152, // 2 MiB
+      env: 'ASCIIDOCOLLAB_GIT_WEBHOOK_MAX_BODY_BYTES',
+    },
+    rateLimitMax: {
+      doc: 'Maximum provider-webhook deliveries per client IP per window. Providers deliver from a small pool of addresses, so this is per provider in practice — keep it well above your busiest push rate.',
+      format: 'positive-int',
+      default: 300,
+      env: 'ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_MAX',
+    },
+    rateLimitWindow: {
+      doc: 'Provider-webhook rate limit window in milliseconds.',
+      format: 'positive-int',
+      default: 60_000,
+      env: 'ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_WINDOW',
+    },
+  },
   oauth: {
     stateEncryptionKey: {
       doc: 'AES-256-GCM key (base64, 32 bytes) encrypting the OAuth guided-connect `state` parameter. Empty unless at least one provider below is configured (openssl rand -base64 32).',
@@ -240,28 +333,18 @@ export const gitSchema: convict.Schema<GitConfig> = {
       sensitive: true,
       env: 'ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY',
     },
-    github: gitOAuthProviderSchema({
-      envPrefix: 'GITHUB',
-      defaultScopes: 'repo',
-      defaultAuthorizeUrl: 'https://github.com/login/oauth/authorize',
-      defaultTokenUrl: 'https://github.com/login/oauth/access_token',
-    }),
-    gitlab: gitOAuthProviderSchema({
-      envPrefix: 'GITLAB',
-      defaultScopes: 'read_repository write_repository',
-      defaultAuthorizeUrl: 'https://gitlab.com/oauth/authorize',
-      defaultTokenUrl: 'https://gitlab.com/oauth/token',
-    }),
-    bitbucket: gitOAuthProviderSchema({
-      envPrefix: 'BITBUCKET',
-      defaultScopes: 'repository repository:write',
-      defaultAuthorizeUrl: 'https://bitbucket.org/site/oauth2/authorize',
-      defaultTokenUrl: 'https://bitbucket.org/site/oauth2/access_token',
-    }),
+    github: gitOAuthProviderSchema(GIT_OAUTH_PROVIDER_DEFAULTS.github),
+    gitlab: gitOAuthProviderSchema(GIT_OAUTH_PROVIDER_DEFAULTS.gitlab),
+    bitbucket: gitOAuthProviderSchema(GIT_OAUTH_PROVIDER_DEFAULTS.bitbucket),
   },
 };
 
-/** Provider keys `GitConfig.oauth` carries — the ones the guided OAuth connect flow supports. */
+/**
+ * Provider keys `GitConfig.oauth` carries — the ones the guided OAuth connect flow supports.
+ * Bitbucket Data Center is deliberately absent: its OAuth 2.0 provider is per instance, and
+ * Atlassian documents its access tokens for the REST API only (Bearer), not for git over HTTPS, so a
+ * Data Center remote is connected with an HTTP access token instead.
+ */
 export const GIT_OAUTH_PROVIDER_NAMES = ['github', 'gitlab', 'bitbucket'] as const;
 
 /** One of the guided OAuth connect flow's supported providers. */

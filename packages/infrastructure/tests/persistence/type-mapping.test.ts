@@ -240,7 +240,7 @@ describe('Type mapping round-trip', () => {
       const project = createTestProject();
       await projectRepo.save(project);
 
-      for (const p of ['github' as const, 'gitlab' as const, 'bitbucket' as const]) {
+      for (const p of ['github', 'gitlab', 'bitbucket', 'bitbucket-datacenter']) {
         const repo = createTestGitRepository(project.id, {
           provider: GitProvider.create(p),
           remoteUrl: `https://${p}.com/test/repo`,

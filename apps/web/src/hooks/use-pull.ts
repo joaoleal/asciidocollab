@@ -45,6 +45,11 @@ export interface UsePull {
   pending: boolean;
   /** The outcome message from the most recent pull attempt that did not simply succeed, or null. */
   message: PullMessage | null;
+  /**
+   * Dismisses `message`. The caller uses it once a paused pull is completed or undone in the conflict
+   * panel, which this hook never hears about, so its "paused" message would otherwise stay.
+   */
+  clearMessage: () => void;
   /** Starts a pull; opens the confirm dialog instead of erroring when open files block it. */
   start: () => void;
   /**
@@ -151,5 +156,7 @@ export function usePull(projectId: string, onSucceeded: () => void, onPaused?: (
     };
   }, [operationId, projectId, onSucceeded, onPaused]);
 
-  return { confirmOpen, closeConfirm, handleConfirmed, pending, message, start, openPreview };
+  const clearMessage = useCallback(() => setMessage(null), []);
+
+  return { confirmOpen, closeConfirm, handleConfirmed, pending, message, clearMessage, start, openPreview };
 }

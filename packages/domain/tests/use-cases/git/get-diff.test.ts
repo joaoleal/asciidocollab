@@ -1,6 +1,7 @@
 import { GetDiffUseCase } from '../../../src/use-cases/git/get-diff';
 import { RepositoryNotConnectedError } from '../../../src/errors/git/repository-not-connected';
 import { GitCommandFailedError } from '../../../src/errors/git/git-command-failed';
+import { ValidationError } from '../../../src/errors/common/validation-error';
 import { GitRepository } from '../../../src/entities/git-repository';
 import { FileNode } from '../../../src/entities/file-node';
 import { Document } from '../../../src/entities/document';
@@ -160,6 +161,38 @@ describe('GetDiffUseCase', () => {
       path: OPEN_PATH,
       currentContent: { path: OPEN_PATH, content: LIVE_TEXT },
     });
+  });
+
+  test("a file-tree path's leading slash is stripped, so an open file still gets its live-content diff", async () => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedDiff(PROJECT_ID, { unified: 'live diff' });
+
+    const result = await harness.useCase.execute({ projectId: PROJECT_ID, path: '/' + OPEN_PATH });
+
+    expect(result.success).toBe(true);
+    expect(harness.commandRunner.diffCalls).toHaveLength(1);
+    expect(harness.commandRunner.diffCalls[0].input).toEqual({
+      path: OPEN_PATH,
+      currentContent: { path: OPEN_PATH, content: LIVE_TEXT },
+    });
+  });
+
+  test("a commit-vs-commit diff strips the path's leading slash too", async () => {
+    const harness = await buildHarness();
+
+    await harness.useCase.execute({ projectId: PROJECT_ID, path: '/' + OPEN_PATH, from: 'aaa111', to: 'bbb222' });
+
+    expect(harness.commandRunner.diffCalls[0].input).toEqual({ path: OPEN_PATH, from: 'aaa111', to: 'bbb222' });
+  });
+
+  test('a path that climbs out of the repository is refused with ValidationError, and diff is never called', async () => {
+    const harness = await buildHarness();
+
+    const result = await harness.useCase.execute({ projectId: PROJECT_ID, path: 'chapters/../../outside.adoc' });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+    expect(harness.commandRunner.diffCalls).toHaveLength(0);
   });
 
   test('uncommitted mode with a dormant (not open) file diffs plainly, with no currentContent override', async () => {

@@ -296,10 +296,14 @@ export function useAsciidocPreview({
           // downstream ever parses this HTML again, and the nodes go straight into the document: no
           // serialization of the rendered tree happens on this path at all, because nothing on screen
           // is waiting on the string it would produce.
-          const sanitized = DOMPurify.sanitize(result.html, {
-            ...SANITIZE_PROFILE,
-            RETURN_DOM_FRAGMENT: true,
-          });
+          // DOMPurify answers null when it cannot parse the input at all. Nothing it could not vet may
+          // reach the screen, and leaving the previous render up would claim it still describes the
+          // document, so an unparseable render clears the preview.
+          const sanitized =
+            DOMPurify.sanitize(result.html, {
+              ...SANITIZE_PROFILE,
+              RETURN_DOM_FRAGMENT: true,
+            }) ?? document.createDocumentFragment();
           const output = outputReference.current;
           if (output !== null) {
             // Patch what is on screen into the shape of this render instead of replacing it, so the

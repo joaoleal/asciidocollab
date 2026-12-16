@@ -16,8 +16,7 @@
 // `import()` afterward (see `tests/jest-esm.d.ts` and `tests/index.test.ts` for the same pattern).
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GitOperationId, ProjectId } from '@asciidocollab/domain';
@@ -25,6 +24,7 @@ import * as RealRunGitCommand from '../../src/git/run-git-command.js';
 import type { GitCommandResult, GitCommandSpec } from '../../src/git/run-git-command.js';
 import { FilesystemConflictStageStore } from '../../src/git/filesystem-conflict-stage-store.js';
 import { commitAll, createTemporaryStorageRootWithProject } from '../helpers/temporary-git-repo.js';
+import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -89,7 +89,7 @@ async function setupCleanlySwitchableBranch(projectId: string): Promise<{ storag
 
 /** A fresh `FilesystemConflictStageStore` rooted OUTSIDE every project's working tree. */
 async function createTemporaryConflictStageStore(): Promise<FilesystemConflictStageStore> {
-  const root = await mkdtemp(path.join(tmpdir(), 'git-worker-test-conflict-store-'));
+  const root = await createTestTemporaryDirectory('git-worker-test-conflict-store-');
   return new FilesystemConflictStageStore(root);
 }
 
@@ -141,13 +141,13 @@ describe('MergeConflictOps.merge (prune deferred past the fallible post-merge ta
     expect(priorWritten.success).toBe(true);
 
     // Fail the `rev-parse HEAD` that reads `postMergeHead` — the first step of the tail the fix moved
-    // the prune past. With no flush, `rev-parse HEAD` is called exactly 3 times in the clean-merge
-    // path (preOpHead, preMergeHead, postMergeHead), so the 3rd occurrence is the one to fail.
+    // the prune past. With nothing uncommitted, `rev-parse HEAD` is called exactly 2 times in the
+    // clean-merge path (preOpHead, postMergeHead), so the 2nd occurrence is the one to fail.
     jest.unstable_mockModule(RUN_GIT_COMMAND_MODULE, () => ({
       ...RealRunGitCommand,
       runGitCommand: createFailOnNthMatchRunGitCommand(
         (spec) => spec.command === 'rev-parse' && (spec.flags ?? []).includes('HEAD'),
-        3,
+        2,
       ),
     }));
     const { MergeConflictOps } = await import('../../src/git/merge-conflict-ops.js');

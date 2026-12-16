@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { GIT_ACCOUNT_USERNAME_MAX_LENGTH, GIT_SERVER_URL_MAX_LENGTH } from '@asciidocollab/shared';
 import { randomUUID } from 'crypto';
 import {
   DomainError,
@@ -15,12 +16,19 @@ import { enqueueGitOperation } from '../../../lib/git-enqueue';
 
 /** Body accepted by `POST /projects/:projectId/git/initialize`. */
 interface GitInitializeBody {
-  /** The git hosting provider, e.g. `'github'`, `'gitlab'`, or `'bitbucket'`. */
+  /** The git hosting provider: `'github'`, `'gitlab'`, `'bitbucket'` (Cloud), or `'bitbucket-datacenter'`. */
   provider: string;
   /** The remote repository's URL. Must currently be empty — this seeds it from the project. */
   remoteUrl: string;
   /** The plaintext access token to authenticate with. Never echoed back or logged. */
   token: string;
+  /** The account username a Bitbucket Data Center personal token belongs to. Never echoed back or logged. */
+  accountUsername?: string;
+  /**
+   * The Bitbucket Data Center server base URL the remote lives under (`https://host[/context]`);
+   * required for `bitbucket-datacenter`, ignored for every other provider.
+   */
+  serverUrl?: string;
   /** The branch to initialize on. Defaults to `'main'` when omitted. */
   branch?: string;
 }
@@ -83,6 +91,8 @@ export async function gitInitializeRoutes(app: FastifyInstance): Promise<void> {
             provider: { type: 'string' },
             remoteUrl: { type: 'string', minLength: 1 },
             token: { type: 'string', minLength: 1 },
+            accountUsername: { type: 'string', maxLength: GIT_ACCOUNT_USERNAME_MAX_LENGTH },
+            serverUrl: { type: 'string', minLength: 1, maxLength: GIT_SERVER_URL_MAX_LENGTH },
             branch: { type: 'string', minLength: 1 },
           },
         },
@@ -100,8 +110,14 @@ export async function gitInitializeRoutes(app: FastifyInstance): Promise<void> {
       const { remoteUrl, token, branch } = request.body;
 
       let provider: GitProvider;
+      let accountUsername: string | null;
+      let serverUrl: string | null;
       try {
         provider = GitProvider.create(request.body.provider);
+        accountUsername = provider.accountUsernameFor(request.body.accountUsername);
+        // A Data Center connection names its own server; the repository URL must sit under it. Checked
+        // here, before any row is written, so a bad pair never leaves a placeholder behind.
+        serverUrl = provider.serverUrlFor(request.body.serverUrl, remoteUrl);
       } catch (error) {
         if (error instanceof DomainError) {
           return sendGitErrorResponse(reply, error.name);
@@ -147,7 +163,13 @@ export async function gitInitializeRoutes(app: FastifyInstance): Promise<void> {
         if (!gitCredentialStore) {
           throw new Error('Git credential store is not configured');
         }
-        await gitCredentialStore.save(projectId, { token, provider, createdByUserId: actorId });
+        await gitCredentialStore.save(projectId, {
+          token,
+          provider,
+          createdByUserId: actorId,
+          accountUsername,
+          serverUrl,
+        });
 
         // Enqueue the actual init/commit/push. The git-worker claims this operation later,
         // decrypts the credential, and runs `InitializeRepositoryUseCase` against the rows written

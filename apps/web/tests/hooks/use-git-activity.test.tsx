@@ -147,3 +147,37 @@ describe('useGitActivity', () => {
     await waitFor(() => expect(mockGetActiveGitOperation).toHaveBeenCalledWith('proj2'));
   });
 });
+
+describe('useGitActivity while the tab is hidden', () => {
+  let visibility: DocumentVisibilityState = 'visible';
+  beforeEach(() => {
+    visibility = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  });
+  afterEach(() => {
+    visibility = 'visible';
+  });
+
+  it('does not poll while hidden, and reads at once when the tab becomes visible again', async () => {
+    renderHook(() => useGitActivity('proj1', true));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockGetActiveGitOperation).toHaveBeenCalledTimes(1);
+
+    visibility = 'hidden';
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      jest.advanceTimersByTime(20_000);
+      await Promise.resolve();
+    });
+    expect(mockGetActiveGitOperation).toHaveBeenCalledTimes(1);
+
+    visibility = 'visible';
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await Promise.resolve();
+    });
+    expect(mockGetActiveGitOperation).toHaveBeenCalledTimes(2);
+  });
+});

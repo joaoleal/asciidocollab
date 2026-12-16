@@ -21,6 +21,7 @@ function cleanStatus(): GitWorkerStatusData {
     currentBranch: 'main',
     changes: [],
     syncStatus: 'UP_TO_DATE',
+    provider: 'github',
     defaultBranch: 'main',
     lastKnownRemoteHead: 'abc123',
     lastSyncAt: null,
@@ -198,7 +199,23 @@ describe('POST /projects/:projectId/git/checkout', () => {
     await app.close();
   });
 
-  it('checks uncommitted changes BEFORE the open-files gate', async () => {
+  it('lists the single unacknowledged condition in the 409 details', async () => {
+    const dirty = buildHarness({ statusResult: { ok: true, data: dirtyStatus() } });
+    const dirtyApp = await dirty.build();
+    const open = buildHarness({ activeDocumentIds: [DocumentId.create(randomUUID())] });
+    const openApp = await open.build();
+
+    const dirtyResponse = await checkout(dirtyApp, PROJECT_ID, { name: 'feature/x' });
+    const openResponse = await checkout(openApp, PROJECT_ID, { name: 'feature/x' });
+
+    expect(dirtyResponse.json().error.details).toEqual({ requiredConfirmations: ['uncommitted_changes'] });
+    expect(openResponse.json().error.details).toEqual({ requiredConfirmations: ['open_files_need_confirm'] });
+
+    await dirtyApp.close();
+    await openApp.close();
+  });
+
+  it('reports BOTH conditions in one 409 when the tree is dirty and files are open, so one confirmation can cover them', async () => {
     const { build, enqueue, findActiveDocumentIds } = buildHarness({
       statusResult: { ok: true, data: dirtyStatus() },
       activeDocumentIds: [DocumentId.create(randomUUID())],
@@ -208,8 +225,74 @@ describe('POST /projects/:projectId/git/checkout', () => {
     const response = await checkout(app, PROJECT_ID, { name: 'feature/x' });
 
     expect(response.statusCode).toBe(409);
-    expect(response.json()).toMatchObject({ error: { code: 'uncommitted_changes' } });
+    const { error } = response.json();
+    // The primary code stays the first condition checked, so a caller reading only `code` still
+    // recognises the refusal as a confirmation request.
+    expect(error.code).toBe('uncommitted_changes');
+    expect(error.details).toEqual({ requiredConfirmations: ['uncommitted_changes', 'open_files_need_confirm'] });
+    expect(error.message).toMatch(/uncommitted/i);
+    expect(error.message).toMatch(/open/i);
+    expect(findActiveDocumentIds).toHaveBeenCalledTimes(1);
+    expect(enqueue).not.toHaveBeenCalled();
+
+    await app.close();
+  });
+
+  it('enqueues a dirty tree with open files once BOTH acknowledgements are sent together', async () => {
+    const { build, enqueue, getStatus, findActiveDocumentIds } = buildHarness({
+      statusResult: { ok: true, data: dirtyStatus() },
+      activeDocumentIds: [DocumentId.create(randomUUID())],
+    });
+    const app = await build();
+
+    const response = await checkout(app, PROJECT_ID, {
+      name: 'feature/x',
+      stashLocal: true,
+      confirmAffectsOpenFiles: true,
+    });
+
+    expect(response.statusCode).toBe(202);
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    // Every acknowledged condition is skipped outright rather than re-read.
+    expect(getStatus).not.toHaveBeenCalled();
     expect(findActiveDocumentIds).not.toHaveBeenCalled();
+
+    await app.close();
+  });
+
+  it('still refuses with open_files_need_confirm when only stashLocal was acknowledged', async () => {
+    const { build, enqueue } = buildHarness({
+      statusResult: { ok: true, data: dirtyStatus() },
+      activeDocumentIds: [DocumentId.create(randomUUID())],
+    });
+    const app = await build();
+
+    const response = await checkout(app, PROJECT_ID, { name: 'feature/x', stashLocal: true });
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error).toMatchObject({
+      code: 'open_files_need_confirm',
+      details: { requiredConfirmations: ['open_files_need_confirm'] },
+    });
+    expect(enqueue).not.toHaveBeenCalled();
+
+    await app.close();
+  });
+
+  it('still refuses with uncommitted_changes when only the open-files acknowledgement was sent', async () => {
+    const { build, enqueue } = buildHarness({
+      statusResult: { ok: true, data: dirtyStatus() },
+      activeDocumentIds: [DocumentId.create(randomUUID())],
+    });
+    const app = await build();
+
+    const response = await checkout(app, PROJECT_ID, { name: 'feature/x', confirmAffectsOpenFiles: true });
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error).toMatchObject({
+      code: 'uncommitted_changes',
+      details: { requiredConfirmations: ['uncommitted_changes'] },
+    });
     expect(enqueue).not.toHaveBeenCalled();
 
     await app.close();

@@ -2,6 +2,7 @@ import type {
   CollaborativeContentEditor,
   CollaborativeContentReader,
   CollaborativeContentWriter,
+  CollaborativeWritebackFlusher,
   ContentReplacement,
   ProjectId,
   YjsStateId,
@@ -17,6 +18,16 @@ export const COLLAB_READ_CONTENT_PATH = '/internal/collab/read-content';
 
 /** Path of the internal apply-full-content endpoint on the collaboration server. */
 export const COLLAB_APPLY_FULL_CONTENT_PATH = '/internal/collab/apply-full-content';
+
+/** Path of the internal flush-writebacks endpoint on the collaboration server. */
+export const COLLAB_FLUSH_WRITEBACKS_PATH = '/internal/collab/flush-writebacks';
+
+/**
+ * Timeout for a flush-writebacks request. Deliberately far shorter than the general request timeout:
+ * git status awaits this flush on every poll, and the flush is best-effort, so a stalled collaboration
+ * server may delay status by a moment but never by seconds.
+ */
+export const COLLAB_FLUSH_WRITEBACKS_TIMEOUT_MS = 1500;
 
 // Strip trailing '/' characters. Linear-time (no regex) to keep it ReDoS-free; equivalent to
 // `s.replace(/\/+$/, '')`.
@@ -41,14 +52,19 @@ export interface HttpCollaborativeContentEditorConfig {
 }
 
 /**
- * {@link CollaborativeContentEditor} + {@link CollaborativeContentReader} implementation that
+ * {@link CollaborativeContentEditor} + {@link CollaborativeContentReader} +
+ * {@link CollaborativeContentWriter} + {@link CollaborativeWritebackFlusher} implementation that
  * delegates to the collaboration server over an internal HTTP call. The collab server owns the live
- * Yjs documents, so it is the only process that can apply an edit to — or read the current text of —
- * the source of truth (via `openDirectConnection`); this adapter is the api-side client that asks it
- * to. Transport-only — it carries no business logic.
+ * Yjs documents, so it is the only process that can apply an edit to — read the current text of, or
+ * force the write-back of — the source of truth; this adapter is the client that asks it to.
+ * Transport-only — it carries no business logic.
  */
 export class HttpCollaborativeContentEditor
-  implements CollaborativeContentEditor, CollaborativeContentReader, CollaborativeContentWriter
+  implements
+    CollaborativeContentEditor,
+    CollaborativeContentReader,
+    CollaborativeContentWriter,
+    CollaborativeWritebackFlusher
 {
   private readonly fetchImpl: typeof globalThis.fetch;
 
@@ -65,9 +81,10 @@ export class HttpCollaborativeContentEditor
    * @param path - The endpoint path (such as apply-edits or read-content).
    * @param body - The JSON-serialisable request body.
    * @param label - Short operation name used in the not-ok error message.
+   * @param timeoutMs - Per-call timeout overriding the configured one.
    * @returns The response on a 2xx, or an error (transport failure or non-2xx).
    */
-  private async post(path: string, body: unknown, label: string): Promise<Result<Response, Error>> {
+  private async post(path: string, body: unknown, label: string, timeoutMs?: number): Promise<Result<Response, Error>> {
     const url = `${stripTrailingSlashes(this.config.baseUrl)}${path}`;
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     if (this.config.secret) headers['x-collab-internal-secret'] = this.config.secret;
@@ -77,7 +94,7 @@ export class HttpCollaborativeContentEditor
         method: 'POST',
         headers,
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(this.config.timeoutMs ?? 5000),
+        signal: AbortSignal.timeout(timeoutMs ?? this.config.timeoutMs ?? 5000),
       });
       if (!response.ok) {
         return { success: false, error: new Error(`${label} failed with status ${response.status}`) };
@@ -139,6 +156,19 @@ export class HttpCollaborativeContentEditor
       COLLAB_APPLY_FULL_CONTENT_PATH,
       { projectId: projectId.value, yjsStateId: yjsStateId.value, content: targetContent },
       'apply-full-content',
+    );
+    if (!posted.success) return posted;
+
+    return { success: true, value: undefined };
+  }
+
+  /** Asks the collab server to run the project's pending write-backs now (short, best-effort timeout). */
+  async flushPendingWritebacks(projectId: ProjectId): Promise<Result<void, Error>> {
+    const posted = await this.post(
+      COLLAB_FLUSH_WRITEBACKS_PATH,
+      { projectId: projectId.value },
+      'flush-writebacks',
+      COLLAB_FLUSH_WRITEBACKS_TIMEOUT_MS,
     );
     if (!posted.success) return posted;
 

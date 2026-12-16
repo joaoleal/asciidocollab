@@ -43,6 +43,8 @@ interface Harness {
 interface HarnessOptions {
   role?: string | null;
   connected?: boolean;
+  /** The provider the connected repository link records. Defaults to GitHub. */
+  provider?: string;
 }
 
 function makeLogger(): Logger & { warnCalls: { message: string; meta?: Record<string, unknown> }[] } {
@@ -56,7 +58,7 @@ function makeLogger(): Logger & { warnCalls: { message: string; meta?: Record<st
 }
 
 async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
-  const { role = 'editor', connected = true } = options;
+  const { role = 'editor', connected = true, provider = 'github' } = options;
 
   const memberRepo = await memberRepoWithRole(role);
   const auditRepo = new InMemoryAuditLogRepository();
@@ -69,7 +71,7 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
       new GitRepository(
         GitRepositoryId.create('550e8400-e29b-41d4-a716-446655440099'),
         PROJECT_ID,
-        GitProvider.create('github'),
+        GitProvider.create(provider),
         REMOTE_URL,
         PROJECT_ID.value,
         CURRENT_BRANCH,
@@ -89,6 +91,29 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
 }
 
 describe('PushChangesUseCase', () => {
+  test.each([
+    ['bitbucket-datacenter', 'jsmith', 'jsmith'],
+    ['bitbucket-datacenter', null, 'x-token-auth'],
+    ['bitbucket', 'jsmith', 'x-token-auth'],
+    ['gitlab', null, 'oauth2'],
+  ])('pushes to a %s remote (stored account username %j) presenting the token as %s', async (provider, accountUsername, expected) => {
+    const harness = await buildHarness({ provider });
+    harness.commandRunner.seedPush(PROJECT_ID, { headCommit: NEW_HEAD });
+
+    await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, token: TOKEN, accountUsername });
+
+    expect(harness.commandRunner.pushCalls.map((call) => call.input.username)).toEqual([expected]);
+  });
+
+  test('pushes to a Bitbucket Data Center remote carrying the stored server URL', async () => {
+    const harness = await buildHarness({ provider: 'bitbucket-datacenter' });
+    harness.commandRunner.seedPush(PROJECT_ID, { headCommit: NEW_HEAD });
+
+    await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, token: TOKEN, serverUrl: 'https://bitbucket.corp.example' });
+
+    expect(harness.commandRunner.pushCalls.map((call) => call.input.serverUrl)).toEqual(['https://bitbucket.corp.example']);
+  });
+
   test('pushes the current branch and updates the repository link to UP_TO_DATE with the new head', async () => {
     const harness = await buildHarness();
     harness.commandRunner.seedPush(PROJECT_ID, { headCommit: NEW_HEAD });
@@ -104,6 +129,7 @@ describe('PushChangesUseCase', () => {
     expect(harness.commandRunner.pushCalls[0].input).toEqual({
       remoteUrl: REMOTE_URL,
       token: TOKEN,
+      username: 'x-access-token',
       branch: CURRENT_BRANCH,
     });
 

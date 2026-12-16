@@ -1,0 +1,122 @@
+import https from 'node:https';
+import { readFile } from 'node:fs/promises';
+import { rootCertificates } from 'node:tls';
+import type { LookupAddress } from 'node:dns';
+
+/** Responses larger than this are not read — no answer this worker expects comes close. */
+const MAX_RESPONSE_BYTES = 1024 * 1024;
+
+/** One HTTPS request sent to an address this worker already resolved and vetted. */
+export interface PinnedHttpsRequest {
+  /** The absolute `https:` URL; its host is presented for SNI and certificate verification. */
+  readonly url: string;
+  /** The vetted address to connect to, whatever DNS would answer for the URL's host now. */
+  readonly address: string;
+  /** The HTTP method. */
+  readonly method: 'GET' | 'POST' | 'DELETE';
+  /** Request headers. */
+  readonly headers?: Readonly<Record<string, string>>;
+  /** A request body, or none. */
+  readonly body?: string;
+  /** Abandons the request after this long. */
+  readonly timeoutMs: number;
+}
+
+/** What a pinned request answered: its status and body text (cut off past 1 MiB). */
+export interface PinnedHttpsResponse {
+  /** The HTTP status. */
+  readonly status: number;
+  /** The response body, or empty when it was larger than the limit. */
+  readonly bodyText: string;
+}
+
+/** Sends one {@link PinnedHttpsRequest}; rejects on any transport or TLS failure. */
+export type PinnedHttpsTransport = (request: PinnedHttpsRequest) => Promise<PinnedHttpsResponse>;
+
+/**
+ * The trust store for pinned requests: the platform's roots plus the operator's private CA bundle
+ * (`ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH`) — the same CAs git itself trusts. Node's `ca` option REPLACES
+ * the default roots, so they are listed explicitly.
+ *
+ * @param caBundlePath - The configured CA bundle path, or null/empty for none.
+ * @returns The certificate list to verify servers against.
+ */
+export async function loadTrustedCertificates(caBundlePath: string | null): Promise<readonly string[]> {
+  if (caBundlePath === null || caBundlePath.length === 0) return rootCertificates;
+  return [...rootCertificates, await readFile(caBundlePath, 'utf8')];
+}
+
+/** The IP family of a literal, as `dns.lookup` reports it. */
+function familyOf(address: string): 4 | 6 {
+  return address.includes(':') ? 6 : 4;
+}
+
+/**
+ * Builds the transport that sends an HTTPS request to an ALREADY-VETTED address, so the connection
+ * cannot be steered elsewhere by a second DNS answer (DNS rebinding): the socket's hostname lookup is
+ * replaced by one that only ever returns `address`. TLS is still verified against the URL's own host
+ * name, redirects are never followed (Node's `https` does not follow them at all), and the body is
+ * capped.
+ *
+ * @param trustedCertificates - The certificates to verify the server against (see
+ *   {@link loadTrustedCertificates}).
+ * @returns A sender that rejects on any transport or TLS failure and resolves with status and body.
+ */
+export function createPinnedHttpsTransport(trustedCertificates: readonly string[]): PinnedHttpsTransport {
+  return (request) =>
+    new Promise((resolve, reject) => {
+      const url = new URL(request.url);
+      if (url.protocol !== 'https:') {
+        reject(new Error('Pinned requests are HTTPS only'));
+        return;
+      }
+      const family = familyOf(request.address);
+      const pinnedLookup = (
+        _hostname: string,
+        options: { all?: boolean },
+        callback: (error: Error | null, address: string | LookupAddress[], family?: number) => void,
+      ): void => {
+        if (options.all) callback(null, [{ address: request.address, family }]);
+        else callback(null, request.address, family);
+      };
+      const outgoing = https.request(
+        {
+          protocol: 'https:',
+          hostname: url.hostname,
+          port: url.port === '' ? 443 : Number(url.port),
+          path: `${url.pathname}${url.search}`,
+          method: request.method,
+          headers: request.headers,
+          servername: url.hostname.startsWith('[') ? undefined : url.hostname,
+          ca: [...trustedCertificates],
+          rejectUnauthorized: true,
+          lookup: pinnedLookup,
+          agent: false,
+          timeout: request.timeoutMs,
+        },
+        (response) => {
+          const chunks: Buffer[] = [];
+          let size = 0;
+          let oversized = false;
+          response.on('data', (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > MAX_RESPONSE_BYTES) {
+              oversized = true;
+              response.destroy();
+              return;
+            }
+            chunks.push(chunk);
+          });
+          const finish = (): void =>
+            resolve({ status: response.statusCode ?? 0, bodyText: oversized ? '' : Buffer.concat(chunks).toString('utf8') });
+          response.on('end', finish);
+          response.on('close', finish);
+          response.on('error', reject);
+        },
+      );
+      outgoing.on('timeout', () => outgoing.destroy(new Error('Pinned request timed out')));
+      outgoing.on('error', reject);
+      if (request.body !== undefined) outgoing.write(request.body);
+      outgoing.end();
+    });
+}

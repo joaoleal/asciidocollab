@@ -34,6 +34,12 @@ export interface PdfExportButtonProperties {
   disabled?: boolean;
   /** Extra design-token classes merged onto the button's root element. */
   className?: string;
+  /**
+   * Header mode: below the `2xl` breakpoint the idle label collapses to the icon (named and
+   * tooltipped "Export to PDF" at every width), and progress text is truncated with the full phase in its
+   * tooltip, so a crowded header never overflows.
+   */
+  compact?: boolean;
 }
 
 /** A design-token-styled "Export to PDF" action with a cold-start/phase spinner. */
@@ -43,6 +49,7 @@ export function PdfExportButton({
   phase,
   disabled = false,
   className,
+  compact = false,
 }: PdfExportButtonProperties) {
   const progressLabel = phase ? PHASE_LABELS[phase] : COLD_START_LABEL;
 
@@ -53,19 +60,21 @@ export function PdfExportButton({
       onClick={onExport}
       disabled={disabled || isExporting}
       aria-busy={isExporting}
-      className={cn("gap-2", className)}
+      aria-label={compact && !isExporting ? IDLE_LABEL : undefined}
+      title={compact ? (isExporting ? progressLabel : IDLE_LABEL) : undefined}
+      className={cn("gap-2", compact && "px-2 2xl:px-4", className)}
     >
       {isExporting ? (
         <>
           <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
-          <span role="status" className="text-muted-foreground">
+          <span role="status" className={cn("text-muted-foreground", compact && "max-w-[9rem] truncate")}>
             {progressLabel}
           </span>
         </>
       ) : (
         <>
           <FileDown className="h-4 w-4" aria-hidden="true" />
-          {IDLE_LABEL}
+          <span className={compact ? "hidden 2xl:inline" : undefined}>{IDLE_LABEL}</span>
         </>
       )}
     </Button>

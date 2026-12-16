@@ -28,27 +28,27 @@ function buildLoop(overrides: {
   gitOperationRepository?: InMemoryGitOperationRepository;
   auditLogRepository?: InMemoryAuditLogRepository;
   handlers?: GitOperationHandlerRegistry;
-  ensureCleanWorkingTree?: jest.Mock;
+  recoverWorkingTree?: jest.Mock;
   pollIntervalMs?: number;
   heartbeatIntervalMs?: number;
   staleHeartbeatAfterMs?: number;
 }) {
   const gitOperationRepository = overrides.gitOperationRepository ?? new InMemoryGitOperationRepository();
   const auditLogRepository = overrides.auditLogRepository ?? new InMemoryAuditLogRepository();
-  const ensureCleanWorkingTree = overrides.ensureCleanWorkingTree ?? jest.fn(async () => {});
+  const recoverWorkingTree = overrides.recoverWorkingTree ?? jest.fn(async () => {});
 
   const loop = createGitWorkerLoop({
     gitOperationRepository,
     auditLogRepository,
     handlers: overrides.handlers ?? {},
-    ensureCleanWorkingTree,
+    recoverWorkingTree,
     logger,
     pollIntervalMs: overrides.pollIntervalMs ?? 10,
     heartbeatIntervalMs: overrides.heartbeatIntervalMs ?? 10,
     staleHeartbeatAfterMs: overrides.staleHeartbeatAfterMs ?? 30_000,
   });
 
-  return { loop, gitOperationRepository, auditLogRepository, ensureCleanWorkingTree };
+  return { loop, gitOperationRepository, auditLogRepository, recoverWorkingTree };
 }
 
 describe('git-worker run loop', () => {
@@ -98,10 +98,10 @@ describe('git-worker run loop', () => {
     }
   });
 
-  it('calls ensureCleanWorkingTree for the claimed operation before dispatching its handler', async () => {
+  it('recovers the claimed operation\'s working tree before dispatching its handler', async () => {
     const callOrder: string[] = [];
-    const ensureCleanWorkingTree = jest.fn(async () => {
-      callOrder.push('clean');
+    const recoverWorkingTree = jest.fn(async () => {
+      callOrder.push('recover');
     });
     const handlers: GitOperationHandlerRegistry = {
       COMMIT: async () => {
@@ -109,18 +109,67 @@ describe('git-worker run loop', () => {
         return { kind: 'succeeded' };
       },
     };
-    const { loop, gitOperationRepository } = buildLoop({ handlers, ensureCleanWorkingTree });
+    const { loop, gitOperationRepository } = buildLoop({ handlers, recoverWorkingTree });
     await gitOperationRepository.enqueue({ projectId, kind: 'COMMIT', triggeredByUserId: user });
 
     loop.start();
     try {
       await waitUntil(() => callOrder.length === 2);
-      expect(callOrder).toEqual(['clean', 'handler']);
-      expect(ensureCleanWorkingTree).toHaveBeenCalledTimes(1);
+      expect(callOrder).toEqual(['recover', 'handler']);
+      expect(recoverWorkingTree).toHaveBeenCalledTimes(1);
     } finally {
       await loop.stop();
     }
   });
+
+  // A refs-only operation reads and writes no working-tree content, so it has no use for the recovery
+  // step — and the background remote refresh enqueues a FETCH for every connected repository every
+  // sweep, so skipping it keeps that hot path to the fetch alone.
+  it.each(['FETCH', 'PUSH'] as const)(
+    'skips the working-tree recovery before a %s, which only touches refs',
+    async (kind) => {
+      const dispatched: string[] = [];
+      const handlers: GitOperationHandlerRegistry = {
+        [kind]: async () => {
+          dispatched.push(kind);
+          return { kind: 'succeeded' };
+        },
+      };
+      const { loop, gitOperationRepository, recoverWorkingTree } = buildLoop({ handlers });
+      await gitOperationRepository.enqueue({ projectId, kind, triggeredByUserId: user });
+
+      loop.start();
+      try {
+        await waitUntil(() => dispatched.length === 1);
+        expect(recoverWorkingTree).not.toHaveBeenCalled();
+      } finally {
+        await loop.stop();
+      }
+    },
+  );
+
+  it.each(['PULL', 'BRANCH_SWITCH', 'IMPORT', 'INITIALIZE'] as const)(
+    'recovers the working tree before a content-touching %s',
+    async (kind) => {
+      const dispatched: string[] = [];
+      const handlers: GitOperationHandlerRegistry = {
+        [kind]: async () => {
+          dispatched.push(kind);
+          return { kind: 'succeeded' };
+        },
+      };
+      const { loop, gitOperationRepository, recoverWorkingTree } = buildLoop({ handlers });
+      await gitOperationRepository.enqueue({ projectId, kind, triggeredByUserId: user });
+
+      loop.start();
+      try {
+        await waitUntil(() => dispatched.length === 1);
+        expect(recoverWorkingTree).toHaveBeenCalledTimes(1);
+      } finally {
+        await loop.stop();
+      }
+    },
+  );
 
   it('refreshes the heartbeat on an interval while a claimed job is running', async () => {
     const { promise: blocker, resolve: releaseHandler } = Promise.withResolvers<void>();
@@ -331,19 +380,20 @@ describe('git-worker run loop', () => {
     }
   });
 
-  it('sets FAILED with a safe error code when ensureCleanWorkingTree throws, never reaching the handler', async () => {
+  it('sets FAILED with a safe error code when the working-tree recovery throws, never reaching the handler', async () => {
     const handlerCalls: string[] = [];
     const handlers: GitOperationHandlerRegistry = {
-      PUSH: async (op) => {
+      // A content-landing kind: ref-only kinds (FETCH/PUSH) never run the recovery at all.
+      PULL: async (op) => {
         handlerCalls.push(op.id.value);
         return { kind: 'succeeded' };
       },
     };
-    const ensureCleanWorkingTree = jest.fn(async () => {
-      throw new Error('reset --hard failed: leaking internals should never reach the audit log');
+    const recoverWorkingTree = jest.fn(async () => {
+      throw new Error('merge --abort failed: leaking internals should never reach the audit log');
     });
-    const { loop, gitOperationRepository, auditLogRepository } = buildLoop({ handlers, ensureCleanWorkingTree });
-    await gitOperationRepository.enqueue({ projectId, kind: 'PUSH', triggeredByUserId: user });
+    const { loop, gitOperationRepository, auditLogRepository } = buildLoop({ handlers, recoverWorkingTree });
+    await gitOperationRepository.enqueue({ projectId, kind: 'PULL', triggeredByUserId: user });
 
     loop.start();
     try {
@@ -357,7 +407,7 @@ describe('git-worker run loop', () => {
 
     const logs = await auditLogRepository.findAll();
     expect(logs[0].action).toBe('git.operation_failed');
-    expect(logs[0].metadata.errorCode).toBe('ENSURE_CLEAN_WORKING_TREE_FAILED');
+    expect(logs[0].metadata.errorCode).toBe('WORKING_TREE_RECOVERY_FAILED');
     expect(handlerCalls).toEqual([]);
     expect(JSON.stringify(logs[0].metadata)).not.toContain('leaking internals');
   });

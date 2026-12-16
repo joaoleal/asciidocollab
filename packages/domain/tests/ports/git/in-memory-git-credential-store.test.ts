@@ -20,6 +20,23 @@ describe('InMemoryGitCredentialStore', () => {
     expect(found!.tokenHint).toBe('1234');
   });
 
+  it('reads back the account username stored with the token, and null when none was given', async () => {
+    const store = new InMemoryGitCredentialStore();
+    await store.save(projectId, {
+      token: 'token-1234',
+      provider: GitProvider.create('bitbucket-datacenter'),
+      createdByUserId,
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.corp.example',
+    });
+    await store.save(otherProjectId, { token: 'token-5678', provider, createdByUserId });
+
+    expect((await store.load(projectId))!.accountUsername).toBe('jsmith');
+    expect((await store.load(projectId))!.serverUrl).toBe('https://bitbucket.corp.example');
+    expect((await store.load(otherProjectId))!.accountUsername).toBeNull();
+    expect((await store.load(otherProjectId))!.serverUrl).toBeNull();
+  });
+
   it('returns null when reading a project with no stored credential', async () => {
     const store = new InMemoryGitCredentialStore();
 
@@ -65,6 +82,8 @@ describe('InMemoryGitCredentialStore', () => {
     expect(await store.load(otherProjectId)).toEqual({
       encryptedToken: 'encrypted:token-two-2222',
       tokenHint: '2222',
+      accountUsername: null,
+      serverUrl: null,
     });
   });
 

@@ -2,7 +2,8 @@
 
 /**
  * Editor-only header affordance: shows the project's current branch, lists every local branch in a
- * dropdown with a switch action on each, and offers a "New branch…" dialog to create one. The
+ * dropdown with a switch action on each, and offers a "New branch…" dialog to create one — and, by
+ * default, switch to it through the same `onSwitch` flow a picked branch takes. The
  * dropdown reuses `DropdownMenu` (there is no Select/Combobox in this app); the create dialog
  * mirrors the commit dialog's own-form-component pattern so a typed name/error never survives a
  * close/reopen. The switch confirm step (for the two synchronous `checkoutBranch` refusals) is a
@@ -24,6 +25,7 @@ import { ApiError } from '@/lib/api/transport';
 import type { BranchDto } from '@asciidocollab/shared';
 
 const NAME_FIELD_ID = 'branch-switcher-new-branch-name';
+const SWITCH_FIELD_ID = 'branch-switcher-switch-to-new-branch';
 
 /** Said when creating a branch is refused for a reason with no more specific wording of its own. */
 const GENERIC_BRANCH_FAILURE = "Couldn't create the branch.";
@@ -57,14 +59,19 @@ interface CreateBranchFormProperties {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreate: (name: string) => Promise<void>;
+  onSwitch: (name: string) => void;
 }
 
 /**
- * The create-branch dialog's interactive body: a single name field submitted to `onCreate`. Lives
- * in its own component, same as the commit form, so a typed name/error never survives a close/reopen.
+ * The create-branch dialog's interactive body: a name field submitted to `onCreate`, plus a
+ * "Switch to the new branch" option (ticked by default, since a user creating a branch nearly always
+ * means to work on it) that hands the created branch to `onSwitch` — the very flow picking a branch
+ * from the list takes, confirmations included. Lives in its own component, same as the commit form,
+ * so a typed name/error never survives a close/reopen.
  */
-function CreateBranchForm({ open, onOpenChange, onCreate }: CreateBranchFormProperties) {
+function CreateBranchForm({ open, onOpenChange, onCreate, onSwitch }: CreateBranchFormProperties) {
   const [name, setName] = useState('');
+  const [switchAfterCreate, setSwitchAfterCreate] = useState(true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -82,6 +89,7 @@ function CreateBranchForm({ open, onOpenChange, onCreate }: CreateBranchFormProp
   useEffect(() => {
     if (open) {
       setName('');
+      setSwitchAfterCreate(true);
       setError(null);
     }
   }, [open]);
@@ -98,6 +106,7 @@ function CreateBranchForm({ open, onOpenChange, onCreate }: CreateBranchFormProp
       await onCreate(trimmedName);
       if (!onScreen.current) return;
       onOpenChange(false);
+      if (switchAfterCreate) onSwitch(trimmedName);
     } catch (caughtError) {
       if (!onScreen.current) return;
       setError(describeBranchFailure(caughtError));
@@ -135,6 +144,20 @@ function CreateBranchForm({ open, onOpenChange, onCreate }: CreateBranchFormProp
           />
         </div>
 
+        <div className="flex items-center gap-2">
+          <input
+            id={SWITCH_FIELD_ID}
+            type="checkbox"
+            checked={switchAfterCreate}
+            onChange={(event) => setSwitchAfterCreate(event.target.checked)}
+            disabled={pending}
+            className="h-4 w-4 rounded border-input"
+          />
+          <Label htmlFor={SWITCH_FIELD_ID} className="font-normal">
+            Switch to the new branch
+          </Label>
+        </div>
+
         <div className="flex justify-end gap-3 pt-2">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
             Cancel
@@ -165,7 +188,9 @@ export interface BranchSwitcherProperties {
    */
   onSwitch: (name: string) => void;
   /**
-   * Creates a new branch with the given name; rejects on failure so the dialog can show why.
+   * Creates a new branch with the given name; rejects on failure so the dialog can show why. When
+   * the user keeps "Switch to the new branch" ticked, `onSwitch` is called with the same name once
+   * this resolves.
    *
    * @param name - The new branch's name.
    */
@@ -197,7 +222,7 @@ export function BranchSwitcher({
             ) : (
               <GitBranch className="mr-2 h-4 w-4" aria-hidden="true" />
             )}
-            <span className="max-w-[10rem] truncate" title={current ?? undefined}>
+            <span className="max-w-[8rem] truncate" title={current ?? undefined}>
               {current ?? (loading ? 'Loading…' : 'Branch')}
             </span>
           </Button>
@@ -237,7 +262,12 @@ export function BranchSwitcher({
             onPointerDownOutside={(event) => event.preventDefault()}
             onEscapeKeyDown={(event) => event.preventDefault()}
           >
-            <CreateBranchForm open={createOpen} onOpenChange={setCreateOpen} onCreate={onCreate} />
+            <CreateBranchForm
+              open={createOpen}
+              onOpenChange={setCreateOpen}
+              onCreate={onCreate}
+              onSwitch={onSwitch}
+            />
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>

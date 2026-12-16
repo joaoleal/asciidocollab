@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { DisconnectRepositoryUseCase, ProjectId, UserId } from '@asciidocollab/domain';
+import { GitWorkerRepositoryWebhookDeregistrar } from '@asciidocollab/infrastructure';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { requireOwnerRole } from '../../../lib/git-write-lock';
 import { requestContextFrom } from '../../../lib/request-context';
@@ -65,6 +66,10 @@ export async function gitDisconnectRoutes(app: FastifyInstance): Promise<void> {
         gitCredentialStore,
         request.server.repos.gitOperation,
         requestLogger(request),
+        // Removes the provider webhook through the worker (the only process allowed to call the
+        // provider) while the credential it needs still exists. Best-effort: a failure is logged and
+        // the disconnect proceeds.
+        new GitWorkerRepositoryWebhookDeregistrar(request.server.stores.gitWorkerClient),
       );
 
       const result = await useCase.execute({

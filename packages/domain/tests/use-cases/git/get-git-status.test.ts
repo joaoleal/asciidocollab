@@ -7,8 +7,26 @@ import { GitProvider } from '../../../src/value-objects/project/git-provider';
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
 import { InMemoryGitRepositoryRepository } from '../../ports/project/in-memory-git-repository.repository';
 import { InMemoryGitCommandRunner } from '../../ports/git/in-memory-git-command-runner';
+import { InMemoryCollaborativeWritebackFlusher } from '../../ports/storage/in-memory-collaborative-writeback-flusher';
+import { Logger } from '../../../src/ports/observability/logger';
+import type { GitPendingChange } from '../../../src/ports/git/git-command-types';
 
 const PROJECT_ID = ProjectId.create('550e8400-e29b-41d4-a716-446655440010');
+
+/** A repository store holding a connected link for the test project. */
+async function connectedRepository(): Promise<InMemoryGitRepositoryRepository> {
+  const gitRepositoryRepo = new InMemoryGitRepositoryRepository();
+  await gitRepositoryRepo.save(
+    new GitRepository(
+      GitRepositoryId.create('550e8400-e29b-41d4-a716-446655440099'),
+      PROJECT_ID,
+      GitProvider.create('github'),
+      'https://github.com/example/repo.git',
+      PROJECT_ID.value,
+    ),
+  );
+  return gitRepositoryRepo;
+}
 
 describe('GetGitStatusUseCase', () => {
   test('a connected project with a mix of changes returns branch, classified changes, and repo sync metadata', async () => {
@@ -60,6 +78,28 @@ describe('GetGitStatusUseCase', () => {
     expect(result.value.defaultBranch).toBe('main');
   });
 
+  test('reports the connected provider as its plain wire name, so the status serializes without value-object leakage', async () => {
+    const gitRepositoryRepo = new InMemoryGitRepositoryRepository();
+    await gitRepositoryRepo.save(
+      new GitRepository(
+        GitRepositoryId.create('550e8400-e29b-41d4-a716-446655440099'),
+        PROJECT_ID,
+        GitProvider.create('bitbucket-datacenter'),
+        'https://bitbucket.example.com/scm/project/repo.git',
+        PROJECT_ID.value,
+      ),
+    );
+    const commandRunner = new InMemoryGitCommandRunner();
+    commandRunner.seedStatus(PROJECT_ID, { currentBranch: 'main', changes: [] });
+
+    const result = await new GetGitStatusUseCase(gitRepositoryRepo, commandRunner).execute({ projectId: PROJECT_ID });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.value.provider).toBe('bitbucket-datacenter');
+    expect(JSON.stringify(result.value)).toContain('"provider":"bitbucket-datacenter"');
+  });
+
   test('a project with no repository link is refused with RepositoryNotConnectedError, and getStatus is never called', async () => {
     const gitRepositoryRepo = new InMemoryGitRepositoryRepository();
     const commandRunner = new InMemoryGitCommandRunner();
@@ -93,5 +133,102 @@ describe('GetGitStatusUseCase', () => {
     const result = await useCase.execute({ projectId: PROJECT_ID });
 
     expect(result).toEqual({ success: false, error: failure });
+  });
+
+  describe('ignored paths', () => {
+    const IGNORED = { paths: ['build/', 'notes.log'], truncated: false };
+
+    test('are not requested, and not returned, unless the caller asks for them', async () => {
+      const commandRunner = new InMemoryGitCommandRunner();
+      commandRunner.seedStatus(PROJECT_ID, { currentBranch: 'main', changes: [], ignored: IGNORED });
+      const useCase = new GetGitStatusUseCase(await connectedRepository(), commandRunner);
+
+      const result = await useCase.execute({ projectId: PROJECT_ID });
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      expect(result.value.ignored).toBeUndefined();
+      expect(commandRunner.statusOptionCalls).toEqual([{ includeIgnored: false }]);
+    });
+
+    test('are asked of the working tree and handed back when the caller includes them', async () => {
+      const commandRunner = new InMemoryGitCommandRunner();
+      commandRunner.seedStatus(PROJECT_ID, { currentBranch: 'main', changes: [], ignored: IGNORED });
+      const useCase = new GetGitStatusUseCase(await connectedRepository(), commandRunner);
+
+      const result = await useCase.execute({ projectId: PROJECT_ID, includeIgnored: true });
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      expect(result.value.ignored).toEqual(IGNORED);
+      expect(commandRunner.statusOptionCalls).toEqual([{ includeIgnored: true }]);
+    });
+
+    test('a rename keeps the path it was renamed from', async () => {
+      const commandRunner = new InMemoryGitCommandRunner();
+      const renamed: GitPendingChange = { path: 'b.adoc', previousPath: 'a.adoc', changeType: 'renamed', state: 'staged' };
+      commandRunner.seedStatus(PROJECT_ID, { currentBranch: 'main', changes: [renamed] });
+      const useCase = new GetGitStatusUseCase(await connectedRepository(), commandRunner);
+
+      const result = await useCase.execute({ projectId: PROJECT_ID });
+
+      expect(result.success && result.value.changes).toEqual([renamed]);
+    });
+  });
+
+  describe('live collaborative edits', () => {
+    // An edit typed a moment ago reaches the working tree only when the collaboration server's
+    // debounced write-back fires; reading status inside that window reported "nothing to commit".
+    test('flushes the project\'s pending collaborative write-backs BEFORE reading the working tree', async () => {
+      const commandRunner = new InMemoryGitCommandRunner();
+      commandRunner.seedStatus(PROJECT_ID, { currentBranch: 'main', changes: [] });
+      let statusReadsBeforeFlush: number | undefined;
+      const flusher = new InMemoryCollaborativeWritebackFlusher(() => {
+        statusReadsBeforeFlush = commandRunner.statusCalls.length;
+      });
+      const useCase = new GetGitStatusUseCase(await connectedRepository(), commandRunner, undefined, flusher);
+
+      const result = await useCase.execute({ projectId: PROJECT_ID });
+
+      expect(result.success).toBe(true);
+      expect(flusher.flushedProjects).toEqual([PROJECT_ID]);
+      expect(statusReadsBeforeFlush).toBe(0);
+      expect(commandRunner.statusCalls).toEqual([PROJECT_ID]);
+    });
+
+    test('still reads the working tree when the flush fails, and reports the failure to the logger', async () => {
+      const commandRunner = new InMemoryGitCommandRunner();
+      commandRunner.seedStatus(PROJECT_ID, {
+        currentBranch: 'main',
+        changes: [{ path: 'guide.adoc', changeType: 'modified', state: 'unstaged' }],
+      });
+      const flusher = new InMemoryCollaborativeWritebackFlusher();
+      flusher.failNext(new Error('collaboration server unreachable'));
+      const warnings: string[] = [];
+      const logger: Logger = { warn: (message) => warnings.push(message) };
+      const useCase = new GetGitStatusUseCase(await connectedRepository(), commandRunner, logger, flusher);
+
+      const result = await useCase.execute({ projectId: PROJECT_ID });
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.value.changes).toEqual([{ path: 'guide.adoc', changeType: 'modified', state: 'unstaged' }]);
+      }
+      expect(warnings).toHaveLength(1);
+    });
+
+    test('flushes nothing for a project with no repository link', async () => {
+      const flusher = new InMemoryCollaborativeWritebackFlusher();
+      const useCase = new GetGitStatusUseCase(
+        new InMemoryGitRepositoryRepository(),
+        new InMemoryGitCommandRunner(),
+        undefined,
+        flusher,
+      );
+
+      await useCase.execute({ projectId: PROJECT_ID });
+
+      expect(flusher.flushedProjects).toEqual([]);
+    });
   });
 });

@@ -152,6 +152,24 @@ describe('usePull polling outcomes', () => {
     expect(onSucceeded).not.toHaveBeenCalled();
   });
 
+  test('clearMessage drops the paused message once the conflict it announced is settled elsewhere', async () => {
+    mockGetGitOperation.mockResolvedValue({ id: 'op1', kind: 'PULL', state: 'AWAITING_CONFLICT', progress: 50, errorCode: null, driftSummary: null });
+    const { result } = renderHook(() => usePull('proj1', jest.fn()));
+
+    await act(async () => {
+      result.current.start();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(result.current.message).toEqual({ tone: 'neutral', text: 'Pull paused — conflicts need resolving.' }),
+    );
+
+    act(() => result.current.clearMessage());
+
+    expect(result.current.message).toBeNull();
+  });
+
   // A paused pull deliberately never fires `onSucceeded`, but SOMETHING has to tell the caller to
   // re-read the git status: the pause is the moment `syncStatus` becomes `CONFLICTED`, which gates
   // the toolbar's only "Resolve conflicts" entry point. Without this callback the paused message and

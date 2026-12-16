@@ -171,8 +171,8 @@ affected members reload; the next render will not load it.
 
 ## Git repository sync
 
-Connects a project to a remote Git repository (GitHub, GitLab, Bitbucket, or a compatible
-self-hosted instance) for import, commit, push, pull, branching and conflict resolution. The actual
+Connects a project to a remote Git repository (GitHub, GitLab, Bitbucket Cloud, Bitbucket Data
+Center, or a compatible self-hosted instance) for import, commit, push, pull, branching and conflict resolution. The actual
 `git`/`git-lfs` commands run in a separate app, `apps/git-worker` — see
 [`apps/git-worker/README.md`](apps/git-worker/README.md) for how to run and deploy it. This section
 covers the security-relevant configuration, most of which lives on `apps/api` and is mirrored by the
@@ -228,6 +228,71 @@ bypassed from inside the container. See
 [`docker/git-worker-egress-policy.md`](docker/git-worker-egress-policy.md) for ready-made
 docker-compose and Kubernetes fragments; keep both layers' allowlists identical.
 
+#### Bitbucket Data Center (self-hosted)
+
+A Data Center server has no fixed host, so each connection names its own. The connect, import and
+initialize forms ask for the **Data Center server URL** (`https://host[:port][/context]`, pre-filled
+from a pasted `/scm/` clone URL). The repository URL must be an `/scm/PROJECT/repo.git` URL under
+that server, for example server `https://bitbucket.example.com:7990/bitbucket` with repository
+`https://bitbucket.example.com:7990/bitbucket/scm/PROJECT/repo.git`. The server URL is stored with
+the credential, shown read-only when the token is rotated, and recorded in the audit log on
+connect, import, initialize and rotation.
+
+| Variable | Purpose |
+|---|---|
+| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS` | `enabled` (default) or `disabled`. Set on `apps/git-worker`. When enabled, the server a Data Center connection names is reached without being on `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`, and may be on a private network. When disabled, the allowlist and public-address rule apply as before, and a server off the list is refused with `datacenter_servers_disabled` |
+| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS` | Comma-separated IPv4/IPv6 CIDRs (`10.20.0.0/16,fd00:ec2::254/128`) a user-named server may never resolve into, on top of the built-in refusals. Empty by default. Set on `apps/git-worker`; a malformed entry stops the worker at startup |
+
+When enabled, the worker contains each such connection:
+
+- It applies to provider `bitbucket-datacenter` only, to the exact host and port of the stored server
+  URL, and to operations on that connection only.
+- The host is resolved once. Loopback, link-local (`169.254.0.0/16`, the cloud metadata endpoint,
+  and `fe80::/10`), unspecified, multicast and reserved addresses are always refused, including
+  IPv4 embedded in IPv6. So are the deny CIDRs. Private (RFC 1918, `100.64.0.0/10`, `fc00::/7`) and
+  public addresses are allowed.
+- The vetted address is pinned for the operation (git `http.curloptResolve`, and a pinned connection
+  for the probe and webhook calls), so a later DNS answer cannot redirect it.
+- HTTPS only, no redirects, certificate verification always on.
+- Before any token is sent, the worker asks the server's unauthenticated
+  `/rest/api/1.0/application-properties` and requires a Bitbucket answer. Otherwise the connection
+  fails with `not_bitbucket_datacenter_server`; the server's answer is never shown. An address
+  refusal reports `remote_address_not_permitted`.
+
+> **Residual risk.** With the switch enabled, anyone who may connect a repository can make the
+> worker open HTTPS connections to any internal host and port outside the deny list. The probe goes
+> first and sends no credentials, but the error codes still reveal whether something answers there
+> and whether it looks like Bitbucket. The probe recognises Bitbucket by the shape of its answer; it
+> cannot tell a real server from an impostor that copies it, though an impostor only receives the
+> token its own user typed. git-lfs ignores the address pin, so LFS transfers resolve DNS again.
+> Behind an HTTP(S) forward proxy the proxy does the resolving, and the probe and webhook calls do
+> not go through the proxy at all. The AWS IPv6 metadata address `fd00:ec2::254` is unique-local,
+> so it is not refused unless you add it to the deny list. Keep the network-layer policy
+> ([`docker/git-worker-egress-policy.md`](docker/git-worker-egress-policy.md)) as the outer bound,
+> list sensitive internal ranges in `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS`, or set
+> `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled` and allowlist your servers:
+>
+> ```sh
+> ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS=github.com,gitlab.com,bitbucket.org,bitbucket.example.com
+> ```
+
+Credentials are Data Center **HTTP access tokens**. A *personal* token authenticates as its owner, so
+the connect/import/initialize forms ask for that account's username (sent as the git username); a
+*project* or *repository* token needs no username (git sends `x-token-auth`). Bitbucket Cloud
+(`bitbucket.org`) never needs a username: API tokens and access tokens all authenticate as
+`x-token-auth`. App passwords are not supported.
+
+### TLS trust
+
+| Variable                            | Purpose |
+|-------------------------------------|---------|
+| `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH`  | Absolute path (inside the git-worker container) to a PEM bundle of extra CA certificates git trusts — for a Data Center or other self-hosted server whose certificate is issued by a private CA. Empty (the default) uses the system trust store. Set on `apps/git-worker`; the worker refuses to start if the file is not readable |
+
+Certificate verification is always on: the worker pins `http.sslVerify=true` in git's command-line
+config and strips `GIT_SSL_NO_VERIFY` from git's environment, and there is deliberately **no** setting
+that disables it. A remote presenting an untrusted certificate fails as `repository_unreachable`;
+trust its CA through the bundle above instead.
+
 ### Credential encryption
 
 | Variable                                       | Purpose                                                                                    |
@@ -277,16 +342,107 @@ It is authenticated with the shared secret above and never logged; secure it the
 api↔collab internal channel once the two run on separate hosts — see
 [`apps/git-worker/README.md`](apps/git-worker/README.md).
 
+### Background remote refresh
+
+The git worker fetches each connected repository in the background so the editor can show "N to
+pull" without anyone pressing "Check for updates".
+
+| Variable                                                       | Purpose                                                                 |
+|----------------------------------------------------------------|-------------------------------------------------------------------------|
+| `ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_INTERVAL_MS`      | Fetch interval for a repository somebody has open (default 10000)       |
+| `ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_IDLE_INTERVAL_MS` | Fetch interval for a repository nobody has open (default 300000)        |
+| `ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_ACTIVE_WINDOW_MS` | How long a project counts as open after its last status read (default 60000) |
+
+The interval is **per repository, never per viewer**: the worker reads the repository's last fetch
+from the operation history before queuing another, so ten members with the project open still cause
+one fetch per interval, and a manual "Check for updates" counts as that interval's fetch. Repeated
+failures back off. Browsers never queue a fetch on a timer; they only re-read the result, once per
+tab, and not while the tab is hidden. At the 10 s default an open repository costs about 360 fetches
+an hour against the provider — well inside GitHub's, GitLab's and Bitbucket's limits for one token,
+but raise the interval if many repositories share one token. A repository with an active provider
+webhook skips both intervals and is fetched only when a push arrives, plus a safety-net fetch every
+10 minutes (see [Live updates by provider webhook](#live-updates-by-provider-webhook)). Open-project tracking lives in the
+worker process that serves the RPC channel; with several workers, the others fall back to the idle
+interval.
+
+### Live updates by provider webhook
+
+Polling is the fallback. Where the provider allows it, the git worker registers a **push webhook** on
+the repository, and the provider tells the API about each push within seconds. The repository is then
+fetched on the next scheduler sweep (at most 10 s later), and background polling for it drops to a
+safety-net interval. Webhooks are **off** until the worker knows the public address that reaches the
+API.
+
+| Variable (on `apps/git-worker`) | Purpose |
+|---|---|
+| `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` | Public origin the provider can reach the API at, e.g. `https://docs.example.com` (no query, fragment or credentials). Deliveries go to `<base>/api/git/webhooks/<provider>/<id>`. Empty (the default) disables webhooks: every repository polls |
+| `ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_SAFETY_NET_INTERVAL_MS` | Fetch interval for a repository whose webhook is active, open or not (default 600000). It catches a missed or disabled delivery |
+| `ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_REGISTRATION_RETRY_INTERVAL_MS` | How long to wait before retrying a refused or failed registration (default 3600000). Rotating the credential retries at once |
+| `ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_PROVIDER_TIMEOUT_MS` | Timeout for one provider API call (default 10000) |
+| `ASCIIDOCOLLAB_GIT_WEBHOOK_GITHUB_API_URL` | GitHub's REST API root (default `https://api.github.com`). A GitHub Enterprise Server remote uses `https://<its host>/api/v3` automatically |
+| `ASCIIDOCOLLAB_GIT_WEBHOOK_BITBUCKET_API_URL` | Bitbucket Cloud's REST API root (default `https://api.bitbucket.org/2.0`). GitLab and Bitbucket Data Center serve the API on the remote's own host |
+
+| Variable (on `apps/api`) | Purpose |
+|---|---|
+| `ASCIIDOCOLLAB_GIT_WEBHOOK_MAX_BODY_BYTES` | Largest delivery body accepted (default 2097152); a bigger one gets `413` |
+| `ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_MAX` / `..._WINDOW` | Deliveries per client IP per window (defaults 300 per 60000 ms). Providers deliver from a few addresses, so keep this well above your busiest push rate |
+
+What it needs:
+
+- **The API's `/api/git/webhooks/` path reachable from the internet** (or from your self-hosted
+  provider), over HTTPS. The endpoint takes no session; each delivery is checked against a random
+  per-repository secret, stored encrypted with `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY`, which
+  is why the API needs that key as well as the worker. Behind a reverse proxy, set
+  `ASCIIDOCOLLAB_API_TRUST_PROXY` so the rate limit keys on the real client address.
+- **The provider API hosts on the worker's network allowlist**: `api.github.com` and
+  `api.bitbucket.org` are hosts the worker did not need before. GitLab and Data Center use the
+  remote's host, which is already allowed. See
+  [`docker/git-worker-egress-policy.md`](docker/git-worker-egress-policy.md).
+- **A token allowed to manage webhooks.** Without the permission, registration is refused, the
+  repository keeps polling, and the repository settings say why:
+  - GitHub: admin rights on the repository, plus a classic token or OAuth token with `repo` (or the narrower `admin:repo_hook`) or a
+    fine-grained token with "Webhooks" read and write.
+  - GitLab: the Maintainer or Owner role, plus a token with the `api` scope.
+  - Bitbucket Cloud: a repository or workspace access token with the webhook permission. API
+    tokens tied to an Atlassian account authenticate REST calls with the account email, which the
+    worker does not have, so those connections poll.
+  - Bitbucket Data Center: an HTTP access token with repository admin permission.
+
+  Guided OAuth connect asks for webhook management by default (see the `..._SCOPES` row below), so
+  an OAuth connection gets live updates as long as the signed-in account has the role above. A
+  repository connected through OAuth before the scope was added, or one whose user declined it,
+  holds a token that cannot register a webhook: it keeps polling, and the repository settings
+  suggest disconnecting and reconnecting with the provider's sign-in to grant the permission.
+
+The webhook integration has been verified only against simulated providers, not a real GitHub,
+GitLab or Bitbucket.
+
 ### OAuth (guided connect)
 
 | Variable                                                  | Purpose                                                                                    |
 |--------------------------------------------------------------|-------------------------------------------------------------------------------------------|
 | `ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY`            | Base64, 32-byte AES-256-GCM key encrypting the OAuth `state` parameter. Empty unless at least one provider below is configured — **required** the moment any is (the API refuses to start otherwise) |
-| `ASCIIDOCOLLAB_GIT_OAUTH_<GITHUB\|GITLAB\|BITBUCKET>_CLIENT_ID` | The provider's OAuth app client id. Empty (the default) means guided connect is unavailable for that provider — manual personal-access-token connect keeps working regardless |
+| `ASCIIDOCOLLAB_GIT_OAUTH_<GITHUB\|GITLAB\|BITBUCKET>_CLIENT_ID` | The provider's OAuth app client id (`BITBUCKET` is Bitbucket Cloud). Empty (the default) means guided connect is unavailable for that provider — manual personal-access-token connect keeps working regardless. Bitbucket Data Center has no guided connect: Atlassian documents its OAuth tokens for the REST API only, not for git over HTTPS, so Data Center connects with an HTTP access token |
 | `..._CLIENT_SECRET`                                       | The OAuth app's client secret. Never logged, never returned to a client                    |
 | `..._REDIRECT_URI`                                        | The exact redirect URI registered with the provider's OAuth app                            |
-| `..._SCOPES`                                              | Space-separated OAuth scopes requested (defaults: `repo` for GitHub; `read_repository write_repository` for GitLab; `repository repository:write` for Bitbucket) |
+| `..._SCOPES`                                              | Space-separated OAuth scopes requested. Defaults: `repo` for GitHub; `read_repository write_repository api` for GitLab; `repository repository:write webhook` for Bitbucket. See the scope table below |
 | `..._AUTHORIZE_URL` / `..._TOKEN_URL`                     | The provider's authorize/token endpoints. Default to the real provider (e.g. `https://github.com/login/oauth/authorize` / `.../access_token`) — override for a self-hosted GitLab/Bitbucket instance |
+
+What each default scope is for, and what removing it costs:
+
+| Provider        | Scope                                  | Why it is requested                                                                                                     | Without it                                                                                       |
+|-----------------|----------------------------------------|-------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------|
+| GitHub          | `repo`                                 | Clone, fetch and push private repositories. It also covers repository webhooks, so no separate hook scope is requested | Nothing works: git cannot reach a private repository                                             |
+| GitLab          | `read_repository` / `write_repository` | Clone/fetch and push over HTTPS — the scopes GitLab documents for OAuth tokens on Git over HTTPS                        | Fetch or push is refused                                                                         |
+| GitLab          | `api`                                  | Register and delete the project's push webhook through the REST API (`write_repository` cannot call the API)            | No webhook: the repository falls back to periodic polling and its settings say the token lacks permission |
+| Bitbucket Cloud | `repository` / `repository:write`      | Clone/fetch and push                                                                                                    | Fetch or push is refused                                                                         |
+| Bitbucket Cloud | `webhook`                              | Register and delete the repository's push webhook (required by Bitbucket's hooks endpoints)                            | No webhook: the repository falls back to periodic polling and its settings say the token lacks permission |
+
+`api` is the broadest scope here — GitLab grants it full read/write API access to everything the
+user can reach — and is the only way GitLab lets an OAuth token manage webhooks. Drop it (set
+`ASCIIDOCOLLAB_GIT_OAUTH_GITLAB_SCOPES=read_repository write_repository`) if your users should not
+be asked for it; OAuth-connected GitLab repositories then poll. Overriding `..._SCOPES` replaces
+the whole default, so keep the git scopes when you narrow it.
 
 To enable guided OAuth connect for a provider, register an OAuth application with that provider using
 the exact `redirectUri` you configure here, then set that provider's `CLIENT_ID`/`CLIENT_SECRET` plus

@@ -48,7 +48,7 @@ interface Harness {
   /** GitRepository rows the run wrote, in write order. */
   savedGitRepositories: GitRepository[];
   /** Credential-store `save` calls, in call order. */
-  savedCredentials: { projectId: string; token: string; provider: string; createdByUserId: string }[];
+  savedCredentials: { projectId: string; token: string; provider: string; createdByUserId: string; accountUsername: string | null; serverUrl: string | null }[];
   /** GitOperation `enqueue` calls, in call order. */
   enqueuedOperations: EnqueueGitOperationInput[];
 }
@@ -67,7 +67,7 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
   const savedProjects: Project[] = [];
   const savedMembers: unknown[] = [];
   const savedGitRepositories: GitRepository[] = [];
-  const savedCredentials: { projectId: string; token: string; provider: string; createdByUserId: string }[] = [];
+  const savedCredentials: { projectId: string; token: string; provider: string; createdByUserId: string; accountUsername: string | null; serverUrl: string | null }[] = [];
   const enqueuedOperations: EnqueueGitOperationInput[] = [];
 
   const app = Fastify();
@@ -79,13 +79,15 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
   app.decorate('services', {
     gitCredentialStore: credentialStoreConfigured
       ? {
-          save: jest.fn(async (projectId: ProjectId, credential: { token: string; provider: { value: string }; createdByUserId: UserId }) => {
+          save: jest.fn(async (projectId: ProjectId, credential: { token: string; provider: { value: string }; createdByUserId: UserId; accountUsername?: string | null; serverUrl?: string | null }) => {
             if (credentialSaveError) throw credentialSaveError;
             savedCredentials.push({
               projectId: projectId.value,
               token: credential.token,
               provider: credential.provider.value,
               createdByUserId: credential.createdByUserId.value,
+              accountUsername: credential.accountUsername ?? null,
+              serverUrl: credential.serverUrl ?? null,
             });
           }),
           load: jest.fn(async () => null),
@@ -196,6 +198,99 @@ describe('POST /api/git/import', () => {
       triggeredByUserId: expect.objectContaining({ value: ACTOR_ID }),
     });
     expect(operationId).toEqual(expect.any(String));
+
+    await app.close();
+  });
+
+  it('imports from a self-hosted Bitbucket Data Center server, storing the account username a personal token belongs to', async () => {
+    const { app, savedGitRepositories, savedCredentials } = await buildHarness();
+    const remoteUrl = 'https://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git';
+
+    const response = await importRepo(app, {
+      provider: 'bitbucket-datacenter',
+      remoteUrl,
+      token: VALID_BODY.token,
+      accountUsername: '  jsmith ',
+      serverUrl: 'https://bitbucket.example.com:7990/bitbucket/',
+    });
+
+    expect(response.statusCode).toBe(202);
+    expect(savedGitRepositories[0].provider.value).toBe('bitbucket-datacenter');
+    expect(savedGitRepositories[0].remoteUrl).toBe(remoteUrl);
+    expect(savedCredentials[0]).toMatchObject({
+      provider: 'bitbucket-datacenter',
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.example.com:7990/bitbucket',
+    });
+    expect(response.body).not.toContain('jsmith');
+
+    await app.close();
+  });
+
+  it.each([
+    ['no server URL', {}],
+    ['a plain-HTTP server URL', { serverUrl: 'http://bitbucket.example.com:7990/bitbucket' }],
+    ['a server URL the repository is not under', { serverUrl: 'https://other.example.com/bitbucket' }],
+    ['a server URL carrying credentials', { serverUrl: 'https://jsmith:secret@bitbucket.example.com:7990/bitbucket' }],
+    ['an over-long server URL', { serverUrl: `https://bitbucket.example.com/${'a'.repeat(2048)}` }],
+  ])('answers 400 for a Data Center import with %s, before anything is written', async (_label, extra) => {
+    const { app, savedProjects, savedCredentials } = await buildHarness();
+
+    const response = await importRepo(app, {
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git',
+      token: VALID_BODY.token,
+      accountUsername: 'jsmith',
+      ...extra,
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(savedProjects).toHaveLength(0);
+    expect(savedCredentials).toHaveLength(0);
+
+    await app.close();
+  });
+
+  it('stores no server URL for a provider that names none, even when one is sent', async () => {
+    const { app, savedCredentials } = await buildHarness();
+
+    const response = await importRepo(app, { ...VALID_BODY, serverUrl: 'https://internal.example' });
+
+    expect(response.statusCode).toBe(202);
+    expect(savedCredentials[0]).toMatchObject({ serverUrl: null });
+
+    await app.close();
+  });
+
+  it('stores no account username for Bitbucket Cloud, which authenticates by token alone', async () => {
+    const { app, savedCredentials } = await buildHarness();
+
+    const response = await importRepo(app, {
+      provider: 'bitbucket',
+      remoteUrl: 'https://bitbucket.org/acme/handbook.git',
+      token: VALID_BODY.token,
+      accountUsername: 'jsmith',
+    });
+
+    expect(response.statusCode).toBe(202);
+    expect(savedCredentials[0]).toMatchObject({ provider: 'bitbucket', accountUsername: null });
+
+    await app.close();
+  });
+
+  it('answers 400 for an account username git could not present, before anything is written', async () => {
+    const { app, savedProjects, savedCredentials } = await buildHarness();
+
+    const response = await importRepo(app, {
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com/scm/DOCS/handbook.git',
+      token: VALID_BODY.token,
+      accountUsername: 'js\nmith',
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(savedProjects).toHaveLength(0);
+    expect(savedCredentials).toHaveLength(0);
 
     await app.close();
   });

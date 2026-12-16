@@ -8,6 +8,7 @@ const EXPECTED_HOST: Record<GitProvider, string> = {
   github: 'docs.github.com',
   gitlab: 'docs.gitlab.com',
   bitbucket: 'support.atlassian.com',
+  'bitbucket-datacenter': 'confluence.atlassian.com',
 };
 
 describe('TokenDocLink', () => {
@@ -44,5 +45,14 @@ describe('TokenDocLink', () => {
     expect(screen.getByRole('link').getAttribute('href')).toContain('docs.github.com');
     rerender(<TokenDocLink provider="bitbucket" />);
     expect(screen.getByRole('link').getAttribute('href')).toContain('support.atlassian.com');
+    rerender(<TokenDocLink provider="bitbucket-datacenter" />);
+    expect(screen.getByRole('link').getAttribute('href')).toContain('confluence.atlassian.com');
+  });
+
+  test('names which Bitbucket product the guide is for', () => {
+    const { rerender } = render(<TokenDocLink provider="bitbucket" />);
+    expect(screen.getByRole('link')).toHaveTextContent("Read Bitbucket Cloud's guide");
+    rerender(<TokenDocLink provider="bitbucket-datacenter" />);
+    expect(screen.getByRole('link')).toHaveTextContent("Read Bitbucket Data Center's guide");
   });
 });

@@ -34,6 +34,8 @@ async function main() {
     unstage: app.unstage,
     commit: app.commit,
     connect: app.connect,
+    listRemoteBranches: app.listRemoteBranches,
+    rotateCredential: app.rotateCredential,
     getBranches: app.getBranches,
     createBranch: app.createBranch,
     completePull: app.completePull,
@@ -44,10 +46,13 @@ async function main() {
     getHistory: app.getHistory,
     getDiff: app.getDiff,
     getBlame: app.getBlame,
+    listChangedFiles: app.listChangedFiles,
+    getFileDiff: app.getFileDiff,
     discard: app.discard,
     amend: app.amend,
     previewPull: app.previewPull,
     previewPush: app.previewPush,
+    deregisterWebhook: app.deregisterWebhook,
   });
 
   async function shutdown() {

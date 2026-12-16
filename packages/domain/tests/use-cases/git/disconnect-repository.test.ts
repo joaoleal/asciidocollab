@@ -72,6 +72,18 @@ async function seedConnectedRepository(harness: Harness): Promise<void> {
   });
 }
 
+function withDeregistrar(harness: Harness, deregister: (projectId: ProjectId) => Promise<void>, logger?: { warn: jest.Mock }) {
+  return new DisconnectRepositoryUseCase(
+    harness.memberRepo,
+    harness.auditRepo,
+    harness.gitRepositoryRepo,
+    harness.credentialStore,
+    harness.gitOperationRepo,
+    logger,
+    { deregister },
+  );
+}
+
 describe('DisconnectRepositoryUseCase', () => {
   test('an OWNER disconnects a connected project: the repository link and credential are both deleted', async () => {
     const harness = await buildHarness('owner');
@@ -177,5 +189,45 @@ describe('DisconnectRepositoryUseCase', () => {
     expect(retry.success).toBe(true);
     expect(await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID)).toBeNull();
     expect(await harness.credentialStore.load(PROJECT_ID)).toBeNull();
+  });
+
+  describe('webhook deregistration', () => {
+    test('asks for the webhook to be deregistered while the credential that authorizes it still exists', async () => {
+      const harness = await buildHarness('owner');
+      await seedConnectedRepository(harness);
+      const credentialPresentAtCall: boolean[] = [];
+      const useCase = withDeregistrar(harness, async (projectId) => {
+        credentialPresentAtCall.push((await harness.credentialStore.load(projectId)) !== null);
+      });
+
+      const result = await useCase.execute({ actorId: OWNER_ID, projectId: PROJECT_ID });
+
+      expect(result.success).toBe(true);
+      expect(credentialPresentAtCall).toEqual([true]);
+      expect(await harness.credentialStore.load(PROJECT_ID)).toBeNull();
+    });
+
+    test('still disconnects, and logs, when deregistration fails', async () => {
+      const harness = await buildHarness('owner');
+      await seedConnectedRepository(harness);
+      const logger = { warn: jest.fn() };
+      const useCase = withDeregistrar(harness, async () => {
+        throw new Error('worker unavailable');
+      }, logger);
+
+      const result = await useCase.execute({ actorId: OWNER_ID, projectId: PROJECT_ID });
+
+      expect(result.success).toBe(true);
+      expect(await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID)).toBeNull();
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('webhook'), { projectId: PROJECT_ID.value });
+    });
+
+    test('does not ask for deregistration when the actor may not disconnect', async () => {
+      const harness = await buildHarness('editor');
+      await seedConnectedRepository(harness);
+      const deregister = jest.fn(async () => undefined);
+      await withDeregistrar(harness, deregister).execute({ actorId: OWNER_ID, projectId: PROJECT_ID });
+      expect(deregister).not.toHaveBeenCalled();
+    });
   });
 });

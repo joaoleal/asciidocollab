@@ -1,6 +1,12 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { ConflictPanel, conflictBadgeStyle, describeCompleteFailure, describeConflictFailure } from '@/components/git/conflict-panel';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { EditorView } from '@codemirror/view';
+import {
+  ConflictPanel,
+  conflictBadgeStyle,
+  describeCompleteFailure,
+  describeConflictFailure,
+} from '@/components/git/conflict-panel';
 import { ApiError } from '@/lib/api/transport';
 import type { ConflictSummaryDto } from '@asciidocollab/shared';
 
@@ -10,33 +16,6 @@ jest.mock('@/lib/api/git', () => ({
   ...jest.requireActual('@/lib/api/git'),
   getConflictStages: (...parameters: unknown[]) => mockGetConflictStages(...parameters),
 }));
-
-// Same light DOM stand-in as `conflict-merge-editor.test.tsx` — the nested `ConflictMergeEditor`
-// mounts a real `MergeView` when "Edit merge…" is chosen for a non-binary file, and CodeMirror's real
-// merge view needs layout APIs jsdom does not implement.
-jest.mock('@codemirror/merge', () => {
-  class MockMergeView {
-    a: { state: { doc: { toString: () => string } } };
-    dom: HTMLElement;
-    private oursField: HTMLTextAreaElement;
-
-    constructor(config: { a: { doc?: string }; b: { doc?: string }; parent: Element | DocumentFragment }) {
-      this.dom = document.createElement('div');
-      this.oursField = document.createElement('textarea');
-      this.oursField.dataset['testid'] = 'merge-ours';
-      this.oursField.value = typeof config.a.doc === 'string' ? config.a.doc : '';
-      this.dom.append(this.oursField);
-      this.a = { state: { doc: { toString: () => this.oursField.value } } };
-      config.parent.append(this.dom);
-    }
-
-    destroy() {
-      this.dom.remove();
-    }
-  }
-
-  return { MergeView: MockMergeView };
-});
 
 const FILES: ConflictSummaryDto[] = [
   { path: 'a.adoc', isBinary: false, resolved: false },
@@ -62,6 +41,7 @@ function renderPanel(overrides: Partial<React.ComponentProps<typeof ConflictPane
       undo={undo}
       completing={overrides.completing ?? false}
       message={overrides.message ?? null}
+      sideLabels={overrides.sideLabels}
     />,
   );
   return { onOpenChange, resolve, complete, undo };
@@ -144,11 +124,39 @@ describe('ConflictPanel file list', () => {
     const textRow = screen.getByText('a.adoc').closest('li')!;
     fireEvent.click(within(textRow).getByRole('button', { name: /edit merge/i }));
 
-    const oursField = await screen.findByTestId('merge-ours');
-    fireEvent.change(oursField, { target: { value: 'final merged text' } });
+    const resultContent = await screen.findByRole('textbox', { name: /result/i });
+    const result = EditorView.findFromDOM(resultContent);
+    act(() => {
+      result?.dispatch({ changes: { from: 0, to: result.state.doc.length, insert: 'final merged text' } });
+    });
+    fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: /^ignore$/i }));
     fireEvent.click(screen.getByRole('button', { name: /save merge/i }));
 
     await waitFor(() => expect(resolve).toHaveBeenCalledWith('a.adoc', 'merged', 'final merged text'));
+  });
+
+  it('widens to nearly the full viewport while a merge is being edited', async () => {
+    mockGetConflictStages.mockResolvedValue({ base: 'base\n', ours: 'ours\n', theirs: 'theirs\n', isBinary: false });
+    renderPanel();
+    expect(screen.getByRole('dialog').className).toMatch(/max-w-2xl/);
+
+    fireEvent.click(within(screen.getByText('a.adoc').closest('li')!).getByRole('button', { name: /edit merge/i }));
+    await screen.findByRole('textbox', { name: /result/i });
+
+    expect(screen.getByRole('dialog').className).toMatch(/w-\[96vw\]/);
+    expect(screen.getByRole('dialog').className).not.toMatch(/max-w-2xl/);
+
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(screen.getByRole('dialog').className).toMatch(/max-w-2xl/);
+  });
+
+  it('names the merge panes with the side labels it is given', async () => {
+    mockGetConflictStages.mockResolvedValue({ base: 'base\n', ours: 'ours\n', theirs: 'theirs\n', isBinary: false });
+    renderPanel({ sideLabels: { ours: 'Yours — main', theirs: 'Incoming — main on the remote' } });
+    fireEvent.click(within(screen.getByText('a.adoc').closest('li')!).getByRole('button', { name: /edit merge/i }));
+
+    expect(await screen.findByRole('heading', { name: /yours — main/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /incoming — main on the remote/i })).toBeInTheDocument();
   });
 });
 

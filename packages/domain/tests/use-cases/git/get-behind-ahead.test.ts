@@ -41,7 +41,7 @@ describe('GetBehindAheadUseCase', () => {
 
     expect(result.success).toBe(true);
     if (!result.success) return;
-    expect(result.value).toEqual({ behind: 3, ahead: 1 });
+    expect(result.value).toEqual({ behind: 3, ahead: 1, published: true });
   });
 
   test('the branch passed to getBehindAhead is the row\'s currentBranch', async () => {

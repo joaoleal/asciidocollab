@@ -54,7 +54,7 @@ describe('RealGitCommandRunner.initializeAndPublish (real git, real served remot
     const runner = new RealGitCommandRunner(storageRoot, [LOOPBACK_HOST], resolveToPublicAddress);
     const result = await runner.initializeAndPublish(projectId, {
       remoteUrl: `${server.url}/repo.git`,
-      token: TOKEN,
+      token: TOKEN, username: USERNAME,
       branch: 'main',
     });
 
@@ -76,6 +76,6 @@ describe('RealGitCommandRunner.initializeAndPublish (real git, real served remot
     // immediately instead of erroring with "unknown revision" until the background fetch runs. Right
     // after publish the pushed HEAD is exactly origin/main, so the truthful count is 0/0.
     const behindAhead = await runner.getBehindAhead(projectId, 'main');
-    expect(behindAhead).toEqual({ success: true, value: { behind: 0, ahead: 0 } });
+    expect(behindAhead).toEqual({ success: true, value: { behind: 0, ahead: 0, published: true } });
   });
 });

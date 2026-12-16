@@ -10,9 +10,14 @@ import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
 import { getGitOperation, importRepository, isGitOperationTerminal } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
-import { GIT_PROVIDERS } from '@asciidocollab/shared';
-import type { GitOperationState, GitOperationStatusDto, GitProvider } from '@asciidocollab/shared';
-import { ProviderIcon } from './provider-icon';
+import { remoteLookupBlocksSubmit, useRemoteBranchLookup } from '@/hooks/use-remote-branch-lookup';
+import { useGitProviderSelection } from '@/hooks/use-git-provider-selection';
+import { useServerUrlField } from '@/hooks/use-server-url-field';
+import { GIT_PROVIDER_DESCRIPTORS, normalizedAccountUsername, normalizedServerUrl } from '@/lib/git/git-provider-descriptors';
+import type { GitOperationState, GitOperationStatusDto } from '@asciidocollab/shared';
+import { AccountUsernameField, GitProviderPicker, ServerUrlField } from './provider-picker';
+import { RemoteBranchField } from './remote-branch-field';
+import { describeOperationFailure } from './repository-error-messages';
 import { TokenDocLink } from './token-doc-link';
 
 /** How often the operation status is re-read while an import is queued or running. */
@@ -21,12 +26,8 @@ const POLL_INTERVAL_MS = 1500;
 const REMOTE_URL_FIELD_ID = 'import-repository-remote-url';
 const TOKEN_FIELD_ID = 'import-repository-token';
 const BRANCH_FIELD_ID = 'import-repository-branch';
-
-const PROVIDER_LABELS: Record<GitProvider, string> = {
-  github: 'GitHub',
-  gitlab: 'GitLab',
-  bitbucket: 'Bitbucket',
-};
+const ACCOUNT_USERNAME_FIELD_ID = 'import-repository-account-username';
+const SERVER_URL_FIELD_ID = 'import-repository-server-url';
 
 /** Said when the server offered no usable explanation of its own for a refused start. */
 const GENERIC_START_FAILURE = 'The import could not be started.';
@@ -47,21 +48,8 @@ function describeStartFailure(caught: unknown): string {
   return caught.message.trim().length > 0 ? caught.message : GENERIC_START_FAILURE;
 }
 
-/** Human wording for a queued import that finished in `FAILED`, keyed by its typed error code. */
-const OPERATION_FAILURE_MESSAGES: Record<string, string> = {
-  repository_unreachable: 'The repository could not be reached. Check the remote URL and try again.',
-  authentication_failed: 'The token was rejected. Check it and try again.',
-};
-
 /** Said for a `FAILED` operation whose error code carries no specific wording of its own. */
 const GENERIC_OPERATION_FAILURE = 'The import failed.';
-
-function describeOperationFailure(errorCode: string | null): string {
-  if (errorCode && errorCode in OPERATION_FAILURE_MESSAGES) {
-    return OPERATION_FAILURE_MESSAGES[errorCode];
-  }
-  return GENERIC_OPERATION_FAILURE;
-}
 
 /** Wording shown beside the progress bar for each non-terminal operation state. */
 const STATE_LABELS: Partial<Record<GitOperationState, string>> = {
@@ -70,13 +58,15 @@ const STATE_LABELS: Partial<Record<GitOperationState, string>> = {
   AWAITING_CONFLICT: 'Resolving…',
 };
 
-/** Where the flow stands: filling in the form, waiting on the queued operation, or done. */
+/**
+ * Where the flow stands: filling in the form (again, after a failed or aborted attempt — the
+ * failure is shown above it rather than replacing it), waiting on the queued operation, or done.
+ * `remoteUrl` is the URL the polled attempt was started with, so its failure can name the host.
+ */
 type Phase =
   | { kind: 'form' }
-  | { kind: 'polling'; projectId: string; operationId: string; status: GitOperationStatusDto }
-  | { kind: 'succeeded'; projectId: string }
-  | { kind: 'failed'; message: string }
-  | { kind: 'aborted' };
+  | { kind: 'polling'; projectId: string; operationId: string; remoteUrl: string; status: GitOperationStatusDto }
+  | { kind: 'succeeded'; projectId: string };
 
 interface ImportRepositoryFormProperties {
   /**
@@ -94,12 +84,16 @@ interface ImportRepositoryFormProperties {
  */
 function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) {
   const router = useRouter();
-  const [provider, setProvider] = useState<GitProvider>('github');
+  const { provider, chooseProvider, noteRemoteUrl } = useGitProviderSelection();
   const [remoteUrl, setRemoteUrl] = useState('');
   const [token, setToken] = useState('');
+  const [accountUsername, setAccountUsername] = useState('');
   const [branch, setBranch] = useState('');
+  const { serverUrl, setServerUrl } = useServerUrlField(provider, remoteUrl);
   const [pending, setPending] = useState(false);
-  const [startFailure, setStartFailure] = useState<string | null>(null);
+  // Why the last attempt failed — a refused start or a queued import that ended FAILED/ABORTED.
+  // Shown above the still-filled-in form, so a typo is fixed and resubmitted in place.
+  const [failure, setFailure] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: 'form' });
 
   // Whether this form is still on screen, so a request that settles after the dialog was
@@ -112,35 +106,57 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
     };
   }, []);
 
+  // Lists the typed remote's branches once the URL and token look complete, pre-selecting its
+  // default branch, and reports a bad token before anything is submitted.
+  const { lookup, lookUpNow } = useRemoteBranchLookup(
+    { remoteUrl, token, provider, accountUsername, serverUrl },
+    {
+      onLoaded: (listing) => {
+        const keep = branch.trim();
+        if (keep.length > 0 && listing.branches.includes(keep)) return;
+        const preferred = listing.defaultBranch ?? listing.branches[0];
+        if (preferred !== undefined) setBranch(preferred);
+      },
+    },
+  );
+  const descriptor = GIT_PROVIDER_DESCRIPTORS[provider];
+
   const trimmedRemoteUrl = remoteUrl.trim();
-  const canSubmit = trimmedRemoteUrl.length > 0 && token.length > 0 && !pending;
+  // The token check holds the submit while it runs and after it refused exactly this input; editing
+  // any looked-up field releases it. Nothing typed is cleared either way.
+  const canSubmit = trimmedRemoteUrl.length > 0 && token.length > 0 && !pending && !remoteLookupBlocksSubmit(lookup);
 
   const handleSubmit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canSubmit) return;
     setPending(true);
-    setStartFailure(null);
+    setFailure(null);
     try {
       const trimmedBranch = branch.trim();
+      const sentAccountUsername = normalizedAccountUsername(provider, accountUsername);
+      const sentServerUrl = normalizedServerUrl(provider, serverUrl);
       const result = await importRepository({
         provider,
         remoteUrl: trimmedRemoteUrl,
         token,
+        ...(sentAccountUsername === undefined ? {} : { accountUsername: sentAccountUsername }),
+        ...(sentServerUrl === undefined ? {} : { serverUrl: sentServerUrl }),
         branch: trimmedBranch.length > 0 ? trimmedBranch : undefined,
       });
       if (!onScreen.current) return;
-      // The token has done its job for this request; clear it immediately rather than leaving it
-      // sitting in component state for however long the import takes to finish.
-      setToken('');
+      // Everything typed — the token included — stays in this form's memory while the import runs,
+      // so a failure lands back on a ready-to-resubmit form. It is dropped with the form when the
+      // dialog closes (Radix unmounts it), which also happens on success.
       setPhase({
         kind: 'polling',
         projectId: result.projectId,
         operationId: result.operationId,
+        remoteUrl: trimmedRemoteUrl,
         status: { id: result.operationId, kind: 'IMPORT', state: 'QUEUED', progress: 0, errorCode: null, driftSummary: null },
       });
     } catch (caughtError) {
       if (!onScreen.current) return;
-      setStartFailure(describeStartFailure(caughtError));
+      setFailure(describeStartFailure(caughtError));
     } finally {
       if (onScreen.current) setPending(false);
     }
@@ -148,6 +164,7 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
 
   const pollingProjectId = phase.kind === 'polling' ? phase.projectId : null;
   const pollingOperationId = phase.kind === 'polling' ? phase.operationId : null;
+  const pollingRemoteUrl = phase.kind === 'polling' ? phase.remoteUrl : '';
 
   // Polls the queued operation until it reaches a terminal state, then moves the phase on — which
   // (by no longer being "polling") is what stops this same effect on the next render.
@@ -158,6 +175,7 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
     // `tick` closure below (it may run long after this check, so TypeScript can't carry it in).
     const projectId: string = pollingProjectId;
     const operationId: string = pollingOperationId;
+    const remoteUrl = pollingRemoteUrl;
     let active = true;
 
     async function tick() {
@@ -167,14 +185,19 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
         if (isGitOperationTerminal(status.state)) {
           if (status.state === 'SUCCEEDED') {
             setPhase({ kind: 'succeeded', projectId });
-          } else if (status.state === 'FAILED') {
-            setPhase({ kind: 'failed', message: describeOperationFailure(status.errorCode) });
-          } else {
-            setPhase({ kind: 'aborted' });
+            return;
           }
+          // Back to the form, still holding everything that was submitted (the token included), with
+          // the reason above it — so the author corrects and resubmits rather than retyping anything.
+          setFailure(
+            status.state === 'FAILED'
+              ? describeOperationFailure(status.errorCode, { remoteUrl, fallback: GENERIC_OPERATION_FAILURE })
+              : 'The import was aborted.',
+          );
+          setPhase({ kind: 'form' });
           return;
         }
-        setPhase({ kind: 'polling', projectId, operationId, status });
+        setPhase({ kind: 'polling', projectId, operationId, remoteUrl, status });
       } catch {
         // A transient poll failure doesn't end the import — the next tick tries again.
       }
@@ -186,7 +209,7 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
       active = false;
       clearInterval(timer);
     };
-  }, [pollingProjectId, pollingOperationId]);
+  }, [pollingProjectId, pollingOperationId, pollingRemoteUrl]);
 
   // Once the import succeeds, leave: there's no reason to linger on this dialog for a project the
   // user is about to be looking at directly.
@@ -210,47 +233,38 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
 
       {phase.kind === 'form' && (
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-          {startFailure && (
+          {failure && (
             <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-              {startFailure}
+              {failure}
             </div>
           )}
 
-          <div className="space-y-2">
-            <span className="text-sm font-medium">Provider</span>
-            <div role="radiogroup" aria-label="Git hosting provider" className="flex gap-1 rounded-md border border-input bg-secondary/40 p-1">
-              {GIT_PROVIDERS.map((candidate) => (
-                <button
-                  key={candidate}
-                  type="button"
-                  role="radio"
-                  aria-checked={provider === candidate}
-                  disabled={pending}
-                  onClick={() => setProvider(candidate)}
-                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-sm px-3 py-1.5 text-sm font-medium transition-colors ${
-                    provider === candidate
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  <ProviderIcon provider={candidate} />
-                  {PROVIDER_LABELS[candidate]}
-                </button>
-              ))}
-            </div>
-          </div>
+          <GitProviderPicker value={provider} onChange={chooseProvider} disabled={pending} />
 
           <div className="space-y-2">
             <Label htmlFor={REMOTE_URL_FIELD_ID}>Remote URL</Label>
             <Input
               id={REMOTE_URL_FIELD_ID}
               value={remoteUrl}
-              onChange={(event) => setRemoteUrl(event.target.value)}
-              placeholder="https://github.com/org/repo.git"
+              onChange={(event) => {
+                setRemoteUrl(event.target.value);
+                noteRemoteUrl(event.target.value);
+              }}
+              onBlur={lookUpNow}
+              placeholder={descriptor.remoteUrlPlaceholder}
               autoComplete="off"
               disabled={pending}
             />
           </div>
+
+          <ServerUrlField
+            id={SERVER_URL_FIELD_ID}
+            provider={provider}
+            value={serverUrl}
+            onChange={setServerUrl}
+            onBlur={lookUpNow}
+            disabled={pending}
+          />
 
           <div className="space-y-2">
             <Label htmlFor={TOKEN_FIELD_ID}>Access token</Label>
@@ -259,24 +273,32 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
               type="password"
               value={token}
               onChange={(event) => setToken(event.target.value)}
-              placeholder="Personal access token"
+              onBlur={lookUpNow}
+              placeholder={descriptor.tokenPlaceholder}
               autoComplete="off"
               disabled={pending}
             />
             <TokenDocLink provider={provider} />
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor={BRANCH_FIELD_ID}>Branch (optional)</Label>
-            <Input
-              id={BRANCH_FIELD_ID}
-              value={branch}
-              onChange={(event) => setBranch(event.target.value)}
-              placeholder="Defaults to the remote's default branch"
-              autoComplete="off"
-              disabled={pending}
-            />
-          </div>
+          <AccountUsernameField
+            id={ACCOUNT_USERNAME_FIELD_ID}
+            provider={provider}
+            value={accountUsername}
+            onChange={setAccountUsername}
+            onBlur={lookUpNow}
+            disabled={pending}
+          />
+
+          <RemoteBranchField
+            id={BRANCH_FIELD_ID}
+            purpose="existing"
+            lookup={lookup}
+            value={branch}
+            onChange={setBranch}
+            remoteUrl={remoteUrl}
+            disabled={pending}
+          />
 
           <div className="flex justify-end gap-3 pt-2">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
@@ -312,31 +334,6 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
         </div>
       )}
 
-      {phase.kind === 'failed' && (
-        <div className="mt-4 space-y-3">
-          <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-            {phase.message}
-          </div>
-          <div className="flex justify-end pt-2">
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
-              Close
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {phase.kind === 'aborted' && (
-        <div className="mt-4 space-y-3">
-          <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-            The import was aborted.
-          </div>
-          <div className="flex justify-end pt-2">
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
-              Close
-            </Button>
-          </div>
-        </div>
-      )}
     </>
   );
 }

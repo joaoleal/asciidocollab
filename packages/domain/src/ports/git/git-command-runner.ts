@@ -6,11 +6,14 @@ import { RepositoryTooLargeError } from '../../errors/git/repository-too-large';
 import { Result } from '../../types/result';
 import type {
   GitWorkingTreeStatus,
+  GitStatusOptions,
   GitRemoteAccessCheck,
+  GitRemoteBranchListing,
   GitCloneInput,
   ClonedRepository,
   GitCommitInput,
   GitCommitResult,
+  GitIndexSnapshot,
   GitAmendInput,
   GitAmendError,
   GitPushInput,
@@ -21,10 +24,16 @@ import type {
   GitInitializeError,
   GitFetchInput,
   GitFetchResult,
+  GitPublishedFetchResult,
   GitBehindAhead,
-  GitLogEntry,
+  GitLogOptions,
+  GitLogPage,
   GitDiffInput,
   GitDiffResult,
+  GitListChangedFilesInput,
+  GitChangedFile,
+  GitReadFileVersionsInput,
+  GitFileVersions,
   GitPreviewPullInput,
   GitPreviewPullResult,
   GitPreviewPushInput,
@@ -47,10 +56,13 @@ import type {
 
 export type {
   GitWorkingTreeStatus,
+  GitIgnoredListing,
+  GitStatusOptions,
   GitPendingChange,
   GitPendingChangeType,
   GitPendingChangeState,
   GitRemoteAccessCheck,
+  GitRemoteBranchListing,
   GitCloneInput,
   ClonedFileEntry,
   ClonedRepository,
@@ -58,6 +70,7 @@ export type {
   GitCommitFlushEntry,
   GitCommitInput,
   GitCommitResult,
+  GitIndexSnapshot,
   GitPushInput,
   GitPushResult,
   GitPushError,
@@ -66,6 +79,7 @@ export type {
   GitInitializeError,
   GitFetchInput,
   GitFetchResult,
+  GitPublishedFetchResult,
   GitBehindAhead,
   GitMergeInput,
   GitMergeFileChange,
@@ -82,8 +96,15 @@ export type {
   GitRestoreToSnapshotInput,
   GitRestoreOutcome,
   GitLogEntry,
+  GitLogOptions,
+  GitLogPage,
   GitDiffInput,
   GitDiffResult,
+  GitListChangedFilesInput,
+  GitChangedFile,
+  GitFileVersion,
+  GitReadFileVersionsInput,
+  GitFileVersions,
   GitPreviewPullInput,
   GitPreviewPullResult,
   GitPreviewPushInput,
@@ -101,13 +122,19 @@ export type {
  */
 export interface GitReadPort {
   /**
-   * Reads the working tree's current branch and its pending (uncommitted) changes.
+   * Reads the working tree's current branch and its pending (uncommitted) changes. Renames and
+   * copies are detected and reported with the path they came from, and an untracked directory is
+   * listed file by file rather than as one directory entry.
    *
    * @param projectId - The project whose working tree to inspect.
+   * @param options - Optional extras to include; `includeIgnored` also lists the ignored paths.
    * @returns The current branch and pending changes, or a `GitCommandFailedError` when
    *   the working tree cannot be read (for example, it has not been initialized yet).
    */
-  getStatus(projectId: ProjectId): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError>>;
+  getStatus(
+    projectId: ProjectId,
+    options?: GitStatusOptions,
+  ): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError>>;
 
   /**
    * Verifies that a remote can be reached and that the given token authenticates against it,
@@ -125,39 +152,57 @@ export interface GitReadPort {
   ): Promise<Result<void, RepositoryUnreachableError | AuthenticationFailedError>>;
 
   /**
+   * Lists a remote's branches and its default branch, authenticating with the given token — the
+   * same reachability/authentication probe as {@link checkRemoteAccess}, under the same egress
+   * rules, but reading the advertised refs instead of discarding them. Materializes no working
+   * tree. Lets a form offer the remote's real branches (and flag a bad token) before anything is
+   * submitted.
+   *
+   * @param check - The remote URL and the plaintext token to list it with.
+   * @returns The remote's branches and default branch; or the same refusals
+   *   {@link checkRemoteAccess} returns, including their narrower kinds (host not allowed,
+   *   repository not found, access denied).
+   */
+  listRemoteBranches(
+    check: GitRemoteAccessCheck,
+  ): Promise<Result<GitRemoteBranchListing, RepositoryUnreachableError | AuthenticationFailedError>>;
+
+  /**
    * Compares a local branch against its already-fetched remote-tracking ref — a pure local
    * comparison that touches no network. Callers run {@link fetch} first when the remote-tracking
    * ref needs to be current.
    *
+   * A branch with no remote-tracking ref (created locally and never pushed) is not an error: it is
+   * reported `published: false`, `behind: 0`, and `ahead` = the commits no remote-tracking ref
+   * contains — exactly what a first push would publish.
+   *
    * @param projectId - The project whose working tree to compare.
    * @param branch - The local branch to compare against its remote-tracking ref.
-   * @returns How many commits each side has that the other lacks; a `GitCommandFailedError` when
-   *   the underlying git command fails (for example, the branch has no remote-tracking ref yet).
+   * @returns How many commits each side has that the other lacks, and whether the branch is
+   *   published; a `GitCommandFailedError` when the underlying git command fails (for example, the
+   *   working tree or the local branch does not exist).
    */
   getBehindAhead(projectId: ProjectId, branch: string): Promise<Result<GitBehindAhead, GitCommandFailedError>>;
 
   /**
-   * Reads a project's commit history, newest first. With `path`, restricts to the commits that touched
-   * that single project-relative file (its per-file history); without it, the whole project's history.
-   * `limit`, when given, caps the number of commits returned. A purely local read — no network.
+   * Reads one page of a project's commit history, newest first. With `path`, restricts to the
+   * commits that touched that single repository-relative file; without it, the whole project's
+   * history. A purely local read — no network.
    *
-   * Adapter contract (implemented later in the worker): run `git log` with a machine-readable format that
-   * emits hash, author email, author date, and subject; when `path` is set, pass it as a positional after
-   * `--end-of-options` (`git log … -- <path>`); apply `--max-count=<limit>` when `limit` is set. Returns the
-   * entries newest-first; an empty history is an empty array, not an error.
+   * Adapter contract: a single bounded `git log` walk — `--max-count=<limit>` and `--skip=<skip>`,
+   * a machine-readable NUL-delimited format, no per-commit follow-up git call and no `--follow` —
+   * started from `anchor` (or from `HEAD`, resolved first and reported back as the page's anchor).
+   * The anchor and `path` are positionals after `--end-of-options`; the two text filters are bound
+   * to their option (`--grep=<text>`, `--author=<text>`) and matched as fixed strings, ignoring
+   * case. Memory is bounded by `limit`, never by the history's length. An empty repository is an
+   * empty page with a null anchor, not an error.
    *
    * @param projectId - The project whose history to read.
-   * @param options - `path` restricts to a single project-relative file's history; `limit` caps the
-   *   number of commits returned.
-   * @param options.path - Restricts the history to commits touching this single project-relative file.
-   * @param options.limit - Caps the number of commits returned.
-   * @returns Every matching commit, newest first; a `GitCommandFailedError` when the underlying git
-   *   command fails.
+   * @param options - Which page to read and how to narrow it.
+   * @returns The page; a `GitCommandFailedError` when the underlying git command fails (including
+   *   an anchor that names no commit in the repository).
    */
-  log(
-    projectId: ProjectId,
-    options: { readonly path?: string; readonly limit?: number },
-  ): Promise<Result<GitLogEntry[], GitCommandFailedError>>;
+  log(projectId: ProjectId, options: GitLogOptions): Promise<Result<GitLogPage, GitCommandFailedError>>;
 
   /**
    * Produces a unified diff. With `from` and `to`, diffs between those two commits; with neither, diffs the
@@ -176,6 +221,37 @@ export interface GitReadPort {
    * @returns The unified diff text; a `GitCommandFailedError` when the underlying git command fails.
    */
   diff(projectId: ProjectId, input: GitDiffInput): Promise<Result<GitDiffResult, GitCommandFailedError>>;
+
+  /**
+   * Lists the files one commit changed against its first parent (a root commit against nothing), or —
+   * with no `commit` — the files the uncommitted working tree changed against HEAD, untracked files
+   * included as added. Renames and copies are detected. A purely local read — no network.
+   *
+   * @param projectId - The project whose repository to read.
+   * @param input - The commit to list, or nothing for the working tree.
+   * @returns The changed files in path order; a `GitCommandFailedError` when the commit does not
+   *   exist or the underlying git command fails.
+   */
+  listChangedFiles(
+    projectId: ProjectId,
+    input: GitListChangedFilesInput,
+  ): Promise<Result<GitChangedFile[], GitCommandFailedError>>;
+
+  /**
+   * Reads both sides of one changed file in full — before and after one commit, or HEAD and the
+   * working-tree file — classifying each as absent, text, binary, or larger than `maxBytes`, so a
+   * diff viewer can align and highlight the two documents itself. Never reads a side's bytes when
+   * its size alone already exceeds the cap. A purely local read — no network.
+   *
+   * @param projectId - The project whose repository to read.
+   * @param input - The commit (or working tree), the path and its pre-change path, and the size cap.
+   * @returns Both sides; a `GitCommandFailedError` when the commit does not exist, the path leaves
+   *   the working tree, or the underlying git command fails.
+   */
+  readFileVersions(
+    projectId: ProjectId,
+    input: GitReadFileVersionsInput,
+  ): Promise<Result<GitFileVersions, GitCommandFailedError>>;
 
   /**
    * Previews what a {@link fetch}-then-merge pull would bring in, without changing anything beyond
@@ -285,6 +361,25 @@ export interface GitMutationPort {
    *   command fails.
    */
   unstage(projectId: ProjectId, paths: readonly string[]): Promise<Result<void, GitCommandFailedError>>;
+
+  /**
+   * Captures the project's index exactly as it stands, so a later {@link GitMutationPort.restoreIndex}
+   * can undo every stage a failed commit made on the way.
+   *
+   * @param projectId - The project whose index to capture.
+   * @returns The snapshot; a `GitCommandFailedError` when the index cannot be read.
+   */
+  captureIndex(projectId: ProjectId): Promise<Result<GitIndexSnapshot, GitCommandFailedError>>;
+
+  /**
+   * Puts the project's index back exactly as {@link GitMutationPort.captureIndex} found it, leaving
+   * the working tree untouched — a repository that had no index is left with none.
+   *
+   * @param projectId - The project whose index to restore.
+   * @param snapshot - What {@link GitMutationPort.captureIndex} captured for this project.
+   * @returns Success once restored; a `GitCommandFailedError` when the index cannot be written.
+   */
+  restoreIndex(projectId: ProjectId, snapshot: GitIndexSnapshot): Promise<Result<void, GitCommandFailedError>>;
 
   /**
    * Records a commit of the currently staged index — a whole-project mutating action.
@@ -423,15 +518,17 @@ export interface GitMutationPort {
   ): Promise<Result<GitResolveMergeOutcome, GitCommandFailedError>>;
 
   /**
-   * Restores the working tree to an operation's pre-operation undo snapshot (`git reset --hard
-   * <preOpHead>`), undoing a pull or switch — whether it left the project `AWAITING_CONFLICT` or
-   * already landed cleanly. Touches no network — a purely LOCAL operation, like {@link merge}.
+   * Restores the project to the EXACT state an operation's pre-operation undo snapshot records,
+   * undoing a pull or switch — whether it left the project `AWAITING_CONFLICT` or already landed
+   * cleanly. Touches no network — a purely LOCAL operation, like {@link merge}.
    *
-   * Adapter contract: read the snapshot from the `ConflictStageStore` by `input.operationId`;
-   * capture the pre-reset `HEAD`; `git reset --hard <preOpHead>`; compute the reversal change-set as
-   * the delta from the pre-reset `HEAD` to the now-reset working tree (the single-argument form of
-   * the change-computing helper {@link merge} uses, mirroring how {@link checkout} computes its own
-   * change-set) — the exact set the caller needs to revert docs/live editors.
+   * Adapter contract: read the snapshot from the `ConflictStageStore` by `input.operationId`; put
+   * `HEAD` back on the prior commit and branch (without moving any other branch's ref); then, when
+   * the snapshot pins the operation's uncommitted work (`wipCommit`), put that work back in the
+   * working tree as UNCOMMITTED changes — tracked modifications, deletions and untracked files
+   * exactly as they were, and the index (what was staged) as it was. Return the reversal change-set
+   * the caller lands into docs/live editors (see {@link GitRestoreToSnapshotInput.landed}), which
+   * includes every restored uncommitted file whose content differs from what the project held.
    *
    * @param projectId - The project whose working tree to restore.
    * @param input - The operation whose snapshot to restore to.
@@ -575,6 +672,26 @@ export interface GitRemotePort {
     projectId: ProjectId,
     input: GitFetchInput,
   ): Promise<Result<GitFetchResult, RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError>>;
+
+  /**
+   * {@link fetch}, for a background status refresh: tolerates a branch the remote does not have.
+   * Where {@link fetch} fails (a pull has nothing to merge from), this succeeds with a null
+   * `remoteHead` and removes any stale `origin/<branch>` tracking ref, so a branch created locally and
+   * never pushed — or deleted on the remote since — reads as unpublished rather than as a failed
+   * refresh. Reachability and credential failures are reported exactly as {@link fetch} reports them.
+   *
+   * @param projectId - The project whose working tree's remote-tracking ref to update.
+   * @param input - The remote URL, the plaintext token to authenticate with, and the branch to fetch.
+   * @returns The remote-tracking ref's new tip, or null when the remote has no such branch; a
+   *   `RepositoryUnreachableError`/`AuthenticationFailedError` on the same terms as
+   *   {@link checkRemoteAccess}, or a `GitCommandFailedError` for any other failure.
+   */
+  fetchIfPublished(
+    projectId: ProjectId,
+    input: GitFetchInput,
+  ): Promise<
+    Result<GitPublishedFetchResult, RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError>
+  >;
 }
 
 /**

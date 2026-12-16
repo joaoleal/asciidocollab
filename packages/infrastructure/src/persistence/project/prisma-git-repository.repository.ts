@@ -5,11 +5,11 @@ import {
   GitRepositoryId,
   ProjectId,
   UserId,
-  GitProvider,
   GitRepositoryRepository,
   ValidationError,
 } from '@asciidocollab/domain';
 import type { GitSyncStatus, RefreshedSyncStatusFields } from '@asciidocollab/domain';
+import { fromGitProviderColumn, toGitProviderColumn } from '../git/git-provider-column';
 
 /** Every `GitSyncStatus` value, for validating a raw DB string without an unchecked cast. */
 const GIT_SYNC_STATUSES: readonly GitSyncStatus[] = [
@@ -191,7 +191,7 @@ function toDomainGitRepository(record: GitRepositoryRecord): GitRepository {
   return new GitRepository(
     GitRepositoryId.create(record.id),
     ProjectId.create(record.projectId),
-    GitProvider.create(record.provider.toLowerCase()),
+    fromGitProviderColumn(record.provider),
     record.remoteUrl,
     record.credentialRef,
     record.currentBranch,
@@ -204,17 +204,11 @@ function toDomainGitRepository(record: GitRepositoryRecord): GitRepository {
   );
 }
 
-function toPrismaProvider(value: string): 'GITHUB' | 'GITLAB' | 'BITBUCKET' {
-  if (value === 'github') return 'GITHUB';
-  if (value === 'gitlab') return 'GITLAB';
-  return 'BITBUCKET';
-}
-
 function toPersistenceGitRepository(gitRepository: GitRepository): Prisma.GitRepositoryUncheckedCreateInput {
   return {
     id: gitRepository.id.value,
     projectId: gitRepository.projectId.value,
-    provider: toPrismaProvider(gitRepository.provider.value),
+    provider: toGitProviderColumn(gitRepository.provider),
     remoteUrl: gitRepository.remoteUrl,
     credentialRef: gitRepository.credentialReference,
     currentBranch: gitRepository.currentBranch,

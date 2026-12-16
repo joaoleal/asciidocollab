@@ -1,15 +1,20 @@
 import {
+  GitOperationInProgressError,
   GitProvider,
   GitRepository,
   GitRepositoryId,
   ProjectId,
+  RepositoryWebhook,
+  RepositoryWebhookId,
   UserId,
   type GitSyncStatus,
 } from '@asciidocollab/domain';
 import { createRemoteRefreshScheduler } from '../src/remote-refresh-scheduler.js';
 import type { UndoReferenceSweeper } from '../src/undo-reference-sweeper.js';
+import { createProjectActivityTracker, type ProjectActivityTracker } from '../src/project-activity-tracker.js';
 import { InMemoryGitRepositoryRepository } from './helpers/in-memory-git-repository-repository.js';
 import { InMemoryGitOperationRepository } from './helpers/in-memory-git-operation-repository.js';
+import { InMemoryRepositoryWebhookRepository } from './helpers/in-memory-repository-webhook-repository.js';
 
 const USER = UserId.create('550e8400-e29b-41d4-a716-446655440101');
 
@@ -129,10 +134,19 @@ function buildScheduler(
     intervalMs?: number;
     maxConcurrency?: number;
     makeUndoReferenceSweeper?: (gitOperationRepository: InMemoryGitOperationRepository) => UndoReferenceSweeper;
+    now?: () => number;
+    maxFailureBackoffMs?: number;
+    activityTracker?: ProjectActivityTracker;
+    idleIntervalMs?: number;
+    gitRepositoryRepository?: InMemoryGitRepositoryRepository;
+    gitOperationRepository?: InMemoryGitOperationRepository;
+    webhookRepository?: InMemoryRepositoryWebhookRepository;
+    webhookSafetyNetIntervalMs?: number;
+    webhookReconciler?: { reconcile(repository: GitRepository): Promise<void> };
   } = {},
 ) {
-  const gitRepositoryRepository = new InMemoryGitRepositoryRepository();
-  const gitOperationRepository = new InMemoryGitOperationRepository();
+  const gitRepositoryRepository = overrides.gitRepositoryRepository ?? new InMemoryGitRepositoryRepository();
+  const gitOperationRepository = overrides.gitOperationRepository ?? new InMemoryGitOperationRepository();
   const logger = new CapturingLogger();
 
   const scheduler = createRemoteRefreshScheduler({
@@ -143,6 +157,13 @@ function buildScheduler(
     enabled: overrides.enabled ?? true,
     maxConcurrency: overrides.maxConcurrency ?? 8,
     undoRefSweeper: overrides.makeUndoReferenceSweeper?.(gitOperationRepository),
+    now: overrides.now,
+    maxFailureBackoffMs: overrides.maxFailureBackoffMs,
+    activityTracker: overrides.activityTracker,
+    idleIntervalMs: overrides.idleIntervalMs,
+    webhookRepository: overrides.webhookRepository,
+    webhookSafetyNetIntervalMs: overrides.webhookSafetyNetIntervalMs,
+    webhookReconciler: overrides.webhookReconciler,
   });
 
   /** Registers a connected repo. */
@@ -160,6 +181,57 @@ async function activeKind(
 ): Promise<string | null> {
   const active = await gitOperationRepository.findActiveOperation(projectId);
   return active?.kind ?? null;
+}
+
+/**
+ * Records `count` operations of `kind` for `projectId` that ran and ended in `finalState`, oldest
+ * first — the history a run loop leaves behind after that many refreshes (or user actions).
+ */
+async function recordFinishedOperations(
+  gitOperationRepository: InMemoryGitOperationRepository,
+  projectId: ProjectId,
+  kind: 'FETCH' | 'PUSH',
+  finalState: 'SUCCEEDED' | 'FAILED',
+  count: number,
+): Promise<void> {
+  for (let attempt = 0; attempt < count; attempt += 1) {
+    // Newest-first reads order by `createdAt` and break a same-millisecond tie by id, not insertion
+    // order (as the real adapter does) — so give every row its own timestamp.
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const operation = await gitOperationRepository.enqueue({ projectId, kind, triggeredByUserId: USER });
+    const claimed = await gitOperationRepository.claimNextQueued(60_000);
+    expect(claimed?.id.value).toBe(operation.id.value);
+    await gitOperationRepository.transition(
+      operation.id,
+      finalState,
+      finalState === 'FAILED' ? { errorCode: 'FETCH_FAILED' } : {},
+    );
+  }
+}
+
+/**
+ * Completes every FETCH the moment it is enqueued, as a live run loop would, so the repository is
+ * quiescent again by the next sweep and the cadence alone decides when the next FETCH lands.
+ */
+function completeFetchesImmediately(gitOperationRepository: InMemoryGitOperationRepository): void {
+  const originalEnqueue = gitOperationRepository.enqueue.bind(gitOperationRepository);
+  gitOperationRepository.enqueue = async (input) => {
+    const operation = await originalEnqueue(input);
+    if (operation.kind === 'FETCH') {
+      const claimed = await gitOperationRepository.claimNextQueued(60_000);
+      if (claimed?.id.value === operation.id.value) {
+        await gitOperationRepository.transition(claimed.id, 'SUCCEEDED');
+      }
+    }
+    return operation;
+  };
+}
+
+/** Connects `repo`, marks it open, and records one recent successful FETCH for it. */
+async function openWithRecentFetch(harness: ReturnType<typeof buildScheduler>, repo: Repo, tracker: ProjectActivityTracker) {
+  await harness.connect(repo);
+  tracker.recordActivity(repo.projectId.value);
+  await recordFinishedOperations(harness.gitOperationRepository, repo.projectId, 'FETCH', 'SUCCEEDED', 1);
 }
 
 describe('remote-refresh scheduler', () => {
@@ -251,6 +323,34 @@ describe('remote-refresh scheduler', () => {
     expect(await harness.gitOperationRepository.findMostRecentByKind(busy.projectId, 'FETCH')).toBeNull();
   });
 
+  it('skips a repository quietly, logging no error, when the enqueue is refused because a guarded git action is mid-flight', async () => {
+    const harness = buildScheduler();
+    const guarded = makeRepo();
+    const idle = makeRepo();
+    await harness.connect(guarded);
+    await harness.connect(idle);
+    // A synchronous guarded action (a commit, a disconnect…) holds no operation row, so the
+    // active-operation pre-check passes — the enqueue itself is what refuses, exactly as the real
+    // adapter does while that action holds the project's guard lock.
+    const originalEnqueue = harness.gitOperationRepository.enqueue.bind(harness.gitOperationRepository);
+    harness.gitOperationRepository.enqueue = async (input) => {
+      if (input.projectId.value === guarded.projectId.value) throw new GitOperationInProgressError();
+      return originalEnqueue(input);
+    };
+
+    harness.scheduler.start();
+    try {
+      await waitUntil(async () => (await activeKind(harness.gitOperationRepository, idle.projectId)) === 'FETCH');
+      // Give the sweep room to refuse the guarded repo at least once more.
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    } finally {
+      await harness.scheduler.stop();
+    }
+
+    expect(await activeKind(harness.gitOperationRepository, guarded.projectId)).toBeNull();
+    expect(harness.logger.lines.filter((line) => line.level === 'error')).toEqual([]);
+  });
+
   it('does not stack a second FETCH while the first is still queued', async () => {
     const harness = buildScheduler({ intervalMs: 5 });
     const repo = makeRepo();
@@ -332,18 +432,32 @@ describe('remote-refresh scheduler', () => {
       return originalFindActive(projectId);
     };
     await harness.gitOperationRepository.enqueue({ projectId: repo.projectId, kind: 'PULL', triggeredByUserId: USER });
+    const originalEnqueue = harness.gitOperationRepository.enqueue.bind(harness.gitOperationRepository);
+    const fetchEnqueueOutcomes: string[] = [];
+    harness.gitOperationRepository.enqueue = async (input) => {
+      try {
+        const operation = await originalEnqueue(input);
+        fetchEnqueueOutcomes.push('accepted');
+        return operation;
+      } catch (error) {
+        fetchEnqueueOutcomes.push(error instanceof GitOperationInProgressError ? 'refused' : 'failed');
+        throw error;
+      }
+    };
 
     harness.scheduler.start();
     try {
-      await waitUntil(() => harness.logger.lines.some((line) => line.level === 'error'));
+      await waitUntil(() => fetchEnqueueOutcomes.includes('refused'));
     } finally {
       await harness.scheduler.stop();
     }
 
     // The sweep's own FETCH enqueue was rejected by the real invariant and swallowed — the user's
-    // PULL remains the project's sole active operation, and no FETCH was ever recorded.
+    // PULL remains the project's sole active operation, no FETCH was ever recorded, and the refusal
+    // (the single-flight rule doing its job) is not reported as an unexpected failure.
     expect(await activeKind(harness.gitOperationRepository, repo.projectId)).toBe('PULL');
     expect(await harness.gitOperationRepository.findMostRecentByKind(repo.projectId, 'FETCH')).toBeNull();
+    expect(harness.logger.lines.filter((line) => line.level === 'error')).toEqual([]);
   });
 
   it('invokes the undo-ref sweeper for a connected repository, before this pass enqueues its FETCH', async () => {
@@ -466,5 +580,318 @@ describe('remote-refresh scheduler', () => {
     await new Promise((resolve) => setTimeout(resolve, 40));
 
     expect(await harness.gitOperationRepository.findMostRecentByKind(late.projectId, 'FETCH')).toBeNull();
+  });
+
+  describe('refresh cadence: per repository, never per viewer', () => {
+    it('enqueues at most one FETCH per repository per interval, however many members and workers have it open', async () => {
+      const intervalMs = 40;
+      const tracker = createProjectActivityTracker({ activeWindowMs: 60_000 });
+      const gitRepositoryRepository = new InMemoryGitRepositoryRepository();
+      const gitOperationRepository = new InMemoryGitOperationRepository();
+      completeFetchesImmediately(gitOperationRepository);
+      // Two workers sharing one database, each running its own scheduler — the most a deployment
+      // can multiply the sweep by — and twenty-five members' tabs reading the project.
+      const first = buildScheduler({ intervalMs, activityTracker: tracker, gitRepositoryRepository, gitOperationRepository });
+      const second = buildScheduler({ intervalMs, activityTracker: tracker, gitRepositoryRepository, gitOperationRepository });
+      const repo = makeRepo();
+      await first.connect(repo);
+      for (let member = 0; member < 25; member += 1) tracker.recordActivity(repo.projectId.value);
+
+      first.scheduler.start();
+      await new Promise((resolve) => setTimeout(resolve, intervalMs / 2));
+      second.scheduler.start();
+      try {
+        await new Promise((resolve) => setTimeout(resolve, intervalMs * 8));
+      } finally {
+        await first.scheduler.stop();
+        await second.scheduler.stop();
+      }
+
+      const fetches = await gitOperationRepository.findRecentByKinds(repo.projectId, ['FETCH'], 100);
+      const createdAt = fetches.map((operation) => operation.createdAt.getTime()).toSorted((a, b) => a - b);
+      // It kept refreshing (more than once) …
+      expect(createdAt.length).toBeGreaterThan(1);
+      // … but never two FETCHes closer together than the interval (less the clock-skew allowance).
+      const gaps = createdAt.slice(1).map((time, index) => time - createdAt[index]);
+      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(intervalMs * 0.9);
+    });
+
+    it('lets a FETCH a member just asked for stand in for the next background one', async () => {
+      const intervalMs = 1000;
+      const harness = buildScheduler({ intervalMs });
+      const checked = makeRepo();
+      const unchecked = makeRepo();
+      await harness.connect(checked);
+      await harness.connect(unchecked);
+      // "Check for updates" ran a moment ago.
+      await recordFinishedOperations(harness.gitOperationRepository, checked.projectId, 'FETCH', 'SUCCEEDED', 1);
+
+      harness.scheduler.start();
+      try {
+        await waitUntil(async () => (await activeKind(harness.gitOperationRepository, unchecked.projectId)) === 'FETCH');
+      } finally {
+        await harness.scheduler.stop();
+      }
+
+      expect(await activeKind(harness.gitOperationRepository, checked.projectId)).toBeNull();
+    });
+
+    it('refreshes a repository nobody has open only at the idle interval', async () => {
+      const intervalMs = 10;
+      const idleIntervalMs = 1000;
+      let frozenNow = 0;
+      const tracker = createProjectActivityTracker({ activeWindowMs: 60_000 });
+      const harness = buildScheduler({ intervalMs, idleIntervalMs, activityTracker: tracker, now: () => frozenNow });
+      const open = makeRepo();
+      const dormant = makeRepo();
+      await harness.connect(open);
+      await harness.connect(dormant);
+      tracker.recordActivity(open.projectId.value);
+      await recordFinishedOperations(harness.gitOperationRepository, open.projectId, 'FETCH', 'SUCCEEDED', 1);
+      await recordFinishedOperations(harness.gitOperationRepository, dormant.projectId, 'FETCH', 'SUCCEEDED', 1);
+      // Several active intervals have passed since either was fetched, but not an idle one.
+      frozenNow = Date.now() + intervalMs * 5;
+
+      harness.scheduler.start();
+      try {
+        await waitUntil(async () => (await activeKind(harness.gitOperationRepository, open.projectId)) === 'FETCH');
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        expect(await activeKind(harness.gitOperationRepository, dormant.projectId)).toBeNull();
+
+        // Once the idle interval has passed, the dormant repository is refreshed too.
+        frozenNow = Date.now() + idleIntervalMs;
+        await waitUntil(async () => (await activeKind(harness.gitOperationRepository, dormant.projectId)) === 'FETCH');
+      } finally {
+        await harness.scheduler.stop();
+      }
+    });
+  });
+
+  describe('backing off a repository whose refreshes keep failing', () => {
+    /** The refresh interval the back-off delays below are multiples of. */
+    const INTERVAL_MS = 10;
+
+    it('stops enqueuing for a repository right after consecutive failed refreshes, while others still refresh', async () => {
+      let frozenNow = 0;
+      const harness = buildScheduler({ intervalMs: INTERVAL_MS, now: () => frozenNow });
+      const failing = makeRepo();
+      const healthy = makeRepo();
+      await harness.connect(failing);
+      await harness.connect(healthy);
+      // Three consecutive failures ask for a wait of 2^3 intervals; the frozen clock says only one
+      // has passed since the last of them ended.
+      await recordFinishedOperations(harness.gitOperationRepository, failing.projectId, 'FETCH', 'FAILED', 3);
+      frozenNow = Date.now() + INTERVAL_MS;
+
+      harness.scheduler.start();
+      try {
+        await waitUntil(async () => (await activeKind(harness.gitOperationRepository, healthy.projectId)) === 'FETCH');
+        // Give the sweep ample room to (wrongly) enqueue against the failing repo before asserting it never did.
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      } finally {
+        await harness.scheduler.stop();
+      }
+
+      expect(await activeKind(harness.gitOperationRepository, failing.projectId)).toBeNull();
+    });
+
+    it('retries a failing repository once its back-off delay has elapsed', async () => {
+      // Three failures wait 2^3 intervals; the clock is well past that.
+      const harness = buildScheduler({ intervalMs: INTERVAL_MS, now: () => Date.now() + 9 * INTERVAL_MS * 8 });
+      const failing = makeRepo();
+      await harness.connect(failing);
+      await recordFinishedOperations(harness.gitOperationRepository, failing.projectId, 'FETCH', 'FAILED', 3);
+
+      harness.scheduler.start();
+      try {
+        await waitUntil(async () => (await activeKind(harness.gitOperationRepository, failing.projectId)) === 'FETCH');
+      } finally {
+        await harness.scheduler.stop();
+      }
+
+      expect(await activeKind(harness.gitOperationRepository, failing.projectId)).toBe('FETCH');
+    });
+
+    it('caps the delay, so even a long failure streak is retried after the maximum back-off', async () => {
+      const maxFailureBackoffMs = 50;
+      // Eight failures would ask for 2^8 intervals uncapped; the clock is just past the cap.
+      const harness = buildScheduler({
+        intervalMs: INTERVAL_MS,
+        maxFailureBackoffMs,
+        now: () => Date.now() + maxFailureBackoffMs + 1000,
+      });
+      const failing = makeRepo();
+      await harness.connect(failing);
+      await recordFinishedOperations(harness.gitOperationRepository, failing.projectId, 'FETCH', 'FAILED', 8);
+
+      harness.scheduler.start();
+      try {
+        await waitUntil(async () => (await activeKind(harness.gitOperationRepository, failing.projectId)) === 'FETCH');
+      } finally {
+        await harness.scheduler.stop();
+      }
+
+      expect(await activeKind(harness.gitOperationRepository, failing.projectId)).toBe('FETCH');
+    });
+
+    it('does not back off once the most recent refresh succeeded, whatever failed before it', async () => {
+      let frozenNow = 0;
+      const harness = buildScheduler({ intervalMs: INTERVAL_MS, now: () => frozenNow });
+      const recovered = makeRepo();
+      await harness.connect(recovered);
+      await recordFinishedOperations(harness.gitOperationRepository, recovered.projectId, 'FETCH', 'FAILED', 5);
+      await recordFinishedOperations(harness.gitOperationRepository, recovered.projectId, 'FETCH', 'SUCCEEDED', 1);
+      // Barely any time has passed — a back-off counted across the success would still be waiting.
+      frozenNow = Date.now() + INTERVAL_MS;
+
+      harness.scheduler.start();
+      try {
+        await waitUntil(async () => (await activeKind(harness.gitOperationRepository, recovered.projectId)) === 'FETCH');
+      } finally {
+        await harness.scheduler.stop();
+      }
+
+      expect(await activeKind(harness.gitOperationRepository, recovered.projectId)).toBe('FETCH');
+    });
+
+    it('gives the refresh a fresh start once the user has since pushed, pulled or switched branch', async () => {
+      let frozenNow = 0;
+      const harness = buildScheduler({ intervalMs: INTERVAL_MS, now: () => frozenNow });
+      const published = makeRepo();
+      await harness.connect(published);
+      // The streak an unpublished branch used to build up — then the user published it.
+      await recordFinishedOperations(harness.gitOperationRepository, published.projectId, 'FETCH', 'FAILED', 5);
+      await recordFinishedOperations(harness.gitOperationRepository, published.projectId, 'PUSH', 'SUCCEEDED', 1);
+      frozenNow = Date.now() + INTERVAL_MS;
+
+      harness.scheduler.start();
+      try {
+        await waitUntil(async () => (await activeKind(harness.gitOperationRepository, published.projectId)) === 'FETCH');
+      } finally {
+        await harness.scheduler.stop();
+      }
+
+      expect(await activeKind(harness.gitOperationRepository, published.projectId)).toBe('FETCH');
+    });
+  });
+
+  describe('refresh cadence when the provider pushes change notifications', () => {
+    const INTERVAL_MS = 10;
+    const SAFETY_NET_MS = 1000;
+    const WEBHOOK_ID = RepositoryWebhookId.create('550e8400-e29b-41d4-a716-446655449999');
+
+    function webhookFor(repo: Repo): RepositoryWebhook {
+      return RepositoryWebhook.pending(WEBHOOK_ID, repo.projectId, repo.repository.id, repo.repository.provider);
+    }
+
+    it('stops fast-polling an open repository whose webhook is active, fetching it only at the safety-net interval', async () => {
+      let frozenNow = 0;
+      const tracker = createProjectActivityTracker({ activeWindowMs: 60_000 });
+      const webhookRepository = new InMemoryRepositoryWebhookRepository();
+      const harness = buildScheduler({
+        intervalMs: INTERVAL_MS,
+        activityTracker: tracker,
+        now: () => frozenNow,
+        webhookRepository,
+        webhookSafetyNetIntervalMs: SAFETY_NET_MS,
+      });
+      const repo = makeRepo();
+      await openWithRecentFetch(harness, repo, tracker);
+      await webhookRepository.save(webhookFor(repo).activated('1', new Date()));
+      frozenNow = Date.now() + INTERVAL_MS * 20;
+
+      harness.scheduler.start();
+      try {
+        await new Promise((resolve) => setTimeout(resolve, INTERVAL_MS * 6));
+        expect(await activeKind(harness.gitOperationRepository, repo.projectId)).toBeNull();
+
+        frozenNow = Date.now() + SAFETY_NET_MS;
+        await waitUntil(async () => (await activeKind(harness.gitOperationRepository, repo.projectId)) === 'FETCH');
+      } finally {
+        await harness.scheduler.stop();
+      }
+    });
+
+    it('fetches at once when a push notification asked for it, inside the safety-net interval, and only once', async () => {
+      const tracker = createProjectActivityTracker({ activeWindowMs: 60_000 });
+      const webhookRepository = new InMemoryRepositoryWebhookRepository();
+      const gitOperationRepository = new InMemoryGitOperationRepository();
+      const harness = buildScheduler({
+        intervalMs: INTERVAL_MS,
+        activityTracker: tracker,
+        gitOperationRepository,
+        webhookRepository,
+        webhookSafetyNetIntervalMs: 60_000,
+      });
+      const repo = makeRepo();
+      await openWithRecentFetch(harness, repo, tracker);
+      completeFetchesImmediately(gitOperationRepository);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      await webhookRepository.save(webhookFor(repo).activated('1', new Date()).withDelivery(new Date(), true));
+
+      harness.scheduler.start();
+      try {
+        await waitUntil(async () => {
+          const fetches = await gitOperationRepository.findRecentByKinds(repo.projectId, ['FETCH'], 10);
+          return fetches.length === 2;
+        });
+        await new Promise((resolve) => setTimeout(resolve, INTERVAL_MS * 6));
+      } finally {
+        await harness.scheduler.stop();
+      }
+
+      const fetches = await gitOperationRepository.findRecentByKinds(repo.projectId, ['FETCH'], 10);
+      expect(fetches).toHaveLength(2);
+    });
+
+    it('keeps polling an open repository at the short interval while its webhook is not active', async () => {
+      let frozenNow = 0;
+      const tracker = createProjectActivityTracker({ activeWindowMs: 60_000 });
+      const webhookRepository = new InMemoryRepositoryWebhookRepository();
+      const harness = buildScheduler({
+        intervalMs: INTERVAL_MS,
+        activityTracker: tracker,
+        now: () => frozenNow,
+        webhookRepository,
+        webhookSafetyNetIntervalMs: SAFETY_NET_MS,
+      });
+      const repo = makeRepo();
+      await openWithRecentFetch(harness, repo, tracker);
+      await webhookRepository.save(webhookFor(repo).failed('insufficient_permission', new Date()));
+      frozenNow = Date.now() + INTERVAL_MS * 2;
+
+      harness.scheduler.start();
+      try {
+        await waitUntil(async () => (await activeKind(harness.gitOperationRepository, repo.projectId)) === 'FETCH');
+      } finally {
+        await harness.scheduler.stop();
+      }
+    });
+
+    it('lets the webhook reconciler see every connected repository each sweep, and survives its failures', async () => {
+      const seen: string[] = [];
+      const harness = buildScheduler({
+        webhookReconciler: {
+          async reconcile(repository) {
+            seen.push(repository.projectId.value);
+            throw new Error('provider exploded');
+          },
+        },
+      });
+      const repo = makeRepo();
+      await harness.connect(repo);
+
+      harness.scheduler.start();
+      try {
+        await waitUntil(async () => (await activeKind(harness.gitOperationRepository, repo.projectId)) === 'FETCH');
+      } finally {
+        await harness.scheduler.stop();
+      }
+
+      expect(seen).toContain(repo.projectId.value);
+      expect(harness.logger.lines).toContainEqual(
+        expect.objectContaining({ level: 'error', context: expect.objectContaining({ projectId: repo.projectId.value }) }),
+      );
+    });
   });
 });

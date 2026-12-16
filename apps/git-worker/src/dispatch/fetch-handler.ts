@@ -12,7 +12,9 @@ import {
   RepositoryUnreachableError,
 } from '@asciidocollab/domain';
 import type { GitErrorCode } from '@asciidocollab/shared';
+import { egressRefusalCode } from './egress-refusal-code.js';
 import type { GitOperationOutcome } from './git-operation-dispatcher.js';
+import type { DecryptedCredential } from './decrypted-credential.js';
 
 /**
  * The credential store's decrypt-for-execution surface `createFetchHandler` needs — a structural
@@ -27,9 +29,10 @@ export interface FetchCredentialSource {
    * Reads back and decrypts the stored credential for a project.
    *
    * @param projectId - The project whose credential to decrypt.
-   * @returns The decrypted token (plus its display hint), or null if the project has none.
+   * @returns The decrypted token (plus its display hint and stored account username), or null if
+   *   the project has none.
    */
-  loadDecrypted(projectId: ProjectId): Promise<{ readonly token: string; readonly tokenHint: string | null } | null>;
+  loadDecrypted(projectId: ProjectId): Promise<DecryptedCredential | null>;
 }
 
 /** Safe, typed error code recorded when a claimed FETCH operation has no `GitRepository` row to fetch against — a disconnect between enqueue and claim, not a user-facing refusal. */
@@ -59,6 +62,10 @@ export interface FetchHandlerDeps {
  * `FETCH_FAILED_ERROR_CODE` for anything else — never the error's own message.
  */
 function mapFetchErrorToCode(error: DomainError): string {
+  // Checked before its parent `RepositoryUnreachableError`: an egress-policy refusal is something
+  // only an administrator (or a corrected server URL) can fix, so the client must be able to say so.
+  const egressCode = egressRefusalCode(error);
+  if (egressCode !== null) return egressCode;
   if (error instanceof RepositoryUnreachableError) {
     const code: GitErrorCode = 'repository_unreachable';
     return code;
@@ -114,7 +121,12 @@ export function createFetchHandler(deps: FetchHandlerDeps): (operation: GitOpera
       return { kind: 'failed', errorCode: FETCH_CREDENTIAL_NOT_FOUND_ERROR_CODE };
     }
 
-    const result = await refreshRemoteStatus.execute({ projectId: operation.projectId, token: credential.token });
+    const result = await refreshRemoteStatus.execute({
+      projectId: operation.projectId,
+      token: credential.token,
+      accountUsername: credential.accountUsername,
+      serverUrl: credential.serverUrl,
+    });
     if (!result.success) {
       // An authentication failure means the remote rejected the stored credential: keep the
       // repository connected but mark it NEEDS_REAUTH so the background sweep skips it until the

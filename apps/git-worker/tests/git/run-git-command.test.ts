@@ -1,11 +1,12 @@
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import net from 'node:net';
 import {
   classifyNetworkFailure,
+  classifyRemoteRefusal,
+  configureGitCaBundle,
   GitProcessError,
   runGitCommand,
   runGitCommandForBytes,
@@ -17,6 +18,8 @@ import {
 } from '../helpers/temporary-git-repo.js';
 import { startGitHttpServer, type GitHttpServer } from '../helpers/git-http-server.js';
 import { withArgvCapturingGit } from '../helpers/argv-capturing-git.js';
+import { withAskpassRecordingGit, type RecordedAskpass } from '../helpers/askpass-recording-git.js';
+import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -35,6 +38,23 @@ async function listFilesRecursively(root: string): Promise<string[]> {
   return files;
 }
 
+/**
+ * Asserts the askpass helper each recorded git invocation received really existed while git ran
+ * (so the check below is not trivially satisfied by a path that was never created) and that
+ * neither the helper nor its private directory survives the call.
+ */
+async function expectAskpassHelpersCreatedThenRemoved(recorded: readonly RecordedAskpass[]): Promise<void> {
+  // git may re-invoke itself for housekeeping (e.g. auto-maintenance after a fetch) with a
+  // narrower environment; only the invocations that were handed a helper are relevant here.
+  const withHelper = recorded.filter((invocation) => invocation.path !== '');
+  expect(withHelper.length).toBeGreaterThan(0);
+  for (const invocation of withHelper) {
+    expect(invocation.existedDuringCall).toBe(true);
+    await expect(stat(invocation.path)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(stat(path.dirname(invocation.path))).rejects.toMatchObject({ code: 'ENOENT' });
+  }
+}
+
 describe('runGitCommand', () => {
   describe('baseline', () => {
     it('runs a real git subcommand against a real temp working tree', async () => {
@@ -46,7 +66,7 @@ describe('runGitCommand', () => {
     });
 
     it('throws a GitProcessError (no raw stdout/stderr) when the cwd is not a git repository', async () => {
-      const notARepo = await mkdtemp(path.join(tmpdir(), 'git-worker-not-a-repo-'));
+      const notARepo = await createTestTemporaryDirectory('git-worker-not-a-repo-');
 
       await expect(runGitCommand(notARepo, { command: 'status' })).rejects.toBeInstanceOf(GitProcessError);
     });
@@ -155,6 +175,65 @@ describe('runGitCommand', () => {
     });
   });
 
+  describe('TLS verification (always on; an extra CA bundle for a self-hosted server)', () => {
+    afterEach(() => {
+      configureGitCaBundle(null);
+      delete process.env.GIT_SSL_NO_VERIFY;
+    });
+
+    it('pins http.sslVerify=true on every invocation, above any repository config', async () => {
+      const workingDirectory = await createTemporaryWorkingTree();
+      await execFile('git', ['config', 'http.sslVerify', 'false'], { cwd: workingDirectory });
+
+      const { stdout } = await runGitCommand(workingDirectory, { command: 'config', flags: ['--get', 'http.sslVerify'] });
+
+      expect(stdout.trim()).toBe('true');
+    });
+
+    it('never lets an inherited GIT_SSL_NO_VERIFY switch verification off for the git child process', async () => {
+      process.env.GIT_SSL_NO_VERIFY = '1';
+      const shimDirectory = await createTestTemporaryDirectory('git-worker-env-shim-');
+      const shim = path.join(shimDirectory, 'git');
+      await writeFile(shim, '#!/bin/sh\nprintf \'%s\' "${GIT_SSL_NO_VERIFY-unset}"\n', { mode: 0o700 });
+      const originalPath = process.env.PATH;
+      process.env.PATH = `${shimDirectory}:${originalPath ?? ''}`;
+      try {
+        const { stdout } = await runGitCommand(shimDirectory, { command: 'status' });
+        expect(stdout).toBe('unset');
+      } finally {
+        process.env.PATH = originalPath;
+      }
+    });
+
+    it('trusts a configured CA bundle through a `-c http.sslCAInfo` pair before the subcommand', async () => {
+      const workingDirectory = await createTemporaryWorkingTree();
+      configureGitCaBundle('/etc/ssl/internal-ca.pem');
+
+      const capture = await withArgvCapturingGit(async (getCalls) => {
+        await runGitCommand(workingDirectory, { command: 'status' });
+        return getCalls();
+      });
+
+      const lastCall = capture.at(-1) ?? [];
+      const pin = 'http.sslCAInfo=/etc/ssl/internal-ca.pem';
+      const valueIndex = lastCall.indexOf(pin);
+      expect(valueIndex).toBeGreaterThanOrEqual(0);
+      expect(lastCall[valueIndex - 1]).toBe('-c');
+      expect(valueIndex).toBeLessThan(lastCall.indexOf('status'));
+    });
+
+    it('adds no CA setting when none is configured', async () => {
+      const workingDirectory = await createTemporaryWorkingTree();
+
+      const capture = await withArgvCapturingGit(async (getCalls) => {
+        await runGitCommand(workingDirectory, { command: 'status' });
+        return getCalls();
+      });
+
+      expect((capture.at(-1) ?? []).some((argument) => argument.startsWith('http.sslCAInfo'))).toBe(false);
+    });
+  });
+
   describe('out-of-band credential handling', () => {
     const username = 'x-access-token';
     const token = 'super-secret-test-token-DO-NOT-LEAK-93f1';
@@ -212,71 +291,73 @@ describe('runGitCommand', () => {
     it('deletes the ephemeral askpass helper after the call completes', async () => {
       await execFile('git', ['remote', 'set-url', 'origin', `${server.url}/repo.git`], { cwd: workingTree });
 
-      // Point the process at a private temp base for the duration of this call so the leak scan sees
-      // ONLY this call's askpass directory. runGitCommand creates its askpass dir under os.tmpdir(),
-      // which reads TMPDIR at call time; without this isolation a parallel jest worker creating its
-      // own `git-worker-askpass-*` dir in the shared system tmpdir between the two readdir snapshots
-      // would be misread as a leak from this call.
-      const privateTemporaryBase = await mkdtemp(path.join(tmpdir(), 'git-worker-askpass-leak-'));
-      const previousTmpdir = process.env.TMPDIR;
-      process.env.TMPDIR = privateTemporaryBase;
-      try {
-        const before = await readdir(privateTemporaryBase);
+      // The helper is identified by the exact GIT_ASKPASS path git received, not by scanning a temp
+      // directory for a name prefix: os.tmpdir() reads the real process environment, which a test
+      // cannot redirect (jest hands each file its own copy of process.env), so a directory scan
+      // would inspect a location the production code never writes to.
+      const recorded = await withAskpassRecordingGit(async (getRecorded) => {
         await runGitCommand(workingTree, { command: 'fetch', positionals: ['origin'], credential: { username, token } });
-        const after = await readdir(privateTemporaryBase);
+        return getRecorded();
+      });
 
-        const leftoverAskpassDirectories = after.filter(
-          (name) => name.startsWith('git-worker-askpass-') && !before.includes(name),
-        );
-        expect(leftoverAskpassDirectories).toEqual([]);
-      } finally {
-        if (previousTmpdir === undefined) delete process.env.TMPDIR;
-        else process.env.TMPDIR = previousTmpdir;
-      }
+      expect(server.authorizationHeadersSeen.length).toBeGreaterThan(0);
+      await expectAskpassHelpersCreatedThenRemoved(recorded);
     });
 
     it('fails safely (GitProcessError) when the credential is wrong, and still leaks nothing', async () => {
       await execFile('git', ['remote', 'set-url', 'origin', `${server.url}/repo.git`], { cwd: workingTree });
 
-      await expect(
-        runGitCommand(workingTree, {
-          command: 'fetch',
-          positionals: ['origin'],
-          credential: { username, token: 'wrong-token' },
-        }),
-      ).rejects.toBeInstanceOf(GitProcessError);
+      const recorded = await withAskpassRecordingGit(async (getRecorded) => {
+        await expect(
+          runGitCommand(workingTree, {
+            command: 'fetch',
+            positionals: ['origin'],
+            credential: { username, token: 'wrong-token' },
+          }),
+        ).rejects.toBeInstanceOf(GitProcessError);
+        return getRecorded();
+      });
+
+      await expectAskpassHelpersCreatedThenRemoved(recorded);
     });
 
     it('authenticates a real `git clone` via GIT_ASKPASS, and the token never touches argv, the destination working tree, or .git/config', async () => {
-      const destinationParent = await mkdtemp(path.join(tmpdir(), 'git-worker-clone-leak-'));
+      // Not named `git-worker-clone-*`: that prefix belongs to the production clone's scratch
+      // directory, and a fixture wearing it is indistinguishable from a leaked one. Removed
+      // afterwards, so repeated runs leave nothing behind in the shared tmpdir.
+      const destinationParent = await createTestTemporaryDirectory('git-worker-test-clone-destination-');
       const destination = path.join(destinationParent, 'dest');
 
-      const capture = await withArgvCapturingGit(async (getCalls) => {
-        await runGitCommand(destinationParent, {
-          command: 'clone',
-          positionals: [`${server.url}/repo.git`, destination],
-          credential: { username, token },
+      try {
+        const capture = await withArgvCapturingGit(async (getCalls) => {
+          await runGitCommand(destinationParent, {
+            command: 'clone',
+            positionals: [`${server.url}/repo.git`, destination],
+            credential: { username, token },
+          });
+          return { calls: await getCalls() };
         });
-        return { calls: await getCalls() };
-      });
 
-      // Proof the credential actually authenticated a real `clone` (not just that nothing threw).
-      expect(server.authorizationHeadersSeen.length).toBeGreaterThan(0);
+        // Proof the credential actually authenticated a real `clone` (not just that nothing threw).
+        expect(server.authorizationHeadersSeen.length).toBeGreaterThan(0);
 
-      for (const call of capture.calls) {
-        for (const argument of call) {
-          expect(argument).not.toContain(token);
+        for (const call of capture.calls) {
+          for (const argument of call) {
+            expect(argument).not.toContain(token);
+          }
         }
-      }
 
-      const files = await listFilesRecursively(destination);
-      for (const file of files) {
-        const content = await readFile(file, 'utf8').catch(() => '');
-        expect(content).not.toContain(token);
-      }
+        const files = await listFilesRecursively(destination);
+        for (const file of files) {
+          const content = await readFile(file, 'utf8').catch(() => '');
+          expect(content).not.toContain(token);
+        }
 
-      const gitConfig = await readFile(path.join(destination, '.git', 'config'), 'utf8');
-      expect(gitConfig).not.toContain(token);
+        const gitConfig = await readFile(path.join(destination, '.git', 'config'), 'utf8');
+        expect(gitConfig).not.toContain(token);
+      } finally {
+        await rm(destinationParent, { recursive: true, force: true });
+      }
     });
   });
 
@@ -312,6 +393,19 @@ describe('runGitCommand', () => {
       expect(classifyNetworkFailure(stderr)).toBe('unreachable');
     });
 
+    it('classifies an untrusted server certificate (a self-hosted server with no CA bundle configured) as unreachable', () => {
+      expect(
+        classifyNetworkFailure(
+          "fatal: unable to access 'https://bitbucket.example.com/scm/P/r.git/': SSL certificate problem: self-signed certificate in certificate chain",
+        ),
+      ).toBe('unreachable');
+      expect(
+        classifyNetworkFailure(
+          "fatal: unable to access 'https://git.internal/r.git/': server certificate verification failed. CAfile: none CRLfile: none",
+        ),
+      ).toBe('unreachable');
+    });
+
     it('classifies a rejected credential as authentication-failed', () => {
       expect(classifyNetworkFailure("fatal: Authentication failed for 'https://example.invalid/x.git/'")).toBe(
         'authentication-failed',
@@ -339,6 +433,51 @@ describe('runGitCommand', () => {
     it('classifies the non-fast-forward wording variant too', () => {
       const stderr = ' ! [rejected]        main -> main (non-fast-forward)';
       expect(classifyNetworkFailure(stderr)).toBe('non-fast-forward');
+    });
+  });
+
+  describe('classifyRemoteRefusal', () => {
+    it('classifies an HTTP 403 as access denied: the token authenticated but lacks permission', () => {
+      const stderr = "fatal: unable to access 'https://example.invalid/x.git/': The requested URL returned error: 403";
+      expect(classifyRemoteRefusal(stderr)).toBe('access-denied');
+    });
+
+    it("classifies a host's own permission-denied wording as access denied", () => {
+      expect(classifyRemoteRefusal('remote: Permission to acme/docs.git denied to someone.')).toBe('access-denied');
+      expect(classifyRemoteRefusal('remote: You are not allowed to download code from this project.')).toBe(
+        'access-denied',
+      );
+    });
+
+    it('classifies a missing repository as not found', () => {
+      expect(
+        classifyRemoteRefusal("remote: Repository not found.\nfatal: repository 'https://example.invalid/x.git/' not found"),
+      ).toBe('repository-not-found');
+      expect(classifyRemoteRefusal("fatal: unable to access 'https://h/x.git/': The requested URL returned error: 404")).toBe(
+        'repository-not-found',
+      );
+    });
+
+    it('reads a self-hosted Bitbucket Data Center remote (port, context path, /scm/ URL) the same way', () => {
+      const base = 'https://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git/';
+      expect(classifyRemoteRefusal(`fatal: unable to access '${base}': The requested URL returned error: 403`)).toBe(
+        'access-denied',
+      );
+      expect(classifyRemoteRefusal(`fatal: repository '${base}' not found`)).toBe('repository-not-found');
+      expect(classifyNetworkFailure(`fatal: Authentication failed for '${base}'`)).toBe('authentication-failed');
+      expect(classifyNetworkFailure(`fatal: unable to access '${base}': Could not resolve host: bitbucket.example.com`)).toBe(
+        'unreachable',
+      );
+    });
+
+    it('leaves a plainly rejected credential and an unrelated failure unclassified', () => {
+      expect(classifyRemoteRefusal("fatal: Authentication failed for 'https://example.invalid/x.git/'")).toBeUndefined();
+      expect(classifyRemoteRefusal("fatal: pathspec 'nope' did not match any files")).toBeUndefined();
+    });
+
+    it('still classifies an HTTP 403 as a rejected credential for the coarse network classification', () => {
+      // Every caller that only knows "rejected credential" keeps treating a 403 the way it always has.
+      expect(classifyNetworkFailure('The requested URL returned error: 403')).toBe('authentication-failed');
     });
   });
 
@@ -434,7 +573,7 @@ describe('runGitCommandForBytes', () => {
   it('reports a null exit code, and no exit-code suffix, when git cannot be spawned at all', async () => {
     // A working tree that does not exist makes the spawn itself fail, so there is no process exit
     // code to report — the message must degrade rather than claim a bogus one.
-    const missingDirectory = path.join(await mkdtemp(path.join(tmpdir(), 'git-worker-missing-')), 'gone');
+    const missingDirectory = path.join(await createTestTemporaryDirectory('git-worker-missing-'), 'gone');
 
     let caught: unknown;
     try {

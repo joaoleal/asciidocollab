@@ -1,0 +1,27 @@
+import {
+  AuthenticationFailedError,
+  NotBitbucketDataCenterServerError,
+  RemoteAddressNotPermittedError,
+  RemoteHostNotAllowedError,
+  RepositoryUnreachableError,
+  UserDataCenterServersDisabledError,
+} from '@asciidocollab/domain';
+import { egressRefusalCode } from '../../src/dispatch/egress-refusal-code.js';
+
+describe('egressRefusalCode', () => {
+  it.each([
+    [new RemoteAddressNotPermittedError(), 'remote_address_not_permitted'],
+    [new UserDataCenterServersDisabledError(), 'datacenter_servers_disabled'],
+    [new NotBitbucketDataCenterServerError(), 'not_bitbucket_datacenter_server'],
+    [new RemoteHostNotAllowedError(), 'remote_host_not_allowed'],
+  ])('names %p by its own code', (error, code) => {
+    expect(egressRefusalCode(error)).toBe(code);
+  });
+
+  it.each([[new RepositoryUnreachableError()], [new AuthenticationFailedError()]])(
+    'leaves %p to the handler',
+    (error) => {
+      expect(egressRefusalCode(error)).toBeNull();
+    },
+  );
+});

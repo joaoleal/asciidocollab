@@ -115,6 +115,87 @@ describe('POST /projects/:projectId/git/connect', () => {
     await app.close();
   });
 
+  it('connects a self-hosted Bitbucket Data Center remote, forwarding the account username a personal token belongs to', async () => {
+    const dataCenterRepository = {
+      ...CONNECTED_REPOSITORY,
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git',
+    };
+    const { build, connect } = buildHarness({ clientResult: { ok: true, data: { repository: dataCenterRepository } } });
+    const app = await build();
+
+    const response = await connectRepository(app, PROJECT_ID, {
+      provider: 'bitbucket-datacenter',
+      remoteUrl: dataCenterRepository.remoteUrl,
+      token: TOKEN,
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.example.com:7990/bitbucket',
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(response.json().repository.provider).toBe('bitbucket-datacenter');
+    expect(connect).toHaveBeenCalledWith({
+      projectId: PROJECT_ID,
+      actorId: ACTOR_ID,
+      provider: 'bitbucket-datacenter',
+      remoteUrl: dataCenterRepository.remoteUrl,
+      token: TOKEN,
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.example.com:7990/bitbucket',
+    });
+
+    await app.close();
+  });
+
+  it.each([
+    ['an over-long server URL', { serverUrl: `https://bitbucket.example.com/${'a'.repeat(2048)}` }],
+    ['an empty server URL', { serverUrl: '' }],
+    ['a server URL that is not text', { serverUrl: { host: 'bitbucket.example.com' } }],
+  ])('answers 400 for %s without calling the worker client', async (_label, extra) => {
+    const { build, connect } = buildHarness();
+    const app = await build();
+
+    const response = await connectRepository(app, PROJECT_ID, { ...VALID_BODY, ...extra });
+
+    expect(response.statusCode).toBe(400);
+    expect(connect).not.toHaveBeenCalled();
+
+    await app.close();
+  });
+
+  it.each([
+    ['RemoteAddressNotPermittedError', 'remote_address_not_permitted'],
+    ['UserDataCenterServersDisabledError', 'datacenter_servers_disabled'],
+    ['NotBitbucketDataCenterServerError', 'not_bitbucket_datacenter_server'],
+  ])('maps the worker refusal %s to 422 %s', async (errorName, code) => {
+    const { build } = buildHarness({ clientResult: { ok: false, error: errorName } });
+    const app = await build();
+
+    const response = await connectRepository(app, PROJECT_ID, {
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git',
+      token: TOKEN,
+      serverUrl: 'https://bitbucket.example.com:7990/bitbucket',
+    });
+
+    expect(response.statusCode).toBe(422);
+    expect(response.json().error.code).toBe(code);
+
+    await app.close();
+  });
+
+  it('answers 400 for an over-long account username without calling the worker client', async () => {
+    const { build, connect } = buildHarness();
+    const app = await build();
+
+    const response = await connectRepository(app, PROJECT_ID, { ...VALID_BODY, accountUsername: 'x'.repeat(256) });
+
+    expect(response.statusCode).toBe(400);
+    expect(connect).not.toHaveBeenCalled();
+
+    await app.close();
+  });
+
   it('answers 403 for a non-owner (editor) and never calls the worker client', async () => {
     const { build, connect } = buildHarness({ role: 'editor' });
     const app = await build();
@@ -148,6 +229,22 @@ describe('POST /projects/:projectId/git/connect', () => {
 
     expect(response.statusCode).toBe(422);
     expect(response.json().error.code).toBe('repository_unreachable');
+
+    await app.close();
+  });
+
+  it('maps an egress-policy refusal to 422 remote_host_not_allowed, distinct from an unreachable remote', async () => {
+    const { build } = buildHarness({ clientResult: { ok: false, error: 'RemoteHostNotAllowedError' } });
+    const app = await build();
+
+    const response = await connectRepository(app, PROJECT_ID, {
+      ...VALID_BODY,
+      remoteUrl: 'https://git.internal.example/team/notes.git',
+    });
+
+    expect(response.statusCode).toBe(422);
+    expect(response.json().error.code).toBe('remote_host_not_allowed');
+    expect(JSON.stringify(response.json())).not.toContain(TOKEN);
 
     await app.close();
   });

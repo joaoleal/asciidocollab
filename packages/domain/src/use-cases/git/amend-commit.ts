@@ -24,6 +24,7 @@ import { EmptyCommitMessageError } from '../../errors/git/empty-commit-message';
 import { LiveContentFlushFailedError } from '../../errors/git/live-content-flush-failed';
 import { GitCommandFailedError } from '../../errors/git/git-command-failed';
 import { requireGitRole } from './git-role-guard';
+import { withIndexRestoredOnFailure } from './with-index-restored-on-failure';
 import { resolveCommitAuthorEmail } from './resolve-commit-author-email';
 import { resolveDownloadContentSource } from '../project/download-content-source';
 import { Result } from '../../types/result';
@@ -54,6 +55,8 @@ export interface AmendCommitResult {
     readonly hash: string;
     /** The commit message, as recorded. */
     readonly message: string;
+    /** The author's name, as recorded: the acting user's display name. */
+    readonly authorName: string;
     /** When the commit was authored. */
     readonly authoredAt: Date;
   };
@@ -77,7 +80,9 @@ export interface AmendCommitResult {
  * As with commit, only staged files with an ACTIVE collaborative session are flushed: a dormant
  * (no-session) staged file keeps its already-staged bytes, and an unstaged file with a live session is
  * not touched at all. If ANY staged open document's live read fails, the whole amend is aborted — no
- * file is written and the runner's amend is never called.
+ * file is written and the runner's amend is never called. An amend that fails once the flush has
+ * begun puts the index back exactly as it was before, so a refused amend never leaves live content
+ * staged in place of what the user had staged.
  */
 export class AmendCommitUseCase {
   /**
@@ -93,7 +98,7 @@ export class AmendCommitUseCase {
    * @param userRepo - Resolves the triggering user as the commit author.
    * @param editorPreferencesRepo - Resolves the author's editor preferences, to check whether they
    *   have opted into a privacy-preserving commit email.
-   * @param logger - Optional sink for best-effort audit-write failures.
+   * @param logger - Optional sink for best-effort audit-write and index-restore failures.
    */
   constructor(
     private readonly projectMemberRepo: ProjectMemberRepository,
@@ -214,11 +219,18 @@ export class AmendCommitUseCase {
 
     const preferences = await this.editorPreferencesRepo.findByUserId(input.actorId);
 
-    const amendResult = await this.commandRunner.amendCommit(input.projectId, {
-      message: input.message,
-      author: { name: user.displayName, email: resolveCommitAuthorEmail(user, preferences) },
-      flush,
-    });
+    // The live-content flush re-stages files before git decides whether to record the amend. Capture
+    // the index first so an amend that fails — a refusing hook, git itself — leaves the index exactly
+    // as the user had it, rather than with the flushed bytes silently staged in place of theirs.
+    const amendResult = await withIndexRestoredOnFailure(
+      { commandRunner: this.commandRunner, projectId: input.projectId, actionName: 'amend', logger: this.logger },
+      () =>
+        this.commandRunner.amendCommit(input.projectId, {
+          message: input.message,
+          author: { name: user.displayName, email: resolveCommitAuthorEmail(user, preferences) },
+          flush,
+        }),
+    );
     if (!amendResult.success) return amendResult;
 
     await recordAuditSuccess(
@@ -241,6 +253,7 @@ export class AmendCommitUseCase {
         commit: {
           hash: amendResult.value.hash,
           message: amendResult.value.message,
+          authorName: user.displayName,
           authoredAt: amendResult.value.authoredAt,
         },
       },

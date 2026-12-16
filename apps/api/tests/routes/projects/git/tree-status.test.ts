@@ -29,6 +29,7 @@ function statusData(changes: readonly GitWorkerPendingChange[]): GitWorkerStatus
     currentBranch: 'main',
     changes,
     syncStatus: 'UP_TO_DATE',
+    provider: 'github',
     defaultBranch: 'main',
     lastKnownRemoteHead: null,
     lastSyncAt: null,

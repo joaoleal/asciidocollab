@@ -7,22 +7,83 @@
 // runnable equivalent — mapping + control-flow, against a fake Prisma client — lives in
 // prisma-git-operation.repository.unit.test.ts.
 import {
+  DisconnectRepositoryUseCase,
   GitOperationRepository,
   GitOperationInProgressError,
+  GitProvider,
+  Role,
   UserRepository,
   ProjectRepository,
   Project,
+  ProjectId,
   User,
+  UserId,
 } from '@asciidocollab/domain';
+import { randomUUID } from 'crypto';
 import { PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaGitOperationRepository } from '../../../src/persistence/git/prisma-git-operation.repository';
+import { PrismaGitCredentialStore } from '../../../src/persistence/git/prisma-git-credential-store';
 import { PrismaGitRepositoryRepository } from '../../../src/persistence/project/prisma-git-repository.repository';
+import { PrismaProjectMemberRepository } from '../../../src/persistence/project/prisma-project-member.repository';
+import { PrismaAuditLogRepository } from '../../../src/persistence/admin/prisma-audit-log.repository';
 import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.repository';
 import { PrismaProjectRepository } from '../../../src/persistence/project/prisma-project.repository';
+import { SessionEncryption } from '../../../src/services/session-encryption';
 import { startTestContainer, stopTestContainer, TestContainer } from '../../helpers/prisma-test-container';
-import { createTestUser, createTestProject, createTestGitRepository } from '../../helpers/test-data';
+import {
+  createTestUser,
+  createTestProject,
+  createTestGitRepository,
+  createTestProjectMember,
+} from '../../helpers/test-data';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// 32 zero bytes in base64 — a fixed credential-encryption key for the disconnect round-trip.
+const CREDENTIAL_KEY = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+
+/**
+ * A guarded action that parks until the test releases it, so the test can act while the guard is
+ * provably held: `entered` resolves once the action is running, `release()` lets it finish.
+ */
+function holdOpen() {
+  const { promise: entered, resolve: markEntered } = Promise.withResolvers<void>();
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  return { entered, markEntered, released, release };
+}
+
+/**
+ * A guard on `projectId` whose action takes `holdMs`; `ran()` reports whether the action was let in.
+ */
+function guardHoldingFor(repo: GitOperationRepository, projectId: ProjectId, holdMs: number) {
+  let ran = false;
+  return {
+    run: () =>
+      repo.withGuard(projectId, async () => {
+        ran = true;
+        await wait(holdMs);
+        return 'guarded';
+      }),
+    ran: () => ran,
+  };
+}
+
+/** Enqueues a PULL, resolving true when it was queued and false when the project was busy. */
+function enqueueReportingRefusal(repo: GitOperationRepository, projectId: ProjectId, userId: UserId): Promise<boolean> {
+  return repo.enqueue({ projectId, kind: 'PULL', triggeredByUserId: userId }).then(
+    () => true,
+    (error: unknown) => {
+      if (error instanceof GitOperationInProgressError) return false;
+      throw error;
+    },
+  );
+}
+
+/** Leaves a lease row behind the way a process that died mid-action would have. */
+async function leaveLeaseBehind(client: PrismaClient, projectId: string, expiresAt: Date): Promise<void> {
+  await client.gitProjectLock.create({ data: { projectId, holderId: randomUUID(), expiresAt } });
+}
 
 describe('PrismaGitOperationRepository', () => {
   let container: TestContainer;
@@ -382,7 +443,7 @@ describe('PrismaGitOperationRepository', () => {
       // The guard actually serialized the two actions rather than merely racing to a lucky outcome.
       expect(sawOverlap).toBe(false);
 
-      // The guard's self-touch is a true no-op: the row's data is unchanged.
+      // The guard itself writes nothing: the row's data is unchanged.
       const row = await client.gitRepository.findUniqueOrThrow({ where: { projectId: project.id.value } });
       expect(row.currentBranch).toBe('main');
     });
@@ -398,6 +459,352 @@ describe('PrismaGitOperationRepository', () => {
       ).rejects.toBe(boom);
     });
 
+    describe('guarded actions that write through their own repositories (another connection)', () => {
+      // The guard holds no transaction and no row lock, so nothing below can wait on it. A guard
+      // that did block its own action would hang; these budgets turn that into a fast failure
+      // instead of the suite-wide two-minute timeout. Every action finishes in milliseconds.
+      const NO_DEADLOCK_BUDGET_MS = 10_000;
+
+      it(
+        'completes an action that deletes the project’s GitRepository row instead of blocking on the guard’s own lock',
+        async () => {
+          const { project } = await setupConnectedProject();
+          const existing = await gitRepositoryRepo.findByProjectId(project.id);
+
+          const result = await repo.withGuard(project.id, async () => {
+            await gitRepositoryRepo.delete(existing!.id);
+            return 'disconnected';
+          });
+
+          expect(result).toEqual({ success: true, value: 'disconnected' });
+          expect(await gitRepositoryRepo.findByProjectId(project.id)).toBeNull();
+        },
+        NO_DEADLOCK_BUDGET_MS,
+      );
+
+      it(
+        'completes an action that rewrites the project’s GitRepository row instead of blocking on the guard’s own lock',
+        async () => {
+          const { project } = await setupConnectedProject();
+          const existing = await gitRepositoryRepo.findByProjectId(project.id);
+
+          const result = await repo.withGuard(project.id, async () => {
+            await gitRepositoryRepo.save(
+              createTestGitRepository(project.id, { id: existing!.id, currentBranch: 'feature', syncStatus: 'BEHIND' }),
+            );
+            return 'undone';
+          });
+
+          expect(result).toEqual({ success: true, value: 'undone' });
+          const row = await client.gitRepository.findUniqueOrThrow({ where: { projectId: project.id.value } });
+          expect(row.currentBranch).toBe('feature');
+          expect(row.syncStatus).toBe('BEHIND');
+        },
+        NO_DEADLOCK_BUDGET_MS,
+      );
+
+      it(
+        'lets DisconnectRepositoryUseCase remove the credential and the repository link against the real adapters',
+        async () => {
+          const { project, owner } = await setupConnectedProject();
+          await new PrismaProjectMemberRepository(client).addMember(
+            createTestProjectMember(project.id, owner.id, { role: Role.create('owner') }),
+          );
+          const credentialStore = new PrismaGitCredentialStore(
+            client,
+            new SessionEncryption({ encryptionKey: CREDENTIAL_KEY }),
+          );
+          await credentialStore.save(project.id, {
+            token: 'ghp_disconnectTestToken',
+            provider: GitProvider.create('github'),
+            createdByUserId: owner.id,
+          });
+          const useCase = new DisconnectRepositoryUseCase(
+            new PrismaProjectMemberRepository(client),
+            new PrismaAuditLogRepository(client),
+            gitRepositoryRepo,
+            credentialStore,
+            repo,
+          );
+
+          const result = await useCase.execute({ actorId: owner.id, projectId: project.id });
+
+          expect(result).toEqual({ success: true, value: { ok: true } });
+          expect(await gitRepositoryRepo.findByProjectId(project.id)).toBeNull();
+          expect(await client.gitCredential.findUnique({ where: { projectId: project.id.value } })).toBeNull();
+        },
+        NO_DEADLOCK_BUDGET_MS,
+      );
+
+      it(
+        'completes an undo-shaped action that reads operation history, writes the GitOperation table and rewrites the GitRepository row',
+        async () => {
+          const { project, owner } = await setupConnectedProject();
+          const pulled = await seedSucceeded(project, owner, 'PULL');
+          const existing = await gitRepositoryRepo.findByProjectId(project.id);
+          const { project: otherProject } = await setupProjectAndUser();
+
+          const result = await repo.withGuard(project.id, async () => {
+            const recent = await repo.findRecentByKinds(project.id, ['PULL', 'BRANCH_SWITCH'], 5);
+            await repo.createConflict({ operationId: pulled.id, path: 'notes.adoc' });
+            await client.gitOperation.update({ where: { id: pulled.id.value }, data: { progress: 100 } });
+            await repo.enqueue({ projectId: otherProject.id, kind: 'FETCH', triggeredByUserId: owner.id });
+            await gitRepositoryRepo.save(
+              createTestGitRepository(project.id, { id: existing!.id, currentBranch: 'before-pull' }),
+            );
+            return recent.map((operation) => operation.id.value);
+          });
+
+          expect(result).toEqual({ success: true, value: [pulled.id.value] });
+          const row = await client.gitRepository.findUniqueOrThrow({ where: { projectId: project.id.value } });
+          expect(row.currentBranch).toBe('before-pull');
+          expect(await repo.listConflicts(pulled.id)).toHaveLength(1);
+          expect(await repo.findActiveOperation(otherProject.id)).not.toBeNull();
+        },
+        NO_DEADLOCK_BUDGET_MS,
+      );
+
+      it(
+        'holds no database transaction open while the guarded action runs',
+        async () => {
+          const { project } = await setupConnectedProject();
+          const held = holdOpen();
+
+          const guarded = repo.withGuard(project.id, async () => {
+            held.markEntered();
+            await held.released;
+            return 'done';
+          });
+          await held.entered;
+          const openTransactions = await client.$queryRaw<{ count: number }[]>`
+          SELECT count(*)::int AS "count" FROM pg_stat_activity
+          WHERE datname = current_database() AND state LIKE 'idle in transaction%'
+        `;
+          held.release();
+
+          expect(openTransactions[0]?.count).toBe(0);
+          expect(await guarded).toEqual({ success: true, value: 'done' });
+        },
+        NO_DEADLOCK_BUDGET_MS,
+      );
+
+      it('still refuses a second guard on the same project while the first’s action is writing the GitRepository row', async () => {
+        const { project } = await setupConnectedProject();
+        const existing = await gitRepositoryRepo.findByProjectId(project.id);
+        const held = holdOpen();
+        const secondAction = jest.fn(async () => 'should not run');
+
+        const first = repo.withGuard(project.id, async () => {
+          await gitRepositoryRepo.save(createTestGitRepository(project.id, { id: existing!.id, syncStatus: 'AHEAD' }));
+          held.markEntered();
+          await held.released;
+          return 'first';
+        });
+        await held.entered;
+        const second = repo.withGuard(project.id, secondAction);
+        await wait(100); // let the second call reach the guard while the first still holds it
+        held.release();
+
+        expect(await first).toEqual({ success: true, value: 'first' });
+        const secondResult = await second;
+        expect(secondResult.success).toBe(false);
+        expect(!secondResult.success && secondResult.error).toBeInstanceOf(GitOperationInProgressError);
+        expect(secondAction).not.toHaveBeenCalled();
+      });
+
+      it('refuses an enqueue for the same project while a guarded action is in flight, and accepts it once the action is done', async () => {
+        const { project, owner } = await setupConnectedProject();
+        const held = holdOpen();
+
+        const guarded = repo.withGuard(project.id, async () => {
+          held.markEntered();
+          await held.released;
+          return 'committed';
+        });
+        await held.entered;
+
+        await expect(
+          repo.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id }),
+        ).rejects.toBeInstanceOf(GitOperationInProgressError);
+
+        held.release();
+        expect(await guarded).toEqual({ success: true, value: 'committed' });
+        const enqueued = await repo.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id });
+        expect(enqueued.state).toBe('QUEUED');
+      });
+
+      it('does not let a guarded action on one project block an enqueue or a guard on another project', async () => {
+        const { project: projectA, owner } = await setupConnectedProject();
+        const { project: projectB } = await setupConnectedProject();
+        const held = holdOpen();
+
+        const guarded = repo.withGuard(projectA.id, async () => {
+          held.markEntered();
+          await held.released;
+          return 'a';
+        });
+        await held.entered;
+
+        const otherGuard = await repo.withGuard(projectB.id, async () => 'b');
+        const otherEnqueue = await repo.enqueue({ projectId: projectB.id, kind: 'PULL', triggeredByUserId: owner.id });
+        held.release();
+
+        expect(otherGuard).toEqual({ success: true, value: 'b' });
+        expect(otherEnqueue.state).toBe('QUEUED');
+        expect(await guarded).toEqual({ success: true, value: 'a' });
+      });
+    });
+
+    describe('guard and enqueue racing on the same project', () => {
+      it('lets exactly one of a concurrent guard and enqueue proceed, whichever arrives first', async () => {
+        const { owner } = await setupProjectAndUser();
+
+        for (let round = 0; round < 10; round += 1) {
+          const project = createTestProject();
+          await projectRepo.save(project);
+          const guard = guardHoldingFor(repo, project.id, 50);
+          // Alternate which call is issued first, so both arrival orders are exercised.
+          const [guardResult, enqueued] =
+            round % 2 === 0
+              ? await Promise.all([guard.run(), enqueueReportingRefusal(repo, project.id, owner.id)])
+              : await Promise.all([enqueueReportingRefusal(repo, project.id, owner.id), guard.run()]).then(
+                  ([enqueuedFirst, guardedSecond]): [typeof guardedSecond, boolean] => [guardedSecond, enqueuedFirst],
+                );
+          const guardedActionRan = guard.ran();
+
+          expect([guardResult.success, enqueued].filter(Boolean)).toHaveLength(1);
+          expect(guardedActionRan).toBe(guardResult.success);
+          expect((await repo.findActiveOperation(project.id)) !== null).toBe(enqueued);
+        }
+      });
+    });
+
+    describe('the project guard lease (crash safety and several processes)', () => {
+      it('takes over the lease a crashed holder left behind once it has expired, for a guard and an enqueue alike', async () => {
+        const { project, owner } = await setupConnectedProject();
+        await leaveLeaseBehind(client, project.id.value, new Date(Date.now() - 1000));
+
+        expect(await repo.withGuard(project.id, async () => 'recovered')).toEqual({
+          success: true,
+          value: 'recovered',
+        });
+
+        await leaveLeaseBehind(client, project.id.value, new Date(Date.now() - 1000));
+        const enqueued = await repo.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id });
+        expect(enqueued.state).toBe('QUEUED');
+        expect(await client.gitProjectLock.findUnique({ where: { projectId: project.id.value } })).toBeNull();
+      });
+
+      it('refuses a guard and an enqueue while another holder’s lease has not expired', async () => {
+        const { project, owner } = await setupConnectedProject();
+        await leaveLeaseBehind(client, project.id.value, new Date(Date.now() + 60_000));
+        const action = jest.fn(async () => 'should not run');
+
+        const result = await repo.withGuard(project.id, action);
+
+        expect(!result.success && result.error).toBeInstanceOf(GitOperationInProgressError);
+        expect(action).not.toHaveBeenCalled();
+        await expect(
+          repo.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id }),
+        ).rejects.toBeInstanceOf(GitOperationInProgressError);
+        expect(await repo.findActiveOperation(project.id)).toBeNull();
+      });
+
+      it('keeps renewing the lease, so an action outliving the lease lifetime is never taken over', async () => {
+        const { project, owner } = await setupConnectedProject();
+        const shortLease = { guardLeaseTtlMs: 400, guardLeaseRenewEveryMs: 100 };
+        const holder = new PrismaGitOperationRepository(client, shortLease);
+        const contender = new PrismaGitOperationRepository(client, shortLease);
+        const held = holdOpen();
+
+        const guarded = holder.withGuard(project.id, async () => {
+          held.markEntered();
+          await held.released;
+          return 'long action';
+        });
+        await held.entered;
+        await wait(1200); // three lease lifetimes
+        const contendingGuard = await contender.withGuard(project.id, async () => 'should not run');
+        const contendingEnqueue = contender
+          .enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id })
+          .then(
+            () => 'enqueued',
+            (error: unknown) => error,
+          );
+        expect(await contendingEnqueue).toBeInstanceOf(GitOperationInProgressError);
+        held.release();
+
+        expect(contendingGuard.success).toBe(false);
+        expect(await guarded).toEqual({ success: true, value: 'long action' });
+        expect(await client.gitProjectLock.findUnique({ where: { projectId: project.id.value } })).toBeNull();
+      });
+
+      it('releases the lease when the guarded action throws', async () => {
+        const { project } = await setupConnectedProject();
+
+        await expect(
+          repo.withGuard(project.id, async () => {
+            throw new Error('commit failed');
+          }),
+        ).rejects.toThrow('commit failed');
+
+        expect(await client.gitProjectLock.findUnique({ where: { projectId: project.id.value } })).toBeNull();
+        expect(await repo.withGuard(project.id, async () => 'next')).toEqual({ success: true, value: 'next' });
+      });
+
+      it('does not release a lease another holder has since taken over', async () => {
+        const { project } = await setupConnectedProject();
+        const successor = randomUUID();
+
+        await repo.withGuard(project.id, async () => {
+          // What a takeover looks like from the database once this holder was presumed dead.
+          await client.gitProjectLock.update({ where: { projectId: project.id.value }, data: { holderId: successor } });
+          return 'done';
+        });
+
+        const lease = await client.gitProjectLock.findUnique({ where: { projectId: project.id.value } });
+        expect(lease?.holderId).toBe(successor);
+      });
+
+      it('excludes a guard and an enqueue issued from a second process with its own connection pool', async () => {
+        const { project, owner } = await setupConnectedProject();
+        const secondProcessClient = new PrismaClient({
+          adapter: new PrismaPg(
+            `postgresql://test:test@${container.container.getHost()}:${container.container.getMappedPort(5432)}/test`,
+          ),
+        });
+        const secondProcess = new PrismaGitOperationRepository(secondProcessClient);
+        const held = holdOpen();
+
+        try {
+          const guarded = repo.withGuard(project.id, async () => {
+            held.markEntered();
+            await held.released;
+            return 'first process';
+          });
+          await held.entered;
+          const otherGuard = await secondProcess.withGuard(project.id, async () => 'should not run');
+          const otherEnqueue = await secondProcess
+            .enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id })
+            .then(
+              () => 'enqueued',
+              (error: unknown) => error,
+            );
+          held.release();
+
+          expect(!otherGuard.success && otherGuard.error).toBeInstanceOf(GitOperationInProgressError);
+          expect(otherEnqueue).toBeInstanceOf(GitOperationInProgressError);
+          expect(await guarded).toEqual({ success: true, value: 'first process' });
+          expect(await secondProcess.withGuard(project.id, async () => 'second process')).toEqual({
+            success: true,
+            value: 'second process',
+          });
+        } finally {
+          await secondProcessClient.$disconnect();
+        }
+      });
+    });
+
     it('regression: with excludeOperationId given (a worker-claimed operation running its own use case), does not self-conflict and runs action to completion', async () => {
       const { project, owner } = await setupConnectedProject();
       const enqueued = await repo.enqueue({ projectId: project.id, kind: 'INITIALIZE', triggeredByUserId: owner.id });
@@ -411,10 +818,10 @@ describe('PrismaGitOperationRepository', () => {
     });
 
     it('regression: with excludeOperationId given, an action that itself writes the project’s GitRepository row does not deadlock against the guard (the async-INITIALIZE self-deadlock this fix closes)', async () => {
-      // Before the fix, withGuard always ran `action` INSIDE a SERIALIZABLE transaction that had
-      // already self-touched (locked) this same GitRepository row; an action writing that row via
-      // the global client would then block on its own enclosing transaction's lock until the
-      // transaction's timeout. Now, when excludeOperationId is given, `action` runs outside any
+      // withGuard once ran `action` INSIDE a SERIALIZABLE transaction that had already
+      // self-touched (locked) this same GitRepository row; an action writing that row via the
+      // global client would then block on its own enclosing transaction's lock until the
+      // transaction's timeout. When excludeOperationId is given, `action` runs outside any
       // transaction, so this write is a normal, fast, uncontended UPDATE.
       const { project, owner } = await setupConnectedProject();
       await repo.enqueue({ projectId: project.id, kind: 'INITIALIZE', triggeredByUserId: owner.id });

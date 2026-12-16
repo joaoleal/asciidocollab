@@ -6,14 +6,18 @@ import { apiRequest } from '@/lib/api/transport';
 import type {
   ActiveGitOperationDto,
   BehindAheadDto,
+  GitLiveUpdatesDto,
   BlameDto,
   BranchDto,
   BranchListDto,
+  RemoteBranchListDto,
+  ChangedFilesDto,
   CommitDto,
+  GitHistoryPageDto,
   ConflictListDto,
   ConflictResolution,
   ConflictStagesDto,
-  DiffDto,
+  FileDiffDto,
   FileGitStatus,
   GitOperationStatusDto,
   GitProvider,
@@ -24,6 +28,16 @@ import type {
 } from '@asciidocollab/shared';
 
 /** Appends the defined entries of `parameters` to a query string (empty when none apply). */
+/**
+ * Turns a file path into the repository-relative form the git endpoints name files by. The editor
+ * and file tree key every file by its leading-slash tree path (`/guide.adoc`), while git resolves a
+ * leading slash against the filesystem root and fails, so a tree path handed straight through would
+ * never match a tracked file. Paths already relative pass through unchanged.
+ */
+function toRepositoryRelativePath(path: string): string {
+  return path.replace(/^\/+/, '');
+}
+
 function toQueryString(parameters: Record<string, string | number | undefined>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(parameters)) {
@@ -46,6 +60,16 @@ export interface ImportRepositoryInput {
   token: string;
   /** The branch to import. Left out entirely when not given, so the server falls back to the remote's default. */
   branch?: string;
+  /**
+   * The account username for providers whose token authenticates as a named user (a Bitbucket Data
+   * Center personal HTTP access token). Left out when not given; providers that take none ignore it.
+   */
+  accountUsername?: string;
+  /**
+   * The Bitbucket Data Center server base URL the remote sits under (`https://host[/context]`).
+   * Required for Data Center; left out when not given; providers whose server is fixed ignore it.
+   */
+  serverUrl?: string;
 }
 
 /** What starting an import hands back: the operation to poll and the project it will populate. */
@@ -91,23 +115,47 @@ export async function getGitTreeStatus(projectId: string): Promise<GitTreeStatus
   return apiRequest(`/api/projects/${projectId}/git/tree-status`);
 }
 
-/**
- * Reads the project's connected repository's working-tree status: the current branch, its sync
- * state, and every pending change bucketed by staged/unstaged/untracked/conflicted. The commit
- * dialog reads its `staged[]` bucket to show what a commit would include.
- */
-export async function getGitStatus(projectId: string): Promise<GitStatusDto> {
-  return apiRequest(`/api/projects/${projectId}/git/status`);
+/** Optional extras a {@link getGitStatus} read can ask for. */
+export interface GetGitStatusOptions {
+  /** Also list the paths git ignores (`GitStatusDto.ignored`). Costs the server a second tree walk. */
+  includeIgnored?: boolean;
 }
 
 /**
- * Commits the project's currently staged changes with the given message. Named `commitChanges`
- * (rather than `commit`) to stay unambiguous next to unrelated React/git terminology.
+ * Reads the project's connected repository's working-tree status: the current branch, its sync
+ * state, and every pending change bucketed by staged/unstaged/untracked/conflicted. The commit
+ * dialog lists staged ∪ unstaged ∪ untracked as what a commit would include, and asks for the
+ * ignored paths separately, only when its "Ignored files" section is opened.
+ *
+ * @param projectId - The project whose repository to read.
+ * @param options - `includeIgnored` also lists the ignored paths.
+ * @returns The bucketed status.
+ * @throws {ApiError} When the server refuses the read.
  */
-export async function commitChanges(projectId: string, message: string): Promise<{ commit: CommitDto }> {
+export async function getGitStatus(projectId: string, options: GetGitStatusOptions = {}): Promise<GitStatusDto> {
+  const query = options.includeIgnored === true ? '?includeIgnored=true' : '';
+  return apiRequest(`/api/projects/${projectId}/git/status${query}`);
+}
+
+/**
+ * Commits the project's pending changes with the given message — all of them, or only `paths` when
+ * the user picked some. Named `commitChanges` (rather than `commit`) to stay unambiguous next to
+ * unrelated React/git terminology.
+ *
+ * @param projectId - The project to commit in.
+ * @param message - What the commit records as its description.
+ * @param paths - The only paths to commit; omit to commit every pending change.
+ * @returns The recorded commit.
+ * @throws {ApiError} When the server refuses the commit.
+ */
+export async function commitChanges(
+  projectId: string,
+  message: string,
+  paths?: readonly string[],
+): Promise<{ commit: CommitDto }> {
   return apiRequest(`/api/projects/${projectId}/git/commit`, {
     method: 'POST',
-    body: JSON.stringify({ message }),
+    body: JSON.stringify(paths === undefined ? { message } : { message, paths }),
   });
 }
 
@@ -119,6 +167,14 @@ export async function commitChanges(projectId: string, message: string): Promise
  */
 export async function getBehindAhead(projectId: string): Promise<BehindAheadDto> {
   return apiRequest(`/api/projects/${projectId}/git/behind-ahead`);
+}
+
+/**
+ * Reads how remote changes reach the project: by provider webhook, or by background polling and
+ * why. A stored-state read — it never contacts the provider.
+ */
+export async function getGitLiveUpdates(projectId: string): Promise<GitLiveUpdatesDto> {
+  return apiRequest(`/api/projects/${projectId}/git/live-updates`);
 }
 
 /** What starting a pull hands back: the operation to poll. */
@@ -167,6 +223,30 @@ export async function startPush(projectId: string): Promise<StartPushResult> {
   });
 }
 
+/** What asking for a remote refresh hands back: the queued fetch operation to poll. */
+export interface StartRemoteRefreshResult {
+  /** Identifier of the newly queued fetch operation. */
+  operationId: string;
+  /** Identifier of the project the fetch applies to. */
+  projectId: string;
+}
+
+/**
+ * Asks the server to check the remote for new commits now ("Check for updates"), instead of waiting
+ * for the git worker's next background refresh. Resolves once the refs-only fetch is queued (`202`)
+ * — poll {@link getGitOperation} with the returned identifier to learn when the ahead/behind counts
+ * have been recomputed. A fetch already running (a background refresh or another member's check), or
+ * one that finished seconds ago, is joined rather than refused — the identifier is then that fetch's.
+ * Refuses with `409 git_operation_in_progress` only while a different kind of operation holds the
+ * project.
+ */
+export async function startRemoteRefresh(projectId: string): Promise<StartRemoteRefreshResult> {
+  return apiRequest(`/api/projects/${projectId}/git/fetch`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
 /**
  * Reads the project's current whole-project git operation, if any — the collaboration-facing "git
  * activity" signal: any member's or the system's `QUEUED`/`RUNNING`/`AWAITING_CONFLICT` operation,
@@ -202,7 +282,7 @@ export async function createBranch(projectId: string, name: string): Promise<Cre
 }
 
 /** The two synchronous refusals `checkoutBranch` can be retried past, once the caller confirms. */
-export type BranchSwitchConfirmCode = 'uncommitted_changes' | 'open_files_need_confirm';
+export type { BranchSwitchConfirmCode } from '@asciidocollab/shared';
 
 /** Request body for {@link checkoutBranch}. */
 export interface CheckoutBranchInput {
@@ -225,10 +305,11 @@ export interface CheckoutBranchResult {
 /**
  * Starts switching the connected repository's checked-out branch. Resolves as soon as the server
  * has queued the switch (`202`) — the returned identifier is for polling {@link getGitOperation},
- * not a sign the switch itself has finished. Refused with `409 uncommitted_changes` when the
- * working tree has pending changes and `stashLocal` was not passed as `true`, and with
- * `409 open_files_need_confirm` when files are open in live editing sessions and
- * `confirmAffectsOpenFiles` was not passed as `true` — both checked in that order.
+ * not a sign the switch itself has finished. Refused with `409` while a condition is still
+ * unacknowledged — pending working-tree changes need `stashLocal`, files open in live editing
+ * sessions need `confirmAffectsOpenFiles`. The refusal's `ApiError.details.requiredConfirmations`
+ * lists EVERY unacknowledged condition (read it with `readBranchSwitchConfirmCodes`), so one
+ * retry acknowledging all of them is never refused for a condition the caller was not told about.
  */
 export async function checkoutBranch(
   projectId: string,
@@ -355,6 +436,16 @@ export interface RepositoryConnectionInput {
    * server falls back to its own default.
    */
   branch?: string;
+  /**
+   * The account username for providers whose token authenticates as a named user (a Bitbucket Data
+   * Center personal HTTP access token). Left out when not given; providers that take none ignore it.
+   */
+  accountUsername?: string;
+  /**
+   * The Bitbucket Data Center server base URL the remote sits under (`https://host[/context]`).
+   * Required for Data Center; left out when not given; providers whose server is fixed ignore it.
+   */
+  serverUrl?: string;
 }
 
 /** What a successful connect hands back: the newly connected repository. */
@@ -372,12 +463,14 @@ export async function connectRepository(
   projectId: string,
   input: RepositoryConnectionInput,
 ): Promise<ConnectRepositoryResult> {
-  const body: { provider: GitProvider; remoteUrl: string; token: string; branch?: string } = {
+  const body: RepositoryConnectionInput = {
     provider: input.provider,
     remoteUrl: input.remoteUrl,
     token: input.token,
   };
   if (input.branch) body.branch = input.branch;
+  if (input.accountUsername) body.accountUsername = input.accountUsername;
+  if (input.serverUrl) body.serverUrl = input.serverUrl;
   return apiRequest(`/api/projects/${projectId}/git/connect`, {
     method: 'POST',
     body: JSON.stringify(body),
@@ -444,12 +537,14 @@ export async function initializeRepository(
   projectId: string,
   input: RepositoryConnectionInput,
 ): Promise<InitializeRepositoryResult> {
-  const body: { provider: GitProvider; remoteUrl: string; token: string; branch?: string } = {
+  const body: RepositoryConnectionInput = {
     provider: input.provider,
     remoteUrl: input.remoteUrl,
     token: input.token,
   };
   if (input.branch) body.branch = input.branch;
+  if (input.accountUsername) body.accountUsername = input.accountUsername;
+  if (input.serverUrl) body.serverUrl = input.serverUrl;
   return apiRequest(`/api/projects/${projectId}/git/initialize`, {
     method: 'POST',
     body: JSON.stringify(body),
@@ -467,6 +562,53 @@ export async function disconnectRepository(projectId: string): Promise<{ ok: tru
   });
 }
 
+/** Request body for {@link listRemoteBranches}. */
+export interface ListRemoteBranchesInput {
+  /** The provider selected in the form, which decides the username git authenticates with. */
+  provider: GitProvider;
+  /** The remote repository's URL, as typed into the form. */
+  remoteUrl: string;
+  /**
+   * The access token typed alongside it. Sent only in this request body — never in a URL — and never
+   * stored, logged, or otherwise retained by this client.
+   */
+  token: string;
+  /**
+   * The account username for providers whose token authenticates as a named user (a Bitbucket Data
+   * Center personal HTTP access token). Left out when not given; providers that take none ignore it.
+   */
+  accountUsername?: string;
+  /**
+   * The Bitbucket Data Center server base URL the remote sits under (`https://host[/context]`).
+   * Required for Data Center; left out when not given; providers whose server is fixed ignore it.
+   */
+  serverUrl?: string;
+}
+
+/**
+ * Lists a remote's branches and default branch with a token the user has typed but not yet
+ * submitted, so a connect/import/initialize form can offer the real branches and report a bad token
+ * early. Refusals carry the same typed codes as connect (`authentication_failed`,
+ * `remote_access_denied`, `remote_repository_not_found`, `remote_host_not_allowed`, …).
+ *
+ * @param input - The provider, remote URL, token and optional account username to list it with.
+ * @param signal - Aborts the lookup once the inputs it was made for have changed.
+ * @returns The remote's default branch (null when it does not say) and its branches.
+ */
+export async function listRemoteBranches(input: ListRemoteBranchesInput, signal?: AbortSignal): Promise<RemoteBranchListDto> {
+  return apiRequest('/api/git/remote-branches', {
+    method: 'POST',
+    body: JSON.stringify({
+      provider: input.provider,
+      remoteUrl: input.remoteUrl,
+      token: input.token,
+      ...(input.accountUsername ? { accountUsername: input.accountUsername } : {}),
+      ...(input.serverUrl ? { serverUrl: input.serverUrl } : {}),
+    }),
+    ...(signal ? { signal } : {}),
+  });
+}
+
 /** Request body for {@link rotateGitCredential}. */
 export interface RotateGitCredentialInput {
   /**
@@ -474,6 +616,11 @@ export interface RotateGitCredentialInput {
    * or otherwise retains it.
    */
   token: string;
+  /**
+   * The account username for providers whose token authenticates as a named user (a Bitbucket Data
+   * Center personal HTTP access token). Left out when not given; providers that take none ignore it.
+   */
+  accountUsername?: string;
 }
 
 /** What a successful credential rotation hands back. */
@@ -484,8 +631,10 @@ export interface RotateGitCredentialResult {
 
 /**
  * Rotates the access credential stored for the project's already-connected remote. Synchronous, and
- * requires an existing connection — refused with `404 repository_not_connected` otherwise. Performs
- * no remote verification of the new token; a bad one instead surfaces on the next git operation.
+ * requires an existing connection — refused with `404 repository_not_connected` otherwise. The
+ * server checks the new token against the remote first and refuses one that does not work
+ * (`authentication_failed`, `remote_access_denied`, `repository_unreachable`, …), leaving the
+ * current credential in place.
  */
 export async function rotateGitCredential(
   projectId: string,
@@ -493,48 +642,81 @@ export async function rotateGitCredential(
 ): Promise<RotateGitCredentialResult> {
   return apiRequest(`/api/projects/${projectId}/git/credential`, {
     method: 'PUT',
-    body: JSON.stringify({ token: input.token }),
+    body: JSON.stringify({
+      token: input.token,
+      ...(input.accountUsername ? { accountUsername: input.accountUsername } : {}),
+    }),
   });
 }
 
-/** Options narrowing {@link getHistory} to one file's commits and/or a maximum count. */
+/** Options selecting which page of {@link getHistory} to read and how to narrow it. */
 export interface GetHistoryOptions {
   /** Project-relative path to scope the history to a single file's commits. Omitted for whole-repository history. */
   path?: string;
-  /** Maximum number of commits to return. Omitted to use the server's default. */
+  /** Page size. Omitted to use the server's default; the server caps it. */
   limit?: number;
+  /** The previous page's `nextCursor`, to read the page after it. Omitted for the first page. */
+  cursor?: string;
+  /** Keeps only commits whose message contains this text (case-insensitive). */
+  message?: string;
+  /** Keeps only commits whose author name or email contains this text (case-insensitive). */
+  author?: string;
 }
 
 /**
- * Reads the connected repository's commit history, most recent first — optionally scoped to one
- * file's commits and/or capped at a maximum count. Query parameters are sent only when given.
+ * Reads one page of the connected repository's commit history, most recent first — optionally
+ * scoped to one file's commits and narrowed by message/author text. Follow `nextCursor` (sending the
+ * same path and filters) for the next page; it is null on the last. Query parameters are sent only
+ * when given.
  */
-export async function getHistory(
-  projectId: string,
-  options?: GetHistoryOptions,
-): Promise<{ commits: CommitDto[] }> {
-  const query = toQueryString({ path: options?.path, limit: options?.limit });
+export async function getHistory(projectId: string, options?: GetHistoryOptions): Promise<GitHistoryPageDto> {
+  const path = options?.path === undefined ? undefined : toRepositoryRelativePath(options.path);
+  const query = toQueryString({
+    path,
+    limit: options?.limit,
+    cursor: options?.cursor,
+    message: options?.message,
+    author: options?.author,
+  });
   return apiRequest(`/api/projects/${projectId}/git/history${query}`);
 }
 
-/** Options narrowing {@link getDiff} to a path and/or a `from`/`to` commit range. */
-export interface GetDiffOptions {
-  /** Project-relative path to scope the diff to a single file. Omitted for the whole tree's diff. */
-  path?: string;
-  /** The diff's older endpoint (a commit hash). Omitted to use the server's default. */
-  from?: string;
-  /** The diff's newer endpoint (a commit hash). Omitted to use the server's default. */
-  to?: string;
+/** Which change {@link listChangedFiles} lists. */
+export interface ListChangedFilesOptions {
+  /** The commit whose changes to list. Omitted for the uncommitted working tree. */
+  commit?: string;
 }
 
 /**
- * Reads a unified diff between two points in the repository's history. Rendering the returned
- * text is left entirely to the caller — this client only fetches it. Query parameters are sent
- * only when given.
+ * Lists the files one commit changed (against its first parent), or, with no commit, the files the
+ * uncommitted working tree changed. Only paths and change kinds — each file's texts come from
+ * {@link getFileDiff} when it is opened.
  */
-export async function getDiff(projectId: string, options?: GetDiffOptions): Promise<DiffDto> {
-  const query = toQueryString({ path: options?.path, from: options?.from, to: options?.to });
-  return apiRequest(`/api/projects/${projectId}/git/diff${query}`);
+export async function listChangedFiles(projectId: string, options?: ListChangedFilesOptions): Promise<ChangedFilesDto> {
+  return apiRequest(`/api/projects/${projectId}/git/changes${toQueryString({ commit: options?.commit })}`);
+}
+
+/** Which file {@link getFileDiff} reads, and across which change. */
+export interface GetFileDiffOptions {
+  /** The file after the change (tree or repository-relative form). */
+  path: string;
+  /** The file before the change, for a rename or copy. */
+  oldPath?: string;
+  /** The commit whose change to read. Omitted for the uncommitted working tree. */
+  commit?: string;
+}
+
+/**
+ * Reads both full texts of one changed file, for a two-document diff viewer. Paths are sent
+ * repository-relative, so the editor's own tree path can be passed as-is.
+ */
+export async function getFileDiff(projectId: string, options: GetFileDiffOptions): Promise<FileDiffDto> {
+  const query = toQueryString({
+    path: toRepositoryRelativePath(options.path),
+    oldPath: options.oldPath === undefined ? undefined : toRepositoryRelativePath(options.oldPath),
+    commit: options.commit,
+  });
+  return apiRequest(`/api/projects/${projectId}/git/file-diff${query}`);
 }
 
 /** Options narrowing {@link getBlame} to a specific ref. */
@@ -545,11 +727,12 @@ export interface GetBlameOptions {
 
 /**
  * Reads one file's per-line authorship ("blame"). Rendering the returned lines as a gutter is
- * left entirely to the caller — this client only fetches the data. `path` is always sent; `ref`
- * is sent only when given.
+ * left entirely to the caller — this client only fetches the data. `path` is always sent, made
+ * repository-relative first so the editor's own tree path (`/guide.adoc`) can be passed as-is;
+ * `ref` is sent only when given.
  */
 export async function getBlame(projectId: string, path: string, options?: GetBlameOptions): Promise<BlameDto> {
-  const query = toQueryString({ path, ref: options?.ref });
+  const query = toQueryString({ path: toRepositoryRelativePath(path), ref: options?.ref });
   return apiRequest(`/api/projects/${projectId}/git/blame${query}`);
 }
 

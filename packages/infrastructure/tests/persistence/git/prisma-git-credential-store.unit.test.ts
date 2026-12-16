@@ -10,9 +10,11 @@ const KEY = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
 type FakeRow = {
   id: string;
   projectId: string;
-  provider: 'GITHUB' | 'GITLAB' | 'BITBUCKET';
+  provider: 'GITHUB' | 'GITLAB' | 'BITBUCKET' | 'BITBUCKET_DATACENTER';
   encryptedToken: string;
   tokenHint: string | null;
+  accountUsername: string | null;
+  serverUrl: string | null;
   createdByUserId: string;
 };
 
@@ -91,6 +93,53 @@ describe('PrismaGitCredentialStore', () => {
       const row = rows.get(projectId.value);
       expect(row?.provider).toBe('GITLAB');
       expect(row?.createdByUserId).toBe(createdByUserId.value);
+    });
+
+    it.each([
+      ['github', 'GITHUB'],
+      ['gitlab', 'GITLAB'],
+      ['bitbucket', 'BITBUCKET'],
+      ['bitbucket-datacenter', 'BITBUCKET_DATACENTER'],
+    ])('stores the %s provider as the %s column value', async (name, column) => {
+      const { store, rows } = makeStore();
+
+      await store.save(projectId, { token: plaintext, provider: GitProvider.create(name), createdByUserId });
+
+      expect(rows.get(projectId.value)?.provider).toBe(column);
+    });
+
+    it('stores a Bitbucket Data Center account username in the clear and reads it back on both read paths', async () => {
+      const { store, rows } = makeStore();
+
+      await store.save(projectId, {
+        token: plaintext,
+        provider: GitProvider.create('bitbucket-datacenter'),
+        createdByUserId,
+        accountUsername: 'jsmith',
+        serverUrl: 'https://bitbucket.corp.example:7990',
+      });
+
+      expect(rows.get(projectId.value)?.accountUsername).toBe('jsmith');
+      expect(rows.get(projectId.value)?.serverUrl).toBe('https://bitbucket.corp.example:7990');
+      const loaded = await store.load(projectId);
+      expect(loaded?.accountUsername).toBe('jsmith');
+      expect(loaded?.serverUrl).toBe('https://bitbucket.corp.example:7990');
+      expect(await store.loadDecrypted(projectId)).toEqual({
+        token: plaintext,
+        tokenHint: '7890',
+        accountUsername: 'jsmith',
+        serverUrl: 'https://bitbucket.corp.example:7990',
+      });
+    });
+
+    it('a rotation replaces the stored account username, clearing it when the new credential has none', async () => {
+      const { store, rows } = makeStore();
+      const dataCenter = GitProvider.create('bitbucket-datacenter');
+      await store.save(projectId, { token: 'old-token-aaaa', provider: dataCenter, createdByUserId, accountUsername: 'jsmith' });
+
+      await store.save(projectId, { token: 'new-token-bbbb', provider: dataCenter, createdByUserId });
+
+      expect(rows.get(projectId.value)?.accountUsername).toBeNull();
     });
 
     it('overwrites the previous credential when saving again for the same project', async () => {
@@ -180,7 +229,7 @@ describe('PrismaGitCredentialStore', () => {
 
       const decrypted = await store.loadDecrypted(projectId);
 
-      expect(decrypted).toEqual({ token: plaintext, tokenHint: '7890' });
+      expect(decrypted).toEqual({ token: plaintext, tokenHint: '7890', accountUsername: null, serverUrl: null });
     });
 
     it('returns null when the project has no stored credential', async () => {

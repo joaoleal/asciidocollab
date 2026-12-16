@@ -72,7 +72,7 @@ describe('RealGitCommandRunner.push (real git, real served remote)', () => {
     const runner = new RealGitCommandRunner(storageRoot, [LOOPBACK_HOST], resolveToPublicAddress);
     const result = await runner.push(projectId, {
       remoteUrl: `${server.url}/repo.git`,
-      token: TOKEN,
+      token: TOKEN, username: USERNAME,
       branch: 'main',
     });
 
@@ -87,6 +87,6 @@ describe('RealGitCommandRunner.push (real git, real served remote)', () => {
     // The concrete payoff: getBehindAhead now reports the branch as up to date (0/0) immediately
     // after the push, instead of keeping "ahead 1" until the background fetch reconciles the ref.
     const behindAhead = await runner.getBehindAhead(projectId, 'main');
-    expect(behindAhead).toEqual({ success: true, value: { behind: 0, ahead: 0 } });
+    expect(behindAhead).toEqual({ success: true, value: { behind: 0, ahead: 0, published: true } });
   });
 });

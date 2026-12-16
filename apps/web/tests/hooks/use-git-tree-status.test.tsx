@@ -60,6 +60,21 @@ describe('useGitTreeStatus', () => {
     expect(mockGetGitTreeStatus).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps the last known badges when a background refetch fails transiently', async () => {
+    mockGetGitTreeStatus.mockResolvedValue({ statusByFileNodeId: { 'file-1': 'modified' } });
+    const { result } = renderHook(() => useGitTreeStatus('proj1'));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    mockGetGitTreeStatus.mockRejectedValue(new Error('network down'));
+    await act(async () => {
+      await result.current.refetch();
+    });
+
+    // Refreshes now run on their own while people edit; one failed read must not wipe every badge.
+    expect(result.current.statusByFileNodeId).toEqual({ 'file-1': 'modified' });
+    expect(result.current.error).not.toBeNull();
+  });
+
   it('does not let a slower older refetch overwrite a newer one that resolves first', async () => {
     let resolveFirst!: (value: { statusByFileNodeId: Record<string, FileGitStatus> }) => void;
     let resolveSecond!: (value: { statusByFileNodeId: Record<string, FileGitStatus> }) => void;

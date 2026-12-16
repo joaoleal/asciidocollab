@@ -1,13 +1,13 @@
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GitCommandFailedError, GitOperationId, ProjectId } from '@asciidocollab/domain';
 import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
 import { FilesystemConflictStageStore } from '../../src/git/filesystem-conflict-stage-store.js';
 import { commitAll, createTemporaryStorageRootWithProject } from '../helpers/temporary-git-repo.js';
 import { FailingConflictStageStore } from '../helpers/failing-conflict-stage-store.js';
+import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -20,7 +20,7 @@ const OPERATION_ID = GitOperationId.create('550e8400-e29b-41d4-a716-446655440099
  * the store must live outside every working tree.
  */
 async function createTemporaryConflictStageStore(): Promise<FilesystemConflictStageStore> {
-  const root = await mkdtemp(path.join(tmpdir(), 'git-worker-test-conflict-store-'));
+  const root = await createTestTemporaryDirectory('git-worker-test-conflict-store-');
   return new FilesystemConflictStageStore(root);
 }
 
@@ -170,7 +170,7 @@ describe('RealGitCommandRunner.checkout', () => {
     expect(result.value.changes).toHaveLength(2);
   });
 
-  it('carries live edits across the switch and includes them in the change-set', async () => {
+  it('carries live edits across the switch as the user’s own uncommitted work, reporting only the branch’s content as arriving', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440093');
     const { storageRoot, cwd } = await setupProjectOnMain(projectId.value, async (tree) => {
       await writeFile(path.join(tree, 'base.adoc'), 'base\n');
@@ -194,13 +194,15 @@ describe('RealGitCommandRunner.checkout', () => {
     // The target branch's own file loaded, and the carried live edit re-applied onto it.
     expect(await readFile(path.join(cwd, 'live.adoc'), 'utf8')).toBe('live edit\n');
     expect(await readFile(path.join(cwd, 'feature.adoc'), 'utf8')).toBe('feature only\n');
-    expect(result.value.changes).toEqual(
-      expect.arrayContaining([
-        { type: 'added', path: 'feature.adoc', content: Buffer.from('feature only\n'), mimeType: 'text/asciidoc' },
-        { type: 'added', path: 'live.adoc', content: Buffer.from('live edit\n'), mimeType: 'text/asciidoc' },
-      ]),
-    );
-    expect(result.value.changes).toHaveLength(2);
+    // Only the branch's own file arrives. The carried live edit is the user's own document — the
+    // project already holds it — so reporting it as "added" would make the reconciler warn that its
+    // path is already occupied.
+    expect(result.value.changes).toEqual([
+      { type: 'added', path: 'feature.adoc', content: Buffer.from('feature only\n'), mimeType: 'text/asciidoc' },
+    ]);
+    // It stays uncommitted on the target branch.
+    const { stdout: status } = await execFile('git', ['status', '--porcelain'], { cwd });
+    expect(status).toBe('?? live.adoc\n');
   });
 
   it('reports a conflict when a carried edit collides with the target, leaving a clean tree', async () => {
@@ -455,9 +457,12 @@ describe('RealGitCommandRunner.restoreToSnapshot', () => {
     // (b) the TARGET branch's ref was NOT moved — no data loss, its own commit still reachable.
     expect(await readReference(cwd, 'feature')).toBe(featureTipBefore);
     expect(await readReference(cwd, 'main')).toBe(sourceTip);
-    // (c) the working-tree content matches the source branch.
-    expect(await readFile(path.join(cwd, 'base.adoc'), 'utf8')).toBe('base\n');
-    // (d) the moved edit discarded by the force-checkout is still recoverable from the backup ref.
+    // (c) the source branch's content is back WITH the moved edit restored as an uncommitted change —
+    //     the exact state before the switch, not the bare source branch.
+    expect(await readFile(path.join(cwd, 'base.adoc'), 'utf8')).toBe('local version\n');
+    const { stdout: status } = await execFile('git', ['status', '--porcelain'], { cwd });
+    expect(status).toBe(' M base.adoc\n');
+    // (d) the moved edit is still pinned under the backup ref too.
     const backupReference = `refs/adc/undo/${OPERATION_ID.value}`;
     const wipCommit = await readReference(cwd, backupReference);
     expect(wipCommit).toMatch(/^[0-9a-f]{40}$/);

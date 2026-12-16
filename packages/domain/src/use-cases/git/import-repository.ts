@@ -12,7 +12,6 @@ import { ContentId } from '../../value-objects/ids/content-id';
 import { YjsStateId } from '../../value-objects/ids/yjs-state-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { UserId } from '../../value-objects/ids/user-id';
-import { GitProvider } from '../../value-objects/project/git-provider';
 import { Role } from '../../value-objects/identity/role';
 import { MimeType } from '../../value-objects/files/mime-type';
 import { FileNodeType } from '../../value-objects/files/file-node-type';
@@ -35,6 +34,7 @@ import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
 import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_OPERATION_SUCCEEDED } from '../../audit-actions';
+import { resolveGitCredentialIdentity, serverUrlField } from './git-credential-identity';
 // Referenced only from this file's own JSDoc @link tags (never thrown directly here) — both are
 // raised inside GitCommandRunner.clone; kept imported so the links resolve to real symbols.
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
@@ -80,7 +80,7 @@ export interface ImportRepositoryInput {
    * with the `Project` and `GitRepository` rows this use case loads rather than creates.
    */
   readonly projectId: ProjectId;
-  /** The git hosting provider, e.g. `'github'`, `'gitlab'`, or `'bitbucket'`. */
+  /** The git hosting provider: `'github'`, `'gitlab'`, `'bitbucket'` (Cloud), or `'bitbucket-datacenter'`. */
   readonly provider: string;
   /** The remote repository's URL. */
   readonly remoteUrl: string;
@@ -90,6 +90,10 @@ export interface ImportRepositoryInput {
    * before this ever runs.
    */
   readonly token: string;
+  /** The account username stored with the credential (Bitbucket Data Center personal tokens); null/omitted otherwise. */
+  readonly accountUsername?: string | null;
+  /** The Bitbucket Data Center server base URL stored with the credential; required for that provider, ignored otherwise. */
+  readonly serverUrl?: string | null;
   /** The branch to import. Defaults to the remote's default branch when omitted. */
   readonly branch?: string;
   /** Request origin, captured into audit metadata. */
@@ -179,13 +183,9 @@ export class ImportRepositoryUseCase {
    *   being missing).
    */
   async execute(input: ImportRepositoryInput): Promise<Result<ImportRepositoryResult, DomainError>> {
-    let provider: GitProvider;
-    try {
-      provider = GitProvider.create(input.provider);
-    } catch (error) {
-      if (error instanceof DomainError) return { success: false, error };
-      throw error;
-    }
+    const identity = resolveGitCredentialIdentity(input.provider, input.accountUsername, input.serverUrl, input.remoteUrl);
+    if (!identity.success) return identity;
+    const { provider } = identity.value;
 
     if (!VALID_REMOTE_URL_PATTERN.test(input.remoteUrl)) {
       return {
@@ -220,6 +220,8 @@ export class ImportRepositoryUseCase {
         projectId: input.projectId,
         remoteUrl: input.remoteUrl,
         token: input.token,
+        username: identity.value.username,
+        ...serverUrlField(identity.value.serverUrl),
         branch: input.branch,
       });
 
@@ -280,7 +282,7 @@ export class ImportRepositoryUseCase {
         action: AUDIT_GIT_OPERATION_SUCCEEDED,
         resourceType: 'GitRepository',
         resourceId: outcome.repository.id.value,
-        metadata: { kind: 'IMPORT', provider: provider.value },
+        metadata: { kind: 'IMPORT', provider: provider.value, ...serverUrlField(identity.value.serverUrl) },
         context: input.context,
       },
       this.logger,

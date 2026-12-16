@@ -1,0 +1,102 @@
+import { ProjectId, UserId } from '@asciidocollab/domain';
+import type { GitOperation, GitOperationRepository } from '@asciidocollab/domain';
+import { HeartbeatingGitOperationRepository } from '../src/heartbeating-git-operation-repository.js';
+import { InMemoryGitOperationRepository } from './helpers/in-memory-git-operation-repository.js';
+
+const PROJECT_ID = ProjectId.create('550e8400-e29b-41d4-a716-446655440900');
+const ACTOR_ID = UserId.create('550e8400-e29b-41d4-a716-446655440901');
+const HEARTBEAT_INTERVAL_MS = 5000;
+const STALE_AFTER_MS = 30_000;
+
+/** A PULL left AWAITING_CONFLICT, exactly as a conflicted pull leaves it for the user to resolve. */
+async function seedAwaitingConflict(repository: GitOperationRepository): Promise<GitOperation> {
+  await repository.enqueue({ projectId: PROJECT_ID, kind: 'PULL', triggeredByUserId: ACTOR_ID });
+  const claimed = await repository.claimNextQueued(STALE_AFTER_MS);
+  if (claimed === null) throw new Error('expected the pull to be claimed');
+  const awaiting = await repository.transition(claimed.id, 'AWAITING_CONFLICT');
+  if (!awaiting.success) throw new Error('expected the pull to await conflict resolution');
+  return claimed;
+}
+
+describe('HeartbeatingGitOperationRepository', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('without it, a resolve that outlasts the stale threshold is reclaimed out from under itself', async () => {
+    const repository = new InMemoryGitOperationRepository();
+    const operation = await seedAwaitingConflict(repository);
+
+    await repository.transition(operation.id, 'RUNNING');
+    await jest.advanceTimersByTimeAsync(STALE_AFTER_MS * 2);
+
+    const reclaimed = await repository.claimNextQueued(STALE_AFTER_MS);
+    expect(reclaimed?.id.value).toBe(operation.id.value);
+  });
+
+  it('keeps an operation a synchronous use case resumed into RUNNING from being reclaimed while it works', async () => {
+    const inner = new InMemoryGitOperationRepository();
+    const operation = await seedAwaitingConflict(inner);
+    const repository = new HeartbeatingGitOperationRepository(inner, HEARTBEAT_INTERVAL_MS);
+
+    try {
+      await repository.transition(operation.id, 'RUNNING');
+      await jest.advanceTimersByTimeAsync(STALE_AFTER_MS * 4);
+
+      expect(await inner.claimNextQueued(STALE_AFTER_MS)).toBeNull();
+    } finally {
+      repository.stopAll();
+    }
+  });
+
+  it('stops heartbeating once the operation leaves RUNNING through it', async () => {
+    const inner = new InMemoryGitOperationRepository();
+    const operation = await seedAwaitingConflict(inner);
+    const heartbeat = jest.spyOn(inner, 'heartbeat');
+    const repository = new HeartbeatingGitOperationRepository(inner, HEARTBEAT_INTERVAL_MS);
+
+    try {
+      await repository.transition(operation.id, 'RUNNING');
+      await jest.advanceTimersByTimeAsync(HEARTBEAT_INTERVAL_MS * 2);
+      expect(heartbeat).toHaveBeenCalledTimes(2);
+
+      await repository.transition(operation.id, 'AWAITING_CONFLICT');
+      await jest.advanceTimersByTimeAsync(HEARTBEAT_INTERVAL_MS * 4);
+      expect(heartbeat).toHaveBeenCalledTimes(2);
+    } finally {
+      repository.stopAll();
+    }
+  });
+
+  it('stopAll ends the heartbeat of an operation a failed use case left RUNNING, so it becomes reclaimable', async () => {
+    const inner = new InMemoryGitOperationRepository();
+    const operation = await seedAwaitingConflict(inner);
+    const repository = new HeartbeatingGitOperationRepository(inner, HEARTBEAT_INTERVAL_MS);
+
+    await repository.transition(operation.id, 'RUNNING');
+    repository.stopAll();
+    await jest.advanceTimersByTimeAsync(STALE_AFTER_MS * 2);
+
+    const reclaimed = await inner.claimNextQueued(STALE_AFTER_MS);
+    expect(reclaimed?.id.value).toBe(operation.id.value);
+  });
+
+  it('starts nothing when the transition is refused', async () => {
+    const inner = new InMemoryGitOperationRepository();
+    await inner.enqueue({ projectId: PROJECT_ID, kind: 'PULL', triggeredByUserId: ACTOR_ID });
+    const queued = await inner.findActiveOperation(PROJECT_ID);
+    if (queued === null) throw new Error('expected a queued operation');
+    const heartbeat = jest.spyOn(inner, 'heartbeat');
+    const repository = new HeartbeatingGitOperationRepository(inner, HEARTBEAT_INTERVAL_MS);
+
+    const refused = await repository.transition(queued.id, 'RUNNING');
+    await jest.advanceTimersByTimeAsync(HEARTBEAT_INTERVAL_MS * 3);
+
+    expect(refused.success).toBe(false);
+    expect(heartbeat).not.toHaveBeenCalled();
+  });
+});

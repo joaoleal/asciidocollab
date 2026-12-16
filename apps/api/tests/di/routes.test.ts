@@ -21,6 +21,22 @@ describe('route registration', () => {
     await app.close();
   });
 
+  it('serves the remote branch lookup behind authentication', async () => {
+    const app = await buildServer();
+    await registerAllRoutes(app);
+    await app.ready();
+
+    expect(app.hasRoute({ method: 'POST', url: '/api/git/remote-branches' })).toBe(true);
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/git/remote-branches',
+      payload: { provider: 'github', remoteUrl: 'https://github.com/acme/handbook.git', token: 'not-a-real-token' },
+    });
+    expect(response.statusCode).toBe(401);
+
+    await app.close();
+  });
+
   /**
    * The guided-OAuth callback arrives as a cross-site top-level navigation from the provider, which
    * a `SameSite=Strict` session cookie is withheld from. Registered under `requireAuth` it therefore
@@ -42,6 +58,45 @@ describe('route registration', () => {
     // produced. What must never come back is the 401 `requireAuth` would have sent instead.
     expect(response.statusCode).toBe(302);
     expect(response.headers.location).toContain('gitOAuthError=1');
+
+    await app.close();
+  });
+
+  /**
+   * A provider delivers webhooks without any session, so the delivery endpoint must sit outside
+   * `requireAuth` exactly like the OAuth callback — behind it, every delivery would be a 401 and the
+   * repository would silently fall back to polling forever.
+   */
+  it('serves provider webhook deliveries without a session cookie', async () => {
+    const app = await buildServer();
+    await registerAllRoutes(app);
+    await app.ready();
+
+    expect(app.hasRoute({ method: 'POST', url: '/api/git/webhooks/:provider/:webhookId' })).toBe(true);
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/git/webhooks/not-a-provider/550e8400-e29b-41d4-a716-446655440061',
+      headers: { 'content-type': 'application/json' },
+      payload: '{}',
+    });
+    // The handler's own refusal of an unknown provider, not `requireAuth`'s 401.
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ error: { code: 'NOT_FOUND', message: 'Unknown provider' } });
+
+    await app.close();
+  });
+
+  it('serves the live-updates read behind authentication', async () => {
+    const app = await buildServer();
+    await registerAllRoutes(app);
+    await app.ready();
+
+    expect(app.hasRoute({ method: 'GET', url: '/api/projects/:projectId/git/live-updates' })).toBe(true);
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/projects/550e8400-e29b-41d4-a716-446655440002/git/live-updates',
+    });
+    expect(response.statusCode).toBe(401);
 
     await app.close();
   });

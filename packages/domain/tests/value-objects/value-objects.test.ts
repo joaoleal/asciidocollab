@@ -13,6 +13,7 @@ import { FileName } from '../../src/value-objects/files/file-name';
 import { ProjectName } from '../../src/value-objects/project/project-name';
 import { Role } from '../../src/value-objects/identity/role';
 import { GitProvider } from '../../src/value-objects/project/git-provider';
+import { GIT_PROVIDER_STRATEGIES } from '../../src/value-objects/project/git-provider-strategies';
 import { MimeType } from '../../src/value-objects/files/mime-type';
 import { FileNodeType } from '../../src/value-objects/files/file-node-type';
 import { TemplateCategory } from '../../src/value-objects/project/template-category';
@@ -298,10 +299,118 @@ describe('Value Objects', () => {
       expect(GitProvider.create('github').value).toBe('github');
       expect(GitProvider.create('gitlab').value).toBe('gitlab');
       expect(GitProvider.create('bitbucket').value).toBe('bitbucket');
+      expect(GitProvider.create('bitbucket-datacenter').value).toBe('bitbucket-datacenter');
+    });
+
+    test('presents each provider its documented git-over-HTTPS username for a token', () => {
+      expect(GitProvider.create('github').credentialUsername()).toBe('x-access-token');
+      expect(GitProvider.create('gitlab').credentialUsername()).toBe('oauth2');
+      expect(GitProvider.create('bitbucket').credentialUsername()).toBe('x-token-auth');
+      expect(GitProvider.create('bitbucket-datacenter').credentialUsername()).toBe('x-token-auth');
+    });
+
+    test('Bitbucket Data Center presents the account username a personal access token belongs to', () => {
+      const dataCenter = GitProvider.create('bitbucket-datacenter');
+      expect(dataCenter.credentialUsername('jsmith')).toBe('jsmith');
+      expect(dataCenter.credentialUsername('  jsmith  ')).toBe('jsmith');
+      expect(dataCenter.credentialUsername('   ')).toBe('x-token-auth');
+      expect(dataCenter.credentialUsername(null)).toBe('x-token-auth');
+    });
+
+    test('only Bitbucket Data Center takes an account username; every other provider ignores one', () => {
+      expect(GitProvider.create('bitbucket-datacenter').acceptsAccountUsername).toBe(true);
+      for (const name of ['github', 'gitlab', 'bitbucket']) {
+        const provider = GitProvider.create(name);
+        expect(provider.acceptsAccountUsername).toBe(false);
+        expect(provider.credentialUsername('someone')).toBe(provider.credentialUsername());
+      }
+    });
+
+    test('keeps a Data Center account username trimmed, and drops one any other provider would ignore', () => {
+      expect(GitProvider.create('bitbucket-datacenter').accountUsernameFor('  jsmith ')).toBe('jsmith');
+      expect(GitProvider.create('bitbucket-datacenter').accountUsernameFor('')).toBeNull();
+      expect(GitProvider.create('bitbucket-datacenter').accountUsernameFor(undefined)).toBeNull();
+      expect(GitProvider.create('bitbucket').accountUsernameFor('jsmith')).toBeNull();
+      expect(GitProvider.create('github').accountUsernameFor('jsmith')).toBeNull();
+    });
+
+    test.each(['js\nmith', 'js\u0000mith', 'x'.repeat(256)])(
+      'rejects an account username git could not present verbatim: %j',
+      (raw) => {
+        expect(() => GitProvider.create('bitbucket-datacenter').accountUsernameFor(raw)).toThrow(ValidationError);
+      },
+    );
+
+    test('exposes each provider\'s display name through its strategy', () => {
+      expect(GitProvider.create('bitbucket').strategy.displayName).toBe('Bitbucket Cloud');
+      expect(GitProvider.create('bitbucket-datacenter').strategy.displayName).toBe('Bitbucket Data Center');
+      expect(GIT_PROVIDER_STRATEGIES.map((strategy) => strategy.name)).toEqual([
+        'github',
+        'gitlab',
+        'bitbucket',
+        'bitbucket-datacenter',
+      ]);
+    });
+
+    test('rejects a provider value that only differs in case or spelling', () => {
+      expect(() => GitProvider.create('Bitbucket-DataCenter')).toThrow(ValidationError);
+      expect(() => GitProvider.create('bitbucket-server')).toThrow(ValidationError);
     });
 
     test('rejects invalid provider', () => {
       expect(() => GitProvider.create('gitea')).toThrow();
+    });
+
+    describe('Data Center server URL', () => {
+      const dataCenter = GitProvider.create('bitbucket-datacenter');
+
+      test('only Bitbucket Data Center requires a server URL', () => {
+        expect(dataCenter.requiresServerUrl).toBe(true);
+        for (const name of ['github', 'gitlab', 'bitbucket']) {
+          expect(GitProvider.create(name).requiresServerUrl).toBe(false);
+        }
+      });
+
+      test.each([
+        ['https://bitbucket.corp.example:7990/context/', 'https://bitbucket.corp.example:7990/context/scm/PROJ/repo.git', 'https://bitbucket.corp.example:7990/context'],
+        ['https://bitbucket.corp.example', 'https://bitbucket.corp.example/scm/PROJ/repo.git', 'https://bitbucket.corp.example'],
+        ['  https://Bitbucket.Corp.Example:443  ', 'https://bitbucket.corp.example/scm/PROJ/repo', 'https://bitbucket.corp.example'],
+        ['https://10.1.2.3:8443', 'https://10.1.2.3:8443/scm/~jsmith/my_repo-1.git', 'https://10.1.2.3:8443'],
+        ['https://bb.corp/a/b', 'https://bb.corp/a/b/scm/P1/r.x.git', 'https://bb.corp/a/b'],
+      ])('normalizes server %j for remote %j', (server, remote, expected) => {
+        expect(dataCenter.serverUrlFor(server, remote)).toBe(expected);
+      });
+
+      test.each([
+        ['a missing server', undefined, 'https://bb.corp/scm/P/r.git'],
+        ['a blank server', '   ', 'https://bb.corp/scm/P/r.git'],
+        ['a plain-HTTP server', 'http://bb.corp', 'http://bb.corp/scm/P/r.git'],
+        ['an HTTPS server with a plain-HTTP remote', 'https://bb.corp', 'http://bb.corp/scm/P/r.git'],
+        ['credentials in the server URL', 'https://user:pw@bb.corp', 'https://bb.corp/scm/P/r.git'],
+        ['credentials in the remote URL', 'https://bb.corp', 'https://user@bb.corp/scm/P/r.git'],
+        ['a query string', 'https://bb.corp?x=1', 'https://bb.corp/scm/P/r.git'],
+        ['a fragment', 'https://bb.corp#x', 'https://bb.corp/scm/P/r.git'],
+        ['a remote on another host', 'https://bb.corp', 'https://evil.example/scm/P/r.git'],
+        ['a remote on another port', 'https://bb.corp:7990', 'https://bb.corp:7991/scm/P/r.git'],
+        ['a remote outside the context path', 'https://bb.corp/ctx', 'https://bb.corp/scm/P/r.git'],
+        ['a remote that is not an /scm/ clone URL', 'https://bb.corp', 'https://bb.corp/projects/P/repos/r'],
+        ['a remote with extra path segments', 'https://bb.corp', 'https://bb.corp/scm/P/r.git/extra'],
+        ['a scp-style remote', 'https://bb.corp', 'git@bb.corp:P/r.git'],
+        ['a dot segment in the context', 'https://bb.corp/a/../b', 'https://bb.corp/b/scm/P/r.git'],
+        ['a dot segment in the remote', 'https://bb.corp/ctx', 'https://bb.corp/ctx/../scm/P/r.git'],
+        ['a percent-encoded remote', 'https://bb.corp', 'https://bb.corp/scm/P/%2e%2e.git'],
+        ['a backslash', String.raw`https://bb.corp\@evil`, 'https://bb.corp/scm/P/r.git'],
+        ['a non-URL server', 'bitbucket', 'https://bb.corp/scm/P/r.git'],
+        ['an oversized server URL', `https://bb.corp/${'a'.repeat(2048)}`, 'https://bb.corp/scm/P/r.git'],
+      ])('rejects %s', (_label, server, remote) => {
+        expect(() => dataCenter.serverUrlFor(server, remote)).toThrow(ValidationError);
+      });
+
+      test('ignores a server URL for every provider that does not take one', () => {
+        for (const name of ['github', 'gitlab', 'bitbucket']) {
+          expect(GitProvider.create(name).serverUrlFor('https://bb.corp', 'https://github.com/o/r.git')).toBeNull();
+        }
+      });
     });
 
     test('implements equals()', () => {

@@ -1,4 +1,4 @@
-import type { ConflictResolution } from '@asciidocollab/domain';
+import { HistoryCursor, type ConflictResolution } from '@asciidocollab/domain';
 
 // Matches the strict UUID v4 format `ProjectId.create`/`UserId.create` themselves require (not the
 // looser any-version pattern collab's internal endpoint uses for its ids, which are never turned
@@ -57,6 +57,14 @@ export interface CommitChangesRequest {
   readonly actorId: string;
   /** The commit message. */
   readonly message: string;
+  /** The only paths to commit, for a partial commit; absent commits every pending change. */
+  readonly paths?: readonly string[];
+}
+
+/** The raw (still-string) input for the status endpoint, as parsed from the request body. */
+export interface StatusReadRequest extends GitStatusRequest {
+  /** Also list the ignored paths; absent means false. */
+  readonly includeIgnored?: boolean;
 }
 
 /** The raw (still-string) input for the connect endpoint, as parsed from the request body. */
@@ -65,14 +73,48 @@ export interface ConnectRequest {
   readonly projectId: string;
   /** The API's authenticated principal, as a raw UUID string. */
   readonly actorId: string;
-  /** The git hosting provider, e.g. `'github'`, `'gitlab'`, or `'bitbucket'`. */
+  /** The git hosting provider: `'github'`, `'gitlab'`, `'bitbucket'` (Cloud), or `'bitbucket-datacenter'`. */
   readonly provider: string;
   /** The remote repository's URL. */
   readonly remoteUrl: string;
   /** The plaintext access token to authenticate with. Never logged, echoed, or persisted as-is. */
   readonly token: string;
+  /** The account username a Bitbucket Data Center personal token belongs to. Never logged. */
+  readonly accountUsername?: string;
+  /** The Bitbucket Data Center server base URL the remote lives on; required for that provider. */
+  readonly serverUrl?: string;
   /** The branch to check out initially. Defaults to `'main'` when omitted. */
   readonly branch?: string;
+}
+
+/**
+ * The raw input for the remote-branches endpoint: a remote and a token the user has typed but not
+ * submitted. Carries no project — the import form has none yet — and no actor, since the probe
+ * stores and attributes nothing.
+ */
+export interface RemoteBranchesRequest {
+  /** The git hosting provider the remote belongs to; decides the username the token is presented with. */
+  readonly provider: string;
+  /** The remote repository's URL. */
+  readonly remoteUrl: string;
+  /** The plaintext access token to list it with. Never logged, echoed, or persisted. */
+  readonly token: string;
+  /** The account username a Bitbucket Data Center personal token belongs to. Never logged. */
+  readonly accountUsername?: string;
+  /** The Bitbucket Data Center server base URL the remote lives on; required for that provider. */
+  readonly serverUrl?: string;
+}
+
+/** The raw (still-string) input for the credential-rotate endpoint, as parsed from the request body. */
+export interface RotateCredentialRequest {
+  /** The project whose stored credential is replaced, as a raw UUID string. */
+  readonly projectId: string;
+  /** The API's authenticated principal, as a raw UUID string. */
+  readonly actorId: string;
+  /** The new plaintext access token. Never logged, echoed, or persisted as-is. */
+  readonly token: string;
+  /** The account username the new token belongs to (Bitbucket Data Center personal tokens). Never logged. */
+  readonly accountUsername?: string;
 }
 
 /** The raw (still-string) input for the branch-create endpoint, as parsed from the request body. */
@@ -117,8 +159,14 @@ export interface HistoryRequest {
   readonly actorId: string;
   /** When given, restricts the history to the commits that touched this single project-relative file. */
   readonly path?: string;
-  /** When given, caps the number of commits returned. */
+  /** When given, the requested page size (the use case applies the default and the ceiling). */
   readonly limit?: number;
+  /** The opaque position a previous page returned; absent for the first page. */
+  readonly cursor?: string;
+  /** Keeps only commits whose message contains this text. */
+  readonly messageFilter?: string;
+  /** Keeps only commits whose author name or email contains this text. */
+  readonly authorFilter?: string;
 }
 
 /** The raw (still-string) input for the diff endpoint, as parsed from the request body. */
@@ -145,6 +193,30 @@ export interface BlameRequest {
   readonly path: string;
   /** When given, blames the file as of this commit; without it, the current working-tree file. */
   readonly ref?: string;
+}
+
+/** The raw (still-string) input for the changed-files endpoint, as parsed from the request body. */
+export interface ChangedFilesRequest {
+  /** The project whose repository to read, as a raw UUID string. */
+  readonly projectId: string;
+  /** The API's authenticated principal, as a raw UUID string. */
+  readonly actorId: string;
+  /** The commit whose changes to list. Omitted for the uncommitted working tree. */
+  readonly commit?: string;
+}
+
+/** The raw (still-string) input for the file-diff endpoint, as parsed from the request body. */
+export interface FileDiffRequest {
+  /** The project whose repository to read, as a raw UUID string. */
+  readonly projectId: string;
+  /** The API's authenticated principal, as a raw UUID string. */
+  readonly actorId: string;
+  /** The file after the change. */
+  readonly path: string;
+  /** The file before the change, for a rename or copy. */
+  readonly oldPath?: string;
+  /** The commit whose change to read. Omitted for the uncommitted working tree. */
+  readonly commit?: string;
 }
 
 /** The raw (still-string) input for the discard endpoint, as parsed from the request body. */
@@ -229,11 +301,35 @@ export function parseStageChangesBody(raw: string): StageChangesRequest | null {
  * @returns The parsed request, or null if invalid.
  */
 export function parseCommitChangesBody(raw: string): CommitChangesRequest | null {
-  return parseBody(raw, ({ projectId, actorId, message }) => {
+  return parseBody(raw, ({ projectId, actorId, message, paths }) => {
     if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
     if (typeof actorId !== 'string' || !UUID_REGEX.test(actorId)) return null;
     if (typeof message !== 'string') return null;
-    return { projectId, actorId, message };
+    if (paths === undefined) return { projectId, actorId, message };
+    if (!Array.isArray(paths)) return null;
+    const cleanPaths: string[] = [];
+    for (const entry of paths) {
+      if (typeof entry !== 'string' || entry.length === 0) return null;
+      cleanPaths.push(entry);
+    }
+    return { projectId, actorId, message, paths: cleanPaths };
+  });
+}
+
+/**
+ * Validates and normalises a status request body: the shared project/actor pair plus an optional
+ * boolean `includeIgnored`. Returns null on any malformed input.
+ *
+ * @param raw - The raw JSON request body.
+ * @returns The parsed request, or null if invalid.
+ */
+export function parseStatusReadBody(raw: string): StatusReadRequest | null {
+  return parseBody(raw, ({ projectId, actorId, includeIgnored }) => {
+    if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
+    if (typeof actorId !== 'string' || !UUID_REGEX.test(actorId)) return null;
+    if (includeIgnored === undefined) return { projectId, actorId };
+    if (typeof includeIgnored !== 'boolean') return null;
+    return { projectId, actorId, includeIgnored };
   });
 }
 
@@ -249,14 +345,67 @@ export function parseCommitChangesBody(raw: string): CommitChangesRequest | null
  * @returns The parsed request, or null if invalid.
  */
 export function parseConnectBody(raw: string): ConnectRequest | null {
-  return parseBody(raw, ({ projectId, actorId, provider, remoteUrl, token, branch }) => {
+  return parseBody(raw, ({ projectId, actorId, provider, remoteUrl, token, accountUsername, serverUrl, branch }) => {
     if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
     if (typeof actorId !== 'string' || !UUID_REGEX.test(actorId)) return null;
     if (typeof provider !== 'string' || provider.length === 0) return null;
     if (typeof remoteUrl !== 'string' || remoteUrl.length === 0) return null;
     if (typeof token !== 'string' || token.length === 0) return null;
+    if (accountUsername !== undefined && typeof accountUsername !== 'string') return null;
+    if (serverUrl !== undefined && typeof serverUrl !== 'string') return null;
     if (branch !== undefined && typeof branch !== 'string') return null;
-    return { projectId, actorId, provider, remoteUrl, token, ...(branch === undefined ? {} : { branch }) };
+    return {
+      projectId,
+      actorId,
+      provider,
+      remoteUrl,
+      token,
+      ...(accountUsername === undefined ? {} : { accountUsername }),
+      ...(serverUrl === undefined ? {} : { serverUrl }),
+      ...(branch === undefined ? {} : { branch }),
+    };
+  });
+}
+
+/**
+ * Validates and normalises a remote-branches request body. Returns null unless `provider`,
+ * `remoteUrl` and `token` are non-empty strings (and `accountUsername`/`serverUrl`, when present, strings); the
+ * URL's shape and the provider's validity are the use case's own `ValidationError`.
+ *
+ * @param raw - The raw JSON request body.
+ * @returns The parsed request, or null if invalid.
+ */
+export function parseRemoteBranchesBody(raw: string): RemoteBranchesRequest | null {
+  return parseBody(raw, ({ provider, remoteUrl, token, accountUsername, serverUrl }) => {
+    if (typeof provider !== 'string' || provider.length === 0) return null;
+    if (typeof remoteUrl !== 'string' || remoteUrl.length === 0) return null;
+    if (typeof token !== 'string' || token.length === 0) return null;
+    if (accountUsername !== undefined && typeof accountUsername !== 'string') return null;
+    if (serverUrl !== undefined && typeof serverUrl !== 'string') return null;
+    return {
+      provider,
+      remoteUrl,
+      token,
+      ...(accountUsername === undefined ? {} : { accountUsername }),
+      ...(serverUrl === undefined ? {} : { serverUrl }),
+    };
+  });
+}
+
+/**
+ * Validates and normalises a credential-rotate request body. Returns null on non-UUID ids or a
+ * missing/empty `token`.
+ *
+ * @param raw - The raw JSON request body.
+ * @returns The parsed request, or null if invalid.
+ */
+export function parseRotateCredentialBody(raw: string): RotateCredentialRequest | null {
+  return parseBody(raw, ({ projectId, actorId, token, accountUsername }) => {
+    if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
+    if (typeof actorId !== 'string' || !UUID_REGEX.test(actorId)) return null;
+    if (typeof token !== 'string' || token.length === 0) return null;
+    if (accountUsername !== undefined && typeof accountUsername !== 'string') return null;
+    return { projectId, actorId, token, ...(accountUsername === undefined ? {} : { accountUsername }) };
   });
 }
 
@@ -327,24 +476,31 @@ export function parseResolveConflictBody(raw: string): ResolveConflictRequest | 
 
 /**
  * Validates and normalises a history request body. Returns null on any malformed input — non-UUID
- * ids, a non-string `path` when present, or a `limit` that is present but not a non-negative finite
- * number (rejecting it here, rather than leaving it to the use case, since it names the shape of
- * the request itself).
+ * ids, a non-string `path`/`messageFilter`/`authorFilter` when present, a `limit` that is present
+ * but not a non-negative finite number, or a `cursor` that is not exactly a token the history read
+ * itself produces (rejecting these here, rather than leaving them to the use case, since they name
+ * the shape of the request itself — and so an option-shaped cursor stops at the first boundary).
  *
  * @param raw - The raw JSON request body.
  * @returns The parsed request, or null if invalid.
  */
 export function parseHistoryBody(raw: string): HistoryRequest | null {
-  return parseBody(raw, ({ projectId, actorId, path, limit }) => {
+  return parseBody(raw, ({ projectId, actorId, path, limit, cursor, messageFilter, authorFilter }) => {
     if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
     if (typeof actorId !== 'string' || !UUID_REGEX.test(actorId)) return null;
     if (path !== undefined && typeof path !== 'string') return null;
     if (limit !== undefined && (typeof limit !== 'number' || !Number.isFinite(limit) || limit < 0)) return null;
+    if (cursor !== undefined && (typeof cursor !== 'string' || HistoryCursor.parse(cursor) === null)) return null;
+    if (messageFilter !== undefined && typeof messageFilter !== 'string') return null;
+    if (authorFilter !== undefined && typeof authorFilter !== 'string') return null;
     return {
       projectId,
       actorId,
       ...(path === undefined ? {} : { path }),
       ...(limit === undefined ? {} : { limit }),
+      ...(cursor === undefined ? {} : { cursor }),
+      ...(messageFilter === undefined ? {} : { messageFilter }),
+      ...(authorFilter === undefined ? {} : { authorFilter }),
     };
   });
 }
@@ -388,6 +544,47 @@ export function parseBlameBody(raw: string): BlameRequest | null {
     if (typeof path !== 'string' || path.length === 0) return null;
     if (ref !== undefined && typeof ref !== 'string') return null;
     return { projectId, actorId, path, ...(ref === undefined ? {} : { ref }) };
+  });
+}
+
+/**
+ * Validates and normalises a changed-files request body. Returns null on any malformed input —
+ * non-UUID ids, or a non-string `commit` when present. Whether `commit` is a well-formed hash is the
+ * use case's own check.
+ *
+ * @param raw - The raw JSON request body.
+ * @returns The parsed request, or null if invalid.
+ */
+export function parseChangedFilesBody(raw: string): ChangedFilesRequest | null {
+  return parseBody(raw, ({ projectId, actorId, commit }) => {
+    if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
+    if (typeof actorId !== 'string' || !UUID_REGEX.test(actorId)) return null;
+    if (commit !== undefined && typeof commit !== 'string') return null;
+    return { projectId, actorId, ...(commit === undefined ? {} : { commit }) };
+  });
+}
+
+/**
+ * Validates and normalises a file-diff request body. Returns null on any malformed input — non-UUID
+ * ids, a missing/empty/non-string `path`, or a non-string `oldPath`/`commit` when present.
+ *
+ * @param raw - The raw JSON request body.
+ * @returns The parsed request, or null if invalid.
+ */
+export function parseFileDiffBody(raw: string): FileDiffRequest | null {
+  return parseBody(raw, ({ projectId, actorId, path, oldPath, commit }) => {
+    if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
+    if (typeof actorId !== 'string' || !UUID_REGEX.test(actorId)) return null;
+    if (typeof path !== 'string' || path.length === 0) return null;
+    if (oldPath !== undefined && typeof oldPath !== 'string') return null;
+    if (commit !== undefined && typeof commit !== 'string') return null;
+    return {
+      projectId,
+      actorId,
+      path,
+      ...(oldPath === undefined ? {} : { oldPath }),
+      ...(commit === undefined ? {} : { commit }),
+    };
   });
 }
 
@@ -468,4 +665,18 @@ export function parsePreviewPullBody(raw: string): PreviewRequest | null {
  */
 export function parsePreviewPushBody(raw: string): PreviewRequest | null {
   return parsePreviewBody(raw);
+}
+
+/**
+ * Validates a webhook-deregister request body: a project id only — the API's deregistration is a
+ * best-effort step of a disconnect it has already authorized.
+ *
+ * @param raw - The raw JSON request body.
+ * @returns The parsed request, or null if invalid.
+ */
+export function parseWebhookDeregisterBody(raw: string): { projectId: string } | null {
+  return parseBody(raw, ({ projectId }) => {
+    if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
+    return { projectId };
+  });
 }

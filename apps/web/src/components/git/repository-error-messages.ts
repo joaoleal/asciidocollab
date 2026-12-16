@@ -1,35 +1,139 @@
 /**
  * The "Git Repository" settings section's failure wording, kept in one place and keyed by the
  * backend's typed error code rather than its prose — a reworded server message never silently
- * changes which advice a form or dialog shows. Shared by the connect/initialize, rotate, and
- * disconnect dialogs.
+ * changes which advice a form or dialog shows. Shared by the import, connect/initialize, rotate,
+ * and disconnect dialogs.
  */
 import { ApiError } from '@/lib/api/transport';
 
-/** Human wording for a queued initialize that finished `FAILED`, keyed by its typed error code. */
+/**
+ * Reads the host a git remote URL points at — a `scheme://[user@]host[:port]/path` URL or git's
+ * scp-like `[user@]host:path` shorthand — so a refusal can name it. Purely presentational: the
+ * server's egress check is the authority, this only echoes back what the user typed.
+ *
+ * @param remoteUrl - The remote URL as the user entered it.
+ * @returns The lowercased host, or null when none can be read from `remoteUrl`.
+ */
+export function remoteHostOf(remoteUrl: string): string | null {
+  const trimmed = remoteUrl.trim();
+  if (trimmed.includes('://')) {
+    try {
+      const { hostname } = new URL(trimmed);
+      return hostname.length > 0 ? hostname.toLowerCase() : null;
+    } catch {
+      return null;
+    }
+  }
+  const scpLikeMatch = /^(?:[^@/\s]+@)?([^:/\s]+):/.exec(trimmed);
+  return scpLikeMatch ? scpLikeMatch[1].toLowerCase() : null;
+}
+
+/**
+ * Explains that the server's git egress policy refused to contact a remote's host — not something
+ * the user can fix by retyping the URL or token, so it points at an administrator instead. Names the
+ * host from the URL the user submitted; never anything the server resolved it to.
+ *
+ * @param remoteUrl - The remote URL that was submitted.
+ * @returns The sentence shown on the form.
+ */
+export function describeHostNotAllowed(remoteUrl: string): string {
+  const host = remoteHostOf(remoteUrl) ?? "the repository's host";
+  return `This server is not allowed to reach ${host}. Ask an administrator to add the host to the git egress allowlist.`;
+}
+
+/**
+ * Said when the host accepted the token as a real identity but refused it access to the repository —
+ * a scope or permission problem, which "the token was rejected" would mislead about.
+ */
+const ACCESS_DENIED_MESSAGE =
+  "The token is valid but doesn't have access to this repository. Grant it access to the repository (read, and write to push) and try again.";
+
+/**
+ * Said when the host reports no repository at the URL. Hosts answer the same way for a private
+ * repository the token cannot see, so both causes are named.
+ */
+const NOT_FOUND_MESSAGE =
+  "No repository was found at this URL, or the token can't see it. Check the URL and the token's repository access.";
+
+/**
+ * The three refusals of a Bitbucket Data Center server the user named, keyed by the backend's typed
+ * code. None of them names an address: the server never reveals what a host resolved to, and the
+ * user already knows the URL they typed.
+ */
+export const DATA_CENTER_SERVER_REFUSAL_MESSAGES: Readonly<Record<string, string>> = {
+  not_bitbucket_datacenter_server:
+    "The server at that address didn't identify itself as Bitbucket Data Center. Check the server URL.",
+  remote_address_not_permitted:
+    "The server's address is not one this service may reach (only private-network addresses are allowed). Check the server URL, or ask an administrator.",
+  datacenter_servers_disabled:
+    'An administrator has turned off connecting to Bitbucket Data Center servers by URL. Ask them to allow this server.',
+};
+
+/**
+ * The wording for a Data Center server refusal, or null for any other code.
+ *
+ * @param code - The backend's typed error code.
+ * @returns The sentence to show, or null when the code is not one of these refusals.
+ */
+function describeDataCenterServerRefusal(code: string | null | undefined): string | null {
+  return code !== null && code !== undefined && code in DATA_CENTER_SERVER_REFUSAL_MESSAGES
+    ? DATA_CENTER_SERVER_REFUSAL_MESSAGES[code]
+    : null;
+}
+
+/** Said when the git service itself could not be reached. */
+const WORKER_UNAVAILABLE_MESSAGE = 'The git service is unavailable. Try again shortly.';
+
+/** Human wording for a queued import/initialize that finished `FAILED`, keyed by its typed error code. */
 const OPERATION_FAILURE_MESSAGES: Record<string, string> = {
   repository_unreachable: 'The repository could not be reached. Check the remote URL and try again.',
   authentication_failed: 'The token was rejected. Check it and try again.',
+  remote_access_denied: ACCESS_DENIED_MESSAGE,
+  remote_repository_not_found: NOT_FOUND_MESSAGE,
 };
 
 /** Said for a `FAILED` initialize whose error code carries no specific wording of its own. */
 const GENERIC_OPERATION_FAILURE = 'The initialize failed.';
 
-/** Turns a terminal `FAILED` initialize's typed error code into the sentence shown on the dialog. */
-export function describeOperationFailure(errorCode: string | null): string {
+/** What {@link describeOperationFailure} needs beyond the error code to word a failure well. */
+export interface OperationFailureContext {
+  /** The remote URL the failed operation was started with, so an egress refusal can name its host. */
+  remoteUrl?: string;
+  /** Said for an error code with no specific wording; defaults to the initialize's generic sentence. */
+  fallback?: string;
+}
+
+/**
+ * Turns a terminal `FAILED` import/initialize's typed error code into the sentence shown on the
+ * dialog.
+ *
+ * @param errorCode - The operation's typed failure code, if it reported one.
+ * @param context - The submitted remote URL and the generic wording to fall back on.
+ * @returns The sentence shown on the dialog.
+ */
+export function describeOperationFailure(errorCode: string | null, context: OperationFailureContext = {}): string {
+  if (errorCode === 'remote_host_not_allowed') return describeHostNotAllowed(context.remoteUrl ?? '');
+  const serverRefusal = describeDataCenterServerRefusal(errorCode);
+  if (serverRefusal !== null) return serverRefusal;
   if (errorCode && errorCode in OPERATION_FAILURE_MESSAGES) {
     return OPERATION_FAILURE_MESSAGES[errorCode];
   }
-  return GENERIC_OPERATION_FAILURE;
+  return context.fallback ?? GENERIC_OPERATION_FAILURE;
 }
 
 /**
  * Turns a refused `POST …/git/connect` into the sentence shown on the form, keyed by the backend's
  * typed error code rather than its prose — a reworded server message never silently changes which
  * advice is shown.
+ *
+ * @param caught - Whatever the connect request rejected with.
+ * @param remoteUrl - The remote URL that was submitted, so an egress refusal can name its host.
+ * @returns The sentence shown on the form.
  */
-export function describeConnectFailure(caught: unknown): string {
+export function describeConnectFailure(caught: unknown, remoteUrl = ''): string {
   if (!(caught instanceof ApiError)) return "Couldn't connect the repository.";
+  const serverRefusal = describeDataCenterServerRefusal(caught.code);
+  if (serverRefusal !== null) return serverRefusal;
   switch (caught.code) {
     case 'insufficient_role': {
       return 'You need owner access to connect a repository.';
@@ -40,11 +144,20 @@ export function describeConnectFailure(caught: unknown): string {
     case 'repository_unreachable': {
       return 'The repository could not be reached. Check the remote URL and try again.';
     }
+    case 'remote_host_not_allowed': {
+      return describeHostNotAllowed(remoteUrl);
+    }
     case 'authentication_failed': {
       return 'The token was rejected. Check it and try again.';
     }
+    case 'remote_access_denied': {
+      return ACCESS_DENIED_MESSAGE;
+    }
+    case 'remote_repository_not_found': {
+      return NOT_FOUND_MESSAGE;
+    }
     case 'git_worker_unavailable': {
-      return 'The git service is unavailable. Try again shortly.';
+      return WORKER_UNAVAILABLE_MESSAGE;
     }
     default: {
       return "Couldn't connect the repository.";
@@ -106,9 +219,21 @@ export function describeDisconnectFailure(caught: unknown): string {
   }
 }
 
-/** Turns a refused `PUT …/git/credential` into the sentence shown on the rotate form. */
+/** Appended to every refusal of a rotation the remote check caused: nothing was replaced. */
+const CREDENTIAL_UNCHANGED = 'The current credential is unchanged.';
+
+/**
+ * Turns a refused `PUT …/git/credential` into the sentence shown on the rotate form. The server
+ * checks the new token against the connected remote before storing it, so each way that check can
+ * fail gets its own advice — and says the working credential was left in place.
+ *
+ * @param caught - Whatever the rotate request rejected with.
+ * @returns The sentence shown on the form.
+ */
 export function describeRotateFailure(caught: unknown): string {
   if (!(caught instanceof ApiError)) return "Couldn't rotate the credential.";
+  const serverRefusal = describeDataCenterServerRefusal(caught.code);
+  if (serverRefusal !== null) return `${serverRefusal} ${CREDENTIAL_UNCHANGED}`;
   switch (caught.code) {
     case 'insufficient_role': {
       return 'You need owner access to rotate this credential.';
@@ -116,8 +241,73 @@ export function describeRotateFailure(caught: unknown): string {
     case 'repository_not_connected': {
       return 'This project has no connected repository.';
     }
+    case 'authentication_failed': {
+      return `The new token was rejected — it may be mistyped or expired. ${CREDENTIAL_UNCHANGED}`;
+    }
+    case 'remote_access_denied': {
+      return `${ACCESS_DENIED_MESSAGE} ${CREDENTIAL_UNCHANGED}`;
+    }
+    case 'remote_repository_not_found': {
+      return `${NOT_FOUND_MESSAGE} ${CREDENTIAL_UNCHANGED}`;
+    }
+    case 'repository_unreachable': {
+      return `The repository could not be reached, so the new token couldn't be checked. ${CREDENTIAL_UNCHANGED}`;
+    }
+    case 'remote_host_not_allowed': {
+      return describeHostNotAllowed('');
+    }
+    case 'git_worker_unavailable': {
+      return WORKER_UNAVAILABLE_MESSAGE;
+    }
     default: {
       return "Couldn't rotate the credential.";
+    }
+  }
+}
+
+/**
+ * Turns a failed branch lookup (`POST /api/git/remote-branches`, run as the user fills in the
+ * connect, import, or initialize form) into the early feedback shown under the token field. The
+ * lookup doubles as a credential check, so a wrong token or a missing repository is reported here
+ * before anything is submitted; a lookup that failed for reasons unrelated to what the user typed
+ * says the form can still be submitted.
+ *
+ * @param caught - Whatever the lookup rejected with.
+ * @param remoteUrl - The URL the user typed, so an egress refusal can name its host.
+ * @returns The sentence shown under the token field.
+ */
+export function describeRemoteLookupFailure(caught: unknown, remoteUrl = ''): string {
+  const fallback = "Couldn't load the repository's branches.";
+  if (!(caught instanceof ApiError)) return fallback;
+  if (caught.status === 429 || caught.code === 'RATE_LIMITED') {
+    return "Too many branch lookups just now, so the branches couldn't be loaded. You can still submit.";
+  }
+  const serverRefusal = describeDataCenterServerRefusal(caught.code);
+  if (serverRefusal !== null) return serverRefusal;
+  switch (caught.code) {
+    case 'authentication_failed': {
+      return 'The token was rejected — check that it is correct and has not expired.';
+    }
+    case 'remote_access_denied': {
+      return ACCESS_DENIED_MESSAGE;
+    }
+    case 'remote_repository_not_found': {
+      return NOT_FOUND_MESSAGE;
+    }
+    case 'repository_unreachable': {
+      return 'The repository could not be reached. Check the remote URL.';
+    }
+    case 'remote_host_not_allowed': {
+      return describeHostNotAllowed(remoteUrl);
+    }
+    case 'validation_error': {
+      return 'Enter the repository URL as https://host/owner/repo.git or git@host:owner/repo.git.';
+    }
+    case 'git_worker_unavailable': {
+      return "The git service is unavailable, so the branches couldn't be loaded. You can still submit.";
+    }
+    default: {
+      return fallback;
     }
   }
 }

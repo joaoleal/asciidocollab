@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { ConflictMergeEditor } from '@/components/git/conflict-merge-editor';
 import { ApiError } from '@/lib/api/transport';
 import type { ConflictResolution, ConflictSummaryDto } from '@asciidocollab/shared';
+import type { ConflictSideLabels } from '@/lib/git/conflict-side-labels';
 import type { ConflictsMessage } from '@/hooks/use-conflicts';
 
 /** Said when a refused complete/undo has no more specific wording of its own. */
@@ -101,6 +102,7 @@ interface ConflictFileRowProperties {
   resolvingPath: string | null;
   editingPath: string | null;
   rowMessage: { path: string; text: string } | null;
+  sideLabels: ConflictSideLabels | undefined;
   onKeepOurs: (path: string) => void;
   onTakeTheirs: (path: string) => void;
   onEditMerge: (path: string) => void;
@@ -114,6 +116,7 @@ function ConflictFileRow({
   resolvingPath,
   editingPath,
   rowMessage,
+  sideLabels,
   onKeepOurs,
   onTakeTheirs,
   onEditMerge,
@@ -126,7 +129,8 @@ function ConflictFileRow({
   const isEditing = editingPath === file.path;
 
   return (
-    <li className="flex flex-col gap-2 border-b py-3 last:border-b-0">
+    // The row being merged takes the list's spare height for its resolver; every other row keeps its own.
+    <li className={`flex flex-col gap-2 border-b py-3 last:border-b-0 ${isEditing ? 'min-h-0 flex-1' : 'shrink-0'}`}>
       <div className="flex items-center gap-3">
         <span className="min-w-0 flex-1 truncate font-mono text-sm">{file.path}</span>
         <span className={`flex items-center gap-1 text-xs ${badge.className}`}>
@@ -166,6 +170,8 @@ function ConflictFileRow({
         <ConflictMergeEditor
           projectId={projectId}
           path={file.path}
+          oursLabel={sideLabels?.ours}
+          theirsLabel={sideLabels?.theirs}
           onSave={(mergedContent) => onMergeSaved(file.path, mergedContent)}
           onCancel={onMergeCancelled}
         />
@@ -210,6 +216,8 @@ export interface ConflictPanelProperties {
   completing: boolean;
   /** The outcome message from the most recent complete/undo attempt that did not simply succeed, or null. */
   message: ConflictsMessage | null;
+  /** Whose version each side of the merge editor shows; generic names when omitted. */
+  sideLabels?: ConflictSideLabels;
 }
 
 /**
@@ -231,6 +239,7 @@ export function ConflictPanel({
   undo,
   completing,
   message,
+  sideLabels,
 }: ConflictPanelProperties) {
   const [resolvingPath, setResolvingPath] = useState<string | null>(null);
   const [editingPath, setEditingPath] = useState<string | null>(null);
@@ -270,7 +279,15 @@ export function ConflictPanel({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
         <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-lg bg-background p-6 shadow-lg"
+          // A three-pane merge needs the room: the dialog grows to nearly the full viewport while one
+          // is open, and returns to its list size once it closes. While merging it is a fixed-height
+          // column that never scrolls itself — the resolver takes the height left over and only its
+          // panes scroll, so the toolbar and Save stay in view at any window size.
+          className={`fixed left-1/2 top-1/2 z-50 flex -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-background p-6 shadow-lg ${
+            editingPath === null
+              ? 'w-full max-w-2xl max-h-[85vh] overflow-y-auto'
+              : 'h-[96vh] w-[96vw] max-w-[96vw] overflow-hidden'
+          }`}
           onPointerDownOutside={(event) => event.preventDefault()}
           onEscapeKeyDown={(event) => event.preventDefault()}
         >
@@ -283,7 +300,7 @@ export function ConflictPanel({
             return to the state before the pull started.
           </Dialog.Description>
 
-          <div className="mt-4 space-y-4">
+          <div className="mt-4 flex min-h-0 flex-1 flex-col gap-4">
             {message && (
               <div
                 role="alert"
@@ -310,7 +327,7 @@ export function ConflictPanel({
             )}
 
             {!loading && !error && files.length > 0 && (
-              <ul>
+              <ul className="flex min-h-0 flex-1 flex-col overflow-y-auto">
                 {files.map((file) => (
                   <ConflictFileRow
                     key={file.path}
@@ -319,6 +336,7 @@ export function ConflictPanel({
                     resolvingPath={resolvingPath}
                     editingPath={editingPath}
                     rowMessage={rowMessage}
+                    sideLabels={sideLabels}
                     onKeepOurs={(path) => startResolve(path, 'ours')}
                     onTakeTheirs={(path) => startResolve(path, 'theirs')}
                     onEditMerge={(path) => setEditingPath(path)}
@@ -329,7 +347,7 @@ export function ConflictPanel({
               </ul>
             )}
 
-            <div className="flex justify-end gap-3 pt-2">
+            <div className="flex shrink-0 justify-end gap-3 pt-2">
               <Button type="button" variant="outline" onClick={undo} disabled={completing}>
                 {completing ? 'Working…' : 'Undo pull'}
               </Button>

@@ -7,6 +7,8 @@ import {
   GIT_WORKER_UNSTAGE_PATH,
   GIT_WORKER_COMMIT_PATH,
   GIT_WORKER_CONNECT_PATH,
+  GIT_WORKER_REMOTE_BRANCHES_PATH,
+  GIT_WORKER_ROTATE_CREDENTIAL_PATH,
   GIT_WORKER_BRANCHES_PATH,
   GIT_WORKER_BRANCH_CREATE_PATH,
   GIT_WORKER_PULL_COMPLETE_PATH,
@@ -17,6 +19,8 @@ import {
   GIT_WORKER_HISTORY_PATH,
   GIT_WORKER_DIFF_PATH,
   GIT_WORKER_BLAME_PATH,
+  GIT_WORKER_CHANGED_FILES_PATH,
+  GIT_WORKER_FILE_DIFF_PATH,
   GIT_WORKER_DISCARD_PATH,
   GIT_WORKER_AMEND_PATH,
   GIT_WORKER_PREVIEW_PULL_PATH,
@@ -134,6 +138,25 @@ describe('HttpGitWorkerClient', () => {
     expect(JSON.parse(init.body)).toEqual({ projectId, actorId, message: 'Fix typo' });
   });
 
+  it('sends the paths of a partial commit, and asks for the ignored paths only when told to', async () => {
+    const fetchMock = jest.fn().mockImplementation(async () => Response.json({ ok: true, data: {} }, { status: 200 }));
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    await client.commitChanges({ projectId, actorId, message: 'Fix typo', paths: ['a.adoc', 'b c.adoc'] });
+    await client.getStatus({ projectId, actorId, includeIgnored: true });
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      projectId,
+      actorId,
+      message: 'Fix typo',
+      paths: ['a.adoc', 'b c.adoc'],
+    });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ projectId, actorId, includeIgnored: true });
+  });
+
   it('POSTs connect to the connect endpoint with the credential and returns the connected repository', async () => {
     const repositoryData = {
       id: '990e8400-e29b-41d4-a716-446655440020',
@@ -209,6 +232,31 @@ describe('HttpGitWorkerClient', () => {
     expect(Object.prototype.hasOwnProperty.call(body, 'branch')).toBe(false);
   });
 
+  it('POSTs connect with the account username when given, and omits it when not', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockImplementation(() => Promise.resolve(Response.json({ ok: true, data: { repository: {} } }, { status: 200 })));
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+    const base = {
+      projectId,
+      actorId,
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com/scm/PROJ/repo.git',
+      token: 'bbdc-token',
+    };
+
+    await client.connect({ ...base, accountUsername: 'jsmith', serverUrl: 'https://bitbucket.example.com' });
+    await client.connect(base);
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).accountUsername).toBe('jsmith');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).serverUrl).toBe('https://bitbucket.example.com');
+    expect(Object.prototype.hasOwnProperty.call(JSON.parse(fetchMock.mock.calls[1][1].body), 'accountUsername')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(JSON.parse(fetchMock.mock.calls[1][1].body), 'serverUrl')).toBe(false);
+  });
+
   it('surfaces RepositoryUnreachableError from connect as ok:false, without throwing', async () => {
     const fetchMock = jest
       .fn()
@@ -262,6 +310,120 @@ describe('HttpGitWorkerClient', () => {
         token: 'ghp_abcdefghijklmnopqrstuvwxyz1234567890',
       }),
     ).rejects.toBeInstanceOf(GitWorkerTransportError);
+  });
+
+  it('POSTs listRemoteBranches with the provider, remote URL, token and account username', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValue(Response.json({ ok: true, data: { defaultBranch: null, branches: [] } }, { status: 200 }));
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    await client.listRemoteBranches({
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com/scm/PROJ/repo.git',
+      token: 'tok',
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.example.com',
+    });
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com/scm/PROJ/repo.git',
+      token: 'tok',
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.example.com',
+    });
+  });
+
+  it('POSTs listRemoteBranches with only the provider, remote URL and token, and returns the listing', async () => {
+    const listing = { defaultBranch: 'main', branches: ['develop', 'main'] };
+    const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true, data: listing }, { status: 200 }));
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    const result = await client.listRemoteBranches({
+      provider: 'github',
+      remoteUrl: 'https://github.com/example/repo.git',
+      token: 'tok',
+    });
+
+    expect(result).toEqual({ ok: true, data: listing });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`http://127.0.0.1:4010${GIT_WORKER_REMOTE_BRANCHES_PATH}`);
+    expect(JSON.parse(init.body)).toEqual({ provider: 'github', remoteUrl: 'https://github.com/example/repo.git', token: 'tok' });
+  });
+
+  it('never includes the token in a thrown transport error on listRemoteBranches', async () => {
+    const token = 'ghp_listingtokenthatmustnotleak000';
+    const fetchMock = jest.fn().mockResolvedValue(new Response(null, { status: 500 }));
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    let caught: unknown;
+    try {
+      await client.listRemoteBranches({ provider: 'github', remoteUrl: 'https://github.com/example/repo.git', token });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(GitWorkerTransportError);
+    expect(String(caught)).not.toContain(token);
+  });
+
+  it('POSTs rotateCredential to the rotate endpoint and returns the new hint', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValue(Response.json({ ok: true, data: { tokenHint: '4321' } }, { status: 200 }));
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    const result = await client.rotateCredential({ projectId, actorId, token: 'ghp_new4321' });
+
+    expect(result).toEqual({ ok: true, data: { tokenHint: '4321' } });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`http://127.0.0.1:4010${GIT_WORKER_ROTATE_CREDENTIAL_PATH}`);
+    expect(JSON.parse(init.body)).toEqual({ projectId, actorId, token: 'ghp_new4321' });
+  });
+
+  it('POSTs rotateCredential with the account username when given', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValue(Response.json({ ok: true, data: { tokenHint: '4321' } }, { status: 200 }));
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    await client.rotateCredential({ projectId, actorId, token: 'bbdc-new4321', accountUsername: 'jsmith' });
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      projectId,
+      actorId,
+      token: 'bbdc-new4321',
+      accountUsername: 'jsmith',
+    });
+  });
+
+  it('surfaces a rejected token from rotateCredential as ok:false, without throwing', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValue(Response.json({ ok: false, error: 'AuthenticationFailedError' }, { status: 200 }));
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    const result = await client.rotateCredential({ projectId, actorId, token: 'ghp_bad' });
+
+    expect(result).toEqual({ ok: false, error: 'AuthenticationFailedError' });
   });
 
   it('POSTs getBranches to the branches endpoint and returns the branch list', async () => {
@@ -479,6 +641,33 @@ describe('HttpGitWorkerClient', () => {
     expect(JSON.parse(init.body)).toEqual({ projectId, actorId, path: 'chapters/intro.adoc', limit: 5 });
   });
 
+  it('POSTs getHistory with the cursor and both filters, and returns the next cursor', async () => {
+    const historyData = { commits: [], nextCursor: `${'a'.repeat(40)}.100` };
+    const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true, data: historyData }, { status: 200 }));
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    const result = await client.getHistory({
+      projectId,
+      actorId,
+      cursor: `${'a'.repeat(40)}.50`,
+      messageFilter: 'typo',
+      authorFilter: 'alice',
+    });
+
+    expect(result).toEqual({ ok: true, data: historyData });
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(init.body)).toEqual({
+      projectId,
+      actorId,
+      cursor: `${'a'.repeat(40)}.50`,
+      messageFilter: 'typo',
+      authorFilter: 'alice',
+    });
+  });
+
   it('POSTs getHistory omitting path/limit when neither is given', async () => {
     const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true, data: { commits: [] } }, { status: 200 }));
     const client = new HttpGitWorkerClient({
@@ -569,7 +758,17 @@ describe('HttpGitWorkerClient', () => {
 
   it('POSTs getBlame to the blame endpoint with the required path and optional ref, and returns the lines', async () => {
     const blameData = {
-      lines: [{ lineNumber: 1, hash: 'abc123', authorUserId: actorId, authoredAt: '2026-01-01T00:00:00.000Z', content: '= Title' }],
+      lines: [
+        {
+          lineNumber: 1,
+          hash: 'abc123',
+          message: 'Add the title',
+          authorName: 'Jane Doe',
+          authorUserId: actorId,
+          authoredAt: '2026-01-01T00:00:00.000Z',
+          content: '= Title',
+        },
+      ],
     };
     const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true, data: blameData }, { status: 200 }));
     const client = new HttpGitWorkerClient({
@@ -621,6 +820,73 @@ describe('HttpGitWorkerClient', () => {
     await expect(client.getBlame({ projectId, actorId, path: 'chapters/intro.adoc' })).rejects.toBeInstanceOf(
       GitWorkerTransportError,
     );
+  });
+
+  it('POSTs listChangedFiles to the changes endpoint with the optional commit, and returns the files', async () => {
+    const data = { files: [{ path: 'new.adoc', oldPath: 'old.adoc', status: 'renamed' }] };
+    const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true, data }, { status: 200 }));
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    const result = await client.listChangedFiles({ projectId, actorId, commit: 'abc1234' });
+
+    expect(result).toEqual({ ok: true, data });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`http://127.0.0.1:4010${GIT_WORKER_CHANGED_FILES_PATH}`);
+    expect(JSON.parse(init.body)).toEqual({ projectId, actorId, commit: 'abc1234' });
+  });
+
+  it('POSTs listChangedFiles omitting the commit for the working tree', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true, data: { files: [] } }, { status: 200 }));
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    await client.listChangedFiles({ projectId, actorId });
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(init.body)).toEqual({ projectId, actorId });
+  });
+
+  it('POSTs getFileDiff to the file-diff endpoint with the path, previous path and commit, and returns both texts', async () => {
+    const data = {
+      path: 'new.adoc',
+      oldPath: 'old.adoc',
+      status: 'renamed',
+      oldContent: 'a',
+      newContent: 'b',
+      isBinary: false,
+      tooLarge: false,
+    };
+    const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true, data }, { status: 200 }));
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    const result = await client.getFileDiff({ projectId, actorId, path: 'new.adoc', oldPath: 'old.adoc', commit: 'abc1234' });
+
+    expect(result).toEqual({ ok: true, data });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`http://127.0.0.1:4010${GIT_WORKER_FILE_DIFF_PATH}`);
+    expect(JSON.parse(init.body)).toEqual({ projectId, actorId, path: 'new.adoc', oldPath: 'old.adoc', commit: 'abc1234' });
+  });
+
+  it('POSTs getFileDiff with only the path for a working-tree file', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: false, error: 'ValidationError' }, { status: 200 }));
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    const result = await client.getFileDiff({ projectId, actorId, path: 'a.adoc' });
+
+    expect(result).toEqual({ ok: false, error: 'ValidationError' });
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(init.body)).toEqual({ projectId, actorId, path: 'a.adoc' });
   });
 
   it('throws GitWorkerTransportError (not a domain refusal) from listConflicts on a 500 response', async () => {

@@ -55,6 +55,12 @@ export const GIT_DIFF_PATH = '/internal/git/diff';
 /** Path of the internal endpoint the API calls to read a single file's per-line authorship (blame). */
 export const GIT_BLAME_PATH = '/internal/git/blame';
 
+/** Path of the internal endpoint the API calls to list the files a commit (or the working tree) changed. */
+export const GIT_CHANGED_FILES_PATH = '/internal/git/changes';
+
+/** Path of the internal endpoint the API calls to read both full sides of one changed file. */
+export const GIT_FILE_DIFF_PATH = '/internal/git/file-diff';
+
 /** Path of the internal endpoint the API calls to discard uncommitted changes, or restore a file from a commit. */
 export const GIT_DISCARD_PATH = '/internal/git/discard';
 
@@ -66,3 +72,21 @@ export const GIT_PREVIEW_PULL_PATH = '/internal/git/preview-pull';
 
 /** Path of the internal endpoint the API calls to preview what a push would send out, without applying it. */
 export const GIT_PREVIEW_PUSH_PATH = '/internal/git/preview-push';
+
+/**
+ * Path of the internal endpoint the API calls to list a remote's branches with a token the user has
+ * typed but not yet submitted — the connect/import/initialize forms' branch lookup.
+ */
+export const GIT_REMOTE_BRANCHES_PATH = '/internal/git/remote-branches';
+
+/**
+ * Path of the internal endpoint the API calls to rotate a connected project's stored credential:
+ * the new token is verified against the remote first and stored only if it works.
+ */
+export const GIT_ROTATE_CREDENTIAL_PATH = '/internal/git/credential/rotate';
+
+/**
+ * Path of the internal endpoint the API calls while disconnecting a project, to delete the
+ * repository's push webhook from its provider before the credential that authorizes it is removed.
+ */
+export const GIT_WEBHOOK_DEREGISTER_PATH = '/internal/git/webhook/deregister';

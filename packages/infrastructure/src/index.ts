@@ -16,7 +16,17 @@ export { PrismaGitRepositoryRepository } from './persistence/project/prisma-git-
 
 // git/
 export { PrismaGitOperationRepository, type PrismaGitOperationRepositoryOptions } from './persistence/git/prisma-git-operation.repository';
+export {
+  BackgroundFetchYieldingGitOperationRepository,
+  type BackgroundFetchYieldingOptions,
+} from './persistence/git/background-fetch-yielding-git-operation.repository';
 export { PrismaGitCredentialStore, type DecryptedGitCredential } from './persistence/git/prisma-git-credential-store';
+export {
+  PrismaRepositoryWebhookRepository,
+  type RepositoryWebhookRow,
+  type RepositoryWebhookRowStore,
+} from './persistence/git/prisma-repository-webhook.repository';
+export { createWebhookProviderAdapterRegistry } from './services/git-webhooks/webhook-provider-adapter-registry';
 export { PrismaCollaborationSessionRepository } from './persistence/project/prisma-collaboration-session-repository';
 export { PrismaProjectRenderConfigRepository } from './persistence/project/prisma-project-render-config.repository';
 export { PrismaProjectDictionaryRepository } from './persistence/grammar/prisma-project-dictionary.repository';

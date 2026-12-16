@@ -17,9 +17,28 @@ jest.mock('@/components/avatar', () => ({
 }));
 
 const COMMITS: CommitDto[] = [
-  { hash: 'abc1234567890', message: 'Fix the intro section', authorUserId: 'user1', authoredAt: '2026-08-20T00:00:00.000Z' },
-  { hash: 'def4567890123', message: 'Imported from legacy history', authoredAt: '2026-08-19T00:00:00.000Z' },
+  {
+    hash: 'abc1234567890',
+    message: 'Fix the intro section',
+    authorUserId: 'user1',
+    authorName: 'alice',
+    authoredAt: '2026-08-20T00:00:00.000Z',
+  },
+  {
+    hash: 'def4567890123',
+    message: 'Imported from legacy history',
+    authorName: 'Omar Reviewer',
+    authoredAt: '2026-08-19T00:00:00.000Z',
+  },
 ];
+
+/** A commit git recorded with no author name at all. */
+const NAMELESS_COMMIT: CommitDto = {
+  hash: '0123456789abc',
+  message: 'Commit with no recorded author',
+  authorName: '',
+  authoredAt: '2026-08-18T00:00:00.000Z',
+};
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -37,13 +56,21 @@ describe('CommitPreviewList rendering', () => {
     await waitFor(() => expect(screen.getByLabelText('Alice Smith')).toBeInTheDocument());
   });
 
-  test('falls back to a neutral placeholder for a commit with no mapped author', async () => {
+  test('names a commit whose author is no member by the author name git recorded', async () => {
     render(<CommitPreviewList projectId="proj1" enabled commits={COMMITS} changedPaths={[]} />);
 
     // Waits for the member lookup to resolve (it maps `user1`, the OTHER commit's author) so this
     // assertion checks the real fallback rather than the transient "nothing resolved yet" state.
     await waitFor(() => expect(screen.getByLabelText('Alice Smith')).toBeInTheDocument());
     expect(screen.getByText('Imported from legacy history')).toBeInTheDocument();
+    expect(screen.getByText('Omar Reviewer')).toBeInTheDocument();
+    expect(screen.queryByText('Unknown author')).not.toBeInTheDocument();
+  });
+
+  test('says "Unknown author" only when git recorded no author name either', async () => {
+    render(<CommitPreviewList projectId="proj1" enabled commits={[NAMELESS_COMMIT]} changedPaths={[]} />);
+
+    await waitFor(() => expect(mockListMembers).toHaveBeenCalled());
     expect(screen.getByText('Unknown author')).toBeInTheDocument();
   });
 
@@ -75,11 +102,14 @@ describe('CommitPreviewList rendering', () => {
     expect(mockListMembers).not.toHaveBeenCalled();
   });
 
-  test('falls back to the neutral placeholder for every commit when the member lookup fails', async () => {
+  test('falls back to the recorded author names for every commit when the member lookup fails', async () => {
     mockListMembers.mockRejectedValue(new Error('network down'));
     render(<CommitPreviewList projectId="proj1" enabled commits={COMMITS} changedPaths={[]} />);
 
-    await waitFor(() => expect(screen.getAllByText('Unknown author')).toHaveLength(COMMITS.length));
+    await waitFor(() => expect(mockListMembers).toHaveBeenCalled());
+    expect(screen.getByText('alice')).toBeInTheDocument();
+    expect(screen.getByText('Omar Reviewer')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Alice Smith')).not.toBeInTheDocument();
     expect(screen.getByText('Fix the intro section')).toBeInTheDocument();
   });
 

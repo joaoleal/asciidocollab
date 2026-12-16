@@ -26,19 +26,24 @@ import type {
   GitDriftAnomaly,
   Result,
 } from '@asciidocollab/domain';
+import { PrismaGitProjectLock } from './prisma-git-project-lock';
 
 /**
- * Options controlling how long a `withGuard` transaction may run before Prisma gives up waiting
- * for a pool connection (`maxWaitMs`) or aborts the transaction outright (`timeoutMs`). The
- * guarded `action` runs *inside* the transaction (see class docs), so `timeoutMs` must comfortably
- * cover the slowest short mutating op (stage/commit/discard/amend) it will ever wrap.
+ * Tuning for the per-project guard lease `withGuard` holds while a synchronous action runs (and
+ * `enqueue` holds for the instant of its insert). See {@link PrismaGitProjectLock}.
  */
 export interface PrismaGitOperationRepositoryOptions {
-  /** Max time to wait for a pooled connection before starting the guard transaction. Default 5000ms (Prisma's own default). */
-  guardMaxWaitMs?: number;
-  /** Max time the whole guarded transaction (check + touch + `action`) may run before Prisma aborts it. Default 30000ms. */
-  guardTimeoutMs?: number;
+  /**
+   * How long a guard lease stays valid without renewal — the longest a process that crashed
+   * mid-action keeps its project blocked. Default 30000 ms.
+   */
+  guardLeaseTtlMs?: number;
+  /** How often a running guarded action renews its lease. Default 5000 ms. */
+  guardLeaseRenewEveryMs?: number;
 }
+
+const DEFAULT_GUARD_LEASE_TTL_MS = 30_000;
+const DEFAULT_GUARD_LEASE_RENEW_EVERY_MS = 5000;
 
 /** Row shape shared by `gitOperation` delegate reads and the raw `claimNextQueued` query — identical because no `@map` renames a column. */
 type GitOperationRow = {
@@ -57,6 +62,9 @@ type GitOperationRow = {
   createdAt: Date;
 };
 
+/** Whether a guarded `action` ran (and with what result) or was refused by an already-active operation. */
+type GuardedRun<T> = { ran: false } | { ran: true; value: T };
+
 type GitConflictRow = {
   id: string;
   operationId: string;
@@ -68,96 +76,78 @@ type GitConflictRow = {
 };
 
 /**
- * Private sentinel thrown from inside the `withGuard` transaction callback to unwind out of it the
- * moment an already-active `GitOperation` is found, distinguishing "the guard refused" from a
- * `action`-thrown error (which must propagate to the caller unchanged, per the port contract and
- * the in-memory fake it mirrors). Never leaves this module.
- */
-class GitOperationAlreadyActiveSignal extends Error {}
-
-/**
  * Prisma-backed implementation of the `GitOperationRepository` port: the durable work-list
  * (`enqueue`/`claimNextQueued`), the liveness/heartbeat mechanism, the single-flight guard
  * (`withGuard`), and `GitConflict` CRUD.
  *
- * ## `claimNextQueued` — the one sanctioned raw-SQL exemption
+ * ## `claimNextQueued` — the sanctioned SKIP LOCKED raw-SQL exemption
  * Claims the next unit of work with a single, atomic `SELECT … FOR UPDATE SKIP LOCKED` (folded into
  * an `UPDATE … FROM` so the claim and the RUNNING transition happen in the same statement) —
  * Architecture Constitution 2.6.0's documented raw-SQL exemption, confined to this one method. All
  * values are bound parameters (`$queryRaw` tagged-template interpolation); nothing is ever
  * string-concatenated into the SQL text.
  *
- * ## `withGuard` — a hybrid guard: index-backed for async queued ops, SERIALIZABLE-touch for everyone else
- * `data-model.md` calls for a partial-UNIQUE index on `GitOperation(projectId) WHERE state IN
- * (QUEUED, RUNNING, AWAITING_CONFLICT)` to make single-flight a one-line `INSERT` conflict check.
- * That index now exists (`GitOperation_one_active_per_project`, added by the
- * `20260828120000_git_operation_active_op_unique_index` migration; see the comment on `GitOperation`
- * in `packages/db/prisma/schema.prisma` and the captured statement this adapter also ships at
- * `git-operation-active-op-unique-index.sql`, alongside this file). `withGuard` uses it for exactly
- * one of its two call shapes:
+ * ## `withGuard` — index-backed for async queued ops, lease-guarded for everyone else
+ * Single-flight rests on the `GitOperation_one_active_per_project` partial-unique index on
+ * `GitOperation(projectId) WHERE state IN (QUEUED, RUNNING, AWAITING_CONFLICT)` (added by the
+ * initial `0_init` migration; the statement is also captured at
+ * `git-operation-active-op-unique-index.sql`, alongside this file). `withGuard` has two call shapes:
  *
  * **`excludeOperationId` given (every async, queue-claimed caller — currently only
  * `InitializeRepositoryUseCase`).** The caller already holds the project's one-and-only active
  * `GitOperation` row (claimed into `RUNNING` by `claimNextQueued` before `withGuard` is ever
- * called), and the partial-unique index guarantees no *other* active row can exist for the project
- * alongside it. Single-flight is therefore already established at the DB level before `withGuard`
- * runs at all — so this path skips the SERIALIZABLE transaction and the `GitRepository` self-touch
- * entirely and simply runs `action` outside of any transaction, returning
- * `{ success: true, value: await action() }` (or letting `action`'s own throw propagate, exactly as
- * the transactional path does). This is deliberate, not just an optimization: the prior version ran
- * `action` *inside* the guard transaction even here, and `InitializeRepositoryUseCase`'s `action`
- * both takes ~1-2s for the initial git publish over the network AND writes the very `GitRepository`
- * row the transaction had just locked with its self-touch — a lock the action's own write then
- * waited on for the rest of the transaction's 30s timeout, deadlocking itself. Running outside a
- * transaction removes both the lock and the long-held connection.
+ * called), and the index guarantees no *other* active row can exist alongside it, while every
+ * synchronous guard is refused by its active-operation check. So `action` simply runs, holding
+ * nothing: `{ success: true, value: await action() }`, or `action`'s own throw, unchanged.
  *
  * **`excludeOperationId` omitted (every synchronous caller — stage/commit/discard/amend/connect/
- * disconnect/undo-pull).** None of these callers hold a `GitOperation` row of their own — the index
- * has nothing to key single-flight off before they exist — so this path is unchanged from before the
- * index existed:
+ * disconnect/undo-pull).** These callers hold no `GitOperation` row, so the index has nothing to key
+ * single-flight off. They take the project's guard lease instead — a `GitProjectLock` row, see
+ * {@link PrismaGitProjectLock} — and, holding it:
  *
- * 1. Runs entirely inside one `SERIALIZABLE` Prisma interactive transaction, with `action` called
- *    directly inside that transaction — deliberately, so the guard covers the whole action, not
- *    just the instant of the check (a check-then-release-then-run design would let a second `withGuard` call
- *    slip in and run concurrently with the first's `action`, which is exactly the bug this exists to
- *    prevent). Every current synchronous caller's `action` is a short, local mutation — never a
- *    slow network call — so holding the transaction open around it is safe.
- * 2. Checks for an existing active `GitOperation` (`QUEUED`/`RUNNING`/`AWAITING_CONFLICT`) for the
- *    project — the guard also respects a long-running queued/running op, not just other `withGuard`
- *    callers.
- * 3. "Touches" the project's `GitRepository` row — an `UPDATE … SET currentBranch = currentBranch`
- *    (its own current value; a true no-op to the data) purely to force a real, DB-enforced
- *    read-write dependency between two concurrent `withGuard` transactions on the *same* project.
- *    Postgres's well-documented "first updater wins" rule for `REPEATABLE READ`/`SERIALIZABLE` means
- *    a second concurrent transaction that tries to update the same row a first transaction already
- *    committed an update to fails with `could not serialize access due to concurrent update`
- *    (Prisma surfaces this as `PrismaClientKnownRequestError` code `P2034`) — which this method
- *    treats exactly like finding an active operation: refuse with `GitOperationInProgressError`
- *    without running `action` twice. This requires no schema change and no raw SQL; it is a plain,
- *    typed `update()` call. The index also backstops this path: a stray `gitOperation.create` that
- *    bypasses `withGuard` altogether (a bug, not a supported path) would still fail at the DB with a
- *    unique-violation rather than silently creating a second active operation.
+ * 1. Check for an existing active `GitOperation` (`QUEUED`/`RUNNING`/`AWAITING_CONFLICT`), so the
+ *    guard respects a long-running queued/running op, not just other guards;
+ * 2. Run `action`, renewing the lease until it settles, then release it. The lease covers the whole
+ *    action, not just the instant of the check — a check-then-release-then-run design would let a
+ *    second caller slip in and run concurrently with the first's `action`.
  *
- * This mechanism assumes the project already has a `GitRepository` row, true for every synchronous
- * `withGuard` caller (stage/commit/discard/amend all require an already-connected repo — see
- * data-model.md §8's authorization matrix). If no such row exists, the touch step is skipped
- * (nothing to lock) and only the active-operation check applies — a narrower guarantee that does not
- * matter for any current caller, documented here rather than silently assumed.
+ * A second guard on the same project fails to take the lease and is refused at once with
+ * `GitOperationInProgressError`; it never waits and never runs its `action`.
+ *
+ * `enqueue` inserts its operation while holding the same lease, then releases it. Either it finds the
+ * lease held by a guarded action and is refused, or its operation is committed before the lease is
+ * free again — and the next guard's active-operation check then sees it. So a guarded action and a
+ * queued operation never run together, from any number of processes.
+ *
+ * **Why a lease row, and not a row lock or an advisory lock.** `action` writes through the ordinary
+ * repositories — the project's `GitRepository` link, its credential, `GitOperation` rows, audit rows.
+ * An earlier version guarded by "touching" the `GitRepository` row inside a `SERIALIZABLE`
+ * transaction, which left that row write-locked until the transaction ended: any action that wrote
+ * the same row (disconnect, undo) waited on its own guard until Prisma expired the transaction
+ * (P2028), failing the operation. The lease lives in a table no action writes, so nothing an action
+ * does can wait on it. It also holds no database transaction open while `action` does git or network
+ * work, and needs no raw SQL — the next version, a transaction-scoped advisory lock, needed both.
+ * A crashed holder's lease expires on its own (see {@link PrismaGitProjectLock}).
+ *
+ * The index also backstops this path: a stray `gitOperation.create` that bypasses `enqueue`
+ * altogether (a bug, not a supported path) would still fail at the DB with a unique-violation
+ * rather than silently creating a second active operation.
  */
 export class PrismaGitOperationRepository implements GitOperationRepository {
-  private readonly guardMaxWaitMs: number;
-  private readonly guardTimeoutMs: number;
+  private readonly guardLock: PrismaGitProjectLock;
 
   /**
    * @param prisma - The Prisma client used for database operations.
-   * @param options - Tuning for the `withGuard` transaction's wait/timeout budget.
+   * @param options - Lifetime and renewal cadence of the per-project guard lease.
    */
   constructor(
     private readonly prisma: PrismaClient,
     options: PrismaGitOperationRepositoryOptions = {},
   ) {
-    this.guardMaxWaitMs = options.guardMaxWaitMs ?? 5000;
-    this.guardTimeoutMs = options.guardTimeoutMs ?? 30_000;
+    this.guardLock = new PrismaGitProjectLock(prisma, {
+      leaseTtlMs: options.guardLeaseTtlMs ?? DEFAULT_GUARD_LEASE_TTL_MS,
+      renewEveryMs: options.guardLeaseRenewEveryMs ?? DEFAULT_GUARD_LEASE_RENEW_EVERY_MS,
+    });
   }
 
   /**
@@ -165,19 +155,24 @@ export class PrismaGitOperationRepository implements GitOperationRepository {
    * for a project that already has an active operation violates the `GitOperation_one_active_per_project`
    * partial-unique index and surfaces from Prisma as a P2002 unique-constraint violation; this maps
    * that specific violation to the same `GitOperationInProgressError` `withGuard` reports for an
-   * in-progress operation, rather than letting the raw Prisma error escape.
+   * in-progress operation, rather than letting the raw Prisma error escape. The insert also runs
+   * while holding the project's guard lease, so it is refused the same way while a synchronous
+   * `withGuard` action holds that lease (see class docs).
    */
   async enqueue(input: EnqueueGitOperationInput): Promise<GitOperation> {
     try {
-      const record = await this.prisma.gitOperation.create({
-        data: {
-          projectId: input.projectId.value,
-          kind: input.kind,
-          triggeredByUserId: input.triggeredByUserId.value,
-          branch: input.branch ?? null,
-        },
-      });
-      return toDomainGitOperation(record);
+      const outcome = await this.guardLock.runExclusive(input.projectId.value, () =>
+        this.prisma.gitOperation.create({
+          data: {
+            projectId: input.projectId.value,
+            kind: input.kind,
+            triggeredByUserId: input.triggeredByUserId.value,
+            branch: input.branch ?? null,
+          },
+        }),
+      );
+      if (!outcome.acquired) throw new GitOperationInProgressError();
+      return toDomainGitOperation(outcome.value);
     } catch (error) {
       if (isUniqueConstraintViolation(error)) {
         throw new GitOperationInProgressError();
@@ -283,10 +278,10 @@ export class PrismaGitOperationRepository implements GitOperationRepository {
 
   /**
    * Runs `action` only if the project has no active operation. See the class docs for the full
-   * hybrid concurrency design: an async, queue-claimed caller (`excludeOperationId` given) already
-   * holds the project's one active `GitOperation` row, so the partial-unique index alone guarantees
-   * single-flight and `action` runs outside any transaction; every other (synchronous) caller keeps
-   * the SERIALIZABLE transaction with a self-touch of the project's `GitRepository` row.
+   * design: an async, queue-claimed caller (`excludeOperationId` given) already holds the project's
+   * one active `GitOperation` row, so the partial-unique index alone guarantees single-flight and
+   * `action` runs holding nothing; every other (synchronous) caller runs `action` while holding the
+   * project's guard lease, which locks no row `action` may write and holds no transaction open.
    */
   async withGuard<T>(
     projectId: ProjectId,
@@ -297,51 +292,23 @@ export class PrismaGitOperationRepository implements GitOperationRepository {
       // The caller already holds this project's one-and-only active operation row (claimed into
       // RUNNING by claimNextQueued before withGuard is ever called), and the
       // GitOperation_one_active_per_project partial-unique index guarantees no other active row can
-      // exist alongside it — single-flight is already established at the DB level. Running `action`
-      // outside a transaction here (rather than inside a SERIALIZABLE self-touch, as the synchronous
-      // path below does) is what avoids the self-deadlock a long-running action that also writes the
-      // project's GitRepository row would otherwise hit against its own guard's lock.
+      // exist alongside it — single-flight is already established at the DB level, and every
+      // synchronous guard is refused by the active-operation check while that row is active.
       return { success: true, value: await action() };
     }
 
-    try {
-      const value = await this.prisma.$transaction(
-        async (tx) => {
-          const active = await tx.gitOperation.findFirst({
-            where: {
-              projectId: projectId.value,
-              state: { in: [...ACTIVE_GIT_OPERATION_STATES] },
-            },
-            select: { id: true },
-          });
-          if (active) {
-            throw new GitOperationAlreadyActiveSignal();
-          }
-
-          const repository = await tx.gitRepository.findUnique({
-            where: { projectId: projectId.value },
-            select: { currentBranch: true },
-          });
-          if (repository) {
-            // Self-touch: forces a real read-write dependency a concurrent withGuard transaction on
-            // the same project will conflict with (see class docs). Not a data change.
-            await tx.gitRepository.update({
-              where: { projectId: projectId.value },
-              data: { currentBranch: repository.currentBranch },
-            });
-          }
-
-          return action();
-        },
-        { isolationLevel: 'Serializable', maxWait: this.guardMaxWaitMs, timeout: this.guardTimeoutMs },
-      );
-      return { success: true, value };
-    } catch (error) {
-      if (error instanceof GitOperationAlreadyActiveSignal || isSerializationFailure(error)) {
-        return { success: false, error: new GitOperationInProgressError() };
-      }
-      throw error;
+    const outcome = await this.guardLock.runExclusive(projectId.value, async (): Promise<GuardedRun<T>> => {
+      const active = await this.prisma.gitOperation.findFirst({
+        where: { projectId: projectId.value, state: { in: [...ACTIVE_GIT_OPERATION_STATES] } },
+        select: { id: true },
+      });
+      if (active) return { ran: false };
+      return { ran: true, value: await action() };
+    });
+    if (!outcome.acquired || !outcome.value.ran) {
+      return { success: false, error: new GitOperationInProgressError() };
     }
+    return { success: true, value: outcome.value.value };
   }
 
   /** Finds the project's current active (QUEUED/RUNNING/AWAITING_CONFLICT) operation, or null. */
@@ -473,11 +440,6 @@ const RECENT_FIRST_ORDER: Prisma.GitOperationOrderByWithRelationInput[] = [{ cre
 /** Every `GitOperationState` from which `GIT_OPERATION_LEGAL_TRANSITIONS` allows a legal move to `toState`. */
 function legalSourceStatesFor(toState: GitOperationTransitionTarget): GitOperationState[] {
   return ALL_GIT_OPERATION_STATES.filter((fromState) => GIT_OPERATION_LEGAL_TRANSITIONS[fromState].includes(toState));
-}
-
-/** True when `error` is Postgres's "could not serialize access due to concurrent update" surfaced by Prisma as P2034. */
-function isSerializationFailure(error: unknown): boolean {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034';
 }
 
 /** True when `error` is a Postgres unique-constraint violation surfaced by Prisma as P2002 — what a concurrent `enqueue` racing the `GitOperation_one_active_per_project` partial-unique index fails with. */

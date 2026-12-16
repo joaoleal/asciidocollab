@@ -1,5 +1,7 @@
 import {
   ConnectRepositoryUseCase,
+  ListRemoteBranchesUseCase,
+  RotateGitCredentialUseCase,
   PreviewPullUseCase,
   PreviewPushUseCase,
   RepositoryNotConnectedError,
@@ -14,16 +16,22 @@ import {
   type AuditLogRepository,
   type Logger,
   type DomainError,
+  type GitReadPort,
+  type GitRemoteBranchListing,
   type Result,
+  type RotateGitCredentialResult,
 } from '@asciidocollab/domain';
 import type {
   ConnectRepositoryWireResult,
   ConnectRequest,
+  RemoteBranchesRequest,
+  RotateCredentialRequest,
   PreviewRequest,
   PreviewPullWireResult,
   PreviewPushWireResult,
 } from './internal-git-server.js';
 import { mapGitRepositoryToWire, mapHistoryCommitsToWire } from './git-wire-mappers.js';
+import type { DecryptedCredential } from './dispatch/decrypted-credential.js';
 
 /**
  * The internal RPC server's op-fn adapters: each constructs its use case from injected deps, runs
@@ -81,11 +89,84 @@ export function createConnectOpFunction(
       provider: request.provider,
       remoteUrl: request.remoteUrl,
       token: request.token,
+      accountUsername: request.accountUsername,
+      serverUrl: request.serverUrl,
       ...(request.branch === undefined ? {} : { branch: request.branch }),
     });
     if (!result.success) return result;
     return { success: true, value: { repository: mapGitRepositoryToWire(result.value.repository) } };
   };
+}
+
+/** Every dependency the remote-branches op fn needs to construct and run `ListRemoteBranchesUseCase`. */
+export interface ListRemoteBranchesOpDeps {
+  /** Runs the authenticated `ls-remote` probe, under the egress allowlist and SSRF guard. */
+  gitCommandRunner: GitReadPort;
+}
+
+/**
+ * Builds the remote-branches internal-RPC op fn: lists a remote's branches with a token the user has
+ * typed but not yet submitted. The listing is plain strings, so it needs no wire mapping.
+ *
+ * @param deps - The runner (real, in the composition root; a fake, in tests) to probe the remote with.
+ * @returns The op fn ready to bind onto `GitOpsHandlerDeps.listRemoteBranches`.
+ */
+export function createListRemoteBranchesOpFunction(
+  deps: ListRemoteBranchesOpDeps,
+): (request: RemoteBranchesRequest) => Promise<Result<GitRemoteBranchListing, DomainError>> {
+  const listRemoteBranches = new ListRemoteBranchesUseCase(deps.gitCommandRunner);
+  return (request: RemoteBranchesRequest) =>
+    listRemoteBranches.execute({
+      provider: request.provider,
+      remoteUrl: request.remoteUrl,
+      token: request.token,
+      accountUsername: request.accountUsername,
+      serverUrl: request.serverUrl,
+    });
+}
+
+/** Every dependency the credential-rotate op fn needs to construct and run `RotateGitCredentialUseCase`. */
+export interface RotateCredentialOpDeps {
+  /** Reads the connected remote and re-admits a `NEEDS_REAUTH` link. */
+  gitRepositoryRepository: GitRepositoryRepository;
+  /** Encrypts and stores the verified token, and reads back its display hint. */
+  gitCredentialStore: GitCredentialStore;
+  /** Verifies the new token against the connected remote before it is stored. */
+  gitCommandRunner: GitReadPort;
+  /** Resolves the actor's role for the use case's own OWNER-gate check. */
+  projectMemberRepository: ProjectMemberRepository;
+  /** Records an authorization denial and the successful rotation. */
+  auditLogRepository: AuditLogRepository;
+  /** Optional sink for best-effort audit-write failures. */
+  logger?: Logger;
+}
+
+/**
+ * Builds the credential-rotate internal-RPC op fn: the new token is verified against the project's
+ * connected remote and stored only if it works (see `RotateGitCredentialUseCase`). Runs here, not in
+ * the API, because the verification is a `git ls-remote` and this is the only process that runs git.
+ *
+ * @param deps - The adapters (real, in the composition root; fakes, in tests) to rotate with.
+ * @returns The op fn ready to bind onto `GitOpsHandlerDeps.rotateCredential`.
+ */
+export function createRotateCredentialOpFunction(
+  deps: RotateCredentialOpDeps,
+): (request: RotateCredentialRequest) => Promise<Result<RotateGitCredentialResult, DomainError>> {
+  const rotateCredential = new RotateGitCredentialUseCase(
+    deps.gitRepositoryRepository,
+    deps.gitCredentialStore,
+    deps.gitCommandRunner,
+    deps.projectMemberRepository,
+    deps.auditLogRepository,
+    deps.logger,
+  );
+  return (request: RotateCredentialRequest) =>
+    rotateCredential.execute({
+      actorId: UserId.create(request.actorId),
+      projectId: ProjectId.create(request.projectId),
+      token: request.token,
+      accountUsername: request.accountUsername,
+    });
 }
 
 /**
@@ -103,9 +184,10 @@ export interface PreviewPullCredentialSource {
    * Reads back and decrypts the stored credential for a project.
    *
    * @param projectId - The project whose credential to decrypt.
-   * @returns The decrypted token (plus its display hint), or null if the project has none.
+   * @returns The decrypted token (plus its display hint and stored account username), or null if
+   *   the project has none.
    */
-  loadDecrypted(projectId: ProjectId): Promise<{ readonly token: string; readonly tokenHint: string | null } | null>;
+  loadDecrypted(projectId: ProjectId): Promise<DecryptedCredential | null>;
 }
 
 /** Every dependency the preview-pull op fn needs to construct and run `PreviewPullUseCase`. */
@@ -161,6 +243,8 @@ export function createPreviewPullOpFunction(
       actorId: UserId.create(request.actorId),
       projectId,
       token: credential.token,
+      accountUsername: credential.accountUsername,
+      serverUrl: credential.serverUrl,
       ...(request.branch === undefined ? {} : { branch: request.branch }),
     });
     if (!result.success) return result;

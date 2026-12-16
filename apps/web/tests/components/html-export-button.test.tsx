@@ -47,3 +47,17 @@ describe('HtmlExportButton', () => {
     expect(onExport).not.toHaveBeenCalled();
   });
 });
+
+describe('HtmlExportButton in the compact header', () => {
+  test('keeps its name and tooltip when the label collapses to the icon', () => {
+    render(<HtmlExportButton onExport={jest.fn()} isExporting={false} compact />);
+    const button = screen.getByRole('button', { name: 'Export to HTML' });
+    expect(button).toHaveAttribute('title', 'Export to HTML');
+  });
+
+  test('puts the full progress text in the tooltip while exporting', () => {
+    render(<HtmlExportButton onExport={jest.fn()} isExporting compact />);
+    const status = screen.getByRole('status');
+    expect(screen.getByRole('button')).toHaveAttribute('title', status.textContent);
+  });
+});

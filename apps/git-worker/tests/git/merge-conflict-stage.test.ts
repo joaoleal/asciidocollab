@@ -1,12 +1,12 @@
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GitOperationId, ProjectId } from '@asciidocollab/domain';
 import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
 import { FilesystemConflictStageStore } from '../../src/git/filesystem-conflict-stage-store.js';
 import { commitAll, createTemporaryStorageRootWithProject } from '../helpers/temporary-git-repo.js';
+import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -19,7 +19,7 @@ const OPERATION_ID = GitOperationId.create('550e8400-e29b-41d4-a716-446655440300
  * the store must live outside every working tree.
  */
 async function createTemporaryConflictStageStore(): Promise<FilesystemConflictStageStore> {
-  const root = await mkdtemp(path.join(tmpdir(), 'git-worker-test-conflict-store-'));
+  const root = await createTestTemporaryDirectory('git-worker-test-conflict-store-');
   return new FilesystemConflictStageStore(root);
 }
 
@@ -127,14 +127,14 @@ async function setupCleanlyMergeableRemote(projectId: string): Promise<{ storage
 }
 
 describe('RealGitCommandRunner.merge (never-lose-work backup ref)', () => {
-  it('pins the pull’s flush commit under refs/adc/undo/<operationId> as the snapshot wipCommit', async () => {
+  it('pins the pull’s shelved uncommitted work under refs/adc/undo/<operationId> as the snapshot wipCommit, never committing it', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440310');
     const { storageRoot, cwd } = await setupCleanlyMergeableRemote(projectId.value);
     const store = await createTemporaryConflictStageStore();
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, store);
 
-    // A pull carrying a live edit flush-commits it before merging; that flush commit is the pull's
-    // moved work and must be ref-pinned like a branch switch's shelved edits.
+    // A pull carrying a live edit shelves it before merging; that shelved commit is the pull's moved
+    // work and must be ref-pinned like a branch switch's shelved edits.
     const result = await runner.merge(projectId, {
       branch: 'main',
       flush: [{ path: 'live.adoc', content: 'live edit\n' }],
@@ -146,13 +146,15 @@ describe('RealGitCommandRunner.merge (never-lose-work backup ref)', () => {
     expect(result.value.status).toBe('merged');
 
     // The backup ref resolves to a commit whose `live.adoc` holds the flushed edit — recoverable
-    // from git with zero editor dependence — and it is reachable from the post-merge HEAD.
+    // from git with zero editor dependence — and that commit is NOT on the branch: the pull never
+    // committed the user's work, which stays an uncommitted change in the tree.
     const backupReference = `refs/adc/undo/${OPERATION_ID.value}`;
     const wipCommit = await readReference(cwd, backupReference);
     expect(wipCommit).toMatch(/^[0-9a-f]{40}$/);
     const { stdout: preserved } = await execFile('git', ['show', `${wipCommit}:live.adoc`], { cwd });
     expect(preserved).toBe('live edit\n');
-    await expect(execFile('git', ['merge-base', '--is-ancestor', wipCommit, 'HEAD'], { cwd })).resolves.toBeDefined();
+    await expect(execFile('git', ['merge-base', '--is-ancestor', wipCommit, 'HEAD'], { cwd })).rejects.toThrow();
+    expect(await readFile(path.join(cwd, 'live.adoc'), 'utf8')).toBe('live edit\n');
 
     // The snapshot records that same commit as its `wipCommit` handle, alongside the pre-op head.
     const snapshot = await store.readSnapshot(OPERATION_ID);

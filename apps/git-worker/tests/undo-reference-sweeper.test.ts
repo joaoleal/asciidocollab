@@ -1,7 +1,5 @@
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   GitOperationId,
@@ -18,6 +16,7 @@ import { FilesystemConflictStageStore } from '../src/git/filesystem-conflict-sta
 import { createUndoReferenceSweeper } from '../src/undo-reference-sweeper.js';
 import { createTemporaryStorageRootWithProject } from './helpers/temporary-git-repo.js';
 import { InMemoryGitOperationRepository } from './helpers/in-memory-git-operation-repository.js';
+import { createTestTemporaryDirectory } from './helpers/temporary-directory.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -33,7 +32,7 @@ function backupReference(operationId: GitOperationId): string {
 
 /** Creates a `FilesystemConflictStageStore` rooted OUTSIDE any working tree (the store's invariant). */
 async function createTemporaryConflictStageStore(): Promise<FilesystemConflictStageStore> {
-  const root = await mkdtemp(path.join(tmpdir(), 'git-worker-test-conflict-store-'));
+  const root = await createTestTemporaryDirectory('git-worker-test-conflict-store-');
   return new FilesystemConflictStageStore(root);
 }
 

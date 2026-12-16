@@ -6,11 +6,31 @@
  * cross this boundary.
  */
 
-/** Git hosting provider a project's repository connects to. */
-export type GitProvider = 'github' | 'gitlab' | 'bitbucket';
+/**
+ * Git hosting provider a project's repository connects to. `bitbucket` is Bitbucket Cloud
+ * (bitbucket.org) — its original name, kept so existing connections keep their meaning — and
+ * `bitbucket-datacenter` is a self-hosted Bitbucket Data Center instance.
+ */
+export type GitProvider = 'github' | 'gitlab' | 'bitbucket' | 'bitbucket-datacenter';
 
 /** The providers a repository connection may use. */
-export const GIT_PROVIDERS: readonly GitProvider[] = ['github', 'gitlab', 'bitbucket'];
+export const GIT_PROVIDERS: readonly GitProvider[] = ['github', 'gitlab', 'bitbucket', 'bitbucket-datacenter'];
+
+/**
+ * Providers whose connection may carry the ACCOUNT username alongside the token. Mirrors the
+ * domain's `GitProvider.acceptsAccountUsername`: a Bitbucket Data Center personal HTTP access token
+ * must be presented with its owner's username (a project/repository token takes none).
+ */
+export const GIT_PROVIDERS_ACCEPTING_ACCOUNT_USERNAME: readonly GitProvider[] = ['bitbucket-datacenter'];
+
+/** Longest account username a credential may carry — generous for any provider's username or slug. */
+export const GIT_ACCOUNT_USERNAME_MAX_LENGTH = 255;
+
+/**
+ * Longest Bitbucket Data Center server base URL a connection may name. Mirrors the domain's
+ * `DATA_CENTER_SERVER_URL_MAX_LENGTH`, so the request schema refuses what the domain would.
+ */
+export const GIT_SERVER_URL_MAX_LENGTH = 2048;
 
 /** Narrows an arbitrary string to a {@link GitProvider}. */
 export function isGitProvider(value: string): value is GitProvider {
@@ -87,6 +107,17 @@ export interface BranchDto {
 }
 
 /**
+ * What `POST /api/git/remote-branches` answers: the branches a remote advertises to the caller's
+ * token, before anything is connected or imported.
+ */
+export interface RemoteBranchListDto {
+  /** The branch the remote's `HEAD` points at, or null when the remote does not say (an empty remote may not). */
+  defaultBranch: string | null;
+  /** Every branch on the remote, short names, sorted. Empty for a remote with no commits. */
+  branches: string[];
+}
+
+/**
  * A project's local branches: the checked-out branch plus every local branch, each flagged
  * whether it is the one currently checked out.
  */
@@ -97,6 +128,61 @@ export interface BranchListDto {
   branches: BranchDto[];
 }
 
+/**
+ * A condition a branch switch must have acknowledged before it is queued. Each doubles as the
+ * `409` error code the checkout route answers with while that condition is unacknowledged:
+ * `uncommitted_changes` is acknowledged with `stashLocal: true`, `open_files_need_confirm` with
+ * `confirmAffectsOpenFiles: true`.
+ */
+export type BranchSwitchConfirmCode = 'uncommitted_changes' | 'open_files_need_confirm';
+
+/** Every {@link BranchSwitchConfirmCode}, in the order the checkout route evaluates them. */
+export const BRANCH_SWITCH_CONFIRM_CODES: readonly BranchSwitchConfirmCode[] = [
+  'uncommitted_changes',
+  'open_files_need_confirm',
+];
+
+/** Narrows an arbitrary value to a {@link BranchSwitchConfirmCode}. */
+export function isBranchSwitchConfirmCode(value: unknown): value is BranchSwitchConfirmCode {
+  const codes: readonly unknown[] = BRANCH_SWITCH_CONFIRM_CODES;
+  return codes.includes(value);
+}
+
+/**
+ * The `error.details` a checkout route's confirmation-needed `409` carries: EVERY condition still
+ * unacknowledged, not only the one named by `error.code`. A caller acknowledging all of them in
+ * one retry is never refused for a second condition it was not told about.
+ */
+export interface BranchSwitchConfirmDetails {
+  /** Every unacknowledged condition, in {@link BRANCH_SWITCH_CONFIRM_CODES} order. */
+  requiredConfirmations: BranchSwitchConfirmCode[];
+}
+
+/**
+ * Reads every condition a refused branch switch asks the caller to acknowledge, from the error
+ * envelope's `code` and (untrusted) `details`. A refusal whose own code is not a confirmation
+ * request yields nothing; otherwise the result always includes that code, adds whichever valid
+ * codes `details.requiredConfirmations` lists, and is deduplicated in canonical order.
+ *
+ * @param code - The refusal's `error.code`.
+ * @param details - The refusal's `error.details`, as received off the wire.
+ * @returns The conditions to acknowledge; empty when the refusal is not a confirmation request.
+ */
+export function readBranchSwitchConfirmCodes(
+  code: string,
+  details: Readonly<Record<string, unknown>> | undefined,
+): BranchSwitchConfirmCode[] {
+  if (!isBranchSwitchConfirmCode(code)) return [];
+  const listed = details?.requiredConfirmations;
+  const required = new Set<BranchSwitchConfirmCode>([code]);
+  if (Array.isArray(listed)) {
+    for (const entry of listed) {
+      if (isBranchSwitchConfirmCode(entry)) required.add(entry);
+    }
+  }
+  return BRANCH_SWITCH_CONFIRM_CODES.filter((candidate) => required.has(candidate));
+}
+
 /** A single commit in the repository's history. */
 export interface CommitDto {
   /** The commit hash. */
@@ -105,8 +191,27 @@ export interface CommitDto {
   message: string;
   /** ID of the authoring user, when the commit's author maps to one; absent for unmapped authors such as imported history. */
   authorUserId?: string;
+  /**
+   * The author name git recorded (empty when it carries none). Shown for an author who maps to no
+   * member, such as a teammate pushing from their own machine or imported history.
+   */
+  authorName: string;
   /** ISO 8601 timestamp of when the commit was authored. */
   authoredAt: string;
+}
+
+/**
+ * One page of the repository's (or a single file's) commit history, as `GET
+ * /projects/:projectId/git/history` returns it.
+ */
+export interface GitHistoryPageDto {
+  /** The page's commits, most recent first. */
+  commits: CommitDto[];
+  /**
+   * The opaque token to send back as `cursor` for the next page, or null when this page is the
+   * last. Clients must not interpret it.
+   */
+  nextCursor: string | null;
 }
 
 /**
@@ -139,8 +244,21 @@ export function isPendingChangeType(value: string): value is PendingChangeType {
 export interface PendingChangeDto {
   /** Project-relative path of the changed file. */
   path: string;
+  /** For a `renamed` or `copied` change, the path it was renamed or copied from; absent otherwise. */
+  previousPath?: string;
   /** The kind of change. */
   changeType: PendingChangeType;
+}
+
+/**
+ * The paths git ignores in a project's working tree — never committed, listed for information only.
+ * A directory ignored as a whole appears once, with a trailing `/`.
+ */
+export interface IgnoredPathsDto {
+  /** Project-relative ignored paths; a whole ignored directory ends in `/`. */
+  paths: string[];
+  /** True when the listing was capped, so `paths` is not every ignored path. */
+  truncated: boolean;
 }
 
 /**
@@ -152,6 +270,17 @@ export interface GitStatusDto {
   branch: string;
   /** How the current branch compares to its remote counterpart. */
   syncStatus: GitSyncStatus;
+  /**
+   * The connected hosting provider — tells a client which credential fields apply (for example,
+   * whether rotating the token may name an account username). Absent when the server reported a
+   * provider this contract does not know.
+   */
+  provider?: GitProvider;
+  /**
+   * The Bitbucket Data Center server base URL the connection named, shown read-only when rotating
+   * its token. Present only for a provider that names its server and when a credential is stored.
+   */
+  serverUrl?: string;
   /**
    * Commits the current branch is ahead of its remote counterpart by. A fixed `0` today — the
    * underlying sync computation is qualitative only (see `syncStatus`); a dedicated numeric
@@ -170,14 +299,65 @@ export interface GitStatusDto {
   untracked: PendingChangeDto[];
   /** Changes with unresolved merge conflicts. */
   conflicted: PendingChangeDto[];
+  /** The ignored paths — present only when the read asked for them (`?includeIgnored=true`). */
+  ignored?: IgnoredPathsDto;
+}
+
+/**
+ * Why a connected repository is not (or not yet) receiving live updates by provider webhook.
+ * `pending` means registration has not happened or not finished; the rest name a refusal.
+ */
+export type GitLiveUpdatesReason =
+  | 'pending'
+  | 'webhooks_disabled'
+  | 'insufficient_permission'
+  | 'provider_rejected'
+  | 'provider_unreachable'
+  | 'host_not_allowed'
+  | 'unsupported_remote'
+  | 'credential_missing';
+
+/**
+ * How remote changes reach a connected project: pushed to it by a provider webhook (`webhook`, with
+ * an infrequent safety-net fetch behind it) or discovered by periodic background fetches (`polling`).
+ */
+export interface GitLiveUpdatesDto {
+  /** The mechanism in effect. */
+  readonly mode: 'webhook' | 'polling';
+  /** Why polling is in effect; null while `mode` is `webhook`. */
+  readonly reason: GitLiveUpdatesReason | null;
+  /** The connected repository's provider, so a client can phrase permission advice for it. */
+  readonly provider: GitProvider;
 }
 
 /** How far the current branch is ahead of / behind its remote counterpart, as of the last fetch. */
 export interface BehindAheadDto {
-  /** Commits the remote has that the local branch does not. */
+  /** Commits the remote has that the local branch does not. Always 0 while `published` is false. */
   readonly behind: number;
-  /** Commits the local branch has that the remote does not. */
+  /**
+   * Commits the local branch has that the remote does not. While `published` is false: the commits
+   * no remote branch contains — what a first push would publish.
+   */
   readonly ahead: number;
+  /**
+   * False when the remote has no counterpart of the current branch — created here (e.g. "New
+   * branch…") and never pushed, or deleted on the remote since; a push would publish it. The API
+   * always sends it; it is optional only so existing producers of this shape need not, and an
+   * absent value means published.
+   */
+  readonly published?: boolean;
+  /**
+   * The repository's stored sync status, as of the last remote fetch. Carried on this frequently
+   * polled read so an open tab learns that a background fetch changed it (for example to "Reconnect
+   * needed") without polling the heavier status read as well. Absent from older APIs.
+   */
+  readonly syncStatus?: GitSyncStatus;
+  /**
+   * When the remote was last fetched (ISO-8601), or null if never. Changes with every successful
+   * fetch, so a client can tell a fetch has landed even when the counts did not move. Absent from
+   * older APIs.
+   */
+  readonly lastSyncAt?: string | null;
 }
 
 /**
@@ -190,9 +370,55 @@ export interface DiffDto {
 }
 
 /**
+ * One file a commit (or the uncommitted working tree) changed, for `GET /git/changes`. Only the
+ * list: the file's two texts are fetched one file at a time from `GET /git/file-diff`, so a commit
+ * touching thousands of files never ships thousands of documents up front.
+ */
+export interface ChangedFileDto {
+  /** Repository-relative path of the file after the change. */
+  readonly path: string;
+  /** Repository-relative path before the change; present only for a renamed or copied file. */
+  readonly oldPath?: string;
+  /** The kind of change. */
+  readonly status: PendingChangeType;
+}
+
+/** Every file a commit (or the uncommitted working tree) changed, for `GET /git/changes`. */
+export interface ChangedFilesDto {
+  /** The changed files, in repository path order. */
+  readonly files: ChangedFileDto[];
+}
+
+/**
+ * Both full texts of one changed file, for `GET /git/file-diff` — what a real diff viewer needs to
+ * align, highlight, and collapse the two sides itself, which a unified patch (changed hunks only)
+ * cannot give it. A side that does not exist (an added file's old side, a removed file's new
+ * side) is an empty string. When `isBinary` or `tooLarge` is set, both texts are empty and the
+ * client shows a placeholder instead of a diff.
+ */
+export interface FileDiffDto {
+  /** Repository-relative path of the file after the change. */
+  readonly path: string;
+  /** Repository-relative path before the change; present only for a renamed or copied file. */
+  readonly oldPath?: string;
+  /** The kind of change. */
+  readonly status: PendingChangeType;
+  /** The file's text before the change. */
+  readonly oldContent: string;
+  /** The file's text after the change. */
+  readonly newContent: string;
+  /** True when either side is not text, so no line diff can be shown. */
+  readonly isBinary: boolean;
+  /** True when either side exceeds the server's per-file size cap, so its text was not sent. */
+  readonly tooLarge: boolean;
+}
+
+/**
  * One line of a blamed file's per-line authorship, for `GET /git/blame`. `authorUserId` is
  * absent for a git author email that maps to no platform user (for example, imported history
- * authored outside the platform).
+ * authored outside the platform); `authorName` is always present, so such a line can still say
+ * who wrote it. The author's email is deliberately not carried — like {@link CommitDto}, the wire
+ * exposes a platform user id or a git display name, never a raw address.
  */
 export interface BlameLineDto {
   /** 1-based line number in the blamed file. */
@@ -201,6 +427,8 @@ export interface BlameLineDto {
   readonly hash: string;
   /** The subject/summary line of the commit that last modified this line (may be empty). */
   readonly message: string;
+  /** The author name git recorded on the line's commit (empty when the commit carries none). */
+  readonly authorName: string;
   /** ID of the authoring user, when the line's commit author maps to one; absent for unmapped authors. */
   readonly authorUserId?: string;
   /** ISO 8601 timestamp of when the line's commit was authored. */

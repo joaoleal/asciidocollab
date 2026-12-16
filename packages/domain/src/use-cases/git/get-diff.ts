@@ -1,5 +1,6 @@
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FilePath } from '../../value-objects/files/file-path';
+import { toRepositoryRelativePath } from '../../value-objects/files/repository-path';
 import { FileNode } from '../../entities/file-node';
 import { GitDiffResult, GitReadPort } from '../../ports/git/git-command-runner';
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
@@ -11,6 +12,7 @@ import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { RepositoryNotConnectedError } from '../../errors/git/repository-not-connected';
 import { GitCommandFailedError } from '../../errors/git/git-command-failed';
+import { ValidationError } from '../../errors/common/validation-error';
 import { resolveDownloadContentSource } from '../project/download-content-source';
 import { Result } from '../../types/result';
 
@@ -18,7 +20,10 @@ import { Result } from '../../types/result';
 export interface GetDiffInput {
   /** The project whose repository to diff. */
   readonly projectId: ProjectId;
-  /** When given, scopes the diff to this single project-relative file (whole tree when absent). */
+  /**
+   * When given, scopes the diff to this single file (whole tree when absent) — repository-relative or
+   * in the file tree's leading-slash form; both are canonicalised before git sees them.
+   */
   readonly path?: string;
   /** The earlier commit hash. Given together with `to` to diff between two commits. */
   readonly from?: string;
@@ -70,11 +75,17 @@ export class GetDiffUseCase {
    * Produces the diff described by `input`.
    *
    * @param input - The project, the optional path to scope to, and the optional commit pair.
-   * @returns The unified diff on success; a {@link RepositoryNotConnectedError} when the project has
+   * @returns The unified diff on success; a {@link ValidationError} when a given path is empty or
+   *   climbs out of the repository, a {@link RepositoryNotConnectedError} when the project has
    *   no repository link, a {@link GitCommandFailedError} when a single open file's live content
    *   could not be read, or the `GitCommandFailedError` the underlying diff itself fails with.
    */
   async execute(input: GetDiffInput): Promise<Result<GetDiffResult, DomainError>> {
+    const path = input.path === undefined ? undefined : toRepositoryRelativePath(input.path);
+    if (path === null) {
+      return { success: false, error: new ValidationError('The file path is not a repository-relative path.') };
+    }
+
     const repository = await this.gitRepositoryRepo.findByProjectId(input.projectId);
     if (repository === null) {
       return { success: false, error: new RepositoryNotConnectedError() };
@@ -82,17 +93,17 @@ export class GetDiffUseCase {
 
     if (input.from !== undefined && input.to !== undefined) {
       return this.commandRunner.diff(input.projectId, {
-        path: input.path,
+        path,
         from: input.from,
         to: input.to,
       });
     }
 
-    if (input.path === undefined) {
+    if (path === undefined) {
       return this.commandRunner.diff(input.projectId, {});
     }
 
-    return this.diffUncommittedPath(input.projectId, input.path);
+    return this.diffUncommittedPath(input.projectId, path);
   }
 
   /**

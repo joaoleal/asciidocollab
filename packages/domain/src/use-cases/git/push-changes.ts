@@ -21,6 +21,7 @@ import type { RepositoryUnreachableError } from '../../errors/git/repository-unr
 import type { AuthenticationFailedError } from '../../errors/git/authentication-failed';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
 import type { GitCommandFailedError } from '../../errors/git/git-command-failed';
+import { serverUrlField } from './git-credential-identity';
 
 /**
  * Everything `PushChangesUseCase.execute` needs to push a project's current branch to its remote.
@@ -38,6 +39,16 @@ export interface PushChangesInput {
    * `GitCommandRunner.push` and never persisted or logged here.
    */
   readonly token: string;
+  /**
+   * The account username stored with the credential (a Bitbucket Data Center personal token's
+   * owner), or null/omitted when there is none; ignored by providers that take no account username.
+   */
+  readonly accountUsername?: string | null;
+  /**
+   * The Bitbucket Data Center server base URL stored with the credential, or null/omitted when there
+   * is none; forwarded so the runner may reach that user-named server.
+   */
+  readonly serverUrl?: string | null;
   /** Request origin, captured into audit metadata for a denial. */
   readonly context?: RequestContext;
 }
@@ -113,6 +124,8 @@ export class PushChangesUseCase {
     const pushResult = await this.commandRunner.push(input.projectId, {
       remoteUrl: gitRepository.remoteUrl,
       token: input.token,
+      username: gitRepository.provider.credentialUsername(input.accountUsername),
+      ...serverUrlField(input.serverUrl),
       branch: gitRepository.currentBranch,
     });
     if (!pushResult.success) return pushResult;

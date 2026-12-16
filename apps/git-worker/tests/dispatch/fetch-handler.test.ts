@@ -9,6 +9,7 @@ import {
   GitRepositoryId,
   type GitSyncStatus,
   ProjectId,
+  RemoteHostNotAllowedError,
   RepositoryUnreachableError,
   UserId,
 } from '@asciidocollab/domain';
@@ -26,6 +27,18 @@ const ACTOR_ID = UserId.create('550e8400-e29b-41d4-a716-446655440001');
 const REMOTE_URL = 'https://github.com/example/handbook.git';
 const CURRENT_BRANCH = 'main';
 const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz1234567890';
+
+/** The provider a seeded repository link records, and the account username stored with its token (if any). */
+interface SeededCredential {
+  readonly provider: string;
+  readonly accountUsername?: string;
+}
+
+/** The default seed: a GitHub token, which identifies its account by itself. */
+const GITHUB_CREDENTIAL: SeededCredential = { provider: 'github' };
+
+/** A Bitbucket Data Center personal token, stored with the account it belongs to. */
+const DATA_CENTER_CREDENTIAL: SeededCredential = { provider: 'bitbucket-datacenter', accountUsername: 'jsmith' };
 const REMOTE_HEAD = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
 
 /** A spying fake for the domain `Logger` port: records every call so a test can assert on it. */
@@ -63,12 +76,13 @@ async function seedConnected(
   harness: ReturnType<typeof buildHarness>,
   projectId: ProjectId,
   syncStatus: GitSyncStatus = 'UP_TO_DATE',
+  credential: SeededCredential = GITHUB_CREDENTIAL,
 ): Promise<void> {
   await harness.gitRepositoryRepository.save(
     new GitRepository(
       GitRepositoryId.create(randomUUID()),
       projectId,
-      GitProvider.create('github'),
+      GitProvider.create(credential.provider),
       REMOTE_URL,
       projectId.value,
       CURRENT_BRANCH,
@@ -80,10 +94,22 @@ async function seedConnected(
       ACTOR_ID,
     ),
   );
-  harness.credentialSource.seed(projectId, TOKEN);
+  harness.credentialSource.seed(projectId, TOKEN, credential.accountUsername);
 }
 
 describe('createFetchHandler', () => {
+  test('a background fetch of Bitbucket Data Center presents the stored account username', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedConnected(harness, projectId, 'UP_TO_DATE', DATA_CENTER_CREDENTIAL);
+    harness.commandRunner.seedFetch(projectId, { remoteHead: REMOTE_HEAD });
+    harness.commandRunner.seedBehindAhead(projectId, { behind: 0, ahead: 0 });
+
+    await harness.handler(buildFetchOperation(projectId));
+
+    expect(harness.commandRunner.fetchIfPublishedCalls.map((call) => call.input.username)).toEqual(['jsmith']);
+  });
+
   test('a successful refresh succeeds and advances the stored sync status', async () => {
     const harness = buildHarness();
     const projectId = ProjectId.create(randomUUID());
@@ -94,12 +120,29 @@ describe('createFetchHandler', () => {
     const outcome = await harness.handler(buildFetchOperation(projectId));
 
     expect(outcome).toEqual({ kind: 'succeeded' });
-    expect(harness.commandRunner.fetchCalls).toEqual([
-      { projectId, input: { remoteUrl: REMOTE_URL, token: TOKEN, branch: CURRENT_BRANCH } },
+    expect(harness.commandRunner.fetchIfPublishedCalls).toEqual([
+      { projectId, input: { remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: CURRENT_BRANCH } },
     ]);
     const saved = await harness.gitRepositoryRepository.findByProjectId(projectId);
     expect(saved?.syncStatus).toBe('BEHIND');
     expect(saved?.lastKnownRemoteHead).toBe(REMOTE_HEAD);
+  });
+
+  test('a current branch the remote has never had succeeds as AHEAD instead of failing the refresh', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedConnected(harness, projectId);
+    harness.commandRunner.seedUnpublishedBranch(projectId);
+    harness.commandRunner.seedBehindAhead(projectId, { behind: 0, ahead: 3, published: false });
+
+    const outcome = await harness.handler(buildFetchOperation(projectId));
+
+    expect(outcome).toEqual({ kind: 'succeeded' });
+    // The strict fetch a pull relies on (which fails for such a branch) is never used here.
+    expect(harness.commandRunner.fetchCalls).toHaveLength(0);
+    const saved = await harness.gitRepositoryRepository.findByProjectId(projectId);
+    expect(saved?.syncStatus).toBe('AHEAD');
+    expect(saved?.lastKnownRemoteHead).toBeNull();
   });
 
   test('missing GitRepository row fails without throwing, and never attempts a fetch', async () => {
@@ -109,7 +152,7 @@ describe('createFetchHandler', () => {
     const outcome = await harness.handler(buildFetchOperation(projectId));
 
     expect(outcome).toEqual({ kind: 'failed', errorCode: FETCH_REPOSITORY_NOT_FOUND_ERROR_CODE });
-    expect(harness.commandRunner.fetchCalls).toHaveLength(0);
+    expect(harness.commandRunner.fetchIfPublishedCalls).toHaveLength(0);
   });
 
   test('missing stored credential fails without throwing, and never attempts a fetch', async () => {
@@ -136,7 +179,18 @@ describe('createFetchHandler', () => {
     const outcome = await harness.handler(buildFetchOperation(projectId));
 
     expect(outcome).toEqual({ kind: 'failed', errorCode: FETCH_CREDENTIAL_NOT_FOUND_ERROR_CODE });
-    expect(harness.commandRunner.fetchCalls).toHaveLength(0);
+    expect(harness.commandRunner.fetchIfPublishedCalls).toHaveLength(0);
+  });
+
+  test('a remote host the egress policy refuses fails with its own code, not "unreachable"', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedConnected(harness, projectId);
+    harness.commandRunner.seedFetchFailure(projectId, new RemoteHostNotAllowedError());
+
+    const outcome = await harness.handler(buildFetchOperation(projectId));
+
+    expect(outcome).toEqual({ kind: 'failed', errorCode: 'remote_host_not_allowed' });
   });
 
   test('an unreachable remote fails the fetch with the mapped safe code', async () => {
@@ -208,8 +262,8 @@ describe('createFetchHandler', () => {
     // Simulates the row being disconnected/deleted during the multi-second `fetch` call: by the
     // time the handler's post-failure write runs, there is no row left to mark. It must not throw
     // and — being a conditional `updateMany`-style write, never an upsert — must not recreate one.
-    const originalFetch = harness.commandRunner.fetch.bind(harness.commandRunner);
-    jest.spyOn(harness.commandRunner, 'fetch').mockImplementationOnce(async (id, input) => {
+    const originalFetch = harness.commandRunner.fetchIfPublished.bind(harness.commandRunner);
+    jest.spyOn(harness.commandRunner, 'fetchIfPublished').mockImplementationOnce(async (id, input) => {
       const stored = await harness.gitRepositoryRepository.findByProjectId(id);
       await harness.gitRepositoryRepository.delete(stored!.id);
       return originalFetch(id, input);
@@ -242,7 +296,7 @@ describe('createFetchHandler', () => {
 
     await harness.handler(buildFetchOperation(projectId));
 
-    expect(harness.commandRunner.fetchCalls[0]?.input.token).toBe(TOKEN);
+    expect(harness.commandRunner.fetchIfPublishedCalls[0]?.input.token).toBe(TOKEN);
     for (const warning of harness.logger.warnings) {
       expect(warning.message).not.toContain(TOKEN);
       expect(JSON.stringify(warning.meta ?? {})).not.toContain(TOKEN);

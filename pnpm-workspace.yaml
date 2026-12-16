@@ -34,7 +34,25 @@ overrides:
   # Keyed on the exact spec, so it goes dead by itself the moment @prisma/config asks for anything
   # else — remove it then, and re-check on every prisma bump.
   deepmerge-ts@7.1.5: 8.0.2
+  # Transitive packages whose parents pin or cap a version that `pnpm audit --audit-level=high`
+  # (scripts/ci/quality.sh) fails on, and whose fixed release is outside the parent's range. Each is
+  # keyed on the vulnerable range only, so it goes dead by itself once the parent moves past it —
+  # re-check and remove on every bump of the parent named here.
+  #   tar — node-gyp 13 (via re2's native build) asks for ^7.5.4; most advisories are fixed only in 8.
+  #   mysql2 — prisma 7.9.1 pins 3.15.3 (credential downgrade advisory, fixed in 3.22.0).
+  #   js-yaml — babel-plugin-istanbul's nyc config loader (jest coverage) uses 3.x.
+  #   effect — @prisma/config (prisma CLI) resolves 3.20.0 (ReDoS, fixed in 3.22.1).
+  #   zod — @modelcontextprotocol/sdk (via the shadcn CLI) accepts ^3.25 || ^4.0; 3.x is never fixed.
+  tar@<8.0.2: ^8.0.2
+  mysql2@<3.22.0: ^3.22.0
+  js-yaml@>=3.0.0 <3.15.2: ^3.15.2
+  effect@<3.22.1: ^3.22.1
+  zod@<4.6.6: ^4.6.7
 allowBuilds:
+  # Optional dependency of jest-haste-map, pulled into the db image's dev-inclusive deploy. It ships
+  # prebuilt per-platform binaries (@parcel/watcher-linux-x64-glibc …), so its install script is not
+  # needed; `false` records that decision instead of failing the deploy as undecided.
+  '@parcel/watcher': false
   '@prisma/client': true
   '@prisma/engines': true
   argon2: true
@@ -47,3 +65,28 @@ allowBuilds:
   sharp: true
   ssh2: true
   unrs-resolver: true
+minimumReleaseAgeExclude:
+  - mysql2@3.22.0
+  - fast-uri@3.1.6 || 3.1.7 || 4.1.3 || 4.1.4
+  - '@xmldom/xmldom@0.8.14 || 0.8.15 || 0.9.11 || 0.9.12'
+  - next@16.3.3 || 16.3.6 || 16.3.8 || 16.4.1
+  - sharp@0.35.4 || 0.35.5
+  - js-yaml@3.15.2 || 4.3.2
+  - nodemailer@9.1.0 || 10.0.6
+  - undici@7.29.1 || 7.30.1 || 8.10.2 || 8.12.2
+  - brace-expansion@1.1.19 || 1.1.20 || 2.1.5 || 2.1.6 || 5.0.10 || 5.0.11
+  - '@grpc/grpc-js@1.14.5'
+  - fastify@5.12.2
+  - '@fastify/busboy@3.2.1'
+  - source-map-js@1.2.2
+  - proxy-addr@2.0.8
+  - handlebars@4.7.10
+  - '@modelcontextprotocol/sdk@1.30.1 || 1.31.0 || 1.32.0'
+  - zod@4.6.6
+  - body-parser@2.4.0
+  - systeminformation@5.33.16
+  - effect@3.22.1
+  - cross-spawn@7.1.0 || 7.1.1
+  - ws@8.23.0
+  - tar@7.5.24 || 8.0.0 || 8.0.2
+  - dompurify@3.5.0

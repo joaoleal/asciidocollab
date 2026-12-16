@@ -10,7 +10,7 @@ import {
   expectUpToDate,
   initializeViaUi,
   pushViaUi,
-  requireRemote,
+  requireEmptyRemote,
 } from './helpers/git';
 
 // Requires a real, reachable, WRITABLE test git remote (GIT_E2E_REMOTE_URL / GIT_E2E_REMOTE_TOKEN /
@@ -34,7 +34,7 @@ test.describe('Git commit and push — staged changes land on the remote and the
   test('committing an edit through the Commit dialog, then pushing through the status bar, brings the branch fully up to date', async ({
     page,
   }) => {
-    const remote = requireRemote();
+    const remote = requireEmptyRemote('e2e-commit-push');
     const fileName = 'commit-push.adoc';
     const branch = `e2e-commit-push-${Date.now()}`;
 
@@ -57,8 +57,8 @@ test.describe('Git commit and push — staged changes land on the remote and the
     await expectUpToDate(page);
   });
 
-  test('the Commit dialog refuses to commit when nothing is staged', async ({ page }) => {
-    const remote = requireRemote();
+  test('Commit is disabled, with a tooltip saying why, while nothing has changed', async ({ page }) => {
+    const remote = requireEmptyRemote('e2e-commit-push');
     const fileName = 'nothing-to-commit.adoc';
     const branch = `e2e-nothing-staged-${Date.now()}`;
 
@@ -69,13 +69,12 @@ test.describe('Git commit and push — staged changes land on the remote and the
     await initializeViaUi(page, projectId, remote, branch);
     await openFileInEditor(page, projectId, fileName);
 
-    // Immediately after initialize the working tree is clean — nothing new to commit yet.
-    await page.getByRole('button', { name: 'Commit…' }).click();
-    const commitDialog = page.getByRole('dialog').filter({ has: page.getByText('Commit changes') });
-    await expect(commitDialog.getByText('Nothing staged to commit.')).toBeVisible({ timeout: 10_000 });
-    await expect(commitDialog.getByRole('button', { name: 'Commit', exact: true })).toBeDisabled();
-
-    await commitDialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(commitDialog).toBeHidden({ timeout: 10_000 });
+    // Immediately after initialize the working tree is clean — nothing new to commit yet, so the
+    // header's Commit (the primary action of a clean, in-sync repository) cannot even be clicked, and
+    // its tooltip says why. The dialog is never reached.
+    const commitButton = page.getByRole('button', { name: 'Commit…', exact: true });
+    await expect(commitButton).toBeDisabled({ timeout: 15_000 });
+    await expect(page.locator('span[title^="Nothing to commit"]').filter({ has: commitButton })).toBeVisible();
+    await expect(page.getByRole('dialog').filter({ has: page.getByText('Commit changes') })).toHaveCount(0);
   });
 });

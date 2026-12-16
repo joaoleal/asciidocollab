@@ -2,6 +2,7 @@ import type { AddressInfo } from 'node:net';
 import type { IncomingHttpHeaders, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { PassThrough } from 'node:stream';
 import * as Y from 'yjs';
+import { Server as CollabServer, type Extension } from '@hocuspocus/server';
 import type { Logger } from 'pino';
 import { Re2RegexEngine } from '@asciidocollab/infrastructure';
 import {
@@ -9,11 +10,13 @@ import {
   APPLY_STRUCTURED_REPLACEMENT_PATH,
   APPLY_FULL_CONTENT_PATH,
   READ_CONTENT_PATH,
+  FLUSH_WRITEBACKS_PATH,
   createApplyEditsRequestHandler,
   parseApplyEditsBody,
   parseStructuredApplyBody,
   parseApplyFullContentBody,
   parseReadContentBody,
+  parseFlushWritebacksBody,
   startInternalEditServer,
   type ApplyEditsHandlerDeps,
 } from '../src/internal-edit-server';
@@ -46,6 +49,7 @@ interface HandlerDoubles {
   applyStructuredReplacement: jest.Mock;
   applyFullContent: jest.Mock;
   readContent: jest.Mock;
+  flushWritebacks: jest.Mock;
   logger: { info: jest.Mock; error: jest.Mock };
   secret?: string;
 }
@@ -94,6 +98,7 @@ function handlerDoubles(): HandlerDoubles {
     applyStructuredReplacement: jest.fn(async () => 2),
     applyFullContent: jest.fn(async () => {}),
     readContent: jest.fn(async () => 'live-text'),
+    flushWritebacks: jest.fn(async () => 2),
     logger: fakeLogger(),
   };
 }
@@ -281,6 +286,20 @@ describe('parseReadContentBody', () => {
     expect(parseReadContentBody('null')).toBeNull();
     expect(parseReadContentBody(JSON.stringify({ projectId: [PROJECT_ID], yjsStateId: YJS_STATE_ID }))).toBeNull();
     expect(parseReadContentBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: [YJS_STATE_ID] }))).toBeNull();
+  });
+});
+
+describe('parseFlushWritebacksBody', () => {
+  it('accepts a body naming the project', () => {
+    expect(parseFlushWritebacksBody(JSON.stringify({ projectId: PROJECT_ID }))).toEqual({ projectId: PROJECT_ID });
+  });
+
+  it('rejects malformed JSON, a JSON null body, and a non-UUID or non-string project id', () => {
+    expect(parseFlushWritebacksBody('{nope')).toBeNull();
+    expect(parseFlushWritebacksBody('null')).toBeNull();
+    expect(parseFlushWritebacksBody(JSON.stringify({}))).toBeNull();
+    expect(parseFlushWritebacksBody(JSON.stringify({ projectId: '../etc' }))).toBeNull();
+    expect(parseFlushWritebacksBody(JSON.stringify({ projectId: [PROJECT_ID] }))).toBeNull();
   });
 });
 
@@ -676,6 +695,59 @@ describe('createApplyEditsRequestHandler', () => {
     expect(doubles.logger.error).toHaveBeenCalledWith({ err: boom }, 'apply-full-content failed');
   });
 
+  it('answers flush-writebacks with the flushed room count and dispatches the parsed body', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(
+      doubles,
+      fakeRequest('POST', FLUSH_WRITEBACKS_PATH),
+      recordingResponse(),
+      JSON.stringify({ projectId: PROJECT_ID }),
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.headers).toEqual(JSON_HEADERS);
+    expect(response.body).toBe('{"flushed":2}');
+    expect(doubles.flushWritebacks).toHaveBeenCalledWith({ projectId: PROJECT_ID });
+  });
+
+  it('answers flush-writebacks with a JSON error object on an invalid body', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(doubles, fakeRequest('POST', FLUSH_WRITEBACKS_PATH), recordingResponse(), '{bad');
+    expect(response.statusCode).toBe(400);
+    expect(response.headers).toEqual(JSON_HEADERS);
+    expect(response.body).toBe('{"error":"Invalid body"}');
+    expect(doubles.flushWritebacks).not.toHaveBeenCalled();
+  });
+
+  it('logs the cause and answers a JSON 500 when flushWritebacks throws', async () => {
+    const doubles = handlerDoubles();
+    const boom = new Error('flush boom');
+    doubles.flushWritebacks = jest.fn(async () => {
+      throw boom;
+    });
+    const response = await handle(
+      doubles,
+      fakeRequest('POST', FLUSH_WRITEBACKS_PATH),
+      recordingResponse(),
+      JSON.stringify({ projectId: PROJECT_ID }),
+    );
+    expect(response.statusCode).toBe(500);
+    expect(response.headers).toEqual(JSON_HEADERS);
+    expect(response.body).toBe('{"error":"flush-writebacks failed"}');
+    expect(doubles.logger.error).toHaveBeenCalledWith({ err: boom }, 'flush-writebacks failed');
+  });
+
+  it('rejects flush-writebacks without the shared secret when one is configured', async () => {
+    const doubles = { ...handlerDoubles(), secret: 's3cret' };
+    const response = await handle(
+      doubles,
+      fakeRequest('POST', FLUSH_WRITEBACKS_PATH),
+      recordingResponse(),
+      JSON.stringify({ projectId: PROJECT_ID }),
+    );
+    expect(response.statusCode).toBe(401);
+    expect(doubles.flushWritebacks).not.toHaveBeenCalled();
+  });
+
   it('answers structured-apply with the applied count as JSON', async () => {
     const doubles = handlerDoubles();
     const response = await handle(
@@ -860,6 +932,43 @@ describe('startInternalEditServer wiring', () => {
     server.emit('error', late);
     expect(logger.error).toHaveBeenCalledWith({ err: late }, 'Collab internal edit server error');
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it('routes flush-writebacks to the live Hocuspocus documents, running a pending write-back now', async () => {
+    const stored: string[] = [];
+    const persistence: Extension = {
+      async onStoreDocument({ document }: { document: Y.Doc }) {
+        stored.push(document.getText('codemirror').toString());
+      },
+    };
+    const collab = new CollabServer({ port: 0, debounce: 60_000, maxDebounce: 120_000, extensions: [persistence] });
+    const editor = await collab.hocuspocus.openDirectConnection(`${PROJECT_ID}/${YJS_STATE_ID}`);
+    try {
+      await editor.transact((document) => document.getText('codemirror').insert(0, 'typed, not yet written back'));
+      const server = await startInternalEditServer({
+        hocuspocus: collab.hocuspocus,
+        yjsStateStore: fakeStateStore(),
+        regexEngine,
+        host: '127.0.0.1',
+        port: 0,
+        logger: silentLogger,
+      });
+      listening = server;
+      const address = server.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+
+      const response = await fetch(`http://127.0.0.1:${port}${FLUSH_WRITEBACKS_PATH}`, {
+        method: 'POST',
+        body: JSON.stringify({ projectId: PROJECT_ID }),
+      });
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ flushed: 1 });
+      expect(stored).toEqual(['typed, not yet written back']);
+    } finally {
+      await editor.disconnect();
+      await collab.destroy();
+    }
   });
 
   // With mTLS configured the material is loaded eagerly: unusable certificates must fail the start

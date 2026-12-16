@@ -38,6 +38,25 @@ export interface UndoReferenceSweeperDeps {
   logger: RemoteRefreshLogger;
 }
 
+/**
+ * What one project's ref listing may be pruned down to: the undo point to KEEP, plus every operation
+ * that is NEWER than it and therefore off-limits (see {@link UndoReferenceRetention.newerThanKeep}).
+ */
+interface UndoReferenceRetention {
+  /** The operation id value whose undo point must be kept, or null when none was confirmed (keep everything). */
+  readonly keep: string | null;
+  /**
+   * The operation id values scanned BEFORE `keep` on the newest-first walk — i.e. every recent content
+   * op more recent than the retained undo point. Their refs are NEVER reclaimed by the sweep: a ref
+   * belonging to an op newer than the kept undo point is a RECOVERY HANDLE (a pin whose snapshot could
+   * not be written, or one a failure path deliberately leaked), and it is frequently the only thing
+   * keeping that op's moved work reachable. Only refs OLDER than the kept undo point are genuine
+   * stragglers; the newer ones are reclaimed later by a subsequent content op's inline prune, once
+   * that op has established an undo point of its own.
+   */
+  readonly newerThanKeep: ReadonlySet<string>;
+}
+
 /** A best-effort, per-repository sweep of orphaned `refs/adc/undo/*` undo points. */
 export interface UndoReferenceSweeper {
   /**
@@ -54,11 +73,13 @@ export interface UndoReferenceSweeper {
 /**
  * Builds the belt-and-braces backstop to the inline prune `MergeConflictOps` runs when a content op
  * records its undo snapshot: it removes any `refs/adc/undo/*` straggler a crash left between that
- * snapshot write and its prune, keeping only the ref for the project's MOST-RECENT undoable content
+ * snapshot write and its prune, keeping the ref for the project's MOST-RECENT undoable content
  * op that SUCCEEDED and whose snapshot is still retained (a failed op's early-written snapshot is not
- * a valid undo point, so it is never elected). The result is the same "exactly
- * one retained undo point per project" invariant the inline prune enforces, made durable against a
- * mid-op crash.
+ * a valid undo point, so it is never elected) — AND every ref NEWER than that one, each of which may
+ * still be a recovery handle on moved work (see `BACKUP_REF_PREFIX` for the namespace's
+ * one-directional rule, and {@link UndoReferenceRetention.newerThanKeep}). The result is the same
+ * "at most one retained undo point per project, plus any recovery handles not yet superseded"
+ * retention the inline prune enforces, made durable against a mid-op crash.
  *
  * Retention is enforced at the git-ref level in each PROJECT's own repo — where each op's backup ref
  * lives — NOT by scanning the conflict-stage store (which is keyed by operation under a shared root,
@@ -69,8 +90,9 @@ export interface UndoReferenceSweeper {
  */
 export function createUndoReferenceSweeper(deps: UndoReferenceSweeperDeps): UndoReferenceSweeper {
   /**
-   * The operation id value whose undo point must be KEPT for this project: its most-recent undoable
-   * content op that SUCCEEDED and STILL has a retained snapshot. A valid retained undo point is a
+   * The retention this project's ref listing may be pruned down to: the operation id value whose undo
+   * point must be KEPT — its most-recent undoable content op that SUCCEEDED and STILL has a retained
+   * snapshot — plus every op newer than that one, whose refs are off-limits. A valid retained undo point is a
    * SUCCEEDED op with a retained snapshot — NOT merely any op that has a snapshot: a content op writes
    * its undo snapshot EARLY (before its fallible merge/checkout), so a crashed/failed op can leave an
    * orphaned snapshot behind. Electing such an op as `keep` would then sweep the genuine SUCCEEDED
@@ -89,25 +111,35 @@ export function createUndoReferenceSweeper(deps: UndoReferenceSweeperDeps): Undo
    * op and consider an older one" — that could make the caller delete the newest op's still-real
    * backup ref out from under a snapshot that merely failed to read this pass. Only a CONFIRMED-absent
    * snapshot (`success: true, value: null`) is skipped to consider an older op; a failed read aborts
-   * the whole scan immediately. Either way the caller treats null as "keep everything", never "delete
-   * everything".
+   * the whole scan immediately. Either way the caller treats a null `keep` as "keep everything", never
+   * "delete everything".
+   *
+   * Every op scanned PAST on the way to `keep` — non-SUCCEEDED, or SUCCEEDED with a confirmed-absent
+   * snapshot — is collected into `newerThanKeep`, because each is more recent than the elected undo
+   * point. A ref belonging to one of them is a snapshot-less RECOVERY HANDLE, and the sweep must not
+   * reclaim it (see {@link UndoReferenceRetention.newerThanKeep}).
    */
-  async function keepOperationIdValue(repository: GitRepository): Promise<string | null> {
+  async function selectRetention(repository: GitRepository): Promise<UndoReferenceRetention> {
     const recent = await deps.gitOperationRepository.findRecentByKinds(
       repository.projectId,
       SWEEPABLE_UNDO_KINDS,
       KEEP_LOOKBACK,
     );
+    const newerThanKeep = new Set<string>();
     for (const operation of recent) {
       // A valid retained undo point requires SUCCEEDED, not just a snapshot: an op that failed before
       // its merge/checkout can orphan a snapshot it wrote early, and electing it would sweep the real
       // undo point's ref. Scan past any non-SUCCEEDED op without even reading its snapshot.
-      if (operation.state !== 'SUCCEEDED') continue;
+      if (operation.state !== 'SUCCEEDED') {
+        newerThanKeep.add(operation.id.value);
+        continue;
+      }
       const snapshot = await deps.conflictStageStore.readSnapshot(operation.id);
-      if (!snapshot.success) return null;
-      if (snapshot.value !== null) return operation.id.value;
+      if (!snapshot.success) return { keep: null, newerThanKeep };
+      if (snapshot.value !== null) return { keep: operation.id.value, newerThanKeep };
+      newerThanKeep.add(operation.id.value);
     }
-    return null;
+    return { keep: null, newerThanKeep };
   }
 
   /**
@@ -153,7 +185,7 @@ export function createUndoReferenceSweeper(deps: UndoReferenceSweeperDeps): Undo
         const operationIdValues = await listBackupReferenceOperationIds(cwd);
         if (operationIdValues.length === 0) return;
 
-        const keep = await keepOperationIdValue(repository);
+        const { keep, newerThanKeep } = await selectRetention(repository);
         // Conservative backstop: when NO recent content op has a retained snapshot (`keep` is null),
         // reclaim NOTHING. Every backup ref present may still pin recoverable moved work, and there
         // is no confirmed newer undo point to prune down to — so deleting them all on a transient or
@@ -163,6 +195,12 @@ export function createUndoReferenceSweeper(deps: UndoReferenceSweeperDeps): Undo
 
         for (const operationIdValue of operationIdValues) {
           if (operationIdValue === keep) continue;
+          // Never reclaim a ref belonging to an op NEWER than the kept undo point: it is a recovery
+          // handle on that op's moved work (a pin whose snapshot could not be written, or one a
+          // failure path deliberately leaked), not a straggler this sweep is here to tidy. Reclaiming
+          // it would delete the only thing keeping that work reachable; a later content op's inline
+          // prune retires it once there is a newer undo point to retire it in favor of.
+          if (newerThanKeep.has(operationIdValue)) continue;
           // Never delete a ref whose operation is still active: a pull/switch that started AFTER
           // `keep` was elected (in the window between the active-repo check above and this loop) pins
           // its own `refs/adc/undo/<newOpId>` that `keep` cannot have elected, and deleting it would

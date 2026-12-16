@@ -1,5 +1,10 @@
-import type { GitOperationId, GitRepository, HistoryCommit } from '@asciidocollab/domain';
-import type { GitRepositoryWireData, HistoryWireCommit } from './internal-git-server.js';
+import type { BlameLine, GitChangedFile, GitOperationId, GitRepository, HistoryCommit } from '@asciidocollab/domain';
+import type {
+  BlameWireLine,
+  ChangedFileWire,
+  GitRepositoryWireData,
+  HistoryWireCommit,
+} from './internal-git-server.js';
 
 /**
  * Maps a use-case result whose `operationId` field is a `GitOperationId` value object to the
@@ -49,7 +54,8 @@ export function mapGitRepositoryToWire(repository: GitRepository): GitRepository
 /**
  * Maps a use case's `HistoryCommit[]`-shaped result to the wire shape the internal RPC server
  * serializes: `authorUserId` to its plain `.value` (present only when the author mapped to a
- * platform user) and `authoredAt` to an ISO-8601 string. Shared by `getHistory` and the two preview
+ * platform user), `authoredAt` to an ISO-8601 string, and the git author name passed through so
+ * an author who is no platform user can still be named. Shared by `getHistory` and the two preview
  * op fns — `PreviewPullResult.incomingCommits`/`PreviewPushResult.outgoingCommits` reuse
  * `HistoryCommit`'s exact shape, so the same mapping applies unchanged.
  *
@@ -61,6 +67,43 @@ export function mapHistoryCommitsToWire(commits: readonly HistoryCommit[]): Hist
     hash: commit.hash,
     message: commit.message,
     ...(commit.authorUserId === undefined ? {} : { authorUserId: commit.authorUserId.value }),
+    authorName: commit.authorName,
     authoredAt: commit.authoredAt.toISOString(),
+  }));
+}
+
+/**
+ * Maps a blame use case's `BlameLine[]` to the wire shape the internal RPC server serializes:
+ * `authorUserId` to its plain `.value` (present only when the author mapped to a platform user),
+ * `authoredAt` to an ISO-8601 string, and the git author name passed through so a line whose author
+ * is no platform user still says who wrote it.
+ *
+ * @param lines - The blamed lines, in file order.
+ * @returns The wire-shaped mirror of each line, in the same order.
+ */
+export function mapBlameLinesToWire(lines: readonly BlameLine[]): BlameWireLine[] {
+  return lines.map((line) => ({
+    lineNumber: line.lineNumber,
+    hash: line.hash,
+    message: line.message,
+    authorName: line.authorName,
+    ...(line.authorUserId === undefined ? {} : { authorUserId: line.authorUserId.value }),
+    authoredAt: line.authoredAt.toISOString(),
+    content: line.content,
+  }));
+}
+
+/**
+ * Maps the domain's changed files to their wire shape, where the change kind is named `status` as
+ * the REST contract names it, and a rename's previous path is carried only when there is one.
+ *
+ * @param files - The changed files, in path order.
+ * @returns The wire-shaped files, in the same order.
+ */
+export function mapChangedFilesToWire(files: readonly GitChangedFile[]): ChangedFileWire[] {
+  return files.map((file) => ({
+    path: file.path,
+    ...(file.oldPath === undefined ? {} : { oldPath: file.oldPath }),
+    status: file.changeType,
   }));
 }

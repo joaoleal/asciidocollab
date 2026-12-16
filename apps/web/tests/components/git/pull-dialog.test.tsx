@@ -26,7 +26,7 @@ jest.mock('@/components/avatar', () => ({
 }));
 
 const COMMITS: CommitDto[] = [
-  { hash: 'abc1234567890', message: 'Fix the intro section', authorUserId: 'user1', authoredAt: '2026-08-20T00:00:00.000Z' },
+  { hash: 'abc1234567890', message: 'Fix the intro section', authorUserId: 'user1', authorName: 'Test Author', authoredAt: '2026-08-20T00:00:00.000Z' },
 ];
 
 function renderDialog(overrides: Partial<{ onOpenChange: (open: boolean) => void; onConfirmed: (result: unknown) => void }> = {}) {
@@ -112,10 +112,35 @@ describe('PullDialog preview', () => {
     });
     renderDialog();
 
-    const caution = await screen.findByText(/may change files that are currently open for live editing/i);
+    const caution = await screen.findByText(/update live in every editor that has them open/i);
     // The caution banner must carry the `border` width utility, not just a border color — without it
     // the border renders zero-width (invisible) under Tailwind v4.
-    expect(caution.closest('div')).toHaveClass('border');
+    expect(caution.closest('div.border')).toBeInTheDocument();
+  });
+
+  test('the open-files caution says what happens to uncommitted edits and how to take it back', async () => {
+    mockGetPullPreview.mockResolvedValue({ incomingCommits: COMMITS, changedPaths: ['a.adoc'], affectsOpenFiles: true });
+    renderDialog();
+
+    const caution = await screen.findByRole('note', { name: 'What pulling does to open documents' });
+    expect(caution).toHaveTextContent(/uncommitted edits are kept: they are set aside, pinned to an undo point/i);
+    expect(caution).toHaveTextContent(/Undo, offered right after the pull, restores the exact previous content/i);
+  });
+
+  test('the open-files caution names each open document and who has it open', async () => {
+    mockGetPullPreview.mockResolvedValue({ incomingCommits: COMMITS, changedPaths: ['a.adoc'], affectsOpenFiles: true });
+    render(
+      <PullDialog
+        projectId="proj1"
+        open
+        onOpenChange={jest.fn()}
+        onConfirmed={jest.fn()}
+        openDocuments={{ loading: false, documents: [{ path: 'a.adoc', openBy: ['you', 'Alice'] }] }}
+      />,
+    );
+
+    const caution = await screen.findByRole('note', { name: 'What pulling does to open documents' });
+    expect(caution).toHaveTextContent('a.adoc— open by you and Alice');
   });
 
   test('does not show the open-files caution when affectsOpenFiles is false', async () => {
@@ -127,7 +152,7 @@ describe('PullDialog preview', () => {
     renderDialog();
 
     await screen.findByText('Fix the intro section');
-    expect(screen.queryByText(/may change files that are currently open for live editing/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('note', { name: 'What pulling does to open documents' })).not.toBeInTheDocument();
   });
 
   test('renders an alert for a failed preview load', async () => {
@@ -299,6 +324,7 @@ describe('describePullFailure', () => {
     ['insufficient_role', 'You need editor access to pull.'],
     ['git_worker_unavailable', 'The git service is unavailable. Try again shortly.'],
     ['repository_not_connected', 'This project has no connected repository.'],
+    ['git_operation_in_progress', 'Another git operation is still running, so the pull did not start. Pull again when it finishes — nothing was lost.'],
     ['some_unmapped_code', "Couldn't start the pull."],
   ])('maps %s to %s', (code, expectedMessage) => {
     expect(describePullFailure(new ApiError(409, code, 'server said so'))).toBe(expectedMessage);

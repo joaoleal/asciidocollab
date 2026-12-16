@@ -16,6 +16,8 @@ import type {
   GitRepositoryRepository,
   GitOperationRepository,
   GitCredentialStore,
+  RepositoryWebhookRepository,
+  WebhookProviderAdapterRegistry,
   TemplateRepository,
   AssetRepository,
   AuditLogRepository,
@@ -172,6 +174,14 @@ export interface AppContainer {
      * dedicated `git.oauth.stateEncryptionKey` (never the session or credential encryption key).
      */
     gitOAuthStateEncryption: SessionEncryption;
+    /**
+     * Each connected repository's provider-webhook record and its encrypted signing secret. Read by
+     * the public delivery endpoint to verify a signature; written only by the git-worker. Undefined
+     * when no Prisma client is configured.
+     */
+    repositoryWebhookRepository: RepositoryWebhookRepository | undefined;
+    /** Per-provider signature verification and payload parsing for inbound webhook deliveries. */
+    webhookProviderAdapters: WebhookProviderAdapterRegistry;
   };
 }
 
@@ -198,7 +208,7 @@ export async function buildServer(overrides?: Partial<AppContainer>) {
     trustProxy: appConfig.api.trustProxy,
     logger: {
       level: 'info',
-      redact: ['req.headers.cookie', 'req.body.password', 'req.body.currentPassword', 'req.body.newPassword', 'req.body.token', 'req.body.email'],
+      redact: ['req.headers.cookie', 'req.body.password', 'req.body.currentPassword', 'req.body.newPassword', 'req.body.token', 'req.body.email', 'req.body.accountUsername'],
     },
   });
 
@@ -367,6 +377,8 @@ declare module 'fastify' {
       activeCloneRegistry: ActiveCloneRegistry;
       gitCredentialStore: GitCredentialStore | undefined;
       gitOAuthStateEncryption: SessionEncryption;
+      repositoryWebhookRepository: RepositoryWebhookRepository | undefined;
+      webhookProviderAdapters: WebhookProviderAdapterRegistry;
     };
   }
 }

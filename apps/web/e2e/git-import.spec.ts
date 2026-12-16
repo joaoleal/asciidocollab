@@ -36,7 +36,11 @@ test.describe('Git import — a remote repository clones into a new project the 
 
     // It carries a real, connected repository — not a placeholder — with a resolved branch and a
     // normal, caught-up sync state.
-    await expect(page.locator('[title="Current branch"]')).toBeVisible({ timeout: 15_000 });
+    // The branch switcher names the checked-out branch (its label carries the name as a title only
+    // once the branch has resolved — it reads "Loading…" with no title before that).
+    const branchSwitcher = page.getByRole('button', { name: 'Switch branch' });
+    await expect(branchSwitcher).toBeVisible({ timeout: 15_000 });
+    await expect(branchSwitcher.locator('span[title]')).toHaveAttribute('title', /\S/, { timeout: 15_000 });
     await expect(page.getByText('Up to date', { exact: true })).toBeVisible({ timeout: 20_000 });
   });
 

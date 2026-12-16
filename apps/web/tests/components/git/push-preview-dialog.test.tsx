@@ -24,7 +24,7 @@ jest.mock('@/components/avatar', () => ({
 }));
 
 const COMMITS: CommitDto[] = [
-  { hash: 'abc1234567890', message: 'Add a new section', authorUserId: 'user1', authoredAt: '2026-08-20T00:00:00.000Z' },
+  { hash: 'abc1234567890', message: 'Add a new section', authorUserId: 'user1', authorName: 'Test Author', authoredAt: '2026-08-20T00:00:00.000Z' },
 ];
 
 function renderDialog(overrides: Partial<{ onOpenChange: (open: boolean) => void }> = {}) {

@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getBehindAhead } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
+import { startVisibleInterval } from '@/lib/visible-interval';
 import type { BehindAheadDto } from '@asciidocollab/shared';
 
 /**
@@ -110,10 +111,11 @@ export function useBehindAhead(projectId: string, enabled: boolean = true): UseB
     hasLoadedOnce.current = false;
     let active = true;
     void load(() => active);
-    const timer = setInterval(() => void load(() => active), POLL_INTERVAL_MS);
+    // Polls only while the tab is visible; a hidden tab sends nothing and re-reads on its return.
+    const stopPolling = startVisibleInterval(() => void load(() => active), POLL_INTERVAL_MS);
     return () => {
       active = false;
-      clearInterval(timer);
+      stopPolling();
     };
   }, [load, enabled]);
 

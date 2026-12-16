@@ -5,7 +5,9 @@ import {
   AuthenticationFailedError,
   GitCommandFailedError,
   NonFastForwardError,
+  RemoteAccessDeniedError,
   RemoteAlreadyInitializedError,
+  RemoteRepositoryNotFoundError,
   RepositoryTooLargeError,
   RepositoryUnreachableError,
   type ClonedFileEntry,
@@ -13,6 +15,7 @@ import {
   type GitCloneInput,
   type GitFetchInput,
   type GitFetchResult,
+  type GitPublishedFetchResult,
   type GitInitializeError,
   type GitInitializeInput,
   type GitInitializeOutcome,
@@ -20,19 +23,23 @@ import {
   type GitPushInput,
   type GitPushResult,
   type GitRemoteAccessCheck,
+  type GitRemoteBranchListing,
   type ProjectId,
+  type ProjectRepository,
   type Result,
 } from '@asciidocollab/domain';
-import { assertRemoteHostAllowed, type HostAddressResolver } from './egress-allowlist.js';
+import { type HostAddressResolver } from './egress-allowlist.js';
+import { RemoteEgressGuard } from './remote-egress-guard.js';
 import {
-  CREDENTIAL_USERNAME,
   SERVICE_COMMIT_IDENTITY,
   deriveLfsEndpoint,
   escapesWorkingRoot,
   readRevParseAnswer,
+  toEgressRefusal,
   toFetchFailure,
 } from './git-command-helpers.js';
 import { guessMimeType } from './guess-mime-type.js';
+import { parseLsRemoteBranches } from './output-parsers.js';
 import { declaresLfsFilter } from './lfs-pointer.js';
 import { writeManagedGitignore } from './managed-gitignore.js';
 import { measureWorkingTreeSizeBytes, repoSizeExceedsLimit } from './repo-size.js';
@@ -68,18 +75,26 @@ function toCloneFailure(
 }
 
 /**
- * Maps a failure from {@link RemoteOps.checkRemoteAccess}'s `ls-remote` probe to this port's
- * narrower error union (no `GitCommandFailedError` case exists here). A failure this runner cannot
- * positively classify as a rejected credential is treated as the remote being unreachable — the
- * conservative default, since an unclassified failure gives no evidence the credential was ever
- * actually evaluated.
+ * Maps a failure from an `ls-remote` probe ({@link RemoteOps.checkRemoteAccess},
+ * {@link RemoteOps.listRemoteBranches}) to this port's narrower error union (no
+ * `GitCommandFailedError` case exists here), using the finer refusal reading where there is one: a
+ * token the host refused permission to becomes a `RemoteAccessDeniedError`, and a host reporting no
+ * repository at the URL a `RemoteRepositoryNotFoundError` — each a subclass of the coarse error, so
+ * callers that only know the coarse kinds are unaffected. A failure this runner cannot positively
+ * classify as a rejected credential is treated as the remote being unreachable — the conservative
+ * default, since an unclassified failure gives no evidence the credential was ever actually
+ * evaluated.
  *
  * @param error - The failure thrown by the underlying probe.
  * @returns The typed error the port surfaces for the failure.
  */
 function toRemoteAccessFailure(error: unknown): RepositoryUnreachableError | AuthenticationFailedError {
-  if (error instanceof GitProcessError && error.networkFailureKind === 'authentication-failed') {
-    return new AuthenticationFailedError();
+  if (error instanceof GitProcessError) {
+    // The finer refusal reading wins: a 403 is also a coarse `authentication-failed`, but "the token
+    // lacks access" is advice the user can act on where "the token was rejected" misleads.
+    if (error.remoteRefusalKind === 'access-denied') return new RemoteAccessDeniedError();
+    if (error.networkFailureKind === 'authentication-failed') return new AuthenticationFailedError();
+    if (error.remoteRefusalKind === 'repository-not-found') return new RemoteRepositoryNotFoundError();
   }
   return new RepositoryUnreachableError();
 }
@@ -123,6 +138,23 @@ function toInitializeFailure(
     if (error.networkFailureKind === 'authentication-failed') return new AuthenticationFailedError();
   }
   return new GitCommandFailedError('The project could not be initialized and published.');
+}
+
+/**
+ * Names the branch a fresh clone checked out, or null when it checked out nothing because the
+ * remote's `HEAD` points at a branch that does not exist (an unborn `HEAD` in the clone). Only that
+ * case reads as null: any other failure of the follow-up read still throws.
+ */
+async function readCheckedOutBranch(workingDirectory: string): Promise<string | null> {
+  try {
+    await runGitCommand(workingDirectory, { command: 'rev-parse', flags: ['--verify', '--quiet', 'HEAD'] });
+  } catch (error) {
+    // `--verify --quiet` exits 1, silently, exactly when `HEAD` resolves to no commit.
+    if (error instanceof GitProcessError && error.exitCode === 1) return null;
+    throw error;
+  }
+  const output = await runGitCommand(workingDirectory, { command: 'rev-parse', flags: ['--abbrev-ref', 'HEAD'] });
+  return readRevParseAnswer(output.stdout);
 }
 
 /**
@@ -212,33 +244,71 @@ export class RemoteOps {
    *   overridden by tests, the same seam `assertRemoteHostAllowed` itself already exposes.
    * @param maxRepoSizeMB - Maximum repository size, in megabytes, {@link RemoteOps.clone} enforces
    *   against the cloned working tree (`git.maxRepoSizeMB`).
+   * @param projectRepository - Reads the project row whose `gitIgnorePatterns`
+   *   {@link RemoteOps.initializeAndPublish} merges into the managed `.gitignore` it writes. Optional
+   *   so a test exercising unrelated behavior need not construct one; the composition root always
+   *   supplies the real one. When omitted, the patterns are UNKNOWN rather than empty — the write
+   *   then preserves whatever user block the working tree's `.gitignore` already holds (see
+   *   {@link RemoteOps.readProjectIgnorePatterns}).
+   * @param loopbackExemptHosts - Allowlisted hosts permitted to resolve to loopback — a local
+   *   development git server only (see `assertRemoteHostAllowed`). Empty by default.
+   * @param egressGuard - The egress decision shared with the other network-facing ops; built from
+   *   the three egress parameters above (user-named Data Center servers off) when omitted.
    */
   constructor(
     private readonly storageRoot: string,
-    private readonly allowedHosts: readonly string[],
-    private readonly resolveHost: HostAddressResolver | undefined,
+    allowedHosts: readonly string[],
+    resolveHost: HostAddressResolver | undefined,
     private readonly maxRepoSizeMB: number,
-  ) {}
+    private readonly projectRepository?: ProjectRepository,
+    loopbackExemptHosts: readonly string[] = [],
+    egressGuard?: RemoteEgressGuard,
+  ) {
+    this.egressGuard = egressGuard ?? new RemoteEgressGuard({ allowedHosts, resolveHost, loopbackExemptHosts });
+  }
+
+  private readonly egressGuard: RemoteEgressGuard;
 
   /**
-   * Gates a git network operation on the configured egress allowlist, resolving `remoteUrl`'s
-   * host and rejecting before any `git` process is spawned when that host is not allowed, or
-   * resolves to a private/link-local address (closing a DNS-rebinding path around an otherwise
-   * allowlisted hostname).
+   * Reads the project's persisted maintainer-editable ignore patterns — the ones the owner-gated
+   * `PUT /api/projects/:id/git-ignore-patterns` route stores on the project and that the managed
+   * `.gitignore`'s user section is built from. Returns the three-state value
+   * {@link writeManagedGitignore} takes: the patterns, `null` when the project genuinely has none
+   * recorded, or `undefined` when they are UNKNOWN here — no repository was injected, or the project
+   * row is gone — so the write preserves any user block already in the file rather than emptying it.
    *
-   * This validates the resolved address at check time only — it does not pin the connection
-   * `git` itself makes moments later to that exact address (see `assertRemoteHostAllowed`'s own
-   * documentation of this residual, accepted TOCTOU window). Every call site below invokes this
-   * immediately before its first network `git` command, which minimizes — but, short of forcing
-   * `git`'s own connection to the validated address, cannot close — that window.
+   * A repository read that THROWS is deliberately not caught: publishing a working tree whose
+   * `.gitignore` is missing patterns the owner asked for would commit and push content they excluded,
+   * so a failed read fails the initialize (its caller's `.git` teardown leaves the project cleanly
+   * retryable) rather than publishing the wrong thing.
+   *
+   * @param projectId - The project whose patterns to read.
+   * @returns The patterns, null when none are recorded, or undefined when they cannot be known.
+   */
+  private async readProjectIgnorePatterns(projectId: ProjectId): Promise<string | null | undefined> {
+    if (!this.projectRepository) return undefined;
+    const project = await this.projectRepository.findById(projectId);
+    if (project === null) return undefined;
+    return project.gitIgnorePatterns;
+  }
+
+  /**
+   * Gates a git network operation on the egress policy before any `git` process is spawned (see
+   * {@link RemoteEgressGuard}): the administrator allowlist with its private-address refusal, or —
+   * for a connection that named its Bitbucket Data Center server — that server's narrow exemption,
+   * which also proves the server is Bitbucket.
+   *
+   * On the allowlist path the resolved address is checked, not pinned (the residual DNS-rebinding
+   * window `assertRemoteHostAllowed` documents). On the user-server path the returned config pins
+   * git's own connection to the vetted addresses, closing that window for git itself.
    *
    * @param remoteUrl - The remote URL the caller is about to contact.
-   * @returns Resolves if the remote is allowed to be contacted; otherwise rejects.
-   * @throws {RemoteHostNotAllowedError} If the remote host is not allowlisted, or resolves to a
-   *   private/link-local address.
+   * @param serverUrl - The Data Center server the connection named, or null/undefined for none.
+   * @returns The `key=value` git config entries every network `git` call of this operation carries.
+   * @throws {RemoteHostNotAllowedError} If the remote is refused.
    */
-  async assertRemoteAllowed(remoteUrl: string): Promise<void> {
-    await assertRemoteHostAllowed(remoteUrl, this.allowedHosts, this.resolveHost);
+  async assertRemoteAllowed(remoteUrl: string, serverUrl?: string | null): Promise<readonly string[]> {
+    return this.egressGuard.admitGitRemote(remoteUrl, serverUrl);
   }
 
   /**
@@ -254,10 +324,11 @@ export class RemoteOps {
   async checkRemoteAccess(
     check: GitRemoteAccessCheck,
   ): Promise<Result<void, RepositoryUnreachableError | AuthenticationFailedError>> {
+    let pin: readonly string[];
     try {
-      await this.assertRemoteAllowed(check.remoteUrl);
-    } catch {
-      return { success: false, error: new RepositoryUnreachableError() };
+      pin = await this.assertRemoteAllowed(check.remoteUrl, check.serverUrl);
+    } catch (error) {
+      return { success: false, error: toEgressRefusal(error) };
     }
 
     const scratchDirectory = await mkdtemp(path.join(tmpdir(), 'git-worker-remote-check-'));
@@ -265,9 +336,47 @@ export class RemoteOps {
       await runGitCommand(scratchDirectory, {
         command: 'ls-remote',
         positionals: [check.remoteUrl],
-        credential: { username: CREDENTIAL_USERNAME, token: check.token },
+        config: pin,
+        credential: { username: check.username, token: check.token },
       });
       return { success: true, value: undefined };
+    } catch (error) {
+      return { success: false, error: toRemoteAccessFailure(error) };
+    } finally {
+      await rm(scratchDirectory, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * Lists a remote's branches and default branch with `git ls-remote --symref <url> HEAD
+   * refs/heads/*`, authenticated out-of-band exactly like {@link RemoteOps.checkRemoteAccess} and
+   * gated on the same {@link RemoteOps.assertRemoteAllowed} egress/SSRF check before any process is
+   * spawned. Runs in a throwaway scratch directory and materializes nothing.
+   *
+   * @param check - The remote URL and the plaintext token to list it with.
+   * @returns The remote's branches and default branch (an empty remote has no branches); or the same
+   *   refusals {@link RemoteOps.checkRemoteAccess} returns.
+   */
+  async listRemoteBranches(
+    check: GitRemoteAccessCheck,
+  ): Promise<Result<GitRemoteBranchListing, RepositoryUnreachableError | AuthenticationFailedError>> {
+    let pin: readonly string[];
+    try {
+      pin = await this.assertRemoteAllowed(check.remoteUrl, check.serverUrl);
+    } catch (error) {
+      return { success: false, error: toEgressRefusal(error) };
+    }
+
+    const scratchDirectory = await mkdtemp(path.join(tmpdir(), 'git-worker-remote-branches-'));
+    try {
+      const { stdout } = await runGitCommand(scratchDirectory, {
+        command: 'ls-remote',
+        flags: ['--symref'],
+        positionals: [check.remoteUrl, 'HEAD', 'refs/heads/*'],
+        config: pin,
+        credential: { username: check.username, token: check.token },
+      });
+      return { success: true, value: parseLsRemoteBranches(stdout) };
     } catch (error) {
       return { success: false, error: toRemoteAccessFailure(error) };
     } finally {
@@ -307,10 +416,11 @@ export class RemoteOps {
       RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError | RepositoryTooLargeError
     >
   > {
+    let pin: readonly string[];
     try {
-      await this.assertRemoteAllowed(input.remoteUrl);
-    } catch {
-      return { success: false, error: new RepositoryUnreachableError() };
+      pin = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
+    } catch (error) {
+      return { success: false, error: toEgressRefusal(error) };
     }
 
     // Clone into an isolated scratch directory first: every size/LFS/symlink check runs against it
@@ -326,19 +436,37 @@ export class RemoteOps {
           command: 'clone',
           flags: ['--quiet'],
           positionals: [input.remoteUrl, workingDirectory],
-          credential: { username: CREDENTIAL_USERNAME, token: input.token },
+          config: pin,
+          credential: { username: input.username, token: input.token },
         });
       } catch (error) {
         return { success: false, error: toCloneFailure(error) };
       }
 
-      const defaultBranchOutput = await runGitCommand(workingDirectory, {
-        command: 'rev-parse',
-        flags: ['--abbrev-ref', 'HEAD'],
-      });
-      const defaultBranch = readRevParseAnswer(defaultBranchOutput.stdout);
+      // Null when the remote's `HEAD` names a branch that does not exist (a bare repository created
+      // with `--initial-branch=main` that only ever received another branch): the clone then checks
+      // nothing out. A requested branch can still be imported — it is the only branch there is to
+      // record as the default — but with none requested there is nothing to fall back on.
+      const remoteDefaultBranch = await readCheckedOutBranch(workingDirectory);
+      const defaultBranch = remoteDefaultBranch ?? input.branch;
+      if (defaultBranch === undefined) {
+        // An empty repository has nothing to import at all; only a remote that HAS branches can be
+        // helped by naming one.
+        const branches = await runGitCommand(workingDirectory, {
+          command: 'for-each-ref',
+          flags: ['--count=1', '--format=%(refname)', 'refs/remotes/origin/'],
+        });
+        return {
+          success: false,
+          error: new GitCommandFailedError(
+            branches.stdout.trim().length === 0
+              ? 'The repository could not be cloned.'
+              : "The remote's default branch does not exist. Choose one of its branches to import.",
+          ),
+        };
+      }
 
-      if (input.branch && input.branch !== defaultBranch) {
+      if (input.branch && input.branch !== remoteDefaultBranch) {
         try {
           await runGitCommand(workingDirectory, { command: 'checkout', positionals: [input.branch] });
         } catch {
@@ -359,8 +487,8 @@ export class RemoteOps {
             // highest-precedence command-line config level, so a cloned repo's attacker-controlled
             // `.lfsconfig` (or an `lfs.url` in `.git/config`) can never redirect this transfer — and
             // the credential below — to an internal or otherwise disallowed host.
-            config: [`lfs.url=${deriveLfsEndpoint(input.remoteUrl)}`],
-            credential: { username: CREDENTIAL_USERNAME, token: input.token },
+            config: [...pin, `lfs.url=${deriveLfsEndpoint(input.remoteUrl)}`],
+            credential: { username: input.username, token: input.token },
           });
         } catch {
           return {
@@ -423,17 +551,19 @@ export class RemoteOps {
   async push(projectId: ProjectId, input: GitPushInput): Promise<Result<GitPushResult, GitPushError>> {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
 
+    let pin: readonly string[];
     try {
-      await this.assertRemoteAllowed(input.remoteUrl);
-    } catch {
-      return { success: false, error: new RepositoryUnreachableError() };
+      pin = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
+    } catch (error) {
+      return { success: false, error: toEgressRefusal(error) };
     }
 
     try {
       await runGitCommand(cwd, {
         command: 'push',
         positionals: [input.remoteUrl, input.branch],
-        credential: { username: CREDENTIAL_USERNAME, token: input.token },
+        config: pin,
+        credential: { username: input.username, token: input.token },
       });
     } catch (error) {
       return { success: false, error: toPushFailure(error) };
@@ -480,10 +610,11 @@ export class RemoteOps {
    *    is needed.
    * 4. `git remote add origin <input.remoteUrl>` wires the remote — the URL as a positional after
    *    `--end-of-options`, with NO credential in this step (mirrors the port's documented contract).
-   * 5. {@link writeManagedGitignore} Writes the working tree's managed `.gitignore` (with no project
-   *    user patterns — see the method body's inline note) so internal platform paths such as
-   *    `.collab/` are excluded BEFORE anything is staged: this call is the only thing that
-   *    provisions that file, since nothing else runs before it on a previously non-git project.
+   * 5. {@link writeManagedGitignore} Writes the working tree's managed `.gitignore` — the internal
+   *    platform entries (`.collab/`, `*.tmp`) PLUS the project's own persisted `gitIgnorePatterns`,
+   *    read through {@link RemoteOps.readProjectIgnorePatterns} — so everything that must not be
+   *    tracked is excluded BEFORE anything is staged: this call is the only thing that provisions
+   *    that file, since nothing else runs before it on a previously non-git project.
    * 6. `git add -A` stages every file currently in the working tree. `git add -A` never stages an
    *    ignored path, so the `.gitignore` just written is what keeps `.collab/` and `*.tmp` out of
    *    the initial commit, with no additional pathspec exclusion needed here.
@@ -512,17 +643,19 @@ export class RemoteOps {
   ): Promise<Result<GitInitializeOutcome, GitInitializeError>> {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
 
+    let pin: readonly string[];
     try {
-      await this.assertRemoteAllowed(input.remoteUrl);
-    } catch {
-      return { success: false, error: new RepositoryUnreachableError() };
+      pin = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
+    } catch (error) {
+      return { success: false, error: toEgressRefusal(error) };
     }
 
     try {
       const { stdout } = await runGitCommand(cwd, {
         command: 'ls-remote',
         positionals: [input.remoteUrl],
-        credential: { username: CREDENTIAL_USERNAME, token: input.token },
+        config: pin,
+        credential: { username: input.username, token: input.token },
       });
       if (stdout.trim().length > 0) {
         return { success: false, error: new RemoteAlreadyInitializedError() };
@@ -540,11 +673,15 @@ export class RemoteOps {
         flags: ['add', 'origin'],
         positionals: [input.remoteUrl],
       });
-      // `userPatterns` is `null`: this port's input carries no project-level ignore patterns, and
-      // the security-critical job here is excluding the internal `.collab/`/`*.tmp` entries before
-      // the very first `git add -A` ever runs on this tree — the maintainer-editable user patterns
-      // are a separate concern a future write-on-every-job step will merge in.
-      await writeManagedGitignore(cwd, null);
+      // The security-critical job here is excluding the internal `.collab/`/`*.tmp` entries before
+      // the very first `git add -A` ever runs on this tree — but the owner's OWN patterns matter just
+      // as much: `PUT /api/projects/:id/git-ignore-patterns` persists them precisely so the worker
+      // merges them into this file, and publishing without them would commit and push the very paths
+      // the owner excluded. This port's `input` carries none (it is domain-owned and describes the
+      // remote), so they are read from the project row itself — the same route every other project
+      // field reaches the worker by. An UNKNOWN read (no repository injected) yields `undefined`,
+      // which preserves any user block already in the file rather than rewriting it empty.
+      await writeManagedGitignore(cwd, await this.readProjectIgnorePatterns(projectId));
       await runGitCommand(cwd, { command: 'add', flags: ['-A'] });
       await runGitCommand(cwd, {
         command: 'commit',
@@ -554,7 +691,8 @@ export class RemoteOps {
       await runGitCommand(cwd, {
         command: 'push',
         positionals: [input.remoteUrl, branch],
-        credential: { username: CREDENTIAL_USERNAME, token: input.token },
+        config: pin,
+        credential: { username: input.username, token: input.token },
       });
 
       // A successful `git push <url> <branch>` uploads the commit but does not create a
@@ -610,17 +748,19 @@ export class RemoteOps {
   ): Promise<Result<GitFetchResult, RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError>> {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
 
+    let pin: readonly string[];
     try {
-      await this.assertRemoteAllowed(input.remoteUrl);
-    } catch {
-      return { success: false, error: new RepositoryUnreachableError() };
+      pin = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
+    } catch (error) {
+      return { success: false, error: toEgressRefusal(error) };
     }
 
     try {
       await runGitCommand(cwd, {
         command: 'fetch',
         positionals: [input.remoteUrl, `+refs/heads/${input.branch}:refs/remotes/origin/${input.branch}`],
-        credential: { username: CREDENTIAL_USERNAME, token: input.token },
+        config: pin,
+        credential: { username: input.username, token: input.token },
       });
     } catch (error) {
       return { success: false, error: toFetchFailure(error) };
@@ -631,5 +771,60 @@ export class RemoteOps {
       positionals: [`refs/remotes/origin/${input.branch}`],
     });
     return { success: true, value: { remoteHead: readRevParseAnswer(remoteHeadOutput.stdout) } };
+  }
+
+  /**
+   * {@link RemoteOps.fetch} for a background status refresh, tolerating a branch the remote does not
+   * have — a branch created locally and never pushed, or one deleted on the remote since.
+   *
+   * Runs the ordinary {@link RemoteOps.fetch} first, so the common (published) case costs exactly
+   * one network round trip. Only when that fails with a NON-network `GitCommandFailedError` — the
+   * shape git's `fatal: couldn't find remote ref refs/heads/<branch>` takes — does it confirm the
+   * cause with an authenticated `git ls-remote <url> refs/heads/<branch>`, matched exactly against
+   * the listed ref names, rather than reading git's English stderr. A confirmed-absent branch then
+   * succeeds with a null `remoteHead`, after deleting any stale `refs/remotes/origin/<branch>` left
+   * by an earlier publication so the behind/ahead read reports it as unpublished instead of comparing
+   * against a commit the remote no longer has. A reachability or credential failure, an unconfirmed
+   * cause, or a failed probe all return the original fetch failure unchanged.
+   *
+   * @param projectId - The project whose working tree's remote-tracking ref to update.
+   * @param input - The remote URL, the plaintext token to authenticate with, and the branch to fetch.
+   * @returns The remote-tracking ref's new tip, or null when the remote has no such branch; the
+   *   same typed failures as {@link RemoteOps.fetch} otherwise.
+   */
+  async fetchIfPublished(
+    projectId: ProjectId,
+    input: GitFetchInput,
+  ): Promise<
+    Result<GitPublishedFetchResult, RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError>
+  > {
+    const fetched = await this.fetch(projectId, input);
+    if (fetched.success || !(fetched.error instanceof GitCommandFailedError)) return fetched;
+
+    const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
+    const remoteReference = `refs/heads/${input.branch}`;
+    try {
+      const pin = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
+      const listed = await runGitCommand(cwd, {
+        command: 'ls-remote',
+        positionals: [input.remoteUrl, remoteReference],
+        config: pin,
+        credential: { username: input.username, token: input.token },
+      });
+      // `ls-remote` patterns match by trailing path components, so decide on an exact name match.
+      const remoteHasBranch = listed.stdout
+        .split('\n')
+        .some((line) => line.slice(line.indexOf('\t') + 1) === remoteReference);
+      if (remoteHasBranch) return fetched;
+
+      await runGitCommand(cwd, {
+        command: 'update-ref',
+        flags: ['-d'],
+        positionals: [`refs/remotes/origin/${input.branch}`],
+      });
+    } catch {
+      return fetched;
+    }
+    return { success: true, value: { remoteHead: null } };
   }
 }

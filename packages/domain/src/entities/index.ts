@@ -7,6 +7,7 @@ export { Document } from './document';
 export { GitRepository } from './git-repository';
 export { GitOperation } from './git-operation';
 export { GitConflict } from './git-conflict';
+export { RepositoryWebhook } from './repository-webhook';
 export { Asset } from './asset';
 export { Template } from './template';
 export { AuditLog } from './audit-log';

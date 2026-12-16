@@ -7,52 +7,14 @@
  */
 import { useEffect, useState } from 'react';
 import { GitCommitHorizontal } from 'lucide-react';
-import { Avatar } from '@/components/avatar';
 import { formatRelativeTime } from '@/lib/format-relative-time';
 import { membersApi } from '@/lib/api/members';
 import type { CommitDto } from '@asciidocollab/shared';
-
-/** Shown for a commit whose author's git identity maps to no platform user. */
-const UNKNOWN_AUTHOR_LABEL = 'Unknown author';
+import { CommitAuthor } from './commit-author';
 
 /** The subset of a project member this list needs to resolve a commit's author. */
 interface AuthorLookup {
   displayName: string;
-}
-
-/**
- * A commit's author, resolved from `CommitDto.authorUserId` against the project's membership — the
- * same DiceBear identity (via the shared `Avatar`) shown elsewhere for a member, seeded from their
- * display name since a commit carries no `avatarKey` of its own. Falls back to a neutral placeholder
- * when the id is absent or maps to no currently-listed member.
- */
-function CommitPreviewAuthor({
-  authorUserId,
-  membersByUserId,
-}: {
-  authorUserId?: string;
-  membersByUserId: Record<string, AuthorLookup>;
-}) {
-  const member = authorUserId ? membersByUserId[authorUserId] : undefined;
-  if (!member) {
-    return (
-      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-        <span
-          aria-hidden="true"
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground"
-        >
-          —
-        </span>
-        <span className="truncate">{UNKNOWN_AUTHOR_LABEL}</span>
-      </span>
-    );
-  }
-  return (
-    <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-      <Avatar avatarKey={null} displayName={member.displayName} size={20} />
-      <span className="truncate">{member.displayName}</span>
-    </span>
-  );
 }
 
 /** One commit's row: short hash, message, author, and authored-at. Not interactive — previews only display. */
@@ -71,7 +33,10 @@ function CommitPreviewRow({
           <span className="min-w-0 flex-1 truncate text-sm">{commit.message}</span>
         </span>
         <span className="flex items-center justify-between gap-2 pl-5">
-          <CommitPreviewAuthor authorUserId={commit.authorUserId} membersByUserId={membersByUserId} />
+          <CommitAuthor
+            memberDisplayName={commit.authorUserId === undefined ? undefined : membersByUserId[commit.authorUserId]?.displayName}
+            authorName={commit.authorName}
+          />
           <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
             <span className="font-mono">{commit.hash.slice(0, 7)}</span>
             <span>{formatRelativeTime(commit.authoredAt)}</span>

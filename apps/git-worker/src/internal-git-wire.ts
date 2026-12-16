@@ -61,6 +61,8 @@ export interface HistoryWireCommit {
   readonly message: string;
   /** ID of the authoring user, when the commit's author maps to one; absent for unmapped authors. */
   readonly authorUserId?: string;
+  /** The author name git recorded (empty when it carries none). */
+  readonly authorName: string;
   /** ISO-8601 timestamp of when the commit was authored. */
   readonly authoredAt: string;
 }
@@ -69,6 +71,8 @@ export interface HistoryWireCommit {
 export interface GetHistoryWireResult {
   /** The matching commits, newest first. */
   readonly commits: readonly HistoryWireCommit[];
+  /** The opaque token that reads the next page, or null when this page is the last. */
+  readonly nextCursor: string | null;
 }
 
 /**
@@ -104,12 +108,30 @@ export interface BlameWireLine {
   readonly hash: string;
   /** The subject/summary line of that commit (may be empty). */
   readonly message: string;
+  /** The author name recorded on the line's commit, as git stores it (empty when it carries none). */
+  readonly authorName: string;
   /** ID of the authoring user, when the line's commit author maps to one; absent for unmapped authors. */
   readonly authorUserId?: string;
   /** ISO-8601 timestamp of when the line's commit was authored. */
   readonly authoredAt: string;
   /** The line's text content. */
   readonly content: string;
+}
+
+/** One changed file on the wire: the domain's `changeType` renamed to the REST contract's `status`. */
+export interface ChangedFileWire {
+  /** Repository-relative path after the change. */
+  readonly path: string;
+  /** Repository-relative path before the change, for a rename or copy. */
+  readonly oldPath?: string;
+  /** The kind of change. */
+  readonly status: string;
+}
+
+/** Wire-shaped mirror of the domain's `ListChangedFilesResult`. */
+export interface ChangedFilesWireResult {
+  /** Every changed file, in path order. */
+  readonly files: readonly ChangedFileWire[];
 }
 
 /** Wire-shaped mirror of the domain's `GetBlameResult`, its lines mapped via {@link BlameWireLine}. */

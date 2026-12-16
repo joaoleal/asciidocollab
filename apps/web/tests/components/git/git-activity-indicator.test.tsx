@@ -41,6 +41,15 @@ describe('gitActivityStyle', () => {
     expect(style?.icon).toBeDefined();
   });
 
+  test.each<GitOperationState>(['QUEUED', 'RUNNING'])(
+    'treats a %s remote refresh as background noise, not activity to announce',
+    (state) => {
+      // The git worker fetches every few seconds while a project is open; announcing each one would
+      // flash "Fetch in progress" in every member's header around the clock.
+      expect(gitActivityStyle(operation({ kind: 'FETCH', state }))).toBeNull();
+    },
+  );
+
   test.each<GitOperationState>(['SUCCEEDED', 'FAILED', 'ABORTED'])(
     'returns null for a terminal state (%s) even though this should not normally be passed in',
     (state) => {
@@ -74,5 +83,19 @@ describe('GitActivityIndicator', () => {
       />,
     );
     expect(screen.getByRole('status')).toHaveTextContent('Pull paused — conflicts');
+  });
+});
+
+describe('GitActivityIndicator in the compact header', () => {
+  test('keeps the full label as its tooltip, so the icon alone still explains itself', () => {
+    render(<GitActivityIndicator {...indicatorProperties({ activeOperation: operation({ kind: 'PUSH', state: 'RUNNING' }) })} />);
+    expect(screen.getByRole('status')).toHaveAttribute('title', 'Git activity: Push in progress');
+  });
+
+  test('shows nothing for a remote refresh', () => {
+    const { container } = render(
+      <GitActivityIndicator {...indicatorProperties({ activeOperation: operation({ kind: 'FETCH', state: 'RUNNING' }) })} />,
+    );
+    expect(container).toBeEmptyDOMElement();
   });
 });

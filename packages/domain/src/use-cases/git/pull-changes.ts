@@ -37,6 +37,7 @@ import type { RepositoryUnreachableError } from '../../errors/git/repository-unr
 import type { AuthenticationFailedError } from '../../errors/git/authentication-failed';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
 import type { GitCommandFailedError } from '../../errors/git/git-command-failed';
+import { serverUrlField } from './git-credential-identity';
 
 /**
  * The one behaviour this use case needs from a change-set landing service: apply a clean merge's
@@ -80,6 +81,16 @@ export interface PullChangesInput {
    * `GitCommandRunner.fetch` and never persisted or logged here.
    */
   readonly token: string;
+  /**
+   * The account username stored with the credential (a Bitbucket Data Center personal token's
+   * owner), or null/omitted when there is none; ignored by providers that take no account username.
+   */
+  readonly accountUsername?: string | null;
+  /**
+   * The Bitbucket Data Center server base URL stored with the credential, or null/omitted when there
+   * is none; forwarded so the runner may reach that user-named server.
+   */
+  readonly serverUrl?: string | null;
   /** Request origin, captured into audit metadata for a denial. */
   readonly context?: RequestContext;
 }
@@ -192,6 +203,8 @@ export class PullChangesUseCase {
     const fetchResult = await this.commandRunner.fetch(input.projectId, {
       remoteUrl: gitRepository.remoteUrl,
       token: input.token,
+      username: gitRepository.provider.credentialUsername(input.accountUsername),
+      ...serverUrlField(input.serverUrl),
       branch: gitRepository.currentBranch,
     });
     if (!fetchResult.success) return fetchResult;
@@ -229,9 +242,10 @@ export class PullChangesUseCase {
     // A clean merge folds the fetched remote-tracking ref into the local branch, so afterwards the
     // project is never BEHIND/DIVERGED — the remote is already incorporated. It is either level with
     // the remote (the merge fast-forwarded to `remoteHead`) or AHEAD of it, when the merge left local
-    // commits the remote lacks: most importantly a live-edit FLUSH commit, which is a local commit not
-    // yet pushed. Deriving the status from the two head positions — rather than hardcoding UP_TO_DATE —
-    // keeps a just-flushed commit visible as "ahead, needs pushing" instead of hiding it until a later
+    // commits the remote lacks: the user's own unpushed commits, folded in by a merge commit. (A pull
+    // never commits the user's uncommitted work — that is shelved and re-applied as uncommitted.)
+    // Deriving the status from the two head positions — rather than hardcoding UP_TO_DATE — keeps
+    // those commits visible as "ahead, needs pushing" instead of hiding them until a later
     // remote-status refresh recomputes AHEAD.
     const ahead = merge.value.headCommit === fetchResult.value.remoteHead ? 0 : 1;
     await this.refreshRow(gitRepository, deriveSyncStatus(0, ahead), fetchResult.value.remoteHead);

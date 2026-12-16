@@ -15,7 +15,15 @@ const PROJECT_ID = '550e8400-e29b-41d4-a716-446655440002';
 function blameData(overrides: Partial<GitWorkerBlameData> = {}): GitWorkerBlameData {
   return {
     lines: [
-      { lineNumber: 1, hash: 'abc123', message: 'Initial commit', authorUserId: ACTOR_ID, authoredAt: '2026-01-01T00:00:00.000Z', content: '= Title' },
+      {
+        lineNumber: 1,
+        hash: 'abc123',
+        message: 'Initial commit',
+        authorName: 'Jane Doe',
+        authorUserId: ACTOR_ID,
+        authoredAt: '2026-01-01T00:00:00.000Z',
+        content: '= Title',
+      },
     ],
     ...overrides,
   };
@@ -63,7 +71,15 @@ describe('GET /projects/:projectId/git/blame', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({
       lines: [
-        { lineNumber: 1, hash: 'abc123', message: 'Initial commit', authorUserId: ACTOR_ID, authoredAt: '2026-01-01T00:00:00.000Z', content: '= Title' },
+        {
+        lineNumber: 1,
+        hash: 'abc123',
+        message: 'Initial commit',
+        authorName: 'Jane Doe',
+        authorUserId: ACTOR_ID,
+        authoredAt: '2026-01-01T00:00:00.000Z',
+        content: '= Title',
+      },
       ],
     });
 
@@ -78,7 +94,16 @@ describe('GET /projects/:projectId/git/blame', () => {
           getBlame: mockGetBlame({
             ok: true,
             data: blameData({
-              lines: [{ lineNumber: 1, hash: 'e4f5a6b', message: 'Add text', authoredAt: '2026-01-02T00:00:00.000Z', content: 'text' }],
+              lines: [
+                {
+                  lineNumber: 1,
+                  hash: 'e4f5a6b',
+                  message: 'Add text',
+                  authorName: 'Outside Contributor',
+                  authoredAt: '2026-01-02T00:00:00.000Z',
+                  content: 'text',
+                },
+              ],
             }),
           }),
         },
@@ -89,6 +114,63 @@ describe('GET /projects/:projectId/git/blame', () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json().lines[0].authorUserId).toBeUndefined();
+
+    await instance.close();
+  });
+
+  test("carries each line's git author name, so an unmapped author still says who wrote the line", async () => {
+    const instance = await register(
+      buildServer({
+        role: 'viewer',
+        client: {
+          getBlame: mockGetBlame({
+            ok: true,
+            data: blameData({
+              lines: [
+                {
+                  lineNumber: 1,
+                  hash: 'e4f5a6b',
+                  message: 'Imported',
+                  authorName: 'Outside Contributor',
+                  authoredAt: '2026-01-02T00:00:00.000Z',
+                  content: 'text',
+                },
+              ],
+            }),
+          }),
+        },
+      }),
+    );
+
+    const response = await getBlame(instance, PROJECT_ID, '?path=chapters/intro.adoc');
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().lines[0].authorName).toBe('Outside Contributor');
+
+    await instance.close();
+  });
+
+  test("strips the file tree's leading slash before calling the worker, so the open file's own path blames", async () => {
+    const getBlameMock = mockGetBlame({ ok: true, data: blameData() });
+    const instance = await register(buildServer({ role: 'viewer', client: { getBlame: getBlameMock } }));
+
+    const response = await getBlame(instance, PROJECT_ID, '?path=%2Fguide.adoc');
+
+    expect(response.statusCode).toBe(200);
+    expect(getBlameMock).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID, path: 'guide.adoc' });
+
+    await instance.close();
+  });
+
+  test('rejects a path that climbs out of the repository with 400, without calling the worker', async () => {
+    const getBlameMock = mockGetBlame({ ok: true, data: blameData() });
+    const instance = await register(buildServer({ role: 'viewer', client: { getBlame: getBlameMock } }));
+
+    const response = await getBlame(instance, PROJECT_ID, '?path=%2F..%2F..%2Fetc%2Fpasswd');
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe('invalid_path');
+    expect(getBlameMock).not.toHaveBeenCalled();
 
     await instance.close();
   });

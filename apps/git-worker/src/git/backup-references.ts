@@ -6,7 +6,26 @@ import { runGitCommand } from './run-git-command.js';
  * ref per operation (`refs/adc/undo/<operationId>`). The single source of truth for everything that
  * writes, lists, or prunes those refs: `MergeConflictOps` (which pins one per pull/switch and
  * inline-prunes the rest) and the belt-and-braces `UndoReferenceSweeper` (which reclaims stragglers
- * a crash left behind). Both keep the same "exactly one retained undo point per project" invariant.
+ * a crash left behind).
+ *
+ * THE RULE both maintain is ONE-DIRECTIONAL, and stating it accurately matters because retention is
+ * driven by this listing:
+ *
+ * - A retained SNAPSHOT never exists without its backup ref. Ref-driven retention would never list a
+ *   ref-less snapshot, so it would leak forever in the shared conflict-stage root; every writer
+ *   therefore pins the ref FIRST and writes the snapshot only once the pin succeeded.
+ * - A backup ref MAY exist with no snapshot behind it. Such a ref is a RECOVERY HANDLE, not an undo
+ *   point: it keeps a commit holding the user's moved work reachable and gc-ineligible, but nothing
+ *   describes how to restore from it, so `UndoPullUseCase` will never elect it and the sweeper never
+ *   counts it as the project's retained undo point. It arises whenever work outlives its bookkeeping
+ *   — a pin whose snapshot write failed, or a ref a failure path deliberately LEAKED because it had
+ *   become the sole handle on the shelved edits. Losing the user's work is strictly worse than
+ *   carrying a handle nothing can interpret, so these are retained, never treated as garbage on
+ *   sight.
+ *
+ * Retention is therefore "at most one retained UNDO POINT per project, plus any recovery handles not
+ * yet superseded": a later content op's inline prune retires the handles once it has established an
+ * undo point of its own, and the sweeper reclaims only refs OLDER than the retained undo point.
  */
 export const BACKUP_REF_PREFIX = 'refs/adc/undo/';
 

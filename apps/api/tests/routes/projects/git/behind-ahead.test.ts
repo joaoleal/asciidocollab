@@ -13,7 +13,7 @@ const ACTOR_ID = '550e8400-e29b-41d4-a716-446655440001';
 const PROJECT_ID = '550e8400-e29b-41d4-a716-446655440002';
 
 function behindAheadData(overrides: Partial<GitWorkerBehindAheadData> = {}): GitWorkerBehindAheadData {
-  return { behind: 0, ahead: 0, ...overrides };
+  return { behind: 0, ahead: 0, published: true, ...overrides };
 }
 
 /** Builds a `getBehindAhead` fake resolving (or, for a transport failure, rejecting) with a fixed result. */
@@ -21,8 +21,18 @@ function mockGetBehindAhead(result: GitWorkerResult<GitWorkerBehindAheadData>) {
   return jest.fn(async () => result);
 }
 
-function buildServer(options: { role?: string | null; client?: Partial<GitWorkerClient> }): FastifyInstance {
-  const { role = 'viewer', client = {} } = options;
+/** The stored sync fields of the project's repository row, as the route reads them. */
+interface StoredSync {
+  syncStatus: string;
+  lastSyncAt: Date | null;
+}
+
+function buildServer(options: {
+  role?: string | null;
+  client?: Partial<GitWorkerClient>;
+  repository?: StoredSync | null;
+}): FastifyInstance {
+  const { role = 'viewer', client = {}, repository = null } = options;
   const instance = Fastify();
   instance.setErrorHandler(errorHandler);
   instance.decorate('repos', {
@@ -30,6 +40,7 @@ function buildServer(options: { role?: string | null; client?: Partial<GitWorker
       findByCompositeKey: jest.fn(async () => (role === null ? null : { role: { value: role } })),
     },
     auditLog: { save: jest.fn() },
+    gitRepository: { findByProjectId: jest.fn(async () => repository) },
   } as never);
   instance.decorate('stores', {
     gitWorkerClient: {
@@ -50,6 +61,42 @@ function getBehindAhead(app: FastifyInstance, projectId: string) {
 }
 
 describe('GET /projects/:projectId/git/behind-ahead', () => {
+  test('carries the stored sync status and last fetch time, so a poll notices a background fetch', async () => {
+    const lastSyncAt = new Date('2026-12-15T10:00:00.000Z');
+    const instance = await register(
+      buildServer({
+        role: 'viewer',
+        client: { getBehindAhead: mockGetBehindAhead({ ok: true, data: behindAheadData({ behind: 1 }) }) },
+        repository: { syncStatus: 'NEEDS_REAUTH', lastSyncAt },
+      }),
+    );
+
+    const response = await getBehindAhead(instance, PROJECT_ID);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      behind: 1,
+      ahead: 0,
+      published: true,
+      syncStatus: 'NEEDS_REAUTH',
+      lastSyncAt: lastSyncAt.toISOString(),
+    });
+
+    await instance.close();
+  });
+
+  test('reports a never-fetched repository with a null last fetch time', async () => {
+    const instance = await register(
+      buildServer({ role: 'viewer', repository: { syncStatus: 'UP_TO_DATE', lastSyncAt: null } }),
+    );
+
+    const response = await getBehindAhead(instance, PROJECT_ID);
+
+    expect(response.json()).toMatchObject({ syncStatus: 'UP_TO_DATE', lastSyncAt: null });
+
+    await instance.close();
+  });
+
   test('returns 200 with the behind/ahead counts for a viewer-tier member', async () => {
     const instance = await register(
       buildServer({
@@ -61,7 +108,28 @@ describe('GET /projects/:projectId/git/behind-ahead', () => {
     const response = await getBehindAhead(instance, PROJECT_ID);
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ behind: 2, ahead: 5 });
+    expect(response.json()).toEqual({ behind: 2, ahead: 5, published: true });
+
+    await instance.close();
+  });
+
+  test('reports a branch the remote has never had as unpublished, ahead by the commits a first push would publish', async () => {
+    const instance = await register(
+      buildServer({
+        role: 'viewer',
+        client: {
+          getBehindAhead: mockGetBehindAhead({
+            ok: true,
+            data: behindAheadData({ behind: 0, ahead: 3, published: false }),
+          }),
+        },
+      }),
+    );
+
+    const response = await getBehindAhead(instance, PROJECT_ID);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ behind: 0, ahead: 3, published: false });
 
     await instance.close();
   });

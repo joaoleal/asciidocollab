@@ -1,106 +1,108 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { HistoryPanelWithDiff } from '@/components/git/history-panel-with-diff';
-import type { DiffViewProperties } from '@/components/git/diff-view';
-import { getDiff, getHistory } from '@/lib/api/git';
+import { getFileDiff, getHistory, listChangedFiles } from '@/lib/api/git';
 import { membersApi } from '@/lib/api/members';
 import type { CommitDto } from '@asciidocollab/shared';
-
-/** Every render's props for the hosted diff view, so its `onOpenChange` seam can be driven directly. */
-const mockDiffViewRenders: DiffViewProperties[] = [];
-
-// Wraps the real `DiffView` so the integration still renders end to end while each render's props
-// stay reachable — the view itself never asks to *open*, so that half of the seam needs driving.
-jest.mock('@/components/git/diff-view', () => {
-  const actual = jest.requireActual('@/components/git/diff-view');
-  const react = jest.requireActual('react');
-  return {
-    ...actual,
-    DiffView: (properties: DiffViewProperties) => {
-      mockDiffViewRenders.push(properties);
-      return react.createElement(actual.DiffView, properties);
-    },
-  };
-});
 
 jest.mock('@/lib/api/git', () => ({
   ...jest.requireActual('@/lib/api/git'),
   getHistory: jest.fn(),
-  getDiff: jest.fn(),
+  listChangedFiles: jest.fn(),
+  getFileDiff: jest.fn(),
 }));
 
 jest.mock('@/lib/api/members', () => ({
   membersApi: { list: jest.fn() },
 }));
 
-const mockGetHistory = getHistory as jest.MockedFunction<typeof getHistory>;
-const mockGetDiff = getDiff as jest.MockedFunction<typeof getDiff>;
-const mockMembersList = membersApi.list as jest.MockedFunction<typeof membersApi.list>;
+const mockGetHistory = jest.mocked(getHistory);
+const mockListChangedFiles = jest.mocked(listChangedFiles);
+const mockGetFileDiff = jest.mocked(getFileDiff);
+const mockMembersList = jest.mocked(membersApi.list);
 
 const COMMIT: CommitDto = {
   hash: 'deadbeef00000000000000000000000000000000',
   message: 'Fix the thing',
+  authorName: 'Test Author',
   authoredAt: '2026-08-24T00:00:00.000Z',
 };
 
+function commitView(): HTMLElement | null {
+  return screen.queryByTestId('commit-diff-header');
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
-  mockDiffViewRenders.length = 0;
   mockMembersList.mockResolvedValue({ data: { members: [] } });
-  mockGetHistory.mockResolvedValue({ commits: [COMMIT] });
-  mockGetDiff.mockResolvedValue({ unified: '' });
+  mockGetHistory.mockResolvedValue({ commits: [COMMIT], nextCursor: null });
+  mockListChangedFiles.mockResolvedValue({ files: [{ path: 'doc.adoc', status: 'modified' }] });
+  mockGetFileDiff.mockResolvedValue({
+    path: 'doc.adoc',
+    status: 'modified',
+    oldContent: 'old\n',
+    newContent: 'new\n',
+    isBinary: false,
+    tooLarge: false,
+  });
 });
 
-test('selecting a commit opens its diff, mapping from the commit hash to its parent', async () => {
+test("selecting a commit opens that whole commit's changes", async () => {
   render(<HistoryPanelWithDiff projectId="proj1" open onOpenChange={jest.fn()} />);
 
-  await waitFor(() => expect(screen.getByText('Fix the thing')).toBeInTheDocument());
-  fireEvent.click(screen.getByText('Fix the thing'));
+  fireEvent.click(await screen.findByText('Fix the thing'));
+
+  await waitFor(() => expect(mockListChangedFiles).toHaveBeenCalledWith('proj1', { commit: COMMIT.hash }));
+  const header = await screen.findByTestId('commit-diff-header');
+  expect(within(header).getByText('deadbee')).toBeInTheDocument();
+  await waitFor(() =>
+    expect(mockGetFileDiff).toHaveBeenCalledWith('proj1', { path: 'doc.adoc', commit: COMMIT.hash }),
+  );
+});
+
+test("the opened commit's header names an author who is no member by the name git recorded", async () => {
+  render(<HistoryPanelWithDiff projectId="proj1" open onOpenChange={jest.fn()} />);
+
+  fireEvent.click(await screen.findByText('Fix the thing'));
+
+  const header = await screen.findByTestId('commit-diff-header');
+  expect(within(header).getByText('Test Author')).toBeInTheDocument();
+  expect(within(header).queryByText('Unknown author')).not.toBeInTheDocument();
+});
+
+test('shows no commit view until a commit is selected', async () => {
+  render(<HistoryPanelWithDiff projectId="proj1" open onOpenChange={jest.fn()} />);
+
+  await screen.findByText('Fix the thing');
+  expect(commitView()).toBeNull();
+  expect(mockListChangedFiles).not.toHaveBeenCalled();
+});
+
+test('a file-scoped history opens the commit on that file', async () => {
+  mockListChangedFiles.mockResolvedValue({
+    files: [
+      { path: 'a.adoc', status: 'modified' },
+      { path: 'doc.adoc', status: 'modified' },
+    ],
+  });
+  render(<HistoryPanelWithDiff projectId="proj1" open onOpenChange={jest.fn()} path="/doc.adoc" />);
+
+  fireEvent.click(await screen.findByText('Fix the thing'));
 
   await waitFor(() =>
-    expect(mockGetDiff).toHaveBeenCalledWith('proj1', {
-      path: undefined,
-      from: `${COMMIT.hash}^`,
-      to: COMMIT.hash,
-    }),
+    expect(mockGetFileDiff).toHaveBeenCalledWith('proj1', { path: 'doc.adoc', commit: COMMIT.hash }),
   );
-  expect(await screen.findByText('Diff')).toBeInTheDocument();
 });
 
-test('shows no diff until a commit is selected', async () => {
+test('closing the commit view leaves the history panel in place and reopens on the next selection', async () => {
   render(<HistoryPanelWithDiff projectId="proj1" open onOpenChange={jest.fn()} />);
 
-  await waitFor(() => expect(screen.getByText('Fix the thing')).toBeInTheDocument());
-  expect(screen.queryByText('Diff')).not.toBeInTheDocument();
-  expect(mockGetDiff).not.toHaveBeenCalled();
-});
+  fireEvent.click(await screen.findByText('Fix the thing'));
+  const header = await screen.findByTestId('commit-diff-header');
 
-test('closing the diff leaves the history panel in place and reopens on the next selection', async () => {
-  render(<HistoryPanelWithDiff projectId="proj1" open onOpenChange={jest.fn()} />);
-
-  await waitFor(() => expect(screen.getByText('Fix the thing')).toBeInTheDocument());
-  fireEvent.click(screen.getByText('Fix the thing'));
-  const diffDialog = await screen.findByRole('dialog', { name: /diff/i });
-
-  fireEvent.click(within(diffDialog).getByRole('button', { name: 'Close' }));
-  await waitFor(() => expect(screen.queryByText('Diff')).not.toBeInTheDocument());
+  fireEvent.click(within(header).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(commitView()).toBeNull());
   expect(screen.getByText('Fix the thing')).toBeInTheDocument();
 
   fireEvent.click(screen.getByText('Fix the thing'));
-  expect(await screen.findByText('Diff')).toBeInTheDocument();
-});
-
-test('a request to open the diff view keeps the already-selected commit', async () => {
-  render(<HistoryPanelWithDiff projectId="proj1" open onOpenChange={jest.fn()} />);
-
-  await waitFor(() => expect(screen.getByText('Fix the thing')).toBeInTheDocument());
-  fireEvent.click(screen.getByText('Fix the thing'));
-  expect(await screen.findByText('Diff')).toBeInTheDocument();
-
-  const latest = mockDiffViewRenders.at(-1);
-  await act(async () => {
-    latest?.onOpenChange(true);
-  });
-
-  expect(screen.getByText('Diff')).toBeInTheDocument();
-  expect(mockDiffViewRenders.at(-1)?.to).toBe(COMMIT.hash);
+  expect(await screen.findByTestId('commit-diff-header')).toBeInTheDocument();
 });

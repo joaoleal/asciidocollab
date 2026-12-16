@@ -120,13 +120,17 @@ export interface GitChangeReconcileResult {
  * pull is indistinguishable from one that arrived through the original import.
  *
  * Content landing is where the collaborative source of truth matters. The file store is only a
- * projection of a live document's Yjs state: writing it directly is invisible to anyone editing the
- * file live and is silently reverted by the next Yjs writeback. So for a `modified`/`renamed` file
- * whose document currently has an OPEN collaboration room, the merged content is routed through
- * {@link CollaborativeContentWriter.replaceContent} (in addition to the projection write); a document
- * with no open room, and every asset, gets the projection write alone. Whether a room is open is read
- * once, up front, via {@link CollaborationSessionRepository.findActiveDocumentIds} — never one
- * `isActive` call per change.
+ * projection of a document's Yjs state: writing it directly is invisible to anyone editing the file
+ * live and is silently reverted by the next Yjs writeback. That holds for a document with NO open room
+ * too — its persisted Yjs state outranks the file when the room next opens, so the editor would show
+ * the pre-landing text and its writeback would overwrite the landed file. So for every co-editable
+ * document a change lands into, open room or not, the merged content is routed through
+ * {@link CollaborativeContentWriter.replaceContent} (in addition to the projection write); every asset
+ * gets the projection write alone. A newly materialized document needs no routing: it has a fresh Yjs
+ * state id with no persisted state, so its first room seeds from the file. Which rooms are open is
+ * read once, up front, via {@link CollaborationSessionRepository.findActiveDocumentIds} — never one
+ * `isActive` call per change — and decides only what may land in a LIVE room (binary content and
+ * demoting renames into an open room are refused).
  *
  * A merge change-set is expected to line up with the project's `FileNode` tree, but this service never
  * throws on drift: a pull must not half-apply and then crash. A `modified`/`renamed` change whose node
@@ -145,7 +149,7 @@ export class GitChangeReconciler {
    * @param assetRepo - Writes/removes the row for every non-document file.
    * @param fileStore - Holds the projected bytes every change writes, moves, or removes.
    * @param collaborationSessionRepo - Read once to learn which documents currently have an open room.
-   * @param collaborativeContentWriter - Routes merged content into a live document's Yjs source of truth.
+   * @param collaborativeContentWriter - Routes merged content into a document's Yjs source of truth, open room or not.
    * @param logger - Optional sink for drift anomalies that must stay visible without failing the batch.
    */
   constructor(
@@ -378,9 +382,10 @@ export class GitChangeReconciler {
   }
 
   /**
-   * Writes merged content for an existing file: to the file store, and — for a document whose room is
-   * currently open — also into the collaborative source of truth so open editors see it and it
-   * survives the next writeback. A dormant document or an asset gets the projection write alone.
+   * Writes merged content for an existing file: to the file store, and — for a co-editable document,
+   * whether or not its room is currently open — also into the collaborative source of truth, so open
+   * editors see it and neither the next writeback nor the next room open (which prefers persisted Yjs
+   * state over the file) can revert it. An asset gets the projection write alone.
    *
    * Binary content targeting a path held by an OPEN document is the one case that writes NOTHING: the
    * room's own writeback owns that file and would clobber any bytes landed here on its next save, and
@@ -433,8 +438,15 @@ export class GitChangeReconciler {
     // Reached only when the change WILL apply: the projection write lands the bytes.
     await this.fileStore.write(projectId, node.path, content);
 
-    if (document && activeDocumentIds.has(document.id.value)) {
-      // Guaranteed editable text here (the binary case returned above).
+    // Every co-editable document is reconciled through the collaborative source of truth — open room or
+    // not. A dormant document still has persisted Yjs state from its last session, and the collaboration
+    // server loads that state in preference to the file when the room next opens; a projection-only
+    // landing would reopen showing the pre-landing text, and the room's write-back would then overwrite
+    // the landed file. Going through the server is also what makes this safe against a room opening
+    // mid-landing: the server owns the single in-memory copy, so the replacement either loads the
+    // dormant state itself or applies to the room that just opened — never one racing the other.
+    // Binary content is never decoded into the text (an open document's binary case returned above).
+    if (document && isCoEditableText(node.name, gitPath)) {
       const written = await this.collaborativeContentWriter.replaceContent(
         projectId,
         document.yjsStateId,
@@ -475,8 +487,7 @@ export class GitChangeReconciler {
     // reconcileRowClassification), so without this guard binary bytes would be decoded as UTF-8 and
     // written into every connected editor — mojibake. Classify text-vs-binary the SAME way the
     // reconciler tells a Document from an Asset: by name.
-    const isEditableText = isAsciiDocumentFileName(fileName) || isThemeFilePath(gitPath);
-    if (isEditableText) return false;
+    if (isCoEditableText(fileName, gitPath)) return false;
     return document !== null && activeDocumentIds.has(document.id.value);
   }
 
@@ -713,4 +724,13 @@ export class GitChangeReconciler {
 /** Turns a workspace-relative git path (no leading slash) into the leading-slash key the tree uses. */
 function toAbsolute(path: string): string {
   return `/${path}`;
+}
+
+/**
+ * Whether a file is co-editable text by the reconciler's name-based rule (an AsciiDoc or theme file) —
+ * the same rule that decides a `Document` versus an `Asset`, and so the only content ever pushed into a
+ * collaborative text.
+ */
+function isCoEditableText(fileName: string, gitPath: string): boolean {
+  return isAsciiDocumentFileName(fileName) || isThemeFilePath(gitPath);
 }

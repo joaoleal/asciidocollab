@@ -20,8 +20,8 @@ interface GitAmendBody {
  *
  * As with commit, `commit.authorUserId` is stamped from the authenticated actor rather than
  * resolved from the worker's reply — the amended commit is re-authored as the acting user (the
- * underlying use case records them as the commit's author), and the shared `CommitDto`/worker wire
- * result carry no display-name field.
+ * underlying use case records them as the commit's author), and `commit.authorName` is the display
+ * name it recorded.
  *
  * Amending a commit already pushed to the remote would rewrite shared history: the worker reports
  * this as a `CommitAlreadyPushedError` refusal, which this route maps to `409 commit_already_pushed`
@@ -89,6 +89,7 @@ export async function gitAmendRoutes(app: FastifyInstance): Promise<void> {
         hash: result.data.commit.hash,
         message: result.data.commit.message,
         authorUserId: actorId.value,
+        authorName: result.data.commit.authorName,
         authoredAt: result.data.commit.authoredAt,
       };
       return reply.status(200).send({ commit });

@@ -33,6 +33,25 @@ describe('parseBlameOutput', () => {
     expect(entries[0]).toMatchObject({ lineNumber: 1, hash: SHA1, authorEmail: 'jane@example.com', content: 'hello' });
   });
 
+  it("captures each group's author line as the entry's author name", () => {
+    const entries = parseBlameOutput(`${group(SHA1, 1, 'hello')}\n`);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].authorName).toBe('Jane Doe');
+  });
+
+  it('keeps an author name that carries inner spaces and non-ASCII characters intact', () => {
+    const text = `${SHA1} 1 1 1\nauthor Ana Maria Gonçalves\nauthor-mail <ana@example.com>\nauthor-time 1700000000\nsummary s\nfilename file.txt\n\tline\n`;
+    const entries = parseBlameOutput(text);
+    expect(entries[0].authorName).toBe('Ana Maria Gonçalves');
+    expect(entries[0].authorEmail).toBe('ana@example.com');
+  });
+
+  it("does not leak one group's author name into a following group that carries none", () => {
+    const text = `${group(SHA1, 1, 'first')}\n${group(SHA256, 2, 'second', { withAuthor: false })}\n`;
+    const entries = parseBlameOutput(text);
+    expect(entries.map((entry) => entry.authorName)).toEqual(['Jane Doe', '']);
+  });
+
   it("captures each group's summary line as the entry's commit message", () => {
     const entries = parseBlameOutput(`${group(SHA1, 1, 'hello', { summary: 'Fix the intro heading' })}\n`);
     expect(entries).toHaveLength(1);

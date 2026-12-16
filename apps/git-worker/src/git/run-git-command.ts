@@ -9,8 +9,12 @@ const execFile = promisify(execFileCallback);
 /** Generous ceiling on captured stdout/stderr — status/diff/log output can be large. */
 const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
-/** Default kill timeout for a single `git` invocation, in milliseconds. */
-const DEFAULT_TIMEOUT_MS = 60_000;
+/**
+ * Default kill timeout for a single `git` invocation, in milliseconds. Exported because it also bounds
+ * how long a lock file written by a LIVE `git` process this worker spawned can exist, which is what
+ * lets the per-job recovery step tell a crashed job's stale lock from one still in use.
+ */
+export const DEFAULT_TIMEOUT_MS = 60_000;
 
 /**
  * The global `-c` config this wrapper applies to every invocation, regardless of subcommand:
@@ -22,9 +26,13 @@ const DEFAULT_TIMEOUT_MS = 60_000;
  * parsing sees raw bytes, and tracked symlinks are never materialized as real links
  * (`core.symlinks=false`) so no checkout/merge/discard/restore read can be redirected out of the
  * working tree — git writes such an entry as a regular file holding the link-target text instead.
+ * TLS certificate verification is pinned ON (`http.sslVerify=true`) above any repository config;
+ * there is deliberately no setting that turns it off — a self-hosted server with a private CA is
+ * trusted by adding that CA instead (see {@link configureGitCaBundle}).
  */
 const SECURE_GLOBAL_CONFIG: readonly string[] = [
   '-c', 'http.followRedirects=false',
+  '-c', 'http.sslVerify=true',
   '-c', 'protocol.allow=never',
   '-c', 'protocol.file.allow=always',
   '-c', 'protocol.http.allow=always',
@@ -33,6 +41,27 @@ const SECURE_GLOBAL_CONFIG: readonly string[] = [
   '-c', 'core.quotePath=false',
   '-c', 'core.symlinks=false',
 ];
+
+/** The extra CA bundle git trusts for HTTPS remotes, or null for the system trust store alone. */
+let caBundlePath: string | null = null;
+
+/**
+ * Sets (or clears) the CA bundle every later `git` invocation trusts for HTTPS remotes, passed as a
+ * `-c http.sslCAInfo=<path>` pair — how a self-hosted server signed by an internal CA (a Bitbucket
+ * Data Center or self-managed GitLab instance, say) is made reachable WITHOUT weakening
+ * verification. Called once by the composition root from `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH`; git
+ * hands `-c` values on to `git-lfs` too, so LFS transfers trust the same bundle.
+ *
+ * @param bundlePath - Absolute path of a PEM CA bundle, or null to trust the system store alone.
+ */
+export function configureGitCaBundle(bundlePath: string | null): void {
+  caBundlePath = bundlePath === null || bundlePath.length === 0 ? null : bundlePath;
+}
+
+/** The `-c` pair trusting the configured CA bundle, or nothing when none is configured. */
+function caBundleConfig(): readonly string[] {
+  return caBundlePath === null ? [] : ['-c', `http.sslCAInfo=${caBundlePath}`];
+}
 
 /**
  * An out-of-band credential for a single `git` invocation.
@@ -107,6 +136,11 @@ export interface GitCommandSpec {
   readonly identity?: GitCommitIdentity;
   /** Overrides {@link DEFAULT_TIMEOUT_MS} for this invocation. */
   readonly timeoutMs?: number;
+  /**
+   * An alternate index file for this invocation only (`GIT_INDEX_FILE`), so a read can stage into
+   * a throwaway copy without touching the repository's real index. Code-authored paths only.
+   */
+  readonly indexFile?: string;
 }
 
 /** The captured output of a successful `git` invocation. */
@@ -135,11 +169,15 @@ export class GitProcessError extends Error {
    * @param networkFailureKind - This failure's best-effort network classification, or undefined
    *   when it doesn't match a recognized reachability/credential pattern (see
    *   {@link classifyNetworkFailure}).
+   * @param remoteRefusalKind - A finer reading of why a reached remote refused, for the callers
+   *   that can advise better than "unreachable"/"rejected" (see {@link classifyRemoteRefusal}), or
+   *   undefined when the text shows neither a permission refusal nor a missing repository.
    */
   constructor(
     message: string,
     readonly exitCode: number | null,
     readonly networkFailureKind?: NetworkFailureKind,
+    readonly remoteRefusalKind?: RemoteRefusalKind,
   ) {
     super(message);
     this.name = 'GitProcessError';
@@ -170,7 +208,8 @@ export type NetworkFailureKind = 'unreachable' | 'authentication-failed' | 'non-
 /**
  * Stderr substrings (matched case-insensitively, against English text — see this file's `LC_ALL`
  * override) that reliably indicate the remote itself could not be reached: name resolution
- * failure, connection refusal/reset/timeout, or no viable route.
+ * failure, connection refusal/reset/timeout, no viable route, or a server certificate that is not
+ * trusted.
  */
 const UNREACHABLE_PATTERNS: readonly RegExp[] = [
   /could not resolve host/i,
@@ -182,6 +221,11 @@ const UNREACHABLE_PATTERNS: readonly RegExp[] = [
   /operation timed out/i,
   /network is unreachable/i,
   /no route to host/i,
+  // The server's certificate is not trusted (typically a self-hosted server signed by an internal
+  // CA that ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH does not yet name): it cannot be reached SECURELY,
+  // and verification is never relaxed to reach it anyway.
+  /ssl certificate problem/i,
+  /server certificate verification failed/i,
 ];
 
 /**
@@ -237,6 +281,44 @@ export function classifyNetworkFailure(stderr: string): NetworkFailureKind | und
   return undefined;
 }
 
+/**
+ * A finer reading of why a remote that WAS reached refused a request, layered over
+ * {@link NetworkFailureKind} rather than replacing it: `access-denied` is a credential the host
+ * accepted as an identity but refused permission (HTTP 403 — still `authentication-failed` in the
+ * coarse classification), and `repository-not-found` is a host reporting no repository at the URL
+ * (which hosts also answer for a private repository the token cannot see).
+ */
+export type RemoteRefusalKind = 'access-denied' | 'repository-not-found';
+
+/** Stderr substrings showing the host accepted the credential's identity but denied it access. */
+const ACCESS_DENIED_PATTERNS: readonly RegExp[] = [
+  /returned error: 403\b/i,
+  /permission to \S+ denied/i,
+  /you are not allowed to (download|push|read)/i,
+];
+
+/** Stderr substrings showing the host found no repository at the requested URL. */
+const REPOSITORY_NOT_FOUND_PATTERNS: readonly RegExp[] = [
+  /repository not found/i,
+  /fatal: repository '[^'\n]*' not found/i,
+  /returned error: 404\b/i,
+];
+
+/**
+ * Classifies a failed network `git` invocation's stderr into a {@link RemoteRefusalKind}, or
+ * undefined when it shows neither. Only the callers able to word these cases better than the
+ * coarse classification consult it; every other caller keeps reading
+ * {@link GitProcessError.networkFailureKind} exactly as before.
+ *
+ * @param stderr - The failed invocation's raw stderr text.
+ * @returns The matched refusal kind, or undefined.
+ */
+export function classifyRemoteRefusal(stderr: string): RemoteRefusalKind | undefined {
+  if (ACCESS_DENIED_PATTERNS.some((pattern) => pattern.test(stderr))) return 'access-denied';
+  if (REPOSITORY_NOT_FOUND_PATTERNS.some((pattern) => pattern.test(stderr))) return 'repository-not-found';
+  return undefined;
+}
+
 const ASKPASS_SCRIPT = [
   '#!/bin/sh',
   'case "$1" in',
@@ -270,6 +352,7 @@ export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<
   const perCallConfig = (spec.config ?? []).flatMap((entry) => ['-c', entry]);
   const arguments_ = [
     ...SECURE_GLOBAL_CONFIG,
+    ...caBundleConfig(),
     ...perCallConfig,
     spec.command,
     ...(spec.flags ?? []),
@@ -287,6 +370,9 @@ export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<
     // elsewhere (porcelain/plumbing formats are locale-independent already).
     LC_ALL: 'C',
   };
+  // An inherited `GIT_SSL_NO_VERIFY` would switch certificate verification off for this child
+  // process regardless of the pinned `http.sslVerify=true`; verification is never optional here.
+  delete environment.GIT_SSL_NO_VERIFY;
 
   let askpassDirectory: string | undefined;
 
@@ -298,6 +384,10 @@ export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<
       environment.GIT_ASKPASS = askpassPath;
       environment.GIT_WORKER_ASKPASS_USERNAME = spec.credential.username;
       environment.GIT_WORKER_ASKPASS_TOKEN = spec.credential.token;
+    }
+
+    if (spec.indexFile !== undefined) {
+      environment.GIT_INDEX_FILE = spec.indexFile;
     }
 
     if (spec.identity) {
@@ -321,6 +411,7 @@ export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<
       `git ${spec.command} failed${exitCode === null ? '' : ` (exit code ${exitCode})`}`,
       exitCode,
       classifyNetworkFailure(stderrText),
+      classifyRemoteRefusal(stderrText),
     );
   } finally {
     // Best-effort memory hygiene: drop every reference to the credential so it becomes eligible

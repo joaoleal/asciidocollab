@@ -113,6 +113,7 @@ export class PreviewPushUseCase {
       hash: commit.hash,
       message: commit.message,
       authorUserId: authorUserIdByEmail.get(commit.authorEmail),
+      authorName: commit.authorName,
       authoredAt: commit.authoredAt,
     }));
 

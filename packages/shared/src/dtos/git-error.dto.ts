@@ -21,7 +21,13 @@ export type GitErrorCode =
   | 'unresolved_conflicts'
   | 'nothing_to_undo'
   | 'commit_already_pushed'
-  | 'repository_too_large';
+  | 'repository_too_large'
+  | 'remote_host_not_allowed'
+  | 'remote_access_denied'
+  | 'remote_repository_not_found'
+  | 'remote_address_not_permitted'
+  | 'datacenter_servers_disabled'
+  | 'not_bitbucket_datacenter_server';
 
 /** The exhaustive, stable set of typed git-sync error codes. */
 export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
@@ -40,6 +46,12 @@ export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
   'nothing_to_undo',
   'commit_already_pushed',
   'repository_too_large',
+  'remote_host_not_allowed',
+  'remote_access_denied',
+  'remote_repository_not_found',
+  'remote_address_not_permitted',
+  'datacenter_servers_disabled',
+  'not_bitbucket_datacenter_server',
 ];
 
 /** Narrows an arbitrary string to a {@link GitErrorCode}. */

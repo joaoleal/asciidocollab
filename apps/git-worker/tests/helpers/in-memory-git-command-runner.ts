@@ -12,25 +12,31 @@ import type {
   GitCommandFailedError,
   GitCommandRunner,
   GitCommitResult,
+  GitIndexSnapshot,
   GitCreateBranchInput,
   GitCreatedBranch,
+  GitChangedFile,
   GitDiffResult,
+  GitFileVersions,
   GitDiscardInput,
   GitFetchInput,
   GitFetchResult,
+  GitPublishedFetchResult,
   GitInitializeError,
   GitInitializeInput,
   GitInitializeOutcome,
-  GitLogEntry,
+  GitLogPage,
   GitMergeFileChange,
   GitMergeInput,
   GitMergeOutcome,
+  GitPreviewPullInput,
   GitPreviewPullResult,
   GitPreviewPushResult,
   GitPushError,
   GitPushInput,
   GitPushResult,
   GitRemoteAccessCheck,
+  GitRemoteBranchListing,
   GitResolveMergeInput,
   GitResolveMergeOutcome,
   GitRestoreOutcome,
@@ -56,6 +62,7 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     string,
     RepositoryUnreachableError | AuthenticationFailedError
   >();
+  private readonly remoteBranchListings = new Map<string, GitRemoteBranchListing>();
   private readonly clonedRepositories = new Map<string, ClonedRepository>();
   private readonly cloneFailures = new Map<
     string,
@@ -67,6 +74,7 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   private readonly initializeFailures = new Map<string, GitInitializeError>();
   private readonly fetchResults = new Map<string, GitFetchResult>();
   private readonly fetchFailures = new Map<string, FetchError>();
+  private readonly unpublishedBranchProjects = new Set<string>();
   private readonly behindAheadResults = new Map<string, GitBehindAhead>();
   private readonly behindAheadFailures = new Map<string, GitCommandFailedError>();
   private readonly mergeResults = new Map<string, GitMergeOutcome>();
@@ -89,6 +97,9 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   /** Every call made to `checkRemoteAccess`, in call order, for asserting interactions. */
   readonly remoteAccessCalls: GitRemoteAccessCheck[] = [];
 
+  /** Every call made to `listRemoteBranches`, in call order, for asserting interactions. */
+  readonly remoteBranchListCalls: GitRemoteAccessCheck[] = [];
+
   /** Every call made to `clone`, in call order, for asserting interactions. */
   readonly cloneCalls: GitCloneInput[] = [];
 
@@ -100,6 +111,9 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
 
   /** Every call made to `fetch`, in call order, for asserting interactions. */
   readonly fetchCalls: { projectId: ProjectId; input: GitFetchInput }[] = [];
+
+  /** Every call made to `fetchIfPublished`, in call order, for asserting interactions. */
+  readonly fetchIfPublishedCalls: { projectId: ProjectId; input: GitFetchInput }[] = [];
 
   /** Every call made to `getBehindAhead`, in call order, for asserting interactions. */
   readonly getBehindAheadCalls: { projectId: ProjectId; branch: string }[] = [];
@@ -127,6 +141,16 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
 
   /** Every call made to `amendCommit`, in call order, for asserting interactions. */
   readonly amendCommitCalls: { projectId: ProjectId; input: GitAmendInput }[] = [];
+
+  /** Every call made to `previewPull`, in call order, for asserting the credential it was handed. */
+  readonly previewPullCalls: { projectId: ProjectId; input: GitPreviewPullInput }[] = [];
+
+  private readonly previewPullResults = new Map<string, GitPreviewPullResult>();
+
+  /** Configures `previewPull` to answer `result` for `projectId`. */
+  seedPreviewPull(projectId: ProjectId, result: GitPreviewPullResult): void {
+    this.previewPullResults.set(projectId.value, result);
+  }
 
   /** Configures `checkRemoteAccess` to fail for a remote URL, taking priority over its default success. */
   seedRemoteAccessFailure(remoteUrl: string, error: RepositoryUnreachableError | AuthenticationFailedError): void {
@@ -176,9 +200,17 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     this.fetchFailures.set(projectId.value, error);
   }
 
-  /** Configures `getBehindAhead` to return `result` for a project. */
-  seedBehindAhead(projectId: ProjectId, result: GitBehindAhead): void {
-    this.behindAheadResults.set(projectId.value, result);
+  /** Makes `fetchIfPublished` report that the remote has no counterpart of the fetched branch. */
+  seedUnpublishedBranch(projectId: ProjectId): void {
+    this.unpublishedBranchProjects.add(projectId.value);
+  }
+
+  /**
+   * Configures `getBehindAhead` to return `result` for a project. `published` defaults to true, so a
+   * seed need only spell it out for an unpublished branch.
+   */
+  seedBehindAhead(projectId: ProjectId, result: Omit<GitBehindAhead, 'published'> & { published?: boolean }): void {
+    this.behindAheadResults.set(projectId.value, { published: true, ...result });
   }
 
   /** Configures `getBehindAhead` to fail for a project, taking priority over any seeded result. */
@@ -285,6 +317,29 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     return { success: true, value: undefined };
   }
 
+  /** Configures `listRemoteBranches` to report `listing` for a remote URL. */
+  seedRemoteBranches(remoteUrl: string, listing: GitRemoteBranchListing): void {
+    this.remoteBranchListings.set(remoteUrl, listing);
+  }
+
+  /**
+   * Records the call and reports the listing seeded for this remote URL (an empty remote when none
+   * was seeded), unless a remote-access failure was seeded for it — the two probes share failures.
+   */
+  async listRemoteBranches(
+    check: GitRemoteAccessCheck,
+  ): Promise<Result<GitRemoteBranchListing, RepositoryUnreachableError | AuthenticationFailedError>> {
+    this.remoteBranchListCalls.push(check);
+
+    const failure = this.remoteAccessFailures.get(check.remoteUrl);
+    if (failure) return { success: false, error: failure };
+
+    return {
+      success: true,
+      value: this.remoteBranchListings.get(check.remoteUrl) ?? { defaultBranch: null, branches: [] },
+    };
+  }
+
   async clone(
     input: GitCloneInput,
   ): Promise<
@@ -311,6 +366,14 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   }
 
   async unstage(): Promise<Result<void, GitCommandFailedError>> {
+    throw new Error('not used by these tests');
+  }
+
+  async captureIndex(): Promise<Result<GitIndexSnapshot, GitCommandFailedError>> {
+    throw new Error('not used by these tests');
+  }
+
+  async restoreIndex(): Promise<Result<void, GitCommandFailedError>> {
     throw new Error('not used by these tests');
   }
 
@@ -357,6 +420,28 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
 
     const failure = this.fetchFailures.get(projectId.value);
     if (failure) return { success: false, error: failure };
+
+    const result = this.fetchResults.get(projectId.value);
+    if (!result) {
+      throw new Error(`no fetch result seeded for ${projectId.value}`);
+    }
+
+    return { success: true, value: result };
+  }
+
+  /**
+   * Answers from the same seeded remote state as `fetch`: the seeded failure, else a null
+   * `remoteHead` for a project seeded via `seedUnpublishedBranch`, else the seeded fetch result.
+   */
+  async fetchIfPublished(
+    projectId: ProjectId,
+    input: GitFetchInput,
+  ): Promise<Result<GitPublishedFetchResult, FetchError>> {
+    this.fetchIfPublishedCalls.push({ projectId, input });
+
+    const failure = this.fetchFailures.get(projectId.value);
+    if (failure) return { success: false, error: failure };
+    if (this.unpublishedBranchProjects.has(projectId.value)) return { success: true, value: { remoteHead: null } };
 
     const result = this.fetchResults.get(projectId.value);
     if (!result) {
@@ -476,11 +561,19 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     return { success: true, value: outcome };
   }
 
-  async log(): Promise<Result<GitLogEntry[], GitCommandFailedError>> {
+  async log(): Promise<Result<GitLogPage, GitCommandFailedError>> {
     throw new Error('not used by these tests');
   }
 
   async diff(): Promise<Result<GitDiffResult, GitCommandFailedError>> {
+    throw new Error('not used by these tests');
+  }
+
+  async listChangedFiles(): Promise<Result<GitChangedFile[], GitCommandFailedError>> {
+    throw new Error('not used by these tests');
+  }
+
+  async readFileVersions(): Promise<Result<GitFileVersions, GitCommandFailedError>> {
     throw new Error('not used by these tests');
   }
 
@@ -505,10 +598,16 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     return { success: true, value: changes };
   }
 
-  async previewPull(): Promise<
-    Result<GitPreviewPullResult, RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError>
-  > {
-    throw new Error('not used by these tests');
+  async previewPull(
+    projectId: ProjectId,
+    input: GitPreviewPullInput,
+  ): Promise<Result<GitPreviewPullResult, RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError>> {
+    this.previewPullCalls.push({ projectId, input });
+    const result = this.previewPullResults.get(projectId.value);
+    if (!result) {
+      throw new Error(`no previewPull result seeded for ${projectId.value}`);
+    }
+    return { success: true, value: result };
   }
 
   async previewPush(): Promise<Result<GitPreviewPushResult, GitCommandFailedError>> {

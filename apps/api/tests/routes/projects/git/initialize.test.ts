@@ -54,7 +54,7 @@ function buildHarness(options: HarnessOptions = {}) {
   } = options;
 
   const savedGitRepositories: GitRepository[] = [];
-  const savedCredentials: { projectId: string; token: string; provider: string; createdByUserId: string }[] = [];
+  const savedCredentials: { projectId: string; token: string; provider: string; createdByUserId: string; accountUsername: string | null; serverUrl: string | null }[] = [];
   const enqueuedOperations: EnqueueGitOperationInput[] = [];
   const auditSave = jest.fn();
 
@@ -64,13 +64,15 @@ function buildHarness(options: HarnessOptions = {}) {
   });
   const findByProjectId = jest.fn(async () => existingRepository);
   const credentialSave = jest.fn(
-    async (projectId: ProjectId, credential: { token: string; provider: { value: string }; createdByUserId: UserId }) => {
+    async (projectId: ProjectId, credential: { token: string; provider: { value: string }; createdByUserId: UserId; accountUsername?: string | null; serverUrl?: string | null }) => {
       if (credentialSaveError) throw credentialSaveError;
       savedCredentials.push({
         projectId: projectId.value,
         token: credential.token,
         provider: credential.provider.value,
         createdByUserId: credential.createdByUserId.value,
+        accountUsername: credential.accountUsername ?? null,
+        serverUrl: credential.serverUrl ?? null,
       });
     },
   );
@@ -160,6 +162,74 @@ describe('POST /projects/:projectId/git/initialize', () => {
       kind: 'INITIALIZE',
       triggeredByUserId: expect.objectContaining({ value: ACTOR_ID }),
     });
+
+    await app.close();
+  });
+
+  it('initializes onto a self-hosted Bitbucket Data Center server, storing the account username with the token', async () => {
+    const { build, savedGitRepositories, savedCredentials } = buildHarness();
+    const app = await build();
+    const remoteUrl = 'https://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git';
+
+    const response = await initialize(app, PROJECT_ID, {
+      provider: 'bitbucket-datacenter',
+      remoteUrl,
+      token: VALID_BODY.token,
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.example.com:7990/bitbucket',
+    });
+
+    expect(response.statusCode).toBe(202);
+    expect(savedGitRepositories[0].provider.value).toBe('bitbucket-datacenter');
+    expect(savedCredentials[0]).toMatchObject({
+      provider: 'bitbucket-datacenter',
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.example.com:7990/bitbucket',
+    });
+
+    await app.close();
+  });
+
+  it.each([
+    ['no server URL', {}],
+    ['a server URL the repository is not under', { serverUrl: 'https://bitbucket.example.com:7990/other' }],
+    ['a server URL that is not text', { serverUrl: { host: 'bitbucket.example.com' } }],
+    ['a server URL that is not a URL', { serverUrl: 'bitbucket.example.com' }],
+  ])('answers 400 for a Data Center initialize with %s, before anything is written', async (_label, extra) => {
+    const { build, save, credentialSave, enqueue } = buildHarness();
+    const app = await build();
+
+    const response = await initialize(app, PROJECT_ID, {
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git',
+      token: VALID_BODY.token,
+      accountUsername: 'jsmith',
+      ...extra,
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(save).not.toHaveBeenCalled();
+    expect(credentialSave).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+
+    await app.close();
+  });
+
+  it('answers 400 for an account username git could not present, before anything is written', async () => {
+    const { build, save, credentialSave, enqueue } = buildHarness();
+    const app = await build();
+
+    const response = await initialize(app, PROJECT_ID, {
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com/scm/DOCS/handbook.git',
+      token: VALID_BODY.token,
+      accountUsername: 'js\u0000mith',
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(save).not.toHaveBeenCalled();
+    expect(credentialSave).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
 
     await app.close();
   });

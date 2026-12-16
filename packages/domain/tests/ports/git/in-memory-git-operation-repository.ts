@@ -28,6 +28,8 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
   private readonly operations = new Map<string, GitOperation>();
   private readonly insertionOrder = new Map<string, number>();
   private readonly conflicts = new Map<string, GitConflict>();
+  /** Projects whose synchronous `withGuard` action is currently in flight (the adapter's guard lock). */
+  private readonly guardedProjects = new Set<string>();
   private nextSequence = 0;
 
   /** @param clock - Time source for timestamps; defaults to the wall clock. */
@@ -38,13 +40,15 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
    * real adapter's `GitOperation_one_active_per_project` partial-unique invariant (and the port's
    * documented contract): a project that already has an active (QUEUED/RUNNING/AWAITING_CONFLICT)
    * operation rejects a second enqueue with {@link GitOperationInProgressError}, exactly as the
-   * Prisma adapter maps the Postgres P2002 unique-constraint violation.
+   * Prisma adapter maps the Postgres P2002 unique-constraint violation. Also refuses while a
+   * synchronous `withGuard` action is in flight for the project, mirroring the adapter's shared
+   * per-project guard lock.
    */
   async enqueue(input: EnqueueGitOperationInput): Promise<GitOperation> {
     const alreadyActive = [...this.operations.values()].some(
       (op) => op.projectId.value === input.projectId.value && op.isActive,
     );
-    if (alreadyActive) {
+    if (alreadyActive || this.guardedProjects.has(input.projectId.value)) {
       throw new GitOperationInProgressError();
     }
     const operation = new GitOperation(
@@ -149,7 +153,10 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
    * Runs `action` only when the project has no active operation (other than `excludeOperationId`
    * itself, when given — mirrors the Prisma adapter's `id: { not: excludeOperationId.value }`
    * exclusion so an already-claimed, `RUNNING` operation running its own use case does not conflict
-   * with itself); otherwise reports it is busy.
+   * with itself); otherwise reports it is busy. A synchronous call (no `excludeOperationId`) holds
+   * the project's guard for the whole of `action`, so a concurrent synchronous guard or enqueue on
+   * the same project is refused meanwhile — the adapter's per-project guard lease. The
+   * `excludeOperationId` path takes no guard, as the adapter's does not.
    */
   async withGuard<T>(
     projectId: ProjectId,
@@ -165,8 +172,18 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
     if (busy) {
       return { success: false, error: new GitOperationInProgressError() };
     }
-    const value = await action();
-    return { success: true, value };
+    if (excludeOperationId) {
+      return { success: true, value: await action() };
+    }
+    if (this.guardedProjects.has(projectId.value)) {
+      return { success: false, error: new GitOperationInProgressError() };
+    }
+    this.guardedProjects.add(projectId.value);
+    try {
+      return { success: true, value: await action() };
+    } finally {
+      this.guardedProjects.delete(projectId.value);
+    }
   }
 
   /** Finds the project's current active (QUEUED/RUNNING/AWAITING_CONFLICT) operation, or null. */

@@ -1,4 +1,5 @@
-import http, { type Server } from 'node:http';
+import http, { type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import https from 'node:https';
 import { spawn } from 'node:child_process';
 import { URL } from 'node:url';
 
@@ -20,6 +21,22 @@ export interface GitHttpServerOptions {
   readonly requireAuth?: { readonly username: string; readonly password: string };
   /** If set, every request is answered with a 302 redirect to this URL instead of being served. */
   readonly redirectTo?: string;
+  /**
+   * If set, a request that passes the `requireAuth` check is answered with this status instead of
+   * being served — a host that accepts the credential's identity but refuses it (403), say.
+   */
+  readonly answerAuthenticatedWith?: number;
+  /** If set, the server speaks HTTPS with this key and certificate instead of plain HTTP. */
+  readonly tls?: { readonly key: string; readonly cert: string };
+  /** The host name the returned `url` uses (the certificate's name, for a TLS server). Defaults to `127.0.0.1`. */
+  readonly urlHost?: string;
+  /** A path prefix stripped before the request reaches `git http-backend`, e.g. `/scm/DOCS`. */
+  readonly stripPathPrefix?: string;
+  /**
+   * If set, `GET /rest/api/1.0/application-properties` is answered with this status and body — a
+   * stand-in for a Bitbucket Data Center server's unauthenticated identity endpoint.
+   */
+  readonly applicationProperties?: { readonly status: number; readonly body: string };
 }
 
 /** A running instance of the test git-HTTP server. */
@@ -28,6 +45,10 @@ export interface GitHttpServer {
   readonly url: string;
   /** Every `Authorization` header value this server has observed, in request order. */
   readonly authorizationHeadersSeen: string[];
+  /** Every request path this server received, in order (the application-properties probe included). */
+  readonly requestPathsSeen: string[];
+  /** Whether any application-properties probe carried an `Authorization` header. */
+  readonly probeCarriedAuthorization: () => boolean;
   /**
    * Stops the server and releases its port.
    *
@@ -44,8 +65,17 @@ export interface GitHttpServer {
  */
 export async function startGitHttpServer(options: GitHttpServerOptions): Promise<GitHttpServer> {
   const authorizationHeadersSeen: string[] = [];
+  const requestPathsSeen: string[] = [];
+  let probeAuthorized = false;
 
-  const server: Server = http.createServer((request, response) => {
+  const handler = (request: IncomingMessage, response: ServerResponse): void => {
+    requestPathsSeen.push(request.url ?? '');
+    if (options.applicationProperties && (request.url ?? '').startsWith('/rest/api/1.0/application-properties')) {
+      if (request.headers.authorization) probeAuthorized = true;
+      response.writeHead(options.applicationProperties.status, { 'Content-Type': 'application/json' });
+      response.end(options.applicationProperties.body);
+      return;
+    }
     const authorizationHeader = request.headers.authorization;
     if (authorizationHeader) authorizationHeadersSeen.push(authorizationHeader);
 
@@ -64,7 +94,17 @@ export async function startGitHttpServer(options: GitHttpServerOptions): Promise
       }
     }
 
+    if (options.answerAuthenticatedWith !== undefined) {
+      response.writeHead(options.answerAuthenticatedWith);
+      response.end();
+      return;
+    }
+
     const requestUrl = new URL(request.url ?? '/', 'http://localhost');
+    const prefix = options.stripPathPrefix ?? '';
+    const pathInfo = prefix.length > 0 && requestUrl.pathname.startsWith(prefix)
+      ? requestUrl.pathname.slice(prefix.length)
+      : requestUrl.pathname;
     const chunks: Buffer[] = [];
     request.on('data', (chunk: Buffer) => chunks.push(chunk));
     request.on('end', () => {
@@ -74,7 +114,7 @@ export async function startGitHttpServer(options: GitHttpServerOptions): Promise
           ...process.env,
           GIT_PROJECT_ROOT: options.projectRoot,
           GIT_HTTP_EXPORT_ALL: '1',
-          PATH_INFO: requestUrl.pathname,
+          PATH_INFO: pathInfo,
           QUERY_STRING: requestUrl.search.replace(/^\?/, ''),
           REQUEST_METHOD: request.method ?? 'GET',
           GATEWAY_INTERFACE: 'CGI/1.1',
@@ -109,15 +149,21 @@ export async function startGitHttpServer(options: GitHttpServerOptions): Promise
       });
       child.stdin.end(body);
     });
-  });
+  };
+
+  const server: Server = options.tls
+    ? https.createServer({ key: options.tls.key, cert: options.tls.cert }, handler)
+    : http.createServer(handler);
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   const port = typeof address === 'object' && address !== null ? address.port : 0;
 
   return {
-    url: `http://127.0.0.1:${port}`,
+    url: `${options.tls ? 'https' : 'http'}://${options.urlHost ?? '127.0.0.1'}:${port}`,
     authorizationHeadersSeen,
+    requestPathsSeen,
+    probeCarriedAuthorization: () => probeAuthorized,
     close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
   };
 }

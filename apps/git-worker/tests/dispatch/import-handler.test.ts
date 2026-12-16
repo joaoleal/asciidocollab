@@ -9,6 +9,10 @@ import {
   Project,
   ProjectId,
   ProjectName,
+  NotBitbucketDataCenterServerError,
+  RemoteAddressNotPermittedError,
+  RemoteHostNotAllowedError,
+  UserDataCenterServersDisabledError,
   RepositoryTooLargeError,
   RepositoryUnreachableError,
   UserId,
@@ -33,6 +37,25 @@ import { FakeImportCredentialSource } from '../helpers/fake-import-credential-so
 const ACTOR_ID = UserId.create('550e8400-e29b-41d4-a716-446655440001');
 const REMOTE_URL = 'https://github.com/example/handbook.git';
 const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz1234567890';
+
+/** The provider a seeded repository link records, and the account username stored with its token (if any). */
+interface SeededCredential {
+  readonly provider: string;
+  readonly accountUsername?: string;
+  readonly remoteUrl?: string;
+  readonly serverUrl?: string;
+}
+
+/** The default seed: a GitHub token, which identifies its account by itself. */
+const GITHUB_CREDENTIAL: SeededCredential = { provider: 'github' };
+
+/** A Bitbucket Data Center personal token, stored with the account it belongs to. */
+const DATA_CENTER_CREDENTIAL: SeededCredential = {
+  provider: 'bitbucket-datacenter',
+  accountUsername: 'jsmith',
+  remoteUrl: 'https://bitbucket.corp.example/scm/DOCS/handbook.git',
+  serverUrl: 'https://bitbucket.corp.example',
+};
 
 const CLONED_REPOSITORY: ClonedRepository = {
   defaultBranch: 'main',
@@ -105,14 +128,15 @@ function buildImportOperation(projectId: ProjectId, branch: string | null = null
 function seedPendingImport(
   harness: ReturnType<typeof buildHarness>,
   projectId: ProjectId,
+  credential: SeededCredential = GITHUB_CREDENTIAL,
 ): void {
   void harness.projectRepository.save(new Project(projectId, ProjectName.create('Handbook'), null, [], null));
   void harness.gitRepositoryRepository.save(
     new GitRepository(
       GitRepositoryId.create(randomUUID()),
       projectId,
-      GitProvider.create('github'),
-      REMOTE_URL,
+      GitProvider.create(credential.provider),
+      credential.remoteUrl ?? REMOTE_URL,
       projectId.value,
       'main',
       'DISCONNECTED',
@@ -123,10 +147,23 @@ function seedPendingImport(
       ACTOR_ID,
     ),
   );
-  harness.credentialSource.seed(projectId, TOKEN);
+  harness.credentialSource.seed(projectId, TOKEN, credential.accountUsername, credential.serverUrl);
 }
 
 describe('createImportHandler', () => {
+  test('clones from Bitbucket Data Center as the account the stored personal token belongs to', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    seedPendingImport(harness, projectId, DATA_CENTER_CREDENTIAL);
+    harness.commandRunner.seedClone(DATA_CENTER_CREDENTIAL.remoteUrl ?? '', CLONED_REPOSITORY);
+
+    await harness.handler(buildImportOperation(projectId));
+
+    expect(harness.commandRunner.cloneCalls.map((call) => [call.username, call.serverUrl])).toEqual([
+      ['jsmith', 'https://bitbucket.corp.example'],
+    ]);
+  });
+
   test('happy path: succeeds, grants owner membership, and materializes the tree', async () => {
     const harness = buildHarness();
     const projectId = ProjectId.create(randomUUID());
@@ -144,7 +181,9 @@ describe('createImportHandler', () => {
     const paths = nodes.map((node) => node.path.value).toSorted();
     expect(paths).toEqual(['/', '/index.adoc']);
 
-    expect(harness.commandRunner.cloneCalls).toEqual([{ projectId, remoteUrl: REMOTE_URL, token: TOKEN, branch: undefined }]);
+    expect(harness.commandRunner.cloneCalls).toEqual([
+      { projectId, remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: undefined },
+    ]);
   });
 
   test('clone failure (repository unreachable) fails with the mapped safe code and grants no membership', async () => {
@@ -157,6 +196,33 @@ describe('createImportHandler', () => {
 
     expect(outcome).toEqual({ kind: 'failed', errorCode: 'repository_unreachable' });
     expect(await harness.projectMemberRepository.findByCompositeKey(projectId, ACTOR_ID)).toBeNull();
+  });
+
+  test('clone refused by the egress policy fails with its own code, not as an unreachable remote', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    seedPendingImport(harness, projectId);
+    harness.commandRunner.seedCloneFailure(REMOTE_URL, new RemoteHostNotAllowedError());
+
+    const outcome = await harness.handler(buildImportOperation(projectId));
+
+    expect(outcome).toEqual({ kind: 'failed', errorCode: 'remote_host_not_allowed' });
+    expect(await harness.projectMemberRepository.findByCompositeKey(projectId, ACTOR_ID)).toBeNull();
+  });
+
+  test.each([
+    [new NotBitbucketDataCenterServerError(), 'not_bitbucket_datacenter_server'],
+    [new RemoteAddressNotPermittedError(), 'remote_address_not_permitted'],
+    [new UserDataCenterServersDisabledError(), 'datacenter_servers_disabled'],
+  ])('a Data Center server refusal (%p) fails with its own code', async (error, code) => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    seedPendingImport(harness, projectId, DATA_CENTER_CREDENTIAL);
+    harness.commandRunner.seedCloneFailure(DATA_CENTER_CREDENTIAL.remoteUrl ?? '', error);
+
+    const outcome = await harness.handler(buildImportOperation(projectId));
+
+    expect(outcome).toEqual({ kind: 'failed', errorCode: code });
   });
 
   test('clone failure (authentication failed) fails with the mapped safe code and grants no membership', async () => {
@@ -244,6 +310,8 @@ describe('createImportHandler', () => {
 
     await harness.handler(buildImportOperation(projectId, 'develop'));
 
-    expect(harness.commandRunner.cloneCalls).toEqual([{ projectId, remoteUrl: REMOTE_URL, token: TOKEN, branch: 'develop' }]);
+    expect(harness.commandRunner.cloneCalls).toEqual([
+      { projectId, remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: 'develop' },
+    ]);
   });
 });

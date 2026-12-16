@@ -31,6 +31,7 @@ function entry(overrides: Partial<GitLogEntry> = {}): GitLogEntry {
     hash: '0'.repeat(40),
     message: 'a commit',
     authorEmail: 'author@example.com',
+    authorName: 'Ann Author',
     authoredAt: new Date('2026-01-01T00:00:00.000Z'),
     ...overrides,
   };
@@ -54,10 +55,12 @@ interface Harness {
 interface HarnessOptions {
   role?: string | null;
   connected?: boolean;
+  /** The provider the connected repository link records. Defaults to GitHub. */
+  provider?: string;
 }
 
 async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
-  const { role = 'editor', connected = true } = options;
+  const { role = 'editor', connected = true, provider = 'github' } = options;
 
   const memberRepo = await memberRepoWithRole(role);
   const auditRepo = new InMemoryAuditLogRepository();
@@ -70,7 +73,7 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
       new GitRepository(
         GitRepositoryId.create('550e8400-e29b-41d4-a716-446655440099'),
         PROJECT_ID,
-        GitProvider.create('github'),
+        GitProvider.create(provider),
         REMOTE_URL,
         PROJECT_ID.value,
         CURRENT_BRANCH,
@@ -84,6 +87,25 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
 }
 
 describe('PreviewPullUseCase', () => {
+  test.each([
+    ['bitbucket-datacenter', 'jsmith', 'jsmith'],
+    ['bitbucket', null, 'x-token-auth'],
+  ])('previews a %s remote (stored account username %j) presenting the token as %s', async (provider, accountUsername, expected) => {
+    const harness = await buildHarness({ provider });
+
+    await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, token: TOKEN, accountUsername });
+
+    expect(harness.commandRunner.previewPullCalls.map((call) => call.input.username)).toEqual([expected]);
+  });
+
+  test('previews a Bitbucket Data Center remote carrying the stored server URL', async () => {
+    const harness = await buildHarness({ provider: 'bitbucket-datacenter' });
+
+    await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, token: TOKEN, serverUrl: 'https://bitbucket.corp.example' });
+
+    expect(harness.commandRunner.previewPullCalls.map((call) => call.input.serverUrl)).toEqual(['https://bitbucket.corp.example']);
+  });
+
   test('previews the incoming commits and changed paths, passing the remote/token/branch through', async () => {
     const harness = await buildHarness();
     harness.commandRunner.seedPreviewPull(PROJECT_ID, {
@@ -100,7 +122,10 @@ describe('PreviewPullUseCase', () => {
     expect(result.value.changedPaths).toEqual(['chapters/intro.adoc']);
 
     expect(harness.commandRunner.previewPullCalls).toEqual([
-      { projectId: PROJECT_ID, input: { remoteUrl: REMOTE_URL, token: TOKEN, branch: CURRENT_BRANCH } },
+      {
+        projectId: PROJECT_ID,
+        input: { remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: CURRENT_BRANCH },
+      },
     ]);
   });
 
@@ -143,6 +168,21 @@ describe('PreviewPullUseCase', () => {
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.value.incomingCommits[0].authorUserId).toBeUndefined();
+  });
+
+  test('keeps the author name git recorded, so an author who is not a user can still be named', async () => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedPreviewPull(PROJECT_ID, {
+      incoming: [entry({ hash: 'c1', authorEmail: 'unmapped@example.com', authorName: 'Omar Reviewer' })],
+      changedPaths: [],
+    });
+
+    const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, token: TOKEN });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.value.incomingCommits[0].authorUserId).toBeUndefined();
+    expect(result.value.incomingCommits[0].authorName).toBe('Omar Reviewer');
   });
 
   test('a VIEWER is denied with InsufficientRoleError, and the runner is never called', async () => {

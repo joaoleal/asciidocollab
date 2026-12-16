@@ -6,8 +6,14 @@ import {
   ProjectId,
   UserId,
 } from '@asciidocollab/domain';
-import type { HistoryCommit } from '@asciidocollab/domain';
-import { mapGitRepositoryToWire, mapHistoryCommitsToWire, mapOperationId } from '../src/git-wire-mappers.js';
+import type { BlameLine, HistoryCommit } from '@asciidocollab/domain';
+import {
+  mapBlameLinesToWire,
+  mapChangedFilesToWire,
+  mapGitRepositoryToWire,
+  mapHistoryCommitsToWire,
+  mapOperationId,
+} from '../src/git-wire-mappers.js';
 
 describe('mapOperationId', () => {
   // The regression this closes: GitOperationId (a Uuid subclass) defines no toJSON, so handing a
@@ -117,6 +123,7 @@ describe('mapHistoryCommitsToWire', () => {
         hash: 'a1b2c3d',
         message: 'Add chapter one',
         authorUserId: UserId.create('990e8400-e29b-41d4-a716-446655440040'),
+        authorName: 'Ada Lovelace',
         authoredAt: new Date('2026-01-03T04:05:06.000Z'),
       },
     ];
@@ -130,17 +137,19 @@ describe('mapHistoryCommitsToWire', () => {
         hash: 'a1b2c3d',
         message: 'Add chapter one',
         authorUserId: '990e8400-e29b-41d4-a716-446655440040',
+        authorName: 'Ada Lovelace',
         authoredAt: '2026-01-03T04:05:06.000Z',
       },
     ]);
     expect(JSON.stringify(roundTripped)).not.toContain('_value');
   });
 
-  it('omits authorUserId entirely when the author is unmapped', () => {
+  it('omits authorUserId entirely when the author is unmapped, keeping the recorded author name', () => {
     const commits: readonly HistoryCommit[] = [
       {
         hash: 'e4f5a6b',
         message: 'Fix typo',
+        authorName: 'Omar Reviewer',
         authoredAt: new Date('2026-02-14T09:00:00.000Z'),
       },
     ];
@@ -148,18 +157,19 @@ describe('mapHistoryCommitsToWire', () => {
     const mapped = mapHistoryCommitsToWire(commits);
 
     expect(mapped).toEqual([
-      { hash: 'e4f5a6b', message: 'Fix typo', authoredAt: '2026-02-14T09:00:00.000Z' },
+      { hash: 'e4f5a6b', message: 'Fix typo', authorName: 'Omar Reviewer', authoredAt: '2026-02-14T09:00:00.000Z' },
     ]);
     expect(Object.prototype.hasOwnProperty.call(mapped[0], 'authorUserId')).toBe(false);
   });
 
   it('preserves the given order across multiple commits', () => {
     const commits: readonly HistoryCommit[] = [
-      { hash: 'first', message: 'newest', authoredAt: new Date('2026-03-03T00:00:00.000Z') },
+      { hash: 'first', message: 'newest', authorName: 'Newest Author', authoredAt: new Date('2026-03-03T00:00:00.000Z') },
       {
         hash: 'second',
         message: 'oldest',
         authorUserId: UserId.create('990e8400-e29b-41d4-a716-446655440041'),
+        authorName: 'Oldest Author',
         authoredAt: new Date('2026-03-01T00:00:00.000Z'),
       },
     ];
@@ -168,5 +178,81 @@ describe('mapHistoryCommitsToWire', () => {
 
     expect(mapped.map((commit) => commit.hash)).toEqual(['first', 'second']);
     expect(mapped[1].authorUserId).toBe('990e8400-e29b-41d4-a716-446655440041');
+  });
+});
+
+describe('mapBlameLinesToWire', () => {
+  it("serializes each line to plain strings and carries the commit's git author name", () => {
+    const lines: readonly BlameLine[] = [
+      {
+        lineNumber: 1,
+        hash: 'a1b2c3d',
+        message: 'Write the intro',
+        authorName: 'Jane Doe',
+        authorUserId: UserId.create('990e8400-e29b-41d4-a716-446655440050'),
+        authoredAt: new Date('2026-01-03T04:05:06.000Z'),
+        content: '= Title',
+      },
+    ];
+
+    // Serialized exactly as the RPC response body is, so a value object leaking through as
+    // `{"_value": ...}` would show up here rather than only on the wire.
+    const body = JSON.stringify(mapBlameLinesToWire(lines));
+    const roundTripped: unknown = JSON.parse(body);
+
+    expect(body).not.toContain('_value');
+
+    expect(roundTripped).toEqual([
+      {
+        lineNumber: 1,
+        hash: 'a1b2c3d',
+        message: 'Write the intro',
+        authorName: 'Jane Doe',
+        authorUserId: '990e8400-e29b-41d4-a716-446655440050',
+        authoredAt: '2026-01-03T04:05:06.000Z',
+        content: '= Title',
+      },
+    ]);
+  });
+
+  it('keeps the git author name but omits authorUserId for an author who maps to no platform user', () => {
+    const lines: readonly BlameLine[] = [
+      {
+        lineNumber: 2,
+        hash: 'e4f5a6b',
+        message: 'Imported',
+        authorName: 'Outside Contributor',
+        authoredAt: new Date('2026-02-14T09:00:00.000Z'),
+        content: 'text',
+      },
+    ];
+
+    const mapped = mapBlameLinesToWire(lines);
+
+    expect(mapped).toEqual([
+      {
+        lineNumber: 2,
+        hash: 'e4f5a6b',
+        message: 'Imported',
+        authorName: 'Outside Contributor',
+        authoredAt: '2026-02-14T09:00:00.000Z',
+        content: 'text',
+      },
+    ]);
+    expect(Object.prototype.hasOwnProperty.call(mapped[0], 'authorUserId')).toBe(false);
+  });
+});
+
+describe('mapChangedFilesToWire', () => {
+  it("renames each file's change kind to the wire's status, keeping a rename's previous path", () => {
+    expect(
+      mapChangedFilesToWire([
+        { path: 'a.adoc', changeType: 'removed' },
+        { path: 'new.adoc', oldPath: 'old.adoc', changeType: 'renamed' },
+      ]),
+    ).toEqual([
+      { path: 'a.adoc', status: 'removed' },
+      { path: 'new.adoc', oldPath: 'old.adoc', status: 'renamed' },
+    ]);
   });
 });

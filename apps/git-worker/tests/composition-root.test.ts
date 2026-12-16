@@ -9,10 +9,21 @@ import {
   ProjectMember,
   RepositoryAlreadyConnectedError,
   RepositoryUnreachableError,
+  RemoteAccessDeniedError,
+  RepositoryNotConnectedError,
+  ValidationError,
   Role,
   UserId,
 } from '@asciidocollab/domain';
-import { compositionRoot, createConnectOpFunction } from '../src/composition-root.js';
+import type { User, UserRepository } from '@asciidocollab/domain';
+import {
+  compositionRoot,
+  createConnectOpFunction,
+  createListRemoteBranchesOpFunction,
+  createPreviewPullOpFunction,
+  createRotateCredentialOpFunction,
+} from '../src/composition-root.js';
+import { FakePushCredentialSource } from './helpers/fake-push-credential-source.js';
 import { InMemoryGitRepositoryRepository } from './helpers/in-memory-git-repository-repository.js';
 import { InMemoryGitCredentialStore } from './helpers/in-memory-git-credential-store.js';
 import { InMemoryGitCommandRunner } from './helpers/in-memory-git-command-runner.js';
@@ -104,11 +115,38 @@ describe('createConnectOpFunction', () => {
     expect(JSON.stringify(roundTripped)).not.toContain('_value');
     expect(JSON.stringify(roundTripped)).not.toContain(TOKEN);
 
-    expect(harness.gitCommandRunner.remoteAccessCalls).toEqual([{ remoteUrl: REMOTE_URL, token: TOKEN }]);
+    expect(harness.gitCommandRunner.remoteAccessCalls).toEqual([
+      { remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token' },
+    ]);
     const savedCredential = await harness.gitCredentialStore.load(PROJECT_ID);
     expect(savedCredential?.encryptedToken).not.toBe(TOKEN);
 
     expect(harness.warnings.every((entry) => JSON.stringify(entry) !== TOKEN)).toBe(true);
+  });
+
+  it('connects a Bitbucket Data Center remote as the given account and stores that username with the token', async () => {
+    const harness = await buildHarness('owner');
+    const remoteUrl = 'https://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git';
+
+    const result = await harness.connect({
+      projectId: PROJECT_ID.value,
+      actorId: OWNER_ID.value,
+      provider: 'bitbucket-datacenter',
+      remoteUrl,
+      token: TOKEN,
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.example.com:7990/bitbucket',
+    });
+
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.value.repository.provider).toBe('bitbucket-datacenter');
+    expect(harness.gitCommandRunner.remoteAccessCalls).toEqual([
+      { remoteUrl, token: TOKEN, username: 'jsmith', serverUrl: 'https://bitbucket.example.com:7990/bitbucket' },
+    ]);
+    const savedCredential = await harness.gitCredentialStore.load(PROJECT_ID);
+    expect(savedCredential?.accountUsername).toBe('jsmith');
+    expect(savedCredential?.serverUrl).toBe('https://bitbucket.example.com:7990/bitbucket');
+    expect(harness.warnings.some((entry) => JSON.stringify(entry).includes('jsmith'))).toBe(false);
   });
 
   it('passes an omitted branch through as undefined, defaulting to main', async () => {
@@ -213,5 +251,228 @@ describe('createConnectOpFunction', () => {
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(InsufficientRoleError);
     expect(harness.gitCommandRunner.remoteAccessCalls).toHaveLength(0);
+  });
+});
+
+describe('createListRemoteBranchesOpFunction', () => {
+  const REMOTE_URL = 'https://github.com/example/handbook.git';
+  const TOKEN = 'ghp_listlistlistlistlistlistlistlist0000';
+
+  it("answers the remote's branches and default branch for a typed URL and token", async () => {
+    const gitCommandRunner = new InMemoryGitCommandRunner();
+    gitCommandRunner.seedRemoteBranches(REMOTE_URL, { defaultBranch: 'main', branches: ['develop', 'main'] });
+    const listRemoteBranches = createListRemoteBranchesOpFunction({ gitCommandRunner });
+
+    const result = await listRemoteBranches({ provider: 'github', remoteUrl: REMOTE_URL, token: TOKEN });
+
+    expect(result).toEqual({ success: true, value: { defaultBranch: 'main', branches: ['develop', 'main'] } });
+    expect(gitCommandRunner.remoteBranchListCalls).toEqual([{ remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token' }]);
+  });
+
+  it('probes a Bitbucket Data Center remote as the account a personal token belongs to', async () => {
+    const remoteUrl = 'https://bitbucket.example.com/scm/PROJ/handbook.git';
+    const gitCommandRunner = new InMemoryGitCommandRunner();
+    const listRemoteBranches = createListRemoteBranchesOpFunction({ gitCommandRunner });
+
+    await listRemoteBranches({
+      provider: 'bitbucket-datacenter',
+      remoteUrl,
+      token: TOKEN,
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.example.com',
+    });
+
+    expect(gitCommandRunner.remoteBranchListCalls).toEqual([
+      { remoteUrl, token: TOKEN, username: 'jsmith', serverUrl: 'https://bitbucket.example.com' },
+    ]);
+  });
+
+  it('passes a remote refusal through as the use case returned it', async () => {
+    const gitCommandRunner = new InMemoryGitCommandRunner();
+    gitCommandRunner.seedRemoteAccessFailure(REMOTE_URL, new RemoteAccessDeniedError());
+    const listRemoteBranches = createListRemoteBranchesOpFunction({ gitCommandRunner });
+
+    const result = await listRemoteBranches({ provider: 'github', remoteUrl: REMOTE_URL, token: TOKEN });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error.name).toBe('RemoteAccessDeniedError');
+  });
+
+  it('refuses a malformed remote URL without contacting the remote', async () => {
+    const gitCommandRunner = new InMemoryGitCommandRunner();
+    const listRemoteBranches = createListRemoteBranchesOpFunction({ gitCommandRunner });
+
+    const result = await listRemoteBranches({ provider: 'github', remoteUrl: 'ftp://example.com/x.git', token: TOKEN });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+    expect(gitCommandRunner.remoteBranchListCalls).toEqual([]);
+  });
+});
+
+describe('createRotateCredentialOpFunction', () => {
+  const PROJECT_ID = ProjectId.create('990e8400-e29b-41d4-a716-446655440040');
+  const OWNER_ID = UserId.create('990e8400-e29b-41d4-a716-446655440041');
+  const REMOTE_URL = 'https://github.com/example/rotated.git';
+  const NEW_TOKEN = 'ghp_rotatedrotatedrotatedrotated4321';
+
+  async function buildHarness(options: { connected?: boolean; provider?: string } = {}) {
+    const gitRepositoryRepository = new InMemoryGitRepositoryRepository();
+    const gitCredentialStore = new InMemoryGitCredentialStore();
+    const gitCommandRunner = new InMemoryGitCommandRunner();
+    const projectMemberRepository = new InMemoryProjectMemberRepository();
+    const auditLogRepository = new InMemoryAuditLogRepository();
+    await projectMemberRepository.addMember(new ProjectMember(PROJECT_ID, OWNER_ID, Role.create('owner')));
+    if (options.connected ?? true) {
+      await gitRepositoryRepository.save(
+        new GitRepository(
+          GitRepositoryId.create(randomUUID()),
+          PROJECT_ID,
+          GitProvider.create(options.provider ?? 'github'),
+          REMOTE_URL,
+          PROJECT_ID.value,
+        ),
+      );
+    }
+    const rotateCredential = createRotateCredentialOpFunction({
+      gitRepositoryRepository,
+      gitCredentialStore,
+      gitCommandRunner,
+      projectMemberRepository,
+      auditLogRepository,
+    });
+    return { rotateCredential, gitCredentialStore, gitCommandRunner };
+  }
+
+  it('verifies the new token against the connected remote, stores it, and answers its hint', async () => {
+    const { rotateCredential, gitCredentialStore, gitCommandRunner } = await buildHarness();
+
+    const result = await rotateCredential({ projectId: PROJECT_ID.value, actorId: OWNER_ID.value, token: NEW_TOKEN });
+
+    expect(result.success).toBe(true);
+    if (result.success) expect(JSON.stringify(result.value)).not.toContain(NEW_TOKEN);
+    expect(gitCommandRunner.remoteAccessCalls).toEqual([{ remoteUrl: REMOTE_URL, token: NEW_TOKEN, username: 'x-access-token' }]);
+    expect(await gitCredentialStore.load(PROJECT_ID)).not.toBeNull();
+  });
+
+  it('rotates a Bitbucket Data Center credential to a personal token, verifying and storing its account username', async () => {
+    const { rotateCredential, gitCredentialStore, gitCommandRunner } = await buildHarness({
+      provider: 'bitbucket-datacenter',
+    });
+
+    const result = await rotateCredential({
+      projectId: PROJECT_ID.value,
+      actorId: OWNER_ID.value,
+      token: NEW_TOKEN,
+      accountUsername: 'jsmith',
+    });
+
+    expect(result.success).toBe(true);
+    expect(gitCommandRunner.remoteAccessCalls).toEqual([{ remoteUrl: REMOTE_URL, token: NEW_TOKEN, username: 'jsmith' }]);
+    const stored = await gitCredentialStore.load(PROJECT_ID);
+    expect(stored?.accountUsername).toBe('jsmith');
+  });
+
+  it('stores nothing when the remote rejects the new token', async () => {
+    const { rotateCredential, gitCredentialStore, gitCommandRunner } = await buildHarness();
+    gitCommandRunner.seedRemoteAccessFailure(REMOTE_URL, new AuthenticationFailedError());
+
+    const result = await rotateCredential({ projectId: PROJECT_ID.value, actorId: OWNER_ID.value, token: NEW_TOKEN });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(AuthenticationFailedError);
+    expect(await gitCredentialStore.load(PROJECT_ID)).toBeNull();
+  });
+
+  it('refuses a project with no connected repository', async () => {
+    const { rotateCredential } = await buildHarness({ connected: false });
+
+    const result = await rotateCredential({ projectId: PROJECT_ID.value, actorId: OWNER_ID.value, token: NEW_TOKEN });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(RepositoryNotConnectedError);
+  });
+});
+
+/** A user directory with nobody in it — a pull preview with no incoming commits never looks anyone up. */
+class EmptyUserRepository implements UserRepository {
+  async findById(): Promise<User | null> {
+    return null;
+  }
+
+  async findByEmail(): Promise<User | null> {
+    return null;
+  }
+
+  async save(): Promise<void> {}
+
+  async hasAny(): Promise<boolean> {
+    return false;
+  }
+
+  async search(): Promise<User[]> {
+    return [];
+  }
+
+  async findAll(): Promise<User[]> {
+    return [];
+  }
+
+  async delete(): Promise<void> {}
+
+  async countAdmins(): Promise<number> {
+    return 0;
+  }
+}
+
+describe('createPreviewPullOpFunction', () => {
+  const PROJECT_ID = ProjectId.create('990e8400-e29b-41d4-a716-446655440050');
+  const EDITOR_ID = UserId.create('990e8400-e29b-41d4-a716-446655440051');
+  const REMOTE_URL = 'https://bitbucket.example.com/scm/DOCS/handbook.git';
+  const TOKEN = 'bbdc-previewpreviewpreview1234';
+
+  async function buildHarness(accountUsername?: string) {
+    const gitRepositoryRepository = new InMemoryGitRepositoryRepository();
+    const gitCommandRunner = new InMemoryGitCommandRunner();
+    const projectMemberRepository = new InMemoryProjectMemberRepository();
+    const gitCredentialStore = new FakePushCredentialSource();
+    await projectMemberRepository.addMember(new ProjectMember(PROJECT_ID, EDITOR_ID, Role.create('editor')));
+    await gitRepositoryRepository.save(
+      new GitRepository(
+        GitRepositoryId.create(randomUUID()),
+        PROJECT_ID,
+        GitProvider.create('bitbucket-datacenter'),
+        REMOTE_URL,
+        PROJECT_ID.value,
+      ),
+    );
+    gitCredentialStore.seed(PROJECT_ID, TOKEN, accountUsername);
+    gitCommandRunner.seedPreviewPull(PROJECT_ID, { incoming: [], changedPaths: [] });
+    const previewPull = createPreviewPullOpFunction({
+      projectMemberRepository,
+      auditLogRepository: new InMemoryAuditLogRepository(),
+      gitRepositoryRepository,
+      gitCommandRunner,
+      userRepository: new EmptyUserRepository(),
+      gitCredentialStore,
+    });
+    return { previewPull, gitCommandRunner };
+  }
+
+  it('fetches with the stored account username of a Bitbucket Data Center personal token', async () => {
+    const { previewPull, gitCommandRunner } = await buildHarness('jsmith');
+
+    const result = await previewPull({ projectId: PROJECT_ID.value, actorId: EDITOR_ID.value });
+
+    expect(result.success).toBe(true);
+    expect(gitCommandRunner.previewPullCalls.map((call) => call.input.username)).toEqual(['jsmith']);
+  });
+
+  it('fetches a Bitbucket Data Center project/repository token as x-token-auth when no account username is stored', async () => {
+    const { previewPull, gitCommandRunner } = await buildHarness();
+
+    await previewPull({ projectId: PROJECT_ID.value, actorId: EDITOR_ID.value });
+
+    expect(gitCommandRunner.previewPullCalls.map((call) => call.input.username)).toEqual(['x-token-auth']);
   });
 });

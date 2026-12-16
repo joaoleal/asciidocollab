@@ -49,6 +49,10 @@ const STAGED_LIVE_PATH = 'chapters/intro.adoc';
 const STAGED_DORMANT_PATH = 'chapters/appendix.adoc';
 const UNSTAGED_LIVE_PATH = 'chapters/draft.adoc';
 const UNSTAGED_DORMANT_PATH = 'chapters/legacy.adoc';
+/** A file the user deleted: git still reports the path, but its FileNode went with the file. */
+const DELETED_PATH = 'chapters/retired.adoc';
+/** A path git tracks that the file tree never had a node for — never force-staged. */
+const MANAGED_DOTFILE_PATH = '.gitattributes';
 const MESSAGE = 'Revise the introduction';
 const LIVE_TEXT = '= Introduction\nEdited live moments ago — héllo wörld';
 const COMMIT_HASH = 'abc123def4567890';
@@ -225,6 +229,8 @@ describe('CommitChangesUseCase', () => {
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.value.commit.hash).toBe(COMMIT_HASH);
+    // The author is the acting user, named as git recorded them.
+    expect(result.value.commit.authorName).toBe('Ada Editor');
 
     expect(harness.commandRunner.commitCalls).toHaveLength(1);
     const call = harness.commandRunner.commitCalls[0];
@@ -314,6 +320,105 @@ describe('CommitChangesUseCase', () => {
     ]);
   });
 
+  describe('committing only a selection of the pending changes', () => {
+    test('commits only the selected paths, flushing and staging nothing outside the selection', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, {
+        currentBranch: 'main',
+        changes: [
+          { path: STAGED_LIVE_PATH, changeType: 'modified', state: 'staged' },
+          { path: UNSTAGED_DORMANT_PATH, changeType: 'modified', state: 'unstaged' },
+          { path: UNSTAGED_LIVE_PATH, changeType: 'modified', state: 'unstaged' },
+        ],
+      });
+
+      const result = await harness.useCase.execute({
+        actorId: ACTOR_ID,
+        projectId: PROJECT_ID,
+        message: MESSAGE,
+        paths: [UNSTAGED_DORMANT_PATH],
+      });
+
+      expect(result.success).toBe(true);
+      expect(harness.commandRunner.stageCalls.map((call) => call.paths)).toEqual([[UNSTAGED_DORMANT_PATH]]);
+      expect(harness.commandRunner.commitCalls).toHaveLength(1);
+      const { input } = harness.commandRunner.commitCalls[0];
+      expect(input.flush).toEqual([]);
+      // The already-staged live file stays out of this commit: the runner is told exactly what to record.
+      expect(input.paths).toEqual([UNSTAGED_DORMANT_PATH]);
+    });
+
+    test('a selected rename commits both halves of the move', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, {
+        currentBranch: 'main',
+        changes: [
+          { path: STAGED_DORMANT_PATH, previousPath: 'chapters/old-name.adoc', changeType: 'renamed', state: 'staged' },
+          { path: UNSTAGED_DORMANT_PATH, changeType: 'modified', state: 'unstaged' },
+        ],
+      });
+
+      const result = await harness.useCase.execute({
+        actorId: ACTOR_ID,
+        projectId: PROJECT_ID,
+        message: MESSAGE,
+        paths: [STAGED_DORMANT_PATH],
+      });
+
+      expect(result.success).toBe(true);
+      expect(harness.commandRunner.stageCalls).toHaveLength(0);
+      expect(harness.commandRunner.commitCalls[0].input.paths).toEqual([
+        STAGED_DORMANT_PATH,
+        'chapters/old-name.adoc',
+      ]);
+    });
+
+    test('a selection matching no pending change refuses with NothingStagedError and commits nothing', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, MIXED_STATUS);
+
+      const result = await harness.useCase.execute({
+        actorId: ACTOR_ID,
+        projectId: PROJECT_ID,
+        message: MESSAGE,
+        paths: ['chapters/no-longer-changed.adoc'],
+      });
+
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(NothingStagedError);
+      expect(harness.commandRunner.commitCalls).toHaveLength(0);
+    });
+
+    test('a selected conflicted file is still never committed', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, {
+        currentBranch: 'main',
+        changes: [{ path: UNSTAGED_DORMANT_PATH, changeType: 'modified', state: 'conflicted' }],
+      });
+
+      const result = await harness.useCase.execute({
+        actorId: ACTOR_ID,
+        projectId: PROJECT_ID,
+        message: MESSAGE,
+        paths: [UNSTAGED_DORMANT_PATH],
+      });
+
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(NothingStagedError);
+      expect(harness.commandRunner.commitCalls).toHaveLength(0);
+    });
+
+    test('without a selection the runner is asked to commit the whole index, as before', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, MIXED_STATUS);
+
+      const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, message: MESSAGE });
+
+      expect(result.success).toBe(true);
+      expect(harness.commandRunner.commitCalls[0].input.paths).toBeUndefined();
+    });
+  });
+
   test('an already-staged dormant file with no other pending change still commits (back-compat)', async () => {
     const harness = await buildHarness();
     harness.commandRunner.seedStatus(PROJECT_ID, {
@@ -337,6 +442,93 @@ describe('CommitChangesUseCase', () => {
     expect(harness.commandRunner.stageCalls).toHaveLength(0);
     expect(harness.commandRunner.commitCalls).toHaveLength(1);
     expect(harness.commandRunner.commitCalls[0].input.flush).toEqual([]);
+  });
+
+  test('a deletion with no file node, alone, is staged and commits (it is not NothingStaged)', async () => {
+    const harness = await buildHarness();
+    // Deleting a file drops its FileNode along with the working-tree file, so git reports the path
+    // with nothing left to look it up by — exactly the shape that used to be skipped outright.
+    harness.commandRunner.seedStatus(PROJECT_ID, {
+      currentBranch: 'main',
+      changes: [{ path: DELETED_PATH, changeType: 'removed', state: 'unstaged' }],
+    });
+    harness.commandRunner.seedCommitResult(PROJECT_ID, {
+      hash: COMMIT_HASH,
+      message: MESSAGE,
+      authoredAt: new Date('2024-06-01T12:00:00.000Z'),
+    });
+
+    const result = await harness.useCase.execute({
+      actorId: ACTOR_ID,
+      projectId: PROJECT_ID,
+      message: MESSAGE,
+    });
+
+    expect(result.success).toBe(true);
+    expect(harness.commandRunner.stageCalls).toHaveLength(1);
+    expect(harness.commandRunner.stageCalls[0].paths).toEqual([DELETED_PATH]);
+    expect(harness.commandRunner.commitCalls).toHaveLength(1);
+    expect(harness.commandRunner.commitCalls[0].input.flush).toEqual([]);
+  });
+
+  test('a deletion alongside a normal edit reaches the commit too, rather than being dropped', async () => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedStatus(PROJECT_ID, {
+      currentBranch: 'main',
+      changes: [
+        { path: STAGED_LIVE_PATH, changeType: 'modified', state: 'staged' },
+        { path: DELETED_PATH, changeType: 'removed', state: 'unstaged' },
+      ],
+    });
+    harness.commandRunner.seedCommitResult(PROJECT_ID, {
+      hash: COMMIT_HASH,
+      message: MESSAGE,
+      authoredAt: new Date('2024-06-01T12:00:00.000Z'),
+    });
+
+    const result = await harness.useCase.execute({
+      actorId: ACTOR_ID,
+      projectId: PROJECT_ID,
+      message: MESSAGE,
+    });
+
+    expect(result.success).toBe(true);
+    // The edit is flushed with its live text; the deletion is staged, so both land in the one commit.
+    expect(harness.commandRunner.stageCalls).toHaveLength(1);
+    expect(harness.commandRunner.stageCalls[0].paths).toEqual([DELETED_PATH]);
+    expect(harness.commandRunner.commitCalls).toHaveLength(1);
+    expect(harness.commandRunner.commitCalls[0].input.flush).toEqual([
+      { path: STAGED_LIVE_PATH, content: LIVE_TEXT },
+    ]);
+  });
+
+  test('a node-less path that is not a deletion (a managed dotfile) is still never force-staged', async () => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedStatus(PROJECT_ID, {
+      currentBranch: 'main',
+      changes: [
+        { path: STAGED_LIVE_PATH, changeType: 'modified', state: 'staged' },
+        { path: MANAGED_DOTFILE_PATH, changeType: 'modified', state: 'unstaged' },
+      ],
+    });
+    harness.commandRunner.seedCommitResult(PROJECT_ID, {
+      hash: COMMIT_HASH,
+      message: MESSAGE,
+      authoredAt: new Date('2024-06-01T12:00:00.000Z'),
+    });
+
+    const result = await harness.useCase.execute({
+      actorId: ACTOR_ID,
+      projectId: PROJECT_ID,
+      message: MESSAGE,
+    });
+
+    expect(result.success).toBe(true);
+    // The dotfile keeps whatever state it was already in — neither staged nor flushed.
+    expect(harness.commandRunner.stageCalls).toHaveLength(0);
+    expect(harness.commandRunner.commitCalls[0].input.flush).toEqual([
+      { path: STAGED_LIVE_PATH, content: LIVE_TEXT },
+    ]);
   });
 
   test('uses a privacy-preserving commit email when the author has opted in, keeping their display name', async () => {
@@ -496,6 +688,113 @@ describe('CommitChangesUseCase', () => {
 
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(GitCommandFailedError);
+  });
+
+  describe('a failed commit leaves the index as it found it', () => {
+    test('a commit git refuses restores the index snapshot taken before anything was staged', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, {
+        currentBranch: 'main',
+        changes: [
+          { path: UNSTAGED_DORMANT_PATH, changeType: 'modified', state: 'unstaged' },
+          { path: UNSTAGED_LIVE_PATH, changeType: 'modified', state: 'unstaged' },
+        ],
+      });
+      harness.commandRunner.seedCommitFailure(PROJECT_ID, new GitCommandFailedError('pre-commit hook refused'));
+
+      const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, message: MESSAGE });
+
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.message).toBe('pre-commit hook refused');
+      // One snapshot, taken before the dormant file was staged and the live one flushed, and that
+      // same snapshot is what the index is put back to.
+      expect(harness.commandRunner.capturedIndexSnapshots).toHaveLength(1);
+      expect(harness.commandRunner.stageCalls.map((call) => call.paths)).toEqual([[UNSTAGED_DORMANT_PATH]]);
+      expect(harness.commandRunner.restoreIndexCalls).toEqual([
+        { projectId: PROJECT_ID, snapshot: harness.commandRunner.capturedIndexSnapshots[0].snapshot },
+      ]);
+    });
+
+    test('a stage that fails part-way restores the index too, and never commits', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, {
+        currentBranch: 'main',
+        changes: [{ path: UNSTAGED_DORMANT_PATH, changeType: 'modified', state: 'unstaged' }],
+      });
+      harness.commandRunner.seedStageFailure(PROJECT_ID, new GitCommandFailedError('git add failed'));
+
+      const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, message: MESSAGE });
+
+      expect(result.success).toBe(false);
+      expect(harness.commandRunner.commitCalls).toHaveLength(0);
+      expect(harness.commandRunner.restoreIndexCalls).toEqual([
+        { projectId: PROJECT_ID, snapshot: harness.commandRunner.capturedIndexSnapshots[0].snapshot },
+      ]);
+    });
+
+    test('an index that cannot be captured refuses before anything is staged or committed', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, MIXED_STATUS);
+      harness.commandRunner.seedCaptureIndexFailure(PROJECT_ID, new GitCommandFailedError('index unreadable'));
+
+      const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, message: MESSAGE });
+
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.message).toBe('index unreadable');
+      expect(harness.commandRunner.stageCalls).toHaveLength(0);
+      expect(harness.commandRunner.commitCalls).toHaveLength(0);
+      expect(harness.commandRunner.restoreIndexCalls).toEqual([]);
+    });
+
+    test('a commit that succeeds leaves the index alone', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, MIXED_STATUS);
+
+      const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, message: MESSAGE });
+
+      expect(result.success).toBe(true);
+      expect(harness.commandRunner.restoreIndexCalls).toEqual([]);
+    });
+  });
+
+  describe('a file moved in the project tree but not yet staged', () => {
+    const MOVED_FROM = 'chapters/old-legacy.adoc';
+
+    test('stages both the new and the old path, so a selected move commits whole', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, {
+        currentBranch: 'main',
+        changes: [
+          { path: UNSTAGED_DORMANT_PATH, previousPath: MOVED_FROM, changeType: 'renamed', state: 'unstaged' },
+          { path: STAGED_LIVE_PATH, changeType: 'modified', state: 'staged' },
+        ],
+      });
+
+      const result = await harness.useCase.execute({
+        actorId: ACTOR_ID,
+        projectId: PROJECT_ID,
+        message: MESSAGE,
+        paths: [UNSTAGED_DORMANT_PATH],
+      });
+
+      expect(result.success).toBe(true);
+      expect(harness.commandRunner.stageCalls.map((call) => call.paths)).toEqual([[UNSTAGED_DORMANT_PATH, MOVED_FROM]]);
+      expect(harness.commandRunner.commitCalls[0].input.paths).toEqual([UNSTAGED_DORMANT_PATH, MOVED_FROM]);
+    });
+
+    test('stages the old path\'s deletion alongside a live moved document\'s flush in a whole commit', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, {
+        currentBranch: 'main',
+        changes: [{ path: UNSTAGED_LIVE_PATH, previousPath: MOVED_FROM, changeType: 'renamed', state: 'unstaged' }],
+      });
+
+      const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, message: MESSAGE });
+
+      expect(result.success).toBe(true);
+      expect(harness.commandRunner.stageCalls.map((call) => call.paths)).toEqual([[MOVED_FROM]]);
+      expect(harness.commandRunner.commitCalls[0].input.flush).toEqual([{ path: UNSTAGED_LIVE_PATH, content: LIVE_TEXT }]);
+    });
   });
 
   test('a successful commit records an AUDIT_GIT_CHANGES_COMMITTED audit entry with the new hash', async () => {

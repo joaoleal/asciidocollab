@@ -1,17 +1,20 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ImportRepositoryDialog } from '@/components/git/import-repository-dialog';
 import { ApiError } from '@/lib/api/transport';
+import { REMOTE_BRANCH_LOOKUP_DEBOUNCE_MS } from '@/hooks/use-remote-branch-lookup';
 
 /** Placeholder for a deferred handle before its promise executor assigns the real one. */
 const noop = () => undefined;
 
 const mockImportRepository = jest.fn();
 const mockGetGitOperation = jest.fn();
+const mockListRemoteBranches = jest.fn();
 
 jest.mock('@/lib/api/git', () => ({
   ...jest.requireActual('@/lib/api/git'),
   importRepository: (...parameters: unknown[]) => mockImportRepository(...parameters),
   getGitOperation: (...parameters: unknown[]) => mockGetGitOperation(...parameters),
+  listRemoteBranches: (...parameters: unknown[]) => mockListRemoteBranches(...parameters),
 }));
 
 const mockPush = jest.fn();
@@ -58,6 +61,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockImportRepository.mockResolvedValue({ operationId: 'op1', projectId: 'proj1' });
   mockGetGitOperation.mockResolvedValue(QUEUED_STATUS);
+  // An empty remote by default, so the branch field stays free text unless a test lists branches.
+  mockListRemoteBranches.mockResolvedValue({ defaultBranch: null, branches: [] });
 });
 
 afterEach(() => {
@@ -65,11 +70,12 @@ afterEach(() => {
 });
 
 describe('ImportRepositoryDialog form', () => {
-  test('defaults to GitHub selected among the three providers', () => {
+  test('defaults to GitHub selected among the four providers', () => {
     renderDialog();
     expect(providerRadio(/github/i)).toHaveAttribute('aria-checked', 'true');
     expect(providerRadio(/gitlab/i)).toHaveAttribute('aria-checked', 'false');
-    expect(providerRadio(/bitbucket/i)).toHaveAttribute('aria-checked', 'false');
+    expect(providerRadio(/bitbucket cloud/i)).toHaveAttribute('aria-checked', 'false');
+    expect(providerRadio(/bitbucket data center/i)).toHaveAttribute('aria-checked', 'false');
   });
 
   test('renders the token field as a password input', () => {
@@ -237,7 +243,7 @@ describe('ImportRepositoryDialog polling', () => {
     await waitFor(() => expect(mockGetGitOperation).toHaveBeenCalledWith('proj1', 'op1'));
   });
 
-  test('clears the token field once the import is queued', async () => {
+  test('does not show the token anywhere while the import runs', async () => {
     renderDialog();
     fillValidForm();
     fireEvent.click(submitButton());
@@ -321,7 +327,7 @@ describe('ImportRepositoryDialog polling', () => {
     });
 
     expect(await screen.findByText(/import was aborted/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(mockPush).not.toHaveBeenCalled();
   });
 
@@ -381,7 +387,7 @@ describe('ImportRepositoryDialog polling', () => {
     });
     await screen.findByText(/could not be reached/i);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
@@ -411,6 +417,271 @@ describe('ImportRepositoryDialog polling', () => {
     });
 
     expect(mockPush).not.toHaveBeenCalled();
+  });
+});
+
+/** Fails the polled operation with `errorCode` on the next poll tick. */
+async function failPolledOperation(errorCode: string | null, state: 'FAILED' | 'ABORTED' = 'FAILED') {
+  await waitFor(() => expect(mockGetGitOperation).toHaveBeenCalledTimes(1));
+  mockGetGitOperation.mockResolvedValue({ id: 'op1', kind: 'IMPORT', state, progress: 60, errorCode, driftSummary: null });
+  await act(async () => {
+    jest.advanceTimersByTime(5000);
+  });
+}
+
+describe('ImportRepositoryDialog retry after a failed import', () => {
+  test('returns to the form with the failure above it instead of a dead end', async () => {
+    renderDialog();
+    fillValidForm();
+    fireEvent.click(submitButton());
+    await failPolledOperation('authentication_failed');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The token was rejected. Check it and try again.');
+    expect(remoteUrlField()).toBeInTheDocument();
+    expect(submitButton()).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  test('keeps the provider, remote URL and branch that were submitted', async () => {
+    renderDialog();
+    fireEvent.click(providerRadio(/gitlab/i));
+    fillValidForm();
+    fireEvent.change(screen.getByLabelText(/branch/i), { target: { value: 'develop' } });
+    fireEvent.click(submitButton());
+    await failPolledOperation('repository_unreachable');
+
+    await screen.findByRole('alert');
+    expect(providerRadio(/gitlab/i)).toHaveAttribute('aria-checked', 'true');
+    expect(remoteUrlField()).toHaveValue('https://github.com/acme/handbook.git');
+    expect(screen.getByLabelText(/branch/i)).toHaveValue('develop');
+  });
+
+  test('keeps the token too, so the import can be resubmitted without retyping anything', async () => {
+    renderDialog();
+    fillValidForm();
+    fireEvent.click(submitButton());
+    await failPolledOperation('authentication_failed');
+
+    await screen.findByRole('alert');
+    expect(tokenField()).toHaveValue('ghp_super_secret_token');
+    expect(screen.queryByText(/enter the access token again/i)).not.toBeInTheDocument();
+    expect(submitButton()).toBeEnabled();
+  });
+
+  test('keeps the token when starting the import is refused', async () => {
+    mockImportRepository.mockRejectedValueOnce(new ApiError(500, 'GIT_IMPORT_FAILED', 'The import could not be started'));
+    renderDialog();
+    fillValidForm();
+    fireEvent.click(submitButton());
+
+    await screen.findByRole('alert');
+    expect(tokenField()).toHaveValue('ghp_super_secret_token');
+    expect(remoteUrlField()).toHaveValue('https://github.com/acme/handbook.git');
+  });
+
+  test('lets the author correct the URL, re-enter the token and resubmit', async () => {
+    renderDialog();
+    fillValidForm();
+    fireEvent.click(submitButton());
+    await failPolledOperation('repository_unreachable');
+    await screen.findByRole('alert');
+
+    mockImportRepository.mockResolvedValueOnce({ operationId: 'op2', projectId: 'proj2' });
+    mockGetGitOperation.mockResolvedValue({ ...QUEUED_STATUS, id: 'op2' });
+    fireEvent.change(remoteUrlField(), { target: { value: 'https://github.com/acme/handbook-v2.git' } });
+    fireEvent.change(tokenField(), { target: { value: 'ghp_corrected_token' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() =>
+      expect(mockImportRepository).toHaveBeenLastCalledWith({
+        provider: 'github',
+        remoteUrl: 'https://github.com/acme/handbook-v2.git',
+        token: 'ghp_corrected_token',
+        branch: undefined,
+      }),
+    );
+    await waitFor(() => expect(mockGetGitOperation).toHaveBeenCalledWith('proj2', 'op2'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('names the refused host when the server is not allowed to reach it', async () => {
+    renderDialog();
+    fireEvent.change(remoteUrlField(), { target: { value: 'https://git.internal.example/team/notes.git' } });
+    fireEvent.change(tokenField(), { target: { value: 'secret' } });
+    fireEvent.click(submitButton());
+    await failPolledOperation('remote_host_not_allowed');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This server is not allowed to reach git.internal.example. Ask an administrator to add the host to the git egress allowlist.',
+    );
+    expect(screen.queryByText(/could not be reached/i)).not.toBeInTheDocument();
+  });
+
+  test('returns to the form after an aborted import too', async () => {
+    renderDialog();
+    fillValidForm();
+    fireEvent.click(submitButton());
+    await failPolledOperation(null, 'ABORTED');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The import was aborted.');
+    expect(remoteUrlField()).toHaveValue('https://github.com/acme/handbook.git');
+    expect(tokenField()).toHaveValue('ghp_super_secret_token');
+  });
+});
+
+/** Lets the branch lookup's debounce elapse and its request settle. */
+async function settleLookup() {
+  await act(async () => {
+    jest.advanceTimersByTime(600);
+  });
+}
+
+describe('ImportRepositoryDialog branch lookup', () => {
+  test("offers the remote's branches as a searchable select pre-set to its default", async () => {
+    mockListRemoteBranches.mockResolvedValue({ defaultBranch: 'trunk', branches: ['release', 'trunk'] });
+    renderDialog();
+    fillValidForm();
+    await settleLookup();
+
+    const branch = screen.getByRole('combobox', { name: /branch/i });
+    expect(branch).toHaveValue('trunk');
+    fireEvent.change(branch, { target: { value: 'rel' } });
+    fireEvent.click(screen.getByRole('option', { name: 'release' }));
+    fireEvent.click(submitButton());
+
+    await waitFor(() =>
+      expect(mockImportRepository).toHaveBeenCalledWith({
+        provider: 'github',
+        remoteUrl: 'https://github.com/acme/handbook.git',
+        token: 'ghp_super_secret_token',
+        branch: 'release',
+      }),
+    );
+  });
+
+  test('keeps a typed branch the remote has, rather than replacing it with the default', async () => {
+    mockListRemoteBranches.mockResolvedValue({ defaultBranch: 'trunk', branches: ['release', 'trunk'] });
+    renderDialog();
+    fillValidForm();
+    fireEvent.change(screen.getByLabelText(/branch/i), { target: { value: 'release' } });
+    await settleLookup();
+
+    expect(screen.getByRole('combobox', { name: /branch/i })).toHaveValue('release');
+  });
+
+  test('flags a token lacking access to the repository before the import is started', async () => {
+    mockListRemoteBranches.mockRejectedValue(new ApiError(422, 'remote_access_denied', 'nope'));
+    renderDialog();
+    fillValidForm();
+    await settleLookup();
+
+    expect(await screen.findByText(/doesn't have access to this repository/i)).toBeInTheDocument();
+    expect(mockImportRepository).not.toHaveBeenCalled();
+  });
+
+  test('flags a missing repository before the import is started', async () => {
+    mockListRemoteBranches.mockRejectedValue(new ApiError(422, 'remote_repository_not_found', 'nope'));
+    renderDialog();
+    fillValidForm();
+    await settleLookup();
+
+    expect(await screen.findByText(/no repository was found at this url/i)).toBeInTheDocument();
+  });
+});
+
+describe('ImportRepositoryDialog token pre-check gate', () => {
+  test('holds Start import while the token check is in flight, and releases it once the check succeeds', async () => {
+    const pending = deferred();
+    mockListRemoteBranches.mockReturnValue(pending.promise);
+    renderDialog();
+    fillValidForm();
+    await settleLookup();
+
+    expect(screen.getByText(/checking the token/i)).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+
+    await act(async () => {
+      pending.resolve({ defaultBranch: 'main', branches: ['main'] });
+    });
+
+    expect(submitButton()).toBeEnabled();
+  });
+
+  test.each([
+    ['a rejected token', new ApiError(401, 'authentication_failed', 'nope')],
+    ['a token without access', new ApiError(422, 'remote_access_denied', 'nope')],
+    ['a missing repository', new ApiError(422, 'remote_repository_not_found', 'nope')],
+    ['a host the server may not reach', new ApiError(422, 'remote_host_not_allowed', 'nope')],
+  ])('keeps Start import disabled after the check reports %s', async (_label, refusal) => {
+    mockListRemoteBranches.mockRejectedValue(refusal);
+    renderDialog();
+    fillValidForm();
+    await settleLookup();
+
+    expect(submitButton()).toBeDisabled();
+    fireEvent.click(submitButton());
+    expect(mockImportRepository).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['the remote URL', () => fireEvent.change(remoteUrlField(), { target: { value: 'https://github.com/acme/manual.git' } })],
+    ['the token', () => fireEvent.change(tokenField(), { target: { value: 'ghp_corrected_token' } })],
+    ['the provider', () => fireEvent.click(providerRadio(/gitlab/i))],
+  ])('re-enables Start import as soon as %s is edited after a refused check', async (_label, edit) => {
+    mockListRemoteBranches.mockRejectedValue(new ApiError(401, 'authentication_failed', 'nope'));
+    renderDialog();
+    fillValidForm();
+    await settleLookup();
+    expect(submitButton()).toBeDisabled();
+
+    edit();
+
+    expect(submitButton()).toBeEnabled();
+  });
+
+  test('re-enables Start import as soon as the account username is edited after a refused check', async () => {
+    mockListRemoteBranches.mockRejectedValue(new ApiError(401, 'authentication_failed', 'nope'));
+    renderDialog();
+    fireEvent.click(providerRadio(/bitbucket data center/i));
+    fireEvent.change(remoteUrlField(), { target: { value: 'https://bitbucket.example.com/scm/docs/handbook.git' } });
+    fireEvent.change(tokenField(), { target: { value: 'dc_secret' } });
+    await settleLookup();
+    expect(submitButton()).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/account username/i), { target: { value: 'jsmith' } });
+
+    expect(submitButton()).toBeEnabled();
+  });
+
+  test('keeps everything typed in the form while a refused check holds Start import', async () => {
+    mockListRemoteBranches.mockRejectedValue(new ApiError(401, 'authentication_failed', 'nope'));
+    renderDialog();
+    fillValidForm();
+    fireEvent.change(screen.getByLabelText(/branch/i), { target: { value: 'release' } });
+    await settleLookup();
+
+    expect(submitButton()).toBeDisabled();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(providerRadio(/github/i)).toHaveAttribute('aria-checked', 'true');
+    expect(remoteUrlField()).toHaveValue('https://github.com/acme/handbook.git');
+    expect(tokenField()).toHaveValue('ghp_super_secret_token');
+    expect(screen.getByLabelText(/branch/i)).toHaveValue('release');
+  });
+
+  test.each([
+    ['the request never reaching the server', new TypeError('Failed to fetch')],
+    ['an unavailable git service', new ApiError(503, 'git_worker_unavailable', 'down')],
+    ['a rate-limited lookup', new ApiError(429, 'RATE_LIMITED', 'slow down')],
+    ['an unreachable repository', new ApiError(422, 'repository_unreachable', 'timeout')],
+  ])('still lets the import start after a check that failed through %s', async (_label, failure) => {
+    mockListRemoteBranches.mockRejectedValue(failure);
+    renderDialog();
+    fillValidForm();
+    await settleLookup();
+
+    expect(submitButton()).toBeEnabled();
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(mockImportRepository).toHaveBeenCalled());
   });
 });
 
@@ -483,5 +754,120 @@ describe('ImportRepositoryDialog token secrecy', () => {
       expect(call.join(' ')).not.toContain('ghp_super_secret_token');
     }
     localSetSpy.mockRestore();
+  });
+});
+
+describe('ImportRepositoryDialog Bitbucket Cloud and Data Center', () => {
+  const DATA_CENTER_URL = 'https://bitbucket.example.com/scm/docs/handbook.git';
+
+  test('imports from Data Center with the username behind a personal token', async () => {
+    renderDialog();
+    fireEvent.change(remoteUrlField(), { target: { value: DATA_CENTER_URL } });
+    expect(providerRadio(/bitbucket data center/i)).toHaveAttribute('aria-checked', 'true');
+    expect(remoteUrlField()).toHaveAttribute('placeholder', expect.stringContaining('/scm/'));
+
+    fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'dc_secret' } });
+    fireEvent.change(screen.getByLabelText(/account username/i), { target: { value: 'jsmith' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() =>
+      expect(mockImportRepository).toHaveBeenCalledWith({
+        provider: 'bitbucket-datacenter',
+        remoteUrl: DATA_CENTER_URL,
+        token: 'dc_secret',
+        accountUsername: 'jsmith',
+        serverUrl: 'https://bitbucket.example.com',
+        branch: undefined,
+      }),
+    );
+  });
+
+  test('pre-fills the Data Center server URL from the pasted clone URL and sends what the user edits it to', async () => {
+    renderDialog();
+    fireEvent.change(remoteUrlField(), {
+      target: { value: 'https://git.corp.example:7990/bitbucket/scm/DOCS/handbook.git' },
+    });
+    const serverField = screen.getByLabelText('Data Center server URL');
+    expect(serverField).toHaveValue('https://git.corp.example:7990/bitbucket');
+
+    fireEvent.change(serverField, { target: { value: 'https://git.corp.example:7990/bitbucket/' } });
+    fireEvent.change(tokenField(), { target: { value: 'dc_secret' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() =>
+      expect(mockImportRepository).toHaveBeenCalledWith(
+        expect.objectContaining({ serverUrl: 'https://git.corp.example:7990/bitbucket/' }),
+      ),
+    );
+  });
+
+  test('asks for no server URL for a provider whose server is fixed', () => {
+    renderDialog();
+    fireEvent.change(remoteUrlField(), { target: { value: 'https://bitbucket.org/workspace/repo.git' } });
+
+    expect(screen.queryByLabelText('Data Center server URL')).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ['not_bitbucket_datacenter_server', /didn't identify itself as Bitbucket Data Center/],
+    ['remote_address_not_permitted', /not one this service may reach/],
+    ['datacenter_servers_disabled', /administrator has turned off/],
+  ])('explains a Data Center import that failed with %s', async (code, wording) => {
+    renderDialog();
+    fireEvent.change(remoteUrlField(), { target: { value: DATA_CENTER_URL } });
+    fireEvent.change(tokenField(), { target: { value: 'dc_secret' } });
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(mockGetGitOperation).toHaveBeenCalledTimes(1));
+
+    mockGetGitOperation.mockResolvedValue({ id: 'op1', kind: 'IMPORT', state: 'FAILED', progress: 10, errorCode: code });
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+
+    expect(await screen.findByText(wording)).toBeInTheDocument();
+  });
+
+  test('imports from Bitbucket Cloud, detected from the URL, without asking for a username', async () => {
+    renderDialog();
+    fireEvent.change(remoteUrlField(), { target: { value: 'https://bitbucket.org/workspace/repo.git' } });
+    expect(providerRadio(/bitbucket cloud/i)).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByLabelText(/account username/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /bitbucket cloud/i })).toHaveAttribute(
+      'href',
+      'https://support.atlassian.com/bitbucket-cloud/docs/create-an-api-token/',
+    );
+
+    fireEvent.change(tokenField(), { target: { value: 'bb_secret' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() =>
+      expect(mockImportRepository).toHaveBeenCalledWith({
+        provider: 'bitbucket',
+        remoteUrl: 'https://bitbucket.org/workspace/repo.git',
+        token: 'bb_secret',
+        branch: undefined,
+      }),
+    );
+  });
+
+  test('keeps a provider the user picked when a URL suggests another', () => {
+    renderDialog();
+    fireEvent.click(providerRadio(/gitlab/i));
+    fireEvent.change(remoteUrlField(), { target: { value: DATA_CENTER_URL } });
+
+    expect(providerRadio(/gitlab/i)).toHaveAttribute('aria-checked', 'true');
+  });
+
+  test('looks the branches up with the selected provider', async () => {
+    renderDialog();
+    fillValidForm();
+    await act(async () => {
+      jest.advanceTimersByTime(REMOTE_BRANCH_LOOKUP_DEBOUNCE_MS);
+    });
+
+    expect(mockListRemoteBranches).toHaveBeenCalledWith(
+      { provider: 'github', remoteUrl: 'https://github.com/acme/handbook.git', token: 'ghp_super_secret_token' },
+      expect.any(AbortSignal),
+    );
   });
 });

@@ -7,10 +7,16 @@ import { DomainError } from '../domain-error';
  * no detail about the credential itself (Security Constitution) — only that it was rejected.
  */
 export class AuthenticationFailedError extends DomainError {
-  readonly name = 'AuthenticationFailedError';
+  // Typed `string` rather than the literal so {@link RemoteAccessDeniedError} — a narrower kind of
+  // rejection — can carry its own stable name onto the wire.
+  readonly name: string = 'AuthenticationFailedError';
 
-  /** Builds the refusal with the fixed message the caller is shown. */
-  constructor() {
-    super('Authentication with the remote repository failed');
+  /**
+   * Builds the refusal with the fixed message the caller is shown.
+   *
+   * @param message - Overrides the fixed message; only a narrower subclass supplies one.
+   */
+  constructor(message = 'Authentication with the remote repository failed') {
+    super(message);
   }
 }

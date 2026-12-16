@@ -17,11 +17,11 @@
 -- a bug to "fix": do NOT try to add this index to schema.prisma's DSL to silence a phantom (it cannot
 -- express it — see below), and do NOT delete this raw SQL believing the gate proved it redundant.
 --
--- PrismaGitOperationRepository#withGuard (prisma-git-operation.repository.ts, same directory) still
--- enforces single-flight defensively for synchronous callers via a SERIALIZABLE transaction — see
--- that file's class docs for the full mechanism. For the async queued path, this index (plus the
--- queued operation's own active row) IS the single-flight guarantee; it also backstops a stray
--- INSERT that bypasses `withGuard` entirely.
+-- PrismaGitOperationRepository#withGuard (prisma-git-operation.repository.ts, same directory)
+-- excludes synchronous callers, which hold no GitOperation row, with the per-project GitProjectLock
+-- lease that enqueue also takes — see that file's class docs for the full mechanism. For the async
+-- queued path, this index (plus the queued operation's own active row) IS the single-flight
+-- guarantee; it also backstops a stray INSERT that bypasses `enqueue` entirely.
 CREATE UNIQUE INDEX IF NOT EXISTS "GitOperation_one_active_per_project"
   ON "GitOperation" ("projectId")
   WHERE "state" IN ('QUEUED', 'RUNNING', 'AWAITING_CONFLICT');

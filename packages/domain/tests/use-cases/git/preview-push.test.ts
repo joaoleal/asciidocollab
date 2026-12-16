@@ -28,6 +28,7 @@ function entry(overrides: Partial<GitLogEntry> = {}): GitLogEntry {
     hash: '0'.repeat(40),
     message: 'a commit',
     authorEmail: 'author@example.com',
+    authorName: 'Ann Author',
     authoredAt: new Date('2026-01-01T00:00:00.000Z'),
     ...overrides,
   };
@@ -140,6 +141,21 @@ describe('PreviewPushUseCase', () => {
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.value.outgoingCommits[0].authorUserId).toBeUndefined();
+  });
+
+  test('keeps the author name git recorded, so an author who is not a user can still be named', async () => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedPreviewPush(PROJECT_ID, {
+      outgoing: [entry({ hash: 'c1', authorEmail: 'unmapped@example.com', authorName: 'Omar Reviewer' })],
+      changedPaths: [],
+    });
+
+    const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.value.outgoingCommits[0].authorUserId).toBeUndefined();
+    expect(result.value.outgoingCommits[0].authorName).toBe('Omar Reviewer');
   });
 
   test('a VIEWER is denied with InsufficientRoleError, and the runner is never called', async () => {

@@ -7,8 +7,17 @@ import {
   AUDIT_GIT_OPERATION_ABORTED,
 } from '@asciidocollab/domain';
 import type { GitOperationTransitionTarget, GitOperationTransitionInput } from '@asciidocollab/domain';
-import { dispatchGitOperation, ENSURE_CLEAN_WORKING_TREE_FAILED_ERROR_CODE } from './dispatch/git-operation-dispatcher.js';
+import { dispatchGitOperation, WORKING_TREE_RECOVERY_FAILED_ERROR_CODE } from './dispatch/git-operation-dispatcher.js';
 import type { GitOperationHandlerRegistry, GitOperationOutcome } from './dispatch/git-operation-dispatcher.js';
+
+/**
+ * Operation kinds whose handlers only move refs — a `FETCH` updates remote-tracking refs, a `PUSH`
+ * sends existing commits — and never read or write working-tree content, so they skip the per-job
+ * working-tree recovery: an interrupted merge or a stale index lock cannot affect them, and the
+ * background remote refresh enqueues a FETCH for every connected repository every sweep, so that hot
+ * path stays the fetch alone.
+ */
+const REF_ONLY_OPERATION_KINDS: ReadonlySet<GitOperation['kind']> = new Set(['FETCH', 'PUSH']);
 
 /** A terminal `GitOperationOutcome` — every variant except `awaitingConflict`, which is not terminal. */
 type TerminalGitOperationOutcome = Exclude<GitOperationOutcome, { kind: 'awaitingConflict' }>;
@@ -47,12 +56,15 @@ export interface GitWorkerLoopDeps {
   /** The kind → use-case dispatch registry (see `dispatch/git-operation-dispatcher.ts`). */
   handlers: GitOperationHandlerRegistry;
   /**
-   * Restores the claimed operation's project working tree to a known-clean state before its
-   * handler runs — the working-tree clean-start step (`ensureCleanWorkingTree`).
+   * Clears transient git state an earlier, crashed job may have left in the claimed operation's
+   * project working tree (stale lock files, an interrupted merge) before its handler runs — see
+   * `recoverInterruptedGitState`. It must NEVER discard content: the working tree is the project's
+   * live content store, so every uncommitted edit and new file lives there, and the pull/switch
+   * handlers are what capture and pin that work. Never called for a ref-only kind (`FETCH`/`PUSH`).
    *
-   * @param operation - The claimed operation whose project working tree to clean.
+   * @param operation - The claimed operation whose project working tree to recover.
    */
-  ensureCleanWorkingTree: (operation: GitOperation) => Promise<void>;
+  recoverWorkingTree: (operation: GitOperation) => Promise<void>;
   /** Structured logger for loop diagnostics (uncaught iteration errors, illegal transitions). */
   logger: Logger;
   /** Milliseconds slept between claim attempts when nothing was claimed — bounds the poll rate. */
@@ -115,13 +127,15 @@ export function createGitWorkerLoop(deps: GitWorkerLoopDeps): GitWorkerLoop {
 
     let outcome: GitOperationOutcome;
     try {
-      // Failing fast here (rather than letting ensureCleanWorkingTree's throw propagate
-      // uncaught) keeps a working tree that can't be cleaned from getting stuck RUNNING for the
-      // stale-heartbeat sweep to repeatedly, silently retry — see the error code's own docs.
-      await deps.ensureCleanWorkingTree(operation);
+      // Failing fast here (rather than letting recoverWorkingTree's throw propagate uncaught) keeps
+      // a working tree that can't be recovered from getting stuck RUNNING for the stale-heartbeat
+      // sweep to repeatedly, silently retry — see the error code's own docs.
+      if (!REF_ONLY_OPERATION_KINDS.has(operation.kind)) {
+        await deps.recoverWorkingTree(operation);
+      }
       outcome = await dispatchGitOperation(operation, deps.handlers);
     } catch {
-      outcome = { kind: 'failed', errorCode: ENSURE_CLEAN_WORKING_TREE_FAILED_ERROR_CODE };
+      outcome = { kind: 'failed', errorCode: WORKING_TREE_RECOVERY_FAILED_ERROR_CODE };
     } finally {
       clearInterval(heartbeatTimer);
     }

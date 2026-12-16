@@ -19,13 +19,14 @@ export interface ConflictStages {
 
 /** The pre-operation snapshot a later undo restores a project to. */
 export interface ConflictUndoSnapshot {
-  /** The local `HEAD` captured before the pull/switch began — before even its flush commit. */
+  /** The local `HEAD` captured before the pull/switch began, before any of its work was shelved. */
   readonly preOpHead: string;
   /** The branch the operation ran on. */
   readonly branch: string;
   /**
    * The commit that durably captures the uncommitted/live edits the operation MOVED — the branch
-   * switch's shelved edits, or the pull's flush commit — pinned in git by the backup ref
+   * switch's or the pull's shelved uncommitted work (a stash-shaped commit whose second parent records
+   * the index) — pinned in git by the backup ref
    * `refs/adc/undo/<operationId>` so the moved work survives `git gc`/`git clean` and the
    * awaiting-conflict wait with zero dependence on any editor still holding it.
    *
@@ -58,10 +59,10 @@ export interface ConflictUndoSnapshot {
  * design doc this task implements for the full rationale.
  *
  * The concrete filesystem adapter (`apps/git-worker`) MUST be rooted OUTSIDE every project's
- * working tree (a sibling of the per-project working-tree roots) — the per-job
- * `ensureCleanWorkingTree` step runs `git clean -fdx` inside the working tree and would otherwise
- * delete any untracked directory living inside it, destroying the very blobs this store exists to
- * preserve across the awaiting-conflict wait.
+ * working tree (a sibling of the per-project working-tree roots) — a pull or branch switch shelves
+ * ALL uncommitted working-tree content (an untracked directory inside the tree would be captured
+ * and moved with it) and an import replaces the tree, either of which would disturb the very blobs
+ * this store exists to preserve across the awaiting-conflict wait.
  */
 export interface ConflictStageStore {
   /**

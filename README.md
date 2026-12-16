@@ -59,11 +59,12 @@ hardened.
 
 ### Git
 
-- Connect a project to GitHub, GitLab, or Bitbucket and commit, pull, push, switch and create branches, and read
+- Connect a project to GitHub, GitLab, Bitbucket Cloud or a self-hosted Bitbucket Data Center and commit, pull, push, switch and create branches, and read
   history and per-line blame — all from the editor toolbar
 - **Always revertible, never lossy** — a clean pull or branch switch is one click to undo, a conflict is resolved
   file-by-file in the editor or abandoned back to where you started, and no uncommitted work is lost on the way
-- Authorize with a personal access token, or with guided OAuth when your administrator enables it
+- Authorize with a personal access token (an API token on Bitbucket Cloud, an HTTP access token on Bitbucket Data
+  Center), or with guided OAuth when your administrator enables it (GitHub, GitLab, Bitbucket Cloud)
 
 ### Accounts and administration
 
@@ -149,7 +150,7 @@ public URL and an email sender address.
 See **[CONFIGURATION.md](CONFIGURATION.md)** for the full reference, or
 `.env.example` for the annotated list of every setting.
 
-Git repository sync (import/commit/push/pull/branch against GitHub, GitLab or Bitbucket) has its own
+Git repository sync (import/commit/push/pull/branch against GitHub, GitLab, Bitbucket Cloud or Bitbucket Data Center) has its own
 delivery app, `apps/git-worker` — see [`apps/git-worker/README.md`](apps/git-worker/README.md) to run
 it, and the [Git repository sync](CONFIGURATION.md#git-repository-sync) section of the configuration
 reference for its security config and the operator actions it requires before real use.

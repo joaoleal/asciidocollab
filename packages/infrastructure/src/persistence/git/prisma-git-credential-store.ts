@@ -6,6 +6,7 @@ import {
   ProjectId,
 } from '@asciidocollab/domain';
 import { SessionEncryption } from '../../services/session-encryption';
+import { toGitProviderColumn } from './git-provider-column';
 
 /**
  * A decrypted credential, for the execution-time path only.
@@ -18,6 +19,10 @@ export interface DecryptedGitCredential {
   readonly token: string;
   /** The same non-sensitive display fragment `load()` returns. */
   readonly tokenHint: string | null;
+  /** The account username stored with the token (Bitbucket Data Center personal tokens), or null. */
+  readonly accountUsername: string | null;
+  /** The Bitbucket Data Center server base URL the connection named, or null. */
+  readonly serverUrl: string | null;
 }
 
 /** The tail of a token safe to show in a UI — its last four characters, or null for an empty token. */
@@ -66,9 +71,11 @@ export class PrismaGitCredentialStore implements GitCredentialStore {
   async save(projectId: ProjectId, credential: GitCredentialSaveInput): Promise<void> {
     const data = {
       projectId: projectId.value,
-      provider: toPrismaProvider(credential.provider.value),
+      provider: toGitProviderColumn(credential.provider),
       encryptedToken: this.encryption.encrypt(credential.token),
       tokenHint: deriveTokenHint(credential.token),
+      accountUsername: credential.accountUsername ?? null,
+      serverUrl: credential.serverUrl ?? null,
       createdByUserId: credential.createdByUserId.value,
     };
     await this.prisma.gitCredential.upsert({
@@ -78,6 +85,10 @@ export class PrismaGitCredentialStore implements GitCredentialStore {
         provider: data.provider,
         encryptedToken: data.encryptedToken,
         tokenHint: data.tokenHint,
+        // Replaced, never merged: the username belongs to the token it was saved with.
+        accountUsername: data.accountUsername,
+        // Replaced as given: a rotation carries the stored server forward itself.
+        serverUrl: data.serverUrl,
         // createdByUserId is intentionally left out of `update`: rotating a token is not
         // re-creating the credential, so upsert leaves the original creator untouched on
         // update (mirrors the connectedByUserId handling in
@@ -94,7 +105,14 @@ export class PrismaGitCredentialStore implements GitCredentialStore {
    */
   async load(projectId: ProjectId): Promise<GitCredentialRecord | null> {
     const record = await this.prisma.gitCredential.findUnique({ where: { projectId: projectId.value } });
-    return record ? { encryptedToken: record.encryptedToken, tokenHint: record.tokenHint } : null;
+    return record
+      ? {
+          encryptedToken: record.encryptedToken,
+          tokenHint: record.tokenHint,
+          accountUsername: record.accountUsername,
+          serverUrl: record.serverUrl,
+        }
+      : null;
   }
 
   /**
@@ -115,19 +133,19 @@ export class PrismaGitCredentialStore implements GitCredentialStore {
    * API/route layer. Nothing beyond this method ever decrypts a stored credential.
    *
    * @param projectId - The project whose credential to decrypt.
-   * @returns The decrypted token and its display hint, or null if the project has none.
+   * @returns The decrypted token, its display hint, stored account username and server URL, or null if the
+   *   project has none.
    */
   async loadDecrypted(projectId: ProjectId): Promise<DecryptedGitCredential | null> {
     const record = await this.load(projectId);
     if (!record) {
       return null;
     }
-    return { token: this.encryption.decrypt(record.encryptedToken), tokenHint: record.tokenHint };
+    return {
+      token: this.encryption.decrypt(record.encryptedToken),
+      tokenHint: record.tokenHint,
+      accountUsername: record.accountUsername,
+      serverUrl: record.serverUrl,
+    };
   }
-}
-
-function toPrismaProvider(value: string): 'GITHUB' | 'GITLAB' | 'BITBUCKET' {
-  if (value === 'github') return 'GITHUB';
-  if (value === 'gitlab') return 'GITLAB';
-  return 'BITBUCKET';
 }

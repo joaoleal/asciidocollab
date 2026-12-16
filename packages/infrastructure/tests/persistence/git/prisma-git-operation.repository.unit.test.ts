@@ -39,6 +39,8 @@ type ConflictRow = {
 
 type RepositoryRow = { projectId: string; currentBranch: string };
 
+type LockRow = { projectId: string; holderId: string; expiresAt: Date };
+
 /** Explicit shape for the fake client so `$transaction`'s closure over `client` doesn't force TS to infer its type from its own initializer (a circularity TS rejects). */
 type FakeGitPrismaClient = {
   gitOperation: {
@@ -50,24 +52,25 @@ type FakeGitPrismaClient = {
   };
   gitConflict: { create: jest.Mock; findMany: jest.Mock; findUnique: jest.Mock; deleteMany: jest.Mock };
   gitRepository: { findUnique: jest.Mock; update: jest.Mock };
+  gitProjectLock: { create: jest.Mock; updateMany: jest.Mock; deleteMany: jest.Mock };
   $queryRaw: jest.Mock;
   $transaction: jest.Mock;
 };
 
 /**
- * Minimal in-memory stand-in for the `gitOperation`/`gitConflict`/`gitRepository` Prisma delegates,
- * plus `$transaction`/`$queryRaw`. No DB/testcontainer needed — this is what lets the control-flow
- * and mapping tests below run in this sandbox. It deliberately does NOT model real Postgres
- * concurrency/isolation (a single JS thread can't); the true concurrency behavior (SKIP LOCKED
- * claim races, SERIALIZABLE write-conflict detection under real load) is covered by the
- * testcontainer-based integration suite (prisma-git-operation.repository.test.ts), which this
- * sandbox cannot run — see that file's header comment.
+ * Minimal in-memory stand-in for the `gitOperation`/`gitConflict`/`gitRepository`/`gitProjectLock`
+ * Prisma delegates, plus `$transaction`/`$queryRaw`. No DB/testcontainer needed — this is what lets
+ * the control-flow and mapping tests below run without Docker. It deliberately does NOT model real
+ * Postgres concurrency/isolation (a single JS thread can't); the true concurrency behavior (SKIP
+ * LOCKED claim races, guard-lease contention across connections and processes) is covered by the
+ * testcontainer-based integration suite (prisma-git-operation.repository.test.ts). A test simulates
+ * a lease held by someone else by seeding `locks` directly.
  */
 function fakePrismaClient() {
   const operations = new Map<string, OperationRow>();
   const conflicts = new Map<string, ConflictRow>();
   const repositories = new Map<string, RepositoryRow>();
-  let transactionOptions: unknown;
+  const locks = new Map<string, LockRow>();
 
   const client: FakeGitPrismaClient = {
     gitOperation: {
@@ -194,11 +197,42 @@ function fakePrismaClient() {
         return row;
       }),
     },
-    $queryRaw: jest.fn(),
-    $transaction: jest.fn(async (callback: (tx: unknown) => Promise<unknown>, options?: unknown) => {
-      transactionOptions = options;
-      return callback(client);
-    }),
+    gitProjectLock: {
+      create: jest.fn(async ({ data }: { data: LockRow }) => {
+        if (locks.has(data.projectId)) {
+          throw new Prisma.PrismaClientKnownRequestError('Unique constraint failed on the fields: (`projectId`)', {
+            code: 'P2002',
+            clientVersion: '7.9.1',
+          });
+        }
+        locks.set(data.projectId, { ...data });
+        return data;
+      }),
+      updateMany: jest.fn(
+        async ({
+          where,
+          data,
+        }: {
+          where: { projectId: string; holderId?: string; expiresAt?: { lt: Date } };
+          data: Partial<LockRow>;
+        }) => {
+          const row = locks.get(where.projectId);
+          if (!row) return { count: 0 };
+          if (where.holderId !== undefined && row.holderId !== where.holderId) return { count: 0 };
+          if (where.expiresAt && !(row.expiresAt < where.expiresAt.lt)) return { count: 0 };
+          Object.assign(row, data);
+          return { count: 1 };
+        },
+      ),
+      deleteMany: jest.fn(async ({ where }: { where: { projectId: string; holderId: string } }) => {
+        const row = locks.get(where.projectId);
+        if (!row || row.holderId !== where.holderId) return { count: 0 };
+        locks.delete(where.projectId);
+        return { count: 1 };
+      }),
+    },
+    $queryRaw: jest.fn(async () => []),
+    $transaction: jest.fn(async (callback: (tx: unknown) => Promise<unknown>) => callback(client)),
   };
 
   return {
@@ -206,7 +240,9 @@ function fakePrismaClient() {
     operations,
     conflicts,
     repositories,
-    getTransactionOptions: () => transactionOptions,
+    locks,
+    /** The same client, typed as the fake it is, for reaching its mocks. */
+    fake: client,
   };
 }
 
@@ -267,6 +303,49 @@ describe('PrismaGitOperationRepository', () => {
       await expect(repo.enqueue({ projectId: projA, kind: 'PUSH', triggeredByUserId: user })).rejects.toBe(
         unrelated,
       );
+    });
+
+    it('inserts while holding the project’s guard lease, then releases it, with no transaction and no raw SQL', async () => {
+      const { client, locks, fake } = fakePrismaClient();
+      const repo = new PrismaGitOperationRepository(client);
+
+      await repo.enqueue({ projectId: projA, kind: 'PUSH', triggeredByUserId: user });
+
+      const [acquiredAt] = fake.gitProjectLock.create.mock.invocationCallOrder;
+      const [insertedAt] = fake.gitOperation.create.mock.invocationCallOrder;
+      const [releasedAt] = fake.gitProjectLock.deleteMany.mock.invocationCallOrder;
+      expect(acquiredAt).toBeLessThan(insertedAt!);
+      expect(insertedAt).toBeLessThan(releasedAt!);
+      expect(locks.has(projA.value)).toBe(false);
+      expect(client.$transaction).not.toHaveBeenCalled();
+      expect(client.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('releases the guard lease even when the insert is refused by the one-active-operation index', async () => {
+      const { client, locks, fake } = fakePrismaClient();
+      fake.gitOperation.create.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('Unique constraint failed on the fields: (`projectId`)', {
+          code: 'P2002',
+          clientVersion: '7.9.1',
+        }),
+      );
+      const repo = new PrismaGitOperationRepository(client);
+
+      await expect(repo.enqueue({ projectId: projA, kind: 'PUSH', triggeredByUserId: user })).rejects.toBeInstanceOf(
+        GitOperationInProgressError,
+      );
+      expect(locks.has(projA.value)).toBe(false);
+    });
+
+    it('refuses with GitOperationInProgressError, without inserting, while a synchronous guarded action holds the project’s lease', async () => {
+      const { client, locks } = fakePrismaClient();
+      locks.set(projA.value, { projectId: projA.value, holderId: randomUUID(), expiresAt: new Date(Date.now() + 60_000) });
+      const repo = new PrismaGitOperationRepository(client);
+
+      await expect(repo.enqueue({ projectId: projA, kind: 'PULL', triggeredByUserId: user })).rejects.toBeInstanceOf(
+        GitOperationInProgressError,
+      );
+      expect(client.gitOperation.create).not.toHaveBeenCalled();
     });
   });
 
@@ -527,28 +606,102 @@ describe('PrismaGitOperationRepository', () => {
   });
 
   describe('withGuard', () => {
-    it('runs action and returns its value when the project has no active operation and no GitRepository row', async () => {
+    it('runs action and returns its value when the project has no active operation', async () => {
       const { client } = fakePrismaClient();
       const repo = new PrismaGitOperationRepository(client);
 
       const result = await repo.withGuard(projA, async () => 'done');
 
       expect(result).toEqual({ success: true, value: 'done' });
-      expect(client.gitRepository.update).not.toHaveBeenCalled();
     });
 
-    it('touches the GitRepository row to its own current value (the SERIALIZABLE guard) before running action', async () => {
+    it('holds the project’s guard lease while action runs and releases it afterwards, with no raw SQL', async () => {
+      const { client, locks } = fakePrismaClient();
+      const repo = new PrismaGitOperationRepository(client);
+      let leaseWhileRunning: { holderId: string; expiresAt: Date } | undefined;
+      const action = jest.fn(async () => {
+        leaseWhileRunning = locks.get(projA.value);
+        return 'done';
+      });
+      const before = Date.now();
+
+      await repo.withGuard(projA, action);
+
+      expect(action).toHaveBeenCalledTimes(1);
+      expect(leaseWhileRunning).toBeDefined();
+      // The default lease lifetime: 30 s from acquisition.
+      expect(leaseWhileRunning!.expiresAt.getTime()).toBeGreaterThanOrEqual(before + 30_000);
+      expect(leaseWhileRunning!.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + 30_000);
+      expect(locks.has(projA.value)).toBe(false);
+      expect(client.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('honors a configured lease lifetime', async () => {
+      const { client, locks } = fakePrismaClient();
+      const repo = new PrismaGitOperationRepository(client, { guardLeaseTtlMs: 1234 });
+      let expiresAt: Date | undefined;
+      const before = Date.now();
+
+      await repo.withGuard(projA, async () => {
+        expiresAt = locks.get(projA.value)?.expiresAt;
+        return 'done';
+      });
+
+      expect(expiresAt!.getTime()).toBeGreaterThanOrEqual(before + 1234);
+      expect(expiresAt!.getTime()).toBeLessThanOrEqual(Date.now() + 1234);
+    });
+
+    it('takes over a lease whose holder let it expire, and runs action', async () => {
+      const { client, locks } = fakePrismaClient();
+      locks.set(projA.value, { projectId: projA.value, holderId: randomUUID(), expiresAt: new Date(Date.now() - 1) });
+      const repo = new PrismaGitOperationRepository(client);
+
+      const result = await repo.withGuard(projA, async () => 'recovered');
+
+      expect(result).toEqual({ success: true, value: 'recovered' });
+      expect(locks.has(projA.value)).toBe(false);
+    });
+
+    it('renews the lease while a long action is still running', async () => {
+      jest.useFakeTimers();
+      try {
+        const { client, fake } = fakePrismaClient();
+        const repo = new PrismaGitOperationRepository(client, { guardLeaseRenewEveryMs: 100 });
+        let finish: () => void = () => {};
+        const guarded = repo.withGuard(projA, () => new Promise<string>((resolve) => (finish = () => resolve('done'))));
+        await jest.advanceTimersByTimeAsync(350);
+
+        expect(fake.gitProjectLock.updateMany).toHaveBeenCalledTimes(3);
+        expect(fake.gitProjectLock.updateMany).toHaveBeenCalledWith(
+          expect.objectContaining({ where: expect.objectContaining({ projectId: projA.value, holderId: expect.any(String) }) }),
+        );
+
+        finish();
+        await guarded;
+        await jest.advanceTimersByTimeAsync(500);
+        // Renewal stops with the action.
+        expect(fake.gitProjectLock.updateMany).toHaveBeenCalledTimes(3);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('still reports the action’s value when releasing the lease fails — the lease then just expires', async () => {
+      const { client, fake } = fakePrismaClient();
+      fake.gitProjectLock.deleteMany.mockRejectedValueOnce(new Error('connection reset'));
+      const repo = new PrismaGitOperationRepository(client);
+
+      expect(await repo.withGuard(projA, async () => 'committed')).toEqual({ success: true, value: 'committed' });
+    });
+
+    it('never writes the project’s GitRepository row, so a guarded action writing that row cannot wait on its own guard', async () => {
       const { client, repositories } = fakePrismaClient();
       repositories.set(projA.value, { projectId: projA.value, currentBranch: 'main' });
       const repo = new PrismaGitOperationRepository(client);
 
-      const result = await repo.withGuard(projA, async () => 'done');
+      await repo.withGuard(projA, async () => 'done');
 
-      expect(result).toEqual({ success: true, value: 'done' });
-      expect(client.gitRepository.update).toHaveBeenCalledWith({
-        where: { projectId: projA.value },
-        data: { currentBranch: 'main' },
-      });
+      expect(client.gitRepository.update).not.toHaveBeenCalled();
     });
 
     it('fails with GitOperationInProgressError without calling action when an active operation already exists', async () => {
@@ -574,15 +727,10 @@ describe('PrismaGitOperationRepository', () => {
       expect(result).toEqual({ success: true, value: 'unblocked' });
     });
 
-    it('fails with GitOperationInProgressError, without calling action, when the DB reports a concurrent-update conflict (P2034) on the guard touch', async () => {
-      const { client, repositories } = fakePrismaClient();
-      repositories.set(projA.value, { projectId: projA.value, currentBranch: 'main' });
-      (client.gitRepository.update as unknown as jest.Mock).mockRejectedValueOnce(
-        new Prisma.PrismaClientKnownRequestError('could not serialize access due to concurrent update', {
-          code: 'P2034',
-          clientVersion: '7.9.1',
-        }),
-      );
+    it('fails with GitOperationInProgressError, without checking for operations or calling action, when another guard already holds the project’s lease', async () => {
+      const { client, locks } = fakePrismaClient();
+      const otherHolder = randomUUID();
+      locks.set(projA.value, { projectId: projA.value, holderId: otherHolder, expiresAt: new Date(Date.now() + 60_000) });
       const repo = new PrismaGitOperationRepository(client);
       const action = jest.fn(async () => 'should not run');
 
@@ -590,7 +738,9 @@ describe('PrismaGitOperationRepository', () => {
 
       expect(result.success).toBe(false);
       expect(!result.success && result.error).toBeInstanceOf(GitOperationInProgressError);
+      expect(client.gitOperation.findFirst).not.toHaveBeenCalled();
       expect(action).not.toHaveBeenCalled();
+      expect(locks.get(projA.value)?.holderId).toBe(otherHolder);
     });
 
     it('propagates the action’s own error rather than swallowing it into a Result', async () => {
@@ -606,34 +756,15 @@ describe('PrismaGitOperationRepository', () => {
     });
 
     it('re-throws an unrelated Prisma error rather than treating it as the guard being busy', async () => {
-      const { client, repositories } = fakePrismaClient();
-      repositories.set(projA.value, { projectId: projA.value, currentBranch: 'main' });
+      const { client, fake } = fakePrismaClient();
       const unrelated = new Prisma.PrismaClientKnownRequestError('connection reset', {
         code: 'P1017',
         clientVersion: '7.9.1',
       });
-      (client.gitRepository.update as unknown as jest.Mock).mockRejectedValueOnce(unrelated);
+      fake.gitProjectLock.create.mockRejectedValueOnce(unrelated);
       const repo = new PrismaGitOperationRepository(client);
 
       await expect(repo.withGuard(projA, async () => 'x')).rejects.toBe(unrelated);
-    });
-
-    it('runs the guard transaction at SERIALIZABLE isolation with the default wait/timeout budget', async () => {
-      const { client, getTransactionOptions } = fakePrismaClient();
-      const repo = new PrismaGitOperationRepository(client);
-
-      await repo.withGuard(projA, async () => 'done');
-
-      expect(getTransactionOptions()).toEqual({ isolationLevel: 'Serializable', maxWait: 5000, timeout: 30_000 });
-    });
-
-    it('honors a configured wait/timeout budget', async () => {
-      const { client, getTransactionOptions } = fakePrismaClient();
-      const repo = new PrismaGitOperationRepository(client, { guardMaxWaitMs: 1234, guardTimeoutMs: 5678 });
-
-      await repo.withGuard(projA, async () => 'done');
-
-      expect(getTransactionOptions()).toEqual({ isolationLevel: 'Serializable', maxWait: 1234, timeout: 5678 });
     });
 
     it('omits the id exclusion from the active-op check when excludeOperationId is not given (every synchronous caller)', async () => {
@@ -648,25 +779,25 @@ describe('PrismaGitOperationRepository', () => {
       expect(where.id).toBeUndefined();
     });
 
-    it('regression: with excludeOperationId given (the async queued path), runs action outside any transaction and returns its value — no self-touch, no active-op re-check', async () => {
-      const { client, operations, repositories } = fakePrismaClient();
+    it('regression: with excludeOperationId given (the async queued path), runs action outside any transaction and returns its value — no guard lock, no active-op re-check', async () => {
+      const { client, operations, repositories, fake } = fakePrismaClient();
       repositories.set(projA.value, { projectId: projA.value, currentBranch: 'main' });
       const repo = new PrismaGitOperationRepository(client);
       const enqueued = await repo.enqueue({ projectId: projA, kind: 'INITIALIZE', triggeredByUserId: user });
       // The worker claims the operation into RUNNING before this use case's own `withGuard` call
       // ever runs (see claimNextQueued); simulate that directly, as the other tests above do.
       operations.get(enqueued.id.value)!.state = 'RUNNING';
+      // The enqueue above took and released its own lease; only what withGuard does is under test.
+      fake.gitProjectLock.create.mockClear();
       const action = jest.fn(async () => 'done');
 
       const result = await repo.withGuard(projA, action, enqueued.id);
 
       expect(result).toEqual({ success: true, value: 'done' });
       expect(action).toHaveBeenCalledTimes(1);
-      // The index-backed single-flight guarantee means this path never opens the SERIALIZABLE
-      // transaction, never re-checks for an active operation, and never self-touches the
-      // GitRepository row — the exact mechanics that previously caused the async INITIALIZE
-      // self-deadlock (a self-touch lock the action's own GitRepository write then waited on).
-      expect(client.$transaction).not.toHaveBeenCalled();
+      // The index-backed single-flight guarantee means this path never takes the guard lease and
+      // never re-checks for an active operation.
+      expect(fake.gitProjectLock.create).not.toHaveBeenCalled();
       expect(client.gitOperation.findFirst).not.toHaveBeenCalled();
       expect(client.gitRepository.update).not.toHaveBeenCalled();
     });
@@ -687,8 +818,8 @@ describe('PrismaGitOperationRepository', () => {
       ).rejects.toBe(boom);
     });
 
-    it('regression: without excludeOperationId, still performs the SERIALIZABLE check + self-touch guard (existing synchronous-caller behavior preserved)', async () => {
-      const { client, repositories, getTransactionOptions } = fakePrismaClient();
+    it('without excludeOperationId, takes the lease and checks for an active operation, outside any transaction, before running action', async () => {
+      const { client, repositories, fake } = fakePrismaClient();
       repositories.set(projA.value, { projectId: projA.value, currentBranch: 'main' });
       const repo = new PrismaGitOperationRepository(client);
       const action = jest.fn(async () => 'done');
@@ -696,13 +827,14 @@ describe('PrismaGitOperationRepository', () => {
       const result = await repo.withGuard(projA, action);
 
       expect(result).toEqual({ success: true, value: 'done' });
-      expect(client.$transaction).toHaveBeenCalledTimes(1);
-      expect(getTransactionOptions()).toEqual({ isolationLevel: 'Serializable', maxWait: 5000, timeout: 30_000 });
+      expect(client.$transaction).not.toHaveBeenCalled();
+      expect(fake.gitProjectLock.create).toHaveBeenCalledTimes(1);
       expect(client.gitOperation.findFirst).toHaveBeenCalledTimes(1);
-      expect(client.gitRepository.update).toHaveBeenCalledWith({
-        where: { projectId: projA.value },
-        data: { currentBranch: 'main' },
-      });
+      expect(fake.gitProjectLock.create.mock.invocationCallOrder[0]).toBeLessThan(
+        fake.gitOperation.findFirst.mock.invocationCallOrder[0]!,
+      );
+      expect(fake.gitOperation.findFirst.mock.invocationCallOrder[0]).toBeLessThan(action.mock.invocationCallOrder[0]!);
+      expect(client.gitRepository.update).not.toHaveBeenCalled();
     });
   });
 

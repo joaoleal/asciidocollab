@@ -1,10 +1,51 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import {
   GitConnectionStatusBar,
+  NOTHING_TO_COMMIT_HINT,
+  choosePrimaryGitAction,
   syncStatusStyle,
   type GitConnectionStatusBarProperties,
+  type PrimaryGitAction,
+  type PrimaryGitActionInputs,
 } from '@/components/git/git-connection-status-bar';
 import type { BehindAheadDto, GitStatusDto, GitSyncStatus } from '@asciidocollab/shared';
+
+// Render the "Git actions" menu inline so its entries are queryable without opening the Radix menu
+// (same pattern as `branch-switcher.test.tsx`). An entry forwards onSelect via a click and keeps the
+// accessible name the real menu item gets.
+jest.mock('@/components/ui/dropdown-menu', () => ({
+  DropdownMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DropdownMenuContent: ({ children }: { children: React.ReactNode }) => <div data-testid="git-menu">{children}</div>,
+  DropdownMenuSeparator: () => <hr />,
+  DropdownMenuItem: ({
+    children,
+    onSelect,
+    disabled,
+    'aria-label': ariaLabel,
+  }: {
+    children: React.ReactNode;
+    onSelect?: (event: Event) => void;
+    disabled?: boolean;
+    'aria-label'?: string;
+  }) => (
+    <div
+      role="menuitem"
+      aria-label={ariaLabel}
+      aria-disabled={disabled}
+      onClick={(event: React.MouseEvent) => {
+        if (!disabled) onSelect?.(event.nativeEvent);
+      }}
+    >
+      {children}
+    </div>
+  ),
+}));
+
+/** A working tree with one modified file — something a commit would record. */
+const ONE_CHANGE: Partial<GitStatusDto> = {
+  unstaged: [{ path: 'a.adoc', changeType: 'modified' }],
+};
 
 function status(overrides: Partial<GitStatusDto> = {}): GitStatusDto {
   return {
@@ -127,10 +168,31 @@ describe('GitConnectionStatusBar', () => {
 
   test('shows a Commit button and calls onCommitClick when canCommit is true', () => {
     const onCommitClick = jest.fn();
-    render(<GitConnectionStatusBar {...barProperties({ onCommitClick })} />);
+    render(<GitConnectionStatusBar {...barProperties({ status: status(ONE_CHANGE), onCommitClick })} />);
     const button = screen.getByRole('button', { name: /commit/i });
     fireEvent.click(button);
     expect(onCommitClick).toHaveBeenCalledTimes(1);
+  });
+
+  test('disables Commit and says why when nothing has changed since the last commit', () => {
+    const onCommitClick = jest.fn();
+    render(<GitConnectionStatusBar {...barProperties({ onCommitClick })} />);
+    const button = screen.getByRole('button', { name: 'Commit…' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', NOTHING_TO_COMMIT_HINT);
+    // A disabled button gets no pointer events, so the tooltip must also sit on something that does.
+    expect(button.parentElement).toHaveAttribute('title', NOTHING_TO_COMMIT_HINT);
+    fireEvent.click(button);
+    expect(onCommitClick).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['staged', { staged: [{ path: 'a.adoc', changeType: 'added' as const }] }],
+    ['unstaged', { unstaged: [{ path: 'a.adoc', changeType: 'modified' as const }] }],
+    ['untracked', { untracked: [{ path: 'new.adoc', changeType: 'added' as const }] }],
+  ])('enables Commit for a %s change', (_bucket, change) => {
+    render(<GitConnectionStatusBar {...barProperties({ status: status(change) })} />);
+    expect(screen.getByRole('button', { name: 'Commit…' })).toBeEnabled();
   });
 
   test('hides the Commit button when canCommit is false', () => {
@@ -211,7 +273,7 @@ describe('GitConnectionStatusBar push-preview affordance', () => {
         {...barProperties({ behindAhead: { behind: 0, ahead: 2 }, onPreviewPushClick })}
       />,
     );
-    expect(screen.getByRole('button', { name: /preview push/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Preview push' })).toBeInTheDocument();
   });
 
   test('hides the preview affordance when ahead is 0', () => {
@@ -221,12 +283,12 @@ describe('GitConnectionStatusBar push-preview affordance', () => {
         {...barProperties({ behindAhead: { behind: 0, ahead: 0 }, onPreviewPushClick })}
       />,
     );
-    expect(screen.queryByRole('button', { name: /preview push/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /preview push/i })).not.toBeInTheDocument();
   });
 
   test('hides the preview affordance when no handler is given', () => {
     render(<GitConnectionStatusBar {...barProperties({ behindAhead: { behind: 0, ahead: 2 } })} />);
-    expect(screen.queryByRole('button', { name: /preview push/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /preview push/i })).not.toBeInTheDocument();
   });
 
   test('calls onPreviewPushClick when the affordance is activated', () => {
@@ -236,7 +298,7 @@ describe('GitConnectionStatusBar push-preview affordance', () => {
         {...barProperties({ behindAhead: { behind: 0, ahead: 2 }, onPreviewPushClick })}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: /preview push/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Preview push' }));
     expect(onPreviewPushClick).toHaveBeenCalledTimes(1);
   });
 });
@@ -318,5 +380,252 @@ describe('GitConnectionStatusBar push affordance', () => {
       />,
     );
     expect(screen.getByRole('button', { name: /push/i })).toBeInTheDocument();
+  });
+});
+
+// The readout used to print the stored sync status ("Up to date") next to the live counts ("↑1"),
+// which contradicted itself whenever the stored status lagged the counts. The label is now derived
+// from the counts whenever they are known.
+/** The sync readout element (the one carrying the tooltip with the full sentence). */
+function readout(): HTMLElement {
+  return screen.getByTestId('git-sync-readout');
+}
+
+describe('GitConnectionStatusBar sync label derived from the ahead/behind counts', () => {
+  test('one unpushed commit reads "1 to push", never "Up to date"', () => {
+    render(<GitConnectionStatusBar {...barProperties({ behindAhead: { behind: 0, ahead: 1 } })} />);
+    expect(readout()).toHaveTextContent('1 to push');
+    expect(screen.queryByText('Up to date')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('1 commits ahead')).toBeInTheDocument();
+  });
+
+  test('commits only on the remote read "N to pull"', () => {
+    render(<GitConnectionStatusBar {...barProperties({ behindAhead: { behind: 2, ahead: 0 } })} />);
+    expect(readout()).toHaveTextContent('2 to pull');
+    expect(screen.getByLabelText('2 commits behind')).toBeInTheDocument();
+    expect(screen.queryByText('Up to date')).not.toBeInTheDocument();
+  });
+
+  test('commits on both sides read "Diverged" with both counts', () => {
+    render(<GitConnectionStatusBar {...barProperties({ behindAhead: { behind: 2, ahead: 3 } })} />);
+    expect(readout()).toHaveTextContent('Diverged');
+    expect(screen.getByLabelText('3 commits ahead')).toBeInTheDocument();
+    expect(screen.getByLabelText('2 commits behind')).toBeInTheDocument();
+  });
+
+  test('zero counts read "Up to date" even when the stored status still says ahead', () => {
+    render(
+      <GitConnectionStatusBar
+        {...barProperties({ status: status({ syncStatus: 'AHEAD' }), behindAhead: { behind: 0, ahead: 0 } })}
+      />,
+    );
+    expect(screen.getByText('Up to date', { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText('Ahead')).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ['CONFLICTED', 'Conflicted'],
+    ['DISCONNECTED', 'Disconnected'],
+    ['NEEDS_REAUTH', 'Reconnect needed'],
+  ] as const)('an attention state (%s) keeps its own label "%s" over the counts', (syncStatus, label) => {
+    render(
+      <GitConnectionStatusBar
+        {...barProperties({ status: status({ syncStatus }), behindAhead: { behind: 0, ahead: 1 } })}
+      />,
+    );
+    expect(readout()).toHaveTextContent(label);
+    expect(readout()).not.toHaveTextContent('to push');
+    expect(screen.getByLabelText('1 commits ahead')).toBeInTheDocument();
+  });
+
+  test('the tooltip spells out the state in full, including the last sync time', () => {
+    const recent = new Date(Date.now() - 5 * 60_000).toISOString();
+    render(
+      <GitConnectionStatusBar
+        {...barProperties({ status: status({ lastSyncAt: recent }), behindAhead: { behind: 0, ahead: 1 } })}
+      />,
+    );
+    expect(readout()).toHaveAttribute('title', '1 commit to push · last synced 5m ago');
+  });
+
+  test('a branch the remote does not have yet reads "Not published", never "Up to date"', () => {
+    render(
+      <GitConnectionStatusBar
+        {...barProperties({ behindAhead: { behind: 0, ahead: 0, published: false } })}
+      />,
+    );
+    expect(readout()).toHaveTextContent('Not published');
+    expect(screen.queryByText('Up to date')).not.toBeInTheDocument();
+    expect(readout().getAttribute('title')).toMatch(/^This branch is not on the remote yet · /);
+  });
+
+  test('an unpublished branch with commits shows them as the first push will upload them', () => {
+    render(
+      <GitConnectionStatusBar
+        {...barProperties({ canPush: true, onPushClick: jest.fn(), behindAhead: { behind: 0, ahead: 2, published: false } })}
+      />,
+    );
+    expect(readout()).toHaveTextContent('Not published');
+    expect(readout()).not.toHaveTextContent('to push');
+    expect(screen.getByLabelText('2 commits ahead')).toBeInTheDocument();
+    expect(readout().getAttribute('title')).toMatch(/^This branch is not on the remote yet: 2 commits to publish · /);
+    expect(screen.getByRole('button', { name: 'ahead by 2 — push available' })).toBeInTheDocument();
+  });
+
+  test('a branch with no published flag is treated as published', () => {
+    render(<GitConnectionStatusBar {...barProperties({ behindAhead: { behind: 0, ahead: 0 } })} />);
+    expect(screen.getByText('Up to date', { exact: true })).toBeInTheDocument();
+    expect(readout()).not.toHaveTextContent('Not published');
+  });
+});
+
+// At common laptop widths the header ran out of room once Preview push and Push appeared, pushing
+// Settings/Members off-screen. The action buttons now collapse to icons below the widest breakpoint;
+// their accessible names (which the e2e suite relies on) must not change when they do.
+describe('GitConnectionStatusBar compact actions keep their accessible names', () => {
+  test('Preview push is named by its label and Commit carries its name as a tooltip', () => {
+    render(
+      <GitConnectionStatusBar
+        {...barProperties({ status: status(ONE_CHANGE), behindAhead: { behind: 0, ahead: 2 }, onPreviewPushClick: jest.fn() })}
+      />,
+    );
+    expect(screen.getByRole('menuitem', { name: 'Preview push' })).toBeInTheDocument();
+    const commit = screen.getByRole('button', { name: 'Commit…' });
+    expect(commit).toHaveAttribute('title', 'Commit…');
+  });
+
+  test('Push and Pull keep their count-bearing accessible names', () => {
+    render(<GitConnectionStatusBar {...barProperties({ canPush: true, behindAhead: { behind: 0, ahead: 2 } })} />);
+    expect(screen.getByRole('button', { name: 'ahead by 2 — push available' })).toHaveAttribute(
+      'title',
+      'ahead by 2 — push available',
+    );
+  });
+});
+
+describe('GitConnectionStatusBar "Check for updates"', () => {
+  test('is offered in the Git menu when a handler is given, and calls it', () => {
+    const onCheckForUpdates = jest.fn();
+    render(<GitConnectionStatusBar {...barProperties({ onCheckForUpdates })} />);
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Check for updates' }));
+
+    expect(onCheckForUpdates).toHaveBeenCalledTimes(1);
+  });
+
+  test('is disabled and announces itself as checking while a check is running', () => {
+    const onCheckForUpdates = jest.fn();
+    render(<GitConnectionStatusBar {...barProperties({ onCheckForUpdates, checkingForUpdates: true })} />);
+
+    const entry = screen.getByRole('menuitem', { name: 'Checking for updates…' });
+    expect(entry).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(entry);
+    expect(onCheckForUpdates).not.toHaveBeenCalled();
+    // The readout spins too, so the check is visible without opening the menu.
+    expect(readout().querySelector('svg')).toHaveClass('animate-spin');
+  });
+
+  test('tells when the remote was last checked', () => {
+    const recent = new Date(Date.now() - 5 * 60_000).toISOString();
+    render(<GitConnectionStatusBar {...barProperties({ status: status({ lastSyncAt: recent }), onCheckForUpdates: jest.fn() })} />);
+    expect(screen.getByRole('menuitem', { name: 'Check for updates' })).toHaveTextContent('Last checked 5m ago');
+  });
+
+  test('is absent without a handler', () => {
+    render(<GitConnectionStatusBar {...barProperties()} />);
+    expect(screen.queryByRole('menuitem', { name: /check/i })).not.toBeInTheDocument();
+  });
+});
+
+describe('choosePrimaryGitAction', () => {
+  const idle: PrimaryGitActionInputs = {
+    conflicted: false,
+    pullAvailable: false,
+    canCommit: true,
+    hasChangesToCommit: false,
+    pushAvailable: false,
+  };
+
+  test.each<[string, Partial<PrimaryGitActionInputs>, PrimaryGitAction]>([
+    ['conflicts outrank everything', { conflicted: true, pullAvailable: true, hasChangesToCommit: true, pushAvailable: true }, 'resolve'],
+    ['incoming commits come before local work', { pullAvailable: true, hasChangesToCommit: true }, 'pull'],
+    ['local changes come before publishing', { hasChangesToCommit: true, pushAvailable: true }, 'commit'],
+    ['a clean tree with commits to publish offers Push', { pushAvailable: true }, 'push'],
+    ['a clean, level tree keeps a (disabled) Commit in place', {}, 'commit'],
+    ['a reader who may not commit gets no button', { canCommit: false }, 'none'],
+  ])('%s', (_case, overrides, expected) => {
+    expect(choosePrimaryGitAction({ ...idle, ...overrides })).toBe(expected);
+  });
+});
+
+describe('GitConnectionStatusBar one primary action, the rest in the Git menu', () => {
+  test('with incoming commits, Pull is the button and Commit moves into the menu', () => {
+    const onCommitClick = jest.fn();
+    render(
+      <GitConnectionStatusBar
+        {...barProperties({ status: status(ONE_CHANGE), onCommitClick, behindAhead: { behind: 2, ahead: 0 } })}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'behind by 2 — pull available' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Commit…' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Commit…' }));
+    expect(onCommitClick).toHaveBeenCalledTimes(1);
+  });
+
+  test('a Commit entry in the menu is disabled with the reason when there is nothing to commit', () => {
+    render(<GitConnectionStatusBar {...barProperties({ behindAhead: { behind: 2, ahead: 0 } })} />);
+    const entry = screen.getByRole('menuitem', { name: 'Commit…' });
+    expect(entry).toHaveAttribute('aria-disabled', 'true');
+    expect(entry).toHaveTextContent(NOTHING_TO_COMMIT_HINT);
+  });
+
+  test('with local changes and commits to publish, Commit is the button and Push is in the menu', () => {
+    const onPushClick = jest.fn();
+    render(
+      <GitConnectionStatusBar
+        {...barProperties({ status: status(ONE_CHANGE), canPush: true, onPushClick, behindAhead: { behind: 0, ahead: 3 } })}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Commit…' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /push available/ })).not.toBeInTheDocument();
+    const push = screen.getByRole('menuitem', { name: 'ahead by 3 — push available' });
+    expect(push).toHaveTextContent('Push 3 commits');
+    fireEvent.click(push);
+    expect(onPushClick).toHaveBeenCalledTimes(1);
+  });
+
+  test('a conflicted repository offers Resolve conflicts as the button', () => {
+    const onResolveConflictsClick = jest.fn();
+    render(
+      <GitConnectionStatusBar
+        {...barProperties({ status: status({ syncStatus: 'CONFLICTED' }), onResolveConflictsClick })}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve conflicts' }));
+    expect(onResolveConflictsClick).toHaveBeenCalledTimes(1);
+  });
+
+  test('History and Discard changes are menu entries, offered only when handed a handler', () => {
+    const onHistoryClick = jest.fn();
+    const onDiscardClick = jest.fn();
+    const { rerender } = render(<GitConnectionStatusBar {...barProperties()} />);
+    expect(screen.queryByRole('menuitem', { name: 'History' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Discard changes' })).not.toBeInTheDocument();
+
+    rerender(<GitConnectionStatusBar {...barProperties({ onHistoryClick, onDiscardClick })} />);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'History' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Discard changes' }));
+    expect(onHistoryClick).toHaveBeenCalledTimes(1);
+    expect(onDiscardClick).toHaveBeenCalledTimes(1);
+  });
+
+  test('the menu trigger is named "Git actions" at every width', () => {
+    render(<GitConnectionStatusBar {...barProperties({ onHistoryClick: jest.fn() })} />);
+    expect(screen.getByRole('button', { name: 'Git actions' })).toHaveAttribute('title', 'Git actions');
+  });
+
+  test('renders no menu at all when there is nothing to put in it', () => {
+    render(<GitConnectionStatusBar {...barProperties({ canCommit: false })} />);
+    expect(screen.queryByRole('button', { name: 'Git actions' })).not.toBeInTheDocument();
   });
 });

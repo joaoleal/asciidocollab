@@ -225,7 +225,8 @@ describe('describeDiscardFailure', () => {
     ['insufficient_role', 'restore', 'You need editor access to restore this file.'],
     ['git_worker_unavailable', 'discard', 'The git service is unavailable. Try again shortly.'],
     ['repository_not_connected', 'discard', 'This project has no connected repository.'],
-    ['git_operation_in_progress', 'discard', 'A git operation is already in progress. Try again shortly.'],
+    ['git_operation_in_progress', 'discard', 'Another git operation is still running, so nothing was discarded. Your selection is kept here — press Discard again when it finishes.'],
+    ['git_operation_in_progress', 'restore', 'Another git operation is still running, so nothing was restored. Press Restore again when it finishes.'],
     ['some_unmapped_code', 'discard', "Couldn't discard the changes."],
     ['some_unmapped_code', 'restore', "Couldn't restore the file."],
   ] as const)('maps %s (%s) to %s', (code, mode, expectedMessage) => {

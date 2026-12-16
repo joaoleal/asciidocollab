@@ -1,6 +1,7 @@
 import { GetBlameUseCase } from '../../../src/use-cases/git/get-blame';
 import { RepositoryNotConnectedError } from '../../../src/errors/git/repository-not-connected';
 import { GitCommandFailedError } from '../../../src/errors/git/git-command-failed';
+import { ValidationError } from '../../../src/errors/common/validation-error';
 import { GitBlameLine } from '../../../src/ports/git/git-command-runner';
 import { GitRepository } from '../../../src/entities/git-repository';
 import { GitRepositoryId } from '../../../src/value-objects/ids/git-repository-id';
@@ -36,6 +37,7 @@ function line(overrides: Partial<GitBlameLine> = {}): GitBlameLine {
     lineNumber: 1,
     hash: '0'.repeat(40),
     message: 'A commit subject',
+    authorName: 'Ada Author',
     authorEmail: 'author@example.com',
     authoredAt: new Date('2026-01-01T00:00:00.000Z'),
     content: 'Some line of text.',
@@ -85,6 +87,55 @@ describe('GetBlameUseCase', () => {
       projectId: PROJECT_ID,
       input: { path: FILE_PATH, ref: 'c0ffee' },
     });
+  });
+
+  test("a file-tree path's leading slash is stripped before the runner sees it", async () => {
+    const gitRepositoryRepo = await connectedRepo();
+    const commandRunner = new InMemoryGitCommandRunner();
+    const userRepo = new InMemoryUserRepository();
+
+    const useCase = new GetBlameUseCase(gitRepositoryRepo, commandRunner, userRepo);
+    const result = await useCase.execute({ projectId: PROJECT_ID, path: '/' + FILE_PATH });
+
+    expect(result.success).toBe(true);
+    expect(commandRunner.blameCalls.map((call) => call.input.path)).toEqual([FILE_PATH]);
+  });
+
+  test('a path that climbs out of the repository is refused with ValidationError, and blame is never called', async () => {
+    const gitRepositoryRepo = await connectedRepo();
+    const commandRunner = new InMemoryGitCommandRunner();
+    const userRepo = new InMemoryUserRepository();
+
+    const useCase = new GetBlameUseCase(gitRepositoryRepo, commandRunner, userRepo);
+    const result = await useCase.execute({ projectId: PROJECT_ID, path: '/../outside.adoc' });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+    expect(commandRunner.blameCalls).toHaveLength(0);
+  });
+
+  test("each line carries its commit's git author name, whether or not the author maps to a platform user", async () => {
+    const gitRepositoryRepo = await connectedRepo();
+    const commandRunner = new InMemoryGitCommandRunner();
+    const userRepo = new InMemoryUserRepository();
+
+    const authorId = UserId.create('550e8400-e29b-41d4-a716-446655440004');
+    await userRepo.save(
+      new User(authorId, Email.create('member@example.com'), 'Member Author', 'hash', [], null, null),
+    );
+    commandRunner.seedBlame(PROJECT_ID, [
+      line({ lineNumber: 1, authorName: 'Member In Git', authorEmail: 'member@example.com' }),
+      line({ lineNumber: 2, authorName: 'Outside Contributor', authorEmail: 'outside@example.com' }),
+    ]);
+
+    const useCase = new GetBlameUseCase(gitRepositoryRepo, commandRunner, userRepo);
+    const result = await useCase.execute({ projectId: PROJECT_ID, path: FILE_PATH });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.value.lines.map((l) => l.authorName)).toEqual(['Member In Git', 'Outside Contributor']);
+    expect(result.value.lines[0].authorUserId).toEqual(authorId);
+    expect(result.value.lines[1].authorUserId).toBeUndefined();
   });
 
   test('a line whose author email maps to a platform user carries that user\'s id', async () => {

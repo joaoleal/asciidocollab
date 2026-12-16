@@ -41,7 +41,10 @@ export function describeDiscardFailure(caught: unknown, mode: 'discard' | 'resto
       return 'This project has no connected repository.';
     }
     case 'git_operation_in_progress': {
-      return 'A git operation is already in progress. Try again shortly.';
+      // The dialog stays open with the selection intact, so the retry happens right here.
+      return mode === 'restore'
+        ? 'Another git operation is still running, so nothing was restored. Press Restore again when it finishes.'
+        : 'Another git operation is still running, so nothing was discarded. Your selection is kept here — press Discard again when it finishes.';
     }
     default: {
       return GENERIC_FAILURE[mode];

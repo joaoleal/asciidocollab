@@ -127,6 +127,8 @@ interface HarnessOptions {
   initialSyncStatus?: 'BEHIND' | 'UP_TO_DATE';
   /** When true, two extra open rooms are seeded whose document/file node no longer resolve. */
   danglingSessions?: boolean;
+  /** The provider the connected repository link records. Defaults to GitHub. */
+  provider?: string;
 }
 
 async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
@@ -137,6 +139,7 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
     activeSession = true,
     initialSyncStatus = 'BEHIND',
     danglingSessions = false,
+    provider = 'github',
   } = options;
 
   const memberRepo = await memberRepoWithRole(role);
@@ -165,7 +168,7 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
       new GitRepository(
         REPO_ID,
         PROJECT_ID,
-        GitProvider.create('github'),
+        GitProvider.create(provider),
         REMOTE_URL,
         PROJECT_ID.value,
         CURRENT_BRANCH,
@@ -203,8 +206,8 @@ describe('PullChangesUseCase', () => {
   test('a clean merge that lands a local commit ahead of the remote refreshes the row to AHEAD, and audits nothing', async () => {
     const harness = await buildHarness();
     harness.commandRunner.seedFetch(PROJECT_ID, { remoteHead: REMOTE_HEAD });
-    // The merge left the local branch tip (MERGE_HEAD) past the fetched remote head — e.g. a live-edit
-    // flush commit that is not yet pushed — so the project is AHEAD, not UP_TO_DATE.
+    // The merge left the local branch tip (MERGE_HEAD) past the fetched remote head — e.g. a merge commit
+    // folding in the user's unpushed local commits — so the project is AHEAD, not UP_TO_DATE.
     harness.commandRunner.seedMerge(PROJECT_ID, MERGED_OUTCOME);
 
     const before = new Date();
@@ -288,8 +291,33 @@ describe('PullChangesUseCase', () => {
     expect(harness.commandRunner.fetchCalls[0].input).toEqual({
       remoteUrl: REMOTE_URL,
       token: TOKEN,
+      username: 'x-access-token',
       branch: CURRENT_BRANCH,
     });
+  });
+
+  test.each([
+    ['bitbucket-datacenter', 'jsmith', 'jsmith'],
+    ['bitbucket-datacenter', null, 'x-token-auth'],
+    ['bitbucket', 'jsmith', 'x-token-auth'],
+  ])('the fetch of a %s remote (stored account username %j) presents the token as %s', async (provider, accountUsername, expected) => {
+    const harness = await buildHarness({ provider });
+    harness.commandRunner.seedFetch(PROJECT_ID, { remoteHead: REMOTE_HEAD });
+    harness.commandRunner.seedMerge(PROJECT_ID, MERGED_OUTCOME);
+
+    await harness.useCase.execute({ ...pullInput(), accountUsername });
+
+    expect(harness.commandRunner.fetchCalls.map((call) => call.input.username)).toEqual([expected]);
+  });
+
+  test('the fetch of a Bitbucket Data Center remote carries the stored server URL', async () => {
+    const harness = await buildHarness({ provider: 'bitbucket-datacenter' });
+    harness.commandRunner.seedFetch(PROJECT_ID, { remoteHead: REMOTE_HEAD });
+    harness.commandRunner.seedMerge(PROJECT_ID, MERGED_OUTCOME);
+
+    await harness.useCase.execute({ ...pullInput(), serverUrl: 'https://bitbucket.corp.example' });
+
+    expect(harness.commandRunner.fetchCalls.map((call) => call.input.serverUrl)).toEqual(['https://bitbucket.corp.example']);
   });
 
   test('an active-session document is flushed into the merge as a git-relative entry (no leading slash)', async () => {

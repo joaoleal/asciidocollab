@@ -111,6 +111,7 @@ describe('AsciiDocPreview placeholder click/interaction', () => {
       USE_PROFILES: { html: true },
       RETURN_DOM_FRAGMENT: true,
     });
+    if (clean === null) throw new TypeError('DOMPurify could not parse the placeholder markup');
 
     const placeholder = clean.querySelector(`.${INCLUDE_PLACEHOLDER_CLASS}`);
     expect(placeholder).not.toBeNull();

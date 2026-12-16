@@ -27,8 +27,23 @@ drafting the plan are resolved below. Each entry: **Decision / Rationale / Alter
 - **Decision**: A **bounded, autoscaling pool of long-lived git-worker containers** (new app
   `apps/git-worker`), sized to load — not to project count — each consuming a shared job queue (D3).
   A worker runs `git` via `execFile` **inside itself**; each job operates on one project's directory,
-  in a clean workspace, and the worker cleans/`git`-resets between jobs. No docker-in-docker and no
-  container spawned per operation.
+  and before each content-touching job the worker scrubs the transient git state an earlier job may
+  have left behind (see "Per-job scrub" below). No docker-in-docker and no container spawned per
+  operation.
+- **Per-job scrub (clarified)**: "clean" means free of *leftover git state*, never "content reset".
+  The project's working tree **is** its live content store — collaborative write-backs, REST saves and
+  uploads land there — so every uncommitted edit and every new file lives in it as an uncommitted
+  change. The original clean-start (`git reset --hard` + `git clean -fdx` before every job) therefore
+  destroyed users' work: closed documents' edits and new files were gone before a pull or branch
+  switch could capture them (only open documents are flushed from Yjs). The scrub is now
+  `recoverInterruptedGitState`: remove lock files older than twice the per-command kill timeout, abort
+  a merge a crashed job left in progress, and clear unmerged entries a crashed switch's stash-pop
+  left — leaving tracked modifications, untracked and ignored files untouched. A pull or a switch then
+  shelves ALL uncommitted project content (and the index) into a stash-shaped commit pinned by the
+  backup ref (D14), runs the merge/checkout over a clean `HEAD`, and re-applies the work as
+  uncommitted changes — the same shape as `git pull --autostash`, so no service commit enters the
+  user's history. A re-apply that overlaps the incoming change is an ordinary conflict. Cross-project isolation never relied on the reset: each project has its own working
+  tree, resolved from the job's own project id. FETCH/PUSH (ref-only) skip the scrub.
 - **Rationale**: Reconciles the three rejected shapes from clarification — per-project containers
   (sprawl), per-op containers (~0.5 s startup tax on every status/commit), and pure-JS (capability).
   Repository state (the `.git` dir + working tree) persists per project on the shared storage volume;
@@ -243,6 +258,210 @@ drafting the plan are resolved below. Each entry: **Decision / Rationale / Alter
 
 ---
 
+## D16. Bitbucket Cloud and Bitbucket Data Center — provider strategies and credential usernames
+
+- **Decision**: Two Bitbucket providers. `bitbucket` stays Bitbucket Cloud (existing rows keep
+  working unchanged); `bitbucket-datacenter` is new. Provider-specific behaviour — display name, the
+  username git sends, whether an account username is accepted — lives behind a per-provider
+  `GitProviderStrategy` (`packages/domain/src/value-objects/project/git-provider-strategies.ts`);
+  the web mirrors the presentation half in per-provider descriptors
+  (`apps/web/src/lib/git/git-provider-descriptors.ts`: label, icon, URL placeholder, token guide,
+  username field, URL recognition). Webhooks or pull requests can add a method per strategy later
+  instead of a new switch. Git always uses HTTP Basic auth with the token as the password via
+  `GIT_ASKPASS`; the username per provider:
+
+  | Provider | Username | Source |
+  |---|---|---|
+  | GitHub | `x-access-token` | GitHub App installation tokens use it ([docs](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation)); PATs are accepted with it in practice — not stated on a doc page we found |
+  | GitLab | `oauth2` | PATs: "Username: Any string that is not empty. GitLab does not validate this value." ([docs](https://docs.gitlab.com/user/profile/personal_access_tokens/)); OAuth: "You should use `oauth2`" ([docs](https://docs.gitlab.com/api/oauth2/)) |
+  | Bitbucket Cloud | `x-token-auth` | API tokens: "you can also use the static username `x-bitbucket-api-token-auth` or `x-token-auth`" ([docs](https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/)); repository/project/workspace access tokens use `x-token-auth` ([repo](https://support.atlassian.com/bitbucket-cloud/docs/using-access-tokens/), [project](https://support.atlassian.com/bitbucket-cloud/docs/using-project-access-tokens/), [workspace](https://support.atlassian.com/bitbucket-cloud/docs/using-workspace-access-tokens/)); OAuth: "The literal string `x-token-auth` as a substitute for username is required" ([docs](https://support.atlassian.com/bitbucket-cloud/docs/use-oauth-on-bitbucket-cloud/)) |
+  | Bitbucket Data Center | the account username for a **personal** HTTP access token; `x-token-auth` for a **project/repository** token | "you can use your user's access token as a substitute for your password"; "When using basic auth with project or repository tokens, you must set the username to `x-token-auth`" ([HTTP access tokens, DC 11.0](https://confluence.atlassian.com/bitbucketserver/http-access-tokens-939515499.html)) |
+
+  So only Data Center needs a user-supplied username, and only for personal tokens: the optional
+  `accountUsername` (stored next to the encrypted token in `GitCredential.accountUsername`, plaintext,
+  redacted from request logs) is sent when given, otherwise `x-token-auth`.
+- **Basic, not Bearer**: Data Center also accepts `Authorization: Bearer` (via `http.extraHeader`),
+  but that would put the token in git config/argv, and the same page warns of "known issues with
+  Bearer Auth and Git LFS" and recommends Basic for LFS. Basic through `GIT_ASKPASS` keeps the
+  credential invariant (never in argv, URL, `.git/config` or logs). Note the page also contains a
+  sentence saying project/repository tokens work "only with Bearer authentication", contradicting the
+  `x-token-auth` Basic instruction above it; we follow the explicit Basic instruction, and it is the
+  first thing to check against a real server.
+- **App passwords**: Atlassian calls API tokens "the long term replacement for App passwords"
+  ([docs](https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/)); an App password
+  authenticates with the real Bitbucket username, which the Cloud strategy does not send, so App
+  passwords are not supported. The token guide links API-token creation
+  ([docs](https://support.atlassian.com/bitbucket-cloud/docs/create-an-api-token/)); clone needs
+  `read:repository:bitbucket`, push also `write:repository:bitbucket`.
+- **Data Center URLs**: clone URLs are `https://<host>[:port][/<context>]/scm/<project>/<repo>.git`
+  (the `/scm/` shape is documented; a context path is a deployment choice). URL validation already
+  accepts ports and paths. *(Superseded by the next item.)* At first the host had to be added to
+  `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` on the api and the worker, and the SSRF guard still
+  refused hosts resolving to private addresses, which blocked a Data Center server on an internal
+  network. That was the open question.
+- **Data Center server per connection (resolves the open question)**: the user creating a Data Center
+  connection names its server base URL (`https://host[:port][/context]`). The domain
+  (`normalizeDataCenterServerUrl`, through the strategy's `serverUrlFor`) requires strict HTTPS: no
+  user info, query, fragment, percent-encoding or dot segments. The remote must be
+  `/scm/<PROJECT>/<repo>` under exactly that host, port and context. The normalized value is stored
+  in `GitCredential.serverUrl` and audited on connect, import, initialize and rotation (a rotation
+  keeps it). The worker's `RemoteEgressGuard` re-validates it on every use, then:
+  - resolves the host once;
+  - refuses loopback, link-local (metadata), unspecified, multicast and reserved addresses, IPv4
+    embedded in IPv6, and the administrator's `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS`;
+  - allows private (RFC 1918, CGNAT, ULA) and public addresses;
+  - probes the unauthenticated `GET <server>/rest/api/1.0/application-properties` ("No authentication
+    is required to call this resource", [REST docs 7.21](https://docs.atlassian.com/bitbucket-server/rest/7.21.0/bitbucket-rest.html))
+    and requires the documented shape: a dotted `version`, a `buildNumber` and a `displayName`
+    containing "Bitbucket";
+  - pins the vetted address: `http.curloptResolve` for git (git ≥ 2.37), and a pinned `lookup` with
+    SNI on the host name for the probe and webhook REST calls.
+
+  Refusals carry fixed codes (`remote_address_not_permitted`, `not_bitbucket_datacenter_server`,
+  `datacenter_servers_disabled`) and never echo the server's answer.
+  `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled` restores the allowlist-only rule.
+
+  Residual risk, accepted and documented in `CONFIGURATION.md` and
+  `docker/git-worker-egress-policy.md`:
+  - a user can reach any internal HTTPS host and port outside the deny list, and the error codes act
+    as a coarse port scan;
+  - the probe is a fingerprint, not an authentication;
+  - git-lfs ignores `curloptResolve`;
+  - a forward proxy resolves for itself;
+  - `fd00:ec2::254` is unique-local.
+
+  Alternatives rejected:
+  - an admin allowlist of private hosts (the user asked for no per-server env edits);
+  - trusting the remote URL's host without a separate server field (the context path is ambiguous,
+    and the field makes the exemption explicit and auditable);
+  - skipping the probe (it would turn the worker into a general internal HTTPS client).
+
+  The `displayName` rule follows the documented example ("Example.com Bitbucket"). It has not been
+  checked against a live Data Center 8.x/9.x server.
+- **TLS**: `http.sslVerify=true` is pinned in the secure `-c` config and `GIT_SSL_NO_VERIFY` is
+  stripped from git's environment; a private CA is trusted through
+  `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH` (→ `-c http.sslCAInfo=<path>`, checked readable at startup).
+  There is deliberately no way to disable verification.
+- **OAuth for Data Center — deferred**: Data Center is an OAuth 2.0 provider
+  (`/rest/oauth2/latest/authorize`, `/rest/oauth2/latest/token`, PKCE, `REPO_READ`/`REPO_WRITE`;
+  [docs](https://confluence.atlassian.com/bitbucketserver/bitbucket-oauth-2-0-provider-api-1108483661.html),
+  [incoming link](https://confluence.atlassian.com/bitbucketserver/configure-an-incoming-link-1108483657.html)),
+  but its documentation describes using those tokens as REST Bearer tokens only, not for git over
+  HTTPS, and every server needs its own per-instance client registration. Guided connect therefore
+  stays Cloud/GitHub/GitLab only; `POST …/git/oauth/bitbucket-datacenter/start` answers `400`.
+- **Error wording**: Atlassian does not document Data Center's git HTTP error bodies; classification
+  relies on the HTTP status git reports (401/403/404), the same as the other providers.
+- **Alternatives considered**: one `bitbucket` provider with a "self-hosted" flag (rejected: the
+  username rules, token guide, OAuth and URL shape all differ, and an explicit provider keeps rows
+  self-describing); asking every provider for a username (rejected: only Data Center personal
+  tokens need one; elsewhere it is a field people would fill wrongly).
+
+---
+
+## D17. Live remote updates — provider webhooks, polling as the fallback
+
+- **Problem**: the background refresh fetched every open repository every 10 s and every idle one
+  every 5 min — about 360 fetches an hour for each open project, nearly all of them finding nothing.
+- **Decision**: register a **push webhook** on the provider when the credential allows it, and drop
+  background fetching to an infrequent **safety net** (default 10 min, open or idle) for a repository
+  whose webhook is active. Where a webhook cannot be registered (no public URL configured, token
+  lacks the permission, provider refuses or is unreachable, remote is not a supported provider)
+  the repository keeps today's polling cadence, and the UI says which and why.
+
+### Provider findings (official documentation)
+
+| Topic | GitHub | GitLab | Bitbucket Cloud | Bitbucket Data Center |
+|---|---|---|---|---|
+| Create / delete | `POST /repos/{owner}/{repo}/hooks` → `201` with `id`; `DELETE …/hooks/{hook_id}` → `204` ([REST: repository webhooks](https://docs.github.com/en/rest/repos/webhooks)) | `POST /projects/:id/hooks` (`url`, `token`, `push_events`, …); `DELETE /projects/:id/hooks/:hook_id`, idempotent; creation limited to 5/min per user per project ([Project webhooks API](https://docs.gitlab.com/api/project_webhooks/)) | `POST /repositories/{workspace}/{repo_slug}/hooks` → `201 webhook_subscription` (`description`, `url`, `active`, `secret`, `events`); `DELETE …/hooks/{uid}` → `204` ([API swagger](https://api.bitbucket.org/swagger.json)) | `POST`/`GET /rest/api/1.0/projects/{key}/repos/{slug}/webhooks`, `DELETE …/webhooks/{id}`, body `{name, events, configuration:{secret}, url, active}` ([REST 7.21](https://docs.atlassian.com/bitbucket-server/rest/7.21.0/bitbucket-rest.html) — from a summary of that page, not read verbatim) |
+| Permission | `admin:repo_hook` (read, write, ping, **delete**); `write:repo_hook` cannot delete ([OAuth scopes](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)); fine-grained "Webhooks: write" ([fine-grained permissions](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens) — page truncated, from its summary); deleting needs owner/admin on the repository | Maintainer or Owner role ([Webhooks](https://docs.gitlab.com/user/project/integrations/webhooks/)); the `api` scope — `write_repository` "Does not support API authentication" ([token scopes](https://docs.gitlab.com/security/tokens/access_token_scopes/)) | `read:webhook:bitbucket` + `write:webhook:bitbucket` to create, `delete:webhook:bitbucket` to delete (swagger); the `webhook` scope "is required for any webhook related operation" ([API scopes](https://developer.atlassian.com/cloud/bitbucket/bitbucket-cloud-rest-api-scopes/)) | "repository admins can create repository-level webhooks" ([Manage webhooks](https://confluence.atlassian.com/bitbucketserver/manage-webhooks-938025878.html)); HTTP access tokens can carry project/repository admin ([HTTP access tokens](https://confluence.atlassian.com/bitbucketserver/http-access-tokens-939515499.html)) |
+| Delivery authenticity | `X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the raw body>`, compare in constant time; worked vector: secret `It's a Secret to Everybody`, body `Hello, World!` → `sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17` ([Validating deliveries](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)); legacy `X-Hub-Signature` is SHA-1 and is not accepted | `X-Gitlab-Token` echoes the configured secret token in plain text (the docs call it the weaker option); signed deliveries (`webhook-id`/`webhook-timestamp`/`webhook-signature: v1,<base64>` over `{id}.{timestamp}.{body}`, `whsec_` key) arrived in 19.0 behind a flag and are GA in 19.1 ([Webhooks](https://docs.gitlab.com/user/project/integrations/webhooks/)) | `X-Hub-Signature: sha256=<hex HMAC>` ([Manage webhooks](https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/) — from a summary of that page) | `X-Hub-Signature`, HMAC-SHA256 by default ([Manage webhooks](https://confluence.atlassian.com/bitbucketserver/manage-webhooks-938025878.html)) |
+| Push event | `X-GitHub-Event: push`, payload `ref`/`before`/`after`/`deleted`; `ping` on creation ([Events and payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads#delivery-headers) — field list from a summary) | `X-Gitlab-Event: Push Hook`, `object_kind: "push"`, `ref`/`before`/`after`; not sent for tag pushes, nor for a push touching more than 3 branches by default ([Push events](https://docs.gitlab.com/user/project/integrations/webhook_events/#push-events)) | `repo:push` (swagger); payload `push.changes[].new/old` — the event-payload pages failed to load, so this shape is **unverified** | `X-Event-Key: repo:refs_changed`, `changes[].ref.id = "refs/heads/…"`, `type: UPDATE`; one request per branch change ([Event payload](https://confluence.atlassian.com/bitbucketserver/event-payload-938025882.html)); `diagnostics:ping` not found in those pages — treated as a ping if seen |
+| Expected answer | a 2xx within 10 s ([Best practices](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)) | auto-disabled after 4 (temporary) and 40 (permanent) consecutive failures ([Webhooks](https://docs.gitlab.com/user/project/integrations/webhooks/)) | — | — |
+
+Polling-side facts: `git ls-remote` lists refs with their object ids and fetches no objects;
+`--heads` is deprecated in favour of `--branches`; `--exit-code` exits 2 when nothing matches
+([git-ls-remote](https://git-scm.com/docs/git-ls-remote)). GitHub's REST API does not count a `304`
+answer to a conditional request against the primary rate limit
+([REST best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api));
+the limit is 5 000 requests an hour, and a mutating request costs 5 points
+([Rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)).
+
+### Design
+
+- **Who calls the provider**: only `apps/git-worker` — registering a hook is a provider REST call
+  with the decrypted credential, and the worker is the one process allowed both. The API only
+  *receives* deliveries. Each API call goes through the worker's provider-API client: the remote's
+  host must be on `git.egress.allowedHosts`, the API host gets the same private-address (SSRF) check
+  as a remote, redirects are not followed, the token goes in `Authorization: Bearer`, and a timeout
+  bounds it. The provider API hosts (`api.github.com`, `api.bitbucket.org`; GitLab and Data Center
+  serve the API on the remote's own host, GitHub Enterprise under `/api/v3`) must be on the
+  **network-layer** allowlist.
+- **Per-provider adapters, no provider switch**: domain ports `RepositoryWebhookRegistrar` /
+  `RepositoryWebhookRegistrarRegistry` (worker side: `ProviderWebhookApi` descriptions for GitHub,
+  GitLab, Bitbucket Cloud and Data Center behind one generic registrar) and
+  `WebhookProviderAdapter { verifier, parser }` / `WebhookProviderAdapterRegistry` (infrastructure:
+  one adapter per provider, signatures compared in constant time). A new provider adds one entry to
+  each registry.
+- **State**: a `GitRepositoryWebhook` row per connected repository (`PENDING`/`ACTIVE`/`FAILED`,
+  provider hook id, failure reason, the shared secret encrypted with `git.credentialEncryptionKey`,
+  last attempt, last delivery, last refresh request); it cascades with the repository row.
+- **Registration** is reconciled on every scheduler sweep, so connect, import, initialize and
+  repositories that existed before this change are all covered without touching those flows. A
+  random 32-byte secret and the row id are saved **before** the provider call, so a delivery that
+  arrives at once (GitHub's ping) verifies and a retry after a crash reuses them. A refusal is
+  recorded with its reason and retried after `webhookRegistrationRetryIntervalMs` (default 1 h); a
+  credential rotation re-arms a failed registration immediately. Disconnect asks the worker to delete
+  the hook (best-effort, before the credential is deleted).
+- **Delivery** (`POST /api/git/webhooks/:provider/:webhookId`, public): raw-body verification, a body
+  cap, a per-IP rate limit, and one uniform `401` for every refusal so webhook ids cannot be probed.
+  A verified push to the tracked branch (or with unknown refs) records `refreshRequestedAt`; it does
+  **not** fetch. The scheduler treats an unserved request as due on its next sweep (≤ 10 s) and
+  enqueues one coalesced FETCH — a burst of pushes costs one fetch, and a project that is busy with
+  another operation picks the request up afterwards instead of losing it.
+- **Fallback kept as is**: the existing refs-only FETCH stays the polling mechanism; webhooks only
+  change *how often* it runs. `ls-remote` comparison and conditional REST requests were considered
+  as cheaper polls and left as future options — both still cost a request per repository per
+  interval, and the fetch is already refs-only.
+- **Alternatives considered**: enqueueing the FETCH directly from the API (rejected: the API would
+  need the single-flight guard and a lost enqueue during a busy period would drop the update);
+  GitLab's signed deliveries (deferred: GA only in 19.1, and self-managed instances lag — the
+  shared token over HTTPS is accepted for now); a GitHub App instead of per-repository hooks
+  (rejected for now: needs an app registration per deployment).
+- **Not verified against a real provider**: everything here was exercised against fakes. Open
+  points: Bitbucket Cloud user API tokens authenticate REST calls with Basic auth (email + token),
+  not Bearer, so those connections fall back to polling with `insufficient_permission`.
+- **OAuth scopes (decided: request webhook management)**: guided-OAuth connections ask for the
+  scope that lets the worker register the push webhook, so they get live updates instead of
+  polling. Per provider, from the providers' documentation:
+  - GitHub OAuth app (the integration is an OAuth app, not a GitHub App): the existing `repo` already
+    covers it — "The `repo` and `public_repo` scopes grant full access to repositories, including
+    repository hooks. Use the `admin:repo_hook` scope to limit access to only repository hooks."
+    ([OAuth app scopes](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)).
+    Default unchanged: `repo`; adding `admin:repo_hook` would request nothing new.
+  - GitLab: `api` added; default `read_repository write_repository api`. The hooks API needs API
+    authentication, which `write_repository` lacks. `api` is documented as also covering Git over
+    HTTP only for personal access tokens
+    ([token scopes](https://docs.gitlab.com/security/tokens/access_token_scopes/)), while the OAuth
+    page names `read_repository`/`write_repository` as the Git-over-HTTPS scopes for OAuth tokens
+    ([OAuth 2.0 API](https://docs.gitlab.com/api/oauth2/)), so the git scopes stay.
+  - Bitbucket Cloud: `webhook` added; default `repository repository:write webhook`. Every
+    `/repositories/{workspace}/{repo_slug}/hooks` operation (GET/POST/PUT/DELETE) carries the
+    `oauth2: [webhook]` security requirement, described as "Read and modify your repositories'
+    webhooks" ([API swagger](https://api.bitbucket.org/swagger.json)).
+  - Bitbucket Data Center: no guided OAuth, nothing to change.
+
+  The defaults live in one per-provider descriptor in `apps/api/src/config/schema-git.ts`, git
+  scopes and webhook scopes listed separately; operators can still override `..._SCOPES`, and
+  `CONFIGURATION.md` says what each scope is for and that dropping the webhook scope means polling.
+  A token that ends up without the scope (the user declined it, an operator removed it, or the
+  repository was connected before the change) is refused by the provider (401/403/404), recorded
+  as `insufficient_permission`, and the repository keeps polling. Credential origin is not stored,
+  so the live-updates indicator cannot tell an OAuth token from a pasted one; when the server offers
+  guided sign-in for the provider it adds that reconnecting with that sign-in grants the permission,
+  next to the token advice.
+
+---
+
 ## Resolved unknowns summary
 
 | Unknown | Resolution |
@@ -261,3 +480,5 @@ drafting the plan are resolved below. Each entry: **Decision / Rationale / Alter
 | Large binaries | Git LFS in worker image (D12) |
 | Pull/switch vs live edits | Flush open docs before pull/switch (D14) |
 | Status/diff accuracy | Eventually-consistent badges; live read for commit + open diff (D15) |
+| Bitbucket Cloud vs Data Center | Two providers behind per-provider strategies; Basic auth, per-provider username; per-connection Data Center server URL with a contained egress exemption; DC OAuth deferred (D16) |
+| Remote change detection cost | Provider push webhooks registered by the worker, verified by the API; polling only as fallback and safety net (D17) |

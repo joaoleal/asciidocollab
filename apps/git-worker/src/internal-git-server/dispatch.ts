@@ -7,6 +7,8 @@ import {
   GIT_UNSTAGE_PATH,
   GIT_COMMIT_PATH,
   GIT_CONNECT_PATH,
+  GIT_REMOTE_BRANCHES_PATH,
+  GIT_ROTATE_CREDENTIAL_PATH,
   GIT_BRANCHES_PATH,
   GIT_BRANCH_CREATE_PATH,
   GIT_PULL_COMPLETE_PATH,
@@ -17,26 +19,35 @@ import {
   GIT_HISTORY_PATH,
   GIT_DIFF_PATH,
   GIT_BLAME_PATH,
+  GIT_CHANGED_FILES_PATH,
+  GIT_FILE_DIFF_PATH,
   GIT_DISCARD_PATH,
   GIT_AMEND_PATH,
   GIT_PREVIEW_PULL_PATH,
   GIT_PREVIEW_PUSH_PATH,
+  GIT_WEBHOOK_DEREGISTER_PATH,
 } from './paths.js';
 import {
   parseGitStatusBody,
+  parseStatusReadBody,
   parseStageChangesBody,
   parseCommitChangesBody,
   parseConnectBody,
+  parseRemoteBranchesBody,
+  parseRotateCredentialBody,
   parseCreateBranchBody,
   parseConflictPathBody,
   parseResolveConflictBody,
   parseHistoryBody,
   parseDiffBody,
   parseBlameBody,
+  parseChangedFilesBody,
+  parseFileDiffBody,
   parseDiscardBody,
   parseAmendBody,
   parsePreviewPullBody,
   parsePreviewPushBody,
+  parseWebhookDeregisterBody,
 } from './request-parsers.js';
 
 /** One dispatched request's resolved op-fn call and failure-log label, once its body has parsed. */
@@ -80,12 +91,14 @@ function route<T>(
  * call below wires them; `dispatchGitOpsRequest` is the one shared driver that walks this table.
  */
 const DISPATCH_TABLE: Readonly<Record<string, RouteResolver>> = {
-  [GIT_STATUS_PATH]: route(parseGitStatusBody, (deps, parsed) => deps.getStatus(parsed), 'status'),
+  [GIT_STATUS_PATH]: route(parseStatusReadBody, (deps, parsed) => deps.getStatus(parsed), 'status'),
   [GIT_BEHIND_AHEAD_PATH]: route(parseGitStatusBody, (deps, parsed) => deps.getBehindAhead(parsed), 'behind-ahead'),
   [GIT_STAGE_PATH]: route(parseStageChangesBody, (deps, parsed) => deps.stage(parsed), 'stage'),
   [GIT_UNSTAGE_PATH]: route(parseStageChangesBody, (deps, parsed) => deps.unstage(parsed), 'unstage'),
   [GIT_COMMIT_PATH]: route(parseCommitChangesBody, (deps, parsed) => deps.commit(parsed), 'commit'),
   [GIT_CONNECT_PATH]: route(parseConnectBody, (deps, parsed) => deps.connect(parsed), 'connect'),
+  [GIT_REMOTE_BRANCHES_PATH]: route(parseRemoteBranchesBody, (deps, parsed) => deps.listRemoteBranches(parsed), 'remote-branches'),
+  [GIT_ROTATE_CREDENTIAL_PATH]: route(parseRotateCredentialBody, (deps, parsed) => deps.rotateCredential(parsed), 'credential-rotate'),
   [GIT_BRANCHES_PATH]: route(parseGitStatusBody, (deps, parsed) => deps.getBranches(parsed), 'branches'),
   [GIT_BRANCH_CREATE_PATH]: route(parseCreateBranchBody, (deps, parsed) => deps.createBranch(parsed), 'branch-create'),
   [GIT_PULL_COMPLETE_PATH]: route(parseGitStatusBody, (deps, parsed) => deps.completePull(parsed), 'pull-complete'),
@@ -96,10 +109,13 @@ const DISPATCH_TABLE: Readonly<Record<string, RouteResolver>> = {
   [GIT_HISTORY_PATH]: route(parseHistoryBody, (deps, parsed) => deps.getHistory(parsed), 'history'),
   [GIT_DIFF_PATH]: route(parseDiffBody, (deps, parsed) => deps.getDiff(parsed), 'diff'),
   [GIT_BLAME_PATH]: route(parseBlameBody, (deps, parsed) => deps.getBlame(parsed), 'blame'),
+  [GIT_CHANGED_FILES_PATH]: route(parseChangedFilesBody, (deps, parsed) => deps.listChangedFiles(parsed), 'changed-files'),
+  [GIT_FILE_DIFF_PATH]: route(parseFileDiffBody, (deps, parsed) => deps.getFileDiff(parsed), 'file-diff'),
   [GIT_DISCARD_PATH]: route(parseDiscardBody, (deps, parsed) => deps.discard(parsed), 'discard'),
   [GIT_AMEND_PATH]: route(parseAmendBody, (deps, parsed) => deps.amend(parsed), 'amend'),
   [GIT_PREVIEW_PULL_PATH]: route(parsePreviewPullBody, (deps, parsed) => deps.previewPull(parsed), 'preview-pull'),
   [GIT_PREVIEW_PUSH_PATH]: route(parsePreviewPushBody, (deps, parsed) => deps.previewPush(parsed), 'preview-push'),
+  [GIT_WEBHOOK_DEREGISTER_PATH]: route(parseWebhookDeregisterBody, (deps, parsed) => deps.deregisterWebhook(parsed), 'webhook-deregister'),
 };
 
 /**

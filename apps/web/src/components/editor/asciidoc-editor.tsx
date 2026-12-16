@@ -1,7 +1,7 @@
 'use client';
 import './editor-themes.css';
 import React from 'react';
-import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
+import { useState, useCallback, useMemo, useRef, useEffect, lazy, Suspense } from 'react';
 import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
 import type { CollabAuthRole, CreateAnchorInput } from '@asciidocollab/shared';
@@ -14,7 +14,7 @@ import {
   flashReviewEffect,
   type ReviewAnchorRange,
 } from '@/lib/codemirror/review-decorations';
-import { setBlameLinesEffect } from '@/lib/codemirror/blame-gutter';
+import { setBlameCommitOpenerEffect, setBlameLinesEffect, type BlameCommitReference } from '@/lib/codemirror/blame-gutter';
 import { useBlame } from '@/hooks/use-blame';
 import { captureAnchor } from '@/lib/review/anchor';
 import { renameSuggestion } from '@/lib/codemirror/rename-suggestion/rename-suggestion-state';
@@ -43,6 +43,14 @@ import { EditorBanners } from './editor-banners';
 import { EditorStatusBar } from './editor-status-bar';
 import { computeMetrics } from '@/lib/codemirror/asciidoc-metrics';
 import { EditorChrome } from './editor-chrome';
+
+/**
+ * The whole-commit view a blame entry opens. Loaded on first use: it brings the merge view and the
+ * per-language parsers, which the editor itself never needs until a commit is actually opened.
+ */
+const CommitDiffDialog = lazy(() =>
+  import('@/components/git/commit-diff-dialog').then((module) => ({ default: module.CommitDiffDialog })),
+);
 
 /** The grammar-panel state the editor surfaces to the layout so it can render the Grammar rail. */
 export interface EditorGrammarState {
@@ -407,6 +415,8 @@ export function AsciiDocEditor({
     path: openPath,
     enabled: blameEnabled && blameAvailable,
   });
+  // The commit a blame entry was clicked on, shown whole with this file and line selected.
+  const [blamedCommit, setBlamedCommit] = useState<BlameCommitReference | null>(null);
   // Spellcheck language comes from the project; fall back to English when the project leaves it unset.
   const effectiveSpellcheckLanguage = spellcheckLanguage ?? 'en';
   // On-device grammar checking: gated on a real project (its render-config supplies the enable flag)
@@ -626,7 +636,11 @@ export function AsciiDocEditor({
   // fresh fetch when blame is toggled on, a refetch on a file switch, or null when toggled off (which
   // clears the gutter). The gutter itself is mounted/unmounted by the blame compartment (mount hook).
   useEffect(() => {
-    viewReference.current?.dispatch({ effects: setBlameLinesEffect.of(blameLines) });
+    // The commit opener travels with every map, because the gutter's state (and so its opener) is
+    // rebuilt each time the blame toggle remounts it.
+    viewReference.current?.dispatch({
+      effects: [setBlameLinesEffect.of(blameLines), setBlameCommitOpenerEffect.of(setBlamedCommit)],
+    });
   }, [blameLines, viewReference]);
 
   // Emphasise the active review passage (hover ∪ selection). This is a transient view cue only —
@@ -911,6 +925,19 @@ export function AsciiDocEditor({
             grammarStatus={<GrammarStatus counts={grammarCounts} engineReady={grammarEngineReady} />}
           />
         </div>
+      )}
+      {projectId && openPath && blamedCommit && (
+        <Suspense fallback={null}>
+          <CommitDiffDialog
+            projectId={projectId}
+            open
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) setBlamedCommit(null);
+            }}
+            commit={blamedCommit}
+            focus={{ path: openPath, lineNumber: blamedCommit.lineNumber, lineText: blamedCommit.lineText }}
+          />
+        </Suspense>
       )}
     </div>
   );

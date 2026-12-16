@@ -7,7 +7,10 @@ import {
   GitOperationInProgressError,
   RepositoryNotConnectedError,
   RepositoryUnreachableError,
+  RemoteHostNotAllowedError,
   AuthenticationFailedError,
+  RemoteAccessDeniedError,
+  RemoteRepositoryNotFoundError,
   RepositoryAlreadyConnectedError,
   EmptyCommitMessageError,
   NothingStagedError,
@@ -28,6 +31,9 @@ import {
   GIT_UNSTAGE_PATH,
   GIT_COMMIT_PATH,
   GIT_CONNECT_PATH,
+  GIT_REMOTE_BRANCHES_PATH,
+  GIT_ROTATE_CREDENTIAL_PATH,
+  GIT_WEBHOOK_DEREGISTER_PATH,
   GIT_BRANCHES_PATH,
   GIT_BRANCH_CREATE_PATH,
   GIT_PULL_COMPLETE_PATH,
@@ -38,6 +44,8 @@ import {
   GIT_HISTORY_PATH,
   GIT_DIFF_PATH,
   GIT_BLAME_PATH,
+  GIT_CHANGED_FILES_PATH,
+  GIT_FILE_DIFF_PATH,
   GIT_DISCARD_PATH,
   GIT_AMEND_PATH,
   GIT_PREVIEW_PULL_PATH,
@@ -46,7 +54,10 @@ import {
   parseGitStatusBody,
   parseStageChangesBody,
   parseCommitChangesBody,
+  parseStatusReadBody,
   parseConnectBody,
+  parseRemoteBranchesBody,
+  parseRotateCredentialBody,
   parseCreateBranchBody,
   parseConflictPathBody,
   parseResolveConflictBody,
@@ -125,6 +136,8 @@ interface HandlerDoubles {
   unstage: jest.Mock;
   commit: jest.Mock;
   connect: jest.Mock;
+  listRemoteBranches: jest.Mock;
+  rotateCredential: jest.Mock;
   getBranches: jest.Mock;
   createBranch: jest.Mock;
   completePull: jest.Mock;
@@ -135,18 +148,21 @@ interface HandlerDoubles {
   getHistory: jest.Mock;
   getDiff: jest.Mock;
   getBlame: jest.Mock;
+  listChangedFiles: jest.Mock;
+  getFileDiff: jest.Mock;
   discard: jest.Mock;
   amend: jest.Mock;
   previewPull: jest.Mock;
   previewPush: jest.Mock;
+  deregisterWebhook: jest.Mock;
   logger: { info: jest.Mock; error: jest.Mock };
   secret?: string;
 }
 
 function handlerDoubles(): HandlerDoubles {
   return {
-    getStatus: jest.fn(async () => ({ success: true, value: { currentBranch: 'main', changes: [], syncStatus: 'up_to_date', defaultBranch: 'main', lastKnownRemoteHead: null, lastSyncAt: null } })),
-    getBehindAhead: jest.fn(async () => ({ success: true, value: { behind: 0, ahead: 0 } })),
+    getStatus: jest.fn(async () => ({ success: true, value: { currentBranch: 'main', changes: [], syncStatus: 'up_to_date', provider: 'bitbucket-datacenter', defaultBranch: 'main', lastKnownRemoteHead: null, lastSyncAt: null } })),
+    getBehindAhead: jest.fn(async () => ({ success: true, value: { behind: 0, ahead: 0, published: true } })),
     stage: jest.fn(async () => ({ success: true, value: { staged: ['a.adoc'] } })),
     unstage: jest.fn(async () => ({ success: true, value: { staged: [] } })),
     commit: jest.fn(async () => ({ success: true, value: { commit: { hash: 'abc123', message: 'msg', authoredAt: new Date('2026-01-01T00:00:00.000Z') } } })),
@@ -167,6 +183,11 @@ function handlerDoubles(): HandlerDoubles {
         },
       },
     })),
+    listRemoteBranches: jest.fn(async () => ({
+      success: true,
+      value: { defaultBranch: 'main', branches: ['develop', 'main'] },
+    })),
+    rotateCredential: jest.fn(async () => ({ success: true, value: { tokenHint: '4321' } })),
     getBranches: jest.fn(async () => ({ success: true, value: { current: 'main', branches: ['main'] } })),
     createBranch: jest.fn(async () => ({ success: true, value: { branch: { name: 'feature/x' } } })),
     completePull: jest.fn(async () => ({
@@ -195,6 +216,7 @@ function handlerDoubles(): HandlerDoubles {
         commits: [
           { hash: 'abc123', message: 'Initial commit', authorUserId: ACTOR_ID, authoredAt: '2026-01-01T00:00:00.000Z' },
         ],
+        nextCursor: `${'c'.repeat(40)}.1`,
       },
     })),
     getDiff: jest.fn(async () => ({ success: true, value: { unified: '--- a\n+++ b\n' } })),
@@ -204,6 +226,21 @@ function handlerDoubles(): HandlerDoubles {
         lines: [
           { lineNumber: 1, hash: 'abc123', message: 'Initial commit', authorUserId: ACTOR_ID, authoredAt: '2026-01-01T00:00:00.000Z', content: '= Title' },
         ],
+      },
+    })),
+    listChangedFiles: jest.fn(async () => ({
+      success: true,
+      value: { files: [{ path: 'new.adoc', oldPath: 'old.adoc', status: 'renamed' }] },
+    })),
+    getFileDiff: jest.fn(async () => ({
+      success: true,
+      value: {
+        path: 'chapters/intro.adoc',
+        status: 'modified',
+        oldContent: 'old',
+        newContent: 'new',
+        isBinary: false,
+        tooLarge: false,
       },
     })),
     discard: jest.fn(async () => ({ success: true, value: { restoredPaths: ['a.adoc'] } })),
@@ -229,6 +266,7 @@ function handlerDoubles(): HandlerDoubles {
         changedPaths: ['chapters/outro.adoc'],
       },
     })),
+    deregisterWebhook: jest.fn(async () => ({ success: true, value: { deregistered: true } })),
     logger: fakeLogger(),
   };
 }
@@ -342,6 +380,37 @@ describe('parseCommitChangesBody', () => {
     expect(parseCommitChangesBody(JSON.stringify(withoutMessage))).toBeNull();
     expect(parseCommitChangesBody(JSON.stringify({ ...valid, message: 5 }))).toBeNull();
   });
+
+  it('accepts the paths of a partial commit', () => {
+    const partial = { ...valid, paths: ['a.adoc', 'dir/b c.adoc'] };
+    expect(parseCommitChangesBody(JSON.stringify(partial))).toEqual(partial);
+  });
+
+  it('rejects paths that are not a list of non-empty strings', () => {
+    expect(parseCommitChangesBody(JSON.stringify({ ...valid, paths: 'a.adoc' }))).toBeNull();
+    expect(parseCommitChangesBody(JSON.stringify({ ...valid, paths: [1] }))).toBeNull();
+    expect(parseCommitChangesBody(JSON.stringify({ ...valid, paths: [''] }))).toBeNull();
+  });
+});
+
+describe('parseStatusReadBody', () => {
+  const valid = { projectId: PROJECT_ID, actorId: ACTOR_ID };
+
+  it('accepts a body without includeIgnored', () => {
+    expect(parseStatusReadBody(JSON.stringify(valid))).toEqual(valid);
+  });
+
+  it('accepts a boolean includeIgnored', () => {
+    expect(parseStatusReadBody(JSON.stringify({ ...valid, includeIgnored: true }))).toEqual({
+      ...valid,
+      includeIgnored: true,
+    });
+  });
+
+  it('rejects a non-boolean includeIgnored and non-UUID ids', () => {
+    expect(parseStatusReadBody(JSON.stringify({ ...valid, includeIgnored: 'yes' }))).toBeNull();
+    expect(parseStatusReadBody(JSON.stringify({ ...valid, projectId: 'x' }))).toBeNull();
+  });
 });
 
 describe('parseConnectBody', () => {
@@ -360,6 +429,25 @@ describe('parseConnectBody', () => {
   it('accepts a well-formed body with a branch', () => {
     const withBranch = { ...valid, branch: 'develop' };
     expect(parseConnectBody(JSON.stringify(withBranch))).toEqual(withBranch);
+  });
+
+  it('accepts a Bitbucket Data Center body carrying the account username', () => {
+    const dataCenter = {
+      ...valid,
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com:7990/scm/PROJ/repo.git',
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.example.com:7990',
+    };
+    expect(parseConnectBody(JSON.stringify(dataCenter))).toEqual(dataCenter);
+  });
+
+  it('rejects a non-string account username', () => {
+    expect(parseConnectBody(JSON.stringify({ ...valid, accountUsername: 7 }))).toBeNull();
+  });
+
+  it('rejects a non-string server URL', () => {
+    expect(parseConnectBody(JSON.stringify({ ...valid, serverUrl: ['https://x'] }))).toBeNull();
   });
 
   it('rejects malformed JSON and a JSON null body', () => {
@@ -398,6 +486,75 @@ describe('parseConnectBody', () => {
 
   it('rejects a non-string branch when present', () => {
     expect(parseConnectBody(JSON.stringify({ ...valid, branch: 5 }))).toBeNull();
+  });
+});
+
+describe('parseRemoteBranchesBody', () => {
+  it('accepts a provider, a remote URL and a token, and nothing else', () => {
+    expect(
+      parseRemoteBranchesBody(
+        JSON.stringify({ provider: 'github', remoteUrl: 'https://github.com/a/b.git', token: 'tok', extra: 1 }),
+      ),
+    ).toEqual({ provider: 'github', remoteUrl: 'https://github.com/a/b.git', token: 'tok' });
+  });
+
+  it('carries the account username when one is sent', () => {
+    const body = {
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com/scm/PROJ/repo.git',
+      token: 'tok',
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.example.com',
+    };
+    expect(parseRemoteBranchesBody(JSON.stringify(body))).toEqual(body);
+  });
+
+  it.each([
+    ['malformed JSON', '{bad'],
+    ['a missing provider', JSON.stringify({ remoteUrl: 'https://github.com/a/b.git', token: 'tok' })],
+    ['an empty provider', JSON.stringify({ provider: '', remoteUrl: 'https://github.com/a/b.git', token: 'tok' })],
+    ['a missing token', JSON.stringify({ provider: 'github', remoteUrl: 'https://github.com/a/b.git' })],
+    ['an empty token', JSON.stringify({ provider: 'github', remoteUrl: 'https://github.com/a/b.git', token: '' })],
+    ['an empty remote URL', JSON.stringify({ provider: 'github', remoteUrl: '', token: 'tok' })],
+    ['a non-string remote URL', JSON.stringify({ provider: 'github', remoteUrl: 7, token: 'tok' })],
+    [
+      'a non-string account username',
+      JSON.stringify({ provider: 'github', remoteUrl: 'https://github.com/a/b.git', token: 'tok', accountUsername: [] }),
+    ],
+    [
+      'a non-string server URL',
+      JSON.stringify({ provider: 'github', remoteUrl: 'https://github.com/a/b.git', token: 'tok', serverUrl: 1 }),
+    ],
+  ])('rejects %s', (_label, raw) => {
+    expect(parseRemoteBranchesBody(raw)).toBeNull();
+  });
+});
+
+describe('parseRotateCredentialBody', () => {
+  it('accepts a well-formed body', () => {
+    expect(parseRotateCredentialBody(JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, token: 'tok' }))).toEqual({
+      projectId: PROJECT_ID,
+      actorId: ACTOR_ID,
+      token: 'tok',
+    });
+  });
+
+  it.each([
+    ['a non-UUID project id', JSON.stringify({ projectId: 'nope', actorId: ACTOR_ID, token: 'tok' })],
+    ['a non-UUID actor id', JSON.stringify({ projectId: PROJECT_ID, actorId: 'nope', token: 'tok' })],
+    ['a missing token', JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID })],
+    ['an empty token', JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, token: '' })],
+    [
+      'a non-string account username',
+      JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, token: 'tok', accountUsername: 1 }),
+    ],
+  ])('rejects %s', (_label, raw) => {
+    expect(parseRotateCredentialBody(raw)).toBeNull();
+  });
+
+  it('carries the account username the new token belongs to', () => {
+    const body = { projectId: PROJECT_ID, actorId: ACTOR_ID, token: 'tok', accountUsername: 'jsmith' };
+    expect(parseRotateCredentialBody(JSON.stringify(body))).toEqual(body);
   });
 });
 
@@ -525,6 +682,22 @@ describe('parseHistoryBody', () => {
 
   it('accepts a zero limit', () => {
     expect(parseHistoryBody(JSON.stringify({ ...valid, limit: 0 }))).toEqual({ ...valid, limit: 0 });
+  });
+
+  it('accepts a well-formed cursor and both text filters', () => {
+    const paged = { ...valid, cursor: `${'a'.repeat(40)}.50`, messageFilter: 'fix', authorFilter: 'alice' };
+    expect(parseHistoryBody(JSON.stringify(paged))).toEqual(paged);
+  });
+
+  it('rejects a cursor that is not a token the history read produced, including option-shaped ones', () => {
+    expect(parseHistoryBody(JSON.stringify({ ...valid, cursor: '--all' }))).toBeNull();
+    expect(parseHistoryBody(JSON.stringify({ ...valid, cursor: 'HEAD.50' }))).toBeNull();
+    expect(parseHistoryBody(JSON.stringify({ ...valid, cursor: 50 }))).toBeNull();
+  });
+
+  it('rejects a non-string message or author filter when present', () => {
+    expect(parseHistoryBody(JSON.stringify({ ...valid, messageFilter: 5 }))).toBeNull();
+    expect(parseHistoryBody(JSON.stringify({ ...valid, authorFilter: ['alice'] }))).toBeNull();
   });
 });
 
@@ -726,18 +899,34 @@ describe('createGitOpsRequestHandler', () => {
     expect(response.headers).toEqual(JSON_HEADERS);
     expect(JSON.parse(response.body!)).toEqual({
       ok: true,
-      data: { currentBranch: 'main', changes: [], syncStatus: 'up_to_date', defaultBranch: 'main', lastKnownRemoteHead: null, lastSyncAt: null },
+      data: { currentBranch: 'main', changes: [], syncStatus: 'up_to_date', provider: 'bitbucket-datacenter', defaultBranch: 'main', lastKnownRemoteHead: null, lastSyncAt: null },
     });
     expect(doubles.getStatus).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID });
   });
 
+  it('passes a status request for the ignored paths through to the op fn', async () => {
+    const doubles = handlerDoubles();
+    const body = JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, includeIgnored: true });
+    const response = await handle(doubles, fakeRequest('POST', GIT_STATUS_PATH), recordingResponse(), body);
+    expect(response.statusCode).toBe(200);
+    expect(doubles.getStatus).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID, includeIgnored: true });
+  });
+
+  it('passes the paths of a partial commit through to the op fn', async () => {
+    const doubles = handlerDoubles();
+    const body = JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, message: 'msg', paths: ['a.adoc'] });
+    const response = await handle(doubles, fakeRequest('POST', GIT_COMMIT_PATH), recordingResponse(), body);
+    expect(response.statusCode).toBe(200);
+    expect(doubles.commit).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID, message: 'msg', paths: ['a.adoc'] });
+  });
+
   it('answers behind-ahead with {ok:true,data} on a success Result', async () => {
     const doubles = handlerDoubles();
-    doubles.getBehindAhead = jest.fn(async () => ({ success: true, value: { behind: 2, ahead: 5 } }));
+    doubles.getBehindAhead = jest.fn(async () => ({ success: true, value: { behind: 2, ahead: 5, published: true } }));
     const response = await handle(doubles, fakeRequest('POST', GIT_BEHIND_AHEAD_PATH), recordingResponse(), statusBody);
     expect(response.statusCode).toBe(200);
     expect(response.headers).toEqual(JSON_HEADERS);
-    expect(JSON.parse(response.body!)).toEqual({ ok: true, data: { behind: 2, ahead: 5 } });
+    expect(JSON.parse(response.body!)).toEqual({ ok: true, data: { behind: 2, ahead: 5, published: true } });
     expect(doubles.getBehindAhead).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID });
   });
 
@@ -871,6 +1060,13 @@ describe('createGitOpsRequestHandler', () => {
     expect(JSON.parse(response.body!)).toEqual({ ok: false, error: 'RepositoryUnreachableError' });
   });
 
+  it('names an egress-policy refusal from connect distinctly, without any host or address detail', async () => {
+    const doubles = handlerDoubles();
+    doubles.connect = jest.fn(async () => ({ success: false, error: new RemoteHostNotAllowedError() }));
+    const response = await handle(doubles, fakeRequest('POST', GIT_CONNECT_PATH), recordingResponse(), connectBody);
+    expect(JSON.parse(response.body!)).toEqual({ ok: false, error: 'RemoteHostNotAllowedError' });
+  });
+
   it('answers {ok:false,error} for AuthenticationFailedError from connect', async () => {
     const doubles = handlerDoubles();
     doubles.connect = jest.fn(async () => ({ success: false, error: new AuthenticationFailedError() }));
@@ -890,6 +1086,104 @@ describe('createGitOpsRequestHandler', () => {
     doubles.connect = jest.fn(async () => ({ success: false, error: new InsufficientRoleError('owner') }));
     const response = await handle(doubles, fakeRequest('POST', GIT_CONNECT_PATH), recordingResponse(), connectBody);
     expect(JSON.parse(response.body!)).toEqual({ ok: false, error: 'InsufficientRoleError' });
+  });
+
+  const remoteBranchesBody = JSON.stringify({
+    provider: 'github',
+    remoteUrl: 'https://github.com/example/repo.git',
+    token: 'ghp_typedbutnotsubmitted0000',
+  });
+
+  it("answers remote-branches with the remote's listing and never echoes the token", async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(doubles, fakeRequest('POST', GIT_REMOTE_BRANCHES_PATH), recordingResponse(), remoteBranchesBody);
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body!)).toEqual({ ok: true, data: { defaultBranch: 'main', branches: ['develop', 'main'] } });
+    expect(response.body).not.toContain('ghp_typedbutnotsubmitted0000');
+    expect(doubles.listRemoteBranches).toHaveBeenCalledWith({
+      provider: 'github',
+      remoteUrl: 'https://github.com/example/repo.git',
+      token: 'ghp_typedbutnotsubmitted0000',
+    });
+  });
+
+  it('answers 400 for remote-branches without a token, without calling the op fn', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(
+      doubles,
+      fakeRequest('POST', GIT_REMOTE_BRANCHES_PATH),
+      recordingResponse(),
+      JSON.stringify({ remoteUrl: 'https://github.com/example/repo.git' }),
+    );
+    expect(response.statusCode).toBe(400);
+    expect(doubles.listRemoteBranches).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['RemoteAccessDeniedError', new RemoteAccessDeniedError()],
+    ['RemoteRepositoryNotFoundError', new RemoteRepositoryNotFoundError()],
+    ['RemoteHostNotAllowedError', new RemoteHostNotAllowedError()],
+    ['AuthenticationFailedError', new AuthenticationFailedError()],
+  ])('names a %s from remote-branches by its own stable name', async (name, error) => {
+    const doubles = handlerDoubles();
+    doubles.listRemoteBranches = jest.fn(async () => ({ success: false, error }));
+    const response = await handle(doubles, fakeRequest('POST', GIT_REMOTE_BRANCHES_PATH), recordingResponse(), remoteBranchesBody);
+    expect(JSON.parse(response.body!)).toEqual({ ok: false, error: name });
+  });
+
+  const rotateBody = JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, token: 'ghp_rotatednewtoken4321' });
+
+  it('answers credential-rotate with the new hint and never echoes the token', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(doubles, fakeRequest('POST', GIT_ROTATE_CREDENTIAL_PATH), recordingResponse(), rotateBody);
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body!)).toEqual({ ok: true, data: { tokenHint: '4321' } });
+    expect(response.body).not.toContain('ghp_rotatednewtoken4321');
+    expect(doubles.rotateCredential).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID, token: 'ghp_rotatednewtoken4321' });
+  });
+
+  it('answers 400 for credential-rotate on a non-UUID body, without calling the op fn', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(
+      doubles,
+      fakeRequest('POST', GIT_ROTATE_CREDENTIAL_PATH),
+      recordingResponse(),
+      JSON.stringify({ projectId: 'nope', actorId: ACTOR_ID, token: 'tok' }),
+    );
+    expect(response.statusCode).toBe(400);
+    expect(doubles.rotateCredential).not.toHaveBeenCalled();
+  });
+
+  it('answers {ok:false,error} for a rejected token from credential-rotate', async () => {
+    const doubles = handlerDoubles();
+    doubles.rotateCredential = jest.fn(async () => ({ success: false, error: new AuthenticationFailedError() }));
+    const response = await handle(doubles, fakeRequest('POST', GIT_ROTATE_CREDENTIAL_PATH), recordingResponse(), rotateBody);
+    expect(JSON.parse(response.body!)).toEqual({ ok: false, error: 'AuthenticationFailedError' });
+  });
+
+  it('answers webhook-deregister with whether the provider hook was deleted', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(
+      doubles,
+      fakeRequest('POST', GIT_WEBHOOK_DEREGISTER_PATH),
+      recordingResponse(),
+      JSON.stringify({ projectId: PROJECT_ID }),
+    );
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body!)).toEqual({ ok: true, data: { deregistered: true } });
+    expect(doubles.deregisterWebhook).toHaveBeenCalledWith({ projectId: PROJECT_ID });
+  });
+
+  it('answers 400 for webhook-deregister on a non-UUID project id, without calling the op fn', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(
+      doubles,
+      fakeRequest('POST', GIT_WEBHOOK_DEREGISTER_PATH),
+      recordingResponse(),
+      JSON.stringify({ projectId: 'nope' }),
+    );
+    expect(response.statusCode).toBe(400);
+    expect(doubles.deregisterWebhook).not.toHaveBeenCalled();
   });
 
   it('answers branches with {ok:true,data} on a success Result', async () => {
@@ -1183,7 +1477,15 @@ describe('createGitOpsRequestHandler', () => {
     expect(JSON.parse(response.body!)).toEqual({ ok: false, error: 'LiveContentFlushFailedError', path: 'chapters/intro.adoc' });
   });
 
-  const historyBody = JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, path: 'chapters/intro.adoc', limit: 5 });
+  const historyBody = JSON.stringify({
+    projectId: PROJECT_ID,
+    actorId: ACTOR_ID,
+    path: 'chapters/intro.adoc',
+    limit: 5,
+    cursor: `${'b'.repeat(40)}.5`,
+    messageFilter: 'typo',
+    authorFilter: 'alice',
+  });
 
   it('answers history with {ok:true,data} on a success Result, dispatching with the parsed fields', async () => {
     const doubles = handlerDoubles();
@@ -1195,6 +1497,7 @@ describe('createGitOpsRequestHandler', () => {
         commits: [
           { hash: 'abc123', message: 'Initial commit', authorUserId: ACTOR_ID, authoredAt: '2026-01-01T00:00:00.000Z' },
         ],
+        nextCursor: `${'c'.repeat(40)}.1`,
       },
     });
     expect(doubles.getHistory).toHaveBeenCalledWith({
@@ -1202,6 +1505,9 @@ describe('createGitOpsRequestHandler', () => {
       actorId: ACTOR_ID,
       path: 'chapters/intro.adoc',
       limit: 5,
+      cursor: `${'b'.repeat(40)}.5`,
+      messageFilter: 'typo',
+      authorFilter: 'alice',
     });
   });
 
@@ -1293,6 +1599,102 @@ describe('createGitOpsRequestHandler', () => {
     doubles.getBlame = jest.fn(async () => ({ success: false, error: new RepositoryNotConnectedError() }));
     const response = await handle(doubles, fakeRequest('POST', GIT_BLAME_PATH), recordingResponse(), blameBody);
     expect(JSON.parse(response.body!)).toEqual({ ok: false, error: 'RepositoryNotConnectedError' });
+  });
+
+  const changedFilesBody = JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, commit: 'abc1234' });
+
+  it('answers changed files with {ok:true,data}, dispatching with the parsed fields', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(doubles, fakeRequest('POST', GIT_CHANGED_FILES_PATH), recordingResponse(), changedFilesBody);
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body!)).toEqual({
+      ok: true,
+      data: { files: [{ path: 'new.adoc', oldPath: 'old.adoc', status: 'renamed' }] },
+    });
+    expect(doubles.listChangedFiles).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID, commit: 'abc1234' });
+  });
+
+  it('dispatches a working-tree changed-files request with no commit', async () => {
+    const doubles = handlerDoubles();
+    await handle(
+      doubles,
+      fakeRequest('POST', GIT_CHANGED_FILES_PATH),
+      recordingResponse(),
+      JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID }),
+    );
+    expect(doubles.listChangedFiles).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID });
+  });
+
+  it('answers 400 for changed files on a malformed or non-string-commit body, without calling the op fn', async () => {
+    const doubles = handlerDoubles();
+    const malformed = await handle(doubles, fakeRequest('POST', GIT_CHANGED_FILES_PATH), recordingResponse(), '{bad');
+    expect(malformed.statusCode).toBe(400);
+    const badCommit = await handle(
+      doubles,
+      fakeRequest('POST', GIT_CHANGED_FILES_PATH),
+      recordingResponse(),
+      JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, commit: 7 }),
+    );
+    expect(badCommit.statusCode).toBe(400);
+    expect(doubles.listChangedFiles).not.toHaveBeenCalled();
+  });
+
+  const fileDiffBody = JSON.stringify({
+    projectId: PROJECT_ID,
+    actorId: ACTOR_ID,
+    path: 'new.adoc',
+    oldPath: 'old.adoc',
+    commit: 'abc1234',
+  });
+
+  it('answers a file diff with {ok:true,data}, dispatching with the parsed fields', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(doubles, fakeRequest('POST', GIT_FILE_DIFF_PATH), recordingResponse(), fileDiffBody);
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body!)).toEqual({
+      ok: true,
+      data: {
+        path: 'chapters/intro.adoc',
+        status: 'modified',
+        oldContent: 'old',
+        newContent: 'new',
+        isBinary: false,
+        tooLarge: false,
+      },
+    });
+    expect(doubles.getFileDiff).toHaveBeenCalledWith({
+      projectId: PROJECT_ID,
+      actorId: ACTOR_ID,
+      path: 'new.adoc',
+      oldPath: 'old.adoc',
+      commit: 'abc1234',
+    });
+  });
+
+  it('answers 400 for a file diff with no path or a non-string oldPath, without calling the op fn', async () => {
+    const doubles = handlerDoubles();
+    const missingPath = await handle(
+      doubles,
+      fakeRequest('POST', GIT_FILE_DIFF_PATH),
+      recordingResponse(),
+      JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID }),
+    );
+    expect(missingPath.statusCode).toBe(400);
+    const badOldPath = await handle(
+      doubles,
+      fakeRequest('POST', GIT_FILE_DIFF_PATH),
+      recordingResponse(),
+      JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, path: 'a.adoc', oldPath: ['x'] }),
+    );
+    expect(badOldPath.statusCode).toBe(400);
+    expect(doubles.getFileDiff).not.toHaveBeenCalled();
+  });
+
+  it('answers {ok:false,error} for a ValidationError from a file diff', async () => {
+    const doubles = handlerDoubles();
+    doubles.getFileDiff = jest.fn(async () => ({ success: false, error: new ValidationError('not part of change') }));
+    const response = await handle(doubles, fakeRequest('POST', GIT_FILE_DIFF_PATH), recordingResponse(), fileDiffBody);
+    expect(JSON.parse(response.body!)).toEqual({ ok: false, error: 'ValidationError' });
   });
 
   const discardBody = JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, paths: ['a.adoc'] });
@@ -1543,6 +1945,8 @@ describe('internal git server (HTTP)', () => {
       unstage: doubles.unstage,
       commit: doubles.commit,
       connect: doubles.connect,
+      listRemoteBranches: doubles.listRemoteBranches,
+      rotateCredential: doubles.rotateCredential,
       getBranches: doubles.getBranches,
       createBranch: doubles.createBranch,
       completePull: doubles.completePull,
@@ -1553,10 +1957,13 @@ describe('internal git server (HTTP)', () => {
       getHistory: doubles.getHistory,
       getDiff: doubles.getDiff,
       getBlame: doubles.getBlame,
+      listChangedFiles: doubles.listChangedFiles,
+      getFileDiff: doubles.getFileDiff,
       discard: doubles.discard,
       amend: doubles.amend,
       previewPull: doubles.previewPull,
       previewPush: doubles.previewPush,
+      deregisterWebhook: doubles.deregisterWebhook,
       ...options,
     });
     await waitListening(server);
@@ -1585,7 +1992,7 @@ describe('internal git server (HTTP)', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       ok: true,
-      data: { currentBranch: 'main', changes: [], syncStatus: 'up_to_date', defaultBranch: 'main', lastKnownRemoteHead: null, lastSyncAt: null },
+      data: { currentBranch: 'main', changes: [], syncStatus: 'up_to_date', provider: 'bitbucket-datacenter', defaultBranch: 'main', lastKnownRemoteHead: null, lastSyncAt: null },
     });
   });
 
@@ -1596,7 +2003,7 @@ describe('internal git server (HTTP)', () => {
       body: JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID }),
     });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, data: { behind: 0, ahead: 0 } });
+    expect(await response.json()).toEqual({ ok: true, data: { behind: 0, ahead: 0, published: true } });
   });
 
   it('answers a real conflicts request end to end', async () => {
@@ -1630,6 +2037,8 @@ describe('internal git server (HTTP)', () => {
         unstage: doubles.unstage,
         commit: doubles.commit,
       connect: doubles.connect,
+      listRemoteBranches: doubles.listRemoteBranches,
+      rotateCredential: doubles.rotateCredential,
         getBranches: doubles.getBranches,
         createBranch: doubles.createBranch,
         completePull: doubles.completePull,
@@ -1640,10 +2049,13 @@ describe('internal git server (HTTP)', () => {
         getHistory: doubles.getHistory,
         getDiff: doubles.getDiff,
         getBlame: doubles.getBlame,
+        listChangedFiles: doubles.listChangedFiles,
+        getFileDiff: doubles.getFileDiff,
         discard: doubles.discard,
         amend: doubles.amend,
         previewPull: doubles.previewPull,
         previewPush: doubles.previewPush,
+        deregisterWebhook: doubles.deregisterWebhook,
       }),
     ).rejects.toMatchObject({ code: 'EADDRINUSE' });
   });
@@ -1671,6 +2083,8 @@ describe('startInternalGitServer wiring', () => {
       unstage: doubles.unstage,
       commit: doubles.commit,
       connect: doubles.connect,
+      listRemoteBranches: doubles.listRemoteBranches,
+      rotateCredential: doubles.rotateCredential,
       getBranches: doubles.getBranches,
       createBranch: doubles.createBranch,
       completePull: doubles.completePull,
@@ -1681,10 +2095,13 @@ describe('startInternalGitServer wiring', () => {
       getHistory: doubles.getHistory,
       getDiff: doubles.getDiff,
       getBlame: doubles.getBlame,
+      listChangedFiles: doubles.listChangedFiles,
+      getFileDiff: doubles.getFileDiff,
       discard: doubles.discard,
       amend: doubles.amend,
       previewPull: doubles.previewPull,
       previewPush: doubles.previewPush,
+      deregisterWebhook: doubles.deregisterWebhook,
     });
     listening = server;
     expect(logger.info).toHaveBeenCalledWith(

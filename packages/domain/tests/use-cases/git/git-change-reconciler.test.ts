@@ -159,7 +159,7 @@ describe('GitChangeReconciler', () => {
 
     it('lands into an existing FILE node and reports a single applied added_path_occupied anomaly', async () => {
       const h = await makeHarness();
-      await seedDocument(h, 'intro.adoc', '= Old\n');
+      const { document } = await seedDocument(h, 'intro.adoc', '= Old\n');
 
       const result = await h.reconciler.apply(PROJECT_ID, [added('intro.adoc', '= New\n')]);
 
@@ -175,6 +175,8 @@ describe('GitChangeReconciler', () => {
       const atPath = nodes.filter((n) => n.path.value === '/intro.adoc');
       expect(atPath).toHaveLength(1);
       expect((await h.fileStore.read(PROJECT_ID, FilePath.create('/intro.adoc')))!.toString('utf8')).toBe('= New\n');
+      // The existing (dormant) document's Yjs state is reconciled too, or it would shadow the landing.
+      expect(h.writer.contentFor(PROJECT_ID, document.yjsStateId)).toBe('= New\n');
       expect(result.value.changedPaths).toContain('intro.adoc');
     });
 
@@ -277,15 +279,59 @@ describe('GitChangeReconciler', () => {
       expect((await h.fileStore.read(PROJECT_ID, node.path))!.toString('utf8')).toBe('= New\n');
     });
 
-    it('writes only the file store for a dormant doc (writer never called)', async () => {
+    // A document with no open room still has persisted Yjs state from its last session, and the
+    // collaboration server loads that state in preference to the file when the room next opens. A
+    // landing that only rewrote the file would therefore reopen showing the pre-pull text, and the
+    // room's write-back would then overwrite the landed file — silently reverting the pull. So the
+    // landed content must reach the Yjs source of truth for a dormant document too.
+    it('lands into the Yjs source of truth AND the file store for a dormant doc', async () => {
       const h = await makeHarness();
       const { node, document } = await seedDocument(h, 'intro.adoc', '= Old\n');
 
       const result = await h.reconciler.apply(PROJECT_ID, [modified('intro.adoc', '= New\n')]);
 
       expect(result.success).toBe(true);
-      expect(h.writer.contentFor(PROJECT_ID, document.yjsStateId)).toBeUndefined();
+      expect(h.writer.contentFor(PROJECT_ID, document.yjsStateId)).toBe('= New\n');
       expect((await h.fileStore.read(PROJECT_ID, node.path))!.toString('utf8')).toBe('= New\n');
+    });
+
+    it('returns an error when the collaborative writer fails on a dormant doc', async () => {
+      const h = await makeHarness();
+      const { document } = await seedDocument(h, 'intro.adoc', '= Old\n');
+      h.writer.failNext(new Error('collaboration server unreachable'));
+
+      const result = await h.reconciler.apply(PROJECT_ID, [modified('intro.adoc', '= New\n')]);
+
+      expect(result.success).toBe(false);
+      expect(h.writer.contentFor(PROJECT_ID, document.yjsStateId)).toBeUndefined();
+    });
+
+    it('never decodes binary bytes into the Yjs state of a dormant binary-named doc, but still lands the file', async () => {
+      // Drift: a Document row survives on a binary-named node (a demoting rename deferred while its
+      // room was open). With no room open, the bytes land on disk, but they are never pushed into the
+      // collaborative text as UTF-8.
+      const h = await makeHarness();
+      const bytes = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x00, 0xFF]);
+      const nodeId = FileNodeId.create(randomUUID());
+      const node = new FileNode(nodeId, PROJECT_ID, h.rootFolderId, 'logo.png', FileNodeType.create('file'), FilePath.create('/logo.png'));
+      await h.fileNodeRepo.save(node);
+      await h.fileStore.write(PROJECT_ID, node.path, Buffer.from('old'));
+      const document = new Document(
+        DocumentId.create(randomUUID()),
+        nodeId,
+        ContentId.create(randomUUID()),
+        YjsStateId.create(randomUUID()),
+        MimeType.create('image/png'),
+      );
+      await h.documentRepo.save(document);
+
+      const result = await h.reconciler.apply(PROJECT_ID, [
+        { type: 'modified', path: 'logo.png', content: bytes, mimeType: 'image/png' },
+      ]);
+
+      expect(result.success).toBe(true);
+      expect(h.writer.contentFor(PROJECT_ID, document.yjsStateId)).toBeUndefined();
+      expect(await h.fileStore.read(PROJECT_ID, node.path)).toEqual(bytes);
     });
 
     it('returns an error when the live writer fails on an active doc', async () => {
@@ -399,7 +445,7 @@ describe('GitChangeReconciler', () => {
   });
 
   describe('renamed', () => {
-    it('re-saves the same-id FileNode at the new path and moves the stored bytes (dormant: writer not called)', async () => {
+    it('re-saves the same-id FileNode at the new path, moves the stored bytes, and lands the content into a dormant doc', async () => {
       const h = await makeHarness();
       const { node, document } = await seedDocument(h, 'intro.adoc', '= Intro\n');
 
@@ -411,7 +457,20 @@ describe('GitChangeReconciler', () => {
       expect(moved!.name).toBe('preface.adoc');
       expect((await h.fileStore.read(PROJECT_ID, FilePath.create('/preface.adoc')))!.toString('utf8')).toBe('= Intro\n');
       expect(await h.fileStore.read(PROJECT_ID, FilePath.create('/intro.adoc'))).toBeNull();
-      expect(h.writer.contentFor(PROJECT_ID, document.yjsStateId)).toBeUndefined();
+      // The renamed document keeps its Yjs state id, so its persisted state follows it to the new path
+      // and must be reconciled to the landed content like any other dormant landing.
+      expect(h.writer.contentFor(PROJECT_ID, document.yjsStateId)).toBe('= Intro\n');
+    });
+
+    it('lands changed content into a dormant doc that a rename also moved', async () => {
+      const h = await makeHarness();
+      const { document } = await seedDocument(h, 'intro.adoc', '= Intro\n');
+
+      const result = await h.reconciler.apply(PROJECT_ID, [renamed('intro.adoc', 'preface.adoc', '= Preface\n')]);
+
+      expect(result.success).toBe(true);
+      expect(h.writer.contentFor(PROJECT_ID, document.yjsStateId)).toBe('= Preface\n');
+      expect((await h.fileStore.read(PROJECT_ID, FilePath.create('/preface.adoc')))!.toString('utf8')).toBe('= Preface\n');
     });
 
     it('lands the new content into the live doc when the merge also changed content and a session is active', async () => {

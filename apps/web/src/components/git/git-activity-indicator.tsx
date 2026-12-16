@@ -45,6 +45,9 @@ export interface GitActivityStyle {
  */
 export function gitActivityStyle(operation: GitOperationStatusDto): GitActivityStyle | null {
   if (!ACTIVE_STATES.has(operation.state)) return null;
+  // A remote refresh runs every few seconds while anyone has the project open, changes nothing a
+  // member is working on, and is announced by its outcome ("N to pull") rather than its running.
+  if (operation.kind === 'FETCH') return null;
 
   const kindLabel = OPERATION_KIND_LABELS[operation.kind];
 
@@ -91,9 +94,15 @@ export function GitActivityIndicator({
   const Icon = style.icon;
 
   return (
-    <span className={`flex items-center gap-1 text-sm ${style.className}`} role="status">
+    // The label is visually hidden below the widest breakpoint (the header is crowded) but stays in
+    // the status region for screen readers, and doubles as the icon's tooltip.
+    <span
+      className={`flex shrink-0 items-center gap-1 whitespace-nowrap text-sm ${style.className}`}
+      role="status"
+      title={style.label}
+    >
       <Icon className={`h-3.5 w-3.5 ${style.spinning ? 'animate-spin' : ''}`} aria-hidden="true" />
-      {style.label}
+      <span className="sr-only 2xl:not-sr-only">{style.label}</span>
     </span>
   );
 }

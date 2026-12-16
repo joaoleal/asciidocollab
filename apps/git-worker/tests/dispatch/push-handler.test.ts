@@ -10,6 +10,7 @@ import {
   ProjectId,
   ProjectMember,
   Role,
+  RemoteHostNotAllowedError,
   RepositoryUnreachableError,
   UserId,
 } from '@asciidocollab/domain';
@@ -29,6 +30,18 @@ const ACTOR_ID = UserId.create('550e8400-e29b-41d4-a716-446655440001');
 const REMOTE_URL = 'https://github.com/example/handbook.git';
 const CURRENT_BRANCH = 'main';
 const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz1234567890';
+
+/** The provider a seeded repository link records, and the account username stored with its token (if any). */
+interface SeededCredential {
+  readonly provider: string;
+  readonly accountUsername?: string;
+}
+
+/** The default seed: a GitHub token, which identifies its account by itself. */
+const GITHUB_CREDENTIAL: SeededCredential = { provider: 'github' };
+
+/** A Bitbucket Data Center personal token, stored with the account it belongs to. */
+const DATA_CENTER_CREDENTIAL: SeededCredential = { provider: 'bitbucket-datacenter', accountUsername: 'jsmith' };
 const NEW_HEAD = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
 
 /** A spying fake for the domain `Logger` port: records every call so a test can assert on it. */
@@ -78,13 +91,17 @@ function buildPushOperation(projectId: ProjectId): GitOperation {
  * enqueued a PUSH operation: a connected `GitRepository` link, an editor membership, and a
  * decryptable stored credential.
  */
-async function seedPendingPush(harness: ReturnType<typeof buildHarness>, projectId: ProjectId): Promise<void> {
+async function seedPendingPush(
+  harness: ReturnType<typeof buildHarness>,
+  projectId: ProjectId,
+  credential: SeededCredential = GITHUB_CREDENTIAL,
+): Promise<void> {
   await harness.projectMemberRepository.addMember(new ProjectMember(projectId, ACTOR_ID, Role.create('editor')));
   await harness.gitRepositoryRepository.save(
     new GitRepository(
       GitRepositoryId.create(randomUUID()),
       projectId,
-      GitProvider.create('github'),
+      GitProvider.create(credential.provider),
       REMOTE_URL,
       projectId.value,
       CURRENT_BRANCH,
@@ -96,10 +113,21 @@ async function seedPendingPush(harness: ReturnType<typeof buildHarness>, project
       ACTOR_ID,
     ),
   );
-  harness.credentialSource.seed(projectId, TOKEN);
+  harness.credentialSource.seed(projectId, TOKEN, credential.accountUsername);
 }
 
 describe('createPushHandler', () => {
+  test('pushes to Bitbucket Data Center as the account the stored personal token belongs to', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingPush(harness, projectId, DATA_CENTER_CREDENTIAL);
+    harness.commandRunner.seedPush(projectId, { headCommit: NEW_HEAD });
+
+    await harness.handler(buildPushOperation(projectId));
+
+    expect(harness.commandRunner.pushCalls.map((call) => call.input.username)).toEqual(['jsmith']);
+  });
+
   test('happy path: succeeds and pushes with the decrypted token', async () => {
     const harness = buildHarness();
     const projectId = ProjectId.create(randomUUID());
@@ -110,7 +138,7 @@ describe('createPushHandler', () => {
 
     expect(outcome).toEqual({ kind: 'succeeded' });
     expect(harness.commandRunner.pushCalls).toEqual([
-      { projectId, input: { remoteUrl: REMOTE_URL, token: TOKEN, branch: CURRENT_BRANCH } },
+      { projectId, input: { remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: CURRENT_BRANCH } },
     ]);
 
     const saved = await harness.gitRepositoryRepository.findByProjectId(projectId);
@@ -126,6 +154,17 @@ describe('createPushHandler', () => {
     const outcome = await harness.handler(buildPushOperation(projectId));
 
     expect(outcome).toEqual({ kind: 'failed', errorCode: 'non_fast_forward' });
+  });
+
+  test('a remote host the egress policy refuses fails with its own code, not "unreachable"', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingPush(harness, projectId);
+    harness.commandRunner.seedPushFailure(projectId, new RemoteHostNotAllowedError());
+
+    const outcome = await harness.handler(buildPushOperation(projectId));
+
+    expect(outcome).toEqual({ kind: 'failed', errorCode: 'remote_host_not_allowed' });
   });
 
   test('unreachable remote fails with the mapped safe code', async () => {

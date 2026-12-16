@@ -13,7 +13,7 @@ interface EditorStatusBannersProperties {
  * and the PDF/HTML export outcomes (fatal failures plus non-fatal per-resource diagnostics).
  */
 export function EditorStatusBanners({ git, pipeline }: EditorStatusBannersProperties) {
-  const { pull, push, branches, undoMessage } = git;
+  const { pull, push, branches, undoMessage, remoteRefresh } = git;
   const { exportError, exportDiagnostics, htmlExportError, htmlExportFailures, handleDiagnosticLocation } = pipeline;
   return (
     <>
@@ -49,6 +49,20 @@ export function EditorStatusBanners({ git, pipeline }: EditorStatusBannersProper
       {branches.switchMessage && branches.switchMessage.tone === 'neutral' && (
         <div role="status" className="shrink-0 border-b px-3 py-2 text-sm text-muted-foreground">
           {branches.switchMessage.text}
+        </div>
+      )}
+
+      {/* "Check for updates" outcome: the fetch failed (an alert), or the repository was busy with
+          another git operation so nothing was checked yet (a neutral status). A clean check shows
+          nothing here — its result is the status bar's refreshed readout. */}
+      {remoteRefresh.message && remoteRefresh.message.tone === 'error' && (
+        <div role="alert" className="shrink-0 border-b border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          {remoteRefresh.message.text}
+        </div>
+      )}
+      {remoteRefresh.message && remoteRefresh.message.tone === 'neutral' && (
+        <div role="status" className="shrink-0 border-b px-3 py-2 text-sm text-muted-foreground">
+          {remoteRefresh.message.text}
         </div>
       )}
 

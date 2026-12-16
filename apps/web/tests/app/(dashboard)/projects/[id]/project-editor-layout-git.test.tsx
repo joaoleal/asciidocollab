@@ -78,9 +78,10 @@ jest.mock('@/hooks/use-git-activity', () => ({
 
 const mockPullOpenPreview = jest.fn();
 let mockPullMessage: { tone: string; text: string } | null = null;
+let mockPullConfirmOpen = false;
 jest.mock('@/hooks/use-pull', () => ({
   usePull: () => ({
-    confirmOpen: false, closeConfirm: jest.fn(), handleConfirmed: jest.fn(),
+    confirmOpen: mockPullConfirmOpen, closeConfirm: jest.fn(), handleConfirmed: jest.fn(),
     pending: false, message: mockPullMessage, start: jest.fn(), openPreview: mockPullOpenPreview,
   }),
 }));
@@ -96,8 +97,20 @@ jest.mock('@/hooks/use-branches', () => ({
   useBranches: () => ({
     current: 'main', branches: [], loading: false, error: null, refetch: jest.fn(),
     createBranch: jest.fn(), switchBranch: jest.fn(), switchPending: false,
-    switchMessage: mockSwitchMessage, confirmOpen: false, confirmBranchName: null, confirmCode: null,
+    switchMessage: mockSwitchMessage, confirmOpen: false, confirmBranchName: null, confirmCodes: [],
     closeConfirm: jest.fn(), handleConfirmed: jest.fn(),
+  }),
+}));
+
+// The edit-driven auto-refresh has its own suite; stubbed here so it cannot claim the layout's own
+// project-event subscription (the event-stream mock keeps only the most recent handlers).
+jest.mock('@/hooks/use-git-auto-refresh', () => ({ useGitAutoRefresh: () => undefined }));
+
+const mockCheckForUpdates = jest.fn();
+let mockRemoteRefreshMessage: { tone: string; text: string } | null = null;
+jest.mock('@/hooks/use-remote-refresh', () => ({
+  useRemoteRefresh: () => ({
+    pending: false, message: mockRemoteRefreshMessage, start: mockCheckForUpdates, clear: jest.fn(),
   }),
 }));
 
@@ -121,15 +134,28 @@ jest.mock('@/components/git/branch-switcher', () => ({
   ),
 }));
 jest.mock('@/components/git/git-connection-status-bar', () => ({
-  GitConnectionStatusBar: ({ onCommitClick, onPullClick, onPreviewPushClick }: {
+  GitConnectionStatusBar: ({
+    connected, onCommitClick, onPullClick, onPreviewPushClick, onCheckForUpdates,
+    onHistoryClick, onDiscardClick, onResolveConflictsClick,
+  }: {
+    connected: boolean;
     onCommitClick: () => void;
     onPullClick: () => void;
     onPreviewPushClick: () => void;
+    onCheckForUpdates?: () => void;
+    onHistoryClick?: () => void;
+    onDiscardClick?: () => void;
+    onResolveConflictsClick?: () => void;
   }) => (
     <div data-testid="git-status-bar">
       <button onClick={onCommitClick}>open commit</button>
       <button onClick={onPullClick}>open pull</button>
       <button onClick={onPreviewPushClick}>open push preview</button>
+      {onCheckForUpdates && <button onClick={onCheckForUpdates}>check remote</button>}
+      {/* The real bar renders nothing without a repository; its repository-only actions follow suit. */}
+      {connected && onHistoryClick && <button onClick={onHistoryClick}>open history</button>}
+      {connected && onDiscardClick && <button onClick={onDiscardClick}>open discard</button>}
+      {connected && onResolveConflictsClick && <button onClick={onResolveConflictsClick}>resolve conflicts</button>}
     </div>
   ),
 }));
@@ -143,7 +169,21 @@ jest.mock('@/components/git/commit-dialog', () => ({
     </div>
   ) : null),
 }));
-jest.mock('@/components/git/pull-dialog', () => ({ PullDialog: () => null }));
+jest.mock('@/components/git/pull-dialog', () => ({
+  PullDialog: ({ open, openDocuments }: { open: boolean; openDocuments?: { documents: Array<{ path: string | null; openBy: string[] }> } }) =>
+    open ? (
+      <ul aria-label="pull warning names">
+        {openDocuments?.documents.map((document) => (
+          <li key={document.path ?? ''}>{`${document.path ?? ''}: ${document.openBy.join(', ')}`}</li>
+        ))}
+      </ul>
+    ) : null,
+}));
+const mockFetchProjectFileTree = jest.fn();
+jest.mock('@/lib/api/file-tree', () => ({
+  ...jest.requireActual('@/lib/api/file-tree'),
+  fetchProjectFileTree: (...parameters: unknown[]) => mockFetchProjectFileTree(...parameters),
+}));
 jest.mock('@/components/git/push-preview-dialog', () => ({
   PushPreviewDialog: ({ open }: { open: boolean }) => (open ? <div data-testid="push-preview" /> : null),
 }));
@@ -181,7 +221,8 @@ jest.mock('@/hooks/use-file-tree-events', () => ({
 jest.mock('@/hooks/use-collab-document', () => ({
   useCollabDocument: () => ({ doc: null, awareness: null, connectionState: 'synced' }),
 }));
-jest.mock('@/hooks/use-project-presence', () => ({ useProjectPresence: () => new Map() }));
+let mockPresenceByFile = new Map<string, Array<{ clientId: number; userId: string; name: string; color: string }>>();
+jest.mock('@/hooks/use-project-presence', () => ({ useProjectPresence: () => mockPresenceByFile }));
 // A populated symbol index: the header's Blame control and the diagnostics' file links are both
 // gated on a resolvable path for the open file, so an empty index would hide them.
 const projectIndex = {
@@ -250,12 +291,18 @@ const defaultProps = {
 };
 
 beforeEach(() => {
+  mockPullConfirmOpen = false;
+  mockPresenceByFile = new Map();
+  mockFetchProjectFileTree.mockReset();
+  mockFetchProjectFileTree.mockResolvedValue({ id: 'root', name: '', type: 'folder', path: '/', parentId: null, children: [] });
   mockGitStatus = null;
   mockGitConnected = false;
   mockActiveOperation = null;
   mockPullMessage = null;
   mockPushMessage = null;
   mockSwitchMessage = null;
+  mockRemoteRefreshMessage = null;
+  mockCheckForUpdates.mockClear();
   mockPdfExport = {};
   mockHtmlExport = {};
   capturedTreeHandlers = {};
@@ -267,11 +314,26 @@ beforeEach(() => {
   sessionStorage.clear();
 });
 
+describe('ProjectEditorLayout — the pull warning names who has what open', () => {
+  test('hands the pull dialog every document other members have open, by path and name', async () => {
+    mockGitConnected = true;
+    mockPullConfirmOpen = true;
+    mockPresenceByFile = new Map([['f2', [{ clientId: 1, userId: 'u2', name: 'Alice', color: '#f00' }]]]);
+    mockFetchProjectFileTree.mockResolvedValue({
+      id: 'root', name: '', type: 'folder', path: '/', parentId: null,
+      children: [{ id: 'f2', name: 'intro.adoc', type: 'file', path: '/intro.adoc', parentId: 'root', children: [] }],
+    });
+    render(<ProjectEditorLayout {...defaultProps} />);
+
+    expect(await screen.findByText('intro.adoc: Alice')).toBeInTheDocument();
+  });
+});
+
 describe('ProjectEditorLayout — repository chrome', () => {
   test('hides the history and discard controls for a project with no repository', () => {
     render(<ProjectEditorLayout {...defaultProps} />);
     expect(screen.queryByRole('button', { name: /history/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /discard changes/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /discard/i })).not.toBeInTheDocument();
   });
 
   test('the git header carries no Blame control (blame is now an inline editor-toolbar toggle)', () => {
@@ -285,15 +347,19 @@ describe('ProjectEditorLayout — repository chrome', () => {
     mockGitConnected = true;
     render(<ProjectEditorLayout {...defaultProps} />);
     expect(screen.queryByTestId('history-panel')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /history/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'open history' }));
     expect(screen.getByTestId('history-panel')).toBeInTheDocument();
   });
 
   test('offers a conflict resolution control only while the working tree is conflicted', () => {
     mockGitConnected = true;
+    mockGitStatus = { syncStatus: 'UP_TO_DATE', unstaged: [], untracked: [] };
+    const { rerender } = render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.queryByRole('button', { name: 'resolve conflicts' })).not.toBeInTheDocument();
+
     mockGitStatus = { syncStatus: 'CONFLICTED', unstaged: [], untracked: [] };
-    render(<ProjectEditorLayout {...defaultProps} />);
-    fireEvent.click(screen.getByRole('button', { name: /resolve conflicts/i }));
+    rerender(<ProjectEditorLayout {...defaultProps} />);
+    fireEvent.click(screen.getByRole('button', { name: 'resolve conflicts' }));
     expect(screen.getByTestId('conflict-panel')).toBeInTheDocument();
   });
 
@@ -305,7 +371,7 @@ describe('ProjectEditorLayout — repository chrome', () => {
       untracked: [{ path: 'b.adoc' }],
     };
     render(<ProjectEditorLayout {...defaultProps} />);
-    fireEvent.click(screen.getByRole('button', { name: /discard changes/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'open discard' }));
     expect(screen.getByTestId('discard-dialog')).toHaveAttribute('data-paths', 'a.adoc|b.adoc');
   });
 
@@ -313,7 +379,7 @@ describe('ProjectEditorLayout — repository chrome', () => {
     mockGitConnected = true;
     mockGitStatus = { syncStatus: 'CLEAN', unstaged: [{ path: 'a.adoc' }], untracked: [] };
     render(<ProjectEditorLayout {...defaultProps} />);
-    fireEvent.click(screen.getByRole('button', { name: /discard changes/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'open discard' }));
     mockRefetchTreeStatus.mockClear();
     mockRefetchGitStatus.mockClear();
     mockRefetchBehindAhead.mockClear();
@@ -392,6 +458,51 @@ describe('ProjectEditorLayout — repository chrome', () => {
     mockSwitchMessage = { tone: 'neutral', text: 'Switch paused on conflicts' };
     render(<ProjectEditorLayout {...defaultProps} />);
     expect(screen.getByRole('status')).toHaveTextContent('Switch paused on conflicts');
+  });
+});
+
+describe('ProjectEditorLayout — checking the remote for updates', () => {
+  test('the status bar asks the remote for updates now', () => {
+    mockGitConnected = true;
+    render(<ProjectEditorLayout {...defaultProps} canEdit={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'check remote' }));
+    expect(mockCheckForUpdates).toHaveBeenCalledTimes(1);
+  });
+
+  test('reports a failed check as an alert and a busy repository as a neutral status', () => {
+    mockRemoteRefreshMessage = { tone: 'error', text: 'The repository could not be reached.' };
+    const { unmount } = render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('The repository could not be reached.');
+    unmount();
+
+    mockRemoteRefreshMessage = { tone: 'neutral', text: 'Another git operation is running.' };
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Another git operation is running.');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+describe('ProjectEditorLayout — the git cluster offers only what applies', () => {
+  test('offers Discard only to an editor with something to discard; History to every reader', () => {
+    mockGitConnected = true;
+    mockGitStatus = { syncStatus: 'UP_TO_DATE', unstaged: [], untracked: [] };
+    const { rerender } = render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByRole('button', { name: 'open history' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'open discard' })).not.toBeInTheDocument();
+
+    mockGitStatus = { syncStatus: 'UP_TO_DATE', unstaged: [{ path: 'a.adoc' }], untracked: [] };
+    rerender(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByRole('button', { name: 'open discard' })).toBeInTheDocument();
+
+    rerender(<ProjectEditorLayout {...defaultProps} canEdit={false} />);
+    expect(screen.queryByRole('button', { name: 'open discard' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'open history' })).toBeInTheDocument();
+  });
+
+  test('collapses Settings and Members to named, tooltipped links', () => {
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('title', 'Settings');
+    expect(screen.getByRole('link', { name: 'Members' })).toHaveAttribute('title', 'Members');
   });
 });
 

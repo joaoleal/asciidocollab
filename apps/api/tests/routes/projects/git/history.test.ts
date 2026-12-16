@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { GitWorkerClient, GitWorkerResult, GitWorkerHistoryData } from '@asciidocollab/infrastructure';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
+import { HISTORY_FILTER_MAX_LENGTH, HISTORY_PAGE_SIZE_MAX } from '@asciidocollab/domain';
 import { gitHistoryRoutes } from '../../../../src/routes/projects/git/history';
 import { errorHandler } from '../../../../src/plugins/error-handler';
 
@@ -15,8 +16,9 @@ const PROJECT_ID = '550e8400-e29b-41d4-a716-446655440002';
 function historyData(overrides: Partial<GitWorkerHistoryData> = {}): GitWorkerHistoryData {
   return {
     commits: [
-      { hash: 'abc123', message: 'Initial commit', authorUserId: ACTOR_ID, authoredAt: '2026-01-01T00:00:00.000Z' },
+      { hash: 'abc123', message: 'Initial commit', authorUserId: ACTOR_ID, authorName: 'Admin User', authoredAt: '2026-01-01T00:00:00.000Z' },
     ],
+    nextCursor: null,
     ...overrides,
   };
 }
@@ -63,21 +65,22 @@ describe('GET /projects/:projectId/git/history', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({
       commits: [
-        { hash: 'abc123', message: 'Initial commit', authorUserId: ACTOR_ID, authoredAt: '2026-01-01T00:00:00.000Z' },
+        { hash: 'abc123', message: 'Initial commit', authorUserId: ACTOR_ID, authorName: 'Admin User', authoredAt: '2026-01-01T00:00:00.000Z' },
       ],
+      nextCursor: null,
     });
 
     await instance.close();
   });
 
-  test('omits authorUserId for an unmapped commit author', async () => {
+  test('omits authorUserId for an unmapped commit author, keeping the name git recorded', async () => {
     const instance = await register(
       buildServer({
         role: 'viewer',
         client: {
           getHistory: mockGetHistory({
             ok: true,
-            data: historyData({ commits: [{ hash: 'e4f5a6b', message: 'Imported', authoredAt: '2026-01-02T00:00:00.000Z' }] }),
+            data: historyData({ commits: [{ hash: 'e4f5a6b', message: 'Imported', authorName: 'Omar Reviewer', authoredAt: '2026-01-02T00:00:00.000Z' }] }),
           }),
         },
       }),
@@ -87,6 +90,7 @@ describe('GET /projects/:projectId/git/history', () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json().commits[0].authorUserId).toBeUndefined();
+    expect(response.json().commits[0].authorName).toBe('Omar Reviewer');
 
     await instance.close();
   });
@@ -177,6 +181,96 @@ describe('GET /projects/:projectId/git/history', () => {
     expect(response.statusCode).toBe(400);
     expect(response.json().error.code).toBe('invalid_limit');
     expect(getHistoryMock).not.toHaveBeenCalled();
+
+    await instance.close();
+  });
+
+  test('returns the next page cursor the worker reported', async () => {
+    const nextCursor = `${'a'.repeat(40)}.50`;
+    const instance = await register(
+      buildServer({ role: 'viewer', client: { getHistory: mockGetHistory({ ok: true, data: historyData({ nextCursor }) }) } }),
+    );
+
+    const response = await getHistory(instance, PROJECT_ID);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().nextCursor).toBe(nextCursor);
+
+    await instance.close();
+  });
+
+  test('passes a cursor and the message/author filters through to the worker call', async () => {
+    const getHistoryMock = mockGetHistory({ ok: true, data: historyData() });
+    const instance = await register(buildServer({ role: 'viewer', client: { getHistory: getHistoryMock } }));
+    const cursor = `${'b'.repeat(40)}.100`;
+
+    const response = await getHistory(instance, PROJECT_ID, `?cursor=${cursor}&message=fix%20typo&author=alice`);
+
+    expect(response.statusCode).toBe(200);
+    expect(getHistoryMock).toHaveBeenCalledWith({
+      projectId: PROJECT_ID,
+      actorId: ACTOR_ID,
+      cursor,
+      messageFilter: 'fix typo',
+      authorFilter: 'alice',
+    });
+
+    await instance.close();
+  });
+
+  test('caps a page size above the ceiling before calling the worker', async () => {
+    const getHistoryMock = mockGetHistory({ ok: true, data: historyData() });
+    const instance = await register(buildServer({ role: 'viewer', client: { getHistory: getHistoryMock } }));
+
+    await getHistory(instance, PROJECT_ID, '?limit=100000');
+
+    expect(getHistoryMock).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID, limit: HISTORY_PAGE_SIZE_MAX });
+
+    await instance.close();
+  });
+
+  test.each([
+    ['an option-shaped cursor', '--all'],
+    ['a ref name with an offset', 'HEAD.50'],
+    ['an abbreviated hash', 'abc1234.50'],
+    ['an empty cursor', ''],
+  ])('rejects %s with 400 invalid_cursor, without calling the worker', async (_label, cursor) => {
+    const getHistoryMock = mockGetHistory({ ok: true, data: historyData() });
+    const instance = await register(buildServer({ role: 'viewer', client: { getHistory: getHistoryMock } }));
+
+    const response = await getHistory(instance, PROJECT_ID, `?cursor=${encodeURIComponent(cursor)}`);
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe('invalid_cursor');
+    expect(getHistoryMock).not.toHaveBeenCalled();
+
+    await instance.close();
+  });
+
+  test.each([
+    ['message', `?message=${'x'.repeat(HISTORY_FILTER_MAX_LENGTH + 1)}`],
+    ['author', `?author=${'x'.repeat(HISTORY_FILTER_MAX_LENGTH + 1)}`],
+    ['message', '?message=line%0Abreak'],
+  ])('rejects an over-long or control-character %s filter with 400 invalid_filter, without calling the worker', async (_field, query) => {
+    const getHistoryMock = mockGetHistory({ ok: true, data: historyData() });
+    const instance = await register(buildServer({ role: 'viewer', client: { getHistory: getHistoryMock } }));
+
+    const response = await getHistory(instance, PROJECT_ID, query);
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe('invalid_filter');
+    expect(getHistoryMock).not.toHaveBeenCalled();
+
+    await instance.close();
+  });
+
+  test('omits a blank filter from the worker call', async () => {
+    const getHistoryMock = mockGetHistory({ ok: true, data: historyData() });
+    const instance = await register(buildServer({ role: 'viewer', client: { getHistory: getHistoryMock } }));
+
+    await getHistory(instance, PROJECT_ID, '?message=%20%20&author=');
+
+    expect(getHistoryMock).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID });
 
     await instance.close();
   });

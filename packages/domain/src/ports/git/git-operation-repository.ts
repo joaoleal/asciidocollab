@@ -92,6 +92,8 @@ export interface GitOperationRepository {
    *
    * @param input - The operation to enqueue.
    * @returns The persisted operation, with its assigned id and creation time.
+   * @throws {GitOperationInProgressError} When the project already has an active operation, or a
+   *   synchronous {@link withGuard} action is in flight for it.
    */
   enqueue(input: EnqueueGitOperationInput): Promise<GitOperation>;
 
@@ -142,6 +144,12 @@ export interface GitOperationRepository {
    * (stage, commit, discard, amend) use so they respect the same
    * one-op-per-project rule as the queue, without needing a long-lived
    * `GitOperation` row of their own.
+   *
+   * While a synchronous guarded `action` runs, a second synchronous `withGuard` and any `enqueue`
+   * for the same project are refused. The guard must never hold anything `action` itself needs:
+   * `action` writes through the ordinary repositories (it may update or delete the project's
+   * `GitRepository` link, its credential, audit rows…), and an implementation that locked any of
+   * those for the guard's duration would make such an action wait on its own guard.
    *
    * @param projectId - The project to guard.
    * @param action - The action to run while holding the guard.

@@ -36,6 +36,10 @@ export { InitializeRepositoryUseCase } from './git/initialize-repository';
 export type { InitializeRepositoryInput, InitializeRepositoryResult } from './git/initialize-repository';
 export { DisconnectRepositoryUseCase } from './git/disconnect-repository';
 export type { DisconnectRepositoryInput, DisconnectRepositoryResult } from './git/disconnect-repository';
+export { RotateGitCredentialUseCase } from './git/rotate-git-credential';
+export type { RotateGitCredentialInput, RotateGitCredentialResult } from './git/rotate-git-credential';
+export { ListRemoteBranchesUseCase } from './git/list-remote-branches';
+export type { ListRemoteBranchesInput } from './git/list-remote-branches';
 export { GetGitStatusUseCase } from './git/get-git-status';
 export type { GetGitStatusInput, GetGitStatusResult } from './git/get-git-status';
 export { CreateBranchUseCase } from './git/create-branch';
@@ -61,6 +65,14 @@ export type {
 export { GetBehindAheadUseCase } from './git/get-behind-ahead';
 export type { GetBehindAheadInput } from './git/get-behind-ahead';
 export { RefreshRemoteStatusUseCase } from './git/refresh-remote-status';
+export { ReceiveRepositoryWebhookUseCase } from './git/receive-repository-webhook';
+export type { ReceiveRepositoryWebhookInput, ReceiveRepositoryWebhookResult } from './git/receive-repository-webhook';
+export { GetLiveUpdateModeUseCase } from './git/get-live-update-mode';
+export type { GetLiveUpdateModeInput, GetLiveUpdateModeResult } from './git/get-live-update-mode';
+export { EnsureRepositoryWebhookUseCase } from './git/ensure-repository-webhook';
+export type { EnsureRepositoryWebhookInput, RepositoryWebhookSettings } from './git/ensure-repository-webhook';
+export { DeregisterRepositoryWebhookUseCase } from './git/deregister-repository-webhook';
+export type { DeregisterRepositoryWebhookInput, DeregisterRepositoryWebhookResult } from './git/deregister-repository-webhook';
 export type { RefreshRemoteStatusInput, RefreshRemoteStatusResult } from './git/refresh-remote-status';
 export { ResolveConflictsUseCase } from './git/resolve-conflicts';
 export type { ResolveConflictsInput, ResolveConflictsResult } from './git/resolve-conflicts';
@@ -72,10 +84,20 @@ export { CompleteMergeUseCase } from './git/complete-merge';
 export type { CompleteMergeInput, CompleteMergeResult } from './git/complete-merge';
 export { UndoPullUseCase } from './git/undo-pull';
 export type { UndoPullInput, UndoPullResult } from './git/undo-pull';
-export { GetHistoryUseCase } from './git/get-history';
+export {
+  GetHistoryUseCase,
+  HISTORY_PAGE_SIZE_DEFAULT,
+  HISTORY_PAGE_SIZE_MAX,
+  HISTORY_FILTER_MAX_LENGTH,
+  normaliseHistoryFilter,
+} from './git/get-history';
 export type { GetHistoryInput, GetHistoryResult, HistoryCommit } from './git/get-history';
 export { GetDiffUseCase } from './git/get-diff';
 export type { GetDiffInput, GetDiffResult } from './git/get-diff';
+export { ListChangedFilesUseCase } from './git/list-changed-files';
+export type { ListChangedFilesInput, ListChangedFilesResult } from './git/list-changed-files';
+export { GetFileDiffUseCase, FILE_DIFF_MAX_CONTENT_BYTES } from './git/get-file-diff';
+export type { GetFileDiffInput, FileDiff } from './git/get-file-diff';
 export { GetBlameUseCase } from './git/get-blame';
 export type { GetBlameInput, GetBlameResult, BlameLine } from './git/get-blame';
 export { PreviewPullUseCase } from './git/preview-pull';

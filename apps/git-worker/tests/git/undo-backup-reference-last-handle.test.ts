@@ -2,8 +2,8 @@
 // That ref is frequently the ONLY remaining handle on the user's moved uncommitted work: a conflicted
 // switch drops the stash stack entry once the shelved edits are pinned, and a clean switch's
 // successful `git stash pop` consumes it outright. `cleanupFailedOperationUndoPoint` DELETES the ref,
-// and the worker runs `ensureCleanWorkingTree` (`reset --hard` + `clean -fdx`) before the next job, so
-// a cleanup that fires while the ref is the last handle destroys the edits with nothing left to
+// and the working-tree copy is not durable (an undo's `reset --hard`/`checkout --force`, or the next
+// edit, replaces it), so a cleanup that fires while the ref is the last handle destroys the edits with nothing left to
 // recover them from. Cleanup exists only to remove ORPHANED/half-recorded undo points; when in doubt
 // the ref must LEAK (a later op's inline prune and the sweeper reclaim it) rather than be deleted.
 //
@@ -22,8 +22,7 @@
 // imported class, which is never affected by case 2's registration.
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GitOperationId, ProjectId } from '@asciidocollab/domain';
@@ -33,6 +32,7 @@ import { FilesystemConflictStageStore } from '../../src/git/filesystem-conflict-
 import { MergeConflictOps } from '../../src/git/merge-conflict-ops.js';
 import { commitAll, createTemporaryStorageRootWithProject } from '../helpers/temporary-git-repo.js';
 import { FailingConflictStageStore } from '../helpers/failing-conflict-stage-store.js';
+import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -68,7 +68,7 @@ async function readFileAtCommit(cwd: string, commit: string, filePath: string): 
 
 /** A fresh `FilesystemConflictStageStore` rooted OUTSIDE every project's working tree. */
 async function createTemporaryConflictStageStore(): Promise<FilesystemConflictStageStore> {
-  const root = await mkdtemp(path.join(tmpdir(), 'git-worker-test-conflict-store-'));
+  const root = await createTestTemporaryDirectory('git-worker-test-conflict-store-');
   return new FilesystemConflictStageStore(root);
 }
 
@@ -184,7 +184,7 @@ describe('MergeConflictOps.checkout (a failed conflicted switch never deletes th
     // the failing store's call count, while `store` is what the switch runs against. `writeSnapshot`
     // is refused from its SECOND call on — the pre-mutation base snapshot lands, and only the upgrade
     // naming the pinned `wipCommit` fails, which is the sequence the defect lives in.
-    const storeRoot = await mkdtemp(path.join(tmpdir(), 'git-worker-test-conflict-store-'));
+    const storeRoot = await createTestTemporaryDirectory('git-worker-test-conflict-store-');
     const delegate = new FilesystemConflictStageStore(storeRoot);
     const store = new FailingConflictStageStore(delegate, 'writeSnapshot', 2);
 
@@ -234,12 +234,13 @@ describe('MergeConflictOps.checkout (a failing post-pop tail never deletes the l
 
     // Fail the `git add -A` that stages the re-applied edits — the first step of the tail that runs
     // AFTER the successful `git stash pop` has already consumed the stash stack entry. The flush's own
-    // `git add <path>` carries positionals rather than `-A`, so this matcher hits only the tail call.
+    // `git add <path>` carries no `-A`; the FIRST `-A` call stages the rest of the project's
+    // uncommitted content before the stash, so the tail's is the SECOND.
     jest.unstable_mockModule(RUN_GIT_COMMAND_MODULE, () => ({
       ...RealRunGitCommand,
       runGitCommand: createFailOnNthMatchRunGitCommand(
         (spec) => spec.command === 'add' && (spec.flags ?? []).includes('-A'),
-        1,
+        2,
       ),
     }));
     const { MergeConflictOps: MergeConflictOpsUnderTest } = await import('../../src/git/merge-conflict-ops.js');
@@ -255,7 +256,7 @@ describe('MergeConflictOps.checkout (a failing post-pop tail never deletes the l
     expect(result.success).toBe(false);
 
     // The pop consumed the stash stack entry, so the backup ref is the ONLY handle on the carried
-    // edits — and the worker wipes the working tree (`ensureCleanWorkingTree`) before its next job.
+    // edits — and the working-tree copy is not durable (an undo or the next edit replaces it).
     // The outer `catch`'s cleanup must therefore have left the ref alone: it still resolves, and the
     // commit it names still holds the carried edit.
     const { stdout: stashList } = await execFile('git', ['stash', 'list'], { cwd });

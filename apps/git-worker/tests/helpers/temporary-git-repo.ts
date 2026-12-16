@@ -1,8 +1,8 @@
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { createTestTemporaryDirectory } from './temporary-directory.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -18,7 +18,7 @@ async function git(cwd: string, arguments_: string[]): Promise<void> {
  * @returns The absolute path to the new working tree.
  */
 export async function createTemporaryWorkingTree(): Promise<string> {
-  const directory = await mkdtemp(path.join(tmpdir(), 'git-worker-test-tree-'));
+  const directory = await createTestTemporaryDirectory('git-worker-test-tree-');
   await git(directory, ['init', '-q', '-b', 'main', '.']);
   await git(directory, ['config', 'user.email', 'test@example.com']);
   await git(directory, ['config', 'user.name', 'Test']);
@@ -34,7 +34,7 @@ export async function createTemporaryWorkingTree(): Promise<string> {
  * @returns The storage root directory (NOT the working tree itself).
  */
 export async function createTemporaryStorageRootWithProject(projectId: string): Promise<string> {
-  const storageRoot = await mkdtemp(path.join(tmpdir(), 'git-worker-test-storage-'));
+  const storageRoot = await createTestTemporaryDirectory('git-worker-test-storage-');
   const workingTree = path.join(storageRoot, projectId);
   await mkdir(workingTree, { recursive: true });
   await git(workingTree, ['init', '-q', '-b', 'main', '.']);
@@ -50,7 +50,7 @@ export async function createTemporaryStorageRootWithProject(projectId: string): 
  * @returns The absolute path to the new bare repository.
  */
 export async function createTemporaryBareRemote(): Promise<string> {
-  const parent = await mkdtemp(path.join(tmpdir(), 'git-worker-test-remote-'));
+  const parent = await createTestTemporaryDirectory('git-worker-test-remote-');
   const bareDirectory = path.join(parent, 'repo.git');
   await mkdir(bareDirectory, { recursive: true });
   await git(bareDirectory, ['init', '-q', '--bare']);
@@ -67,7 +67,7 @@ export async function createTemporaryBareRemote(): Promise<string> {
  * @returns The absolute path to the new bare repository.
  */
 export async function createTemporaryReadOnlyBareRemote(): Promise<string> {
-  const parent = await mkdtemp(path.join(tmpdir(), 'git-worker-test-remote-readonly-'));
+  const parent = await createTestTemporaryDirectory('git-worker-test-remote-readonly-');
   const bareDirectory = path.join(parent, 'repo.git');
   await mkdir(bareDirectory, { recursive: true });
   await git(bareDirectory, ['init', '-q', '--bare']);
@@ -88,7 +88,7 @@ export async function createTemporaryStorageRootWithUninitializedProject(
   projectId: string,
   seed: (workingTree: string) => Promise<void>,
 ): Promise<string> {
-  const storageRoot = await mkdtemp(path.join(tmpdir(), 'git-worker-test-storage-nogit-'));
+  const storageRoot = await createTestTemporaryDirectory('git-worker-test-storage-nogit-');
   const workingTree = path.join(storageRoot, projectId);
   await mkdir(workingTree, { recursive: true });
   await seed(workingTree);

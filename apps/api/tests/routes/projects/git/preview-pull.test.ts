@@ -16,7 +16,7 @@ const PROJECT_ID = '550e8400-e29b-41d4-a716-446655440002';
 function previewPullData(overrides: Partial<GitWorkerPreviewPullData> = {}): GitWorkerPreviewPullData {
   return {
     incomingCommits: [
-      { hash: 'abc123', message: 'Remote change', authorUserId: ACTOR_ID, authoredAt: '2026-01-01T00:00:00.000Z' },
+      { hash: 'abc123', message: 'Remote change', authorUserId: ACTOR_ID, authorName: 'Admin User', authoredAt: '2026-01-01T00:00:00.000Z' },
     ],
     changedPaths: ['chapters/intro.adoc'],
     ...overrides,
@@ -72,7 +72,7 @@ describe('GET /projects/:projectId/git/preview/pull', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({
       incomingCommits: [
-        { hash: 'abc123', message: 'Remote change', authorUserId: ACTOR_ID, authoredAt: '2026-01-01T00:00:00.000Z' },
+        { hash: 'abc123', message: 'Remote change', authorUserId: ACTOR_ID, authorName: 'Admin User', authoredAt: '2026-01-01T00:00:00.000Z' },
       ],
       changedPaths: ['chapters/intro.adoc'],
       affectsOpenFiles: false,
@@ -205,7 +205,7 @@ describe('GET /projects/:projectId/git/preview/pull', () => {
             ok: true,
             data: previewPullData({
               incomingCommits: [
-                { hash: 'ff0011', message: 'External change', authoredAt: '2026-01-03T00:00:00.000Z' },
+                { hash: 'ff0011', message: 'External change', authorName: 'Rita Teammate', authoredAt: '2026-01-03T00:00:00.000Z' },
               ],
             }),
           }),
@@ -219,6 +219,7 @@ describe('GET /projects/:projectId/git/preview/pull', () => {
     expect(response.json().incomingCommits[0]).toEqual({
       hash: 'ff0011',
       message: 'External change',
+      authorName: 'Rita Teammate',
       authoredAt: '2026-01-03T00:00:00.000Z',
     });
 

@@ -13,6 +13,9 @@ import {
   isGitOperationKind,
   GIT_OPERATION_STATES,
   isGitOperationState,
+  BRANCH_SWITCH_CONFIRM_CODES,
+  isBranchSwitchConfirmCode,
+  readBranchSwitchConfirmCodes,
 } from '../../src/dtos/git.dto';
 import type {
   GitProvider,
@@ -36,7 +39,12 @@ import type {
 
 describe('git provider', () => {
   test('the supported set is exhaustive and lowercase', () => {
-    expect(GIT_PROVIDERS).toEqual(['github', 'gitlab', 'bitbucket']);
+    expect(GIT_PROVIDERS).toEqual(['github', 'gitlab', 'bitbucket', 'bitbucket-datacenter']);
+  });
+
+  test('Bitbucket Cloud keeps the legacy `bitbucket` value and Data Center is its own provider', () => {
+    expect(isGitProvider('bitbucket')).toBe(true);
+    expect(isGitProvider('bitbucket-datacenter')).toBe(true);
   });
 
   test('type guard accepts members and rejects non-members', () => {
@@ -98,21 +106,62 @@ describe('BranchDto', () => {
   });
 });
 
+describe('branch switch confirmation codes', () => {
+  test('lists both conditions a branch switch must have acknowledged, in the order the route checks them', () => {
+    expect(BRANCH_SWITCH_CONFIRM_CODES).toEqual(['uncommitted_changes', 'open_files_need_confirm']);
+  });
+
+  test('narrows only the two confirmable codes', () => {
+    expect(isBranchSwitchConfirmCode('uncommitted_changes')).toBe(true);
+    expect(isBranchSwitchConfirmCode('open_files_need_confirm')).toBe(true);
+    expect(isBranchSwitchConfirmCode('git_operation_in_progress')).toBe(false);
+    expect(isBranchSwitchConfirmCode(42)).toBe(false);
+  });
+
+  test('reads every confirmation a refusal lists, falling back to its own code', () => {
+    expect(
+      readBranchSwitchConfirmCodes('uncommitted_changes', {
+        requiredConfirmations: ['uncommitted_changes', 'open_files_need_confirm'],
+      }),
+    ).toEqual(['uncommitted_changes', 'open_files_need_confirm']);
+    expect(readBranchSwitchConfirmCodes('open_files_need_confirm', undefined)).toEqual(['open_files_need_confirm']);
+  });
+
+  test('drops unknown or malformed entries and never duplicates a code', () => {
+    expect(
+      readBranchSwitchConfirmCodes('open_files_need_confirm', {
+        requiredConfirmations: ['bogus', 7, 'open_files_need_confirm', 'uncommitted_changes'],
+      }),
+    ).toEqual(['uncommitted_changes', 'open_files_need_confirm']);
+    expect(readBranchSwitchConfirmCodes('uncommitted_changes', { requiredConfirmations: 'nope' })).toEqual([
+      'uncommitted_changes',
+    ]);
+  });
+
+  test('reads nothing from a refusal that is not a confirmation request', () => {
+    expect(readBranchSwitchConfirmCodes('insufficient_role', undefined)).toEqual([]);
+  });
+});
+
 describe('CommitDto', () => {
   test('takes the documented shape; authorUserId is optional for unmapped authors', () => {
     const mapped: CommitDto = {
       hash: 'a1b2c3d',
       message: 'Fix typo',
       authorUserId: '550e8400-e29b-41d4-a716-446655440003',
+      authorName: 'Ada Lovelace',
       authoredAt: '2026-08-20T12:00:00.000Z',
     };
     const unmapped: CommitDto = {
       hash: 'e4f5a6b',
       message: 'Imported from remote',
+      authorName: 'Omar Reviewer',
       authoredAt: '2026-08-19T12:00:00.000Z',
     };
     expect(mapped.authorUserId).toBeDefined();
     expect(unmapped.authorUserId).toBeUndefined();
+    // An unmapped author is still named by what git recorded.
+    expect(unmapped.authorName).toBe('Omar Reviewer');
   });
 });
 
@@ -229,6 +278,7 @@ describe('BlameLineDto / BlameDto', () => {
       lineNumber: 1,
       hash: 'a1b2c3d',
       message: 'Add title heading',
+      authorName: 'Jane Doe',
       authorUserId: '550e8400-e29b-41d4-a716-446655440004',
       authoredAt: '2026-08-20T12:00:00.000Z',
       content: '= Title',
@@ -238,6 +288,8 @@ describe('BlameLineDto / BlameDto', () => {
       hash: 'e4f5a6b',
       // The commit subject may be empty (e.g. a commit with no summary line).
       message: '',
+      // An author outside the platform still carries the name git recorded for them.
+      authorName: 'Outside Contributor',
       authoredAt: '2026-08-19T12:00:00.000Z',
       content: '',
     };
@@ -245,6 +297,7 @@ describe('BlameLineDto / BlameDto', () => {
     expect(unmapped.authorUserId).toBeUndefined();
     expect(mapped.message).toBe('Add title heading');
     expect(unmapped.message).toBe('');
+    expect(unmapped.authorName).toBe('Outside Contributor');
 
     const dto: BlameDto = { lines: [mapped, unmapped] };
     expect(dto.lines).toHaveLength(2);
@@ -279,7 +332,7 @@ describe('ConflictStagesDto', () => {
 describe('PullPreviewDto', () => {
   test('takes the documented shape: incoming commits, changed paths, and affectsOpenFiles', () => {
     const dto: PullPreviewDto = {
-      incomingCommits: [{ hash: 'a1b2c3d', message: 'Remote change', authoredAt: '2026-08-20T12:00:00.000Z' }],
+      incomingCommits: [{ hash: 'a1b2c3d', message: 'Remote change', authorName: 'Rita Teammate', authoredAt: '2026-08-20T12:00:00.000Z' }],
       changedPaths: ['chapters/intro.adoc'],
       affectsOpenFiles: true,
     };
@@ -298,7 +351,7 @@ describe('PullPreviewDto', () => {
 describe('PushPreviewDto', () => {
   test('takes the documented shape: outgoing commits and changed paths, with no affectsOpenFiles field', () => {
     const dto: PushPreviewDto = {
-      outgoingCommits: [{ hash: 'e4f5a6b', message: 'Local change', authoredAt: '2026-08-21T12:00:00.000Z' }],
+      outgoingCommits: [{ hash: 'e4f5a6b', message: 'Local change', authorName: 'Ada Lovelace', authoredAt: '2026-08-21T12:00:00.000Z' }],
       changedPaths: ['chapters/outro.adoc'],
     };
     expect(dto.outgoingCommits).toHaveLength(1);

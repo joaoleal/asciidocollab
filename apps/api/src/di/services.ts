@@ -14,6 +14,8 @@ import {
   SmtpEmailVerificationNotifier,
   InMemoryActiveCloneRegistry,
   PrismaGitCredentialStore,
+  PrismaRepositoryWebhookRepository,
+  createWebhookProviderAdapterRegistry,
 } from '@asciidocollab/infrastructure';
 import type { EmailSender } from '@asciidocollab/domain';
 import type { getConfig } from '../config';
@@ -92,6 +94,15 @@ export function createServices(input: CreateServicesInput): AppContainer['servic
     ? new PrismaGitCredentialStore(prisma, gitCredentialEncryption)
     : undefined;
 
+  // Each repository's webhook secret is sealed under the same dedicated credential key — the
+  // git-worker writes it when it registers the hook, and this process only ever decrypts it to
+  // verify an inbound delivery's signature. No provider token is read on that path.
+  const repositoryWebhookRepository = prisma
+    ? new PrismaRepositoryWebhookRepository(prisma.gitRepositoryWebhook, gitCredentialEncryption)
+    : undefined;
+
+  const webhookProviderAdapters = createWebhookProviderAdapterRegistry();
+
   // Another dedicated instance, keyed with git.oauth.stateEncryptionKey — encrypts/decrypts the
   // OAuth guided-connect flow's stateless `state` parameter (never the session or credential key).
   // Config loading (`assertGitOAuthConfigConsistent`) already guarantees this key is set whenever
@@ -148,5 +159,7 @@ export function createServices(input: CreateServicesInput): AppContainer['servic
     activeCloneRegistry,
     gitCredentialStore,
     gitOAuthStateEncryption,
+    repositoryWebhookRepository,
+    webhookProviderAdapters,
   };
 }

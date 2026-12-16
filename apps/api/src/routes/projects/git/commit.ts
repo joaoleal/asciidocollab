@@ -13,6 +13,11 @@ interface GitCommitBody {
    * message is left to reach the worker, which reports `EmptyCommitMessageError` (422).
    */
   message: string;
+  /**
+   * The only paths to commit, when the user picked some of the pending changes. Absent commits them
+   * all. An empty list is refused by schema: it can only be a client bug.
+   */
+  paths?: string[];
 }
 
 /**
@@ -21,9 +26,8 @@ interface GitCommitBody {
  * guard the same way stage/unstage do.
  *
  * The response's `commit.authorUserId` is stamped from the authenticated actor, not resolved from
- * the worker's reply: the shared `CommitDto`/worker `GitWorkerCommitData` carry no display-name
- * field, and the git commit itself already records the author's display name and email worker-side.
- * A client-facing display-name projection belongs to a later commit-history read, not this route.
+ * the worker's reply; `commit.authorName` is the display name the worker recorded as the commit's
+ * author — the same actor.
  *
  * The body schema deliberately has NO `minLength` on `message`: a schema rejection would preempt the
  * worker's own `EmptyCommitMessageError` -> `422` refusal with a `400`, which would violate the
@@ -55,6 +59,7 @@ export async function gitCommitRoutes(app: FastifyInstance): Promise<void> {
           required: ['message'],
           properties: {
             message: { type: 'string' },
+            paths: { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 } },
           },
         },
       },
@@ -74,6 +79,7 @@ export async function gitCommitRoutes(app: FastifyInstance): Promise<void> {
           projectId: projectId.value,
           actorId: actorId.value,
           message: request.body.message,
+          ...(request.body.paths === undefined ? {} : { paths: request.body.paths }),
         });
       } catch (error) {
         if (error instanceof GitWorkerTransportError) {
@@ -90,6 +96,7 @@ export async function gitCommitRoutes(app: FastifyInstance): Promise<void> {
         hash: result.data.commit.hash,
         message: result.data.commit.message,
         authorUserId: actorId.value,
+        authorName: result.data.commit.authorName,
         authoredAt: result.data.commit.authoredAt,
       };
       return reply.status(200).send({ commit });

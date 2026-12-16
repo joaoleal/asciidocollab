@@ -2,7 +2,7 @@ import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
 import net from 'node:net';
 import path from 'node:path';
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import {
   AuthenticationFailedError,
@@ -33,6 +33,7 @@ import {
 import { startGitHttpServer, type GitHttpServer } from '../helpers/git-http-server.js';
 import { withArgvCapturingGit } from '../helpers/argv-capturing-git.js';
 import { withScriptedGit } from '../helpers/scripted-git.js';
+import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -45,7 +46,7 @@ const OPERATION_ID = GitOperationId.create('550e8400-e29b-41d4-a716-446655440098
  * the store must live outside every working tree.
  */
 async function createTemporaryConflictStageStore(): Promise<FilesystemConflictStageStore> {
-  const root = await mkdtemp(path.join(tmpdir(), 'git-worker-test-conflict-store-'));
+  const root = await createTestTemporaryDirectory('git-worker-test-conflict-store-');
   return new FilesystemConflictStageStore(root);
 }
 
@@ -132,7 +133,7 @@ async function addRemoteCommit(
   message: string,
   mutate: (clone: string) => Promise<void>,
 ): Promise<void> {
-  const parent = await mkdtemp(path.join(tmpdir(), 'git-worker-test-remote-advance-'));
+  const parent = await createTestTemporaryDirectory('git-worker-test-remote-advance-');
   const clone = path.join(parent, 'clone');
   await execFile('git', ['clone', '-q', remotePath, clone]);
   await execFile('git', ['config', 'user.email', 'remote@example.com'], { cwd: clone });
@@ -167,7 +168,7 @@ describe('RealGitCommandRunner.fetch', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.fetch(projectId, {
         remoteUrl: `${server.url}/repo.git`,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
         branch: 'main',
       });
 
@@ -189,7 +190,7 @@ describe('RealGitCommandRunner.fetch', () => {
     const capture = await withArgvCapturingGit(async (getCalls) => {
       const result = await runner.fetch(projectId, {
         remoteUrl: 'https://not-allowed.example.com/org/repo.git',
-        token: 'x',
+        token: 'x', username: 'x-access-token',
         branch: 'main',
       });
       return { result, calls: await getCalls() };
@@ -209,7 +210,7 @@ describe('RealGitCommandRunner.fetch', () => {
 
     const result = await runner.fetch(projectId, {
       remoteUrl: `http://127.0.0.1:${port}/repo.git`,
-      token: 'x',
+      token: 'x', username: 'x-access-token',
       branch: 'main',
     });
 
@@ -238,7 +239,7 @@ describe('RealGitCommandRunner.fetch', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
 
       const capture = await withArgvCapturingGit(async (getCalls) => {
-        const result = await runner.fetch(projectId, { remoteUrl: `${server.url}/repo.git`, token, branch: 'main' });
+        const result = await runner.fetch(projectId, { remoteUrl: `${server.url}/repo.git`, token, username: 'x-access-token', branch: 'main' });
         return { result, calls: await getCalls() };
       });
 
@@ -272,7 +273,7 @@ describe('RealGitCommandRunner.getBehindAhead', () => {
     const runner = new RealGitCommandRunner(path.dirname(cwd));
     const result = await runner.getBehindAhead(projectId, 'main');
 
-    expect(result).toEqual({ success: true, value: { behind: 2, ahead: 0 } });
+    expect(result).toEqual({ success: true, value: { behind: 2, ahead: 0, published: true } });
   });
 
   it('reports the local branch as ahead when it has commits the remote lacks', async () => {
@@ -286,7 +287,7 @@ describe('RealGitCommandRunner.getBehindAhead', () => {
     const runner = new RealGitCommandRunner(path.dirname(cwd));
     const result = await runner.getBehindAhead(projectId, 'main');
 
-    expect(result).toEqual({ success: true, value: { behind: 0, ahead: 1 } });
+    expect(result).toEqual({ success: true, value: { behind: 0, ahead: 1, published: true } });
   });
 
   it('reports a diverged local and remote with counts on both sides', async () => {
@@ -304,7 +305,7 @@ describe('RealGitCommandRunner.getBehindAhead', () => {
     const runner = new RealGitCommandRunner(path.dirname(cwd));
     const result = await runner.getBehindAhead(projectId, 'main');
 
-    expect(result).toEqual({ success: true, value: { behind: 1, ahead: 1 } });
+    expect(result).toEqual({ success: true, value: { behind: 1, ahead: 1, published: true } });
   });
 
   it('reports zero on both sides when local and remote are in sync', async () => {
@@ -316,7 +317,7 @@ describe('RealGitCommandRunner.getBehindAhead', () => {
     const runner = new RealGitCommandRunner(path.dirname(cwd));
     const result = await runner.getBehindAhead(projectId, 'main');
 
-    expect(result).toEqual({ success: true, value: { behind: 0, ahead: 0 } });
+    expect(result).toEqual({ success: true, value: { behind: 0, ahead: 0, published: true } });
   });
 });
 
@@ -369,7 +370,7 @@ describe('RealGitCommandRunner.merge', () => {
 
     // A file OUTSIDE the project working tree, holding bytes that must never surface as document
     // content. A tracked symlink pointing here is the escape a merge/checkout must not follow.
-    const outsideDirectory = await mkdtemp(path.join(tmpdir(), 'git-worker-test-outside-'));
+    const outsideDirectory = await createTestTemporaryDirectory('git-worker-test-outside-');
     const outsideSecretPath = path.join(outsideDirectory, 'secret');
     const secretBytes = Buffer.from('TOP-SECRET-HOST-FILE-CONTENT\n');
     await writeFile(outsideSecretPath, secretBytes);
@@ -418,7 +419,7 @@ describe('RealGitCommandRunner.merge', () => {
     expect(result.value).toEqual({ status: 'merged', headCommit: headBefore, changes: [] });
   });
 
-  it('commits the flushed local side, then merges non-conflicting remote changes on top', async () => {
+  it('keeps the flushed local side uncommitted, merging non-conflicting remote changes underneath it', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440082');
     const { cwd, remotePath } = await setupProjectWithTracking(projectId.value, async (tree) => {
       await writeFile(path.join(tree, 'base.adoc'), 'base\n');
@@ -442,13 +443,17 @@ describe('RealGitCommandRunner.merge', () => {
     expect(result.value.changes).toEqual([
       { type: 'added', path: 'remote.adoc', content: Buffer.from('from remote\n'), mimeType: 'text/asciidoc' },
     ]);
-    // The flush landed in a commit and is present in the merged working tree.
+    // The flush is in the merged working tree but was NOT committed: the branch simply fast-forwarded
+    // to the remote, and the live edit is still an uncommitted change on top of it.
     expect(await readFile(path.join(cwd, 'base.adoc'), 'utf8')).toBe('locally flushed\n');
-    const { stdout: flushed } = await execFile('git', ['show', 'HEAD~1:base.adoc'], { cwd });
-    expect(flushed).toBe('locally flushed\n');
+    const { stdout: committed } = await execFile('git', ['show', 'HEAD:base.adoc'], { cwd });
+    expect(committed).toBe('base\n');
+    expect(result.value.headCommit).toBe(await readReference(cwd, 'refs/remotes/origin/main'));
+    const { stdout: status } = await execFile('git', ['status', '--porcelain'], { cwd });
+    expect(status).toBe(' M base.adoc\n');
   });
 
-  it('reports a genuine three-way conflict, flags binary vs text, and leaves the tree clean', async () => {
+  it('reports a genuine three-way conflict, flags binary vs text, and leaves the project as it was', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440083');
     const baseBinary = Buffer.from([0x00, 0x01, 0x02, 0x00, 0x03]);
     const remoteBinary = Buffer.from([0x00, 0x0A, 0x0B, 0x00, 0x0C]);
@@ -482,9 +487,11 @@ describe('RealGitCommandRunner.merge', () => {
     expect(byPath.get('pic.bin')).toBe(true);
     expect(result.value.conflicts).toHaveLength(2);
 
-    // merge --abort ran: no unmerged paths, working tree clean.
+    // No merge in progress and no unmerged paths: the project is exactly as it was, the flushed live
+    // edits uncommitted changes in the tree, nothing committed.
+    await expect(stat(path.join(cwd, '.git', 'MERGE_HEAD'))).rejects.toThrow();
     const { stdout: status } = await execFile('git', ['status', '--porcelain'], { cwd });
-    expect(status.trim()).toBe('');
+    expect(status).toBe(' M doc.adoc\n M pic.bin\n');
 
     // The three-way stages were captured BEFORE the abort, binary bytes round-tripping exactly.
     const textStages = await conflictStageStore.readStages(OPERATION_ID, 'doc.adoc');
@@ -504,7 +511,7 @@ describe('RealGitCommandRunner.merge', () => {
       value: { base: baseBinary, ours: Buffer.from('CCC\0CCC'), theirs: remoteBinary, isBinary: true },
     });
 
-    // Every pull leaves an undo target, captured BEFORE the flush commit.
+    // Every pull leaves an undo target, captured before the tree was touched.
     const snapshot = await conflictStageStore.readSnapshot(OPERATION_ID);
     expect(snapshot.success).toBe(true);
     if (!snapshot.success) throw new Error('expected success');
@@ -599,7 +606,7 @@ describe('RealGitCommandRunner.merge', () => {
     // is decided by ls-files, never by a swallowed read failure. (A true modify/delete, where the
     // stage really is absent, is covered in merge-conflict-stage.test.ts.)
     const { stdout: realGitPath } = await execFile('sh', ['-c', 'command -v git']);
-    const shimDirectory = await mkdtemp(path.join(tmpdir(), 'git-worker-test-show-failure-shim-'));
+    const shimDirectory = await createTestTemporaryDirectory('git-worker-test-show-failure-shim-');
     const shimPath = path.join(shimDirectory, 'git');
     const shimScript = [
       '#!/bin/sh',
@@ -628,10 +635,12 @@ describe('RealGitCommandRunner.merge', () => {
     // The failed read of a stage that genuinely exists is a HARD failure, not a silent deletion.
     expect(result.success).toBe(false);
 
-    // The finally-abort still ran: no MERGE_HEAD, clean tree.
+    // The failure put the project back exactly as it was: no MERGE_HEAD, no unmerged paths, and the
+    // flushed live edit still an uncommitted change rather than lost.
     await expect(stat(path.join(cwd, '.git', 'MERGE_HEAD'))).rejects.toThrow();
     const { stdout: status } = await execFile('git', ['status', '--porcelain'], { cwd });
-    expect(status.trim()).toBe('');
+    expect(status).toBe(' M doc.adoc\n');
+    expect(await readFile(path.join(cwd, 'doc.adoc'), 'utf8')).toBe('local line\n');
 
     // Nothing was mis-captured: the failed read never recorded "ours" as a deletion.
     expect(await conflictStageStore.readStages(OPERATION_ID, 'doc.adoc')).toEqual({ success: true, value: null });
@@ -695,22 +704,20 @@ describe('RealGitCommandRunner.resolveMerge', () => {
     const runner = new RealGitCommandRunner(path.dirname(cwd), [], undefined, conflictStageStore);
 
     // First, a real conflicted merge — exactly what a PULL leaves behind before this task's flow
-    // takes over: a flush commit on the local tip, MERGE_HEAD aborted, stages captured.
-    const conflicted = await runner.merge(projectId, {
-      branch: 'main',
-      flush: [
-        { path: 'doc.adoc', content: 'local line\n' },
-        { path: 'mix.adoc', content: 'local mix\n' },
-        { path: 'keep.adoc', content: 'local keep\n' },
-      ],
-      operationId: OPERATION_ID,
-    });
+    // takes over: the branch's OWN commit conflicting with the remote, MERGE_HEAD aborted, stages
+    // captured. (Uncommitted work is never committed by a pull; its overlap with the remote is covered
+    // in pull-autostash-and-exact-undo.test.ts.)
+    await writeFile(path.join(cwd, 'doc.adoc'), 'local line\n');
+    await writeFile(path.join(cwd, 'mix.adoc'), 'local mix\n');
+    await writeFile(path.join(cwd, 'keep.adoc'), 'local keep\n');
+    await commitAll(cwd, 'local edits');
+    const conflicted = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
     expect(conflicted.success).toBe(true);
     if (!conflicted.success) throw new Error('expected success');
     if (conflicted.value.status !== 'conflicted') throw new Error('expected conflicted');
     expect(conflicted.value.conflicts.map((c) => c.path).toSorted()).toEqual(['doc.adoc', 'keep.adoc', 'mix.adoc']);
 
-    const flushCommit = await readReference(cwd, 'HEAD');
+    const localCommit = await readReference(cwd, 'HEAD');
     const remoteTip = await readReference(cwd, 'refs/remotes/origin/main');
 
     // A 'merged' resolution's bytes, as ResolveConflicts would have recorded them.
@@ -730,10 +737,10 @@ describe('RealGitCommandRunner.resolveMerge', () => {
     if (!resolved.success) throw new Error('expected success');
     if (resolved.value.status !== 'resolved') throw new Error('expected resolved');
 
-    // A genuine merge commit: two parents — the local flush tip and the remote-tracking ref.
+    // A genuine merge commit: two parents — the local tip and the remote-tracking ref.
     const { stdout: parents } = await execFile('git', ['rev-list', '--parents', '-n', '1', 'HEAD'], { cwd });
     const parentHashes = parents.trim().split(/\s+/).slice(1);
-    expect(parentHashes.toSorted()).toEqual([flushCommit, remoteTip].toSorted());
+    expect(parentHashes.toSorted()).toEqual([localCommit, remoteTip].toSorted());
     expect(resolved.value.headCommit).toBe(await readReference(cwd, 'HEAD'));
 
     // The resolutions landed on disk...
@@ -772,14 +779,10 @@ describe('RealGitCommandRunner.resolveMerge', () => {
     const conflictStageStore = await createTemporaryConflictStageStore();
     const runner = new RealGitCommandRunner(path.dirname(cwd), [], undefined, conflictStageStore);
 
-    const conflicted = await runner.merge(projectId, {
-      branch: 'main',
-      flush: [
-        { path: 'doc.adoc', content: 'local line\n' },
-        { path: 'other.adoc', content: 'local other\n' },
-      ],
-      operationId: OPERATION_ID,
-    });
+    await writeFile(path.join(cwd, 'doc.adoc'), 'local line\n');
+    await writeFile(path.join(cwd, 'other.adoc'), 'local other\n');
+    await commitAll(cwd, 'local edits');
+    const conflicted = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
     expect(conflicted.success).toBe(true);
     if (!conflicted.success) throw new Error('expected success');
     if (conflicted.value.status !== 'conflicted') throw new Error('expected conflicted');
@@ -983,7 +986,7 @@ describe('RealGitCommandRunner.getStatus', () => {
     });
   });
 
-  it('reports a staged rename', async () => {
+  it('reports a staged rename, with the path it was renamed from', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440053');
     const storageRoot = await createTemporaryStorageRootWithProject(projectId.value);
     const cwd = path.join(storageRoot, projectId.value);
@@ -999,7 +1002,7 @@ describe('RealGitCommandRunner.getStatus', () => {
       success: true,
       value: {
         currentBranch: 'main',
-        changes: [{ path: 'new-name.adoc', changeType: 'renamed', state: 'staged' }],
+        changes: [{ path: 'new-name.adoc', previousPath: 'old-name.adoc', changeType: 'renamed', state: 'staged' }],
       },
     });
   });
@@ -1020,7 +1023,7 @@ describe('RealGitCommandRunner.getStatus', () => {
 
   it('returns a GitCommandFailedError without throwing when the working tree does not exist', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440055');
-    const storageRoot = await mkdtemp(path.join(tmpdir(), 'git-worker-test-empty-storage-'));
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-empty-storage-');
     // Deliberately never create `<storageRoot>/<projectId>/` — an uninitialized project.
 
     const runner = new RealGitCommandRunner(storageRoot);
@@ -1053,7 +1056,7 @@ describe('RealGitCommandRunner.getStatus', () => {
 
 describe('RealGitCommandRunner.assertRemoteAllowed', () => {
   it('permits a remote whose host is on the configured egress allowlist', async () => {
-    const storageRoot = await mkdtemp(path.join(tmpdir(), 'git-worker-test-egress-'));
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-egress-');
     // A public IP literal, so this resolves via the real (default) resolver without any
     // network dependency or DNS lookup.
     const runner = new RealGitCommandRunner(storageRoot, ['93.184.216.34']);
@@ -1062,7 +1065,7 @@ describe('RealGitCommandRunner.assertRemoteAllowed', () => {
   });
 
   it('rejects a remote whose host is not on the configured egress allowlist', async () => {
-    const storageRoot = await mkdtemp(path.join(tmpdir(), 'git-worker-test-egress-'));
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-egress-');
     const runner = new RealGitCommandRunner(storageRoot, ['git.example.com']);
 
     await expect(runner.assertRemoteAllowed('https://not-allowed.example.com/org/repo.git')).rejects.toBeInstanceOf(
@@ -1071,7 +1074,7 @@ describe('RealGitCommandRunner.assertRemoteAllowed', () => {
   });
 
   it('denies every remote when constructed without an explicit allowlist (deny-by-default)', async () => {
-    const storageRoot = await mkdtemp(path.join(tmpdir(), 'git-worker-test-egress-'));
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-egress-');
     const runner = new RealGitCommandRunner(storageRoot);
 
     await expect(runner.assertRemoteAllowed('https://github.com/org/repo.git')).rejects.toBeInstanceOf(
@@ -1084,7 +1087,7 @@ describe('RealGitCommandRunner.clone', () => {
   let cloneStorageRoot: string;
   const cloneProjectId = ProjectId.create('c10e0000-0000-4000-8000-000000000001');
   beforeEach(async () => {
-    cloneStorageRoot = await mkdtemp(path.join(tmpdir(), 'git-worker-test-storage-'));
+    cloneStorageRoot = await createTestTemporaryDirectory('git-worker-test-storage-');
   });
   afterEach(async () => {
     await rm(cloneStorageRoot, { recursive: true, force: true });
@@ -1107,7 +1110,7 @@ describe('RealGitCommandRunner.clone', () => {
     const server = await startGitHttpServer({ projectRoot: path.join(remotePath, '..') });
     try {
       const runner = new RealGitCommandRunner(cloneStorageRoot, ['127.0.0.1'], fakePublicResolver);
-      const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: `${server.url}/repo.git`, token: 'unused' });
+      const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: `${server.url}/repo.git`, token: 'unused', username: 'x-access-token' });
 
       expect(result.success).toBe(true);
       if (!result.success) throw new Error('expected success');
@@ -1147,7 +1150,7 @@ describe('RealGitCommandRunner.clone', () => {
     const server = await startGitHttpServer({ projectRoot: path.join(remotePath, '..') });
     try {
       const runner = new RealGitCommandRunner(cloneStorageRoot, ['127.0.0.1'], fakePublicResolver);
-      const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: `${server.url}/repo.git`, token: 'unused' });
+      const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: `${server.url}/repo.git`, token: 'unused', username: 'x-access-token' });
       expect(result.success).toBe(true);
 
       const projectTree = path.join(cloneStorageRoot, cloneProjectId.value);
@@ -1188,7 +1191,7 @@ describe('RealGitCommandRunner.clone', () => {
     try {
       const runner = new RealGitCommandRunner(cloneStorageRoot, ['127.0.0.1'], fakePublicResolver);
 
-      const defaultResult = await runner.clone({ projectId: cloneProjectId, remoteUrl: `${server.url}/repo.git`, token: 'unused' });
+      const defaultResult = await runner.clone({ projectId: cloneProjectId, remoteUrl: `${server.url}/repo.git`, token: 'unused', username: 'x-access-token' });
       expect(defaultResult.success).toBe(true);
       if (!defaultResult.success) throw new Error('expected success');
       expect(defaultResult.value.defaultBranch).toBe('main');
@@ -1198,7 +1201,7 @@ describe('RealGitCommandRunner.clone', () => {
       const featureBranchResult = await runner.clone({
         projectId: cloneProjectId,
         remoteUrl: `${server.url}/repo.git`,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
         branch: 'feature-branch',
       });
       expect(featureBranchResult.success).toBe(true);
@@ -1218,7 +1221,7 @@ describe('RealGitCommandRunner.clone', () => {
     const runner = new RealGitCommandRunner(cloneStorageRoot, ['git.example.com']);
 
     const capture = await withArgvCapturingGit(async (getCalls) => {
-      const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: 'https://not-allowed.example.com/org/repo.git', token: 'x' });
+      const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: 'https://not-allowed.example.com/org/repo.git', token: 'x', username: 'x-access-token' });
       return { result, calls: await getCalls() };
     });
 
@@ -1233,7 +1236,7 @@ describe('RealGitCommandRunner.clone', () => {
     const port = await unusedLoopbackPort();
     const runner = new RealGitCommandRunner(cloneStorageRoot, ['127.0.0.1'], fakePublicResolver);
 
-    const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: `http://127.0.0.1:${port}/repo.git`, token: 'unused' });
+    const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: `http://127.0.0.1:${port}/repo.git`, token: 'unused', username: 'x-access-token' });
 
     expect(result.success).toBe(false);
     if (result.success) throw new Error('expected failure');
@@ -1249,7 +1252,7 @@ describe('RealGitCommandRunner.clone', () => {
 
     try {
       const runner = new RealGitCommandRunner(cloneStorageRoot, ['127.0.0.1'], fakePublicResolver);
-      const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: `${server.url}/repo.git`, token: 'wrong-token' });
+      const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: `${server.url}/repo.git`, token: 'wrong-token', username: 'x-access-token' });
 
       expect(result.success).toBe(false);
       if (result.success) throw new Error('expected failure');
@@ -1271,7 +1274,7 @@ describe('RealGitCommandRunner.clone', () => {
       const runner = new RealGitCommandRunner(cloneStorageRoot, ['127.0.0.1'], fakePublicResolver);
 
       const capture = await withArgvCapturingGit(async (getCalls) => {
-        const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: `${server.url}/repo.git`, token });
+        const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: `${server.url}/repo.git`, token, username: 'x-access-token' });
         return { result, calls: await getCalls() };
       });
 
@@ -1314,7 +1317,7 @@ describe('RealGitCommandRunner.clone', () => {
     const server = await startGitHttpServer({ projectRoot: path.join(remotePath, '..') });
     try {
       const runner = new RealGitCommandRunner(cloneStorageRoot, ['127.0.0.1'], fakePublicResolver);
-      const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: `${server.url}/repo.git`, token: 'unused' });
+      const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: `${server.url}/repo.git`, token: 'unused', username: 'x-access-token' });
 
       expect(result.success).toBe(false);
       if (result.success) throw new Error('expected failure');
@@ -1386,22 +1389,35 @@ describe('RealGitCommandRunner.clone', () => {
     await pushToOrigin(workingTree, remotePath);
 
     const server = await startGitHttpServer({ projectRoot: path.join(remotePath, '..') });
+    // `os.tmpdir()` is shared with every other jest worker, whose clones create and remove their own
+    // `git-worker-clone-*` scratch directories there concurrently. So the leak check identifies THIS
+    // clone's scratch directory by what it holds — a clone of this test's own server, whose URL
+    // (and port) no other clone in flight shares — rather than by mere appearance. It can be read
+    // the moment the clone returns: the clone removes its scratch directory before returning.
+    const remoteUrl = `${server.url}/repo.git`;
+    const tmpdirEntriesBefore = await readdir(tmpdir());
+    const scratchDirectoriesBefore = new Set(tmpdirEntriesBefore.filter((name) => name.startsWith('git-worker-clone-')));
+    const isThisClonesScratch = async (name: string): Promise<boolean> => {
+      // Another worker may remove its own scratch directory mid-scan: an unreadable one is not ours.
+      const config = await readFile(path.join(tmpdir(), name, 'clone', '.git', 'config'), 'utf8').catch(() => '');
+      return config.includes(remoteUrl);
+    };
     try {
-      const scratchEntriesBefore = await readdir(tmpdir());
-      const scratchDirectoriesBefore = scratchEntriesBefore.filter((name) => name.startsWith('git-worker-clone-'));
-
       // A tiny fractional MB ceiling — well below the ~200 KB fixture above — so the clone is
       // rejected regardless of any other content this fixture happens to carry.
       const runner = new RealGitCommandRunner(cloneStorageRoot, ['127.0.0.1'], fakePublicResolver, undefined, 0.001);
-      const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: `${server.url}/repo.git`, token: 'unused' });
+      const result = await runner.clone({ projectId: cloneProjectId, remoteUrl, token: 'unused', username: 'x-access-token' });
 
       expect(result.success).toBe(false);
       if (result.success) throw new Error('expected failure');
       expect(result.error).toBeInstanceOf(RepositoryTooLargeError);
 
-      const scratchEntriesAfter = await readdir(tmpdir());
-      const scratchDirectoriesAfter = scratchEntriesAfter.filter((name) => name.startsWith('git-worker-clone-'));
-      expect(scratchDirectoriesAfter).toEqual(scratchDirectoriesBefore);
+      const leftBehind: string[] = [];
+      for (const name of await readdir(tmpdir())) {
+        if (!name.startsWith('git-worker-clone-') || scratchDirectoriesBefore.has(name)) continue;
+        if (await isThisClonesScratch(name)) leftBehind.push(name);
+      }
+      expect(leftBehind).toEqual([]);
     } finally {
       await server.close();
     }
@@ -1418,7 +1434,7 @@ describe('RealGitCommandRunner.clone', () => {
     const server = await startGitHttpServer({ projectRoot: path.join(remotePath, '..') });
     try {
       const runner = new RealGitCommandRunner(cloneStorageRoot, ['127.0.0.1'], fakePublicResolver, undefined, 500);
-      const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: `${server.url}/repo.git`, token: 'unused' });
+      const result = await runner.clone({ projectId: cloneProjectId, remoteUrl: `${server.url}/repo.git`, token: 'unused', username: 'x-access-token' });
 
       expect(result.success).toBe(true);
     } finally {
@@ -1437,7 +1453,7 @@ describe('RealGitCommandRunner.checkRemoteAccess', () => {
 
     try {
       const runner = new RealGitCommandRunner('/unused', ['127.0.0.1'], fakePublicResolver);
-      const result = await runner.checkRemoteAccess({ remoteUrl: `${server.url}/repo.git`, token: 'the-real-token' });
+      const result = await runner.checkRemoteAccess({ remoteUrl: `${server.url}/repo.git`, token: 'the-real-token', username: 'x-access-token' });
 
       expect(result).toEqual({ success: true, value: undefined });
     } finally {
@@ -1454,7 +1470,7 @@ describe('RealGitCommandRunner.checkRemoteAccess', () => {
 
     try {
       const runner = new RealGitCommandRunner('/unused', ['127.0.0.1'], fakePublicResolver);
-      const result = await runner.checkRemoteAccess({ remoteUrl: `${server.url}/repo.git`, token: 'wrong-token' });
+      const result = await runner.checkRemoteAccess({ remoteUrl: `${server.url}/repo.git`, token: 'wrong-token', username: 'x-access-token' });
 
       expect(result.success).toBe(false);
       if (result.success) throw new Error('expected failure');
@@ -1468,7 +1484,7 @@ describe('RealGitCommandRunner.checkRemoteAccess', () => {
     const port = await unusedLoopbackPort();
     const runner = new RealGitCommandRunner('/unused', ['127.0.0.1'], fakePublicResolver);
 
-    const result = await runner.checkRemoteAccess({ remoteUrl: `http://127.0.0.1:${port}/repo.git`, token: 'x' });
+    const result = await runner.checkRemoteAccess({ remoteUrl: `http://127.0.0.1:${port}/repo.git`, token: 'x', username: 'x-access-token' });
 
     expect(result.success).toBe(false);
     if (result.success) throw new Error('expected failure');
@@ -1481,7 +1497,7 @@ describe('RealGitCommandRunner.checkRemoteAccess', () => {
     const capture = await withArgvCapturingGit(async (getCalls) => {
       const result = await runner.checkRemoteAccess({
         remoteUrl: 'https://not-allowed.example.com/org/repo.git',
-        token: 'x',
+        token: 'x', username: 'x-access-token',
       });
       return { result, calls: await getCalls() };
     });
@@ -1557,7 +1573,7 @@ describe('RealGitCommandRunner.stage / unstage', () => {
 
   it('returns GitCommandFailedError from stage/unstage when the working tree does not exist', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440062');
-    const storageRoot = await mkdtemp(path.join(tmpdir(), 'git-worker-test-empty-storage-'));
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-empty-storage-');
     const runner = new RealGitCommandRunner(storageRoot);
 
     const stageResult = await runner.stage(projectId, ['whatever.adoc']);
@@ -1772,7 +1788,7 @@ describe('RealGitCommandRunner.push', () => {
     const server = await startGitHttpServer({ projectRoot: path.join(remotePath, '..') });
     try {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
-      const result = await runner.push(projectId, { remoteUrl: `${server.url}/repo.git`, token: 'unused', branch: 'main' });
+      const result = await runner.push(projectId, { remoteUrl: `${server.url}/repo.git`, token: 'unused', username: 'x-access-token', branch: 'main' });
 
       expect(result.success).toBe(true);
       if (!result.success) throw new Error('expected success');
@@ -1799,7 +1815,7 @@ describe('RealGitCommandRunner.push', () => {
 
       const firstPush = await runner.push(projectId, {
         remoteUrl: `${server.url}/repo.git`,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
         branch: 'main',
       });
       expect(firstPush.success).toBe(true);
@@ -1813,7 +1829,7 @@ describe('RealGitCommandRunner.push', () => {
       await commitAll(otherWorkingTree, 'other change');
       await execFile('git', ['push', '-q', 'origin', 'HEAD:refs/heads/main'], { cwd: otherWorkingTree });
 
-      const result = await runner.push(projectId, { remoteUrl: `${server.url}/repo.git`, token: 'unused', branch: 'main' });
+      const result = await runner.push(projectId, { remoteUrl: `${server.url}/repo.git`, token: 'unused', username: 'x-access-token', branch: 'main' });
 
       expect(result.success).toBe(false);
       if (result.success) throw new Error('expected failure');
@@ -1840,7 +1856,7 @@ describe('RealGitCommandRunner.push', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.push(projectId, {
         remoteUrl: `${server.url}/repo.git`,
-        token: 'wrong-token',
+        token: 'wrong-token', username: 'x-access-token',
         branch: 'main',
       });
 
@@ -1861,7 +1877,7 @@ describe('RealGitCommandRunner.push', () => {
 
     const port = await unusedLoopbackPort();
     const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
-    const result = await runner.push(projectId, { remoteUrl: `http://127.0.0.1:${port}/repo.git`, token: 'x', branch: 'main' });
+    const result = await runner.push(projectId, { remoteUrl: `http://127.0.0.1:${port}/repo.git`, token: 'x', username: 'x-access-token', branch: 'main' });
 
     expect(result.success).toBe(false);
     if (result.success) throw new Error('expected failure');
@@ -1880,7 +1896,7 @@ describe('RealGitCommandRunner.push', () => {
     const capture = await withArgvCapturingGit(async (getCalls) => {
       const result = await runner.push(projectId, {
         remoteUrl: 'https://not-allowed.example.com/org/repo.git',
-        token: 'x',
+        token: 'x', username: 'x-access-token',
         branch: 'main',
       });
       return { result, calls: await getCalls() };
@@ -1910,7 +1926,7 @@ describe('RealGitCommandRunner.push', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
 
       const capture = await withArgvCapturingGit(async (getCalls) => {
-        const result = await runner.push(projectId, { remoteUrl: `${server.url}/repo.git`, token, branch: 'main' });
+        const result = await runner.push(projectId, { remoteUrl: `${server.url}/repo.git`, token, username: 'x-access-token', branch: 'main' });
         return { result, calls: await getCalls() };
       });
 
@@ -1943,7 +1959,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
         remoteUrl: `${server.url}/repo.git`,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
       });
 
       expect(result.success).toBe(true);
@@ -1975,7 +1991,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
         remoteUrl: `${server.url}/repo.git`,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
         branch: 'trunk',
       });
 
@@ -2007,7 +2023,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
         remoteUrl: `${server.url}/repo.git`,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
       });
 
       expect(result.success).toBe(true);
@@ -2037,7 +2053,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
         remoteUrl: `${server.url}/repo.git`,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
       });
 
       expect(result.success).toBe(true);
@@ -2078,7 +2094,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
         remoteUrl: `${server.url}/repo.git`,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
       });
 
       expect(result.success).toBe(false);
@@ -2108,7 +2124,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
         remoteUrl: `${server.url}/repo.git`,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
       });
 
       expect(result.success).toBe(false);
@@ -2138,7 +2154,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
     const capture = await withArgvCapturingGit(async (getCalls) => {
       const result = await runner.initializeAndPublish(projectId, {
         remoteUrl: 'https://not-allowed.example.com/org/repo.git',
-        token: 'x',
+        token: 'x', username: 'x-access-token',
       });
       return { result, calls: await getCalls() };
     });
@@ -2166,7 +2182,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
 
       const capture = await withArgvCapturingGit(async (getCalls) => {
-        const result = await runner.initializeAndPublish(projectId, { remoteUrl: `${server.url}/repo.git`, token });
+        const result = await runner.initializeAndPublish(projectId, { remoteUrl: `${server.url}/repo.git`, token, username: 'x-access-token' });
         return { result, calls: await getCalls() };
       });
 
@@ -2198,12 +2214,12 @@ describe('RealGitCommandRunner.log', () => {
     await commitAll(cwd, 'third commit');
 
     const runner = new RealGitCommandRunner(storageRoot);
-    const result = await runner.log(projectId, {});
+    const result = await runner.log(projectId, { limit: 50 });
 
     expect(result.success).toBe(true);
     if (!result.success) throw new Error('expected success');
-    expect(result.value.map((entry) => entry.message)).toEqual(['third commit', 'second commit', 'first commit']);
-    for (const entry of result.value) {
+    expect(result.value.entries.map((entry) => entry.message)).toEqual(['third commit', 'second commit', 'first commit']);
+    for (const entry of result.value.entries) {
       expect(entry.hash).toMatch(/^[0-9a-f]{40}$/);
       expect(entry.authorEmail).toBe('test@example.com');
       expect(entry.authoredAt).toBeInstanceOf(Date);
@@ -2228,7 +2244,7 @@ describe('RealGitCommandRunner.log', () => {
 
     expect(result.success).toBe(true);
     if (!result.success) throw new Error('expected success');
-    expect(result.value.map((entry) => entry.message)).toEqual(['third', 'second']);
+    expect(result.value.entries.map((entry) => entry.message)).toEqual(['third', 'second']);
   });
 
   it('restricts to commits that touched the given path', async () => {
@@ -2245,11 +2261,11 @@ describe('RealGitCommandRunner.log', () => {
     await commitAll(cwd, 'touch a only');
 
     const runner = new RealGitCommandRunner(storageRoot);
-    const result = await runner.log(projectId, { path: 'a.adoc' });
+    const result = await runner.log(projectId, { limit: 50, path: 'a.adoc' });
 
     expect(result.success).toBe(true);
     if (!result.success) throw new Error('expected success');
-    expect(result.value.map((entry) => entry.message)).toEqual(['touch a only', 'add both']);
+    expect(result.value.entries.map((entry) => entry.message)).toEqual(['touch a only', 'add both']);
   });
 
   it('returns a single entry for a repository with one commit', async () => {
@@ -2260,11 +2276,11 @@ describe('RealGitCommandRunner.log', () => {
     await commitAll(cwd, 'only commit');
 
     const runner = new RealGitCommandRunner(storageRoot);
-    const result = await runner.log(projectId, {});
+    const result = await runner.log(projectId, { limit: 50 });
 
     expect(result.success).toBe(true);
     if (!result.success) throw new Error('expected success');
-    expect(result.value).toEqual([
+    expect(result.value.entries).toEqual([
       expect.objectContaining({ message: 'only commit', authorEmail: 'test@example.com' }),
     ]);
   });
@@ -2278,14 +2294,14 @@ describe('RealGitCommandRunner.log', () => {
     await commitAll(cwd, 'authored commit');
 
     const runner = new RealGitCommandRunner(storageRoot);
-    const result = await runner.log(projectId, {});
+    const result = await runner.log(projectId, { limit: 50 });
 
     expect(result.success).toBe(true);
     if (!result.success) throw new Error('expected success');
-    expect(result.value[0].authorEmail).toBe('writer.name+tag@example.co.uk');
+    expect(result.value.entries[0].authorEmail).toBe('writer.name+tag@example.co.uk');
   });
 
-  it('returns an empty array for a path no commit ever touched', async () => {
+  it('returns an empty page for a path no commit ever touched', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440105');
     const storageRoot = await createTemporaryStorageRootWithProject(projectId.value);
     const cwd = path.join(storageRoot, projectId.value);
@@ -2293,29 +2309,29 @@ describe('RealGitCommandRunner.log', () => {
     await commitAll(cwd, 'init');
 
     const runner = new RealGitCommandRunner(storageRoot);
-    const result = await runner.log(projectId, { path: 'never-existed.adoc' });
+    const result = await runner.log(projectId, { limit: 50, path: 'never-existed.adoc' });
 
-    expect(result).toEqual({ success: true, value: [] });
+    expect(result).toEqual({ success: true, value: { entries: [], anchor: expect.stringMatching(/^[0-9a-f]{40}$/) } });
   });
 
-  it('returns an empty array for a repository with no commits yet', async () => {
+  it('returns an empty page with no anchor for a repository with no commits yet', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440106');
     const storageRoot = await createTemporaryStorageRootWithProject(projectId.value);
     // Deliberately never commit anything — a freshly-initialized, still commit-less repository.
 
     const runner = new RealGitCommandRunner(storageRoot);
-    const result = await runner.log(projectId, {});
+    const result = await runner.log(projectId, { limit: 50 });
 
-    expect(result).toEqual({ success: true, value: [] });
+    expect(result).toEqual({ success: true, value: { entries: [], anchor: null } });
   });
 
   it('returns a GitCommandFailedError without throwing when the working tree does not exist', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440107');
-    const storageRoot = await mkdtemp(path.join(tmpdir(), 'git-worker-test-log-empty-storage-'));
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-log-empty-storage-');
     // Deliberately never create `<storageRoot>/<projectId>/`.
 
     const runner = new RealGitCommandRunner(storageRoot);
-    const result = await runner.log(projectId, {});
+    const result = await runner.log(projectId, { limit: 50 });
 
     expect(result.success).toBe(false);
     if (result.success) throw new Error('expected failure');
@@ -2472,7 +2488,7 @@ describe('RealGitCommandRunner.diff', () => {
 });
 
 describe('RealGitCommandRunner.blame', () => {
-  it('maps each line to the right commit hash, author email, line number, and content across two commits', async () => {
+  it('maps each line to the right commit hash, author name and email, line number, and content across two commits', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440120');
     const storageRoot = await createTemporaryStorageRootWithProject(projectId.value);
     const cwd = path.join(storageRoot, projectId.value);
@@ -2493,12 +2509,29 @@ describe('RealGitCommandRunner.blame', () => {
     expect(result.success).toBe(true);
     if (!result.success) throw new Error('expected success');
     expect(result.value).toEqual([
-      { lineNumber: 1, hash: firstHash, message: 'first commit', authorEmail: 'test@example.com', authoredAt: expect.any(Date), content: 'line one' },
-      { lineNumber: 2, hash: firstHash, message: 'first commit', authorEmail: 'test@example.com', authoredAt: expect.any(Date), content: 'line two' },
+      {
+        lineNumber: 1,
+        hash: firstHash,
+        message: 'first commit',
+        authorName: 'Test',
+        authorEmail: 'test@example.com',
+        authoredAt: expect.any(Date),
+        content: 'line one',
+      },
+      {
+        lineNumber: 2,
+        hash: firstHash,
+        message: 'first commit',
+        authorName: 'Test',
+        authorEmail: 'test@example.com',
+        authoredAt: expect.any(Date),
+        content: 'line two',
+      },
       {
         lineNumber: 3,
         hash: secondHash,
         message: 'second commit',
+        authorName: 'Second Author',
         authorEmail: 'second-author@example.com',
         authoredAt: expect.any(Date),
         content: 'line three',
@@ -2519,7 +2552,17 @@ describe('RealGitCommandRunner.blame', () => {
 
     expect(result).toEqual({
       success: true,
-      value: [{ lineNumber: 1, hash, message: 'only commit', authorEmail: 'test@example.com', authoredAt: expect.any(Date), content: 'only line' }],
+      value: [
+        {
+          lineNumber: 1,
+          hash,
+          message: 'only commit',
+          authorName: 'Test',
+          authorEmail: 'test@example.com',
+          authoredAt: expect.any(Date),
+          content: 'only line',
+        },
+      ],
     });
   });
 
@@ -2749,7 +2792,7 @@ describe('RealGitCommandRunner.previewPull', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.previewPull(projectId, {
         remoteUrl: `${server.url}/repo.git`,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
         branch: 'main',
       });
 
@@ -2777,7 +2820,7 @@ describe('RealGitCommandRunner.previewPull', () => {
     const capture = await withArgvCapturingGit(async (getCalls) => {
       const result = await runner.previewPull(projectId, {
         remoteUrl: 'https://not-allowed.example.com/org/repo.git',
-        token: 'x',
+        token: 'x', username: 'x-access-token',
         branch: 'main',
       });
       return { result, calls: await getCalls() };
@@ -2810,7 +2853,7 @@ describe('RealGitCommandRunner.previewPull', () => {
       const capture = await withArgvCapturingGit(async (getCalls) => {
         const result = await runner.previewPull(projectId, {
           remoteUrl: `${server.url}/repo.git`,
-          token,
+          token, username: 'x-access-token',
           branch: 'main',
         });
         return { result, calls: await getCalls() };
@@ -2839,7 +2882,7 @@ describe('RealGitCommandRunner.previewPull', () => {
 
     const result = await runner.previewPull(projectId, {
       remoteUrl: `http://127.0.0.1:${port}/repo.git`,
-      token: 'x',
+      token: 'x', username: 'x-access-token',
       branch: 'main',
     });
 
@@ -2941,7 +2984,7 @@ describe('RealGitCommandRunner network failure mapping', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.fetch(projectId, {
         remoteUrl: repositoryUrl,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
         branch: 'no-such-branch',
       });
 
@@ -2970,7 +3013,7 @@ describe('RealGitCommandRunner network failure mapping', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.fetch(projectId, {
         remoteUrl: repositoryUrl,
-        token: 'the-wrong-token',
+        token: 'the-wrong-token', username: 'x-access-token',
         branch: 'main',
       });
 
@@ -2986,14 +3029,14 @@ describe('RealGitCommandRunner network failure mapping', () => {
     const { server } = await startServedRemote(async (tree) => {
       await writeFile(path.join(tree, 'remote.adoc'), 'remote\n');
     });
-    const storageRoot = await mkdtemp(path.join(tmpdir(), 'git-worker-test-storage-'));
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-storage-');
 
     try {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.clone({
         projectId: ProjectId.create('c10e0000-0000-4000-8000-000000000002'),
         remoteUrl: `${server.url}/no-such-repo.git`,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
       });
 
       expect(result.success).toBe(false);
@@ -3010,14 +3053,14 @@ describe('RealGitCommandRunner network failure mapping', () => {
     // default branch, the head commit) has no HEAD to resolve, and must surface as one failure
     // rather than an unhandled throw.
     const { server, repositoryUrl } = await startServedRemote();
-    const storageRoot = await mkdtemp(path.join(tmpdir(), 'git-worker-test-storage-'));
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-storage-');
 
     try {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.clone({
         projectId: ProjectId.create('c10e0000-0000-4000-8000-000000000003'),
         remoteUrl: repositoryUrl,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
       });
 
       expect(result.success).toBe(false);
@@ -3043,7 +3086,7 @@ describe('RealGitCommandRunner network failure mapping', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.push(projectId, {
         remoteUrl: repositoryUrl,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
         branch: 'no-such-branch',
       });
 
@@ -3061,12 +3104,12 @@ describe('RealGitCommandRunner network failure mapping', () => {
 
   it('reports an unreachable remote when a remote-access check cannot connect at all', async () => {
     const port = await unusedLoopbackPort();
-    const storageRoot = await mkdtemp(path.join(tmpdir(), 'git-worker-test-storage-'));
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-storage-');
 
     const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
     const result = await runner.checkRemoteAccess({
       remoteUrl: `http://127.0.0.1:${port}/repo.git`,
-      token: 'unused',
+      token: 'unused', username: 'x-access-token',
     });
 
     expect(result.success).toBe(false);
@@ -3085,7 +3128,7 @@ describe('RealGitCommandRunner network failure mapping', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
         remoteUrl: repositoryUrl,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
         branch: 'not a valid branch',
       });
 
@@ -3115,7 +3158,7 @@ describe('RealGitCommandRunner network failure mapping', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
         remoteUrl: repositoryUrl,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
       });
 
       expect(result.success).toBe(false);
@@ -3278,7 +3321,7 @@ describe('RealGitCommandRunner local read failures', () => {
       // The fetch itself succeeds — there is simply no local HEAD to compare the fetched ref to.
       const result = await runner.previewPull(projectId, {
         remoteUrl: repositoryUrl,
-        token: 'unused',
+        token: 'unused', username: 'x-access-token',
         branch: 'main',
       });
 
@@ -3637,23 +3680,25 @@ describe('RealGitCommandRunner against unexpected git behavior', () => {
     expect(result.value.authoredAt.getTime()).toBeGreaterThanOrEqual(startedAt - 1000);
   });
 
-  it('fails the merge when the staged-changes probe exits with an unexpected code', async () => {
-    // Exit 0/1 answer "nothing staged"/"something staged"; anything else is a real failure that
-    // must not be silently read as "nothing to flush".
+  it('fails the merge, leaving HEAD where it was, when recording the uncommitted work fails', async () => {
+    // Recording the index is how a pull learns what uncommitted work there is to keep; a failure there
+    // is a real failure that must never be read as "nothing to keep" and merged over.
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440184');
     const { cwd } = await setupProjectWithTracking(projectId.value, async (tree) => {
       await writeFile(path.join(tree, 'base.adoc'), 'base\n');
     });
+    const headBefore = await readReference(cwd, 'HEAD');
     const runner = new RealGitCommandRunner(path.dirname(cwd));
 
     const result = await withScriptedGit(
-      [{ match: 'diff --cached --quiet', stderr: 'fatal: unable to read index\n', exitCode: 2 }],
+      [{ match: 'write-tree', stderr: 'fatal: unable to read index\n', exitCode: 128 }],
       async () => runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID }),
     );
 
     expect(result.success).toBe(false);
     if (result.success) throw new Error('expected failure');
     expect(result.error.message).toBe('The merge could not be completed.');
+    expect(await readReference(cwd, 'HEAD')).toBe(headBefore);
   });
 
   it('keeps binary classification aligned when the numstat stream carries an unusable record', async () => {
@@ -3716,7 +3761,7 @@ describe('RealGitCommandRunner against unexpected git behavior', () => {
             exitCode: 128,
           },
         ],
-        async () => runner.initializeAndPublish(projectId, { remoteUrl: repositoryUrl, token: 'unused' }),
+        async () => runner.initializeAndPublish(projectId, { remoteUrl: repositoryUrl, token: 'unused', username: 'x-access-token' }),
       );
 
       expect(result.success).toBe(false);

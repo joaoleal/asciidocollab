@@ -288,6 +288,38 @@ describe('useBehindAhead', () => {
     }
   });
 
+  it('does not poll while the tab is hidden, and reads at once when it becomes visible again', async () => {
+    jest.useFakeTimers();
+    let visibility: DocumentVisibilityState = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+    try {
+      mockGetBehindAhead.mockResolvedValue(COUNTS);
+      renderHook(() => useBehindAhead('proj1'));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(mockGetBehindAhead).toHaveBeenCalledTimes(1);
+
+      visibility = 'hidden';
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        jest.advanceTimersByTime(20_000);
+        await Promise.resolve();
+      });
+      expect(mockGetBehindAhead).toHaveBeenCalledTimes(1);
+
+      visibility = 'visible';
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        await Promise.resolve();
+      });
+      expect(mockGetBehindAhead).toHaveBeenCalledTimes(2);
+    } finally {
+      visibility = 'visible';
+      jest.useRealTimers();
+    }
+  });
+
   it('stops polling once unmounted (interval cleared)', async () => {
     jest.useFakeTimers();
     try {

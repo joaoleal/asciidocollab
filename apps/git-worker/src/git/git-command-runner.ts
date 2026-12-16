@@ -13,18 +13,25 @@ import {
   type GitCommandFailedError,
   type GitCommandRunner,
   type GitCommitInput,
+  type GitIndexSnapshot,
   type GitCommitResult,
   type GitCreateBranchInput,
   type GitCreatedBranch,
+  type GitChangedFile,
   type GitDiffInput,
   type GitDiffResult,
+  type GitFileVersions,
+  type GitListChangedFilesInput,
+  type GitReadFileVersionsInput,
   type GitDiscardInput,
   type GitFetchInput,
   type GitFetchResult,
+  type GitPublishedFetchResult,
   type GitInitializeError,
   type GitInitializeInput,
   type GitInitializeOutcome,
-  type GitLogEntry,
+  type GitLogOptions,
+  type GitLogPage,
   type GitMergeFileChange,
   type GitMergeInput,
   type GitMergeOutcome,
@@ -36,18 +43,23 @@ import {
   type GitPushInput,
   type GitPushResult,
   type GitRemoteAccessCheck,
+  type GitRemoteBranchListing,
   type GitResolveMergeInput,
   type GitResolveMergeOutcome,
   type GitRestoreOutcome,
   type GitRestoreToSnapshotInput,
+  type GitStatusOptions,
   type GitWorkingTreeStatus,
   type ProjectId,
+  type ProjectRepository,
   type RepositoryTooLargeError,
   type RepositoryUnreachableError,
   type Result,
 } from '@asciidocollab/domain';
 import { BranchOps } from './branch-ops.js';
 import { type HostAddressResolver } from './egress-allowlist.js';
+import { RemoteEgressGuard, type UserDataCenterServerPolicy } from './remote-egress-guard.js';
+import { FileDiffReads } from './file-diff-reads.js';
 import { LocalReadOps } from './local-read-ops.js';
 import { MergeConflictOps } from './merge-conflict-ops.js';
 import { RemoteOps } from './remote-ops.js';
@@ -73,6 +85,7 @@ export class RealGitCommandRunner implements GitCommandRunner {
   private readonly mergeConflictOps: MergeConflictOps;
   private readonly branchOps: BranchOps;
   private readonly localReadOps: LocalReadOps;
+  private readonly fileDiffReads: FileDiffReads;
 
   /**
    * @param storageRoot - Root directory for per-project storage.
@@ -93,6 +106,16 @@ export class RealGitCommandRunner implements GitCommandRunner {
    * @param lfsThresholdBytes - File size, in bytes, at or above which {@link stage} tracks a path
    *   with Git LFS before staging it (`git.lfsThresholdBytes`). Defaults to the same 10 MiB default
    *   as `apps/api`'s schema.
+   * @param projectRepository - Reads the project's persisted `gitIgnorePatterns` for the managed
+   *   `.gitignore` {@link initializeAndPublish} writes. Optional so a test exercising unrelated
+   *   behavior need not construct one; the composition root always supplies a real one. When
+   *   omitted, those patterns are treated as unknown (never as empty) — see {@link RemoteOps}.
+   * @param loopbackExemptHosts - Allowlisted hosts permitted to resolve to loopback, so a local
+   *   development git server can stand in for a provider. Empty by default; the composition root
+   *   refuses to start in production with any set.
+   * @param userDataCenterServers - The administrator's policy for the Bitbucket Data Center server a
+   *   connection names (the per-connection egress exemption). Omitted means switched off: such a
+   *   server is then reached only when allowlisted.
    */
   constructor(
     storageRoot: string,
@@ -101,12 +124,25 @@ export class RealGitCommandRunner implements GitCommandRunner {
     conflictStageStore?: ConflictStageStore,
     maxRepoSizeMB: number = 500,
     lfsThresholdBytes: number = 10_485_760,
+    projectRepository?: ProjectRepository,
+    loopbackExemptHosts: readonly string[] = [],
+    userDataCenterServers?: UserDataCenterServerPolicy,
   ) {
-    this.remoteOps = new RemoteOps(storageRoot, allowedHosts, resolveHost, maxRepoSizeMB);
+    const egressGuard = new RemoteEgressGuard({ allowedHosts, resolveHost, loopbackExemptHosts, userDataCenterServers });
+    this.remoteOps = new RemoteOps(
+      storageRoot,
+      allowedHosts,
+      resolveHost,
+      maxRepoSizeMB,
+      projectRepository,
+      loopbackExemptHosts,
+      egressGuard,
+    );
     this.stagingOps = new StagingOps(storageRoot, lfsThresholdBytes);
     this.mergeConflictOps = new MergeConflictOps(storageRoot, conflictStageStore);
     this.branchOps = new BranchOps(storageRoot);
-    this.localReadOps = new LocalReadOps(storageRoot, allowedHosts, resolveHost);
+    this.localReadOps = new LocalReadOps(storageRoot, allowedHosts, resolveHost, loopbackExemptHosts, egressGuard);
+    this.fileDiffReads = new FileDiffReads(storageRoot);
   }
 
   /**
@@ -115,10 +151,11 @@ export class RealGitCommandRunner implements GitCommandRunner {
    * address. Delegates to {@link RemoteOps.assertRemoteAllowed}.
    *
    * @param remoteUrl - The remote URL the caller is about to contact.
+   * @param serverUrl - The Bitbucket Data Center server the connection named, if any.
    * @returns Resolves if the remote is allowed to be contacted; otherwise rejects.
    */
-  async assertRemoteAllowed(remoteUrl: string): Promise<void> {
-    return this.remoteOps.assertRemoteAllowed(remoteUrl);
+  async assertRemoteAllowed(remoteUrl: string, serverUrl?: string | null): Promise<void> {
+    await this.remoteOps.assertRemoteAllowed(remoteUrl, serverUrl);
   }
 
   /**
@@ -126,11 +163,15 @@ export class RealGitCommandRunner implements GitCommandRunner {
    * {@link LocalReadOps.getStatus}.
    *
    * @param projectId - The project whose working tree to inspect.
+   * @param options - Optional extras; `includeIgnored` also lists the ignored paths.
    * @returns The current branch and pending changes, or a `GitCommandFailedError` when the working
    *   tree cannot be read.
    */
-  async getStatus(projectId: ProjectId): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError>> {
-    return this.localReadOps.getStatus(projectId);
+  async getStatus(
+    projectId: ProjectId,
+    options?: GitStatusOptions,
+  ): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError>> {
+    return this.localReadOps.getStatus(projectId, options);
   }
 
   /**
@@ -145,6 +186,18 @@ export class RealGitCommandRunner implements GitCommandRunner {
     check: GitRemoteAccessCheck,
   ): Promise<Result<void, RepositoryUnreachableError | AuthenticationFailedError>> {
     return this.remoteOps.checkRemoteAccess(check);
+  }
+
+  /**
+   * Lists a remote's branches and default branch. Delegates to {@link RemoteOps.listRemoteBranches}.
+   *
+   * @param check - The remote URL and the plaintext token to list it with.
+   * @returns The remote's branches and default branch, or the remote check's own refusal.
+   */
+  async listRemoteBranches(
+    check: GitRemoteAccessCheck,
+  ): Promise<Result<GitRemoteBranchListing, RepositoryUnreachableError | AuthenticationFailedError>> {
+    return this.remoteOps.listRemoteBranches(check);
   }
 
   /**
@@ -190,6 +243,27 @@ export class RealGitCommandRunner implements GitCommandRunner {
    */
   async unstage(projectId: ProjectId, paths: readonly string[]): Promise<Result<void, GitCommandFailedError>> {
     return this.stagingOps.unstage(projectId, paths);
+  }
+
+  /**
+   * Captures the index's exact bytes. Delegates to {@link StagingOps.captureIndex}.
+   *
+   * @param projectId - The project whose index to capture.
+   * @returns The snapshot; a `GitCommandFailedError` when the index cannot be read.
+   */
+  async captureIndex(projectId: ProjectId): Promise<Result<GitIndexSnapshot, GitCommandFailedError>> {
+    return this.stagingOps.captureIndex(projectId);
+  }
+
+  /**
+   * Puts the index back exactly as captured. Delegates to {@link StagingOps.restoreIndex}.
+   *
+   * @param projectId - The project whose index to restore.
+   * @param snapshot - What {@link RealGitCommandRunner.captureIndex} captured for this project.
+   * @returns Success once restored; a `GitCommandFailedError` when the index cannot be written.
+   */
+  async restoreIndex(projectId: ProjectId, snapshot: GitIndexSnapshot): Promise<Result<void, GitCommandFailedError>> {
+    return this.stagingOps.restoreIndex(projectId, snapshot);
   }
 
   /**
@@ -266,13 +340,31 @@ export class RealGitCommandRunner implements GitCommandRunner {
   }
 
   /**
+   * Fetches `input.branch` for a background status refresh, tolerating a branch the remote does not
+   * have. Delegates to {@link RemoteOps.fetchIfPublished}.
+   *
+   * @param projectId - The project whose working tree's remote-tracking ref to update.
+   * @param input - The remote URL, the plaintext token to authenticate with, and the branch to fetch.
+   * @returns The remote-tracking ref's new tip, or null when the remote has no such branch; a
+   *   `RepositoryUnreachableError`, `AuthenticationFailedError`, or `GitCommandFailedError` on failure.
+   */
+  async fetchIfPublished(
+    projectId: ProjectId,
+    input: GitFetchInput,
+  ): Promise<
+    Result<GitPublishedFetchResult, RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError>
+  > {
+    return this.remoteOps.fetchIfPublished(projectId, input);
+  }
+
+  /**
    * Compares a local branch against its already-fetched remote-tracking ref. Delegates to
    * {@link LocalReadOps.getBehindAhead}.
    *
    * @param projectId - The project whose working tree to compare.
    * @param branch - The local branch to compare against its remote-tracking ref.
-   * @returns The `{ behind, ahead }` counts; a `GitCommandFailedError` when the underlying command
-   *   fails or its output is unparseable.
+   * @returns The `{ behind, ahead, published }` standing; a `GitCommandFailedError` when the
+   *   underlying command fails or its output is unparseable.
    */
   async getBehindAhead(projectId: ProjectId, branch: string): Promise<Result<GitBehindAhead, GitCommandFailedError>> {
     return this.localReadOps.getBehindAhead(projectId, branch);
@@ -404,18 +496,14 @@ export class RealGitCommandRunner implements GitCommandRunner {
   }
 
   /**
-   * Reads a project's commit history, newest first. Delegates to {@link LocalReadOps.log}.
+   * Reads one page of a project's commit history, newest first. Delegates to {@link LocalReadOps.log}.
    *
    * @param projectId - The project whose history to read.
-   * @param options - `path` restricts to a single project-relative file's history; `limit` caps the
-   *   number of commits returned.
-   * @returns Every matching commit, newest first; a `GitCommandFailedError` when the underlying git
-   *   command fails for a reason other than an as-yet-commit-less repository.
+   * @param options - Which page to read and how to narrow it.
+   * @returns The page and the commit its walk started from; a `GitCommandFailedError` when the
+   *   underlying git command fails for a reason other than an as-yet-commit-less repository.
    */
-  async log(
-    projectId: ProjectId,
-    options: { readonly path?: string; readonly limit?: number },
-  ): Promise<Result<GitLogEntry[], GitCommandFailedError>> {
+  async log(projectId: ProjectId, options: GitLogOptions): Promise<Result<GitLogPage, GitCommandFailedError>> {
     return this.localReadOps.log(projectId, options);
   }
 
@@ -431,6 +519,37 @@ export class RealGitCommandRunner implements GitCommandRunner {
    */
   async diff(projectId: ProjectId, input: GitDiffInput): Promise<Result<GitDiffResult, GitCommandFailedError>> {
     return this.localReadOps.diff(projectId, input);
+  }
+
+  /**
+   * Lists the files a commit, or the working tree, changed. Delegates to
+   * {@link FileDiffReads.listChangedFiles}.
+   *
+   * @param projectId - The project whose repository to read.
+   * @param input - The commit to list, or nothing for the working tree.
+   * @returns The changed files in path order; a `GitCommandFailedError` when the commit is unknown
+   *   or a git command fails.
+   */
+  async listChangedFiles(
+    projectId: ProjectId,
+    input: GitListChangedFilesInput,
+  ): Promise<Result<GitChangedFile[], GitCommandFailedError>> {
+    return this.fileDiffReads.listChangedFiles(projectId, input);
+  }
+
+  /**
+   * Reads both full sides of one changed file. Delegates to {@link FileDiffReads.readFileVersions}.
+   *
+   * @param projectId - The project whose repository to read.
+   * @param input - The commit (or working tree), the path and its pre-change path, and the size cap.
+   * @returns Both sides; a `GitCommandFailedError` when a path leaves the working tree, the commit is
+   *   unknown, or a git command fails.
+   */
+  async readFileVersions(
+    projectId: ProjectId,
+    input: GitReadFileVersionsInput,
+  ): Promise<Result<GitFileVersions, GitCommandFailedError>> {
+    return this.fileDiffReads.readFileVersions(projectId, input);
   }
 
   /**

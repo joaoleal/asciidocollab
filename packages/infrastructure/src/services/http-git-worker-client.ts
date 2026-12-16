@@ -5,20 +5,29 @@ import type {
   GitWorkerStageInput,
   GitWorkerCommitInput,
   GitWorkerConnectInput,
+  GitWorkerRemoteBranchesInput,
+  GitWorkerRotateCredentialInput,
+  GitWorkerDeregisterWebhookInput,
   GitWorkerCreateBranchInput,
   GitWorkerConflictPathInput,
   GitWorkerResolveConflictInput,
   GitWorkerHistoryInput,
   GitWorkerDiffInput,
   GitWorkerBlameInput,
+  GitWorkerChangedFilesInput,
+  GitWorkerFileDiffInput,
   GitWorkerDiscardInput,
   GitWorkerAmendInput,
   GitWorkerPreviewInput,
   GitWorkerStatusData,
+  GitWorkerStatusInput,
   GitWorkerBehindAheadData,
   GitWorkerStageData,
   GitWorkerCommitData,
   GitWorkerConnectData,
+  GitWorkerRemoteBranchListData,
+  GitWorkerRotateCredentialData,
+  GitWorkerDeregisterWebhookData,
   GitWorkerBranchListData,
   GitWorkerCreatedBranchData,
   GitWorkerConflictListData,
@@ -29,6 +38,8 @@ import type {
   GitWorkerHistoryData,
   GitWorkerDiffData,
   GitWorkerBlameData,
+  GitWorkerChangedFilesData,
+  GitWorkerFileDiffData,
   GitWorkerDiscardData,
   GitWorkerPreviewPullData,
   GitWorkerPreviewPushData,
@@ -43,11 +54,16 @@ export type {
   GitWorkerSyncStatus,
   GitWorkerPendingChange,
   GitWorkerStatusData,
+  GitWorkerStatusInput,
+  GitWorkerIgnoredListing,
   GitWorkerBehindAheadData,
   GitWorkerStageData,
   GitWorkerCommitData,
   GitWorkerRepositoryData,
   GitWorkerConnectData,
+  GitWorkerRemoteBranchListData,
+  GitWorkerRotateCredentialData,
+  GitWorkerDeregisterWebhookData,
   GitWorkerBranchListData,
   GitWorkerCreatedBranchData,
   GitWorkerConflictSummaryData,
@@ -61,6 +77,9 @@ export type {
   GitWorkerDiffData,
   GitWorkerBlameLine,
   GitWorkerBlameData,
+  GitWorkerChangedFile,
+  GitWorkerChangedFilesData,
+  GitWorkerFileDiffData,
   GitWorkerDiscardData,
   GitWorkerPreviewCommit,
   GitWorkerPreviewPullData,
@@ -69,12 +88,17 @@ export type {
   GitWorkerStageInput,
   GitWorkerCommitInput,
   GitWorkerConnectInput,
+  GitWorkerRemoteBranchesInput,
+  GitWorkerRotateCredentialInput,
+  GitWorkerDeregisterWebhookInput,
   GitWorkerCreateBranchInput,
   GitWorkerConflictPathInput,
   GitWorkerResolveConflictInput,
   GitWorkerHistoryInput,
   GitWorkerDiffInput,
   GitWorkerBlameInput,
+  GitWorkerChangedFilesInput,
+  GitWorkerFileDiffInput,
   GitWorkerDiscardInput,
   GitWorkerAmendInput,
   GitWorkerPreviewInput,
@@ -102,6 +126,24 @@ export const GIT_WORKER_COMMIT_PATH = '/internal/git/commit';
  * (`apps/git-worker/src/internal-git-server.ts`).
  */
 export const GIT_WORKER_CONNECT_PATH = '/internal/git/connect';
+
+/**
+ * Path of the internal endpoint that lists a remote's branches with a token the user has typed but
+ * not yet submitted. Byte-matches the git-worker's own `GIT_REMOTE_BRANCHES_PATH`.
+ */
+export const GIT_WORKER_REMOTE_BRANCHES_PATH = '/internal/git/remote-branches';
+
+/**
+ * Path of the internal endpoint that rotates a connected project's stored credential, verifying the
+ * new token against the remote first. Byte-matches the git-worker's own `GIT_ROTATE_CREDENTIAL_PATH`.
+ */
+export const GIT_WORKER_ROTATE_CREDENTIAL_PATH = '/internal/git/credential/rotate';
+
+/**
+ * Path of the internal endpoint that removes a project's provider webhook while it is being
+ * disconnected. Byte-matches the git-worker's own `GIT_WEBHOOK_DEREGISTER_PATH`.
+ */
+export const GIT_WORKER_WEBHOOK_DEREGISTER_PATH = '/internal/git/webhook/deregister';
 
 /** Path of the internal endpoint that lists a project's local branches. */
 export const GIT_WORKER_BRANCHES_PATH = '/internal/git/branches';
@@ -153,6 +195,12 @@ export const GIT_WORKER_DIFF_PATH = '/internal/git/diff';
 /** Path of the internal endpoint that reads a single file's per-line authorship (blame). Byte-matches the git-worker's own `GIT_BLAME_PATH`. */
 export const GIT_WORKER_BLAME_PATH = '/internal/git/blame';
 
+/** Path of the internal endpoint that lists the files a commit (or the working tree) changed. Byte-matches the git-worker's own `GIT_CHANGED_FILES_PATH`. */
+export const GIT_WORKER_CHANGED_FILES_PATH = '/internal/git/changes';
+
+/** Path of the internal endpoint that reads both full sides of one changed file. Byte-matches the git-worker's own `GIT_FILE_DIFF_PATH`. */
+export const GIT_WORKER_FILE_DIFF_PATH = '/internal/git/file-diff';
+
 /** Path of the internal endpoint that discards uncommitted changes, or restores a file from a commit. Byte-matches the git-worker's own `GIT_DISCARD_PATH`. */
 export const GIT_WORKER_DISCARD_PATH = '/internal/git/discard';
 
@@ -202,7 +250,7 @@ export interface GitWorkerClient {
    * @param input - The project/actor to read status for.
    * @returns The worker's result envelope, carrying the git status on success.
    */
-  getStatus(input: GitWorkerRequestInput): Promise<GitWorkerResult<GitWorkerStatusData>>;
+  getStatus(input: GitWorkerStatusInput): Promise<GitWorkerResult<GitWorkerStatusData>>;
   /**
    * Compares the current branch to its already-fetched remote-tracking ref.
    *
@@ -240,6 +288,31 @@ export interface GitWorkerClient {
    * @returns The worker's result envelope, carrying the connected repository on success.
    */
   connect(input: GitWorkerConnectInput): Promise<GitWorkerResult<GitWorkerConnectData>>;
+  /**
+   * Lists a remote's branches and default branch with a token the user has typed but not yet
+   * submitted — an authenticated `ls-remote`, under the worker's egress allowlist and SSRF guard.
+   *
+   * @param input - The remote URL and the token to list it with.
+   * @returns The worker's result envelope, carrying the listing on success.
+   */
+  listRemoteBranches(input: GitWorkerRemoteBranchesInput): Promise<GitWorkerResult<GitWorkerRemoteBranchListData>>;
+  /**
+   * Rotates a connected project's stored credential: the new token is verified against the remote
+   * first and stored only if it works.
+   *
+   * @param input - The project/actor and the new token.
+   * @returns The worker's result envelope, carrying the new token's display hint on success.
+   */
+  rotateCredential(input: GitWorkerRotateCredentialInput): Promise<GitWorkerResult<GitWorkerRotateCredentialData>>;
+  /**
+   * Removes the project's provider webhook (best-effort on the provider side) and forgets its
+   * record. The worker does this, not the API, because it is the only process that may call a
+   * provider's API with the decrypted credential.
+   *
+   * @param input - The project being disconnected.
+   * @returns The worker's result envelope, saying whether the provider confirmed the removal.
+   */
+  deregisterWebhook(input: GitWorkerDeregisterWebhookInput): Promise<GitWorkerResult<GitWorkerDeregisterWebhookData>>;
   /**
    * Lists a project's local branches and the one currently checked out.
    *
@@ -292,8 +365,10 @@ export interface GitWorkerClient {
   /**
    * Reads a project's (or a single file's) commit history.
    *
-   * @param input - The project/actor, and the optional path/limit to scope the history.
-   * @returns The worker's result envelope, carrying the commit history on success.
+   * @param input - The project/actor, the optional path/filters to narrow the history, and the
+   *   page size and cursor that select the page.
+   * @returns The worker's result envelope, carrying one page of the commit history and the next
+   *   page's cursor on success.
    */
   getHistory(input: GitWorkerHistoryInput): Promise<GitWorkerResult<GitWorkerHistoryData>>;
   /**
@@ -310,6 +385,20 @@ export interface GitWorkerClient {
    * @returns The worker's result envelope, carrying the per-line blame on success.
    */
   getBlame(input: GitWorkerBlameInput): Promise<GitWorkerResult<GitWorkerBlameData>>;
+  /**
+   * Lists the files a commit, or the uncommitted working tree, changed.
+   *
+   * @param input - The project/actor and the optional commit.
+   * @returns The worker's result envelope, carrying the changed files on success.
+   */
+  listChangedFiles(input: GitWorkerChangedFilesInput): Promise<GitWorkerResult<GitWorkerChangedFilesData>>;
+  /**
+   * Reads both full sides of one changed file.
+   *
+   * @param input - The project/actor, the file and its previous path, and the optional commit.
+   * @returns The worker's result envelope, carrying both texts and their flags on success.
+   */
+  getFileDiff(input: GitWorkerFileDiffInput): Promise<GitWorkerResult<GitWorkerFileDiffData>>;
   /**
    * Discards a file's uncommitted working-tree changes, or restores it to a chosen commit.
    *
@@ -400,10 +489,11 @@ export class HttpGitWorkerClient implements GitWorkerClient {
     return parseEnvelope<T>(json);
   }
 
-  async getStatus(input: GitWorkerRequestInput): Promise<GitWorkerResult<GitWorkerStatusData>> {
+  async getStatus(input: GitWorkerStatusInput): Promise<GitWorkerResult<GitWorkerStatusData>> {
     return this.post<GitWorkerStatusData>(GIT_WORKER_STATUS_PATH, {
       projectId: input.projectId,
       actorId: input.actorId,
+      ...(input.includeIgnored === true ? { includeIgnored: true } : {}),
     });
   }
 
@@ -435,6 +525,7 @@ export class HttpGitWorkerClient implements GitWorkerClient {
       projectId: input.projectId,
       actorId: input.actorId,
       message: input.message,
+      ...(input.paths === undefined ? {} : { paths: input.paths }),
     });
   }
 
@@ -445,8 +536,35 @@ export class HttpGitWorkerClient implements GitWorkerClient {
       provider: input.provider,
       remoteUrl: input.remoteUrl,
       token: input.token,
+      ...(input.accountUsername === undefined ? {} : { accountUsername: input.accountUsername }),
+      ...(input.serverUrl === undefined ? {} : { serverUrl: input.serverUrl }),
       ...(input.branch === undefined ? {} : { branch: input.branch }),
     });
+  }
+
+  async listRemoteBranches(input: GitWorkerRemoteBranchesInput): Promise<GitWorkerResult<GitWorkerRemoteBranchListData>> {
+    return this.post<GitWorkerRemoteBranchListData>(GIT_WORKER_REMOTE_BRANCHES_PATH, {
+      provider: input.provider,
+      remoteUrl: input.remoteUrl,
+      token: input.token,
+      ...(input.accountUsername === undefined ? {} : { accountUsername: input.accountUsername }),
+      ...(input.serverUrl === undefined ? {} : { serverUrl: input.serverUrl }),
+    });
+  }
+
+  async rotateCredential(input: GitWorkerRotateCredentialInput): Promise<GitWorkerResult<GitWorkerRotateCredentialData>> {
+    return this.post<GitWorkerRotateCredentialData>(GIT_WORKER_ROTATE_CREDENTIAL_PATH, {
+      projectId: input.projectId,
+      actorId: input.actorId,
+      token: input.token,
+      ...(input.accountUsername === undefined ? {} : { accountUsername: input.accountUsername }),
+    });
+  }
+
+  async deregisterWebhook(
+    input: GitWorkerDeregisterWebhookInput,
+  ): Promise<GitWorkerResult<GitWorkerDeregisterWebhookData>> {
+    return this.post<GitWorkerDeregisterWebhookData>(GIT_WORKER_WEBHOOK_DEREGISTER_PATH, { projectId: input.projectId });
   }
 
   async getBranches(input: GitWorkerRequestInput): Promise<GitWorkerResult<GitWorkerBranchListData>> {
@@ -509,6 +627,9 @@ export class HttpGitWorkerClient implements GitWorkerClient {
       actorId: input.actorId,
       ...(input.path === undefined ? {} : { path: input.path }),
       ...(input.limit === undefined ? {} : { limit: input.limit }),
+      ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+      ...(input.messageFilter === undefined ? {} : { messageFilter: input.messageFilter }),
+      ...(input.authorFilter === undefined ? {} : { authorFilter: input.authorFilter }),
     });
   }
 
@@ -519,6 +640,24 @@ export class HttpGitWorkerClient implements GitWorkerClient {
       ...(input.path === undefined ? {} : { path: input.path }),
       ...(input.from === undefined ? {} : { from: input.from }),
       ...(input.to === undefined ? {} : { to: input.to }),
+    });
+  }
+
+  async listChangedFiles(input: GitWorkerChangedFilesInput): Promise<GitWorkerResult<GitWorkerChangedFilesData>> {
+    return this.post<GitWorkerChangedFilesData>(GIT_WORKER_CHANGED_FILES_PATH, {
+      projectId: input.projectId,
+      actorId: input.actorId,
+      ...(input.commit === undefined ? {} : { commit: input.commit }),
+    });
+  }
+
+  async getFileDiff(input: GitWorkerFileDiffInput): Promise<GitWorkerResult<GitWorkerFileDiffData>> {
+    return this.post<GitWorkerFileDiffData>(GIT_WORKER_FILE_DIFF_PATH, {
+      projectId: input.projectId,
+      actorId: input.actorId,
+      path: input.path,
+      ...(input.oldPath === undefined ? {} : { oldPath: input.oldPath }),
+      ...(input.commit === undefined ? {} : { commit: input.commit }),
     });
   }
 

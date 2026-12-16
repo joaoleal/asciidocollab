@@ -1,7 +1,6 @@
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { GitOperationId } from '../../value-objects/ids/git-operation-id';
-import { GitProvider } from '../../value-objects/project/git-provider';
 import { GitRepository } from '../../entities/git-repository';
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
 import { GitRemotePort } from '../../ports/git/git-command-runner';
@@ -13,6 +12,7 @@ import { DomainError } from '../../errors/domain-error';
 import { ValidationError } from '../../errors/common/validation-error';
 import { GitCommandFailedError } from '../../errors/git/git-command-failed';
 import { requireGitRole } from './git-role-guard';
+import { GitCredentialIdentity, resolveGitCredentialIdentity, serverUrlField } from './git-credential-identity';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
 import { recordAuditSuccess } from '../audit-recording';
@@ -51,12 +51,16 @@ export interface InitializeRepositoryInput {
    * active operation.
    */
   readonly operationId: GitOperationId;
-  /** The git hosting provider, e.g. `'github'`, `'gitlab'`, or `'bitbucket'`. */
+  /** The git hosting provider: `'github'`, `'gitlab'`, `'bitbucket'` (Cloud), or `'bitbucket-datacenter'`. */
   readonly provider: string;
   /** The remote repository's URL. Must be empty (no commits) — a non-empty remote is refused. */
   readonly remoteUrl: string;
   /** The plaintext access token to authenticate with. Never persisted here — the route/worker hand-off owns the credential store. */
   readonly token: string;
+  /** The account username stored with the credential (Bitbucket Data Center personal tokens); null/omitted otherwise. */
+  readonly accountUsername?: string | null;
+  /** The Bitbucket Data Center server base URL stored with the credential; required for that provider, ignored otherwise. */
+  readonly serverUrl?: string | null;
   /** The branch to publish under. Defaults to `'main'` when omitted. */
   readonly branch?: string;
   /** Request origin, captured into audit metadata. */
@@ -148,13 +152,8 @@ export class InitializeRepositoryUseCase {
     );
     if (!roleCheck.success) return roleCheck;
 
-    let provider: GitProvider;
-    try {
-      provider = GitProvider.create(input.provider);
-    } catch (error) {
-      if (error instanceof DomainError) return { success: false, error };
-      throw error;
-    }
+    const identity = resolveGitCredentialIdentity(input.provider, input.accountUsername, input.serverUrl, input.remoteUrl);
+    if (!identity.success) return identity;
 
     if (!VALID_REMOTE_URL_PATTERN.test(input.remoteUrl)) {
       return {
@@ -180,7 +179,7 @@ export class InitializeRepositoryUseCase {
 
     const guarded = await this.gitOperationRepo.withGuard(
       input.projectId,
-      () => this.publishWhileGuarded(input, provider, existing),
+      () => this.publishWhileGuarded(input, identity.value, existing),
       input.operationId,
     );
     // `withGuard` wraps the inner Result in its own Result (its failure is
@@ -196,12 +195,15 @@ export class InitializeRepositoryUseCase {
    */
   private async publishWhileGuarded(
     input: InitializeRepositoryInput,
-    provider: GitProvider,
+    identity: GitCredentialIdentity,
     existing: GitRepository,
   ): Promise<Result<InitializeRepositoryResult, DomainError>> {
+    const { provider } = identity;
     const publishResult = await this.commandRunner.initializeAndPublish(input.projectId, {
       remoteUrl: input.remoteUrl,
       token: input.token,
+      username: identity.username,
+      ...serverUrlField(identity.serverUrl),
       branch: input.branch,
     });
     if (!publishResult.success) return publishResult;
@@ -232,7 +234,7 @@ export class InitializeRepositoryUseCase {
         action: AUDIT_GIT_REPOSITORY_CONNECTED,
         resourceType: 'GitRepository',
         resourceId: updatedRepository.id.value,
-        metadata: { provider: provider.value },
+        metadata: { provider: provider.value, ...serverUrlField(identity.serverUrl) },
         context: input.context,
       },
       this.logger,

@@ -19,6 +19,12 @@ describe('git error codes', () => {
       'nothing_to_undo',
       'commit_already_pushed',
       'repository_too_large',
+      'remote_host_not_allowed',
+      'remote_access_denied',
+      'remote_repository_not_found',
+      'remote_address_not_permitted',
+      'datacenter_servers_disabled',
+      'not_bitbucket_datacenter_server',
     ]);
   });
 
@@ -35,6 +41,22 @@ describe('git error codes', () => {
   test('already_connected narrows via isGitErrorCode and is part of the vocabulary', () => {
     expect(isGitErrorCode('already_connected')).toBe(true);
     expect(GIT_ERROR_CODES).toContain('already_connected');
+  });
+
+  test('remote_host_not_allowed is a distinct code from repository_unreachable', () => {
+    expect(isGitErrorCode('remote_host_not_allowed')).toBe(true);
+    expect(GIT_ERROR_CODES).toContain('repository_unreachable');
+  });
+
+  test('a token lacking access and a missing repository each have their own code', () => {
+    expect(isGitErrorCode('remote_access_denied')).toBe(true);
+    expect(isGitErrorCode('remote_repository_not_found')).toBe(true);
+  });
+
+  test('a user-named Bitbucket Data Center server has its own refusals', () => {
+    expect(isGitErrorCode('remote_address_not_permitted')).toBe(true);
+    expect(isGitErrorCode('datacenter_servers_disabled')).toBe(true);
+    expect(isGitErrorCode('not_bitbucket_datacenter_server')).toBe(true);
   });
 
   test('GitErrorDto pairs a stable code with a safe, human-readable message', () => {

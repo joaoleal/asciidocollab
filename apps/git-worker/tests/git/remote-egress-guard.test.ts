@@ -1,0 +1,143 @@
+import { RemoteHostNotAllowedError, parseCidrBlock, type CidrBlock, type HostAddressResolver } from '../../src/git/egress-allowlist.js';
+import { RemoteEgressGuard, type UserDataCenterServerPolicy } from '../../src/git/remote-egress-guard.js';
+import type { BitbucketServerProbe, ProbeTarget } from '../../src/git/bitbucket-server-probe.js';
+
+const SERVER = 'https://bitbucket.corp.example:7990/bb';
+const REMOTE = `${SERVER}/scm/DOCS/handbook.git`;
+
+/** A probe that answers as configured and records every target it was asked about. */
+function recordingProbe(answer = true): BitbucketServerProbe & { targets: ProbeTarget[] } {
+  const targets: ProbeTarget[] = [];
+  return {
+    targets,
+    async confirm(target) {
+      targets.push(target);
+      return answer;
+    },
+  };
+}
+
+function guardFor(
+  resolveHost: HostAddressResolver,
+  probe: BitbucketServerProbe,
+  options: { enabled?: boolean; denyCidrs?: readonly CidrBlock[]; allowedHosts?: readonly string[] } = {},
+): RemoteEgressGuard {
+  const policy: UserDataCenterServerPolicy = { enabled: options.enabled ?? true, denyCidrs: options.denyCidrs ?? [], probe };
+  return new RemoteEgressGuard({ allowedHosts: options.allowedHosts ?? [], resolveHost, userDataCenterServers: policy });
+}
+
+async function refusalReason(promise: Promise<unknown>): Promise<string | null> {
+  try {
+    await promise;
+    return null;
+  } catch (error) {
+    if (error instanceof RemoteHostNotAllowedError) return error.reason;
+    throw error;
+  }
+}
+
+describe('RemoteEgressGuard — a user-named Bitbucket Data Center server', () => {
+  it('admits a server on a private network that is on no allowlist, and pins git to the vetted addresses', async () => {
+    const probe = recordingProbe();
+    const guard = guardFor(async () => [{ address: '10.1.2.3' }, { address: 'fd12::7' }], probe);
+
+    const config = await guard.admitGitRemote(REMOTE, SERVER);
+
+    expect(config).toEqual(['http.curloptResolve=bitbucket.corp.example:7990:10.1.2.3,[fd12::7]']);
+    expect(probe.targets).toEqual([{ serverUrl: SERVER, address: '10.1.2.3' }]);
+  });
+
+  it('pins the default HTTPS port when the server URL names none', async () => {
+    const guard = guardFor(async () => [{ address: '192.168.4.5' }], recordingProbe());
+
+    const config = await guard.admitGitRemote('https://bb.corp.example/scm/DOCS/r.git', 'https://bb.corp.example');
+
+    expect(config).toEqual(['http.curloptResolve=bb.corp.example:443:192.168.4.5']);
+  });
+
+  it('refuses the whole answer when ANY resolved address is refused, before probing', async () => {
+    const probe = recordingProbe();
+    const guard = guardFor(async () => [{ address: '10.1.2.3' }, { address: '169.254.169.254' }], probe);
+
+    expect(await refusalReason(guard.admitGitRemote(REMOTE, SERVER))).toBe('address_not_permitted');
+    expect(probe.targets).toEqual([]);
+  });
+
+  it('refuses an address inside an administrator deny CIDR', async () => {
+    const deny = parseCidrBlock('10.1.0.0/16');
+    const guard = guardFor(async () => [{ address: '10.1.2.3' }], recordingProbe(), { denyCidrs: deny ? [deny] : [] });
+
+    expect(await refusalReason(guard.admitGitRemote(REMOTE, SERVER))).toBe('address_not_permitted');
+  });
+
+  it('refuses a server that does not prove to be Bitbucket', async () => {
+    const guard = guardFor(async () => [{ address: '10.1.2.3' }], recordingProbe(false));
+
+    expect(await refusalReason(guard.admitGitRemote(REMOTE, SERVER))).toBe('not_bitbucket_server');
+  });
+
+  it.each([
+    ['a remote on another host', 'https://other.corp.example:7990/bb/scm/DOCS/handbook.git', SERVER],
+    ['a remote outside the context path', 'https://bitbucket.corp.example:7990/scm/DOCS/handbook.git', SERVER],
+    ['a server URL that is not in normalized form', REMOTE, `${SERVER}/`],
+    ['a plain-HTTP server', 'http://bitbucket.corp.example/scm/DOCS/handbook.git', 'http://bitbucket.corp.example'],
+  ])('re-validates the stored server and refuses %s without resolving anything', async (_label, remote, server) => {
+    const resolved: string[] = [];
+    const guard = guardFor(async (host) => {
+      resolved.push(host);
+      return [{ address: '10.1.2.3' }];
+    }, recordingProbe());
+
+    expect(await refusalReason(guard.admitGitRemote(remote, server))).toBe('not_allowlisted');
+    expect(resolved).toEqual([]);
+  });
+
+  it('reports a server that does not resolve as unresolvable, not as a policy refusal', async () => {
+    const guard = guardFor(async () => {
+      throw new Error('ENOTFOUND');
+    }, recordingProbe());
+
+    expect(await refusalReason(guard.admitGitRemote(REMOTE, SERVER))).toBe('unresolvable');
+  });
+
+  it('with the switch off, reaches an allowlisted public server the old way, without probing or pinning', async () => {
+    const probe = recordingProbe();
+    const guard = guardFor(async () => [{ address: '93.184.216.34' }], probe, {
+      enabled: false,
+      allowedHosts: ['bitbucket.corp.example'],
+    });
+
+    expect(await guard.admitGitRemote(REMOTE, SERVER)).toEqual([]);
+    expect(probe.targets).toEqual([]);
+  });
+
+  it('with the switch off, refuses a server the allowlist refuses as disabled by the administrator', async () => {
+    const guard = guardFor(async () => [{ address: '10.1.2.3' }], recordingProbe(), {
+      enabled: false,
+      allowedHosts: ['bitbucket.corp.example'],
+    });
+
+    expect(await refusalReason(guard.admitGitRemote(REMOTE, SERVER))).toBe('user_servers_disabled');
+  });
+
+  it('never applies the exemption to a remote that names no server', async () => {
+    const probe = recordingProbe();
+    const guard = guardFor(async () => [{ address: '10.1.2.3' }], probe, { allowedHosts: ['bitbucket.corp.example'] });
+
+    expect(await refusalReason(guard.admitGitRemote(REMOTE, null))).toBe('private_address');
+    expect(probe.targets).toEqual([]);
+  });
+
+  it('answers a REST admission with the vetted addresses, or null when the switch is off', async () => {
+    const on = guardFor(async () => [{ address: '10.1.2.3' }], recordingProbe());
+    const off = guardFor(async () => [{ address: '10.1.2.3' }], recordingProbe(), { enabled: false });
+
+    expect(await on.admitUserServerForApi(REMOTE, SERVER)).toEqual({
+      serverUrl: SERVER,
+      host: 'bitbucket.corp.example',
+      port: 7990,
+      addresses: ['10.1.2.3'],
+    });
+    expect(await off.admitUserServerForApi(REMOTE, SERVER)).toBeNull();
+  });
+});

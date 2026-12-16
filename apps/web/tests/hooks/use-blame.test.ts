@@ -32,6 +32,7 @@ const BLAME: BlameDto = {
       lineNumber: 1,
       hash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
       message: 'Add the intro',
+      authorName: 'Ada in Git',
       authorUserId: 'user-1',
       authoredAt: '2026-08-24T10:00:00.000Z',
       content: 'first line',
@@ -40,6 +41,7 @@ const BLAME: BlameDto = {
       lineNumber: 2,
       hash: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
       message: 'Blank line',
+      authorName: 'Grace Hopper',
       authoredAt: '2026-01-02T00:00:00.000Z',
       content: 'second line',
     },
@@ -78,18 +80,59 @@ describe('useBlame', () => {
       message: 'Add the intro',
       tooltip: 'Ada Lovelace · 2026-08-24 · aaaaaaa · Add the intro',
     });
-    // Line 2 maps to no member → the neutral fallback label, not a member name.
-    expect(map.get(2)).toMatchObject({ authorLabel: 'Unknown author', hasAuthor: false, message: 'Blank line' });
+    // Line 2 maps to no member → the name git recorded, styled as not a project member.
+    expect(map.get(2)).toMatchObject({
+      authorLabel: 'Grace Hopper',
+      hasAuthor: false,
+      message: 'Blank line',
+      tooltip: 'Grace Hopper · 2026-01-02 · bbbbbbb · Blank line',
+    });
   });
 
-  test('falls back to the placeholder author for every line when the member lookup fails', async () => {
+  test('carries the commit each line came from, so the gutter can open it', async () => {
+    mockGetBlame.mockResolvedValue(BLAME);
+    const { result } = renderHook(() => useBlame({ projectId: 'proj1', path: 'doc.adoc', enabled: true }));
+
+    await waitFor(() => expect(result.current.blameLines).not.toBeNull());
+    expect(result.current.blameLines!.get(2)?.commit).toEqual({
+      hash: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      message: 'Blank line',
+      authoredAt: '2026-01-02T00:00:00.000Z',
+      authorName: 'Grace Hopper',
+      lineNumber: 2,
+      lineText: 'second line',
+    });
+    expect(result.current.blameLines!.get(1)?.commit).toMatchObject({ authorUserId: 'user-1' });
+  });
+
+  test('falls back to the neutral placeholder only for a line whose commit carries no author name either', async () => {
+    mockGetBlame.mockResolvedValue({
+      lines: [
+        {
+          lineNumber: 1,
+          hash: 'cccccccccccccccccccccccccccccccccccccccc',
+          message: 'Nameless',
+          authorName: '',
+          authoredAt: '2026-01-03T00:00:00.000Z',
+          content: 'x',
+        },
+      ],
+    });
+    const { result } = renderHook(() => useBlame({ projectId: 'proj1', path: 'doc.adoc', enabled: true }));
+
+    await waitFor(() => expect(result.current.blameLines).not.toBeNull());
+    expect(result.current.blameLines!.get(1)).toMatchObject({ authorLabel: 'Unknown author', hasAuthor: false });
+  });
+
+  test("falls back to each line's git author name when the member lookup fails", async () => {
     mockGetBlame.mockResolvedValue(BLAME);
     mockMembersList.mockRejectedValue(new Error('boom'));
     const { result } = renderHook(() => useBlame({ projectId: 'proj1', path: 'doc.adoc', enabled: true }));
 
     await waitFor(() => expect(result.current.blameLines).not.toBeNull());
     const map = result.current.blameLines!;
-    expect([...map.values()].every((info) => info.authorLabel === 'Unknown author')).toBe(true);
+    expect([...map.values()].map((info) => info.authorLabel)).toEqual(['Ada in Git', 'Grace Hopper']);
+    expect([...map.values()].every((info) => !info.hasAuthor)).toBe(true);
     expect(result.current.error).toBeNull();
   });
 

@@ -11,7 +11,7 @@ import {
   pullViaUi,
   pushViaUi,
   replaceEditorContentViaUi,
-  requireRemote,
+  requireEmptyRemote,
 } from './helpers/git';
 
 // Requires a real, reachable, WRITABLE test git remote (GIT_E2E_REMOTE_URL / GIT_E2E_REMOTE_TOKEN /
@@ -49,7 +49,7 @@ test.describe('Git pull into a live document — comment anchors react to what t
     page,
     browser,
   }) => {
-    const remote = requireRemote();
+    const remote = requireEmptyRemote('e2e-pull');
     const branch = `e2e-pull-stable-${Date.now()}`;
 
     projectId = await createProjectViaUi(page, `Git Pull Stable ${Date.now()}`);
@@ -102,7 +102,7 @@ test.describe('Git pull into a live document — comment anchors react to what t
     page,
     browser,
   }) => {
-    const remote = requireRemote();
+    const remote = requireEmptyRemote('e2e-pull');
     const branch = `e2e-pull-rewrite-${Date.now()}`;
 
     projectId = await createProjectViaUi(page, `Git Pull Rewrite ${Date.now()}`);

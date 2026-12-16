@@ -1,18 +1,19 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import type { GitProvider } from '@asciidocollab/shared';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, cleanupProject } from './helpers/test-project';
 import { openFileInEditor, typeInEditor } from './helpers/review';
 import {
+  clickGitAction,
   createFileViaUi,
   createProjectViaUi,
   expectAheadBadge,
   expectUpToDate,
+  fillRemoteCredentialsInDialog,
   importViaUi,
   pushViaUi,
-  requireRemote,
+  requireEmptyRemote,
   type GitTestRemoteConfig,
 } from './helpers/git';
 
@@ -24,7 +25,7 @@ import {
  *
  * Requires the same real, reachable, WRITABLE test git remote every other git e2e spec needs — see
  * `helpers/git.ts` for `GIT_E2E_REMOTE_URL` / `GIT_E2E_REMOTE_TOKEN` / `GIT_E2E_REMOTE_PROVIDER`.
- * `requireRemote()` below skips this test (not fails it) when those are unset, exactly like the
+ * `requireEmptyRemote()` below skips this test (not fails it) when those are unset, exactly like the
  * gated tests in the other six git specs.
  *
  * Screenshots land in `process.env.DEMO_SHOT_DIR` (falls back to a fixed local scratch directory),
@@ -51,20 +52,6 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: path.join(shotDirectory, `${name}.png`), fullPage: true });
 }
 
-const PROVIDER_LABELS: Readonly<Record<GitProvider, string>> = {
-  github: 'GitHub',
-  gitlab: 'GitLab',
-  bitbucket: 'Bitbucket',
-};
-
-/** Picks `provider` in a dialog's `role="radiogroup" aria-label="Git hosting provider"`. */
-async function selectProviderInDialog(dialog: Locator, provider: GitProvider): Promise<void> {
-  await dialog
-    .getByRole('radiogroup', { name: 'Git hosting provider' })
-    .getByRole('radio', { name: PROVIDER_LABELS[provider] })
-    .click();
-}
-
 /**
  * Opens the settings page's `Initialize & publish` dialog and fills it, WITHOUT submitting — the
  * caller screenshots the filled form, then drives the submit + wait-for-connected steps itself.
@@ -86,9 +73,7 @@ async function openInitializeDialogFilled(
   const dialog = page.getByRole('dialog').filter({ has: page.getByText('Initialize a new repository') });
   await expect(dialog.getByText('Initialize a new repository')).toBeVisible({ timeout: 10_000 });
 
-  await selectProviderInDialog(dialog, remote.provider);
-  await dialog.getByLabel('Remote URL').fill(remote.remoteUrl);
-  await dialog.getByLabel('Access token').fill(remote.token);
+  await fillRemoteCredentialsInDialog(dialog, remote);
   await dialog.getByLabel('Branch (optional)').fill(branch);
 
   const submitButton = dialog.getByRole('button', { name: 'Initialize & publish', exact: true });
@@ -105,7 +90,7 @@ async function openInitializeDialogFilled(
  */
 async function openCommitDialogFilled(page: Page, message: string): Promise<Locator> {
   await expect(async () => {
-    await page.getByRole('button', { name: 'Commit…' }).click();
+    await clickGitAction(page, 'Commit…', { timeout: 10_000 });
     const dialog = page.getByRole('dialog').filter({ has: page.getByText('Commit changes') });
     await expect(dialog.getByText('Commit changes')).toBeVisible({ timeout: 10_000 });
     try {
@@ -261,7 +246,7 @@ test.describe('Git repository sync — demo journey', () => {
     // past the shared suite's per-test budget, so this overrides it for itself alone.
     test.setTimeout(600_000);
 
-    const remote = requireRemote();
+    const remote = requireEmptyRemote('e2e-sync-demo');
     const branch = `demo-git-sync-${Date.now()}`;
 
     // ── 1. First-run/admin seed + login ──────────────────────────────────────────────────────
@@ -307,7 +292,7 @@ test.describe('Git repository sync — demo journey', () => {
     await shot(page, '07-commit-success-ahead');
 
     // ── 6. Push preview, then push ───────────────────────────────────────────────────────────
-    await page.getByRole('button', { name: 'Preview push' }).click();
+    await clickGitAction(page, 'Preview push');
     const pushPreviewDialog = page
       .getByRole('dialog')
       .filter({ has: page.getByRole('heading', { name: 'Push preview' }) });
@@ -347,7 +332,7 @@ test.describe('Git repository sync — demo journey', () => {
     await shot(page, '11-branch-switched');
 
     // ── 8. History panel ──────────────────────────────────────────────────────────────────────
-    await page.getByRole('button', { name: 'History' }).click();
+    await clickGitAction(page, 'History');
     const historyDialog = page
       .getByRole('dialog')
       .filter({ has: page.getByRole('heading', { name: 'Commit history' }) });
@@ -357,14 +342,12 @@ test.describe('Git repository sync — demo journey', () => {
 
     // ── 9. AsciiDoc-aware diff, opened by selecting a commit row ────────────────────────────
     await historyDialog.getByText('Add a paragraph via the demo journey').click();
-    const diffDialog = page
-      .getByRole('dialog')
-      .filter({ has: page.getByRole('heading', { name: 'Diff', exact: true }) });
-    await expect(diffDialog.getByRole('heading', { name: 'Diff', exact: true })).toBeVisible({ timeout: 10_000 });
-    await expect(page.locator('.cm-diff-container')).toBeVisible({ timeout: 15_000 });
+    const diffDialog = page.getByRole('dialog').filter({ has: page.getByTestId('commit-diff-header') });
+    await expect(diffDialog.getByTestId('commit-diff-header')).toBeVisible({ timeout: 10_000 });
+    await expect(diffDialog.locator('.cm-mergeView')).toBeVisible({ timeout: 15_000 });
     await shot(page, '13-diff-view');
 
-    await diffDialog.getByRole('button', { name: 'Close' }).click();
+    await diffDialog.getByTestId('commit-diff-header').getByRole('button', { name: 'Close' }).click();
     await expect(diffDialog).toBeHidden({ timeout: 10_000 });
     await historyDialog.getByRole('button', { name: 'Close' }).click();
     await expect(historyDialog).toBeHidden({ timeout: 10_000 });

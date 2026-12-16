@@ -25,6 +25,8 @@ export type GitWorkerSyncStatus =
 export interface GitWorkerPendingChange {
   /** Project-relative path of the changed file. */
   readonly path: string;
+  /** For a renamed or copied file, the path it came from; absent otherwise. */
+  readonly previousPath?: string;
   /** The kind of change. */
   readonly changeType: GitWorkerChangeType;
   /** Where this change currently stands in the working tree/index. */
@@ -39,12 +41,30 @@ export interface GitWorkerStatusData {
   readonly changes: readonly GitWorkerPendingChange[];
   /** The repository's synchronisation standing relative to its remote. */
   readonly syncStatus: GitWorkerSyncStatus;
+  /** The git hosting provider: `'github'`, `'gitlab'`, `'bitbucket'` (Cloud), or `'bitbucket-datacenter'`. */
+  readonly provider: string;
   /** The remote's default branch, or null if not yet known. */
   readonly defaultBranch: string | null;
   /** The last remote commit hash observed for the repository's current branch, or null if not yet known. */
   readonly lastKnownRemoteHead: string | null;
   /** ISO-8601 timestamp of the last successful synchronisation, or null if never synced. */
   readonly lastSyncAt: string | null;
+  /** The ignored paths, present only when the request asked for them. */
+  readonly ignored?: GitWorkerIgnoredListing;
+}
+
+/** The working tree's ignored paths, as reported over the wire. */
+export interface GitWorkerIgnoredListing {
+  /** Project-relative ignored paths; a wholly ignored directory ends in `/`. */
+  readonly paths: readonly string[];
+  /** True when the worker capped the listing. */
+  readonly truncated: boolean;
+}
+
+/** Input for {@link GitWorkerClient.getStatus}. */
+export interface GitWorkerStatusInput extends GitWorkerRequestInput {
+  /** Also list the ignored paths; absent means false. */
+  readonly includeIgnored?: boolean;
 }
 
 /** Wire shape of the behind-ahead endpoint's `data` field. */
@@ -53,6 +73,8 @@ export interface GitWorkerBehindAheadData {
   readonly behind: number;
   /** Commits the local branch has that the remote does not. */
   readonly ahead: number;
+  /** Whether the remote has a counterpart of the branch; false for a branch never pushed. */
+  readonly published: boolean;
 }
 
 /** Wire shape of the stage/unstage endpoints' `data` field. */
@@ -69,6 +91,8 @@ export interface GitWorkerCommitData {
     readonly hash: string;
     /** The commit message, as recorded. */
     readonly message: string;
+    /** The author's name, as recorded: the acting user's display name. */
+    readonly authorName: string;
     /** ISO-8601 timestamp of when the commit was authored. */
     readonly authoredAt: string;
   };
@@ -102,6 +126,26 @@ export interface GitWorkerRepositoryData {
 export interface GitWorkerConnectData {
   /** The newly connected repository link. */
   readonly repository: GitWorkerRepositoryData;
+}
+
+/** Wire shape of the remote-branches endpoint's `data` field. */
+export interface GitWorkerRemoteBranchListData {
+  /** The branch the remote's `HEAD` points at, or null when the remote does not say. */
+  readonly defaultBranch: string | null;
+  /** Every branch on the remote, short names, sorted. */
+  readonly branches: readonly string[];
+}
+
+/** Wire shape of the credential-rotate endpoint's `data` field. */
+export interface GitWorkerRotateCredentialData {
+  /** The display-safe hint the store derived from the new token, or null. */
+  readonly tokenHint: string | null;
+}
+
+/** Wire shape of the webhook-deregister endpoint's `data` field. */
+export interface GitWorkerDeregisterWebhookData {
+  /** True when the provider confirmed the hook is gone; false when it was only forgotten locally. */
+  readonly deregistered: boolean;
 }
 
 /** Wire shape of the branches endpoint's `data` field. */
@@ -183,6 +227,8 @@ export interface GitWorkerHistoryCommit {
   readonly message: string;
   /** ID of the authoring user, when the commit's author maps to one; absent for unmapped authors. */
   readonly authorUserId?: string;
+  /** The author name git recorded (empty when it carries none). */
+  readonly authorName: string;
   /** ISO-8601 timestamp of when the commit was authored. */
   readonly authoredAt: string;
 }
@@ -191,6 +237,8 @@ export interface GitWorkerHistoryCommit {
 export interface GitWorkerHistoryData {
   /** The matching commits, newest first. */
   readonly commits: readonly GitWorkerHistoryCommit[];
+  /** The opaque token that reads the next page, or null when this page is the last. */
+  readonly nextCursor: string | null;
 }
 
 /** Wire shape of the diff endpoint's `data` field. */
@@ -207,12 +255,48 @@ export interface GitWorkerBlameLine {
   readonly hash: string;
   /** The subject/summary line of that commit (may be empty). */
   readonly message: string;
+  /** The author name recorded on the line's commit, as git stores it (empty when it carries none). */
+  readonly authorName: string;
   /** ID of the authoring user, when the line's commit author maps to one; absent for unmapped authors. */
   readonly authorUserId?: string;
   /** ISO-8601 timestamp of when the line's commit was authored. */
   readonly authoredAt: string;
   /** The line's text content. */
   readonly content: string;
+}
+
+/** One file in the changed-files endpoint's `data` field. */
+export interface GitWorkerChangedFile {
+  /** Repository-relative path after the change. */
+  readonly path: string;
+  /** Repository-relative path before the change, for a rename or copy. */
+  readonly oldPath?: string;
+  /** The kind of change, as the worker names it (`added`, `modified`, `removed`, `renamed`, `copied`). */
+  readonly status: string;
+}
+
+/** Wire shape of the changed-files endpoint's `data` field. */
+export interface GitWorkerChangedFilesData {
+  /** Every changed file, in path order. */
+  readonly files: readonly GitWorkerChangedFile[];
+}
+
+/** Wire shape of the file-diff endpoint's `data` field: both full texts of one changed file. */
+export interface GitWorkerFileDiffData {
+  /** Repository-relative path after the change. */
+  readonly path: string;
+  /** Repository-relative path before the change, for a rename. */
+  readonly oldPath?: string;
+  /** The kind of change. */
+  readonly status: string;
+  /** The text before the change (empty when absent, binary, or too large). */
+  readonly oldContent: string;
+  /** The text after the change (empty when absent, binary, or too large). */
+  readonly newContent: string;
+  /** True when either side is not text. */
+  readonly isBinary: boolean;
+  /** True when either side exceeds the worker's per-file size cap. */
+  readonly tooLarge: boolean;
 }
 
 /** Wire shape of the blame endpoint's `data` field. */
@@ -240,6 +324,8 @@ export interface GitWorkerPreviewCommit {
   readonly message: string;
   /** ID of the authoring user, when the commit's author maps to one; absent for unmapped authors. */
   readonly authorUserId?: string;
+  /** The author name git recorded (empty when it carries none). */
+  readonly authorName: string;
   /** ISO-8601 timestamp of when the commit was authored. */
   readonly authoredAt: string;
 }
@@ -278,18 +364,56 @@ export interface GitWorkerStageInput extends GitWorkerRequestInput {
 export interface GitWorkerCommitInput extends GitWorkerRequestInput {
   /** The commit message. */
   readonly message: string;
+  /** The only paths to commit (a partial commit); absent commits every pending change. */
+  readonly paths?: readonly string[];
 }
 
 /** Input for {@link GitWorkerClient.connect}. */
 export interface GitWorkerConnectInput extends GitWorkerRequestInput {
-  /** The git hosting provider, e.g. `'github'`, `'gitlab'`, or `'bitbucket'`. */
+  /** The git hosting provider: `'github'`, `'gitlab'`, `'bitbucket'` (Cloud), or `'bitbucket-datacenter'`. */
   readonly provider: string;
   /** The remote repository's URL. */
   readonly remoteUrl: string;
   /** The plaintext access token to authenticate with. Never logged, echoed, or persisted as-is. */
   readonly token: string;
+  /** The account username a Bitbucket Data Center personal token belongs to. Never logged. */
+  readonly accountUsername?: string;
+  /** The Bitbucket Data Center server base URL the remote lives on; required for that provider. */
+  readonly serverUrl?: string;
   /** The branch to check out initially. Defaults to `'main'` when omitted. */
   readonly branch?: string;
+}
+
+/**
+ * Input for {@link GitWorkerClient.listRemoteBranches}: a remote and a token the user has typed but
+ * not submitted. No project or actor — the import form has no project yet, and the probe stores
+ * and attributes nothing.
+ */
+export interface GitWorkerRemoteBranchesInput {
+  /** The git hosting provider the remote belongs to; decides the username the token is presented with. */
+  readonly provider: string;
+  /** The remote repository's URL. */
+  readonly remoteUrl: string;
+  /** The plaintext access token to list it with. Never logged, echoed, or persisted. */
+  readonly token: string;
+  /** The account username a Bitbucket Data Center personal token belongs to. Never logged. */
+  readonly accountUsername?: string;
+  /** The Bitbucket Data Center server base URL the remote lives on; required for that provider. */
+  readonly serverUrl?: string;
+}
+
+/** Input for {@link GitWorkerClient.rotateCredential}. */
+export interface GitWorkerRotateCredentialInput extends GitWorkerRequestInput {
+  /** The new plaintext access token. Never logged, echoed, or persisted as-is. */
+  readonly token: string;
+  /** The account username the new token belongs to (Bitbucket Data Center personal tokens). Never logged. */
+  readonly accountUsername?: string;
+}
+
+/** Input for {@link GitWorkerClient.deregisterWebhook}: only the project — the worker loads the rest. */
+export interface GitWorkerDeregisterWebhookInput {
+  /** The project whose repository webhook to remove. */
+  readonly projectId: string;
 }
 
 /** Input for {@link GitWorkerClient.createBranch}. */
@@ -316,8 +440,14 @@ export interface GitWorkerResolveConflictInput extends GitWorkerConflictPathInpu
 export interface GitWorkerHistoryInput extends GitWorkerRequestInput {
   /** When given, restricts the history to the commits that touched this single project-relative file. */
   readonly path?: string;
-  /** When given, caps the number of commits returned. */
+  /** When given, the requested page size (the worker applies the default and the ceiling). */
   readonly limit?: number;
+  /** The opaque `nextCursor` of the previous page; absent for the first page. */
+  readonly cursor?: string;
+  /** Keeps only commits whose message contains this text. */
+  readonly messageFilter?: string;
+  /** Keeps only commits whose author name or email contains this text. */
+  readonly authorFilter?: string;
 }
 
 /** Input for {@link GitWorkerClient.getDiff}. */
@@ -328,6 +458,22 @@ export interface GitWorkerDiffInput extends GitWorkerRequestInput {
   readonly from?: string;
   /** The later commit hash. Given together with `from` to diff between two commits. */
   readonly to?: string;
+}
+
+/** Input for {@link GitWorkerClient.listChangedFiles}. */
+export interface GitWorkerChangedFilesInput extends GitWorkerRequestInput {
+  /** The commit whose changes to list. Omitted for the uncommitted working tree. */
+  readonly commit?: string;
+}
+
+/** Input for {@link GitWorkerClient.getFileDiff}. */
+export interface GitWorkerFileDiffInput extends GitWorkerRequestInput {
+  /** The repository-relative file after the change. */
+  readonly path: string;
+  /** The repository-relative file before the change, for a rename or copy. */
+  readonly oldPath?: string;
+  /** The commit whose change to read. Omitted for the uncommitted working tree. */
+  readonly commit?: string;
 }
 
 /** Input for {@link GitWorkerClient.getBlame}. */

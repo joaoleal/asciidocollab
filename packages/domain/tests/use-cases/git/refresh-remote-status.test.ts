@@ -26,8 +26,9 @@ interface Harness {
 async function buildHarness(options: {
   connected?: boolean;
   initialSyncStatus?: GitSyncStatus;
+  provider?: string;
 } = {}): Promise<Harness> {
-  const { connected = true, initialSyncStatus = 'UP_TO_DATE' } = options;
+  const { connected = true, initialSyncStatus = 'UP_TO_DATE', provider = 'github' } = options;
 
   const gitRepositoryRepo = new InMemoryGitRepositoryRepository();
   const commandRunner = new InMemoryGitCommandRunner();
@@ -37,7 +38,7 @@ async function buildHarness(options: {
       new GitRepository(
         REPO_ID,
         PROJECT_ID,
-        GitProvider.create('github'),
+        GitProvider.create(provider),
         REMOTE_URL,
         PROJECT_ID.value,
         CURRENT_BRANCH,
@@ -370,21 +371,64 @@ describe('RefreshRemoteStatusUseCase', () => {
 
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(RepositoryNotConnectedError);
-    expect(harness.commandRunner.fetchCalls).toHaveLength(0);
+    expect(harness.commandRunner.fetchIfPublishedCalls).toHaveLength(0);
     expect(harness.commandRunner.behindAheadCalls).toHaveLength(0);
   });
 
-  test('fetch is called with the row\'s remoteUrl and branch and the passed token', async () => {
+  test('the unpublished-tolerant fetch is called with the row\'s remoteUrl and branch and the passed token', async () => {
     const harness = await buildHarness();
     harness.commandRunner.seedFetch(PROJECT_ID, { remoteHead: REMOTE_HEAD });
 
     await harness.useCase.execute(refreshInput());
 
-    expect(harness.commandRunner.fetchCalls).toHaveLength(1);
-    expect(harness.commandRunner.fetchCalls[0].input).toEqual({
+    // Never the strict `fetch` a pull uses — that one fails for a branch the remote does not have.
+    expect(harness.commandRunner.fetchCalls).toHaveLength(0);
+    expect(harness.commandRunner.fetchIfPublishedCalls).toHaveLength(1);
+    expect(harness.commandRunner.fetchIfPublishedCalls[0].input).toEqual({
       remoteUrl: REMOTE_URL,
       token: TOKEN,
+      username: 'x-access-token',
       branch: CURRENT_BRANCH,
     });
+  });
+
+  test('a background fetch of a Bitbucket Data Center remote presents the stored account username', async () => {
+    const harness = await buildHarness({ provider: 'bitbucket-datacenter' });
+
+    await harness.useCase.execute({ ...refreshInput(), accountUsername: 'jsmith', serverUrl: 'https://bitbucket.corp.example' });
+
+    expect(harness.commandRunner.fetchIfPublishedCalls.map((call) => call.input.username)).toEqual(['jsmith']);
+    expect(harness.commandRunner.fetchIfPublishedCalls.map((call) => call.input.serverUrl)).toEqual(['https://bitbucket.corp.example']);
+  });
+
+  test('a branch the remote has never had succeeds as AHEAD by its local commits, with no remote head stored', async () => {
+    const harness = await buildHarness({ initialSyncStatus: 'UP_TO_DATE' });
+    harness.commandRunner.seedUnpublishedBranch(PROJECT_ID);
+    harness.commandRunner.seedBehindAhead(PROJECT_ID, { behind: 0, ahead: 2, published: false });
+
+    const result = await harness.useCase.execute(refreshInput());
+
+    expect(result).toEqual({
+      success: true,
+      value: { syncStatus: 'AHEAD', behind: 0, ahead: 2, lastKnownRemoteHead: null },
+    });
+    const saved = await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID);
+    expect(saved?.syncStatus).toBe('AHEAD');
+    // The previous branch's remote head must not linger as if it were this branch's.
+    expect(saved?.lastKnownRemoteHead).toBeNull();
+    expect(saved?.lastSyncAt?.getTime()).toBeGreaterThan(new Date('2024-01-01T00:00:00.000Z').getTime());
+  });
+
+  test('an unpublished branch with no commits of its own refreshes as UP_TO_DATE rather than failing', async () => {
+    const harness = await buildHarness({ initialSyncStatus: 'AHEAD' });
+    harness.commandRunner.seedUnpublishedBranch(PROJECT_ID);
+    harness.commandRunner.seedBehindAhead(PROJECT_ID, { behind: 0, ahead: 0, published: false });
+
+    const result = await harness.useCase.execute(refreshInput());
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.value.syncStatus).toBe('UP_TO_DATE');
+    expect(result.value.lastKnownRemoteHead).toBeNull();
   });
 });

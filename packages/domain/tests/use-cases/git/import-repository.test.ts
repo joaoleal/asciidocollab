@@ -265,7 +265,75 @@ describe('ImportRepositoryUseCase', () => {
     });
 
     expect(harness.commandRunner.cloneCalls).toHaveLength(1);
-    expect(harness.commandRunner.cloneCalls[0]).toEqual({ projectId, remoteUrl: REMOTE_URL, token: TOKEN, branch: 'develop' });
+    expect(harness.commandRunner.cloneCalls[0]).toEqual({
+      projectId,
+      remoteUrl: REMOTE_URL,
+      token: TOKEN,
+      username: 'x-access-token',
+      branch: 'develop',
+    });
+  });
+
+  test('clones a Bitbucket Data Center remote as the account a personal token belongs to, on the server the connection named', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingImport(harness, projectId, OWNER_ID);
+    const dataCenterRemote = 'https://bitbucket.corp.example:7990/bb/scm/PROJ/repo.git';
+    harness.commandRunner.seedClone(dataCenterRemote, CLONED_REPOSITORY);
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId,
+      provider: 'bitbucket-datacenter',
+      remoteUrl: dataCenterRemote,
+      token: TOKEN,
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.corp.example:7990/bb',
+    });
+
+    expect(result.success).toBe(true);
+    expect(harness.commandRunner.cloneCalls.map((call) => [call.username, call.serverUrl])).toEqual([
+      ['jsmith', 'https://bitbucket.corp.example:7990/bb'],
+    ]);
+    const audited = await harness.auditRepo.findByProjectId(projectId);
+    expect(audited.map((entry) => entry.metadata)).toContainEqual(
+      expect.objectContaining({ kind: 'IMPORT', serverUrl: 'https://bitbucket.corp.example:7990/bb' }),
+    );
+  });
+
+  test('refuses a Bitbucket Data Center import with no server URL before cloning', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingImport(harness, projectId, OWNER_ID);
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId,
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.corp.example/scm/PROJ/repo.git',
+      token: TOKEN,
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+    expect(harness.commandRunner.cloneCalls).toHaveLength(0);
+  });
+
+  test('clones a Bitbucket Cloud remote with the x-token-auth token username', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingImport(harness, projectId, OWNER_ID);
+    harness.commandRunner.seedClone(REMOTE_URL, CLONED_REPOSITORY);
+
+    await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId,
+      provider: 'bitbucket',
+      remoteUrl: REMOTE_URL,
+      token: TOKEN,
+    });
+
+    expect(harness.commandRunner.cloneCalls.map((call) => call.username)).toEqual(['x-token-auth']);
   });
 
   describe('validation', () => {

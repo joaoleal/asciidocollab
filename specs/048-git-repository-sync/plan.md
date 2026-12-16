@@ -111,7 +111,10 @@ LFS. Feature delivered by the spec's prioritized user stories (D13).
 - **Async & Integration Rules — PASS, ratified**: architecture constitution **2.6.0** now mandates git
   runs only in sandboxed `apps/git-worker` containers (never a host process) served by a bounded warm
   pool with single-project-scoped, freshly-cleaned jobs — exactly this design. `apps/git-worker` is
-  recorded there as a sanctioned delivery app.
+  recorded there as a sanctioned delivery app. "Freshly-cleaned" is implemented as a scrub of leftover
+  *git* state (stale locks, an interrupted merge/stash-pop), never a content reset: the working tree is
+  the project's live content store, so resetting it destroyed uncommitted work (research.md D2,
+  "Per-job scrub").
 - Migration policy — PASS: schema edits proposed in data-model.md; **no migration generated without
   explicit user confirmation.**
 
@@ -203,6 +206,27 @@ hosts the `GitCommandRunner` adapter is required. All business logic stays in
 are thin delivery layers over the same use cases. Job dispatch needs no broker: the API inserts a
 `GitOperation` row and workers poll/claim it (`SELECT … FOR UPDATE SKIP LOCKED`); short ops are a direct
 internal-HTTP call reusing the collab internal-server pattern.
+
+## Live remote updates — provider webhooks (research D17)
+
+Background fetching is replaced, where the provider allows it, by a push webhook; polling stays as
+the fallback and as an infrequent safety net. Where each piece lives:
+
+| Concern | Location |
+|---|---|
+| Entity + state machine (`PENDING`/`ACTIVE`/`FAILED`, reasons, `liveUpdateMode`) | `packages/domain/src/entities/repository-webhook.ts`, `types/repository-webhook.ts` |
+| Ports | `packages/domain/src/ports/git/repository-webhook-repository.ts`, `repository-webhook-registrar.ts` (registrar, registry, deregistrar), `webhook-delivery.ts` (verifier, parser, adapter registry) |
+| Use cases | `packages/domain/src/use-cases/git/ensure-repository-webhook.ts`, `deregister-repository-webhook.ts`, `receive-repository-webhook.ts`, `get-live-update-mode.ts`; `disconnect-repository.ts` takes an optional deregistrar |
+| Persistence | `GitRepositoryWebhook` model (folded into `0_init`), `packages/infrastructure/src/persistence/git/prisma-repository-webhook.repository.ts` |
+| Inbound verification/parsing per provider | `packages/infrastructure/src/services/git-webhooks/` |
+| Provider REST calls (register/delete) | `apps/git-worker/src/webhooks/` — `provider-api-client.ts` (egress + SSRF guard), `provider-webhook-apis.ts` (one description per provider), `provider-webhook-registrar.ts`, `webhook-registrar-registry.ts` |
+| Registration timing + cadence | `apps/git-worker/src/remote-refresh-scheduler.ts` (reconciles each sweep; safety-net interval when active; an unserved refresh request is due at once), `webhooks/webhook-reconciler.ts` |
+| Disconnect | worker RPC `POST /internal/git/webhook/deregister` ← infra `GitWorkerRepositoryWebhookDeregistrar` ← `DisconnectRepositoryUseCase` |
+| HTTP | `POST /api/git/webhooks/:provider/:webhookId` (public, signature-authenticated), `GET /api/projects/:projectId/git/live-updates` |
+| Web | `components/git/git-live-updates-indicator.tsx` in the connected repository view; per-provider `webhookPermissionHint` in `lib/git/git-provider-descriptors.ts` |
+
+Webhooks are off until `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` (worker) names the public origin
+that reaches the API; see `CONFIGURATION.md`.
 
 ## Complexity Tracking
 

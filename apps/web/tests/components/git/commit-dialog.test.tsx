@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CommitDialog } from '@/components/git/commit-dialog';
 import { ApiError } from '@/lib/api/transport';
 
@@ -83,7 +83,7 @@ describe('CommitDialog changes list', () => {
   test('fetches and lists the pending changes on open', async () => {
     renderDialog();
     expect(await screen.findByText('chapter-1.adoc')).toBeInTheDocument();
-    expect(screen.getByText('images/diagram.png')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'images/diagram.png' })).toBeInTheDocument();
     expect(mockGetGitStatus).toHaveBeenCalledWith('proj1');
   });
 
@@ -351,5 +351,274 @@ describe('CommitDialog accessibility', () => {
     const describedById = dialog.getAttribute('aria-describedby');
     expect(describedById).toBeTruthy();
     expect(document.querySelector(`#${describedById}`)).toHaveTextContent(/enter a message to commit/i);
+  });
+});
+
+const STATUS_WITH_EVERY_KIND = {
+  ...STATUS_WITH_STAGED,
+  staged: [
+    { path: 'book/new.adoc', changeType: 'added' },
+    { path: 'book/moved.adoc', previousPath: 'book/original.adoc', changeType: 'renamed' },
+    { path: 'book/copy.adoc', previousPath: 'book/source.adoc', changeType: 'copied' },
+    { path: 'old.adoc', changeType: 'removed' },
+  ],
+  unstaged: [{ path: 'book/ch1/intro.adoc', changeType: 'modified' }],
+  untracked: [{ path: 'book/ch1/notes.adoc', changeType: 'added' }],
+  conflicted: [],
+};
+
+/** Every row's file/folder checkbox, by accessible name. */
+const checkbox = (name: string) => screen.getByRole('checkbox', { name });
+
+/** The list row holding the checkbox of the given name. */
+function rowOf(name: string): HTMLElement {
+  const row = checkbox(name).closest('li');
+  if (!row) throw new Error(`no row for ${name}`);
+  return row;
+}
+
+describe('CommitDialog change kinds', () => {
+  test('labels every change with its kind, so colour is never the only cue', async () => {
+    mockGetGitStatus.mockResolvedValue(STATUS_WITH_EVERY_KIND);
+    renderDialog();
+    await screen.findByText('new.adoc');
+
+    for (const label of ['Added', 'Modified', 'Deleted', 'Renamed', 'Copied', 'Untracked']) {
+      expect(screen.getByTitle(label)).toBeInTheDocument();
+    }
+  });
+
+  test('shows where a renamed or copied file came from', async () => {
+    mockGetGitStatus.mockResolvedValue(STATUS_WITH_EVERY_KIND);
+    renderDialog();
+    expect(await screen.findByText('← book/original.adoc')).toBeInTheDocument();
+    expect(screen.getByText('← book/source.adoc')).toBeInTheDocument();
+  });
+});
+
+describe('CommitDialog selection', () => {
+  test('starts with every change selected and commits them all without naming paths', async () => {
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+    expect(checkbox('chapter-1.adoc')).toBeChecked();
+    expect(checkbox('images/diagram.png')).toBeChecked();
+    expect(screen.getByText('2 of 2 selected')).toBeInTheDocument();
+
+    fireEvent.change(messageField(), { target: { value: 'Fix typo' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(mockCommitChanges).toHaveBeenCalledWith('proj1', 'Fix typo'));
+  });
+
+  test('commits only the changes still selected', async () => {
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+    fireEvent.click(checkbox('chapter-1.adoc'));
+    expect(screen.getByText('1 of 2 selected')).toBeInTheDocument();
+
+    fireEvent.change(messageField(), { target: { value: 'Only the image' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() =>
+      expect(mockCommitChanges).toHaveBeenCalledWith('proj1', 'Only the image', ['images/diagram.png']),
+    );
+  });
+
+  test('cannot commit once nothing is selected', async () => {
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+    fireEvent.change(messageField(), { target: { value: 'Fix typo' } });
+    fireEvent.click(checkbox('chapter-1.adoc'));
+    fireEvent.click(checkbox('images/diagram.png'));
+
+    expect(submitButton()).toBeDisabled();
+  });
+});
+
+describe('CommitDialog folder tree', () => {
+  beforeEach(() => localStorage.clear());
+
+  test('nests the changes under their folders, each folder counting its files', async () => {
+    mockGetGitStatus.mockResolvedValue(STATUS_WITH_EVERY_KIND);
+    renderDialog();
+    await screen.findByText('new.adoc');
+    fireEvent.click(screen.getByRole('button', { name: 'Folder tree' }));
+
+    expect(screen.getByRole('button', { name: 'Folder tree' })).toHaveAttribute('aria-pressed', 'true');
+    expect(checkbox('book')).toBeChecked();
+    expect(checkbox('book/ch1')).toBeChecked();
+    expect(within(rowOf('book')).getByText('5')).toBeInTheDocument();
+  });
+
+  test('a folder checkbox clears or selects every file beneath it at once, showing the mixed state between', async () => {
+    mockGetGitStatus.mockResolvedValue(STATUS_WITH_EVERY_KIND);
+    renderDialog();
+    await screen.findByText('new.adoc');
+    fireEvent.click(screen.getByRole('button', { name: 'Folder tree' }));
+
+    fireEvent.click(checkbox('book/ch1'));
+    expect(checkbox('book/ch1/intro.adoc')).not.toBeChecked();
+    expect(checkbox('book/ch1/notes.adoc')).not.toBeChecked();
+    expect(checkbox('book')).toBePartiallyChecked();
+    expect(within(rowOf('book')).getByText('3/5')).toBeInTheDocument();
+
+    fireEvent.click(checkbox('book'));
+    expect(checkbox('book')).toBeChecked();
+    expect(checkbox('book/ch1/intro.adoc')).toBeChecked();
+
+    fireEvent.click(checkbox('book'));
+    expect(checkbox('book')).not.toBeChecked();
+    expect(screen.getByText('1 of 6 selected')).toBeInTheDocument();
+  });
+
+  test('collapsing a folder hides what is inside it', async () => {
+    mockGetGitStatus.mockResolvedValue(STATUS_WITH_EVERY_KIND);
+    renderDialog();
+    await screen.findByText('new.adoc');
+    fireEvent.click(screen.getByRole('button', { name: 'Folder tree' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse book/ch1' }));
+
+    expect(screen.queryByRole('checkbox', { name: 'book/ch1/intro.adoc' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Expand book/ch1' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('remembers the chosen layout the next time the dialog opens', async () => {
+    const first = renderDialog();
+    await screen.findByText('chapter-1.adoc');
+    fireEvent.click(screen.getByRole('button', { name: 'Folder tree' }));
+    first.unmount();
+
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+
+    expect(screen.getByRole('button', { name: 'Folder tree' })).toHaveAttribute('aria-pressed', 'true');
+    expect(checkbox('images')).toBeInTheDocument();
+  });
+});
+
+describe('CommitDialog with thousands of changes', () => {
+  test('mounts only a window of rows, and moves the window as the list scrolls', async () => {
+    const many = Array.from({ length: 5000 }, (_, index) => ({
+      path: `docs/part-${String(index).padStart(4, '0')}.adoc`,
+      changeType: 'modified',
+    }));
+    mockGetGitStatus.mockResolvedValue({ ...STATUS_WITH_STAGED, staged: [], unstaged: many });
+    renderDialog();
+    await screen.findByText('part-0000.adoc');
+
+    const list = screen.getByTestId('pending-changes-list');
+    const mounted = within(list).getAllByTestId('pending-change-row');
+    expect(mounted.length).toBeGreaterThan(5);
+    expect(mounted.length).toBeLessThan(60);
+    expect(screen.getByText('5000 of 5000 selected')).toBeInTheDocument();
+    expect(screen.queryByText('part-4999.adoc')).not.toBeInTheDocument();
+
+    list.scrollTop = 4999 * 26;
+    fireEvent.scroll(list);
+
+    expect(await screen.findByText('part-4999.adoc')).toBeInTheDocument();
+    expect(screen.queryByText('part-0000.adoc')).not.toBeInTheDocument();
+    expect(within(list).getAllByTestId('pending-change-row').length).toBeLessThan(60);
+  });
+});
+
+/** The "Ignored files" section's expand/collapse button. */
+const ignoredToggle = () => screen.getByRole('button', { name: /ignored files/i });
+
+describe('CommitDialog ignored files', () => {
+  test('stays collapsed and unread until opened', async () => {
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+
+    expect(ignoredToggle()).toHaveAttribute('aria-expanded', 'false');
+    expect(mockGetGitStatus).toHaveBeenCalledTimes(1);
+    expect(mockGetGitStatus).toHaveBeenCalledWith('proj1');
+  });
+
+  test('reads the ignored paths on first opening and lists them, without any way to select them', async () => {
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+    mockGetGitStatus.mockResolvedValueOnce({
+      ...STATUS_WITH_STAGED,
+      ignored: { paths: ['build/', 'debug.log'], truncated: false },
+    });
+
+    fireEvent.click(ignoredToggle());
+
+    const listing = await screen.findByRole('list', { name: 'Ignored files' });
+    expect(mockGetGitStatus).toHaveBeenLastCalledWith('proj1', { includeIgnored: true });
+    expect(within(listing).getByText('build/')).toBeInTheDocument();
+    expect(within(listing).getByText('debug.log')).toBeInTheDocument();
+    expect(within(listing).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(ignoredToggle()).toHaveTextContent('Ignored files (2)');
+
+    fireEvent.click(ignoredToggle());
+    fireEvent.click(ignoredToggle());
+    expect(mockGetGitStatus).toHaveBeenCalledTimes(2);
+  });
+
+  test('says so when the listing was cut off', async () => {
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+    mockGetGitStatus.mockResolvedValueOnce({ ...STATUS_WITH_STAGED, ignored: { paths: ['a.log'], truncated: true } });
+
+    fireEvent.click(ignoredToggle());
+
+    expect(await screen.findByText(/showing the first 1/i)).toBeInTheDocument();
+    expect(ignoredToggle()).toHaveTextContent('Ignored files (1+)');
+  });
+
+  test('says there are none when nothing is ignored', async () => {
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+    mockGetGitStatus.mockResolvedValueOnce({ ...STATUS_WITH_STAGED, ignored: { paths: [], truncated: false } });
+
+    fireEvent.click(ignoredToggle());
+
+    expect(await screen.findByText('No ignored files.')).toBeInTheDocument();
+  });
+
+  test('reports a refused read without staying on loading, and retries on the next opening', async () => {
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+    mockGetGitStatus.mockRejectedValueOnce(new ApiError(500, 'internal_error', 'boom'));
+
+    fireEvent.click(ignoredToggle());
+
+    expect(await screen.findByText("Couldn't load the ignored files.")).toBeInTheDocument();
+    expect(screen.queryByText(/loading ignored files/i)).not.toBeInTheDocument();
+
+    mockGetGitStatus.mockResolvedValueOnce({ ...STATUS_WITH_STAGED, ignored: { paths: ['x.log'], truncated: false } });
+    fireEvent.click(ignoredToggle());
+    fireEvent.click(ignoredToggle());
+    expect(await screen.findByText('x.log')).toBeInTheDocument();
+  });
+
+  test('reports a read that never reaches the server without staying on loading', async () => {
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+    mockGetGitStatus.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    fireEvent.click(ignoredToggle());
+
+    expect(await screen.findByText("Couldn't load the ignored files.")).toBeInTheDocument();
+    expect(screen.queryByText(/loading ignored files/i)).not.toBeInTheDocument();
+  });
+
+  test('drops an ignored listing that arrives after dismissal', async () => {
+    const { unmount } = renderDialog();
+    await screen.findByText('chapter-1.adoc');
+    const pending = deferred();
+    mockGetGitStatus.mockReturnValueOnce(pending.promise);
+    fireEvent.click(ignoredToggle());
+    expect(screen.getByText(/loading ignored files/i)).toBeInTheDocument();
+
+    unmount();
+    await act(async () => {
+      pending.resolve({ ...STATUS_WITH_STAGED, ignored: { paths: ['late.log'], truncated: false } });
+    });
+
+    expect(screen.queryByText('late.log')).not.toBeInTheDocument();
   });
 });

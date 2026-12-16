@@ -180,7 +180,9 @@ export class UndoPullUseCase {
     const transitioned = await this.gitOperationRepo.transition(operationId, 'RUNNING');
     if (!transitioned.success) return transitioned;
 
-    const restored = await this.commandRunner.restoreToSnapshot(input.projectId, { operationId });
+    // Nothing of a conflicted operation was ever landed into the project, so the restore measures its
+    // reversal from the pre-operation content the snapshot pins, not from the tree it finds.
+    const restored = await this.commandRunner.restoreToSnapshot(input.projectId, { operationId, landed: false });
     if (!restored.success) {
       await this.gitOperationRepo.transition(operationId, 'AWAITING_CONFLICT');
       return restored;
@@ -253,7 +255,10 @@ export class UndoPullUseCase {
       return { success: false, error: new NothingToUndoError() };
     }
 
-    const restored = await this.commandRunner.restoreToSnapshot(input.projectId, { operationId: operation.id });
+    const restored = await this.commandRunner.restoreToSnapshot(input.projectId, {
+      operationId: operation.id,
+      landed: true,
+    });
     if (!restored.success) return restored;
 
     const reverted = await this.reconciler.apply(input.projectId, restored.value.changes);

@@ -15,7 +15,7 @@ const PROJECT_ID = '550e8400-e29b-41d4-a716-446655440002';
 function previewPushData(overrides: Partial<GitWorkerPreviewPushData> = {}): GitWorkerPreviewPushData {
   return {
     outgoingCommits: [
-      { hash: 'def456', message: 'Local change', authorUserId: ACTOR_ID, authoredAt: '2026-01-02T00:00:00.000Z' },
+      { hash: 'def456', message: 'Local change', authorUserId: ACTOR_ID, authorName: 'Admin User', authoredAt: '2026-01-02T00:00:00.000Z' },
     ],
     changedPaths: ['chapters/outro.adoc'],
     ...overrides,
@@ -63,7 +63,7 @@ describe('GET /projects/:projectId/git/preview/push', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({
       outgoingCommits: [
-        { hash: 'def456', message: 'Local change', authorUserId: ACTOR_ID, authoredAt: '2026-01-02T00:00:00.000Z' },
+        { hash: 'def456', message: 'Local change', authorUserId: ACTOR_ID, authorName: 'Admin User', authoredAt: '2026-01-02T00:00:00.000Z' },
       ],
       changedPaths: ['chapters/outro.adoc'],
     });
@@ -159,7 +159,7 @@ describe('GET /projects/:projectId/git/preview/push', () => {
             ok: true,
             data: previewPushData({
               outgoingCommits: [
-                { hash: 'ff0022', message: 'External change', authoredAt: '2026-01-04T00:00:00.000Z' },
+                { hash: 'ff0022', message: 'External change', authorName: 'Rita Teammate', authoredAt: '2026-01-04T00:00:00.000Z' },
               ],
             }),
           }),
@@ -173,6 +173,7 @@ describe('GET /projects/:projectId/git/preview/push', () => {
     expect(response.json().outgoingCommits[0]).toEqual({
       hash: 'ff0022',
       message: 'External change',
+      authorName: 'Rita Teammate',
       authoredAt: '2026-01-04T00:00:00.000Z',
     });
 

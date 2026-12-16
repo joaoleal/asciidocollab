@@ -5,6 +5,8 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { CommitPreviewList } from '@/components/git/commit-preview-list';
+import { OpenDocumentsNotice } from '@/components/git/open-documents-notice';
+import type { UseOpenDocuments } from '@/hooks/use-open-documents';
 import { getPullPreview, startPull, type StartPullResult } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
 import type { PullPreviewDto } from '@asciidocollab/shared';
@@ -29,6 +31,9 @@ export function describePullFailure(caught: unknown): string {
     }
     case 'repository_not_connected': {
       return 'This project has no connected repository.';
+    }
+    case 'git_operation_in_progress': {
+      return 'Another git operation is still running, so the pull did not start. Pull again when it finishes — nothing was lost.';
     }
     default: {
       return GENERIC_PULL_FAILURE;
@@ -61,13 +66,25 @@ function describePullPreviewFailure(caught: unknown): string {
   }
 }
 
+/** Nobody known to have a document open: the caution still explains the consequence, without a list. */
+const NO_OPEN_DOCUMENTS: UseOpenDocuments = { documents: [], loading: false };
+
 /**
  * Fetches and renders the dry-run pull preview shown above the confirm form: the incoming commits
  * and changed paths (via {@link CommitPreviewList}), an "already up to date" empty state, and an
- * additional caution banner when the preview reports `affectsOpenFiles`. Purely additive context —
- * it never blocks or changes the confirm form's own action below it.
+ * additional caution when the preview reports `affectsOpenFiles` — saying what concretely happens to
+ * the open documents and their uncommitted edits, who has them open, and how to take it back. Purely
+ * additive context — it never blocks or changes the confirm form's own action below it.
  */
-function PullPreviewSection({ projectId, open }: { projectId: string; open: boolean }) {
+function PullPreviewSection({
+  projectId,
+  open,
+  openDocuments,
+}: {
+  projectId: string;
+  open: boolean;
+  openDocuments: UseOpenDocuments;
+}) {
   const [preview, setPreview] = useState<PullPreviewDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -122,9 +139,24 @@ function PullPreviewSection({ projectId, open }: { projectId: string; open: bool
         />
       )}
       {preview.affectsOpenFiles && (
-        <div className="flex items-start gap-2 rounded-md border border-[hsl(var(--warning-border))] bg-[hsl(var(--warning-bg))] p-2 text-sm text-[hsl(var(--warning))]">
+        <div
+          role="note"
+          aria-label="What pulling does to open documents"
+          className="flex items-start gap-2 rounded-md border border-[hsl(var(--warning-border))] bg-[hsl(var(--warning-bg))] p-2 text-sm text-[hsl(var(--warning))]"
+        >
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Pulling now may change files that are currently open for live editing.</span>
+          <div className="min-w-0 space-y-1.5">
+            <p>
+              Documents open for live editing will update live in every editor that has them open — nobody
+              needs to reload. Their uncommitted edits are kept: they are set aside, pinned to an undo point,
+              and put back on top of the incoming commits.
+            </p>
+            <OpenDocumentsNotice documents={openDocuments.documents} loading={openDocuments.loading} />
+            <p>
+              Undo, offered right after the pull, restores the exact previous content, uncommitted edits
+              included. If an edit clashes with an incoming change, you resolve it file by file instead.
+            </p>
+          </div>
         </div>
       )}
     </div>
@@ -134,6 +166,7 @@ function PullPreviewSection({ projectId, open }: { projectId: string; open: bool
 interface PullConfirmFormProperties {
   projectId: string;
   open: boolean;
+  openDocuments: UseOpenDocuments;
   onOpenChange: (open: boolean) => void;
   onConfirmed: (result: StartPullResult) => void;
 }
@@ -143,7 +176,7 @@ interface PullConfirmFormProperties {
  * viewer accepts the warning. Lives in its own component, same as the commit/import forms, so a
  * failure message never survives a close/reopen.
  */
-function PullConfirmForm({ projectId, open, onOpenChange, onConfirmed }: PullConfirmFormProperties) {
+function PullConfirmForm({ projectId, open, openDocuments, onOpenChange, onConfirmed }: PullConfirmFormProperties) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -188,7 +221,7 @@ function PullConfirmForm({ projectId, open, onOpenChange, onConfirmed }: PullCon
       </Dialog.Description>
 
       <div className="mt-4 space-y-4">
-        <PullPreviewSection projectId={projectId} open={open} />
+        <PullPreviewSection projectId={projectId} open={open} openDocuments={openDocuments} />
 
         {error && (
           <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
@@ -227,6 +260,11 @@ export interface PullDialogProperties {
    * @param result - The queued pull operation.
    */
   onConfirmed: (result: StartPullResult) => void;
+  /**
+   * The documents open for live editing and who has each open (from `useOpenDocuments`), named in
+   * the caution. Omitted, the caution still explains the consequence, just without the list.
+   */
+  openDocuments?: UseOpenDocuments;
 }
 
 /**
@@ -237,7 +275,13 @@ export interface PullDialogProperties {
  * outside clicks never dismiss it — same as the commit/import dialogs — so it is never lost to a
  * stray click; only Cancel or a confirmed pull closes it.
  */
-export function PullDialog({ projectId, open, onOpenChange, onConfirmed }: PullDialogProperties) {
+export function PullDialog({
+  projectId,
+  open,
+  onOpenChange,
+  onConfirmed,
+  openDocuments = NO_OPEN_DOCUMENTS,
+}: PullDialogProperties) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -247,7 +291,13 @@ export function PullDialog({ projectId, open, onOpenChange, onConfirmed }: PullD
           onPointerDownOutside={(event) => event.preventDefault()}
           onEscapeKeyDown={(event) => event.preventDefault()}
         >
-          <PullConfirmForm projectId={projectId} open={open} onOpenChange={onOpenChange} onConfirmed={onConfirmed} />
+          <PullConfirmForm
+            projectId={projectId}
+            open={open}
+            openDocuments={openDocuments}
+            onOpenChange={onOpenChange}
+            onConfirmed={onConfirmed}
+          />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

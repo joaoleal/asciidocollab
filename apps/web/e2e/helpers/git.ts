@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import type { GitProvider } from '@asciidocollab/shared';
+import { GIT_PROVIDERS, isGitProvider, type GitProvider } from '@asciidocollab/shared';
+import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
 
 /**
  * Shared harness for the git-repository-sync e2e specs.
@@ -20,8 +21,21 @@ import type { GitProvider } from '@asciidocollab/shared';
  *                                 tests that push to it — WRITABLE repository the token below can
  *                                 authenticate against. Use a disposable/test-only repository.
  *   - `GIT_E2E_REMOTE_TOKEN`    — a personal access token (or equivalent) with push access to it.
- *   - `GIT_E2E_REMOTE_PROVIDER` — optional; one of `github` | `gitlab` | `bitbucket`. Defaults to
- *                                 `github`.
+ *   - `GIT_E2E_REMOTE_PROVIDER` — optional; one of `github` | `gitlab` | `bitbucket` (Bitbucket
+ *                                 Cloud) | `bitbucket-datacenter`. Defaults to `github`; any other
+ *                                 value fails the run rather than silently testing GitHub.
+ *   - `GIT_E2E_REMOTE_ACCOUNT_USERNAME` — optional; the account username for a provider that takes
+ *                                 one (a Bitbucket Data Center PERSONAL HTTP access token). Leave
+ *                                 unset for a Data Center project/repository token. Ignored for
+ *                                 every other provider, whose forms have no such field.
+ *   - `GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE` — a URL containing `{name}` on a host that creates a
+ *                                 repository on first push; every test that INITIALIZES gets its
+ *                                 own empty repository from it (see {@link requireEmptyRemote}).
+ *
+ * Against the local development remote (`scripts/dev-git-remote.mjs`, started by `scripts/dev.sh`):
+ * seed one non-empty repository for `GIT_E2E_REMOTE_URL` (the import specs clone it), e.g.
+ * `GIT_E2E_REMOTE_URL=http://127.0.0.1:4020/handbook.git`, `GIT_E2E_REMOTE_TOKEN=dev-git-token`,
+ * `GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE=http://127.0.0.1:4020/{name}.git`.
  *
  * When either of the first two is unset, `requireRemote()` calls `test.skip(...)` — the affected
  * tests are reported SKIPPED, not failed, so the suite stays green in any environment (like this
@@ -44,14 +58,31 @@ export interface GitTestRemoteConfig {
   readonly token: string;
   /** The git hosting provider the remote lives on. Defaults to `'github'`. */
   readonly provider: GitProvider;
+  /** The account username typed for a provider that takes one; empty string when unset. */
+  readonly accountUsername: string;
 }
 
-/** Reads the test remote's config straight from the environment; never throws, never caches. */
+/**
+ * Reads the test remote's config straight from the environment; never caches.
+ *
+ * @returns The remote, token, provider and account username the specs should use.
+ * @throws {Error} When `GIT_E2E_REMOTE_PROVIDER` names no supported provider.
+ */
 export function getGitTestRemoteConfig(): GitTestRemoteConfig {
   const remoteUrl = process.env.GIT_E2E_REMOTE_URL ?? '';
   const token = process.env.GIT_E2E_REMOTE_TOKEN ?? '';
-  const provider = (process.env.GIT_E2E_REMOTE_PROVIDER as GitProvider | undefined) ?? 'github';
-  return { configured: remoteUrl.length > 0 && token.length > 0, remoteUrl, token, provider };
+  const providerName = process.env.GIT_E2E_REMOTE_PROVIDER ?? 'github';
+  if (!isGitProvider(providerName)) {
+    throw new Error(`GIT_E2E_REMOTE_PROVIDER must be one of ${GIT_PROVIDERS.join(', ')}; got "${providerName}".`);
+  }
+  const accountUsername = process.env.GIT_E2E_REMOTE_ACCOUNT_USERNAME ?? '';
+  return {
+    configured: remoteUrl.length > 0 && token.length > 0,
+    remoteUrl,
+    token,
+    provider: providerName,
+    accountUsername,
+  };
 }
 
 /**
@@ -71,20 +102,64 @@ export function requireRemote(): GitTestRemoteConfig {
   return config;
 }
 
-// ─── Provider radio group (shared by the import/connect/initialize dialogs) ─────────────────────
+/**
+ * Resolves the remote a test PUBLISHES a project into. "Initialize & publish" only ever accepts an
+ * EMPTY repository — a remote that already has commits is refused, so it cannot overwrite someone's
+ * history — which means every test that initializes needs a repository nobody has pushed to yet, not
+ * the shared `GIT_E2E_REMOTE_URL` (which must stay non-empty for the import specs to clone).
+ *
+ * `GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE` provides them: a URL containing `{name}`, on a host that
+ * creates a repository on its first push (the local development remote, `scripts/dev-git-remote.mjs`,
+ * e.g. `http://127.0.0.1:4020/{name}.git`; GitLab's push-to-create). Each call substitutes a name
+ * unique to the call. The token and provider are `GIT_E2E_REMOTE_TOKEN`/`GIT_E2E_REMOTE_PROVIDER`.
+ *
+ * Skips exactly when {@link requireRemote} does. With a remote configured but no template it FAILS
+ * the test, naming the missing variable: such a test could never pass against one shared repository.
+ *
+ * @param label - Short, URL-safe prefix for the repository name, naming the test that owns it.
+ * @returns The remote config pointing at a fresh, empty repository.
+ * @throws {Error} When a remote is configured but `GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE` is not.
+ */
+export function requireEmptyRemote(label: string): GitTestRemoteConfig {
+  const config = requireRemote();
+  const template = process.env.GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE ?? '';
+  if (!template.includes('{name}')) {
+    throw new Error(
+      'Initialize & publish needs an empty repository per test: set GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE to a ' +
+        'URL containing {name} on a host that creates repositories on first push ' +
+        '(e.g. http://127.0.0.1:4020/{name}.git for scripts/dev-git-remote.mjs).',
+    );
+  }
+  const name = `${label}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return { ...config, remoteUrl: template.replaceAll('{name}', name) };
+}
 
-const PROVIDER_LABELS: Readonly<Record<GitProvider, string>> = {
-  github: 'GitHub',
-  gitlab: 'GitLab',
-  bitbucket: 'Bitbucket',
-};
+// ─── Provider radio group (shared by the import/connect/initialize dialogs) ─────────────────────
 
 /** Picks `provider` in a dialog's `role="radiogroup" aria-label="Git hosting provider"`. */
 async function selectProviderInDialog(dialog: Locator, provider: GitProvider): Promise<void> {
   await dialog
     .getByRole('radiogroup', { name: 'Git hosting provider' })
-    .getByRole('radio', { name: PROVIDER_LABELS[provider] })
+    .getByRole('radio', { name: GIT_PROVIDER_DESCRIPTORS[provider].label, exact: true })
     .click();
+}
+
+/**
+ * Fills a connect/initialize/import dialog's credential fields the way a user would: picks the
+ * provider first (an explicit pick, so the URL typed next cannot re-select it), then the remote URL,
+ * the token and — for a provider whose form asks for one — the account username.
+ *
+ * @param dialog - The open dialog.
+ * @param remote - The provider, URL, token and account username to enter.
+ */
+export async function fillRemoteCredentialsInDialog(dialog: Locator, remote: GitTestRemoteConfig): Promise<void> {
+  await selectProviderInDialog(dialog, remote.provider);
+  await dialog.getByLabel('Remote URL').fill(remote.remoteUrl);
+  await dialog.getByLabel('Access token').fill(remote.token);
+  const usernameField = GIT_PROVIDER_DESCRIPTORS[remote.provider].accountUsername;
+  if (usernameField !== null && remote.accountUsername.length > 0) {
+    await dialog.getByLabel(usernameField.label, { exact: true }).fill(remote.accountUsername);
+  }
 }
 
 // ─── Project / file creation ──────────────────────────────────────────────────────────────────────
@@ -151,9 +226,7 @@ export async function importViaUi(
   const dialog = page.getByRole('dialog').filter({ has: page.getByText('Import a repository') });
   await expect(dialog.getByText('Import a repository')).toBeVisible({ timeout: 10_000 });
 
-  await selectProviderInDialog(dialog, remote.provider);
-  await dialog.getByLabel('Remote URL').fill(remote.remoteUrl);
-  await dialog.getByLabel('Access token').fill(remote.token);
+  await fillRemoteCredentialsInDialog(dialog, remote);
   if (options.branch) await dialog.getByLabel('Branch (optional)').fill(options.branch);
 
   await dialog.getByRole('button', { name: 'Start import' }).click();
@@ -192,9 +265,7 @@ export async function initializeViaUi(
   const dialog = page.getByRole('dialog').filter({ has: page.getByText('Initialize a new repository') });
   await expect(dialog.getByText('Initialize a new repository')).toBeVisible({ timeout: 10_000 });
 
-  await selectProviderInDialog(dialog, remote.provider);
-  await dialog.getByLabel('Remote URL').fill(remote.remoteUrl);
-  await dialog.getByLabel('Access token').fill(remote.token);
+  await fillRemoteCredentialsInDialog(dialog, remote);
   await dialog.getByLabel('Branch (optional)').fill(branch);
 
   const submitButton = dialog.getByRole('button', { name: 'Initialize & publish', exact: true });
@@ -226,9 +297,7 @@ export async function connectViaUi(
   const dialog = page.getByRole('dialog').filter({ has: page.getByText('Connect a remote repository') });
   await expect(dialog.getByText('Connect a remote repository')).toBeVisible({ timeout: 10_000 });
 
-  await selectProviderInDialog(dialog, remote.provider);
-  await dialog.getByLabel('Remote URL').fill(remote.remoteUrl);
-  await dialog.getByLabel('Access token').fill(remote.token);
+  await fillRemoteCredentialsInDialog(dialog, remote);
   if (branch) await dialog.getByLabel('Branch (optional)').fill(branch);
 
   const connectButton = dialog.getByRole('button', { name: 'Connect', exact: true });
@@ -242,6 +311,37 @@ export async function connectViaUi(
 // ─── Commit / push ────────────────────────────────────────────────────────────────────────────────
 
 /** Locates the open `Commit changes` dialog. */
+/**
+ * Clicks a git action wherever the header currently puts it. The header shows ONE primary action
+ * (resolve, pull, commit or push — whichever applies first) as a button and moves every other git
+ * action into the "Git actions" menu, so the same action is a button in one state and a menu item in
+ * another. Retries until the action is offered AND enabled (Commit is disabled while nothing has
+ * changed, until the edit's write-back lands), closing the menu between attempts.
+ */
+export async function clickGitAction(
+  page: Page,
+  name: string | RegExp,
+  options: { timeout?: number } = {},
+): Promise<void> {
+  const exact = typeof name === 'string';
+  await expect(async () => {
+    const button = page.getByRole('button', { name, exact });
+    if ((await button.isVisible()) && (await button.isEnabled())) {
+      await button.click();
+      return;
+    }
+    await page.getByRole('button', { name: 'Git actions' }).click();
+    const item = page.getByRole('menuitem', { name, exact });
+    try {
+      await expect(item).toBeEnabled({ timeout: 2000 });
+    } catch (error) {
+      await page.keyboard.press('Escape');
+      throw error;
+    }
+    await item.click();
+  }).toPass({ timeout: options.timeout ?? 30_000 });
+}
+
 function commitDialogLocator(page: Page): Locator {
   return page.getByRole('dialog').filter({ has: page.getByText('Commit changes') });
 }
@@ -254,7 +354,7 @@ function commitDialogLocator(page: Page): Locator {
  *
  * `commit-dialog.tsx` fetches staged status exactly ONCE, when it opens — it never re-polls while
  * staying open. If the editor's debounced writeback has not yet flushed the just-typed edit into a
- * staged change by the time this first opens the dialog, "Nothing staged to commit." would never
+ * staged change by the time this first opens the dialog, "Nothing to commit." would never
  * disappear on its own. Rather than adding a direct API call here (which would race the
  * writeback's own flush through a different path), this polls for the staged change by
  * RE-OPENING the dialog until it shows up: `Escape` is a no-op here (the dialog explicitly
@@ -264,11 +364,13 @@ function commitDialogLocator(page: Page): Locator {
  */
 export async function commitViaUi(page: Page, message: string): Promise<void> {
   await expect(async () => {
-    await page.getByRole('button', { name: 'Commit…' }).click();
+    // Commit stays disabled until the live status shows a change, so this also waits out the
+    // write-back that turns the edit into one.
+    await clickGitAction(page, 'Commit…', { timeout: 10_000 });
     const dialog = commitDialogLocator(page);
     await expect(dialog.getByText('Commit changes')).toBeVisible({ timeout: 10_000 });
     try {
-      await expect(dialog.getByText('Nothing staged to commit.')).toHaveCount(0, { timeout: 3000 });
+      await expect(dialog.getByText('Nothing to commit.')).toHaveCount(0, { timeout: 3000 });
     } catch (error) {
       await dialog.getByRole('button', { name: 'Cancel' }).click();
       await expect(dialog).toBeHidden({ timeout: 10_000 });
@@ -285,17 +387,15 @@ export async function commitViaUi(page: Page, message: string): Promise<void> {
 }
 
 /**
- * Clicks the status bar's Push button — targeted by its ACCESSIBLE NAME, which is its aria-label
- * `ahead by N — push available` (the visible text is just `Push`/`Pushing…`, but the aria-label
- * wins for accessible-name matching). Deliberately does NOT match `/push/i` alone, which would also
- * match the read-only "Preview push" button when both are rendered. Waits until the push has fully
- * landed: once the branch is no longer ahead, the button's gating (`canPush && ahead > 0`) removes
- * it from the DOM entirely.
+ * Pushes through the header — targeted by the push action's ACCESSIBLE NAME, `ahead by N — push
+ * available`, which it carries both as the primary button and as a "Git actions" menu item (it is
+ * the primary action only when nothing outranks it, e.g. no local change waiting to be committed).
+ * Deliberately does NOT match `/push/i` alone, which would also match "Preview push". Waits until
+ * the push has fully landed: once the branch is no longer ahead, the ahead readout disappears.
  */
 export async function pushViaUi(page: Page): Promise<void> {
-  const pushButton = page.getByRole('button', { name: /push available/i });
-  await expect(pushButton).toBeVisible({ timeout: 30_000 });
-  await pushButton.click();
+  await clickGitAction(page, /push available/i);
+  await expect(page.getByLabel(/commits ahead/)).toHaveCount(0, { timeout: 30_000 });
   await expect(page.getByRole('button', { name: /push available/i })).toHaveCount(0, { timeout: 30_000 });
 }
 
@@ -303,8 +403,8 @@ export async function pushViaUi(page: Page): Promise<void> {
 
 /**
  * Clicks the status bar's Pull button (aria-label `behind by N — pull available`), then works
- * through `PullDialog`: optionally asserts the "may change files that are currently open for live
- * editing" warning is shown (pass `expectAffectsOpenFiles: true` for a spec that keeps the document
+ * through `PullDialog`: optionally asserts the "what pulling does to open documents" warning is
+ * shown (pass `expectAffectsOpenFiles: true` for a spec that keeps the document
  * open across the pull), then confirms with `Pull anyway` — there is no separate two-step confirm;
  * the warning plus that one button IS the confirmation.
  *
@@ -312,8 +412,9 @@ export async function pushViaUi(page: Page): Promise<void> {
  * background remote-refresh sweep advances this project's remote-tracking ref, the client's
  * ahead/behind poll then sees `behind > 0`, and the button appears — no manual refresh/reload step.
  * This waits up to 30s for it. For that discovery to fit the test timeout, CI must run the worker
- * with a short `ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_INTERVAL_MS` (e.g. 3000); its 60s
- * production default would outlast this wait.
+ * with a short `ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_INTERVAL_MS` (e.g. 3000); its 10 s
+ * production default fits, but only for a project someone has open (an idle one is refreshed far
+ * less often), and a short interval keeps the wait well inside the timeout.
  */
 export async function pullViaUi(page: Page, options: { expectAffectsOpenFiles?: boolean } = {}): Promise<void> {
   const pullButton = page.getByRole('button', { name: /pull available/i });
@@ -324,9 +425,9 @@ export async function pullViaUi(page: Page, options: { expectAffectsOpenFiles?: 
   await expect(dialog.getByText('Pull from remote')).toBeVisible({ timeout: 10_000 });
 
   if (options.expectAffectsOpenFiles) {
-    await expect(
-      dialog.getByText('Pulling now may change files that are currently open for live editing.'),
-    ).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.getByRole('note', { name: 'What pulling does to open documents' })).toBeVisible({
+      timeout: 15_000,
+    });
   }
 
   await dialog.getByRole('button', { name: 'Pull anyway' }).click();
@@ -337,37 +438,85 @@ export async function pullViaUi(page: Page, options: { expectAffectsOpenFiles?: 
 
 /**
  * Opens the branch switcher and creates a new branch from the current tip via `New branch…` →
- * fill `Branch name` → `Create branch`. A freshly created branch is never switched to (matches
- * `BranchSwitcher`'s own behavior) — the caller stays on whatever branch it was on before.
+ * fill `Branch name` → `Create branch`. By default the dialog's "Switch to the new branch" option
+ * stays ticked (matching `BranchSwitcher`'s own default), so the creation is followed by a switch
+ * to the new branch — including clicking through its confirm warning when one appears, exactly as
+ * {@link switchBranchViaUi} does. Pass `{ switchTo: false }` to untick it and stay on the current
+ * branch.
  */
-export async function createBranchViaUi(page: Page, name: string): Promise<void> {
+export async function createBranchViaUi(
+  page: Page,
+  name: string,
+  options: { switchTo?: boolean } = {},
+): Promise<void> {
+  const switchTo = options.switchTo ?? true;
   await page.getByRole('button', { name: 'Switch branch' }).click();
   await page.getByRole('menuitem', { name: 'New branch…', exact: true }).click();
 
-  const dialog = page.getByRole('dialog').filter({ has: page.getByText('New branch') });
-  await expect(dialog.getByText('New branch')).toBeVisible({ timeout: 10_000 });
+  const dialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'New branch' }) });
+  await expect(dialog.getByRole('heading', { name: 'New branch' })).toBeVisible({ timeout: 10_000 });
   await dialog.getByLabel('Branch name').fill(name);
+  await dialog.getByLabel('Switch to the new branch').setChecked(switchTo);
   await dialog.getByRole('button', { name: 'Create branch' }).click();
   await expect(dialog).toBeHidden({ timeout: 15_000 });
+
+  if (switchTo) await confirmBranchSwitchIfAsked(page, name);
+}
+
+/**
+ * Clicks through the `BranchSwitchDialog` confirm warning when it appears. One warning covers every
+ * condition the server asked about (open files and/or uncommitted changes), and its single "Switch
+ * anyway" acknowledges them all. The refusal is a git-worker round trip, so this waits for EITHER
+ * the warning or the header already naming `branchName` (a switch that needed no confirmation)
+ * rather than guessing a fixed window.
+ */
+async function confirmBranchSwitchIfAsked(page: Page, branchName: string): Promise<void> {
+  const confirmButton = page.getByRole('button', { name: 'Switch anyway' });
+  const confirmDialog = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: /^(Switch anyway|Switching…)$/ }) });
+  const escaped = branchName.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+  const alreadySwitched = page
+    .getByRole('button', { name: 'Switch branch' })
+    .filter({ hasText: new RegExp(String.raw`^\s*${escaped}\s*$`) });
+  const appeared = await Promise.race([
+    confirmButton
+      .waitFor({ state: 'visible', timeout: 60_000 })
+      .then(() => true)
+      .catch(() => false),
+    alreadySwitched
+      .waitFor({ state: 'visible', timeout: 60_000 })
+      .then(() => false)
+      .catch(() => false),
+  ]);
+  if (!appeared) return;
+  await confirmButton.click();
+
+  // A condition that appeared after the warning opened (an edit written back, a file opened) widens
+  // the warning instead of failing it; one more confirmation acknowledges that too.
+  const widenedAlert = confirmDialog.getByRole('alert').filter({ hasText: 'Since this warning opened' });
+  const closed = confirmDialog
+    .waitFor({ state: 'hidden', timeout: 15_000 })
+    .then(() => false)
+    .catch(() => false);
+  const widened = widenedAlert
+    .waitFor({ state: 'visible', timeout: 15_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (await Promise.race([closed, widened])) await confirmButton.click();
+  await expect(confirmDialog).toBeHidden({ timeout: 15_000 });
 }
 
 /**
  * Opens the branch switcher dropdown and clicks the named branch, then — when the resulting
- * `BranchSwitchDialog` refusal-confirm appears (open files / uncommitted changes, both worded
+ * `BranchSwitchDialog` refusal-confirm appears (open files and/or uncommitted changes, worded
  * "Switch anyway") — clicks through it. Leaves the dropdown closed either way. The branch switcher
  * and its confirm dialog have no testids, so this locates purely by role/label.
  */
 export async function switchBranchViaUi(page: Page, branchName: string): Promise<void> {
   await page.getByRole('button', { name: 'Switch branch' }).click();
   await page.getByRole('menuitem', { name: branchName, exact: true }).click();
-
-  // `open_files_need_confirm` is a git-worker round trip (not a synchronous local check), so give
-  // it a window wide enough to actually land before falling back to "the switch already went
-  // through" below.
-  const confirmButton = page.getByRole('button', { name: /Switch anyway/ });
-  if (await confirmButton.isVisible({ timeout: 15_000 }).catch(() => false)) {
-    await confirmButton.click();
-  }
+  await confirmBranchSwitchIfAsked(page, branchName);
 }
 
 // ─── Conflicts ────────────────────────────────────────────────────────────────────────────────────

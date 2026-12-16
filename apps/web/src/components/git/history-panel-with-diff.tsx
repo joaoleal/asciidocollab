@@ -1,15 +1,13 @@
 'use client';
 
 /**
- * Wires `HistoryPanel`'s `onSelectCommit` seam to `DiffView`: selecting a commit opens that
- * commit's diff, following the diff route's commit-vs-commit contract — `from` is the commit's
- * parent (`${commit.hash}^`), `to` is the commit hash itself. A first/rootless commit has no
- * parent, so that `^` may be invalid; `DiffView`'s own error state renders that refusal gracefully,
- * so this component does not need to special-case it.
+ * Wires `HistoryPanel`'s `onSelectCommit` seam to `CommitDiffDialog`: selecting a commit opens that
+ * whole commit — its changed files and each file's diff against the commit's first parent (a root
+ * commit against nothing). A file-scoped history opens the commit on that file.
  */
 import { useState } from 'react';
 import { HistoryPanel } from '@/components/git/history-panel';
-import { DiffView } from '@/components/git/diff-view';
+import { CommitDiffDialog } from '@/components/git/commit-diff-dialog';
 import type { CommitDto } from '@asciidocollab/shared';
 
 /** Props for {@link HistoryPanelWithDiff} — the same surface `HistoryPanel` exposes, minus the `onSelectCommit` seam this component now owns. */
@@ -30,7 +28,7 @@ export interface HistoryPanelWithDiffProperties {
   limit?: number;
 }
 
-/** Hosts `HistoryPanel` and the `DiffView` it opens when a commit row is selected. */
+/** Hosts `HistoryPanel` and the `CommitDiffDialog` it opens when a commit row is selected. */
 export function HistoryPanelWithDiff({ projectId, open, onOpenChange, path, limit }: HistoryPanelWithDiffProperties) {
   const [diffCommit, setDiffCommit] = useState<CommitDto | null>(null);
 
@@ -44,14 +42,14 @@ export function HistoryPanelWithDiff({ projectId, open, onOpenChange, path, limi
         limit={limit}
         onSelectCommit={setDiffCommit}
       />
-      <DiffView
+      <CommitDiffDialog
         projectId={projectId}
         open={diffCommit !== null}
         onOpenChange={(nextOpen) => {
           if (!nextOpen) setDiffCommit(null);
         }}
-        from={diffCommit ? `${diffCommit.hash}^` : undefined}
-        to={diffCommit?.hash}
+        commit={diffCommit}
+        focus={path === undefined ? null : { path }}
       />
     </>
   );

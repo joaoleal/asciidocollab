@@ -15,6 +15,12 @@ describe('gitErrorResponse', () => {
     ['NoConflictInProgressError', 404, 'no_conflict_in_progress'],
     ['InvalidResolutionError', 422, 'validation_error'],
     ['RepositoryUnreachableError', 422, 'repository_unreachable'],
+    ['RemoteHostNotAllowedError', 422, 'remote_host_not_allowed'],
+    ['RemoteAddressNotPermittedError', 422, 'remote_address_not_permitted'],
+    ['UserDataCenterServersDisabledError', 422, 'datacenter_servers_disabled'],
+    ['NotBitbucketDataCenterServerError', 422, 'not_bitbucket_datacenter_server'],
+    ['RemoteRepositoryNotFoundError', 422, 'remote_repository_not_found'],
+    ['RemoteAccessDeniedError', 422, 'remote_access_denied'],
     ['AuthenticationFailedError', 401, 'authentication_failed'],
     ['RepositoryAlreadyConnectedError', 409, 'already_connected'],
     ['CommitAlreadyPushedError', 409, 'commit_already_pushed'],
@@ -26,6 +32,21 @@ describe('gitErrorResponse', () => {
     expect(typeof result.body.error.message).toBe('string');
     expect(result.body.error.message.length).toBeGreaterThan(0);
   });
+
+  test('describes an egress-policy refusal without naming any host or address', () => {
+    const result = gitErrorResponse('RemoteHostNotAllowedError');
+    expect(result.body.error.message).toBe("The server is not allowed to contact the remote repository's host");
+    expect(result.body.error.message).not.toMatch(/\d/);
+  });
+
+  test.each(['RemoteAddressNotPermittedError', 'UserDataCenterServersDisabledError', 'NotBitbucketDataCenterServerError'])(
+    'describes the Data Center server refusal %s without naming any host or address',
+    (name) => {
+      const message = gitErrorResponse(name).body.error.message;
+      expect(message).not.toMatch(/\d/);
+      expect(message).not.toMatch(/https?:/);
+    },
+  );
 
   test('maps an unknown error name to a generic 500', () => {
     const result = gitErrorResponse('SomeNoveltyError');

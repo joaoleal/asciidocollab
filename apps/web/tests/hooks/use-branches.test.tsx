@@ -205,7 +205,7 @@ describe('useBranches switchBranch', () => {
 
     await waitFor(() => expect(result.current.confirmOpen).toBe(true));
     expect(result.current.confirmBranchName).toBe('dev');
-    expect(result.current.confirmCode).toBe('uncommitted_changes');
+    expect(result.current.confirmCodes).toEqual(['uncommitted_changes']);
     expect(result.current.switchMessage).toBeNull();
     expect(result.current.switchPending).toBe(false);
     expect(mockGetGitOperation).not.toHaveBeenCalled();
@@ -223,7 +223,26 @@ describe('useBranches switchBranch', () => {
     });
 
     await waitFor(() => expect(result.current.confirmOpen).toBe(true));
-    expect(result.current.confirmCode).toBe('open_files_need_confirm');
+    expect(result.current.confirmCodes).toEqual(['open_files_need_confirm']);
+  });
+
+  test('carries every condition the refusal lists into the confirm dialog, so one confirmation covers them all', async () => {
+    mockCheckoutBranch.mockRejectedValueOnce(
+      new ApiError(409, 'uncommitted_changes', 'both', undefined, {
+        requiredConfirmations: ['uncommitted_changes', 'open_files_need_confirm'],
+      }),
+    );
+    const { result } = renderHook(() => useBranches('proj1', jest.fn()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => {
+      result.current.switchBranch('dev');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(result.current.confirmOpen).toBe(true));
+    expect(result.current.confirmCodes).toEqual(['uncommitted_changes', 'open_files_need_confirm']);
   });
 
   test('surfaces any other refusal as an error message, not the confirm dialog', async () => {
@@ -273,7 +292,7 @@ describe('useBranches switchBranch', () => {
     act(() => result.current.closeConfirm());
     expect(result.current.confirmOpen).toBe(false);
     expect(result.current.confirmBranchName).toBeNull();
-    expect(result.current.confirmCode).toBeNull();
+    expect(result.current.confirmCodes).toEqual([]);
   });
 });
 
@@ -300,6 +319,24 @@ describe('useBranches polling outcomes', () => {
     });
     expect(mockGetGitOperation.mock.calls.length).toBe(callsAtPause);
     expect(onSucceeded).not.toHaveBeenCalled();
+  });
+
+  test('clearSwitchMessage drops the paused message once the conflict it announced is settled elsewhere', async () => {
+    mockGetGitOperation.mockResolvedValue({ id: 'op1', kind: 'BRANCH_SWITCH', state: 'AWAITING_CONFLICT', progress: 50, errorCode: null, driftSummary: null });
+    const { result } = renderHook(() => useBranches('proj1', jest.fn()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await startSwitch(result);
+    await waitFor(() =>
+      expect(result.current.switchMessage).toEqual({
+        tone: 'neutral',
+        text: 'Branch switch paused — conflicts need resolving.',
+      }),
+    );
+
+    act(() => result.current.clearSwitchMessage());
+
+    expect(result.current.switchMessage).toBeNull();
   });
 
   // A paused switch deliberately never fires `onSucceeded`, but SOMETHING has to tell the caller to

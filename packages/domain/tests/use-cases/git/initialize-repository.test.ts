@@ -160,8 +160,60 @@ describe('InitializeRepositoryUseCase', () => {
     expect(harness.commandRunner.initializeAndPublishCalls[0].input).toEqual({
       remoteUrl: REMOTE_URL,
       token: TOKEN,
+      username: 'x-access-token',
       branch: 'trunk',
     });
+  });
+
+  const DATA_CENTER_SERVER = 'https://bitbucket.corp.example';
+  const DATA_CENTER_REMOTE = `${DATA_CENTER_SERVER}/scm/PROJ/repo.git`;
+
+  test.each([
+    ['bitbucket-datacenter', 'jsmith', 'jsmith'],
+    ['bitbucket-datacenter', undefined, 'x-token-auth'],
+    ['bitbucket', 'jsmith', 'x-token-auth'],
+    ['gitlab', undefined, 'oauth2'],
+  ])('publishes to a %s remote (account username %j) presenting the token as %s', async (provider, accountUsername, expected) => {
+    const harness = await buildHarness('owner');
+    await seedPlaceholderRepository(harness.gitRepositoryRepo);
+    seedSuccess(harness.commandRunner);
+    const dataCenter = provider === 'bitbucket-datacenter';
+
+    await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      operationId: OPERATION_ID,
+      provider,
+      remoteUrl: dataCenter ? DATA_CENTER_REMOTE : REMOTE_URL,
+      token: TOKEN,
+      accountUsername,
+      serverUrl: DATA_CENTER_SERVER,
+    });
+
+    expect(harness.commandRunner.initializeAndPublishCalls.map((call) => call.input.username)).toEqual([expected]);
+    expect(harness.commandRunner.initializeAndPublishCalls.map((call) => call.input.serverUrl)).toEqual([
+      dataCenter ? DATA_CENTER_SERVER : undefined,
+    ]);
+  });
+
+  test('refuses a Bitbucket Data Center remote outside the named server before publishing', async () => {
+    const harness = await buildHarness('owner');
+    await seedPlaceholderRepository(harness.gitRepositoryRepo);
+    seedSuccess(harness.commandRunner);
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      operationId: OPERATION_ID,
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://elsewhere.example/scm/PROJ/repo.git',
+      token: TOKEN,
+      serverUrl: DATA_CENTER_SERVER,
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+    expect(harness.commandRunner.initializeAndPublishCalls).toHaveLength(0);
   });
 
   test('a non-OWNER (editor) is denied with InsufficientRoleError, audited, and nothing is called or updated', async () => {

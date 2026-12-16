@@ -29,13 +29,49 @@ function stripSection(content: string, beginMarker: string, endMarker: string): 
 }
 
 /**
+ * Reads back the contents BETWEEN one delimited section's markers, or null when the section (or its
+ * closing marker) is absent. The counterpart to {@link stripSection}: it is what lets a caller that
+ * does NOT know the project's current patterns carry the user block already in the file forward
+ * verbatim instead of regenerating it as empty.
+ */
+function readSection(content: string, beginMarker: string, endMarker: string): string | null {
+  const beginIndex = content.indexOf(beginMarker);
+  if (beginIndex === -1) return null;
+  const endIndex = content.indexOf(endMarker, beginIndex);
+  if (endIndex === -1) return null;
+  return content.slice(beginIndex + beginMarker.length, endIndex);
+}
+
+/**
+ * Resolves the lines the user section is rebuilt from, one trimmed non-empty pattern per entry.
+ * `userPatterns` carries the caller's knowledge of the project's patterns, and the three states are
+ * deliberately distinct (see {@link buildManagedGitignore}): a string or an explicit null replaces
+ * the section, while `undefined` — "the caller does not know them" — re-derives it from the block
+ * already in `existingContent`, so an unknowing caller can never empty it.
+ */
+function resolveUserLines(existingContent: string, userPatterns: string | null | undefined): string[] {
+  const source = userPatterns === undefined ? readSection(existingContent, USER_BEGIN, USER_END) : userPatterns;
+  return (source ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+/**
  * Builds the full contents of the working tree's managed `.gitignore`, merging three things:
  *
  * 1. The **managed section** — always exactly {@link MANAGED_GITIGNORE_ENTRIES}, rebuilt fresh
  *    every call. Never editable by a project member; any hand-edit inside its markers is
  *    discarded on the next regeneration.
  * 2. The **user section** — the project owner's current maintainer-editable patterns (as
- *    persisted on the project), rebuilt fresh from `userPatterns` every call.
+ *    persisted on the project), rebuilt fresh from `userPatterns` every call. `userPatterns` is
+ *    THREE-STATE, and the distinction is a never-lose-work one: a string replaces the section with
+ *    those patterns; an explicit `null` means the project genuinely has none recorded, so the
+ *    section is rebuilt empty (the owner's own recorded state — clearing patterns through the API
+ *    really does clear them here); `undefined` means the CALLER DOES NOT KNOW the project's
+ *    patterns, and the section already in `existingContent` is carried forward verbatim rather than
+ *    regenerated as empty. Passing `null` for "unknown" is exactly the defect that silently emptied
+ *    a populated user block, so an unknowing caller must pass `undefined`.
  * 3. **Everything else** — any content in `existingContent` outside both marker blocks (for
  *    example a plain `.gitignore` that predates this mechanism, or lines a maintainer added
  *    outside the markers directly). Preserved byte-for-byte across regenerations.
@@ -46,20 +82,21 @@ function stripSection(content: string, beginMarker: string, endMarker: string): 
  *
  * @param existingContent - The working tree's current `.gitignore` contents, or null/empty if
  *   none exists yet.
- * @param userPatterns - The project's current maintainer-editable patterns (one per line), or
- *   null/empty when none are set.
+ * @param userPatterns - The project's current maintainer-editable patterns (one per line), null
+ *   when the project has none recorded, or undefined when the caller cannot read them (which
+ *   preserves whatever user block the file already holds).
  * @returns The full `.gitignore` contents to write.
  */
-export function buildManagedGitignore(existingContent: string | null, userPatterns: string | null): string {
+export function buildManagedGitignore(
+  existingContent: string | null,
+  userPatterns: string | null | undefined,
+): string {
   const withoutManaged = stripSection(existingContent ?? '', MANAGED_BEGIN, MANAGED_END);
   const preserved = stripSection(withoutManaged, USER_BEGIN, USER_END).trim();
 
   const managedBlock = [MANAGED_BEGIN, ...MANAGED_GITIGNORE_ENTRIES, MANAGED_END].join('\n');
 
-  const userLines = (userPatterns ?? '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+  const userLines = resolveUserLines(existingContent ?? '', userPatterns);
   const userBlock = [USER_BEGIN, ...userLines, USER_END].join('\n');
 
   const sections = [managedBlock, userBlock];
@@ -75,10 +112,15 @@ export function buildManagedGitignore(existingContent: string | null, userPatter
  * patterns and preserving any other existing content (see {@link buildManagedGitignore}).
  *
  * @param cwd - The working tree to write into (see `resolveWorkingTreePath`).
- * @param userPatterns - The project's current maintainer-editable patterns, or null when none are
- *   set.
+ * @param userPatterns - The project's current maintainer-editable patterns, null when the project
+ *   has none recorded, or undefined when the caller cannot read them — the three states
+ *   {@link buildManagedGitignore} documents; `undefined` preserves the user block already in the
+ *   file instead of emptying it.
  */
-export async function writeManagedGitignore(cwd: string, userPatterns: string | null): Promise<void> {
+export async function writeManagedGitignore(
+  cwd: string,
+  userPatterns: string | null | undefined,
+): Promise<void> {
   const gitignorePath = path.join(cwd, '.gitignore');
 
   let existing: string | null = null;

@@ -15,6 +15,16 @@ export interface GitCredentialRecord {
   readonly encryptedToken: string;
   /** A short, non-sensitive fragment of the token for display purposes, or null if none. */
   readonly tokenHint: string | null;
+  /**
+   * The account username stored with the token, or null when the provider takes none (see
+   * `GitProvider.acceptsAccountUsername`). Not a secret, but never logged.
+   */
+  readonly accountUsername: string | null;
+  /**
+   * The Bitbucket Data Center server base URL the connection named, or null for every provider that
+   * takes none (see `GitProvider.serverUrlFor`). Not a secret.
+   */
+  readonly serverUrl: string | null;
 }
 
 /**
@@ -34,6 +44,17 @@ export interface GitCredentialSaveInput {
   readonly provider: GitProvider;
   /** The user who saved (created or most recently rotated) this credential. */
   readonly createdByUserId: UserId;
+  /**
+   * The account username the token is presented with, already normalized by
+   * `GitProvider.accountUsernameFor` — null (or omitted) when the provider takes none. Stored as-is
+   * (it is not a secret) and replaced on every save, so a rotation that omits it clears it.
+   */
+  readonly accountUsername?: string | null;
+  /**
+   * The server base URL, already normalized by `GitProvider.serverUrlFor` — null (or omitted) when
+   * the provider takes none. Replaced on every save, so a rotation must carry the stored one forward.
+   */
+  readonly serverUrl?: string | null;
 }
 
 /**

@@ -44,7 +44,7 @@ also records the hardening applied and the limitations accepted deliberately.
 | Real-time CRDT          | Yjs                                                                                                       |
 | Collaboration server    | Hocuspocus 4 (standalone native-ESM process, `apps/collab`)                                               |
 | PDF generation          | Asciidoctor-PDF via ruby.wasm — in-browser Web Worker, no server (`packages/asciidoc-pdf`)                |
-| Git repository sync     | `git`/`git-lfs` CLI in a dedicated worker (`apps/git-worker`); GitHub/GitLab/Bitbucket via token or OAuth |
+| Git repository sync     | `git`/`git-lfs` CLI in a dedicated worker (`apps/git-worker`); GitHub/GitLab/Bitbucket Cloud/Bitbucket Data Center via token or OAuth (no OAuth for Data Center) |
 | Database                | PostgreSQL via Prisma ORM                                                                                 |
 | Auth                    | Passport.js + passport-saml (local + SAML 2.0 + Entra ID)                                                 |
 | Email                   | Nodemailer (SMTP)                                                                                         |
@@ -92,7 +92,7 @@ asciidocollab/
 │   │           ├── projects/       # file-tree (GET/POST/PATCH/DELETE), file-content,
 │   │           │   │               # events (SSE), members, assets, users-search
 │   │           │   └── git/        # connect, initialize, commit, pull, push, branches,
-│   │           │                   # history, blame, diff, conflicts, undo
+│   │           │                   # history, blame, diff, changes, file-diff, conflicts, undo, fetch
 │   │           ├── internal/       # collab-auth: GET /internal/collab/auth/{document,presence}
 │   │           ├── git/            # import, oauth-callback, oauth-providers
 │   │           └── ...             # auth, admin, user, health, keybindings routes
@@ -109,7 +109,8 @@ asciidocollab/
 │           ├── git/                # run-git-command (secure -c config), merge-conflict-ops,
 │           │                       # backup-references (refs/adc/undo/*), remote/local read ops
 │           ├── undo-reference-sweeper.ts   # belt-and-braces prune of orphaned undo refs
-│           └── remote-refresh-scheduler.ts # background remote FETCH + undo-ref sweep scheduling
+│           ├── remote-refresh-scheduler.ts # background remote FETCH + undo-ref sweep scheduling
+│           └── webhooks/           # provider REST client + per-provider webhook registrars
 ├── packages/
 │   ├── domain/                     # Entities, use cases, ports — zero external deps
 │   │   └── src/
@@ -584,12 +585,43 @@ global `-c` config (no cross-host HTTP redirects, a closed protocol allowlist, c
 `core.symlinks=false`). Git sync is **not** in `docker/docker-compose.prod.yml` — self-hosters add the service
 themselves (`docker/git-worker-egress-policy.md`).
 
+**Live remote updates = provider webhooks, polling as fallback:** the worker registers a push
+webhook per connected repository (only it may call a provider API: `src/webhooks/provider-api-client.ts`
+applies the remote allowlist, the SSRF check on the API host, no redirects, a timeout). Per-provider
+behaviour is one `ProviderWebhookApi` description each (`src/webhooks/provider-webhook-apis.ts`) on
+the worker side and one `WebhookProviderAdapter` (verifier + parser) each in
+`packages/infrastructure/src/services/git-webhooks/`. Add a provider there, not with a switch.
+Registration is reconciled on every scheduler sweep (`EnsureRepositoryWebhookUseCase`); the id and
+encrypted secret are saved **before** the provider call so an immediate ping verifies. The public
+`POST /api/git/webhooks/:provider/:webhookId` verifies the raw body (never re-serialize it: the HMAC
+covers the exact bytes), answers one uniform `401` for every refusal, and only **records**
+`refreshRequestedAt`; the scheduler turns that into one coalesced FETCH on its next sweep. Do not
+enqueue from the API, because the request would be lost while the project is busy. An `ACTIVE`
+webhook moves the repository to the safety-net interval. Webhooks stay off until the worker's
+`ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` is set. Provider calls use Node `fetch`, which ignores
+`HTTPS_PROXY` without `NODE_USE_ENV_PROXY=1` (`docker/git-worker-egress-policy.md`). Guided OAuth
+asks for the webhook-management scope by default so OAuth connections get webhooks too; the
+per-provider defaults (git scopes and webhook scopes listed apart) are `GIT_OAUTH_PROVIDER_DEFAULTS`
+in `apps/api/src/config/schema-git.ts` — GitHub's `repo` already covers hooks, GitLab adds `api`,
+Bitbucket Cloud adds `webhook`.
+
 **Git single-flight = project write-lock:** At most one *active* `GitOperation` may exist per project. Enforced by a
 partial `UNIQUE` index on `projectId` scoped to the non-terminal states (`QUEUED`/`RUNNING`/`AWAITING_CONFLICT`) —
 hand-authored raw SQL because Prisma 7's DSL cannot express a partial unique index, and invisible to the migration-drift
 gate by design (see `packages/infrastructure/src/persistence/git/git-operation-active-op-unique-index.sql`; do not "fix"
-it into the schema DSL). `PrismaGitOperationRepository#withGuard` backstops synchronous callers with a `SERIALIZABLE`
-transaction. The state machine (single source of truth: `GIT_OPERATION_LEGAL_TRANSITIONS` in the domain port) is
+it into the schema DSL). `PrismaGitOperationRepository#withGuard` backstops synchronous callers (which hold no
+`GitOperation` row) with a per-project **lease row** in `GitProjectLock` (`PrismaGitProjectLock`, PK `projectId`) held
+for the whole guarded action; `enqueue` takes the same lease around its insert, so neither a second guard nor a queued op
+can start meanwhile, from any process. The lease is typed Prisma only (insert = acquire, PK conflict = busy, conditional
+`updateMany` = renew / take over an expired lease, conditional `deleteMany` = release) and holds **no DB transaction**
+while the action does git/network work; a crashed holder blocks its project for one lease lifetime (30 s default),
+renewed every 5 s while the action runs. Never guard by locking a ROW the action may write (the old `SERIALIZABLE`
+`GitRepository` "self-touch" did, and every action that wrote that row — disconnect, undo — deadlocked on its own guard
+until Prisma's 30 s P2028), and don't bring back the advisory lock that replaced it: it needed raw SQL the architecture
+constitution only allows for `claimNextQueued`, and it held a transaction open for the whole action. A "guard"
+`GitOperation` row was evaluated and rejected: it needs a kind and a `triggeredByUserId` the guard has no value for, and
+it would surface through `findActiveOperation` (the web's git-activity read) and the stale-`RUNNING` reclaim in
+`claimNextQueued`. The state machine (single source of truth: `GIT_OPERATION_LEGAL_TRANSITIONS` in the domain port) is
 `QUEUED → RUNNING → {SUCCEEDED, FAILED, ABORTED, AWAITING_CONFLICT}`, and `AWAITING_CONFLICT → RUNNING`;
 `QUEUED → RUNNING` is `claimNextQueued`'s job, not `transition`'s.
 
@@ -606,10 +638,35 @@ ways: `MergeConflictOps` inline-prunes the others as it pins a new one, and the 
 `src/undo-reference-sweeper.ts`) reclaims stragglers a crash left behind — both reading the single listing in
 `backup-references.ts`. Captured conflict blobs and pre-operation undo snapshots live off-tree under
 `ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT`, which **must be a sibling of the project working trees, never nested inside one
-** — a pull's cleanup runs `git clean -fdx` and would otherwise delete it. The web side drives all of this through
+** — a pull/switch stages all working-tree content (it would be committed) and an import replaces the tree (it would be
+deleted). **The working tree is the live content store, so nothing may reset or clean it**: the per-job scrub
+(`recoverInterruptedGitState`, `apps/git-worker/src/git/working-tree.ts`) only removes stale locks and aborts a crashed
+job's merge/stash-pop; a pull or switch shelves ALL uncommitted content (`stageAllProjectContent`) into a commit the
+backup ref pins, then re-applies it as uncommitted work (autostash — no service commit is made). The web side drives all of this through
 `use-project-git.ts` (undo/inline-undo state), `use-conflicts.ts`/`use-pull.ts`, `editor-status-banners.tsx`, and
-`describe-drift.ts`; provider token-doc links (GitHub/GitLab/Bitbucket) render in the connect and import dialogs via
+`describe-drift.ts`; provider token-doc links (GitHub/GitLab/Bitbucket Cloud/Bitbucket Data Center) render in the connect and import dialogs via
 `components/git/token-doc-link.tsx`.
+
+**Git providers are strategies, not switches:** everything provider-specific sits behind one per-provider object
+— the domain's `GitProviderStrategy` (`value-objects/project/git-provider-strategies.ts`: display name, the
+username git sends, whether an account username is accepted) and the web's presentation descriptor
+(`apps/web/src/lib/git/git-provider-descriptors.ts`: label, icon, URL placeholder, token guide, username field,
+URL auto-detection). `bitbucket` is Bitbucket Cloud (kept for existing rows); `bitbucket-datacenter` is
+self-hosted Data Center, whose personal HTTP access tokens need the owner's username
+(`GitCredential.accountUsername`) — every other token authenticates with a fixed username. Add a provider (or a
+per-provider capability such as webhooks) there, never as a new `switch` on the provider name. Prisma's enum
+spelling is mapped explicitly in `persistence/git/git-provider-column.ts`.
+
+**Data Center server per connection:** a `bitbucket-datacenter` connection names its own server
+(`GitCredential.serverUrl`, validated by the strategy's `serverUrlFor` / `normalizeDataCenterServerUrl`;
+the remote must be `/scm/PROJECT/repo` under it). The worker reaches it without the egress allowlist
+only through `apps/git-worker/src/git/remote-egress-guard.ts`, which re-validates the stored value,
+resolves once, refuses loopback/link-local/metadata/multicast/reserved and admin deny CIDRs
+(`classifyUserServerAddress` in `egress-allowlist.ts`), probes the unauthenticated
+`/rest/api/1.0/application-properties` (`bitbucket-server-probe.ts`), and pins the vetted address
+(git `http.curloptResolve`; REST through `pinned-https.ts`). Every git call that carries a credential
+must pass the pin config the guard returns: drop it and DNS rebinding is open again. The admin switch is
+`ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS`, and the residual risk is written up in `CONFIGURATION.md`.
 
 **HTML preview:** Asciidoctor.js runs in a dedicated Web Worker (`apps/web/src/workers/asciidoc-render.worker.ts`) and
 auto-renders on a debounce (`PREVIEW_DEBOUNCE_MS`, 1500 ms) so typing never blocks the editor thread — there is no

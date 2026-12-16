@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, cleanupProject } from './helpers/test-project';
 import { openFileInEditor, typeInEditor } from './helpers/review';
-import { createFileViaUi, createProjectViaUi, initializeViaUi, requireRemote } from './helpers/git';
+import { createFileViaUi, createProjectViaUi, initializeViaUi, requireEmptyRemote } from './helpers/git';
 
 // The full round trip (the second test below) requires a real, reachable, WRITABLE test git remote
 // (GIT_E2E_REMOTE_URL / GIT_E2E_REMOTE_TOKEN / optionally GIT_E2E_REMOTE_PROVIDER — see
@@ -55,7 +55,7 @@ test.describe('Git initialize — turning an existing project\'s files into a br
   test('publishing an existing project through "Initialize & publish" connects it to the test remote', async ({
     page,
   }) => {
-    const remote = requireRemote();
+    const remote = requireEmptyRemote('e2e-initialize');
     const branch = `e2e-initialize-${Date.now()}`;
 
     await createFileViaUi(page, 'initialize.adoc');

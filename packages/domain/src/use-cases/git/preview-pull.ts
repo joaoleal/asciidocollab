@@ -21,6 +21,7 @@ import type { RepositoryUnreachableError } from '../../errors/git/repository-unr
 import type { AuthenticationFailedError } from '../../errors/git/authentication-failed';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
 import type { GitCommandFailedError } from '../../errors/git/git-command-failed';
+import { serverUrlField } from './git-credential-identity';
 
 /**
  * Everything `PreviewPullUseCase.execute` needs to preview what pulling a project's current branch
@@ -38,6 +39,16 @@ export interface PreviewPullInput {
    * `GitCommandRunner.previewPull` and never persisted or logged here.
    */
   readonly token: string;
+  /**
+   * The account username stored with the credential (a Bitbucket Data Center personal token's
+   * owner), or null/omitted when there is none; ignored by providers that take no account username.
+   */
+  readonly accountUsername?: string | null;
+  /**
+   * The Bitbucket Data Center server base URL stored with the credential, or null/omitted when there
+   * is none; forwarded so the runner may reach that user-named server.
+   */
+  readonly serverUrl?: string | null;
   /** The branch to preview. Defaults to the project's current branch when omitted. */
   readonly branch?: string;
   /** Request origin, captured into audit metadata for a denial. */
@@ -119,6 +130,8 @@ export class PreviewPullUseCase {
     const previewResult = await this.commandRunner.previewPull(input.projectId, {
       remoteUrl: repository.remoteUrl,
       token: input.token,
+      username: repository.provider.credentialUsername(input.accountUsername),
+      ...serverUrlField(input.serverUrl),
       branch: input.branch ?? repository.currentBranch,
     });
     if (!previewResult.success) return previewResult;
@@ -133,6 +146,7 @@ export class PreviewPullUseCase {
       hash: commit.hash,
       message: commit.message,
       authorUserId: authorUserIdByEmail.get(commit.authorEmail),
+      authorName: commit.authorName,
       authoredAt: commit.authoredAt,
     }));
 

@@ -48,3 +48,17 @@ describe('PdfExportButton', () => {
     expect(onExport).not.toHaveBeenCalled();
   });
 });
+
+describe('PdfExportButton in the compact header', () => {
+  test('keeps its name and tooltip when the label collapses to the icon', () => {
+    render(<PdfExportButton onExport={jest.fn()} isExporting={false} compact />);
+    const button = screen.getByRole('button', { name: 'Export to PDF' });
+    expect(button).toHaveAttribute('title', 'Export to PDF');
+  });
+
+  test('puts the full progress text in the tooltip while exporting', () => {
+    render(<PdfExportButton onExport={jest.fn()} isExporting compact />);
+    const status = screen.getByRole('status');
+    expect(screen.getByRole('button')).toHaveAttribute('title', status.textContent);
+  });
+});

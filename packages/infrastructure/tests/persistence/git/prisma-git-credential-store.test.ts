@@ -83,6 +83,30 @@ describe('PrismaGitCredentialStore', () => {
     expect(row.encryptedToken).not.toBe('token');
   });
 
+  it('round-trips a Bitbucket Data Center credential and its account username through the real table', async () => {
+    const { project, owner } = await setupProjectAndUser();
+
+    await store.save(project.id, {
+      token: 'bbdc-token-9876',
+      provider: GitProvider.create('bitbucket-datacenter'),
+      createdByUserId: owner.id,
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.corp.example/bb',
+    });
+
+    const row = await client.gitCredential.findUniqueOrThrow({ where: { projectId: project.id.value } });
+    expect(row.provider).toBe('BITBUCKET_DATACENTER');
+    expect(row.accountUsername).toBe('jsmith');
+    expect(row.serverUrl).toBe('https://bitbucket.corp.example/bb');
+    const decrypted = await store.loadDecrypted(project.id);
+    expect(decrypted).toEqual({
+      token: 'bbdc-token-9876',
+      tokenHint: '9876',
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.corp.example/bb',
+    });
+  });
+
   it('returns null for a project with no stored credential', async () => {
     const { project } = await setupProjectAndUser();
 
@@ -153,7 +177,7 @@ describe('PrismaGitCredentialStore', () => {
 
       const decrypted = await store.loadDecrypted(project.id);
 
-      expect(decrypted).toEqual({ token: 'ghp_workerToken', tokenHint: 'oken' });
+      expect(decrypted).toEqual({ token: 'ghp_workerToken', tokenHint: 'oken', accountUsername: null, serverUrl: null });
     });
 
     it('returns null when the project has no stored credential', async () => {

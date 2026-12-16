@@ -243,8 +243,10 @@ describe('UndoPullUseCase', () => {
 
     expect(result).toEqual({ success: true, value: { operationId, headCommit: PRE_OP_HEAD } });
 
+    // An operation awaiting conflict resolution landed nothing, so the restore must measure its
+    // reversal from the pre-operation content rather than from whatever the tree held meanwhile.
     expect(harness.commandRunner.restoreToSnapshotCalls).toEqual([
-      { projectId: PROJECT_ID, input: { operationId } },
+      { projectId: PROJECT_ID, input: { operationId, landed: false } },
     ]);
     expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES);
 
@@ -274,7 +276,7 @@ describe('UndoPullUseCase', () => {
     // kind-agnostic, so a switch's `preOpHead` (its pre-switch source-branch tip) is honored exactly
     // like a pull's.
     expect(harness.commandRunner.restoreToSnapshotCalls).toEqual([
-      { projectId: PROJECT_ID, input: { operationId } },
+      { projectId: PROJECT_ID, input: { operationId, landed: false } },
     ]);
     expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES);
 
@@ -368,6 +370,10 @@ describe('UndoPullUseCase', () => {
     const result = await harness.useCase.execute(undoInput());
 
     expect(result).toEqual({ success: true, value: { operationId, headCommit: PRE_OP_HEAD } });
+    // A succeeded operation's change-set was landed, so its reversal is measured against the tree.
+    expect(harness.commandRunner.restoreToSnapshotCalls).toEqual([
+      { projectId: PROJECT_ID, input: { operationId, landed: true } },
+    ]);
     expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES);
 
     // No synthetic UNDO_PULL row is minted; the original pull operation stays SUCCEEDED.
@@ -398,7 +404,7 @@ describe('UndoPullUseCase', () => {
 
     expect(result).toEqual({ success: true, value: { operationId, headCommit: PRE_OP_HEAD } });
     expect(harness.commandRunner.restoreToSnapshotCalls).toEqual([
-      { projectId: PROJECT_ID, input: { operationId } },
+      { projectId: PROJECT_ID, input: { operationId, landed: true } },
     ]);
     expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES);
 
@@ -433,7 +439,7 @@ describe('UndoPullUseCase', () => {
     // than inspecting only the newest op and refusing as nothing to undo.
     expect(result).toEqual({ success: true, value: { operationId: pullOperationId, headCommit: PRE_OP_HEAD } });
     expect(harness.commandRunner.restoreToSnapshotCalls).toEqual([
-      { projectId: PROJECT_ID, input: { operationId: pullOperationId } },
+      { projectId: PROJECT_ID, input: { operationId: pullOperationId, landed: true } },
     ]);
     expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES);
     expect(harness.conflictStageStore.clearedOperationIds).toContainEqual(pullOperationId);

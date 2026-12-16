@@ -1,6 +1,3 @@
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import {
   GitCommandFailedError,
   type ConflictStageStore,
@@ -10,6 +7,7 @@ import {
   type Result,
 } from '@asciidocollab/domain';
 import { FilesystemConflictStageStore } from '../../src/git/filesystem-conflict-stage-store.js';
+import { createTestTemporaryDirectory } from './temporary-directory.js';
 
 /** The one store operation a {@link FailingConflictStageStore} refuses to perform. */
 export type FailingStoreOperation = 'writeSnapshot' | 'writeStages' | 'readSnapshot';
@@ -51,7 +49,7 @@ export class FailingConflictStageStore implements ConflictStageStore {
     failing: FailingStoreOperation,
     failFromOccurrence = 1,
   ): Promise<FailingConflictStageStore> {
-    const root = await mkdtemp(path.join(tmpdir(), 'git-worker-test-failing-conflict-store-'));
+    const root = await createTestTemporaryDirectory('git-worker-test-failing-conflict-store-');
     return new FailingConflictStageStore(new FilesystemConflictStageStore(root), failing, failFromOccurrence);
   }
 

@@ -79,8 +79,10 @@ const withHtml = () =>
 // nodes, read back as markup so these allow-list expectations can be stated as text. That the two
 // shapes reach the same verdict is proved separately, against payloads, in the hook's sanitizer suite.
 const sanitizePreviewHtml = (html: string) => {
+  const fragment = DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true });
+  if (fragment === null) throw new TypeError('DOMPurify could not parse the preview markup');
   const holder = document.createElement('div');
-  holder.append(DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true }));
+  holder.append(fragment);
   return holder.innerHTML;
 };
 

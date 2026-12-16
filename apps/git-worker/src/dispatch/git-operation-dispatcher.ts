@@ -38,13 +38,13 @@ export const UNHANDLED_GIT_OPERATION_KIND_ERROR_CODE = 'UNHANDLED_GIT_OPERATION_
 export const GIT_OPERATION_HANDLER_FAILED_ERROR_CODE = 'GIT_OPERATION_HANDLER_FAILED';
 
 /**
- * Safe, typed error code recorded when the run loop's per-job clean-start step
- * (`ensureCleanWorkingTree`) throws, before a handler ever runs. Failing the job immediately
- * with this code — rather than leaving it stuck `RUNNING` for the stale-heartbeat sweep to
- * eventually reclaim — keeps a working tree that can't be cleaned from becoming a silent,
- * repeatedly-retried poison item on the work-list.
+ * Safe, typed error code recorded when the run loop's per-job working-tree recovery step
+ * (`recoverInterruptedGitState`: stale locks, an interrupted merge) throws, before a handler ever
+ * runs. Failing the job immediately with this code — rather than leaving it stuck `RUNNING` for the
+ * stale-heartbeat sweep to eventually reclaim — keeps a working tree that can't be recovered from
+ * becoming a silent, repeatedly-retried poison item on the work-list.
  */
-export const ENSURE_CLEAN_WORKING_TREE_FAILED_ERROR_CODE = 'ENSURE_CLEAN_WORKING_TREE_FAILED';
+export const WORKING_TREE_RECOVERY_FAILED_ERROR_CODE = 'WORKING_TREE_RECOVERY_FAILED';
 
 /**
  * Dispatches a claimed operation to the handler registered for its `kind` in `registry`.

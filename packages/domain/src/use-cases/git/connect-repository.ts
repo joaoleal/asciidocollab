@@ -2,7 +2,6 @@ import { randomUUID } from 'crypto';
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { GitRepositoryId } from '../../value-objects/ids/git-repository-id';
-import { GitProvider } from '../../value-objects/project/git-provider';
 import { GitRepository } from '../../entities/git-repository';
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
 import { GitCredentialStore } from '../../ports/git/git-credential-store';
@@ -26,6 +25,7 @@ import type { GitOperationInProgressError } from '../../errors/git/git-operation
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
 import type { InsufficientRoleError } from '../../errors/git/insufficient-role';
 import { requireGitRole } from './git-role-guard';
+import { GitCredentialIdentity, resolveGitCredentialIdentity, serverUrlField } from './git-credential-identity';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
 import { recordAuditSuccess } from '../audit-recording';
@@ -47,12 +47,22 @@ export interface ConnectRepositoryInput {
   readonly actorId: UserId;
   /** The project to connect. */
   readonly projectId: ProjectId;
-  /** The git hosting provider, e.g. `'github'`, `'gitlab'`, or `'bitbucket'`. */
+  /** The git hosting provider: `'github'`, `'gitlab'`, `'bitbucket'` (Cloud), or `'bitbucket-datacenter'`. */
   readonly provider: string;
   /** The remote repository's URL. */
   readonly remoteUrl: string;
   /** The plaintext access token to authenticate with. Encrypted before storage, never persisted as-is. */
   readonly token: string;
+  /**
+   * The account username a Bitbucket Data Center personal token belongs to. Ignored (and not stored)
+   * for every provider that does not take one; blank means a project/repository token.
+   */
+  readonly accountUsername?: string | null;
+  /**
+   * The Bitbucket Data Center server base URL the repository lives on. Required for
+   * `bitbucket-datacenter` (the remote must be an `/scm/` URL under it); ignored otherwise.
+   */
+  readonly serverUrl?: string | null;
   /** The branch to check out initially. Defaults to `'main'` when omitted. */
   readonly branch?: string;
   /** Request origin, captured into audit metadata. */
@@ -101,7 +111,8 @@ export class ConnectRepositoryUseCase {
    * @param input - The acting user, the project, and the remote/credential to connect.
    * @returns The created repository link on success; a typed refusal otherwise —
    *   {@link InsufficientRoleError} when the actor is not the project's OWNER, a
-   *   {@link ValidationError} for an unrecognized provider or malformed remote URL,
+   *   {@link ValidationError} for an unrecognized provider, an unusable account username, or a
+   *   malformed remote URL,
    *   {@link RepositoryAlreadyConnectedError} when the project already has a repository link,
    *   {@link RepositoryUnreachableError}/{@link AuthenticationFailedError} when the remote check
    *   fails, or {@link GitOperationInProgressError} when another git action is already in flight
@@ -123,13 +134,8 @@ export class ConnectRepositoryUseCase {
     );
     if (!roleCheck.success) return roleCheck;
 
-    let provider: GitProvider;
-    try {
-      provider = GitProvider.create(input.provider);
-    } catch (error) {
-      if (error instanceof DomainError) return { success: false, error };
-      throw error;
-    }
+    const identity = resolveGitCredentialIdentity(input.provider, input.accountUsername, input.serverUrl, input.remoteUrl);
+    if (!identity.success) return identity;
 
     if (!VALID_REMOTE_URL_PATTERN.test(input.remoteUrl)) {
       return {
@@ -147,7 +153,7 @@ export class ConnectRepositoryUseCase {
     }
 
     const guarded = await this.gitOperationRepo.withGuard(input.projectId, () =>
-      this.connectWhileGuarded(input, provider),
+      this.connectWhileGuarded(input, identity.value),
     );
     // `withGuard` wraps the inner Result in its own Result (its failure is
     // `GitOperationInProgressError`, a peer of the inner step's own refusals) — unwrap so callers
@@ -161,11 +167,14 @@ export class ConnectRepositoryUseCase {
    */
   private async connectWhileGuarded(
     input: ConnectRepositoryInput,
-    provider: GitProvider,
+    identity: GitCredentialIdentity,
   ): Promise<Result<ConnectRepositoryResult, DomainError>> {
+    const { provider } = identity;
     const accessCheck = await this.commandRunner.checkRemoteAccess({
       remoteUrl: input.remoteUrl,
       token: input.token,
+      username: identity.username,
+      ...serverUrlField(identity.serverUrl),
     });
     if (!accessCheck.success) return accessCheck;
 
@@ -175,6 +184,8 @@ export class ConnectRepositoryUseCase {
       token: input.token,
       provider,
       createdByUserId: input.actorId,
+      accountUsername: identity.accountUsername,
+      serverUrl: identity.serverUrl,
     });
 
     const repository = new GitRepository(
@@ -214,7 +225,7 @@ export class ConnectRepositoryUseCase {
         action: AUDIT_GIT_REPOSITORY_CONNECTED,
         resourceType: 'GitRepository',
         resourceId: repository.id.value,
-        metadata: { provider: provider.value },
+        metadata: { provider: provider.value, ...serverUrlField(identity.serverUrl) },
         context: input.context,
       },
       this.logger,

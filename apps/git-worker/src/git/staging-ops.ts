@@ -1,4 +1,4 @@
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   CommitAlreadyPushedError,
@@ -7,10 +7,11 @@ import {
   type GitAmendInput,
   type GitCommitInput,
   type GitCommitResult,
+  type GitIndexSnapshot,
   type ProjectId,
   type Result,
 } from '@asciidocollab/domain';
-import { readRevParseAnswer, staysInsideWorkingTree } from './git-command-helpers.js';
+import { locateIndexFile, readRevParseAnswer, staysInsideWorkingTree } from './git-command-helpers.js';
 import { shouldTrackWithLfs } from './lfs-pointer.js';
 import { buildManagedGitattributes, isPathAlreadyLfsTracked, writeManagedGitattributes } from './managed-gitattributes.js';
 import { runGitCommand } from './run-git-command.js';
@@ -142,6 +143,54 @@ export class StagingOps {
   }
 
   /**
+   * Reads the index file's exact bytes (`git rev-parse --git-path index` locates it, so a linked
+   * worktree or a relocated git dir is honoured). A repository that has never staged anything has
+   * no index file, which is captured as `null`.
+   *
+   * @param projectId - The project whose index to capture.
+   * @returns The snapshot; a `GitCommandFailedError` when the index cannot be located or read.
+   */
+  async captureIndex(projectId: ProjectId): Promise<Result<GitIndexSnapshot, GitCommandFailedError>> {
+    const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
+    try {
+      const indexPath = await locateIndexFile(cwd);
+      const bytes = await readFile(indexPath).catch((error: unknown) => {
+        if (isMissingFileError(error)) return null;
+        throw error;
+      });
+      return { success: true, value: { bytes } };
+    } catch {
+      return { success: false, error: new GitCommandFailedError('The staging area could not be read.') };
+    }
+  }
+
+  /**
+   * Writes a captured index back in place — via a sibling temporary file renamed over the index, so
+   * a crash mid-write never leaves git a torn index — or removes the index when the snapshot had
+   * none. The working tree is not touched.
+   *
+   * @param projectId - The project whose index to restore.
+   * @param snapshot - What {@link StagingOps.captureIndex} captured for this project.
+   * @returns Success once restored; a `GitCommandFailedError` when the index cannot be written.
+   */
+  async restoreIndex(projectId: ProjectId, snapshot: GitIndexSnapshot): Promise<Result<void, GitCommandFailedError>> {
+    const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
+    try {
+      const indexPath = await locateIndexFile(cwd);
+      if (snapshot.bytes === null) {
+        await rm(indexPath, { force: true });
+      } else {
+        const staging = `${indexPath}.adc-restore`;
+        await writeFile(staging, snapshot.bytes);
+        await rename(staging, indexPath);
+      }
+      return { success: true, value: undefined };
+    } catch {
+      return { success: false, error: new GitCommandFailedError('The staging area could not be restored.') };
+    }
+  }
+
+  /**
    * Records a commit of the currently staged index, first overwriting and re-staging every
    * `input.flush` entry so the commit captures live collaborative content rather than stale staged
    * bytes (see the port's JSDoc for the full write→add→commit contract).
@@ -151,7 +200,8 @@ export class StagingOps {
    * commit closed, with no partial write.
    *
    * @param projectId - The project whose staged index to commit.
-   * @param input - The message, author, and live-content flush list.
+   * @param input - The message, author, live-content flush list, and optionally the only paths to
+   *   commit (the rest of the index then stays staged).
    * @returns The new commit on success; a `GitCommandFailedError` when a flush path is unsafe, or
    *   when the underlying write/add/commit git command fails.
    */
@@ -179,9 +229,14 @@ export class StagingOps {
       // unlike a bare positional, it can never be misread as a new option. The author/committer
       // identity rides out-of-band via `identity` (mirrors `credential`), never as a `--author`
       // flag built from caller text.
+      //
+      // A partial commit (`input.paths`) uses `--only`: git records exactly those paths and leaves
+      // the rest of the index staged. Each path carries the `:(literal)` pathspec magic so a file
+      // named with glob characters (`*`, `?`, `[`) names only itself, never a pattern.
       await runGitCommand(cwd, {
         command: 'commit',
-        flags: ['-m', input.message],
+        flags: input.paths === undefined ? ['-m', input.message] : ['-m', input.message, '--only'],
+        ...(input.paths === undefined ? {} : { positionals: input.paths.map((entry) => `:(literal)${entry}`) }),
         identity: { name: input.author.name, email: input.author.email },
       });
 
@@ -315,4 +370,12 @@ export class StagingOps {
       return { success: false, error: new GitCommandFailedError('The commit could not be amended.') };
     }
   }
+}
+
+/**
+ * Whether a filesystem error says the file is simply not there. Duck-typed rather than `instanceof
+ * Error`: a Node core error can come from another realm (as under Jest's VM modules) and fail that.
+ */
+function isMissingFileError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && Reflect.get(error, 'code') === 'ENOENT';
 }

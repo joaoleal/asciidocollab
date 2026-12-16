@@ -18,8 +18,12 @@ import {
   GetHistoryUseCase,
   GetDiffUseCase,
   GetBlameUseCase,
+  ListChangedFilesUseCase,
+  GetFileDiffUseCase,
   DiscardChangesUseCase,
   AmendCommitUseCase,
+  EnsureRepositoryWebhookUseCase,
+  DeregisterRepositoryWebhookUseCase,
   ProjectId,
   UserId,
   type Logger,
@@ -34,13 +38,16 @@ import {
   type ResolveConflictsResult,
   type ConflictResolution,
   type DiscardChangesResult,
+  type FileDiff,
   type AmendCommitResult,
   type DomainError,
   type Result,
 } from '@asciidocollab/domain';
 import {
   PrismaGitOperationRepository,
+  BackgroundFetchYieldingGitOperationRepository,
   PrismaGitCredentialStore,
+  PrismaRepositoryWebhookRepository,
   PrismaAuditLogRepository,
   PrismaProjectRepository,
   PrismaFileNodeRepository,
@@ -61,24 +68,49 @@ import type {
   ListConflictsWireResult,
   GetHistoryWireResult,
   GetBlameWireResult,
+  ChangedFilesWireResult,
+  HistoryRequest,
 } from './internal-git-server.js';
-import { createGitWorkerConfig } from './config/git-worker-config.js';
+import {
+  assertLoopbackExemptionOutsideProduction,
+  assertReadableCaBundle,
+  createGitWorkerConfig,
+  webhookCallbackUrlBuilder,
+} from './config/git-worker-config.js';
 import { RealGitCommandRunner } from './git/git-command-runner.js';
+import { configureGitCaBundle } from './git/run-git-command.js';
 import { FilesystemConflictStageStore } from './git/filesystem-conflict-stage-store.js';
-import { ensureCleanWorkingTree, resolveWorkingTreePath } from './git/working-tree.js';
+import { recoverInterruptedGitState, resolveWorkingTreePath } from './git/working-tree.js';
 import { createGitWorkerLoop, type GitWorkerLoop } from './worker-loop.js';
 import { createRemoteRefreshScheduler, type RemoteRefreshScheduler } from './remote-refresh-scheduler.js';
+import { createProjectActivityTracker } from './project-activity-tracker.js';
 import { createUndoReferenceSweeper } from './undo-reference-sweeper.js';
+import { createProviderApiClient } from './webhooks/provider-api-client.js';
+import { parseCidrBlock, type CidrBlock } from './git/egress-allowlist.js';
+import { createBitbucketServerProbe } from './git/bitbucket-server-probe.js';
+import { createPinnedHttpsTransport, loadTrustedCertificates } from './git/pinned-https.js';
+import { RemoteEgressGuard, type UserDataCenterServerPolicy } from './git/remote-egress-guard.js';
+import { createWebhookRegistrarRegistry } from './webhooks/webhook-registrar-registry.js';
+import { createWebhookReconciler } from './webhooks/webhook-reconciler.js';
+import { createDeregisterWebhookOpFunction, withWebhookRearmedOnRotation } from './webhooks/webhook-op-functions.js';
 import { createImportHandler } from './dispatch/import-handler.js';
 import { createInitializeHandler } from './dispatch/initialize-handler.js';
 import { createPushHandler } from './dispatch/push-handler.js';
 import { createPullHandler } from './dispatch/pull-handler.js';
 import { createSwitchBranchHandler } from './dispatch/switch-branch-handler.js';
 import { createFetchHandler } from './dispatch/fetch-handler.js';
+import { HeartbeatingGitOperationRepository } from './heartbeating-git-operation-repository.js';
 import type { GitOperationHandlerRegistry } from './dispatch/git-operation-dispatcher.js';
-import { mapHistoryCommitsToWire, mapOperationId } from './git-wire-mappers.js';
+import {
+  mapBlameLinesToWire,
+  mapChangedFilesToWire,
+  mapHistoryCommitsToWire,
+  mapOperationId,
+} from './git-wire-mappers.js';
 import {
   createConnectOpFunction,
+  createListRemoteBranchesOpFunction,
+  createRotateCredentialOpFunction,
   createPreviewPullOpFunction,
   createPreviewPushOpFunction,
 } from './internal-git-op-functions.js';
@@ -88,11 +120,15 @@ import {
 // the co-located `internal-git-op-functions.ts` alongside the other op-fn adapters.
 export {
   createConnectOpFunction,
+  createListRemoteBranchesOpFunction,
+  createRotateCredentialOpFunction,
   createPreviewPullOpFunction,
   createPreviewPushOpFunction,
 } from './internal-git-op-functions.js';
 export type {
   ConnectOpDeps,
+  ListRemoteBranchesOpDeps,
+  RotateCredentialOpDeps,
   PreviewPullCredentialSource,
   PreviewPullOpDeps,
   PreviewPushOpDeps,
@@ -143,10 +179,11 @@ export interface GitWorkerApp {
  * `dispatch/git-operation-dispatcher.ts`), so it always reaches a terminal state — and releases
  * the single-flight lock it holds — rather than hanging forever. `gitCredentialStore` and
  * `gitCommandRunner` are already constructed here, ready for those future handlers to close over
- * too. Likewise, `writeManagedGitignore` (`git/managed-gitignore.ts`) is ready for a future
- * init/commit handler to call — after `ensureCleanWorkingTree`, with the project's current
- * `gitIgnorePatterns` — so the managed `.gitignore` (and its merged owner-set patterns) stays
- * current on every job.
+ * too. `writeManagedGitignore` (`git/managed-gitignore.ts`) is called today by
+ * `RemoteOps.initializeAndPublish`, which merges in the project's current `gitIgnorePatterns` — read
+ * through the `projectRepository` wired into `gitCommandRunner` below. A future write-on-every-job
+ * step (after `recoverInterruptedGitState`) can reuse that same pairing so the managed `.gitignore`, and
+ * its merged owner-set patterns, stays current on every job rather than only at publish time.
  *
  * @returns The composed application, ready to start. Structurally satisfies `GitWorkerApp` plus a
  *   few extra fields (below) exposed for tests and future use-case wiring — no explicit
@@ -157,10 +194,42 @@ export async function compositionRoot() {
   const logger = pino();
   const config = createGitWorkerConfig();
   config.validate({ allowed: 'strict' });
+  assertLoopbackExemptionOutsideProduction(config.get('devLoopbackRemoteHosts'), process.env.NODE_ENV);
+  if (config.get('devLoopbackRemoteHosts').length > 0) {
+    logger.warn(
+      { hosts: config.get('devLoopbackRemoteHosts') },
+      'Development loopback git remotes are enabled — never use this setting in production.',
+    );
+  }
+
+  await assertReadableCaBundle(config.get('caBundlePath'));
+  configureGitCaBundle(config.get('caBundlePath'));
+
+  // A Bitbucket Data Center connection names its own server; with the switch on, that one server is
+  // reached without an allowlist entry, under the narrow checks `RemoteEgressGuard` documents. The
+  // probe and REST calls use a pinned HTTPS transport trusting the same CA bundle git does.
+  const pinnedTransport = createPinnedHttpsTransport(await loadTrustedCertificates(config.get('caBundlePath')));
+  const userDataCenterServers: UserDataCenterServerPolicy = {
+    enabled: config.get('userDataCenterServers') === 'enabled',
+    denyCidrs: config
+      .get('userDataCenterDenyCidrs')
+      .map(parseCidrBlock)
+      .filter((block): block is CidrBlock => block !== null),
+    probe: createBitbucketServerProbe({ transport: pinnedTransport }),
+  };
+  logger.info(
+    { userDataCenterServers: config.get('userDataCenterServers') },
+    'User-named Bitbucket Data Center servers',
+  );
 
   const prisma = new PrismaClient({ adapter: new PrismaPg(config.get('databaseUrl')) });
 
-  const gitOperationRepository = new PrismaGitOperationRepository(prisma);
+  // A member's commit/discard/amend/undo/… (every synchronous guarded action served over RPC) waits
+  // out a background remote refresh holding the project's single operation slot instead of being
+  // refused by it; the scheduler's own FETCH enqueues are never made to wait.
+  const gitOperationRepository = new BackgroundFetchYieldingGitOperationRepository(
+    new PrismaGitOperationRepository(prisma),
+  );
   const auditLogRepository = new PrismaAuditLogRepository(prisma);
   const credentialEncryption = new SessionEncryption({ encryptionKey: config.get('credentialEncryptionKey') });
   // gitCredentialStore.loadDecrypted() is the IMPORT handler's execution-time credential source
@@ -169,9 +238,14 @@ export async function compositionRoot() {
   const gitCredentialStore = new PrismaGitCredentialStore(prisma, credentialEncryption);
   const storageRoot = config.get('storageRoot');
   // Off-working-tree store for captured conflict stages and pre-operation undo snapshots — rooted
-  // outside every project's working tree (never under storageRoot) so ensureCleanWorkingTree's
-  // `git clean -fdx` can never delete it while a conflict awaits resolution.
+  // outside every project's working tree (never under storageRoot): a pull or switch stages ALL
+  // project content before pinning it, and an import replaces a project's working tree wholesale, so
+  // a store nested inside one would be committed or deleted while a conflict awaits resolution.
   const conflictStageStore = new FilesystemConflictStageStore(config.get('conflictStoreRoot'));
+  // Hoisted above the command runner (from beside the IMPORT handler below) so both share one
+  // instance: the runner needs it to read each project's persisted `gitIgnorePatterns` when it
+  // writes the managed `.gitignore` on an initialize-and-publish.
+  const projectRepository = new PrismaProjectRepository(prisma);
   const gitCommandRunner = new RealGitCommandRunner(
     storageRoot,
     config.get('egressAllowedHosts'),
@@ -179,6 +253,9 @@ export async function compositionRoot() {
     conflictStageStore,
     config.get('maxRepoSizeMB'),
     config.get('lfsThresholdBytes'),
+    projectRepository,
+    config.get('devLoopbackRemoteHosts'),
+    userDataCenterServers,
   );
 
   // Adapts this app's structured pino logger to the domain's minimal `Logger` port (best-effort
@@ -241,7 +318,7 @@ export async function compositionRoot() {
 
   const handlers: GitOperationHandlerRegistry = {
     IMPORT: createImportHandler({
-      projectRepository: new PrismaProjectRepository(prisma),
+      projectRepository,
       fileNodeRepository,
       documentRepository,
       assetRepository,
@@ -316,7 +393,15 @@ export async function compositionRoot() {
   // commit email (see `resolveCommitAuthorEmail` in the domain package).
   const editorPreferencesRepository = new PrismaEditorPreferencesRepository(prisma);
 
-  const getGitStatusUseCase = new GetGitStatusUseCase(gitRepositoryRepository, gitCommandRunner, useCaseLogger);
+  // Status flushes the project's pending collaborative write-backs first (best-effort, short
+  // timeout) so an edit typed seconds ago is in the working tree it reads, not still debounced in
+  // the collab server. The same HTTP adapter implements the flusher port.
+  const getGitStatusUseCase = new GetGitStatusUseCase(
+    gitRepositoryRepository,
+    gitCommandRunner,
+    useCaseLogger,
+    collaborativeContentReader,
+  );
   const getBehindAheadUseCase = new GetBehindAheadUseCase(gitRepositoryRepository, gitCommandRunner, useCaseLogger);
   const stageChangesUseCase = new StageChangesUseCase(
     projectMemberRepository,
@@ -353,6 +438,54 @@ export async function compositionRoot() {
     auditLogRepository,
     logger: useCaseLogger,
   });
+  // The connect/import/initialize forms' branch lookup and the verified credential rotation both
+  // run an authenticated `ls-remote`, so they too run SYNC over this seam against the real runner —
+  // under the same egress allowlist and SSRF guard as every other remote contact.
+  const listRemoteBranches = createListRemoteBranchesOpFunction({ gitCommandRunner });
+  // Push webhooks: the provider calls the API on every push, so a repository whose webhook is active
+  // is fetched when it changed rather than every few seconds. Registration and deletion are provider
+  // REST calls, so they run here — the only process allowed to reach a provider — under the same
+  // egress allowlist and SSRF guard as git itself. The secret is encrypted with the credential key.
+  const repositoryWebhookRepository = new PrismaRepositoryWebhookRepository(prisma.gitRepositoryWebhook, credentialEncryption);
+  const webhookRegistrars = createWebhookRegistrarRegistry(
+    createProviderApiClient({
+      allowedHosts: config.get('egressAllowedHosts'),
+      loopbackExemptHosts: config.get('devLoopbackRemoteHosts'),
+      timeoutMs: config.get('webhookProviderTimeoutMs'),
+      egressGuard: new RemoteEgressGuard({
+        allowedHosts: config.get('egressAllowedHosts'),
+        loopbackExemptHosts: config.get('devLoopbackRemoteHosts'),
+        userDataCenterServers,
+      }),
+      pinnedTransport,
+    }),
+    { github: config.get('webhookGithubApiUrl'), bitbucketCloud: config.get('webhookBitbucketCloudApiUrl') },
+  );
+  const buildCallbackUrl = webhookCallbackUrlBuilder(config.get('webhookPublicBaseUrl'));
+  const webhookReconciler = createWebhookReconciler({
+    ensure: new EnsureRepositoryWebhookUseCase(repositoryWebhookRepository, webhookRegistrars, {
+      callbackUrlFor: buildCallbackUrl === null ? null : (provider, id) => buildCallbackUrl(provider.value, id.value),
+      retryIntervalMs: config.get('webhookRegistrationRetryIntervalMs'),
+    }),
+    credentialSource: gitCredentialStore,
+  });
+  const deregisterWebhook = createDeregisterWebhookOpFunction({
+    gitRepositoryRepository,
+    credentialSource: gitCredentialStore,
+    deregister: new DeregisterRepositoryWebhookUseCase(repositoryWebhookRepository, webhookRegistrars),
+  });
+  // A rotated token may be allowed to manage webhooks where the old one was not: retry at once.
+  const rotateCredential = withWebhookRearmedOnRotation(
+    createRotateCredentialOpFunction({
+      gitRepositoryRepository,
+      gitCredentialStore,
+      gitCommandRunner,
+      projectMemberRepository,
+      auditLogRepository,
+      logger: useCaseLogger,
+    }),
+    repositoryWebhookRepository,
+  );
   const getBranchesUseCase = new GetBranchesUseCase(gitRepositoryRepository, gitCommandRunner, useCaseLogger);
   const createBranchUseCase = new CreateBranchUseCase(
     projectMemberRepository,
@@ -362,27 +495,44 @@ export async function compositionRoot() {
     useCaseLogger,
   );
   // Complete/undo run SYNC over this same internal RPC seam, operating on the project's EXISTING
-  // awaiting/most-recent operation rather than enqueuing a new one — see the composition below.
-  const completeMergeUseCase = new CompleteMergeUseCase(
-    projectMemberRepository,
-    auditLogRepository,
-    gitRepositoryRepository,
-    gitOperationRepository,
-    gitCommandRunner,
-    conflictStageStore,
-    gitChangeReconciler,
-    useCaseLogger,
-  );
-  const undoPullUseCase = new UndoPullUseCase(
-    projectMemberRepository,
-    auditLogRepository,
-    gitRepositoryRepository,
-    gitOperationRepository,
-    gitCommandRunner,
-    conflictStageStore,
-    gitChangeReconciler,
-    useCaseLogger,
-  );
+  // awaiting/most-recent operation rather than enqueuing a new one — see the composition below. Both
+  // move that operation back into RUNNING and then do the git work in-line, outside the run loop that
+  // heartbeats queued jobs; each call therefore gets its own heartbeating view of the repository, or a
+  // resolve slower than the stale threshold would be reclaimed (and its merge aborted) mid-flight.
+  const withOperationHeartbeat = async <T>(run: (operations: HeartbeatingGitOperationRepository) => Promise<T>): Promise<T> => {
+    const operations = new HeartbeatingGitOperationRepository(
+      gitOperationRepository,
+      config.get('heartbeatIntervalMs'),
+      (error, operationId) => logger.warn({ err: error, operationId: operationId.value }, 'git-worker heartbeat refresh failed'),
+    );
+    try {
+      return await run(operations);
+    } finally {
+      operations.stopAll();
+    }
+  };
+  const buildCompleteMergeUseCase = (operations: HeartbeatingGitOperationRepository): CompleteMergeUseCase =>
+    new CompleteMergeUseCase(
+      projectMemberRepository,
+      auditLogRepository,
+      gitRepositoryRepository,
+      operations,
+      gitCommandRunner,
+      conflictStageStore,
+      gitChangeReconciler,
+      useCaseLogger,
+    );
+  const buildUndoPullUseCase = (operations: HeartbeatingGitOperationRepository): UndoPullUseCase =>
+    new UndoPullUseCase(
+      projectMemberRepository,
+      auditLogRepository,
+      gitRepositoryRepository,
+      operations,
+      gitCommandRunner,
+      conflictStageStore,
+      gitChangeReconciler,
+      useCaseLogger,
+    );
   // The three conflict read/resolve ops likewise run SYNC over this same internal RPC seam,
   // reading/editing the project's EXISTING awaiting operation's `GitConflict` rows rather than
   // enqueuing new work.
@@ -410,6 +560,23 @@ export async function compositionRoot() {
     useCaseLogger,
   );
   const getBlameUseCase = new GetBlameUseCase(gitRepositoryRepository, gitCommandRunner, userRepository, useCaseLogger);
+  // The whole-change diff viewer's two reads: the changed-file list (which, for the working tree,
+  // flushes pending live edits first, exactly as status does) and one file's two full sides.
+  const listChangedFilesUseCase = new ListChangedFilesUseCase(
+    gitRepositoryRepository,
+    gitCommandRunner,
+    useCaseLogger,
+    collaborativeContentReader,
+  );
+  const getFileDiffUseCase = new GetFileDiffUseCase(
+    gitRepositoryRepository,
+    gitCommandRunner,
+    fileNodeRepository,
+    documentRepository,
+    collaborationSessionRepository,
+    collaborativeContentReader,
+    useCaseLogger,
+  );
 
   // Unlike history/diff/blame, the pull/push previews DO self-gate role (EDITOR) inside their own
   // use case, the same tier PullChangesUseCase/PushChangesUseCase require — a pull preview's live
@@ -467,10 +634,26 @@ export async function compositionRoot() {
   // Bound as the internal RPC server's op fns (`src/index.ts`): each converts the raw UUID
   // strings the transport validated into the domain's own `ProjectId`/`UserId` value objects at
   // this boundary, then hands the request straight to the use case's own `execute`.
-  const getStatus = (input: { projectId: string; actorId: string }): Promise<Result<GetGitStatusResult, DomainError>> =>
-    getGitStatusUseCase.execute({ projectId: ProjectId.create(input.projectId) });
-  const getBehindAhead = (input: { projectId: string; actorId: string }): Promise<Result<GitBehindAhead, DomainError>> =>
-    getBehindAheadUseCase.execute({ projectId: ProjectId.create(input.projectId) });
+  // An open project tab re-reads its status and ahead/behind counts every few seconds; those reads
+  // are what tell the background refresh which repositories somebody is looking at right now.
+  const projectActivityTracker = createProjectActivityTracker({
+    activeWindowMs: config.get('backgroundRefreshActiveWindowMs'),
+  });
+  const getStatus = (input: {
+    projectId: string;
+    actorId: string;
+    includeIgnored?: boolean;
+  }): Promise<Result<GetGitStatusResult, DomainError>> => {
+    projectActivityTracker.recordActivity(input.projectId);
+    return getGitStatusUseCase.execute({
+      projectId: ProjectId.create(input.projectId),
+      ...(input.includeIgnored === true ? { includeIgnored: true } : {}),
+    });
+  };
+  const getBehindAhead = (input: { projectId: string; actorId: string }): Promise<Result<GitBehindAhead, DomainError>> => {
+    projectActivityTracker.recordActivity(input.projectId);
+    return getBehindAheadUseCase.execute({ projectId: ProjectId.create(input.projectId) });
+  };
   const stage = (input: { projectId: string; actorId: string; paths: readonly string[] }): Promise<Result<StageChangesResult, DomainError>> =>
     stageChangesUseCase.execute({
       projectId: ProjectId.create(input.projectId),
@@ -485,11 +668,17 @@ export async function compositionRoot() {
       paths: input.paths,
       action: 'unstage',
     });
-  const commit = (input: { projectId: string; actorId: string; message: string }): Promise<Result<CommitChangesResult, DomainError>> =>
+  const commit = (input: {
+    projectId: string;
+    actorId: string;
+    message: string;
+    paths?: readonly string[];
+  }): Promise<Result<CommitChangesResult, DomainError>> =>
     commitChangesUseCase.execute({
       projectId: ProjectId.create(input.projectId),
       actorId: UserId.create(input.actorId),
       message: input.message,
+      ...(input.paths === undefined ? {} : { paths: input.paths }),
     });
   const getBranches = (input: { projectId: string; actorId: string }): Promise<Result<GetBranchesResult, DomainError>> =>
     getBranchesUseCase.execute({ projectId: ProjectId.create(input.projectId) });
@@ -502,19 +691,23 @@ export async function compositionRoot() {
   const completePull = async (
     input: { projectId: string; actorId: string },
   ): Promise<Result<CompleteMergeWireResult, DomainError>> => {
-    const result = await completeMergeUseCase.execute({
-      projectId: ProjectId.create(input.projectId),
-      actorId: UserId.create(input.actorId),
-    });
+    const result = await withOperationHeartbeat((operations) =>
+      buildCompleteMergeUseCase(operations).execute({
+        projectId: ProjectId.create(input.projectId),
+        actorId: UserId.create(input.actorId),
+      }),
+    );
     return result.success ? { success: true, value: mapOperationId(result.value) } : result;
   };
   const undoPull = async (
     input: { projectId: string; actorId: string },
   ): Promise<Result<UndoPullWireResult, DomainError>> => {
-    const result = await undoPullUseCase.execute({
-      projectId: ProjectId.create(input.projectId),
-      actorId: UserId.create(input.actorId),
-    });
+    const result = await withOperationHeartbeat((operations) =>
+      buildUndoPullUseCase(operations).execute({
+        projectId: ProjectId.create(input.projectId),
+        actorId: UserId.create(input.actorId),
+      }),
+    );
     return result.success ? { success: true, value: mapOperationId(result.value) } : result;
   };
   const listConflicts = async (
@@ -544,17 +737,20 @@ export async function compositionRoot() {
       ...(input.mergedContent === undefined ? {} : { mergedContent: input.mergedContent }),
     });
   const getHistory = async (
-    input: { projectId: string; actorId: string; path?: string; limit?: number },
+    input: HistoryRequest,
   ): Promise<Result<GetHistoryWireResult, DomainError>> => {
     const result = await getHistoryUseCase.execute({
       projectId: ProjectId.create(input.projectId),
       ...(input.path === undefined ? {} : { path: input.path }),
       ...(input.limit === undefined ? {} : { limit: input.limit }),
+      ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+      ...(input.messageFilter === undefined ? {} : { messageFilter: input.messageFilter }),
+      ...(input.authorFilter === undefined ? {} : { authorFilter: input.authorFilter }),
     });
     if (!result.success) return result;
     return {
       success: true,
-      value: { commits: mapHistoryCommitsToWire(result.value.commits) },
+      value: { commits: mapHistoryCommitsToWire(result.value.commits), nextCursor: result.value.nextCursor },
     };
   };
   const getDiff = (
@@ -575,20 +771,27 @@ export async function compositionRoot() {
       ...(input.ref === undefined ? {} : { ref: input.ref }),
     });
     if (!result.success) return result;
-    return {
-      success: true,
-      value: {
-        lines: result.value.lines.map((line) => ({
-          lineNumber: line.lineNumber,
-          hash: line.hash,
-          message: line.message,
-          ...(line.authorUserId === undefined ? {} : { authorUserId: line.authorUserId.value }),
-          authoredAt: line.authoredAt.toISOString(),
-          content: line.content,
-        })),
-      },
-    };
+    return { success: true, value: { lines: mapBlameLinesToWire(result.value.lines) } };
   };
+  const listChangedFiles = async (
+    input: { projectId: string; actorId: string; commit?: string },
+  ): Promise<Result<ChangedFilesWireResult, DomainError>> => {
+    const result = await listChangedFilesUseCase.execute({
+      projectId: ProjectId.create(input.projectId),
+      ...(input.commit === undefined ? {} : { commit: input.commit }),
+    });
+    if (!result.success) return result;
+    return { success: true, value: { files: mapChangedFilesToWire(result.value.files) } };
+  };
+  const getFileDiff = (
+    input: { projectId: string; actorId: string; path: string; oldPath?: string; commit?: string },
+  ): Promise<Result<FileDiff, DomainError>> =>
+    getFileDiffUseCase.execute({
+      projectId: ProjectId.create(input.projectId),
+      path: input.path,
+      ...(input.oldPath === undefined ? {} : { oldPath: input.oldPath }),
+      ...(input.commit === undefined ? {} : { commit: input.commit }),
+    });
   const discard = (
     input: { projectId: string; actorId: string; paths: readonly string[]; fromCommit?: string },
   ): Promise<Result<DiscardChangesResult, DomainError>> =>
@@ -611,8 +814,8 @@ export async function compositionRoot() {
     gitOperationRepository,
     auditLogRepository,
     handlers,
-    ensureCleanWorkingTree: (operation) =>
-      ensureCleanWorkingTree(resolveWorkingTreePath(storageRoot, operation.projectId)),
+    recoverWorkingTree: (operation) =>
+      recoverInterruptedGitState(resolveWorkingTreePath(storageRoot, operation.projectId)),
     logger,
     pollIntervalMs: config.get('pollIntervalMs'),
     heartbeatIntervalMs: config.get('heartbeatIntervalMs'),
@@ -639,9 +842,14 @@ export async function compositionRoot() {
     gitOperationRepository,
     logger,
     intervalMs: config.get('backgroundRefreshIntervalMs'),
+    idleIntervalMs: config.get('backgroundRefreshIdleIntervalMs'),
+    activityTracker: projectActivityTracker,
     enabled: config.get('backgroundRefreshEnabled'),
     maxConcurrency: config.get('backgroundRefreshMaxConcurrency'),
     undoRefSweeper: undoReferenceSweeper,
+    webhookRepository: repositoryWebhookRepository,
+    webhookSafetyNetIntervalMs: config.get('webhookSafetyNetIntervalMs'),
+    webhookReconciler,
   });
 
   let running = false;
@@ -679,6 +887,8 @@ export async function compositionRoot() {
     unstage,
     commit,
     connect,
+    listRemoteBranches,
+    rotateCredential,
     getBranches,
     createBranch,
     completePull,
@@ -689,9 +899,12 @@ export async function compositionRoot() {
     getHistory,
     getDiff,
     getBlame,
+    listChangedFiles,
+    getFileDiff,
     discard,
     amend,
     previewPull,
     previewPush,
+    deregisterWebhook,
   };
 }

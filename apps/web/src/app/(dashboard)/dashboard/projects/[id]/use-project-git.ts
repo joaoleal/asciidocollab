@@ -8,6 +8,8 @@ import { usePull } from '@/hooks/use-pull';
 import { usePush } from '@/hooks/use-push';
 import { useBranches } from '@/hooks/use-branches';
 import { useConflicts } from '@/hooks/use-conflicts';
+import { useGitAutoRefresh } from '@/hooks/use-git-auto-refresh';
+import { useRemoteRefresh } from '@/hooks/use-remote-refresh';
 import { undoPull, type StartPullResult } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
 
@@ -68,6 +70,10 @@ function describeUndoFailure(caught: unknown): string {
     case 'repository_not_connected': {
       return 'This project has no connected repository.';
     }
+    case 'git_operation_in_progress': {
+      // `undoLast` keeps the affordance on screen after a refusal, so the retry is the same button.
+      return 'Another git operation is still running, so nothing was undone. Undo stays available — press it again when that finishes.';
+    }
     default: {
       return GENERIC_UNDO_FAILURE;
     }
@@ -123,6 +129,41 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   // `gitStatus.ahead`/`.behind`, which are a fixed-`0` placeholder never rendered for this. Gated on
   // `gitConnected` so a project with no connected repository never polls (and never 404s every 4s).
   const { behindAhead, refetch: refetchBehindAhead } = useBehindAhead(projectId, gitConnected);
+
+  // Picking up the git worker's background fetches. The counts above are the one git read an open,
+  // visible tab polls, and they carry the stored sync status and the time of the last fetch. When
+  // those differ from the status on screen, a fetch has landed since it was read (new commits to
+  // pull, "Reconnect needed", a fresher "last synced"), so the status is re-read — once per fetch,
+  // never on a timer of its own. Older APIs send neither field and this stays idle.
+  const pickedUpFetchReference = useRef<string | null>(null);
+  useEffect(() => {
+    if (behindAhead?.lastSyncAt === undefined || gitStatus === null) return;
+    const polled = `${behindAhead.syncStatus ?? ''}|${behindAhead.lastSyncAt ?? ''}`;
+    const shown = `${gitStatus.syncStatus}|${gitStatus.lastSyncAt ?? ''}`;
+    if (polled === shown || polled === pickedUpFetchReference.current) return;
+    pickedUpFetchReference.current = polled;
+    void refetchGitStatus();
+  }, [behindAhead, gitStatus, refetchGitStatus]);
+
+  // The working-tree read models (status + per-file badges) are otherwise re-read only after a git
+  // action, so an edit would leave "Up to date", no tree marker and no "Discard changes" until a
+  // reload. Re-read them once edits settle and when the viewer returns to the tab — see the hook for
+  // how the request rate stays bounded. A project with no repository never refreshes.
+  const refreshWorkingTree = useCallback(() => {
+    void refetchGitTreeStatus();
+    void refetchGitStatus();
+  }, [refetchGitTreeStatus, refetchGitStatus]);
+  useGitAutoRefresh({ projectId, enabled: gitConnected, onRefresh: refreshWorkingTree });
+
+  // "Check for updates": fetches the remote now instead of waiting for the git worker's background
+  // refresh, then re-reads what a fetch can change — the stored sync status (including a rejected
+  // credential's "Reconnect needed") and the ahead/behind counts. A fetch never touches the working
+  // tree, and it is not a content operation, so it neither refreshes the badges nor clears "Undo".
+  const handleRemoteRefreshSettled = useCallback(() => {
+    void refetchGitStatus();
+    void refetchBehindAhead();
+  }, [refetchGitStatus, refetchBehindAhead]);
+  const remoteRefresh = useRemoteRefresh(projectId, handleRemoteRefreshSettled);
   // Tracks the latest `push.clear` so `handlePullSucceeded` (defined below, before `push` exists)
   // can dismiss a lingering push error whenever a pull/commit/branch-switch/discard lands, without
   // a circular dependency between the two hooks (`push` itself is constructed with
@@ -263,13 +304,19 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   // same way a pull does, so it reuses the same refresh callback — and additionally closes the panel,
   // since there is nothing left to resolve once it succeeds.
   const [conflictPanelOpen, setConflictPanelOpen] = useState(false);
+  const clearPullMessage = pullInternal.clearMessage;
+  const clearSwitchMessage = branchesInternal.clearSwitchMessage;
   const handleConflictsResolved = useCallback(() => {
     handlePullSucceeded();
     setConflictPanelOpen(false);
     // A completed (or undone) conflict resolution clears its own pre-operation snapshot server-side,
     // so offering "Undo" for it — or for whatever it superseded — would only fail. See `undoLast`.
     setUndoable(null);
-  }, [handlePullSucceeded]);
+    // The paused pull or switch announced "conflicts need resolving"; its hook only replaces that
+    // when another one starts, so it would outlive the conflict it describes.
+    clearPullMessage();
+    clearSwitchMessage();
+  }, [handlePullSucceeded, clearPullMessage, clearSwitchMessage]);
   // Gated on the panel's own open state, exactly like `HistoryPanel` gates `useGitHistory`: mounted
   // here unconditionally, it must not fetch until the panel is actually shown — and it must reload
   // on every re-open, since the editor usually mounts against a healthy repository (`getConflicts`
@@ -329,8 +376,15 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
     },
     [clearUndoable],
   );
+  // A file moved in the tree but not yet committed is one change with two paths: discarding it
+  // must bring the old file back as well as remove the new one. A copy's source is not part of it.
   const discardablePaths = useMemo(
-    () => [...(gitStatus?.unstaged ?? []), ...(gitStatus?.untracked ?? [])].map((change) => change.path),
+    () =>
+      [...(gitStatus?.unstaged ?? []), ...(gitStatus?.untracked ?? [])].flatMap((change) =>
+        change.changeType === 'renamed' && change.previousPath !== undefined
+          ? [change.path, change.previousPath]
+          : [change.path],
+      ),
     [gitStatus],
   );
 
@@ -349,6 +403,7 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
     setCommitDialogOpen,
     behindAhead,
     refetchBehindAhead,
+    remoteRefresh,
     handlePullSucceeded,
     pull,
     canPull,

@@ -20,7 +20,9 @@ import {
   RepositoryUnreachableError,
 } from '@asciidocollab/domain';
 import type { GitErrorCode } from '@asciidocollab/shared';
+import { egressRefusalCode } from './egress-refusal-code.js';
 import type { GitOperationOutcome } from './git-operation-dispatcher.js';
+import type { DecryptedCredential } from './decrypted-credential.js';
 
 /**
  * The credential store's decrypt-for-execution surface `createImportHandler` needs — a
@@ -33,9 +35,10 @@ export interface ImportCredentialSource {
    * Reads back and decrypts the stored credential for a project.
    *
    * @param projectId - The project whose credential to decrypt.
-   * @returns The decrypted token (plus its display hint), or null if the project has none.
+   * @returns The decrypted token (plus its display hint and stored account username), or null if
+   *   the project has none.
    */
-  loadDecrypted(projectId: ProjectId): Promise<{ readonly token: string; readonly tokenHint: string | null } | null>;
+  loadDecrypted(projectId: ProjectId): Promise<DecryptedCredential | null>;
 }
 
 /** Safe, typed error code recorded when a claimed IMPORT operation has no `GitRepository` row to import against — a route/enqueue bug, not a user-facing refusal. */
@@ -84,6 +87,10 @@ export interface ImportHandlerDeps {
  * generic command failure) — never the error's own message, which may describe internals.
  */
 function mapImportErrorToCode(error: DomainError): string {
+  // Checked before its parent `RepositoryUnreachableError`: an egress-policy refusal is something
+  // only an administrator (or a corrected server URL) can fix, so the client must be able to say so.
+  const egressCode = egressRefusalCode(error);
+  if (egressCode !== null) return egressCode;
   if (error instanceof RepositoryUnreachableError) {
     const code: GitErrorCode = 'repository_unreachable';
     return code;
@@ -144,6 +151,8 @@ export function createImportHandler(deps: ImportHandlerDeps): (operation: GitOpe
       provider: gitRepository.provider.value,
       remoteUrl: gitRepository.remoteUrl,
       token: credential.token,
+      accountUsername: credential.accountUsername,
+      serverUrl: credential.serverUrl,
       branch: operation.branch ?? undefined,
     });
 

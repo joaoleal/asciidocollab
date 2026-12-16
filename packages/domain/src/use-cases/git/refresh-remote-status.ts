@@ -7,6 +7,7 @@ import { RepositoryNotConnectedError } from '../../errors/git/repository-not-con
 import { Logger } from '../../ports/observability/logger';
 import { Result } from '../../types/result';
 import { deriveSyncStatus } from './derive-sync-status';
+import { serverUrlField } from './git-credential-identity';
 
 /**
  * Everything `RefreshRemoteStatusUseCase.execute` needs to fetch a project's remote-tracking ref
@@ -23,6 +24,16 @@ export interface RefreshRemoteStatusInput {
    * `GitCommandRunner.fetch` and never persisted or logged here.
    */
   readonly token: string;
+  /**
+   * The account username stored with the credential (a Bitbucket Data Center personal token's
+   * owner), or null/omitted when there is none; ignored by providers that take no account username.
+   */
+  readonly accountUsername?: string | null;
+  /**
+   * The Bitbucket Data Center server base URL stored with the credential, or null/omitted when there
+   * is none; forwarded so the runner may reach that user-named server.
+   */
+  readonly serverUrl?: string | null;
 }
 
 /** What a successful refresh hands back. */
@@ -36,17 +47,25 @@ export interface RefreshRemoteStatusResult {
   readonly behind: number;
   /** The number of commits the local branch has that the remote-tracking ref does not. */
   readonly ahead: number;
-  /** The tip of the remote-tracking ref after the fetch. */
-  readonly lastKnownRemoteHead: string;
+  /**
+   * The tip of the remote-tracking ref after the fetch, or null when the remote has no counterpart
+   * of the current branch (a branch created locally and never pushed).
+   */
+  readonly lastKnownRemoteHead: string | null;
 }
 
 /**
  * Fetches a project's remote-tracking ref and recomputes+stores its `syncStatus`, so a "behind by
  * N — pull available" prompt stays meaningful without requiring a full pull.
  *
- * "Remote status only, no content egress": this only fetches refs (`GitCommandRunner.fetch`) and
- * compares them (`getBehindAhead`) — it never reads or downloads any file content, which only
+ * "Remote status only, no content egress": this only fetches refs (`GitCommandRunner.fetchIfPublished`)
+ * and compares them (`getBehindAhead`) — it never reads or downloads any file content, which only
  * happens in a pull/merge.
+ *
+ * A current branch the remote does not have (created locally and never pushed) is a normal state,
+ * not a failure: the fetch succeeds with no remote head, and the status is derived from the commits
+ * a first push would publish (`AHEAD`, or `UP_TO_DATE` when there are none). Failing it instead made
+ * the background refresh fail on every cycle for as long as the branch stayed unpublished.
  *
  * No self-gate — the caller (a VIEWER-gated route triggering a sync, or a background scheduler)
  * decides when this runs and with what authorization; that scheduling is out of scope here.
@@ -79,9 +98,11 @@ export class RefreshRemoteStatusUseCase {
       return { success: false, error: new RepositoryNotConnectedError() };
     }
 
-    const fetchResult = await this.commandRunner.fetch(input.projectId, {
+    const fetchResult = await this.commandRunner.fetchIfPublished(input.projectId, {
       remoteUrl: gitRepository.remoteUrl,
       token: input.token,
+      username: gitRepository.provider.credentialUsername(input.accountUsername),
+      ...serverUrlField(input.serverUrl),
       branch: gitRepository.currentBranch,
     });
     if (!fetchResult.success) return fetchResult;

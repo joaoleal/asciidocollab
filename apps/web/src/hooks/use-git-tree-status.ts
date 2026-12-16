@@ -52,7 +52,9 @@ export function useGitTreeStatus(projectId: string): UseGitTreeStatus {
         // No connected git repository: an empty map, not an error — badges simply don't appear.
         setStatusByFileNodeId({});
       } else {
-        setStatusByFileNodeId({});
+        // A transient failure (network hiccup, 5xx). Keep whatever badges are already on screen —
+        // the map is refreshed on its own while people edit, so one failed read must not wipe every
+        // badge until the next one succeeds. The very first load has nothing to keep, so it stays empty.
         setError('Failed to load git status.');
       }
     } finally {

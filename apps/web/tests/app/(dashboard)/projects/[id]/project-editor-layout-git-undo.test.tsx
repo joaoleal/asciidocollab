@@ -97,7 +97,7 @@ jest.mock('@/hooks/use-branches', () => ({
   useBranches: (_projectId: string, onSucceeded: () => void) => ({
     current: 'main', branches: [], loading: false, error: null, refetch: jest.fn(),
     createBranch: jest.fn(), switchBranch: jest.fn(), switchPending: false,
-    switchMessage: null, confirmOpen: false, confirmBranchName: null, confirmCode: null,
+    switchMessage: null, confirmOpen: false, confirmBranchName: null, confirmCodes: [],
     closeConfirm: jest.fn(), handleConfirmed: jest.fn(),
     // Not exercised by this suite (see `project-editor-layout-git.test.tsx` for the branch-switcher
     // surface); captured only so `useBranches`'s call shape stays honest.

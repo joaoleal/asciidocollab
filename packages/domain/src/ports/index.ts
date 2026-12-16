@@ -35,10 +35,13 @@ export type {
   GitMutationPort,
   GitRemotePort,
   GitWorkingTreeStatus,
+  GitIgnoredListing,
+  GitStatusOptions,
   GitPendingChange,
   GitPendingChangeType,
   GitPendingChangeState,
   GitRemoteAccessCheck,
+  GitRemoteBranchListing,
   GitCloneInput,
   ClonedFileEntry,
   ClonedRepository,
@@ -46,6 +49,7 @@ export type {
   GitCommitFlushEntry,
   GitCommitInput,
   GitCommitResult,
+  GitIndexSnapshot,
   GitPushInput,
   GitPushResult,
   GitPushError,
@@ -54,6 +58,7 @@ export type {
   GitInitializeError,
   GitFetchInput,
   GitFetchResult,
+  GitPublishedFetchResult,
   GitBehindAhead,
   GitMergeInput,
   GitMergeFileChange,
@@ -70,8 +75,15 @@ export type {
   GitRestoreToSnapshotInput,
   GitRestoreOutcome,
   GitLogEntry,
+  GitLogOptions,
+  GitLogPage,
   GitDiffInput,
   GitDiffResult,
+  GitListChangedFilesInput,
+  GitChangedFile,
+  GitFileVersion,
+  GitReadFileVersionsInput,
+  GitFileVersions,
   GitPreviewPullInput,
   GitPreviewPullResult,
   GitPreviewPushInput,
@@ -81,6 +93,26 @@ export type {
   GitAmendInput,
   GitAmendError,
 } from './git/git-command-runner';
+export type { RepositoryWebhookRepository } from './git/repository-webhook-repository';
+export type {
+  RepositoryWebhookRegistrar,
+  RepositoryWebhookRegistrarRegistry,
+  RepositoryWebhookDeregistrar,
+  WebhookProviderFailureReason,
+  WebhookProviderCredential,
+  WebhookRegistrationRequest,
+  WebhookDeregistrationRequest,
+  WebhookRegistrationOutcome,
+  WebhookDeregistrationOutcome,
+} from './git/repository-webhook-registrar';
+export type {
+  WebhookDelivery,
+  WebhookEvent,
+  WebhookDeliveryVerifier,
+  WebhookEventParser,
+  WebhookProviderAdapter,
+  WebhookProviderAdapterRegistry,
+} from './git/webhook-delivery';
 
 // file-tree/
 export type { FileNodeRepository } from './file-tree/file-node.repository';
@@ -93,6 +125,7 @@ export type { YjsStateStore } from './storage/yjs-state-store';
 export type { CollaborativeContentEditor, ContentReplacement } from './storage/collaborative-content-editor';
 export type { CollaborativeContentReader } from './storage/collaborative-content-reader';
 export type { CollaborativeContentWriter } from './storage/collaborative-content-writer';
+export type { CollaborativeWritebackFlusher } from './storage/collaborative-writeback-flusher';
 export type { StructuredCollaborativeEditor, StructuredReplacementSpec } from './storage/structured-collaborative-editor';
 
 // text/

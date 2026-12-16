@@ -1,14 +1,15 @@
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { GitOperationId } from '@asciidocollab/domain';
 import { FilesystemConflictStageStore } from '../../src/git/filesystem-conflict-stage-store.js';
+import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
 
 const OPERATION_A = GitOperationId.create('550e8400-e29b-41d4-a716-446655440200');
 const OPERATION_B = GitOperationId.create('550e8400-e29b-41d4-a716-446655440201');
 
 async function createStore(): Promise<{ root: string; store: FilesystemConflictStageStore }> {
-  const root = await mkdtemp(path.join(tmpdir(), 'git-worker-test-conflict-store-'));
+  const root = await createTestTemporaryDirectory('git-worker-test-conflict-store-');
   return { root, store: new FilesystemConflictStageStore(root) };
 }
 
@@ -392,7 +393,7 @@ describe('FilesystemConflictStageStore', () => {
   it('reports a generic failure, never a filesystem detail, when the store root cannot hold a directory', async () => {
     // The root being unusable (here, a regular file where the directory belongs) must degrade into
     // this port's opaque failure — no path, operation id, or errno may reach the caller.
-    const parent = await mkdtemp(path.join(tmpdir(), 'git-worker-test-conflict-store-'));
+    const parent = await createTestTemporaryDirectory('git-worker-test-conflict-store-');
     const rootAsFile = path.join(parent, 'root');
     await writeFile(rootAsFile, 'not a directory');
     const store = new FilesystemConflictStageStore(rootAsFile);

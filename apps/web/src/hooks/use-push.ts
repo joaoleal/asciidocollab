@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getGitOperation, isGitOperationTerminal, startPush } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
+import { DATA_CENTER_SERVER_REFUSAL_MESSAGES } from '@/components/git/repository-error-messages';
 
 /** How often the push operation's status is re-read while it is queued or running. */
 const POLL_INTERVAL_MS = 1500;
@@ -43,6 +44,9 @@ function describeStartFailure(caught: unknown): string {
     case 'repository_not_connected': {
       return 'This project has no connected repository.';
     }
+    case 'git_operation_in_progress': {
+      return 'Another git operation is still running, so the push did not start. Your commits are kept — push again when it finishes.';
+    }
     default: {
       return GENERIC_START_FAILURE;
     }
@@ -61,7 +65,10 @@ function describeStartFailure(caught: unknown): string {
 const OPERATION_FAILURE_MESSAGES: Record<string, string> = {
   non_fast_forward: 'The remote has commits this branch does not have — pull first, then push again.',
   repository_unreachable: 'The repository could not be reached. Try again shortly.',
+  remote_host_not_allowed:
+    "This server is not allowed to reach the repository's host. Ask an administrator to add it to the git egress allowlist.",
   authentication_failed: 'The stored credential was rejected. Rotate it and try again.',
+  ...DATA_CENTER_SERVER_REFUSAL_MESSAGES,
   PUSH_CREDENTIAL_NOT_FOUND: 'No stored credential was found for this repository. Connect one and try again.',
   PUSH_REPOSITORY_NOT_FOUND: "This project's repository could not be found on the remote.",
 };

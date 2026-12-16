@@ -22,6 +22,43 @@ import { useGitStatus } from '@/hooks/use-git-status';
 import { ConnectOrInitializeDialog } from './repository-connect-dialog';
 import { RotateCredentialDialog } from './repository-rotate-dialog';
 import { DisconnectDialog } from './repository-disconnect-dialog';
+import { GitLiveUpdatesIndicator } from './git-live-updates-indicator';
+import type { GitSyncStatus } from '@asciidocollab/shared';
+
+/**
+ * Words for a repository's stored sync status on the settings page, which has no live ahead/behind
+ * counts to show — so each value is phrased as a sentence fragment rather than the toolbar's terse
+ * label, and never as the raw enum. The switch is exhaustive with no `default` arm, so adding a
+ * {@link GitSyncStatus} value is a compile error here until it is worded.
+ *
+ * @param status - The repository's stored sync status.
+ * @returns The human wording shown next to the branch.
+ */
+export function describeRepositorySyncStatus(status: GitSyncStatus): string {
+  switch (status) {
+    case 'UP_TO_DATE': {
+      return 'Up to date with the remote';
+    }
+    case 'AHEAD': {
+      return 'Has commits to push';
+    }
+    case 'BEHIND': {
+      return 'Has commits to pull';
+    }
+    case 'DIVERGED': {
+      return 'Diverged from the remote';
+    }
+    case 'CONFLICTED': {
+      return 'Has conflicts to resolve';
+    }
+    case 'DISCONNECTED': {
+      return 'Remote unreachable';
+    }
+    case 'NEEDS_REAUTH': {
+      return 'Reconnect needed — rotate the credential';
+    }
+  }
+}
 
 /** Which dialog, if any, is currently open on the section. */
 type OpenDialog = 'connect' | 'initialize' | 'rotate' | 'disconnect' | null;
@@ -100,10 +137,12 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
             <span className="text-muted-foreground">·</span>
             <span className="text-muted-foreground">{status.branch}</span>
             <span className="text-muted-foreground">·</span>
-            <span className="text-muted-foreground">{status.syncStatus}</span>
+            <span className="text-muted-foreground">{describeRepositorySyncStatus(status.syncStatus)}</span>
           </>
         )}
       </div>
+
+      <GitLiveUpdatesIndicator projectId={projectId} />
 
       <div className="flex gap-3">
         <Button variant="outline" onClick={() => setOpenDialog('rotate')}>
@@ -118,6 +157,8 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
 
       <RotateCredentialDialog
         projectId={projectId}
+        provider={status?.provider ?? null}
+        serverUrl={status?.serverUrl ?? null}
         open={openDialog === 'rotate'}
         onOpenChange={(open) => {
           if (!open) closeDialog();

@@ -14,6 +14,11 @@ import { Result } from '../../types/result';
  * through this port routes it into the Yjs source of truth instead — it appears live for
  * connected editors and is persisted by the normal writeback.
  *
+ * The same holds for a document with NO open room: its persisted Yjs state outranks the file when
+ * the room next opens, so a file-only write would reopen showing the old text and be overwritten by
+ * that session's writeback. Implementations therefore accept a dormant document too — loading its
+ * authoritative state, reconciling it, and persisting both the Yjs state and the file.
+ *
  * Implementations reconcile the live Yjs text toward `targetContent` with a minimal diff (rather
  * than a wholesale delete-and-insert), applied as a single Yjs transaction, so the change merges
  * cleanly with any concurrent edits and preserves collaborators' cursor positions where the text

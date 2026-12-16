@@ -23,6 +23,9 @@ describe('git config', () => {
     'ASCIIDOCOLLAB_GIT_WORKER_TLS_CERT',
     'ASCIIDOCOLLAB_GIT_WORKER_TLS_KEY',
     'ASCIIDOCOLLAB_GIT_WORKER_TLS_CA',
+    'ASCIIDOCOLLAB_GIT_WEBHOOK_MAX_BODY_BYTES',
+    'ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_MAX',
+    'ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_WINDOW',
   ] as const;
 
   const saved: Record<string, string | undefined> = {};
@@ -56,6 +59,11 @@ describe('git config', () => {
       workerSecret: '',
       workerTimeoutMs: 30_000,
       workerTls: { cert: '', key: '', ca: '' },
+      webhook: {
+        maxBodyBytes: 2_097_152,
+        rateLimitMax: 300,
+        rateLimitWindow: 60_000,
+      },
       oauth: {
         stateEncryptionKey: '',
         github: {
@@ -70,7 +78,7 @@ describe('git config', () => {
           clientId: '',
           clientSecret: '',
           redirectUri: '',
-          scopes: 'read_repository write_repository',
+          scopes: 'read_repository write_repository api',
           authorizeUrl: 'https://gitlab.com/oauth/authorize',
           tokenUrl: 'https://gitlab.com/oauth/token',
         },
@@ -78,7 +86,7 @@ describe('git config', () => {
           clientId: '',
           clientSecret: '',
           redirectUri: '',
-          scopes: 'repository repository:write',
+          scopes: 'repository repository:write webhook',
           authorizeUrl: 'https://bitbucket.org/site/oauth2/authorize',
           tokenUrl: 'https://bitbucket.org/site/oauth2/access_token',
         },
@@ -136,6 +144,24 @@ describe('git config', () => {
         ca: '/certs/git-worker-ca.pem',
       },
     });
+  });
+
+  it('binds the inbound webhook body cap and rate limit to their env vars', () => {
+    process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_MAX_BODY_BYTES = '1048576';
+    process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_MAX = '120';
+    process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_WINDOW = '30000';
+
+    expect(createConfig().get('git.webhook')).toEqual({
+      maxBodyBytes: 1_048_576,
+      rateLimitMax: 120,
+      rateLimitWindow: 30_000,
+    });
+  });
+
+  it('rejects a zero webhook body cap, which would refuse every delivery', () => {
+    process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_MAX_BODY_BYTES = '0';
+
+    expect(() => createConfig().validate({ allowed: 'strict' })).toThrow('git.webhook.maxBodyBytes');
   });
 
   it('rejects a credentialEncryptionKey that does not decode to exactly 32 bytes', () => {

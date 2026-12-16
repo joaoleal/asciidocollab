@@ -40,6 +40,7 @@ import { InMemoryEditorPreferencesRepository } from '../../ports/user/in-memory-
 import { EditorPreferences } from '../../../src/entities/editor-preferences';
 import { EditorPreferencesId } from '../../../src/value-objects/ids/editor-preferences-id';
 import { EditorTheme } from '../../../src/value-objects/editor/editor-theme';
+import type { Logger } from '../../../src/ports/observability/logger';
 
 const PROJECT_ID = ProjectId.create('550e8400-e29b-41d4-a716-446655440000');
 const ACTOR_ID = UserId.create('550e8400-e29b-41d4-a716-446655440001');
@@ -100,6 +101,7 @@ interface Harness {
   commandRunner: InMemoryGitCommandRunner;
   gitOperationRepo: InMemoryGitOperationRepository;
   auditRepo: InMemoryAuditLogRepository;
+  warnings: { message: string; meta?: Record<string, unknown> }[];
 }
 
 interface HarnessOptions {
@@ -129,6 +131,12 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
   const collaborationSessionRepo = new InMemoryCollaborationSessionRepository();
   const userRepo = new InMemoryUserRepository();
   const editorPreferencesRepo = new InMemoryEditorPreferencesRepository();
+  const warnings: { message: string; meta?: Record<string, unknown> }[] = [];
+  const logger: Logger = {
+    warn(message, meta) {
+      warnings.push({ message, meta });
+    },
+  };
 
   for (const { node, document } of [stagedLive, stagedDormant, unstagedLive]) {
     await fileNodeRepo.save(node);
@@ -190,9 +198,10 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
     collaborationSessionRepo,
     userRepo,
     editorPreferencesRepo,
+    logger,
   );
 
-  return { useCase, commandRunner, gitOperationRepo, auditRepo };
+  return { useCase, commandRunner, gitOperationRepo, auditRepo, warnings };
 }
 
 const MIXED_STATUS: GitWorkingTreeStatus = {
@@ -228,6 +237,8 @@ describe('AmendCommitUseCase', () => {
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.value.commit.hash).toBe(AMENDED_HASH);
+    // An amend resets the author to the acting user.
+    expect(result.value.commit.authorName).toBe('Ada Editor');
 
     expect(harness.commandRunner.amendCommitCalls).toHaveLength(1);
     const call = harness.commandRunner.amendCommitCalls[0];
@@ -434,6 +445,80 @@ describe('AmendCommitUseCase', () => {
 
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(GitCommandFailedError);
+  });
+
+  describe('a failed amend leaves the index as it found it', () => {
+    test('an amend git refuses restores the index snapshot taken before the live content was re-staged', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, MIXED_STATUS);
+      harness.commandRunner.seedAmendCommitFailure(PROJECT_ID, new GitCommandFailedError('pre-commit hook refused'));
+
+      const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, message: MESSAGE });
+
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.message).toBe('pre-commit hook refused');
+      // One snapshot, taken before the amend flushed and re-staged the live file, and that same
+      // snapshot is what the index is put back to.
+      expect(harness.commandRunner.capturedIndexSnapshots).toHaveLength(1);
+      expect(harness.commandRunner.amendCommitCalls[0].input.flush).toEqual([
+        { path: STAGED_LIVE_PATH, content: LIVE_TEXT },
+      ]);
+      expect(harness.commandRunner.restoreIndexCalls).toEqual([
+        { projectId: PROJECT_ID, snapshot: harness.commandRunner.capturedIndexSnapshots[0].snapshot },
+      ]);
+    });
+
+    test('an amend refused as already pushed still puts the index back and reports the refusal', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, MIXED_STATUS);
+      harness.commandRunner.seedAmendCommitFailure(PROJECT_ID, new CommitAlreadyPushedError());
+
+      const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, message: MESSAGE });
+
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(CommitAlreadyPushedError);
+      expect(harness.commandRunner.restoreIndexCalls).toEqual([
+        { projectId: PROJECT_ID, snapshot: harness.commandRunner.capturedIndexSnapshots[0].snapshot },
+      ]);
+    });
+
+    test('an index that cannot be captured refuses before anything is amended', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, MIXED_STATUS);
+      harness.commandRunner.seedCaptureIndexFailure(PROJECT_ID, new GitCommandFailedError('index unreadable'));
+
+      const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, message: MESSAGE });
+
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.message).toBe('index unreadable');
+      expect(harness.commandRunner.amendCommitCalls).toHaveLength(0);
+      expect(harness.commandRunner.restoreIndexCalls).toEqual([]);
+    });
+
+    test('an index that cannot be put back is logged, and the amend failure is still what is reported', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, MIXED_STATUS);
+      harness.commandRunner.seedAmendCommitFailure(PROJECT_ID, new GitCommandFailedError('pre-commit hook refused'));
+      harness.commandRunner.seedRestoreIndexFailure(PROJECT_ID, new GitCommandFailedError('index unwritable'));
+
+      const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, message: MESSAGE });
+
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.message).toBe('pre-commit hook refused');
+      expect(harness.warnings).toEqual([
+        { message: expect.stringContaining('index'), meta: { projectId: PROJECT_ID.value } },
+      ]);
+    });
+
+    test('an amend that succeeds leaves the index alone', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedStatus(PROJECT_ID, MIXED_STATUS);
+
+      const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, message: MESSAGE });
+
+      expect(result.success).toBe(true);
+      expect(harness.commandRunner.restoreIndexCalls).toEqual([]);
+    });
   });
 
   test('a successful amend records an AUDIT_GIT_COMMIT_AMENDED audit entry with the new hash', async () => {

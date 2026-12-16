@@ -24,6 +24,103 @@ Whichever fragment is adopted, keep its allowlist identical to
 `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` — the runtime config is the single source of truth for
 which hosts are permitted; the network layer only needs to agree with it.
 
+## Bitbucket Data Center (self-hosted)
+
+A Data Center server can be reached two ways.
+
+**1. A server the user names when connecting (default).** The connect, import and initialize forms
+ask for the *Data Center server URL* (`https://host[:port][/context]`). The repository URL must be an
+`/scm/PROJECT/repo.git` clone URL under that server, and the server URL is stored with the
+connection's credential. No administrator has to add the host anywhere. In exchange, the worker
+contains the connection as follows:
+
+- **One host, one connection.** The exemption covers only provider `bitbucket-datacenter`, only the
+  exact host and port of the stored server URL, and only operations on that connection (git, the
+  `application-properties` probe, the webhook API, and the branch lookup the forms run before
+  saving). Every other remote still has to pass
+  `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`.
+- **No special-purpose addresses.** The host is resolved once. Every address it resolves to must be
+  an ordinary public address or a private-network one: RFC 1918 (`10/8`, `172.16/12`,
+  `192.168/16`), carrier-grade NAT (`100.64/10`) or IPv6 unique-local (`fc00::/7`). The worker checks
+  IPv4 embedded in IPv6 (mapped, compatible, NAT64, 6to4) as the IPv4 it carries. Loopback,
+  link-local (`169.254/16`, which holds the cloud metadata endpoint, and `fe80::/10`), unspecified,
+  multicast and reserved addresses are always refused.
+- **Admin deny list.** Ranges in `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS` are refused even
+  though they are private, for example the subnets of your databases, Kubernetes API or
+  `fd00:ec2::254/128` (the AWS IPv6 metadata endpoint, which is unique-local).
+- **Pinned address.** The vetted address is pinned for the whole operation. git gets
+  `-c http.curloptResolve=host:port:address`, and the probe and webhook calls connect to that address
+  directly, with SNI and certificate checks on the host name. A DNS answer that changes in between
+  (DNS rebinding) cannot redirect the connection.
+- **HTTPS only, verified.** No plain HTTP, no redirects, TLS verification always on (a private CA is
+  trusted through `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH`).
+- **It must be Bitbucket.** Before git, or any token, is sent to the server, the worker calls the
+  unauthenticated `GET <server>/rest/api/1.0/application-properties` without credentials. It
+  requires a JSON answer with a version, a build number and a display name containing "Bitbucket".
+  Anything else is refused with the fixed code `not_bitbucket_datacenter_server`, and the server's
+  answer is never echoed back. A positive answer is remembered for ten minutes per server and
+  address.
+- **Audited.** Connect, import, initialize and credential rotation record the server URL in the
+  audit log.
+
+Set `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled` on the worker to turn this off. Every Data
+Center connection then has to pass the allowlist (route 2), and a refused one reports
+`datacenter_servers_disabled`.
+
+**What this leaves open, plainly:** any user allowed to connect a repository can make the worker
+open an HTTPS connection to **any private-network or public host and port** that is not in the deny
+list. The probe goes first and carries no credentials. Its error codes still tell the user whether something
+there answers HTTPS, and whether it looks like Bitbucket (`remote_address_not_permitted`,
+`repository_unreachable` or `not_bitbucket_datacenter_server`): a coarse internal port scan. The
+probe is a fingerprint, not an authentication: a server the user controls on the internal network
+can answer like Bitbucket and then receive git traffic. It only ever receives the token the same
+user typed for it. git-lfs does not honour `http.curloptResolve`, so LFS object transfers resolve the
+host again, and DNS rebinding remains possible on that path. Behind an HTTP(S) forward proxy, the
+proxy resolves the host itself, so the pin does not apply. The probe and webhook calls to a
+user-named server connect directly and ignore `HTTPS_PROXY`. The network layer below therefore
+decides what the worker can reach in the end. If users must not reach some internal range, deny it
+there as well as in `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS`.
+
+For the network layer, allow the worker HTTPS to the private ranges your Data Center servers live
+in, on their ports (Data Center's default is `7990`; the Squid default `SSL_ports`/`Safe_ports` ACLs
+only cover 443/80), and nothing else internal.
+
+**2. The allowlist, when user-named servers are disabled.** With
+`ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled`, a Data Center host must be on
+`ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` on **both** `apps/api` and `apps/git-worker`, and on the
+network-layer fragment you use (for example `.bitbucket.example.com` in the Squid ACL, or
+`matchName: bitbucket.example.com` in the Cilium policy). On this route the original rules apply:
+the host must resolve to a public address, and no probe is made. A connection still states its
+server URL, and the repository URL must sit under it.
+
+## Provider API hosts (live-update webhooks)
+
+When `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` is set, the worker also calls the provider's REST
+API to register a push webhook on each connected repository and to delete it on disconnect. Those
+calls go to hosts git itself never contacts:
+
+| Provider | API host the network layer must allow |
+|---|---|
+| GitHub | `api.github.com` (GitHub Enterprise Server: the remote's own host, `/api/v3`) |
+| Bitbucket Cloud | `api.bitbucket.org` |
+| GitLab | the remote's own host (already allowed) |
+| Bitbucket Data Center | the remote's own host (already allowed, or the user-named server with the same containment as its git traffic) |
+
+Do **not** add the API hosts to `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`: that list names the
+*remotes* a project may connect to, and the worker only calls an API host on behalf of a remote
+that is already on it. The API host gets the same private/loopback/link-local address check as a
+remote, redirects are not followed, and each call has a timeout
+(`ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_PROVIDER_TIMEOUT_MS`). Only the network layer needs the API
+hosts: the Squid ACL below already covers them (`.github.com` and `.bitbucket.org` match
+subdomains), while the Cilium policy lists them explicitly.
+
+These calls use Node's built-in `fetch`, which ignores `HTTPS_PROXY` unless
+`NODE_USE_ENV_PROXY=1` is set (Node 24). Behind an egress proxy, set it as in the fragment below,
+or the calls fail and every repository stays on polling. Git itself reads `HTTPS_PROXY` either way.
+
+If the API host is unreachable, registration is recorded as `provider_unreachable` and retried
+later, and the repository keeps polling. Nothing else is affected.
+
 ## docker-compose: an egress-proxy sidecar
 
 Plain Docker networks are not hostname-aware, so restricting a container to *specific remote
@@ -40,6 +137,7 @@ services:
       ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS: github.com,gitlab.com,bitbucket.org
       HTTPS_PROXY: http://git-egress-proxy:3128
       HTTP_PROXY: http://git-egress-proxy:3128
+      NODE_USE_ENV_PROXY: "1"   # make the provider-API fetch calls use the proxy too
       NO_PROXY: postgres,api,collab   # internal traffic bypasses the proxy
     <<: *hardening
 
@@ -86,6 +184,8 @@ A vanilla Kubernetes `NetworkPolicy` matches IP/CIDR blocks, not hostnames, so i
           - matchName: github.com
           - matchName: gitlab.com
           - matchName: bitbucket.org
+          - matchName: api.github.com      # provider webhook registration
+          - matchName: api.bitbucket.org
       - toEndpoints:       # DNS resolution itself
           - matchLabels: {k8s-app: kube-dns}
         toPorts:
@@ -112,6 +212,6 @@ A vanilla Kubernetes `NetworkPolicy` matches IP/CIDR blocks, not hostnames, so i
         ports: [{port: 3128, protocol: TCP}]
   ```
 
-Either way, the pod spec sets `HTTPS_PROXY`/`HTTP_PROXY` (or the CNI enforces it transparently)
+Either way, the pod spec sets `HTTPS_PROXY`/`HTTP_PROXY` and `NODE_USE_ENV_PROXY=1` (or the CNI enforces it transparently)
 and `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` to the same host list, exactly as in the
 docker-compose fragment.

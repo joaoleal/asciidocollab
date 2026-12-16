@@ -96,6 +96,47 @@ const GIT_ERROR_TABLE: Readonly<Record<string, GitErrorTableEntry>> = {
     code: 'repository_unreachable',
     message: 'The remote repository could not be reached',
   },
+  // A narrower "unreachable": the git-worker's egress policy refused the host. Never names the host
+  // or any address it resolved to — the client already knows the URL it submitted.
+  RemoteHostNotAllowedError: {
+    status: 422,
+    code: 'remote_host_not_allowed',
+    message: "The server is not allowed to contact the remote repository's host",
+  },
+  // The Data Center server a user named resolved to an address no connection may reach (loopback,
+  // link-local/metadata, multicast, a public address, or an administrator-denied range).
+  RemoteAddressNotPermittedError: {
+    status: 422,
+    code: 'remote_address_not_permitted',
+    message: 'The Data Center server address is not permitted',
+  },
+  // The administrator switched user-named Data Center servers off and the host is not on the allowlist.
+  UserDataCenterServersDisabledError: {
+    status: 422,
+    code: 'datacenter_servers_disabled',
+    message: 'Connecting to a Bitbucket Data Center server you name has been disabled by the administrator',
+  },
+  // The named server did not identify itself as Bitbucket. The server's own answer is never echoed.
+  NotBitbucketDataCenterServerError: {
+    status: 422,
+    code: 'not_bitbucket_datacenter_server',
+    message: 'The server is not a Bitbucket Data Center server',
+  },
+  // A narrower "unreachable": the host answered, but has no repository at that URL — or hides a
+  // private one the token cannot see, which hosts report the same way.
+  RemoteRepositoryNotFoundError: {
+    status: 422,
+    code: 'remote_repository_not_found',
+    message: 'No repository was found at the remote URL, or the access token cannot see it',
+  },
+  // A narrower authentication failure: the host accepted the token's identity but refused it the
+  // access the operation needs. 422 rather than 403 so it is never mistaken for the caller lacking
+  // a role in this application.
+  RemoteAccessDeniedError: {
+    status: 422,
+    code: 'remote_access_denied',
+    message: 'The access token does not have permission to access the remote repository',
+  },
   AuthenticationFailedError: {
     status: 401,
     code: 'authentication_failed',

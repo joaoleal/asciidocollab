@@ -4,6 +4,7 @@ import { GitRepositoryId } from '../../value-objects/ids/git-repository-id';
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
 import { GitCredentialStore } from '../../ports/git/git-credential-store';
 import { GitOperationRepository } from '../../ports/git/git-operation-repository';
+import { RepositoryWebhookDeregistrar } from '../../ports/git/repository-webhook-registrar';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { Logger } from '../../ports/observability/logger';
@@ -46,7 +47,10 @@ export class DisconnectRepositoryUseCase {
    * @param gitRepositoryRepo - Reads and deletes the project's `GitRepository` link.
    * @param gitCredentialStore - Deletes the project's stored access credential.
    * @param gitOperationRepo - Single-flight guard so a disconnect cannot race another git action.
-   * @param logger - Optional sink for best-effort audit-write failures.
+   * @param logger - Optional sink for best-effort audit-write and webhook-deregistration failures.
+   * @param webhookDeregistrar - Optional: deletes the repository's push webhook from its provider
+   *   before the credential that authorizes the deletion is removed. Best-effort — a failure is
+   *   logged and never blocks the disconnect.
    */
   constructor(
     private readonly projectMemberRepo: ProjectMemberRepository,
@@ -55,6 +59,7 @@ export class DisconnectRepositoryUseCase {
     private readonly gitCredentialStore: GitCredentialStore,
     private readonly gitOperationRepo: GitOperationRepository,
     private readonly logger?: Logger,
+    private readonly webhookDeregistrar?: RepositoryWebhookDeregistrar,
   ) {}
 
   /**
@@ -107,10 +112,20 @@ export class DisconnectRepositoryUseCase {
    * orphaned, already-deleted credential with a row still present is harmless and exactly what a
    * safe retry expects to find.
    */
+  private async deregisterWebhook(projectId: ProjectId): Promise<void> {
+    if (this.webhookDeregistrar === undefined) return;
+    try {
+      await this.webhookDeregistrar.deregister(projectId);
+    } catch {
+      this.logger?.warn('Repository webhook deregistration failed; disconnecting anyway', { projectId: projectId.value });
+    }
+  }
+
   private async disconnectWhileGuarded(
     input: DisconnectRepositoryInput,
     repositoryId: GitRepositoryId,
   ): Promise<Result<DisconnectRepositoryResult, DomainError>> {
+    await this.deregisterWebhook(input.projectId);
     await this.gitCredentialStore.delete(input.projectId);
     await this.gitRepositoryRepo.delete(repositoryId);
 

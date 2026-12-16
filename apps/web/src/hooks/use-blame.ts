@@ -5,7 +5,9 @@
  * only while `enabled` (the toolbar toggle is on) and refetches whenever the open file's `path`
  * changes, resolving each line's git author to a project member's display name the same way the
  * history panel does — via `membersApi.list` — so no new user-fetch endpoint is needed. A line whose
- * author maps to no currently-listed member falls back to a neutral "Unknown author" label.
+ * author maps to no currently-listed member shows the author name git recorded on its commit instead
+ * (styled as not a project member), and only a commit with no recorded name at all falls back to a
+ * neutral "Unknown author" label.
  *
  * The resolved per-line map ({@link BlameLines}) is handed to the editor, which dispatches it into
  * the gutter's backing field; a member-lookup failure is a display nicety only (every line falls back
@@ -18,7 +20,7 @@ import { membersApi } from '@/lib/api/members';
 import { ApiError } from '@/lib/api/transport';
 import { blameTooltip, formatBlameDate, type BlameLineInfo, type BlameLines } from '@/lib/codemirror/blame-gutter';
 
-/** Shown for a blame line whose author's git identity maps to no platform user. */
+/** Shown for a blame line whose author maps to no platform user and whose commit records no author name. */
 const UNKNOWN_AUTHOR_LABEL = 'Unknown author';
 
 /** Said when a refused blame load has no more specific wording of its own. */
@@ -99,7 +101,8 @@ export function useBlame({ projectId, path, enabled }: UseBlameOptions): UseBlam
         for (const line of blame.lines) {
           const resolvedName = line.authorUserId ? namesByUserId[line.authorUserId] : undefined;
           const hasAuthor = resolvedName !== undefined;
-          const authorLabel = resolvedName ?? UNKNOWN_AUTHOR_LABEL;
+          const gitAuthorName = line.authorName.trim();
+          const authorLabel = resolvedName ?? (gitAuthorName.length > 0 ? gitAuthorName : UNKNOWN_AUTHOR_LABEL);
           const dateLabel = formatBlameDate(line.authoredAt);
           infoByLine.set(line.lineNumber, {
             authorLabel,
@@ -107,6 +110,15 @@ export function useBlame({ projectId, path, enabled }: UseBlameOptions): UseBlam
             dateLabel,
             message: line.message,
             tooltip: blameTooltip(authorLabel, dateLabel, line.hash, line.message),
+            commit: {
+              hash: line.hash,
+              message: line.message,
+              authoredAt: line.authoredAt,
+              authorName: line.authorName,
+              ...(line.authorUserId === undefined ? {} : { authorUserId: line.authorUserId }),
+              lineNumber: line.lineNumber,
+              lineText: line.content,
+            },
           });
         }
         setBlameLines(infoByLine);

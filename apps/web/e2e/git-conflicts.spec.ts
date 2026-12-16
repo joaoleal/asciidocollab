@@ -13,7 +13,7 @@ import {
   pullViaUi,
   pushViaUi,
   replaceEditorContentViaUi,
-  requireRemote,
+  requireEmptyRemote,
   takeTheirsViaUi,
 } from './helpers/git';
 
@@ -45,7 +45,7 @@ test.describe('Git conflicts — a pull that collides with an unpushed local com
     page,
     browser,
   }) => {
-    const remote = requireRemote();
+    const remote = requireEmptyRemote('e2e-conflicts');
     const branch = `e2e-conflicts-${Date.now()}`;
 
     projectId = await createProjectViaUi(page, `Git Conflicts ${Date.now()}`);
@@ -95,6 +95,8 @@ test.describe('Git conflicts — a pull that collides with an unpushed local com
 
     // The pull finished: the destructive conflicts button is gone, and the remote's wording won.
     await expect(page.getByRole('button', { name: 'Resolve conflicts' })).toHaveCount(0, { timeout: 20_000 });
+    // ...and the banner that announced the pause no longer claims conflicts need resolving.
+    await expect(page.getByText('Pull paused — conflicts need resolving.')).toHaveCount(0);
     await expect(page.locator('.cm-editor .cm-content')).toContainText('Shared line two — REMOTE edit', {
       timeout: 20_000,
     });

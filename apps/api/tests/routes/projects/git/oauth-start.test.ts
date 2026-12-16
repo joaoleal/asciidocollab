@@ -4,6 +4,7 @@ import { SessionEncryption } from '@asciidocollab/infrastructure';
 import { gitOAuthStartRoutes } from '../../../../src/routes/projects/git/oauth-start';
 import { errorHandler } from '../../../../src/plugins/error-handler';
 import { readOAuthState } from '../../../../src/lib/git-oauth-state';
+import { createConfig } from '../../../../src/config/schema';
 
 jest.mock('../../../../src/plugins/require-auth', () => ({
   requireAuth: jest.fn((_request: unknown, _reply: unknown, done: () => void) => done()),
@@ -88,6 +89,31 @@ function startOAuth(app: FastifyInstance, provider: string, payload?: Record<str
 }
 
 describe('POST /api/projects/:projectId/git/oauth/:provider/start', () => {
+  it.each([
+    ['github', 'https://github.com/acme/handbook.git', ['repo']],
+    ['gitlab', 'https://gitlab.com/acme/handbook.git', ['read_repository', 'write_repository', 'api']],
+    ['bitbucket', 'https://bitbucket.org/acme/handbook.git', ['repository', 'repository:write', 'webhook']],
+  ] as const)('asks %s for the default scopes, webhook management included', async (provider, remoteUrl, expected) => {
+    const defaults = createConfig().get('git.oauth');
+    const configured = (name: 'github' | 'gitlab' | 'bitbucket') => ({
+      ...defaults[name],
+      clientId: `${name}-client-id`,
+      redirectUri: `https://app.example.com/api/git/oauth/${name}/callback`,
+    });
+    const { build } = buildHarness({
+      oauth: { github: configured('github'), gitlab: configured('gitlab'), bitbucket: configured('bitbucket') },
+    });
+    const app = await build();
+
+    const response = await startOAuth(app, provider, { remoteUrl });
+
+    expect(response.statusCode).toBe(200);
+    const scope = new URL(response.json().authorizeUrl).searchParams.get('scope') ?? '';
+    expect(scope.split(' ')).toEqual([...expected]);
+
+    await app.close();
+  });
+
   it('returns 200 with an authorizeUrl built from the configured provider, carrying a decryptable state', async () => {
     const { build, stateEncryption } = buildHarness();
     const app = await build();
@@ -180,6 +206,19 @@ describe('POST /api/projects/:projectId/git/oauth/:provider/start', () => {
     const app = await build();
 
     const response = await startOAuth(app, 'not-a-real-provider');
+
+    expect(response.statusCode).toBe(400);
+
+    await app.close();
+  });
+
+  it('answers 400 for Bitbucket Data Center, which connects by access token only (no guided OAuth)', async () => {
+    const { build } = buildHarness();
+    const app = await build();
+
+    const response = await startOAuth(app, 'bitbucket-datacenter', {
+      remoteUrl: 'https://bitbucket.example.com/scm/DOCS/handbook.git',
+    });
 
     expect(response.statusCode).toBe(400);
 

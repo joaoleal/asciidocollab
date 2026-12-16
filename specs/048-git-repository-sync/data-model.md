@@ -24,7 +24,7 @@ confirmation** (Architecture Constitution — Database Migration Policy).
   is open) remains the active-edit signal consulted by the live-content resolver and the write-lock.
 - **`AuditLog`** (`schema.prisma:204`) — reused for FR-022 (git actions + authz denials), no schema
   change (uses `action`, `resourceType`, `resourceId`).
-- **`GitProvider`** enum (`GITHUB|GITLAB|BITBUCKET`) — unchanged (spec assumption).
+- **`GitProvider`** enum (`GITHUB|GITLAB|BITBUCKET|BITBUCKET_DATACENTER`) — `BITBUCKET` is Bitbucket Cloud; `BITBUCKET_DATACENTER` (wire `bitbucket-datacenter`) is self-hosted Bitbucket Data Center. `GitCredential` gains a nullable `accountUsername` (the Data Center personal-token owner; see research D16) and a nullable `serverUrl` (the Data Center server base URL the connection named, normalized by the domain, required for `bitbucket-datacenter` and null for every other provider; kept by a rotation).
 
 ## 2. New Prisma models
 

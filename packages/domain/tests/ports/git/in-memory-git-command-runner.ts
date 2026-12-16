@@ -15,17 +15,25 @@ import {
   GitCommandRunner,
   GitCommitInput,
   GitCommitResult,
+  GitIndexSnapshot,
   GitCreateBranchInput,
   GitCreatedBranch,
   GitDiffInput,
   GitDiffResult,
+  GitChangedFile,
+  GitFileVersions,
+  GitListChangedFilesInput,
+  GitReadFileVersionsInput,
   GitDiscardInput,
   GitFetchInput,
   GitFetchResult,
+  GitPublishedFetchResult,
   GitInitializeError,
   GitInitializeInput,
   GitInitializeOutcome,
   GitLogEntry,
+  GitLogOptions,
+  GitLogPage,
   GitMergeFileChange,
   GitMergeInput,
   GitMergeOutcome,
@@ -37,6 +45,8 @@ import {
   GitPushInput,
   GitPushResult,
   GitRemoteAccessCheck,
+  GitRemoteBranchListing,
+  GitStatusOptions,
   GitResolveMergeInput,
   GitResolveMergeOutcome,
   GitRestoreOutcome,
@@ -53,6 +63,7 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     string,
     RepositoryUnreachableError | AuthenticationFailedError
   >();
+  private readonly remoteBranchListings = new Map<string, GitRemoteBranchListing>();
   private readonly clonedRepositories = new Map<string, ClonedRepository>();
   private readonly cloneFailures = new Map<
     string,
@@ -60,6 +71,8 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   >();
   private readonly stageFailures = new Map<string, GitCommandFailedError>();
   private readonly unstageFailures = new Map<string, GitCommandFailedError>();
+  private readonly captureIndexFailures = new Map<string, GitCommandFailedError>();
+  private readonly restoreIndexFailures = new Map<string, GitCommandFailedError>();
   private readonly commitFailures = new Map<string, GitCommandFailedError>();
   private readonly commitResults = new Map<string, GitCommitResult>();
   private readonly amendCommitFailures = new Map<string, GitAmendError>();
@@ -73,6 +86,7 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError
   >();
   private readonly fetchResults = new Map<string, GitFetchResult>();
+  private readonly unpublishedBranchProjects = new Set<string>();
   private readonly behindAheadFailures = new Map<string, GitCommandFailedError>();
   private readonly behindAheadResults = new Map<string, GitBehindAhead>();
   private readonly logFailures = new Map<string, GitCommandFailedError>();
@@ -106,8 +120,14 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   /** Every call made to `getStatus`, in call order, for asserting use-case interactions. */
   readonly statusCalls: ProjectId[] = [];
 
+  /** The options each `getStatus` call asked for, in call order (`includeIgnored` normalised to a boolean). */
+  readonly statusOptionCalls: { includeIgnored: boolean }[] = [];
+
   /** Every call made to `checkRemoteAccess`, in call order, for asserting use-case interactions. */
   readonly remoteAccessCalls: GitRemoteAccessCheck[] = [];
+
+  /** Every call made to `listRemoteBranches`, in call order, for asserting use-case interactions. */
+  readonly remoteBranchListCalls: GitRemoteAccessCheck[] = [];
 
   /** Every call made to `clone`, in call order, for asserting use-case interactions. */
   readonly cloneCalls: GitCloneInput[] = [];
@@ -117,6 +137,12 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
 
   /** Every call made to `unstage`, in call order, for asserting use-case interactions. */
   readonly unstageCalls: { projectId: ProjectId; paths: readonly string[] }[] = [];
+
+  /** Every snapshot `captureIndex` handed out, in call order. */
+  readonly capturedIndexSnapshots: { projectId: ProjectId; snapshot: GitIndexSnapshot }[] = [];
+
+  /** Every call made to `restoreIndex`, in call order, with the snapshot it was asked to restore. */
+  readonly restoreIndexCalls: { projectId: ProjectId; snapshot: GitIndexSnapshot }[] = [];
 
   /** Every call made to `commit`, in call order, for asserting the flush list and author. */
   readonly commitCalls: { projectId: ProjectId; input: GitCommitInput }[] = [];
@@ -133,11 +159,14 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   /** Every call made to `fetch`, in call order, for asserting the remote URL, token, and branch fetched. */
   readonly fetchCalls: { projectId: ProjectId; input: GitFetchInput }[] = [];
 
+  /** Every call made to `fetchIfPublished`, in call order, for asserting the remote URL, token, and branch fetched. */
+  readonly fetchIfPublishedCalls: { projectId: ProjectId; input: GitFetchInput }[] = [];
+
   /** Every call made to `getBehindAhead`, in call order, for asserting the branch compared. */
   readonly behindAheadCalls: { projectId: ProjectId; branch: string }[] = [];
 
   /** Every call made to `log`, in call order, for asserting the path/limit options. */
-  readonly logCalls: { projectId: ProjectId; options: { readonly path?: string; readonly limit?: number } }[] = [];
+  readonly logCalls: { projectId: ProjectId; options: GitLogOptions }[] = [];
 
   /** Every call made to `diff`, in call order, for asserting the exact input passed. */
   readonly diffCalls: { projectId: ProjectId; input: GitDiffInput }[] = [];
@@ -186,8 +215,13 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
    * Returns the seeded status for the project, the seeded failure if one was
    * configured, or a generic `GitCommandFailedError` if nothing was seeded.
    */
-  async getStatus(projectId: ProjectId): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError>> {
+  async getStatus(
+    projectId: ProjectId,
+    options?: GitStatusOptions,
+  ): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError>> {
     this.statusCalls.push(projectId);
+    const includeIgnored = options?.includeIgnored === true;
+    this.statusOptionCalls.push({ includeIgnored });
 
     const failure = this.statusFailures.get(projectId.value);
     if (failure) return { success: false, error: failure };
@@ -197,6 +231,10 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
       return { success: false, error: new GitCommandFailedError('No working tree status configured for this project') };
     }
 
+    // Like the real adapter, the ignored listing is only produced when it was asked for.
+    if (!includeIgnored) {
+      return { success: true, value: { currentBranch: status.currentBranch, changes: status.changes } };
+    }
     return { success: true, value: status };
   }
 
@@ -221,6 +259,30 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     if (failure) return { success: false, error: failure };
 
     return { success: true, value: undefined };
+  }
+
+  /** Configures `listRemoteBranches` to report `listing` for a remote URL. */
+  seedRemoteBranches(remoteUrl: string, listing: GitRemoteBranchListing): void {
+    this.remoteBranchListings.set(remoteUrl, listing);
+  }
+
+  /**
+   * Records the call and reports the listing seeded for this remote URL (an empty remote when none
+   * was seeded), unless a failure was seeded for it via `seedRemoteAccessFailure` — the same probe
+   * `checkRemoteAccess` runs, so the two share their failures.
+   */
+  async listRemoteBranches(
+    check: GitRemoteAccessCheck,
+  ): Promise<Result<GitRemoteBranchListing, RepositoryUnreachableError | AuthenticationFailedError>> {
+    this.remoteBranchListCalls.push(check);
+
+    const failure = this.remoteAccessFailures.get(check.remoteUrl);
+    if (failure) return { success: false, error: failure };
+
+    return {
+      success: true,
+      value: this.remoteBranchListings.get(check.remoteUrl) ?? { defaultBranch: null, branches: [] },
+    };
   }
 
   /** Configures `clone` to return `repository` for a remote URL. */
@@ -272,6 +334,40 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     const failure = this.stageFailures.get(projectId.value);
     if (failure) return { success: false, error: failure };
 
+    return { success: true, value: undefined };
+  }
+
+  /** Configures `captureIndex` to fail for a project, taking priority over its default success. */
+  seedCaptureIndexFailure(projectId: ProjectId, error: GitCommandFailedError): void {
+    this.captureIndexFailures.set(projectId.value, error);
+  }
+
+  /** Configures `restoreIndex` to fail for a project (the call is still recorded). */
+  seedRestoreIndexFailure(projectId: ProjectId, error: GitCommandFailedError): void {
+    this.restoreIndexFailures.set(projectId.value, error);
+  }
+
+  /**
+   * Hands out a fresh snapshot — distinct by identity, so a test can tell which one a later
+   * `restoreIndex` was given — and records it, unless a failure was seeded for this project via
+   * `seedCaptureIndexFailure`, in which case nothing is recorded.
+   */
+  async captureIndex(projectId: ProjectId): Promise<Result<GitIndexSnapshot, GitCommandFailedError>> {
+    const failure = this.captureIndexFailures.get(projectId.value);
+    if (failure) return { success: false, error: failure };
+    const snapshot: GitIndexSnapshot = { bytes: Uint8Array.of(this.capturedIndexSnapshots.length) };
+    this.capturedIndexSnapshots.push({ projectId, snapshot });
+    return { success: true, value: snapshot };
+  }
+
+  /**
+   * Records the call and reports success, unless a failure was seeded for this project via
+   * `seedRestoreIndexFailure`.
+   */
+  async restoreIndex(projectId: ProjectId, snapshot: GitIndexSnapshot): Promise<Result<void, GitCommandFailedError>> {
+    this.restoreIndexCalls.push({ projectId, snapshot });
+    const failure = this.restoreIndexFailures.get(projectId.value);
+    if (failure) return { success: false, error: failure };
     return { success: true, value: undefined };
   }
 
@@ -470,9 +566,42 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     return { success: true, value: result };
   }
 
-  /** Configures the `GitBehindAhead` `getBehindAhead` returns for a project on success. */
-  seedBehindAhead(projectId: ProjectId, result: GitBehindAhead): void {
-    this.behindAheadResults.set(projectId.value, result);
+  /**
+   * Makes `fetchIfPublished` report that the remote has no counterpart of the fetched branch (a
+   * branch created locally and never pushed): it then succeeds with a null `remoteHead`.
+   */
+  seedUnpublishedBranch(projectId: ProjectId): void {
+    this.unpublishedBranchProjects.add(projectId.value);
+  }
+
+  /**
+   * Records the call and answers from the same seeded remote state as `fetch` — the seeded failure,
+   * else a null `remoteHead` for a project seeded via `seedUnpublishedBranch`, else the seeded
+   * `GitFetchResult` (or the same canned default).
+   */
+  async fetchIfPublished(
+    projectId: ProjectId,
+    input: GitFetchInput,
+  ): Promise<
+    Result<GitPublishedFetchResult, RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError>
+  > {
+    this.fetchIfPublishedCalls.push({ projectId, input });
+
+    const failure = this.fetchFailures.get(projectId.value);
+    if (failure) return { success: false, error: failure };
+    if (this.unpublishedBranchProjects.has(projectId.value)) return { success: true, value: { remoteHead: null } };
+
+    const result = this.fetchResults.get(projectId.value) ?? { remoteHead: '0000000000000000000000000000000000000000' };
+
+    return { success: true, value: result };
+  }
+
+  /**
+   * Configures the `GitBehindAhead` `getBehindAhead` returns for a project on success. `published`
+   * defaults to true — the common case — so a seed need only spell it out for an unpublished branch.
+   */
+  seedBehindAhead(projectId: ProjectId, result: Omit<GitBehindAhead, 'published'> & { published?: boolean }): void {
+    this.behindAheadResults.set(projectId.value, { published: true, ...result });
   }
 
   /** Configures `getBehindAhead` to fail for a project, taking priority over any seeded result. */
@@ -482,7 +611,7 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
 
   /**
    * Records the call — including the branch compared, so a test can assert it — and returns the
-   * seeded `GitBehindAhead` (defaulting to `{behind: 0, ahead: 0}` when unseeded), unless a failure
+   * seeded `GitBehindAhead` (defaulting to a published `{behind: 0, ahead: 0}` when unseeded), unless a failure
    * was seeded for this project via `seedBehindAheadFailure`.
    */
   async getBehindAhead(projectId: ProjectId, branch: string): Promise<Result<GitBehindAhead, GitCommandFailedError>> {
@@ -491,7 +620,7 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     const failure = this.behindAheadFailures.get(projectId.value);
     if (failure) return { success: false, error: failure };
 
-    const result = this.behindAheadResults.get(projectId.value) ?? { behind: 0, ahead: 0 };
+    const result = this.behindAheadResults.get(projectId.value) ?? { behind: 0, ahead: 0, published: true };
 
     return { success: true, value: result };
   }
@@ -507,22 +636,23 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   }
 
   /**
-   * Records the call — including the exact `path`/`limit` options, so a test can assert them — and
-   * returns the seeded `GitLogEntry[]` (defaulting to an empty history when unseeded), unless a
-   * failure was seeded for this project via `seedLogFailure`.
+   * Records the call — including the exact options, so a test can assert them — and pages through
+   * the seeded `GitLogEntry[]` (an empty history when unseeded) the way a bounded `git log` walk
+   * would: `skip` entries passed over, then at most `limit` returned. The page's anchor is the
+   * requested one, else the newest seeded entry's hash (null for an empty history). A failure
+   * seeded via `seedLogFailure` takes priority. The text filters are recorded, not applied.
    */
-  async log(
-    projectId: ProjectId,
-    options: { readonly path?: string; readonly limit?: number },
-  ): Promise<Result<GitLogEntry[], GitCommandFailedError>> {
+  async log(projectId: ProjectId, options: GitLogOptions): Promise<Result<GitLogPage, GitCommandFailedError>> {
     this.logCalls.push({ projectId, options });
 
     const failure = this.logFailures.get(projectId.value);
     if (failure) return { success: false, error: failure };
 
     const entries = this.logResults.get(projectId.value) ?? [];
+    const skip = options.skip ?? 0;
+    const anchor = options.anchor ?? (entries.length > 0 ? entries[0].hash : null);
 
-    return { success: true, value: entries };
+    return { success: true, value: { entries: entries.slice(skip, skip + options.limit), anchor } };
   }
 
   /** Configures the `GitDiffResult` `diff` returns for a project on success. */
@@ -549,6 +679,62 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     const result = this.diffResults.get(projectId.value) ?? { unified: '' };
 
     return { success: true, value: result };
+  }
+
+  private readonly changedFilesResults = new Map<string, GitChangedFile[]>();
+  private readonly changedFilesFailures = new Map<string, GitCommandFailedError>();
+  private readonly fileVersionsResults = new Map<string, GitFileVersions>();
+  private readonly fileVersionsFailures = new Map<string, GitCommandFailedError>();
+
+  /** Every call made to `listChangedFiles`, in call order. */
+  readonly listChangedFilesCalls: { projectId: ProjectId; input: GitListChangedFilesInput }[] = [];
+
+  /** Every call made to `readFileVersions`, in call order. */
+  readonly readFileVersionsCalls: { projectId: ProjectId; input: GitReadFileVersionsInput }[] = [];
+
+  /** Configures the files `listChangedFiles` returns for a project on success. */
+  seedChangedFiles(projectId: ProjectId, files: GitChangedFile[]): void {
+    this.changedFilesResults.set(projectId.value, files);
+  }
+
+  /** Configures `listChangedFiles` to fail for a project. */
+  seedChangedFilesFailure(projectId: ProjectId, error: GitCommandFailedError): void {
+    this.changedFilesFailures.set(projectId.value, error);
+  }
+
+  /** Records the call and returns the seeded files (none when unseeded) or the seeded failure. */
+  async listChangedFiles(
+    projectId: ProjectId,
+    input: GitListChangedFilesInput,
+  ): Promise<Result<GitChangedFile[], GitCommandFailedError>> {
+    this.listChangedFilesCalls.push({ projectId, input });
+    const failure = this.changedFilesFailures.get(projectId.value);
+    if (failure) return { success: false, error: failure };
+    return { success: true, value: this.changedFilesResults.get(projectId.value) ?? [] };
+  }
+
+  /** Configures the two sides `readFileVersions` returns for a project on success. */
+  seedFileVersions(projectId: ProjectId, versions: GitFileVersions): void {
+    this.fileVersionsResults.set(projectId.value, versions);
+  }
+
+  /** Configures `readFileVersions` to fail for a project. */
+  seedFileVersionsFailure(projectId: ProjectId, error: GitCommandFailedError): void {
+    this.fileVersionsFailures.set(projectId.value, error);
+  }
+
+  /** Records the call and returns the seeded sides (both absent when unseeded) or the seeded failure. */
+  async readFileVersions(
+    projectId: ProjectId,
+    input: GitReadFileVersionsInput,
+  ): Promise<Result<GitFileVersions, GitCommandFailedError>> {
+    this.readFileVersionsCalls.push({ projectId, input });
+    const failure = this.fileVersionsFailures.get(projectId.value);
+    if (failure) return { success: false, error: failure };
+    return {
+      success: true,
+      value: this.fileVersionsResults.get(projectId.value) ?? { old: { kind: 'absent' }, new: { kind: 'absent' } },
+    };
   }
 
   /** Configures the `GitBlameLine[]` `blame` returns for a project on success. */

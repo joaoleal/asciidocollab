@@ -1,8 +1,8 @@
 'use client';
 import { useState } from 'react';
-import { ChevronRight, ChevronDown, Folder, ArchiveIcon } from 'lucide-react';
+import { ArchiveIcon } from 'lucide-react';
 import { cn } from '@/lib/utilities';
-import { FileIcon } from './file-icon';
+import { FolderChevron, NodeIcon } from './node-glyph';
 import { DragDropZone } from './drag-drop-zone';
 import { FileTreeActions } from './file-tree-actions';
 import { OpenByOthersMarker } from './open-by-others-marker';
@@ -116,17 +116,8 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
       onDragOver={handleNodeDragOver}
       onDrop={handleNodeDrop}
     >
-      {node.type === 'folder' ? (
-        <>
-          {isExpanded ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />}
-          <Folder className="h-4 w-4 shrink-0 text-primary" />
-        </>
-      ) : (
-        <>
-          <span className="w-4" />
-          <FileIcon name={node.name} />
-        </>
-      )}
+      {node.type === 'folder' ? <FolderChevron expanded={isExpanded} /> : <span className="w-4" />}
+      <NodeIcon type={node.type} name={node.name} />
       <span className="truncate text-sm flex-1">{node.name}</span>
       {node.type === 'file' && (
         <GitStatusBadge status={statusByFileNodeId?.[node.id] ?? 'unchanged'} />

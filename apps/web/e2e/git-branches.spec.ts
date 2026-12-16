@@ -8,7 +8,7 @@ import {
   createFileViaUi,
   createProjectViaUi,
   initializeViaUi,
-  requireRemote,
+  requireEmptyRemote,
   switchBranchViaUi,
 } from './helpers/git';
 
@@ -44,7 +44,7 @@ test.describe('Git branches — a comment degrades across a checkout that drops 
   test('switching to a branch without the passage degrades the comment; switching back re-anchors it', async ({
     page,
   }) => {
-    const remote = requireRemote();
+    const remote = requireEmptyRemote('e2e-branches');
     const originalBranch = `e2e-branches-original-${Date.now()}`;
 
     projectId = await createProjectViaUi(page, `Git Branches ${Date.now()}`);
@@ -58,7 +58,7 @@ test.describe('Git branches — a comment degrades across a checkout that drops 
     await openFileInEditor(page, projectId, FILE_NAME);
 
     const siblingBranch = `e2e-branches-sibling-${Date.now()}`;
-    await createBranchViaUi(page, siblingBranch);
+    await createBranchViaUi(page, siblingBranch, { switchTo: false });
 
     // Still on the original branch: add the passage and commit it there — the sibling branch's tip
     // stays at the common base, so it will never have this line.
@@ -88,8 +88,29 @@ test.describe('Git branches — a comment degrades across a checkout that drops 
     await expect(card.getByTestId('thread-card-section-indicator')).toHaveCount(0);
   });
 
-  test('creating a branch adds it to the switcher without switching to it', async ({ page }) => {
-    const remote = requireRemote();
+  test('creating a branch switches to it by default, through the open-files confirmation', async ({ page }) => {
+    const remote = requireEmptyRemote('e2e-branches');
+    const originalBranch = `e2e-branches-create-switch-${Date.now()}`;
+
+    projectId = await createProjectViaUi(page, `Git Branches Create Switch ${Date.now()}`);
+    await createFileViaUi(page, FILE_NAME);
+    await openFileInEditor(page, projectId, FILE_NAME);
+    await typeInEditor(page, 'Base content.\n');
+    await initializeViaUi(page, projectId, remote, originalBranch);
+    await openFileInEditor(page, projectId, FILE_NAME);
+
+    // The document stays open, so the switch that follows the creation needs the open-files
+    // confirmation — the helper clicks through it.
+    const newBranchName = `e2e-branches-new-${Date.now()}`;
+    await createBranchViaUi(page, newBranchName);
+
+    await expect(page.getByRole('button', { name: 'Switch branch' })).toContainText(newBranchName, {
+      timeout: 60_000,
+    });
+  });
+
+  test('creating a branch with the switch option unticked adds it without switching to it', async ({ page }) => {
+    const remote = requireEmptyRemote('e2e-branches');
     const originalBranch = `e2e-branches-create-only-${Date.now()}`;
 
     projectId = await createProjectViaUi(page, `Git Branches Create Only ${Date.now()}`);
@@ -100,9 +121,9 @@ test.describe('Git branches — a comment degrades across a checkout that drops 
     await openFileInEditor(page, projectId, FILE_NAME);
 
     const newBranchName = `e2e-branches-new-${Date.now()}`;
-    await createBranchViaUi(page, newBranchName);
+    await createBranchViaUi(page, newBranchName, { switchTo: false });
 
-    // A freshly created branch is never the checked-out one — the header still reads the original.
+    // Opting out of the switch leaves the original branch checked out.
     await expect(page.getByRole('button', { name: 'Switch branch' })).toContainText(originalBranch, {
       timeout: 15_000,
     });

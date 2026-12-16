@@ -164,6 +164,58 @@ describe('BranchSwitcher create branch', () => {
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith('feature/x'));
   });
 
+  test('offers to switch to the new branch, ticked by default', () => {
+    renderSwitcher();
+    openCreateDialog();
+    expect(screen.getByRole('checkbox', { name: /switch to the new branch/i })).toBeChecked();
+  });
+
+  test('switches to the new branch through the regular switch flow once it is created', async () => {
+    const onCreate = jest.fn().mockResolvedValue(undefined);
+    const onSwitch = jest.fn();
+    renderSwitcher({ onCreate, onSwitch });
+    openCreateDialog();
+    fireEvent.change(screen.getByLabelText(/branch name/i), { target: { value: '  feature/x  ' } });
+    fireEvent.click(screen.getByRole('button', { name: /^create branch$/i }));
+
+    await waitFor(() => expect(onSwitch).toHaveBeenCalledWith('feature/x'));
+    expect(onCreate).toHaveBeenCalledWith('feature/x');
+    // The switch is requested only after the branch exists.
+    expect(onCreate.mock.invocationCallOrder[0]).toBeLessThan(onSwitch.mock.invocationCallOrder[0]);
+  });
+
+  test('stays on the current branch when the switch option is unticked', async () => {
+    const { onCreate, onSwitch } = renderSwitcher();
+    openCreateDialog();
+    fireEvent.change(screen.getByLabelText(/branch name/i), { target: { value: 'feature/x' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /switch to the new branch/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^create branch$/i }));
+
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith('feature/x'));
+    await waitFor(() => expect(screen.queryByLabelText(/branch name/i)).not.toBeInTheDocument());
+    expect(onSwitch).not.toHaveBeenCalled();
+  });
+
+  test('a reopened dialog ticks the switch option again', async () => {
+    renderSwitcher();
+    openCreateDialog();
+    fireEvent.click(screen.getByRole('checkbox', { name: /switch to the new branch/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    openCreateDialog();
+    expect(screen.getByRole('checkbox', { name: /switch to the new branch/i })).toBeChecked();
+  });
+
+  test('does not switch when creating the branch fails', async () => {
+    const onCreate = jest.fn().mockRejectedValue(new ApiError(400, 'validation_error', 'bad'));
+    const { onSwitch } = renderSwitcher({ onCreate });
+    openCreateDialog();
+    fireEvent.change(screen.getByLabelText(/branch name/i), { target: { value: 'bad name' } });
+    fireEvent.click(screen.getByRole('button', { name: /^create branch$/i }));
+
+    expect(await screen.findByText('Enter a valid branch name.')).toBeInTheDocument();
+    expect(onSwitch).not.toHaveBeenCalled();
+  });
+
   test('closes the create-branch dialog on success', async () => {
     renderSwitcher();
     openCreateDialog();
@@ -226,10 +278,10 @@ describe('BranchSwitcher create branch', () => {
     expect(screen.getByLabelText(/branch name/i)).toBeInTheDocument();
   });
 
-  test('a creation that resolves after the switcher is gone closes nothing', async () => {
+  test('a creation that resolves after the switcher is gone closes nothing and switches nowhere', async () => {
     const pending = deferred();
     const onCreate = jest.fn().mockReturnValue(pending.promise);
-    const { unmount } = renderSwitcher({ onCreate });
+    const { unmount, onSwitch } = renderSwitcher({ onCreate });
     openCreateDialog();
     fireEvent.change(screen.getByLabelText(/branch name/i), { target: { value: 'feature/x' } });
     fireEvent.click(screen.getByRole('button', { name: /^create branch$/i }));
@@ -241,6 +293,7 @@ describe('BranchSwitcher create branch', () => {
     });
 
     expect(screen.queryByLabelText(/branch name/i)).not.toBeInTheDocument();
+    expect(onSwitch).not.toHaveBeenCalled();
   });
 
   test('a creation refused after the switcher is gone shows no error', async () => {
@@ -280,7 +333,7 @@ describe('describeBranchFailure', () => {
 function renderConfirmDialog(
   overrides: Partial<{
     branchName: string;
-    code: 'uncommitted_changes' | 'open_files_need_confirm';
+    codes: Array<'uncommitted_changes' | 'open_files_need_confirm'>;
     onOpenChange: (open: boolean) => void;
     onConfirmed: (result: unknown) => void;
   }> = {},
@@ -292,7 +345,7 @@ function renderConfirmDialog(
       projectId="proj1"
       open
       branchName={overrides.branchName ?? 'dev'}
-      code={overrides.code ?? 'open_files_need_confirm'}
+      codes={overrides.codes ?? ['open_files_need_confirm']}
       onOpenChange={onOpenChange}
       onConfirmed={onConfirmed}
     />,
@@ -304,19 +357,64 @@ const confirmButton = () => screen.getByRole('button', { name: /^(Switch anyway|
 
 describe('BranchSwitchDialog accessibility', () => {
   test('renders a real Dialog.Description for the open-files warning', () => {
-    renderConfirmDialog({ code: 'open_files_need_confirm' });
+    renderConfirmDialog({ codes: ['open_files_need_confirm'] });
     const dialog = screen.getByRole('dialog');
     const describedById = dialog.getAttribute('aria-describedby');
     expect(describedById).toBeTruthy();
-    expect(document.querySelector(`#${describedById}`)).toHaveTextContent(/open for live editing/i);
+    const description = document.querySelector(`#${describedById}`);
+    expect(description).toHaveTextContent(/every document open for live editing changes to its content on dev, live/i);
+    expect(description).toHaveTextContent(/Undo, offered right after the switch/i);
+  });
+
+  test('the open-files warning names each open document and who has it open', () => {
+    render(
+      <BranchSwitchDialog
+        projectId="proj1"
+        open
+        branchName="dev"
+        codes={['open_files_need_confirm']}
+        onOpenChange={jest.fn()}
+        onConfirmed={jest.fn()}
+        openDocuments={{ loading: false, documents: [{ path: 'intro.adoc', openBy: ['you', 'Alice'] }] }}
+      />,
+    );
+    expect(screen.getByRole('listitem')).toHaveTextContent('intro.adoc— open by you and Alice');
+  });
+
+  test('the uncommitted-changes warning does not list open documents', () => {
+    render(
+      <BranchSwitchDialog
+        projectId="proj1"
+        open
+        branchName="dev"
+        codes={['uncommitted_changes']}
+        onOpenChange={jest.fn()}
+        onConfirmed={jest.fn()}
+        openDocuments={{ loading: false, documents: [{ path: 'intro.adoc', openBy: ['Alice'] }] }}
+      />,
+    );
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
   });
 
   test('renders a real Dialog.Description for the uncommitted-changes warning', () => {
-    renderConfirmDialog({ code: 'uncommitted_changes' });
+    renderConfirmDialog({ codes: ['uncommitted_changes'] });
     const dialog = screen.getByRole('dialog');
     const describedById = dialog.getAttribute('aria-describedby');
     expect(describedById).toBeTruthy();
-    expect(document.querySelector(`#${describedById}`)).toHaveTextContent(/uncommitted local changes/i);
+    const description = document.querySelector(`#${describedById}`);
+    expect(description).toHaveTextContent(/uncommitted local changes/i);
+    expect(description).toHaveTextContent(/shelved, pinned to an undo point and reapplied on dev/i);
+  });
+
+  test('one warning covers both open files and uncommitted changes when both need confirming', () => {
+    renderConfirmDialog({ branchName: 'dev', codes: ['uncommitted_changes', 'open_files_need_confirm'] });
+    const dialog = screen.getByRole('dialog');
+    const description = document.querySelector(`#${dialog.getAttribute('aria-describedby')}`);
+    expect(description).toHaveTextContent(/uncommitted local changes/i);
+    expect(description).toHaveTextContent(/shelved, pinned to an undo point and reapplied on dev/i);
+    expect(description).toHaveTextContent(/every document open for live editing changes to its content on dev, live/i);
+    expect(description).toHaveTextContent(/Undo, offered right after the switch/i);
+    expect(screen.getByRole('heading')).toHaveTextContent(/open files and uncommitted changes/i);
   });
 
   test('stays open on Escape', () => {
@@ -339,7 +437,7 @@ describe('BranchSwitchDialog accessibility', () => {
         projectId="proj1"
         open={false}
         branchName={null}
-        code={null}
+        codes={[]}
         onOpenChange={jest.fn()}
         onConfirmed={jest.fn()}
       />,
@@ -382,7 +480,7 @@ describe('BranchSwitchDialog retries that settle after dismissal', () => {
 
 describe('BranchSwitchDialog confirmation', () => {
   test('retries with stashLocal when uncommitted_changes fired', async () => {
-    renderConfirmDialog({ branchName: 'dev', code: 'uncommitted_changes' });
+    renderConfirmDialog({ branchName: 'dev', codes: ['uncommitted_changes'] });
     fireEvent.click(confirmButton());
     await waitFor(() =>
       expect(mockCheckoutBranch).toHaveBeenCalledWith('proj1', { name: 'dev', stashLocal: true }),
@@ -390,7 +488,7 @@ describe('BranchSwitchDialog confirmation', () => {
   });
 
   test('retries with confirmAffectsOpenFiles when open_files_need_confirm fired', async () => {
-    renderConfirmDialog({ branchName: 'dev', code: 'open_files_need_confirm' });
+    renderConfirmDialog({ branchName: 'dev', codes: ['open_files_need_confirm'] });
     fireEvent.click(confirmButton());
     await waitFor(() =>
       expect(mockCheckoutBranch).toHaveBeenCalledWith('proj1', { name: 'dev', confirmAffectsOpenFiles: true }),
@@ -404,11 +502,61 @@ describe('BranchSwitchDialog confirmation', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  test('shows a mapped error and keeps the dialog open on a further refusal', async () => {
-    mockCheckoutBranch.mockRejectedValueOnce(new ApiError(409, 'uncommitted_changes', 'still uncommitted'));
-    const { onOpenChange } = renderConfirmDialog({ code: 'open_files_need_confirm' });
+  test('acknowledges every listed condition in a single retry', async () => {
+    renderConfirmDialog({ branchName: 'dev', codes: ['uncommitted_changes', 'open_files_need_confirm'] });
     fireEvent.click(confirmButton());
-    expect(await screen.findByText('There are still uncommitted local changes blocking the switch.')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mockCheckoutBranch).toHaveBeenCalledWith('proj1', {
+        name: 'dev',
+        stashLocal: true,
+        confirmAffectsOpenFiles: true,
+      }),
+    );
+  });
+
+  test('a retry refused for a newly reported condition explains it, widens the warning, and the next confirm acknowledges both', async () => {
+    mockCheckoutBranch.mockRejectedValueOnce(
+      new ApiError(409, 'uncommitted_changes', 'still uncommitted', undefined, {
+        requiredConfirmations: ['uncommitted_changes'],
+      }),
+    );
+    const { onOpenChange, onConfirmed } = renderConfirmDialog({ codes: ['open_files_need_confirm'] });
+    fireEvent.click(confirmButton());
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/uncommitted local changes/i);
+    expect(alert).not.toHaveTextContent("Couldn't switch branches.");
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(screen.getByRole('heading')).toHaveTextContent(/open files and uncommitted changes/i);
+
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(mockCheckoutBranch).toHaveBeenLastCalledWith('proj1', {
+        name: 'dev',
+        stashLocal: true,
+        confirmAffectsOpenFiles: true,
+      }),
+    );
+    await waitFor(() => expect(onConfirmed).toHaveBeenCalledWith({ operationId: 'op1', projectId: 'proj1' }));
+  });
+
+  test('a retry refused again for an already-acknowledged condition says which one, not a generic failure', async () => {
+    mockCheckoutBranch.mockRejectedValueOnce(new ApiError(409, 'open_files_need_confirm', 'still open'));
+    const { onOpenChange } = renderConfirmDialog({ codes: ['open_files_need_confirm'] });
+    fireEvent.click(confirmButton());
+    expect(
+      await screen.findByText('Files are still open in live editing sessions blocking the switch.'),
+    ).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+
+  test('shows a mapped error and keeps the dialog open on an unrelated refusal', async () => {
+    mockCheckoutBranch.mockRejectedValueOnce(new ApiError(409, 'git_operation_in_progress', 'busy'));
+    const { onOpenChange } = renderConfirmDialog({ codes: ['open_files_need_confirm'] });
+    fireEvent.click(confirmButton());
+    expect(
+      await screen.findByText('Another git operation is still running, so the branch was not switched and nothing was lost. Switch again when it finishes.'),
+    ).toBeInTheDocument();
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
 
@@ -426,6 +574,8 @@ describe('describeCheckoutFailure', () => {
     ['git_worker_unavailable', 'The git service is unavailable. Try again shortly.'],
     ['repository_not_connected', 'This project has no connected repository.'],
     ['uncommitted_changes', 'There are still uncommitted local changes blocking the switch.'],
+    ['open_files_need_confirm', 'Files are still open in live editing sessions blocking the switch.'],
+    ['git_operation_in_progress', 'Another git operation is still running, so the branch was not switched and nothing was lost. Switch again when it finishes.'],
     ['some_unmapped_code', "Couldn't switch branches."],
   ])('maps %s to %s', (code, expectedMessage) => {
     expect(describeCheckoutFailure(new ApiError(409, code, 'server said so'))).toBe(expectedMessage);

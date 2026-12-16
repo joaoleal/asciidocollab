@@ -1,5 +1,5 @@
 import { execFile as execFileCallback } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -12,33 +12,82 @@ import {
   type GitDiffInput,
   type GitDiffResult,
   type GitDiscardInput,
-  type GitLogEntry,
+  type GitLogOptions,
+  type GitLogPage,
   type GitMergeFileChange,
   type GitPreviewPullInput,
   type GitPreviewPullResult,
   type GitPreviewPushInput,
   type GitPreviewPushResult,
+  type GitStatusOptions,
   type GitWorkingTreeStatus,
   type ProjectId,
   type Result,
 } from '@asciidocollab/domain';
-import { assertRemoteHostAllowed, type HostAddressResolver } from './egress-allowlist.js';
-import { CREDENTIAL_USERNAME, staysInsideWorkingTree, toFetchFailure } from './git-command-helpers.js';
+import { type HostAddressResolver } from './egress-allowlist.js';
+import { RemoteEgressGuard } from './remote-egress-guard.js';
+import { locateIndexFile, staysInsideWorkingTree, toEgressRefusal, toFetchFailure } from './git-command-helpers.js';
 import { guessMimeType } from './guess-mime-type.js';
 import {
   LOG_FORMAT,
   parseBlameOutput,
   parseLogOutput,
+  parseIgnoredListing,
   parseNameOnlyOutput,
   parsePorcelainStatus,
+  pairWorkingTreeRenames,
 } from './output-parsers.js';
 import { runGitCommand, runGitCommandForBytes } from './run-git-command.js';
-import { resolveWorkingTreePath } from './working-tree.js';
+import { PROJECT_CONTENT_PATHSPECS, resolveWorkingTreePath } from './working-tree.js';
 
 const execFile = promisify(execFileCallback);
 
 /** Generous ceiling on {@link runNoIndexDiff}'s captured stdout — mirrors `run-git-command`'s own. */
 const NO_INDEX_DIFF_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+
+/** How many untracked paths one `git add --intent-to-add` names, keeping its argument list bounded. */
+const INTENT_TO_ADD_BATCH = 500;
+
+/** A full commit hash: 40 hex digits (SHA-1 repositories) or 64 (SHA-256 repositories). */
+const FULL_COMMIT_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/**
+ * The fixed flags of every history page read, besides the bounds and filters: the NUL-delimited
+ * {@link LOG_FORMAT}; and every repository- or user-config setting that could change the output's
+ * shape or cost pinned off — `log.follow` (`--follow` rewalks history per rename and cannot be
+ * paged consistently), `log.showSignature` (a GPG call per commit, and its text in the stream) and
+ * the mailmap (`%ae` must stay the recorded email the platform maps to a user). The output encoding
+ * is pinned so a repository-level `i18n.logOutputEncoding` cannot change how the bytes decode, and
+ * `--fixed-strings`/`--regexp-ignore-case` make both filter texts case-insensitive literals.
+ */
+const HISTORY_LOG_FLAGS: readonly string[] = [
+  '-z',
+  `--format=${LOG_FORMAT}`,
+  '--no-follow',
+  '--no-show-signature',
+  '--no-use-mailmap',
+  '--encoding=UTF-8',
+  '--fixed-strings',
+  '--regexp-ignore-case',
+];
+
+/**
+ * Whether a count is a non-negative safe integer — the only numbers this adapter will write into a
+ * `--max-count=`/`--skip=` flag (so no `NaN`, `Infinity` or exponent form ever reaches git).
+ *
+ * @param value - The count to check.
+ * @returns True when the value is a non-negative safe integer.
+ */
+function isBoundedCount(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+/**
+ * The most ignored paths {@link LocalReadOps.getStatus} lists. The listing is informational only,
+ * and a wholly ignored folder is already one entry, so this caps only a pathological tree of
+ * individually ignored files — the caller is told the listing was cut off.
+ */
+const IGNORED_LISTING_LIMIT = 2000;
 
 /**
  * Narrows an unknown value to one carrying a numeric child-process exit `code`.
@@ -110,31 +159,61 @@ export class LocalReadOps {
    *   (deny-by-default) so a caller that omits it can never reach a remote.
    * @param resolveHost - Overrides the DNS resolution {@link LocalReadOps.previewPull} validates a
    *   remote host's address against. Defaults to real DNS resolution; only ever overridden by tests.
+   * @param loopbackExemptHosts - Allowlisted hosts permitted to resolve to loopback — a local
+   *   development git server only (see `assertRemoteHostAllowed`). Empty by default.
+   * @param egressGuard - The egress decision shared with the remote ops; built from the three egress
+   *   parameters above (user-named Data Center servers off) when omitted.
    */
   constructor(
     private readonly storageRoot: string,
-    private readonly allowedHosts: readonly string[],
-    private readonly resolveHost: HostAddressResolver | undefined,
-  ) {}
+    allowedHosts: readonly string[],
+    resolveHost: HostAddressResolver | undefined,
+    loopbackExemptHosts: readonly string[] = [],
+    egressGuard?: RemoteEgressGuard,
+  ) {
+    this.egressGuard = egressGuard ?? new RemoteEgressGuard({ allowedHosts, resolveHost, loopbackExemptHosts });
+  }
+
+  private readonly egressGuard: RemoteEgressGuard;
 
   /**
    * Reads the working tree's current branch and its pending (uncommitted) changes via
-   * `git status --porcelain=v2 --branch --find-renames`.
+   * `git status --porcelain=v2 -z --branch --find-renames --untracked-files=all`, with
+   * `status.renames=copies` so a copy is reported as one (`git status` has no flag for that).
+   * `-z` keeps every path verbatim; `--untracked-files=all` lists a new folder's files one by one,
+   * so each can be committed — a bare `newdir/` entry maps to no file. When asked, the ignored
+   * paths are listed by a second, separate read (see {@link parseIgnoredListing}).
    *
    * @param projectId - The project whose working tree to inspect.
+   * @param options - Optional extras; `includeIgnored` also lists the ignored paths.
    * @returns The current branch and pending changes, or a `GitCommandFailedError` when the
    *   working tree cannot be read (for example, it has not been initialized yet).
    */
-  async getStatus(projectId: ProjectId): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError>> {
+  async getStatus(
+    projectId: ProjectId,
+    options?: GitStatusOptions,
+  ): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError>> {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
 
     let stdout: string;
+    let ignoredStdout: string | null = null;
     try {
       const result = await runGitCommand(cwd, {
         command: 'status',
-        flags: ['--porcelain=v2', '--branch', '--find-renames'],
+        flags: ['--porcelain=v2', '-z', '--branch', '--find-renames', '--untracked-files=all'],
+        config: ['status.renames=copies'],
+        // The platform's internal files never count as project changes, whatever the repository's
+        // own .gitignore says: an imported repository's .gitignore does not know about them.
+        positionals: PROJECT_CONTENT_PATHSPECS,
       });
       stdout = result.stdout;
+      if (options?.includeIgnored === true) {
+        const ignored = await runGitCommand(cwd, {
+          command: 'ls-files',
+          flags: ['-z', '--others', '--ignored', '--exclude-standard', '--directory'],
+        });
+        ignoredStdout = ignored.stdout;
+      }
     } catch {
       // runGitCommand's only failure mode is a GitProcessError (spawn failure or non-zero exit,
       // e.g. the working tree does not exist yet) — never surfaced with raw process output, per
@@ -145,14 +224,67 @@ export class LocalReadOps {
       };
     }
 
-    const status = parsePorcelainStatus(stdout);
-    if (!status) {
+    const plainStatus = parsePorcelainStatus(stdout);
+    if (!plainStatus) {
       return {
         success: false,
         error: new GitCommandFailedError('Could not read the project working tree status.'),
       };
     }
-    return { success: true, value: status };
+    const status = await this.withWorkingTreeRenames(cwd, plainStatus);
+    if (ignoredStdout === null) return { success: true, value: status };
+    return { success: true, value: { ...status, ignored: parseIgnoredListing(ignoredStdout, IGNORED_LISTING_LIMIT) } };
+  }
+
+  /**
+   * Re-reads the status against a throwaway copy of the index in which every untracked file is
+   * marked intent-to-add, and folds the renames git then detects back into `status`.
+   *
+   * The project file tree moves a file on disk, not through `git mv`: git sees the old path as an
+   * unstaged deletion and the new one as untracked, and `git status` never pairs an untracked file
+   * with anything — rename detection only runs between paths the index knows. Intent-to-add makes
+   * the new paths known (without staging their content) so git's own similarity detection pairs
+   * them, edits after the move included. The copy is what makes this a pure read: the real index is
+   * never written. Best-effort — if the second read fails, the plain status stands.
+   */
+  private async withWorkingTreeRenames(cwd: string, status: GitWorkingTreeStatus): Promise<GitWorkingTreeStatus> {
+    const untracked = status.changes.filter((change) => change.state === 'untracked').map((change) => change.path);
+    const anyDeleted = status.changes.some((change) => change.state === 'unstaged' && change.changeType === 'removed');
+    if (untracked.length === 0 || !anyDeleted) return status;
+
+    let scratch: string | undefined;
+    try {
+      scratch = await mkdtemp(path.join(tmpdir(), 'git-worker-status-index-'));
+      const indexFile = path.join(scratch, 'index');
+      await copyFile(await locateIndexFile(cwd), indexFile);
+      // Named one by one, never as `.`: a directory pathspec would also stage every deletion into
+      // the scratch index, and a staged deletion no longer pairs with a worktree addition. Batched
+      // so a tree with very many new files never outgrows the argument list. `:(literal)` so a file
+      // named with glob characters names only itself.
+      for (let start = 0; start < untracked.length; start += INTENT_TO_ADD_BATCH) {
+        await runGitCommand(cwd, {
+          command: 'add',
+          flags: ['--intent-to-add'],
+          positionals: untracked
+            .slice(start, start + INTENT_TO_ADD_BATCH)
+            .map((untrackedPath) => `:(literal)${untrackedPath}`),
+          indexFile,
+        });
+      }
+      const result = await runGitCommand(cwd, {
+        command: 'status',
+        flags: ['--porcelain=v2', '-z', '--branch', '--find-renames', '--untracked-files=all'],
+        config: ['status.renames=true'],
+        positionals: PROJECT_CONTENT_PATHSPECS,
+        indexFile,
+      });
+      const withIntentToAdd = parsePorcelainStatus(result.stdout);
+      return withIntentToAdd ? pairWorkingTreeRenames(status, withIntentToAdd) : status;
+    } catch {
+      return status;
+    } finally {
+      if (scratch !== undefined) await rm(scratch, { recursive: true, force: true });
+    }
   }
 
   /**
@@ -163,35 +295,59 @@ export class LocalReadOps {
    * The explicit `refs/remotes/origin/<branch>` ref is used rather than `@{u}`, so no configured
    * upstream is required.
    *
+   * A branch with no `refs/remotes/origin/<branch>` (created locally and never pushed) is reported
+   * as unpublished rather than failing: `behind` is 0 and `ahead` counts the commits no
+   * `origin` remote-tracking ref contains (`git rev-list --count --not --remotes=origin --not
+   * <branch>` — the second `--not` restores `<branch>` itself to a positive revision), which is what
+   * a first push would publish.
+   *
    * @param projectId - The project whose working tree to compare.
    * @param branch - The local branch to compare against its remote-tracking ref.
-   * @returns The `{ behind, ahead }` counts; a `GitCommandFailedError` when the underlying command
-   *   fails (for example, the branch has no remote-tracking ref yet) or its output is unparseable.
+   * @returns The `{ behind, ahead, published }` standing; a `GitCommandFailedError` when an
+   *   underlying command fails (for example, the working tree or branch is missing) or its output is
+   *   unparseable.
    */
   async getBehindAhead(projectId: ProjectId, branch: string): Promise<Result<GitBehindAhead, GitCommandFailedError>> {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
+    const failure: Result<GitBehindAhead, GitCommandFailedError> = {
+      success: false,
+      error: new GitCommandFailedError('The branch divergence from its remote could not be determined.'),
+    };
+    const trackingReference = `refs/remotes/origin/${branch}`;
 
     try {
+      // `for-each-ref` matches a pattern as a ref-path PREFIX too (`origin/a` would list
+      // `origin/a/b`), so publication is decided by an exact match on the listed names.
+      const listed = await runGitCommand(cwd, {
+        command: 'for-each-ref',
+        flags: ['--format=%(refname)'],
+        positionals: [trackingReference],
+      });
+      const published = listed.stdout.split('\n').includes(trackingReference);
+
+      if (!published) {
+        const { stdout } = await runGitCommand(cwd, {
+          command: 'rev-list',
+          flags: ['--count', '--not', '--remotes=origin', '--not'],
+          positionals: [branch],
+        });
+        const ahead = Number.parseInt(stdout.trim(), 10);
+        if (Number.isNaN(ahead)) return failure;
+        return { success: true, value: { behind: 0, ahead, published: false } };
+      }
+
       const { stdout } = await runGitCommand(cwd, {
         command: 'rev-list',
         flags: ['--count', '--left-right'],
-        positionals: [`${branch}...refs/remotes/origin/${branch}`],
+        positionals: [`${branch}...${trackingReference}`],
       });
       const [leftText, rightText] = stdout.trim().split(/\s+/);
       const ahead = Number.parseInt(leftText, 10);
       const behind = Number.parseInt(rightText, 10);
-      if (Number.isNaN(ahead) || Number.isNaN(behind)) {
-        return {
-          success: false,
-          error: new GitCommandFailedError('The branch divergence from its remote could not be determined.'),
-        };
-      }
-      return { success: true, value: { behind, ahead } };
+      if (Number.isNaN(ahead) || Number.isNaN(behind)) return failure;
+      return { success: true, value: { behind, ahead, published: true } };
     } catch {
-      return {
-        success: false,
-        error: new GitCommandFailedError('The branch divergence from its remote could not be determined.'),
-      };
+      return failure;
     }
   }
 
@@ -218,17 +374,19 @@ export class LocalReadOps {
   > {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
 
+    let pin: readonly string[];
     try {
-      await assertRemoteHostAllowed(input.remoteUrl, this.allowedHosts, this.resolveHost);
-    } catch {
-      return { success: false, error: new RepositoryUnreachableError() };
+      pin = await this.egressGuard.admitGitRemote(input.remoteUrl, input.serverUrl);
+    } catch (error) {
+      return { success: false, error: toEgressRefusal(error) };
     }
 
     try {
       await runGitCommand(cwd, {
         command: 'fetch',
         positionals: [input.remoteUrl, `+refs/heads/${input.branch}:refs/remotes/origin/${input.branch}`],
-        credential: { username: CREDENTIAL_USERNAME, token: input.token },
+        config: pin,
+        credential: { username: input.username, token: input.token },
       });
     } catch (error) {
       return { success: false, error: toFetchFailure(error) };
@@ -311,60 +469,70 @@ export class LocalReadOps {
   }
 
   /**
-   * Reads a project's commit history via `git log -z --format=<LOG_FORMAT> [--max-count=<limit>]
-   * [-- <path>]`, newest first (git's own default order). Touches no network — a purely local read.
+   * Reads one page of a project's commit history with a single bounded walk, `git log -z
+   * --format=<LOG_FORMAT> <HISTORY_LOG_FLAGS> --max-count=<limit> [--skip=<skip>]
+   * [--grep=<message>] [--author=<author>] --end-of-options <anchor> [-- <path>]`.
    *
-   * `git log` itself FAILS (rather than printing empty output) on a repository with no commits
-   * yet ("does not have any commits yet"), so a thrown failure is first checked against two local
-   * probes before it is treated as a real error: `git rev-parse --is-inside-work-tree` confirms the
-   * working tree is a valid git repository at all (false here means the working tree does not exist
-   * or was never initialized — a genuine failure), and, only once that holds, `git rev-parse
-   * --verify -q HEAD` confirms whether any commit exists yet (false here is the empty-history case,
-   * `{ success: true, value: [] }`, NOT an error). A path that no commit ever touched needs none of
-   * this: `git log` itself exits 0 with empty output, which {@link parseLogOutput} already turns
-   * into an empty array.
+   * Newest first, git's own default order. Touches no network. The walk starts from `anchor`
+   * rather than `HEAD` so that every page of one listing walks the same graph: for a first page
+   * the adapter resolves `HEAD` once (`rev-parse --verify -q HEAD^{commit}`) and reports it back.
+   * Git streams the walk and stops after `skip + limit` matching commits; nothing here (or in the
+   * parse) grows with the history's length, and no per-commit follow-up git call is made.
+   *
+   * Caller-influenced values never reach git as an option: the anchor must be a full commit hash
+   * and, with the path, sits after `--end-of-options`; the numeric bounds are validated integers;
+   * the two filter texts are each bound to their own option in one argv element (`--grep=<text>`),
+   * where git takes everything after the `=` as the pattern, and `--fixed-strings` makes that
+   * pattern a literal.
+   *
+   * An unborn `HEAD` is distinguished from a broken working tree by `rev-parse
+   * --is-inside-work-tree`: the former is an empty page with a null anchor, the latter a failure.
    *
    * @param projectId - The project whose history to read.
-   * @param options - `path` restricts to a single project-relative file's history; `limit` caps the
-   *   number of commits returned.
-   * @returns Every matching commit, newest first; a `GitCommandFailedError` (generic message) when
-   *   the underlying git command fails for a reason other than an as-yet-commit-less repository.
+   * @param options - Which page to read and how to narrow it.
+   * @returns The page; a `GitCommandFailedError` (generic message) when the working tree is not a
+   *   repository, the bounds or anchor are malformed, the anchor names no commit, or `git log`
+   *   fails.
    */
-  async log(
-    projectId: ProjectId,
-    options: { readonly path?: string; readonly limit?: number },
-  ): Promise<Result<GitLogEntry[], GitCommandFailedError>> {
+  async log(projectId: ProjectId, options: GitLogOptions): Promise<Result<GitLogPage, GitCommandFailedError>> {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
+    const failure: Result<GitLogPage, GitCommandFailedError> = {
+      success: false,
+      error: new GitCommandFailedError('The project history could not be read.'),
+    };
 
-    const flags = ['-z', `--format=${LOG_FORMAT}`];
-    if (options.limit !== undefined) flags.push(`--max-count=${options.limit}`);
+    const skip = options.skip ?? 0;
+    if (!isBoundedCount(options.limit) || options.limit < 1 || !isBoundedCount(skip)) return failure;
+
+    let anchor = options.anchor;
+    if (anchor === undefined) {
+      const head = await runGitCommand(cwd, { command: 'rev-parse', flags: ['--verify', '-q', 'HEAD^{commit}'] })
+        .then(({ stdout }) => stdout.trim())
+        .catch(() => null);
+      if (head === null) {
+        const isValidRepository = await runGitCommand(cwd, { command: 'rev-parse', flags: ['--is-inside-work-tree'] })
+          .then(() => true)
+          .catch(() => false);
+        return isValidRepository ? { success: true, value: { entries: [], anchor: null } } : failure;
+      }
+      anchor = head;
+    }
+    if (!FULL_COMMIT_HASH.test(anchor)) return failure;
+
+    const flags = [...HISTORY_LOG_FLAGS, `--max-count=${options.limit}`];
+    if (skip > 0) flags.push(`--skip=${skip}`);
+    if (options.messageFilter !== undefined) flags.push(`--grep=${options.messageFilter}`);
+    if (options.authorFilter !== undefined) flags.push(`--author=${options.authorFilter}`);
 
     try {
       const { stdout } = await runGitCommand(cwd, {
         command: 'log',
         flags,
-        positionals: options.path ? ['--', options.path] : [],
+        positionals: options.path === undefined ? [anchor] : [anchor, '--', options.path],
       });
-      return { success: true, value: parseLogOutput(stdout) };
+      return { success: true, value: { entries: parseLogOutput(stdout), anchor } };
     } catch {
-      const isValidRepository = await runGitCommand(cwd, {
-        command: 'rev-parse',
-        flags: ['--is-inside-work-tree'],
-      })
-        .then(() => true)
-        .catch(() => false);
-      if (!isValidRepository) {
-        return { success: false, error: new GitCommandFailedError('The project history could not be read.') };
-      }
-
-      const hasAnyCommit = await runGitCommand(cwd, { command: 'rev-parse', flags: ['--verify', '-q', 'HEAD'] })
-        .then(() => true)
-        .catch(() => false);
-      if (!hasAnyCommit) {
-        return { success: true, value: [] };
-      }
-
-      return { success: false, error: new GitCommandFailedError('The project history could not be read.') };
+      return failure;
     }
   }
 

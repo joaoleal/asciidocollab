@@ -1,0 +1,271 @@
+import {
+  GitConflict,
+  GitConflictId,
+  GitOperation,
+  GitOperationId,
+  GitOperationInProgressError,
+  ProjectId,
+  UserId,
+  type EnqueueGitOperationInput,
+  type GitOperationKind,
+  type GitOperationRepository,
+  type GitOperationState,
+  type Result,
+} from '@asciidocollab/domain';
+import { BackgroundFetchYieldingGitOperationRepository } from '../../../src/persistence/git/background-fetch-yielding-git-operation.repository';
+
+const PROJECT = ProjectId.create('550e8400-e29b-41d4-a716-446655440301');
+const USER = UserId.create('550e8400-e29b-41d4-a716-446655440302');
+const OPERATION_ID = GitOperationId.create('550e8400-e29b-41d4-a716-446655440303');
+const CONFLICT_ID = GitConflictId.create('550e8400-e29b-41d4-a716-446655440304');
+
+function operation(kind: GitOperationKind, state: GitOperationState = 'RUNNING'): GitOperation {
+  return new GitOperation(OPERATION_ID, PROJECT, kind, state, USER);
+}
+
+/**
+ * A single-slot stand-in for the real repository: one active operation per project, which a test
+ * finishes after a number of reads to model a background `FETCH` completing while the caller waits.
+ * Every delegated call is recorded so pass-through can be asserted.
+ */
+class SingleSlotRepository implements GitOperationRepository {
+  active: GitOperation | null = null;
+  /** After this many `findActiveOperation` reads the active operation finishes (Infinity: never). */
+  finishAfterReads = Number.POSITIVE_INFINITY;
+  readonly calls: string[] = [];
+  private reads = 0;
+
+  async enqueue(input: EnqueueGitOperationInput): Promise<GitOperation> {
+    this.calls.push(`enqueue:${input.kind}`);
+    if (this.active !== null) throw new GitOperationInProgressError();
+    this.active = operation(input.kind, 'QUEUED');
+    return this.active;
+  }
+
+  async withGuard<T>(_projectId: ProjectId, action: () => Promise<T>): Promise<Result<T, GitOperationInProgressError>> {
+    this.calls.push('withGuard');
+    if (this.active !== null) return { success: false, error: new GitOperationInProgressError() };
+    return { success: true, value: await action() };
+  }
+
+  async findActiveOperation(): Promise<GitOperation | null> {
+    this.reads += 1;
+    if (this.reads > this.finishAfterReads) this.active = null;
+    return this.active;
+  }
+
+  async claimNextQueued(): Promise<GitOperation | null> {
+    this.calls.push('claimNextQueued');
+    return null;
+  }
+  async heartbeat(): Promise<void> {
+    this.calls.push('heartbeat');
+  }
+  async transition(): Promise<Result<GitOperation, never>> {
+    this.calls.push('transition');
+    return { success: true, value: operation('PULL', 'SUCCEEDED') };
+  }
+  async findById(): Promise<GitOperation | null> {
+    this.calls.push('findById');
+    return null;
+  }
+  async findMostRecentByKind(): Promise<GitOperation | null> {
+    this.calls.push('findMostRecentByKind');
+    return null;
+  }
+  async findMostRecentByKinds(): Promise<GitOperation | null> {
+    this.calls.push('findMostRecentByKinds');
+    return null;
+  }
+  async findRecentByKinds(): Promise<GitOperation[]> {
+    this.calls.push('findRecentByKinds');
+    return [];
+  }
+  async createConflict(): Promise<GitConflict> {
+    this.calls.push('createConflict');
+    return new GitConflict(CONFLICT_ID, OPERATION_ID, 'a.adoc', false);
+  }
+  async listConflicts(): Promise<GitConflict[]> {
+    this.calls.push('listConflicts');
+    return [];
+  }
+  async getConflict(): Promise<GitConflict | null> {
+    this.calls.push('getConflict');
+    return null;
+  }
+  async clearConflicts(): Promise<void> {
+    this.calls.push('clearConflicts');
+  }
+  async resolveConflict(): Promise<Result<GitConflict, never>> {
+    this.calls.push('resolveConflict');
+    return { success: true, value: new GitConflict(CONFLICT_ID, OPERATION_ID, 'a.adoc', false) };
+  }
+}
+
+/** Builds the decorator over `inner` with a virtual clock that each `sleep` advances. */
+function yielding(inner: SingleSlotRepository, maxWaitMs = 1000) {
+  let clock = 0;
+  const sleeps: number[] = [];
+  const repository = new BackgroundFetchYieldingGitOperationRepository(inner, {
+    maxWaitMs,
+    pollMs: 100,
+    now: () => clock,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      clock += ms;
+    },
+  });
+  return { repository, sleeps };
+}
+
+describe('BackgroundFetchYieldingGitOperationRepository', () => {
+  describe('enqueue', () => {
+    it("waits for a background refresh to finish, then queues the member's operation", async () => {
+      const inner = new SingleSlotRepository();
+      inner.active = operation('FETCH');
+      inner.finishAfterReads = 3;
+      const { repository, sleeps } = yielding(inner);
+
+      const queued = await repository.enqueue({ projectId: PROJECT, kind: 'PULL', triggeredByUserId: USER });
+
+      expect(queued.kind).toBe('PULL');
+      expect(sleeps.length).toBeGreaterThan(0);
+    });
+
+    it('refuses at once when another member’s operation holds the slot', async () => {
+      const inner = new SingleSlotRepository();
+      inner.active = operation('PUSH');
+      const { repository, sleeps } = yielding(inner);
+
+      await expect(
+        repository.enqueue({ projectId: PROJECT, kind: 'PULL', triggeredByUserId: USER }),
+      ).rejects.toBeInstanceOf(GitOperationInProgressError);
+      expect(sleeps).toEqual([]);
+    });
+
+    it('gives up and refuses as before once the refresh outlasts the wait', async () => {
+      const inner = new SingleSlotRepository();
+      inner.active = operation('FETCH');
+      const { repository, sleeps } = yielding(inner, 500);
+
+      await expect(
+        repository.enqueue({ projectId: PROJECT, kind: 'PUSH', triggeredByUserId: USER }),
+      ).rejects.toBeInstanceOf(GitOperationInProgressError);
+      expect(sleeps.reduce((total, ms) => total + ms, 0)).toBe(500);
+    });
+
+    it('never makes a refresh wait for another refresh', async () => {
+      const inner = new SingleSlotRepository();
+      inner.active = operation('FETCH');
+      const { repository, sleeps } = yielding(inner);
+
+      await expect(
+        repository.enqueue({ projectId: PROJECT, kind: 'FETCH', triggeredByUserId: USER }),
+      ).rejects.toBeInstanceOf(GitOperationInProgressError);
+      expect(sleeps).toEqual([]);
+    });
+
+    it('passes any other failure straight through', async () => {
+      const inner = new SingleSlotRepository();
+      inner.enqueue = async () => {
+        throw new Error('database down');
+      };
+      const { repository } = yielding(inner);
+
+      await expect(
+        repository.enqueue({ projectId: PROJECT, kind: 'PULL', triggeredByUserId: USER }),
+      ).rejects.toThrow('database down');
+    });
+  });
+
+  describe('withGuard', () => {
+    it("waits for a background refresh to finish, then runs the member's action", async () => {
+      const inner = new SingleSlotRepository();
+      inner.active = operation('FETCH', 'QUEUED');
+      inner.finishAfterReads = 2;
+      const { repository } = yielding(inner);
+
+      const result = await repository.withGuard(PROJECT, async () => 'committed');
+
+      expect(result).toEqual({ success: true, value: 'committed' });
+    });
+
+    it('refuses at once when a conflict is awaiting resolution', async () => {
+      const inner = new SingleSlotRepository();
+      inner.active = operation('PULL', 'AWAITING_CONFLICT');
+      const { repository, sleeps } = yielding(inner);
+      const action = jest.fn(async () => 'committed');
+
+      const result = await repository.withGuard(PROJECT, action);
+
+      expect(result.success).toBe(false);
+      expect(action).not.toHaveBeenCalled();
+      expect(sleeps).toEqual([]);
+    });
+
+    it('refuses once the refresh outlasts the wait, without ever running the action', async () => {
+      const inner = new SingleSlotRepository();
+      inner.active = operation('FETCH');
+      const { repository } = yielding(inner, 300);
+      const action = jest.fn(async () => 'committed');
+
+      const result = await repository.withGuard(PROJECT, action);
+
+      expect(result.success).toBe(false);
+      expect(action).not.toHaveBeenCalled();
+    });
+
+    it('runs straight away when the project is free', async () => {
+      const inner = new SingleSlotRepository();
+      const { repository, sleeps } = yielding(inner);
+
+      expect(await repository.withGuard(PROJECT, async () => 1)).toEqual({ success: true, value: 1 });
+      expect(sleeps).toEqual([]);
+    });
+  });
+
+  it('uses real timers by default', async () => {
+    const inner = new SingleSlotRepository();
+    inner.active = operation('FETCH');
+    inner.finishAfterReads = 2;
+    const repository = new BackgroundFetchYieldingGitOperationRepository(inner, { pollMs: 1 });
+
+    const result = await repository.withGuard(PROJECT, async () => 'done');
+
+    expect(result).toEqual({ success: true, value: 'done' });
+  });
+
+  it('delegates every other call unchanged', async () => {
+    const inner = new SingleSlotRepository();
+    const repository = new BackgroundFetchYieldingGitOperationRepository(inner);
+
+    await repository.claimNextQueued(1000);
+    await repository.heartbeat(OPERATION_ID);
+    await repository.transition(OPERATION_ID, 'SUCCEEDED');
+    await repository.findById(OPERATION_ID);
+    await repository.findMostRecentByKind(PROJECT, 'PULL');
+    await repository.findMostRecentByKinds(PROJECT, ['PULL']);
+    await repository.findRecentByKinds(PROJECT, ['PULL'], 3);
+    await repository.createConflict({ operationId: OPERATION_ID, path: 'a.adoc', isBinary: false });
+    await repository.listConflicts(OPERATION_ID);
+    await repository.getConflict(CONFLICT_ID);
+    await repository.clearConflicts(OPERATION_ID);
+    await repository.resolveConflict(OPERATION_ID, 'a.adoc', 'ours');
+    expect(await repository.findActiveOperation(PROJECT)).toBeNull();
+
+    expect(inner.calls).toEqual([
+      'claimNextQueued',
+      'heartbeat',
+      'transition',
+      'findById',
+      'findMostRecentByKind',
+      'findMostRecentByKinds',
+      'findRecentByKinds',
+      'createConflict',
+      'listConflicts',
+      'getConflict',
+      'clearConflicts',
+      'resolveConflict',
+    ]);
+  });
+});

@@ -1,9 +1,15 @@
+import { GitOperationInProgressError } from '@asciidocollab/domain';
 import type {
+  GitOperation,
+  GitOperationKind,
   GitOperationRepository,
   GitRepository,
   GitRepositoryRepository,
+  RepositoryWebhook,
+  RepositoryWebhookRepository,
 } from '@asciidocollab/domain';
 import type { UndoReferenceSweeper } from './undo-reference-sweeper.js';
+import type { ProjectActivityTracker } from './project-activity-tracker.js';
 
 /**
  * The minimal structured-logging surface the scheduler writes to — a structural subset of pino's
@@ -38,8 +44,21 @@ export interface RemoteRefreshSchedulerDeps {
   gitOperationRepository: GitOperationRepository;
   /** Structured sink for per-repo diagnostics. */
   logger: RemoteRefreshLogger;
-  /** Milliseconds slept between sweeps of the connected repositories. */
+  /**
+   * Milliseconds slept between sweeps of the connected repositories, and the least time between two
+   * `FETCH`es of a repository somebody has open.
+   */
   intervalMs: number;
+  /**
+   * The least time between two `FETCH`es of a repository nobody has open (per
+   * {@link activityTracker}). Defaults to `intervalMs`, i.e. no distinction, when omitted.
+   */
+  idleIntervalMs?: number;
+  /**
+   * Says which projects somebody currently has open. When omitted every repository counts as open
+   * and is refreshed every `intervalMs`.
+   */
+  activityTracker?: ProjectActivityTracker;
   /** Whether sweeps actually run. When false, the scheduler still starts/stops cleanly but performs no work. */
   enabled: boolean;
   /**
@@ -58,7 +77,67 @@ export interface RemoteRefreshSchedulerDeps {
    * never blocks or fails the enqueue.
    */
   undoRefSweeper?: UndoReferenceSweeper;
+  /**
+   * The longest a repository whose refreshes keep failing is left between attempts (see
+   * `createRemoteRefreshScheduler`'s failure back-off). Defaults to one hour.
+   */
+  maxFailureBackoffMs?: number;
+  /** Reads the current time in epoch milliseconds. Defaults to `Date.now`; overridden only by tests. */
+  now?: () => number;
+  /**
+   * Reads each repository's push webhook. When a repository's webhook is active, the provider tells
+   * the server about every push, so the repository is fetched when a delivery asks for it and
+   * otherwise only every {@link webhookSafetyNetIntervalMs} — open or not. Omitted: every repository
+   * is polled as if it had no webhook.
+   */
+  webhookRepository?: Pick<RepositoryWebhookRepository, 'findByProjectId'>;
+  /**
+   * The least time between two `FETCH`es of a repository whose webhook is active and has asked for
+   * nothing — a safety net for lost deliveries. Defaults to `idleIntervalMs`.
+   */
+  webhookSafetyNetIntervalMs?: number;
+  /**
+   * Registers webhooks for repositories that have none yet (or retries a failed registration). Called
+   * for every connected repository on every sweep, before its refresh is considered; it must be cheap
+   * when there is nothing to do. Its failures are logged per repository and never stop the sweep.
+   */
+  webhookReconciler?: WebhookReconciler;
 }
+
+/** Keeps a repository's push webhook registered when possible — see `webhooks/webhook-reconciler.ts`. */
+export interface WebhookReconciler {
+  /**
+   * Registers the repository's webhook when one is owed, or records why it cannot be.
+   *
+   * @param repository - A connected repository.
+   * @returns Resolves once the repository's webhook state is current.
+   */
+  reconcile(repository: GitRepository): Promise<void>;
+}
+
+/**
+ * The share of a refresh interval by which a repository's last `FETCH` may fall short and still count
+ * as due. Covers the clock difference between the worker reading `now` and the process that stamped
+ * the last `FETCH`'s `createdAt`; without it a repository could be skipped one sweep in two.
+ */
+const DUE_TOLERANCE = 0.1;
+
+/** Default for {@link RemoteRefreshSchedulerDeps.maxFailureBackoffMs}: one hour. */
+const DEFAULT_MAX_FAILURE_BACKOFF_MS = 60 * 60 * 1000;
+
+/**
+ * The operation kinds the back-off reads a repository's recent history over: its own `FETCH`es, and
+ * the user actions that change what a fetch would find (the branch it fetches, or whether the remote
+ * has it). Any of those since the last failed refresh ends the failure streak.
+ */
+const FAILURE_STREAK_KINDS: readonly GitOperationKind[] = ['FETCH', 'PUSH', 'PULL', 'BRANCH_SWITCH', 'BRANCH_CREATE'];
+
+/**
+ * How many of a repository's most recent {@link FAILURE_STREAK_KINDS} operations the back-off reads to
+ * count its current failure streak. Enough that the doubled delay reaches the cap at any realistic interval; a longer
+ * streak is simply treated as this long, which the cap makes indistinguishable anyway.
+ */
+const FAILURE_STREAK_LOOKBACK = 12;
 
 /**
  * How often the undo-ref sweep runs, measured in refresh cycles: once every N cycles, starting a few
@@ -104,17 +183,42 @@ export interface RemoteRefreshScheduler {
  *   1. Skips the repo when it already has an active `GitOperation` (QUEUED/RUNNING/AWAITING_CONFLICT).
  *      This is both the single-flight guard (never compete with an in-flight pull/push/switch) and
  *      what stops a second `FETCH` stacking behind an already-queued one.
- *   2. Enqueues a `FETCH` attributed to the user who connected the repository. A repo with no
+ *   2. Skips the repo while it is backing off after failed refreshes (below).
+ *   3. Skips the repo until it is due (below).
+ *   4. Enqueues a `FETCH` attributed to the user who connected the repository. A repo with no
  *      connecting user on record (a legacy row) is skipped with a project-id-only warn.
+ *
+ * ## Cadence: per repository, never per viewer
+ * A repository is due once its most recent `FETCH` — whoever asked for it, a member's "Check for
+ * updates" included — is at least `intervalMs` old when somebody has the project open, or
+ * `idleIntervalMs` old when nobody does. The age is read from the operation history in the database,
+ * not from this process, so the bound holds across worker restarts and however many workers run a
+ * scheduler: at most one `FETCH` per repository per interval (less {@link DUE_TOLERANCE} for clock
+ * skew). Nothing here is per user or per tab — members only ever re-read the status a `FETCH` leaves
+ * behind, so a project fifty members have open costs the provider exactly what one member's does.
+ * Refreshing only open projects at the short interval is what keeps that affordable for providers'
+ * rate limits on an instance with many dormant repositories.
+ *
+ * ## Failure back-off
+ * Every `FETCH` takes the project's single operation slot, so a repository whose refresh fails for a
+ * lasting reason (a deleted remote, a working tree that is gone, a remote that keeps refusing) must
+ * not be retried every interval: each attempt is a recorded `FAILED` row the user never sees and a
+ * moment during which their own pull/push/switch is refused. After `n` consecutive failed `FETCH`es
+ * (read back from the operation history, so it survives a worker restart and is shared by every
+ * worker) the next one waits `intervalMs * 2^n` from the last failure, capped at
+ * `maxFailureBackoffMs`. One successful refresh ends the streak, and so does any push, pull, branch
+ * switch or branch creation since — publishing the branch is exactly what cures the commonest cause. Credential rejections never reach this point —
+ * the fetch handler marks those `NEEDS_REAUTH`, which drops the repository from the sweep entirely.
  *
  * ## FOLLOW-UP (multi-worker; not built here)
  * `findAllConnected()` returns every connected repository, so this sweep enqueues a `FETCH` for a
  * repo whose working tree no worker has materialized yet; whichever worker claims it fails that one
- * `FETCH` (its clean-start/fetch step throws) and moves on. This is an inherent multi-worker concern
+ * `FETCH` (its fetch step throws on the missing working tree) and moves on. This is an inherent multi-worker concern
  * — cheaply filtering to "repos this worker can service" is not possible at enqueue time, since any
- * worker may claim any queued operation. A fuller scheme (spreading repositories across successive
- * sweeps, and/or scoping refreshes to repositories with active viewers) is intentionally left out of
- * scope; this scheduler still enqueues for every connected repository each cycle.
+ * worker may claim any queued operation. Spreading repositories across successive sweeps is left out
+ * of scope. Scoping by viewers is built (the idle interval above), but which projects are open is
+ * known only to the worker serving the API's RPC reads; another worker treats every repository as
+ * idle, which can only slow its own refreshes, and the database-backed cadence still holds overall.
  *
  * Between sweeps it sleeps `intervalMs` on a wakeable timer, so {@link RemoteRefreshScheduler.stop}
  * returns promptly and leaves no timer pending.
@@ -135,6 +239,48 @@ export function createRemoteRefreshScheduler(deps: RemoteRefreshSchedulerDeps): 
   // UNDO_SWEEP_EVERY_CYCLES-th pass instead, while leaving the steady-state cadence (every
   // UNDO_SWEEP_EVERY_CYCLES-th cycle thereafter) unchanged.
   let sweepCycle = 1;
+  const now = deps.now ?? Date.now;
+  const maxFailureBackoffMs = deps.maxFailureBackoffMs ?? DEFAULT_MAX_FAILURE_BACKOFF_MS;
+  const idleIntervalMs = deps.idleIntervalMs ?? deps.intervalMs;
+  const webhookSafetyNetIntervalMs = deps.webhookSafetyNetIntervalMs ?? idleIntervalMs;
+
+  /**
+   * Whether `repository` is due a refresh — see "Cadence" above. Its most recent `FETCH` is the first
+   * one in the newest-first `recent` history; none on record means it is due now.
+   */
+  function isDue(repository: GitRepository, recent: readonly GitOperation[], webhook: RepositoryWebhook | null): boolean {
+    const lastFetch = recent.find((operation) => operation.kind === 'FETCH');
+    // A push the provider told us about since the last FETCH was enqueued is due now, whatever the cadence.
+    if (webhook?.hasUnservedRefreshRequest(lastFetch?.createdAt ?? null)) return true;
+    if (lastFetch === undefined) return true;
+    return now() - lastFetch.createdAt.getTime() >= cadenceFor(repository, webhook) * (1 - DUE_TOLERANCE);
+  }
+
+  /**
+   * The polling cadence for a repository: only the safety net when its webhook is active (the
+   * provider reports every push), otherwise the open or idle interval.
+   */
+  function cadenceFor(repository: GitRepository, webhook: RepositoryWebhook | null): number {
+    if (webhook?.status === 'ACTIVE') return webhookSafetyNetIntervalMs;
+    const open = deps.activityTracker?.isActive(repository.projectId.value) ?? true;
+    return open ? deps.intervalMs : idleIntervalMs;
+  }
+
+  /**
+   * Whether `repository`'s recent `FETCH`es failed recently enough that this sweep should leave it
+   * alone — see "Failure back-off" above. The streak is the run of failed `FETCH`es at the head of
+   * the newest-first `recent` history; the wait is measured from when the newest of them finished.
+   */
+  function isBackingOff(recent: readonly GitOperation[]): boolean {
+    const streakEnd = recent.findIndex((operation) => operation.kind !== 'FETCH' || operation.state !== 'FAILED');
+    const failureStreak = streakEnd === -1 ? recent.length : streakEnd;
+    if (failureStreak === 0) return false;
+
+    const lastFailure = recent[0];
+    const lastFailedAt = (lastFailure.finishedAt ?? lastFailure.createdAt).getTime();
+    const delayMs = Math.min(deps.intervalMs * 2 ** failureStreak, maxFailureBackoffMs);
+    return now() - lastFailedAt < delayMs;
+  }
 
   function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => {
@@ -156,6 +302,15 @@ export function createRemoteRefreshScheduler(deps: RemoteRefreshSchedulerDeps): 
     const active = await deps.gitOperationRepository.findActiveOperation(repository.projectId);
     if (active !== null) return;
 
+    const recent = await deps.gitOperationRepository.findRecentByKinds(
+      repository.projectId,
+      FAILURE_STREAK_KINDS,
+      FAILURE_STREAK_LOOKBACK,
+    );
+    if (isBackingOff(recent)) return;
+    const webhook = (await deps.webhookRepository?.findByProjectId(repository.projectId)) ?? null;
+    if (!isDue(repository, recent, webhook)) return;
+
     const triggeredByUserId = repository.connectedByUserId;
     if (triggeredByUserId === null) {
       deps.logger.warn(
@@ -165,13 +320,33 @@ export function createRemoteRefreshScheduler(deps: RemoteRefreshSchedulerDeps): 
       return;
     }
 
-    // Enqueue the FETCH; the run loop claims and serializes it. A rare race (a user op enqueued
-    // between the check above and here) surfaces as an enqueue throw, caught by the sweep worker.
-    await deps.gitOperationRepository.enqueue({
-      projectId: repository.projectId,
-      kind: 'FETCH',
-      triggeredByUserId,
-    });
+    // Enqueue the FETCH; the run loop claims and serializes it. The project can still turn busy
+    // after the check above — a user op enqueued in between, or a synchronous guarded action
+    // (commit, disconnect, undo…) that holds no operation row but does hold the project's guard —
+    // and the enqueue then refuses with GitOperationInProgressError. That is the single-flight rule
+    // working, not a failure: skip quietly and let the next sweep pick the project up.
+    try {
+      await deps.gitOperationRepository.enqueue({
+        projectId: repository.projectId,
+        kind: 'FETCH',
+        triggeredByUserId,
+      });
+    } catch (error) {
+      if (error instanceof GitOperationInProgressError) return;
+      throw error;
+    }
+  }
+
+  async function reconcileWebhook(repository: GitRepository): Promise<void> {
+    if (deps.webhookReconciler === undefined) return;
+    try {
+      await deps.webhookReconciler.reconcile(repository);
+    } catch (error) {
+      deps.logger.error(
+        { projectId: repository.projectId.value, err: error },
+        'remote-refresh: unexpected failure reconciling a repository webhook',
+      );
+    }
   }
 
   async function sweep(): Promise<void> {
@@ -209,6 +384,7 @@ export function createRemoteRefreshScheduler(deps: RemoteRefreshSchedulerDeps): 
         if (undoReferenceSweeper) {
           await undoReferenceSweeper.sweep(repository);
         }
+        await reconcileWebhook(repository);
         try {
           await enqueueRefresh(repository);
         } catch (error) {

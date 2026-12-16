@@ -2,16 +2,14 @@ import path from 'node:path';
 import {
   AuthenticationFailedError,
   GitCommandFailedError,
+  NotBitbucketDataCenterServerError,
+  RemoteAddressNotPermittedError,
+  RemoteHostNotAllowedError,
   RepositoryUnreachableError,
+  UserDataCenterServersDisabledError,
 } from '@asciidocollab/domain';
-import { GitProcessError } from './run-git-command.js';
-
-/**
- * The username presented alongside every access token the runner supplies over HTTP Basic auth.
- * A git hosting provider authenticating a personal/installation access token accepts (and mostly
- * ignores) any non-empty username in this slot — this fixed placeholder is never itself a secret.
- */
-export const CREDENTIAL_USERNAME = 'x-access-token';
+import { RemoteHostNotAllowedError as EgressRefusal, isEgressPolicyRefusal } from './egress-allowlist.js';
+import { GitProcessError, runGitCommand } from './run-git-command.js';
 
 /**
  * The fixed, non-personal identity attributed to the automated commits the runner records (a
@@ -20,6 +18,28 @@ export const CREDENTIAL_USERNAME = 'x-access-token';
  * rather than any real person's name/email — flagged for review.
  */
 export const SERVICE_COMMIT_IDENTITY = { name: 'AsciiDoc Collab', email: 'noreply@asciidocollab.invalid' } as const;
+
+/**
+ * Maps a rejection from the egress allowlist check to the typed refusal a network operation
+ * returns: the domain's `RemoteHostNotAllowedError` when the server's egress POLICY refused the
+ * host (not allowlisted, or resolving to a private address), so the caller can say an administrator
+ * must allow it; a plain `RepositoryUnreachableError` when the host merely could not be resolved.
+ * A user-named Bitbucket Data Center server has three narrower refusals of its own: an address
+ * that exemption never reaches, the administrator having turned the exemption off, and a server
+ * that did not identify itself as Bitbucket. None carries the host or any resolved address — those
+ * stay in this process.
+ *
+ * @param error - Whatever the egress check rejected with.
+ * @returns The typed refusal to return in place of running any `git` network command.
+ */
+export function toEgressRefusal(error: unknown): RepositoryUnreachableError {
+  if (error instanceof EgressRefusal) {
+    if (error.reason === 'address_not_permitted') return new RemoteAddressNotPermittedError();
+    if (error.reason === 'user_servers_disabled') return new UserDataCenterServersDisabledError();
+    if (error.reason === 'not_bitbucket_server') return new NotBitbucketDataCenterServerError();
+  }
+  return isEgressPolicyRefusal(error) ? new RemoteHostNotAllowedError() : new RepositoryUnreachableError();
+}
 
 /**
  * Maps a failure from a single network fetch step to the fetch/preview error union — the same
@@ -115,4 +135,17 @@ export function readRevParseAnswer(stdout: string): string {
     .map((line) => line.trim())
     .find((line) => line.length > 0 && line !== '--end-of-options');
   return answer ?? '';
+}
+
+/**
+ * Resolves the absolute path of a working tree's index file through `git rev-parse --git-path
+ * index`, so a relocated git directory is honoured rather than assuming `.git/index`.
+ *
+ * @param cwd - The working tree.
+ * @returns The index file's absolute path (the file itself need not exist yet).
+ * @throws {GitProcessError} When `git` cannot answer (for example, `cwd` is not a repository).
+ */
+export async function locateIndexFile(cwd: string): Promise<string> {
+  const output = await runGitCommand(cwd, { command: 'rev-parse', flags: ['--git-path', 'index'] });
+  return path.resolve(cwd, readRevParseAnswer(output.stdout));
 }

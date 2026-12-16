@@ -5,6 +5,7 @@ import {
   REVIEW_ITEM_STATUSES as DOMAIN_REVIEW_ITEM_STATUSES,
   ANCHOR_STATES as DOMAIN_ANCHOR_STATES,
   DEFAULT_KEY_BINDINGS,
+  DATA_CENTER_SERVER_URL_MAX_LENGTH,
 } from '@asciidocollab/domain';
 import {
   REVIEW_BODY_MAX_LEN as SHARED_REVIEW_BODY_MAX_LEN,
@@ -12,6 +13,7 @@ import {
   REVIEW_ITEM_STATUSES as SHARED_REVIEW_ITEM_STATUSES,
   ANCHOR_STATES as SHARED_ANCHOR_STATES,
   DEFAULT_EDITOR_KEY_COMBOS,
+  GIT_SERVER_URL_MAX_LENGTH,
 } from '@asciidocollab/shared';
 
 /**
@@ -29,6 +31,10 @@ import {
 describe('cross-layer mirror parity', () => {
   test('the review body limit agrees between shared and domain', () => {
     expect(SHARED_REVIEW_BODY_MAX_LEN).toBe(DOMAIN_REVIEW_BODY_MAX_LEN);
+  });
+
+  test('the Data Center server URL limit agrees between shared and domain', () => {
+    expect(GIT_SERVER_URL_MAX_LENGTH).toBe(DATA_CENTER_SERVER_URL_MAX_LENGTH);
   });
 
   test('the review enum value sets agree between shared and domain', () => {

@@ -1,4 +1,12 @@
-import { createGitWorkerConfig } from '../../src/config/git-worker-config.js';
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import {
+  assertLoopbackExemptionOutsideProduction,
+  assertReadableCaBundle,
+  createGitWorkerConfig,
+  webhookCallbackUrlBuilder,
+} from '../../src/config/git-worker-config.js';
+import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
 
 describe('createGitWorkerConfig', () => {
   afterEach(() => {
@@ -11,10 +19,120 @@ describe('createGitWorkerConfig', () => {
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_INTERVAL_MS;
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_ENABLED;
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_MAX_CONCURRENCY;
+    delete process.env.ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_IDLE_INTERVAL_MS;
+    delete process.env.ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_ACTIVE_WINDOW_MS;
     delete process.env.ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS;
+    delete process.env.ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS;
     delete process.env.ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT;
     delete process.env.ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB;
     delete process.env.ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES;
+    delete process.env.ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH;
+    delete process.env.ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS;
+    delete process.env.ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS;
+    delete process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL;
+    delete process.env.ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_SAFETY_NET_INTERVAL_MS;
+    delete process.env.ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_REGISTRATION_RETRY_INTERVAL_MS;
+    delete process.env.ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_PROVIDER_TIMEOUT_MS;
+    delete process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_GITHUB_API_URL;
+    delete process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_BITBUCKET_API_URL;
+  });
+
+  it('leaves webhooks disabled by default, so polling stays the default behind NAT', () => {
+    const config = createGitWorkerConfig();
+
+    expect(config.get('webhookPublicBaseUrl')).toBe('');
+    expect(webhookCallbackUrlBuilder(config.get('webhookPublicBaseUrl'))).toBeNull();
+  });
+
+  it('builds delivery URLs under the configured public base URL, tolerating a trailing slash', () => {
+    process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL = 'https://docs.example.com/';
+
+    const config = createGitWorkerConfig();
+    config.validate({ allowed: 'strict' });
+    const build = webhookCallbackUrlBuilder(config.get('webhookPublicBaseUrl'));
+
+    expect(build?.('gitlab', '550e8400-e29b-41d4-a716-446655440010')).toBe(
+      'https://docs.example.com/api/git/webhooks/gitlab/550e8400-e29b-41d4-a716-446655440010',
+    );
+  });
+
+  it.each(['docs.example.com', 'ftp://docs.example.com', 'https://docs.example.com/?x=1', 'https://user:pw@docs.example.com'])(
+    'rejects %s as a webhook public base URL',
+    (value) => {
+      process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL = value;
+      expect(() => createGitWorkerConfig().validate({ allowed: 'strict' })).toThrow();
+    },
+  );
+
+  it('defaults the webhook safety-net poll well above the open-repository interval, with hourly retries', () => {
+    const config = createGitWorkerConfig();
+
+    expect(config.get('webhookSafetyNetIntervalMs')).toBe(600_000);
+    expect(config.get('webhookRegistrationRetryIntervalMs')).toBe(3_600_000);
+    expect(config.get('webhookProviderTimeoutMs')).toBe(10_000);
+    expect(config.get('webhookGithubApiUrl')).toBe('https://api.github.com');
+    expect(config.get('webhookBitbucketCloudApiUrl')).toBe('https://api.bitbucket.org/2.0');
+  });
+
+  it('reads the webhook intervals and provider API URLs from their env vars', () => {
+    process.env.ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_SAFETY_NET_INTERVAL_MS = '300000';
+    process.env.ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_REGISTRATION_RETRY_INTERVAL_MS = '60000';
+    process.env.ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_PROVIDER_TIMEOUT_MS = '5000';
+    process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_GITHUB_API_URL = 'https://github.example.com/api/v3';
+    process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_BITBUCKET_API_URL = 'https://bitbucket-api.example.com/2.0';
+
+    const config = createGitWorkerConfig();
+    config.validate({ allowed: 'strict' });
+
+    expect(config.get('webhookSafetyNetIntervalMs')).toBe(300_000);
+    expect(config.get('webhookRegistrationRetryIntervalMs')).toBe(60_000);
+    expect(config.get('webhookProviderTimeoutMs')).toBe(5000);
+    expect(config.get('webhookGithubApiUrl')).toBe('https://github.example.com/api/v3');
+    expect(config.get('webhookBitbucketCloudApiUrl')).toBe('https://bitbucket-api.example.com/2.0');
+  });
+
+  it('defaults the extra git CA bundle to none, so only the system trust store is used', () => {
+    expect(createGitWorkerConfig().get('caBundlePath')).toBe('');
+  });
+
+  it('reads the extra git CA bundle path from ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH', () => {
+    process.env.ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH = '/etc/ssl/internal-ca.pem';
+
+    expect(createGitWorkerConfig().get('caBundlePath')).toBe('/etc/ssl/internal-ca.pem');
+  });
+
+  it('rejects a relative CA bundle path, which would resolve differently per working tree', () => {
+    process.env.ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH = 'certs/internal-ca.pem';
+
+    expect(() => createGitWorkerConfig().validate({ allowed: 'strict' })).toThrow(/absolute path/);
+  });
+
+  it('lets a connection reach its own Bitbucket Data Center server by default, with no extra networks denied', () => {
+    const config = createGitWorkerConfig();
+    expect(config.get('userDataCenterServers')).toBe('enabled');
+    expect(config.get('userDataCenterDenyCidrs')).toEqual([]);
+  });
+
+  it('reads the user-named Data Center server switch and deny CIDRs from the environment', () => {
+    process.env.ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS = 'disabled';
+    process.env.ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS = '10.20.0.0/16, fd00:ec2::/32';
+
+    const config = createGitWorkerConfig();
+    config.validate({ allowed: 'strict' });
+    expect(config.get('userDataCenterServers')).toBe('disabled');
+    expect(config.get('userDataCenterDenyCidrs')).toEqual(['10.20.0.0/16', 'fd00:ec2::/32']);
+  });
+
+  it.each([['on'], ['true'], ['']])('rejects the user-named Data Center server switch value %j', (value) => {
+    process.env.ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS = value;
+
+    expect(() => createGitWorkerConfig().validate({ allowed: 'strict' })).toThrow();
+  });
+
+  it('rejects a deny CIDR that does not parse, rather than silently denying nothing', () => {
+    process.env.ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS = '10.20.0.0';
+
+    expect(() => createGitWorkerConfig().validate({ allowed: 'strict' })).toThrow(/CIDR/);
   });
 
   it('defaults storageRoot to ./storage', () => {
@@ -109,8 +227,26 @@ describe('createGitWorkerConfig', () => {
   it('defaults the background remote-refresh interval to a bounded, non-zero value and enables it', () => {
     const config = createGitWorkerConfig();
 
-    expect(config.get('backgroundRefreshIntervalMs')).toBe(60_000);
+    expect(config.get('backgroundRefreshIntervalMs')).toBe(10_000);
     expect(config.get('backgroundRefreshEnabled')).toBe(true);
+  });
+
+  it('refreshes a project nobody is viewing far less often than one somebody has open', () => {
+    const config = createGitWorkerConfig();
+
+    expect(config.get('backgroundRefreshIdleIntervalMs')).toBe(300_000);
+    expect(config.get('backgroundRefreshActiveWindowMs')).toBe(60_000);
+    expect(config.get('backgroundRefreshIdleIntervalMs')).toBeGreaterThan(config.get('backgroundRefreshIntervalMs'));
+  });
+
+  it('reads the idle refresh interval and the activity window from their env vars', () => {
+    process.env.ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_IDLE_INTERVAL_MS = '120000';
+    process.env.ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_ACTIVE_WINDOW_MS = '30000';
+
+    const config = createGitWorkerConfig();
+
+    expect(config.get('backgroundRefreshIdleIntervalMs')).toBe(120_000);
+    expect(config.get('backgroundRefreshActiveWindowMs')).toBe(30_000);
   });
 
   it('reads the background remote-refresh interval and enabled flag from their env vars', () => {
@@ -167,6 +303,16 @@ describe('createGitWorkerConfig', () => {
     expect(config.get('egressAllowedHosts')).toEqual(['git.example.com', 'self-hosted.internal']);
   });
 
+  it('defaults devLoopbackRemoteHosts to empty, so loopback remotes stay refused unless opted in', () => {
+    expect(createGitWorkerConfig().get('devLoopbackRemoteHosts')).toEqual([]);
+  });
+
+  it('reads devLoopbackRemoteHosts from ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS as a comma-separated list', () => {
+    process.env.ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS = '127.0.0.1, localhost';
+
+    expect(createGitWorkerConfig().get('devLoopbackRemoteHosts')).toEqual(['127.0.0.1', 'localhost']);
+  });
+
   it('defaults maxRepoSizeMB and lfsThresholdBytes to the same values as apps/api\'s git schema', () => {
     const config = createGitWorkerConfig();
 
@@ -212,5 +358,42 @@ describe('createGitWorkerConfig', () => {
     const config = createGitWorkerConfig();
 
     expect(() => config.validate({ allowed: 'strict' })).toThrow();
+  });
+});
+
+describe('assertLoopbackExemptionOutsideProduction', () => {
+  it('refuses a production start with any development loopback host configured', () => {
+    expect(() => assertLoopbackExemptionOutsideProduction(['127.0.0.1'], 'production')).toThrow(
+      /development-only/,
+    );
+  });
+
+  it('allows loopback hosts outside production', () => {
+    expect(() => assertLoopbackExemptionOutsideProduction(['127.0.0.1'], 'development')).not.toThrow();
+    expect(() => assertLoopbackExemptionOutsideProduction(['127.0.0.1'], undefined)).not.toThrow();
+  });
+
+  it('allows production when no loopback host is configured', () => {
+    expect(() => assertLoopbackExemptionOutsideProduction([], 'production')).not.toThrow();
+  });
+});
+
+describe('assertReadableCaBundle', () => {
+  it('accepts no CA bundle at all', async () => {
+    await expect(assertReadableCaBundle('')).resolves.toBeUndefined();
+  });
+
+  it('accepts a readable CA bundle file', async () => {
+    const directory = await createTestTemporaryDirectory('git-worker-ca-');
+    const bundle = path.join(directory, 'ca.pem');
+    await writeFile(bundle, '-----BEGIN CERTIFICATE-----\n');
+
+    await expect(assertReadableCaBundle(bundle)).resolves.toBeUndefined();
+  });
+
+  it('refuses to start with a CA bundle path that cannot be read, naming the setting', async () => {
+    await expect(assertReadableCaBundle('/nonexistent/asciidocollab/ca.pem')).rejects.toThrow(
+      /ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH/,
+    );
   });
 });

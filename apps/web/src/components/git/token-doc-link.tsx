@@ -4,40 +4,12 @@
  * supply by hand, and the token is the one they most often don't know how to create — so this points
  * straight at the selected provider's official page for generating the exact credential this form
  * asks for. Keyed off the same `provider` the radio group already drives, so it follows the
- * selection with no extra state.
+ * selection with no extra state. The guide each provider points at lives in its descriptor
+ * (`@/lib/git/git-provider-descriptors`).
  */
 import { ExternalLink } from 'lucide-react';
 import type { GitProvider } from '@asciidocollab/shared';
-
-interface ProviderTokenDoc {
-  /** The provider's official page for creating the credential (a PAT, or a Bitbucket API token). */
-  href: string;
-  /** The link's own words — "{Provider}'s guide", so the sentence reads "Read GitHub's guide". */
-  label: string;
-}
-
-/**
- * Each provider's current, official documentation for creating the access token this form needs.
- * Verified live (August 2026):
- *  - GitHub   → personal access tokens (fine-grained or classic).
- *  - GitLab   → personal access tokens (needs the read_repository + write_repository scopes).
- *  - Bitbucket→ API tokens. Atlassian retired App passwords, and the old create-an-app-password page
- *               now redirects here, so this points at the API-token guide rather than that dead page.
- */
-const PROVIDER_TOKEN_DOCS: Record<GitProvider, ProviderTokenDoc> = {
-  github: {
-    href: 'https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens',
-    label: "GitHub's guide",
-  },
-  gitlab: {
-    href: 'https://docs.gitlab.com/user/profile/personal_access_tokens/',
-    label: "GitLab's guide",
-  },
-  bitbucket: {
-    href: 'https://support.atlassian.com/bitbucket-cloud/docs/create-an-api-token/',
-    label: "Bitbucket's guide",
-  },
-};
+import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
 
 /** Props for {@link TokenDocLink}. */
 export interface TokenDocLinkProperties {
@@ -51,7 +23,7 @@ export interface TokenDocLinkProperties {
  * `rel="noopener noreferrer"` keeps the opened page from reaching back through `window.opener`.
  */
 export function TokenDocLink({ provider }: TokenDocLinkProperties) {
-  const { href, label } = PROVIDER_TOKEN_DOCS[provider];
+  const { href, label } = GIT_PROVIDER_DESCRIPTORS[provider].tokenGuide;
   return (
     <p className="text-xs text-muted-foreground">
       Need a token?{' '}

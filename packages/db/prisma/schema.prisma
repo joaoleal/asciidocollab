@@ -25,7 +25,14 @@ enum FileNodeType {
 enum GitProvider {
   GITHUB
   GITLAB
-  BITBUCKET
+  BITBUCKET // Bitbucket Cloud (bitbucket.org) — the original name, kept for existing rows
+  BITBUCKET_DATACENTER // self-hosted Bitbucket Data Center
+}
+
+enum GitRepositoryWebhookStatus {
+  PENDING
+  ACTIVE
+  FAILED
 }
 
 enum GitSyncStatus {
@@ -134,6 +141,7 @@ model Project {
   gitRepository         GitRepository?
   gitCredential         GitCredential?
   gitOperations         GitOperation[]
+  gitProjectLock        GitProjectLock?
   auditLogs             AuditLog[]
   templates             Template[]              @relation("TemplateSourceProject")
   collaborationSessions CollaborationSession[]
@@ -243,7 +251,34 @@ model GitRepository {
   lastSyncAt          DateTime?
   createdAt           DateTime      @default(now())
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  webhook GitRepositoryWebhook?
+}
+
+// A connected repository's push webhook: the provider calls this server on every push, so the
+// remote is fetched when it changed instead of being polled every few seconds. Removed with the
+// repository link it was registered for.
+model GitRepositoryWebhook {
+  id                 String                     @id @db.Uuid
+  gitRepositoryId    String                     @unique @db.Uuid
+  projectId          String                     @unique @db.Uuid
+  provider           GitProvider
+  status             GitRepositoryWebhookStatus @default(PENDING)
+  // The provider's own id for the hook, needed to delete it. Null until registered.
+  providerHookId     String?
+  // Why the last registration attempt failed (a RepositoryWebhookFailureReason), or null.
+  failureReason      String?
+  // AES-256-GCM ciphertext (iv:tag:ciphertext) of the shared secret; NEVER logged or returned to clients.
+  encryptedSecret    String?
+  lastAttemptAt      DateTime?
+  lastDeliveryAt     DateTime?
+  // When a verified push to the tracked branch last asked for a refresh; the scheduler fetches
+  // once for every request newer than the repository's last FETCH.
+  refreshRequestedAt DateTime?
+  createdAt          DateTime                   @default(now())
+  updatedAt          DateTime                   @updatedAt
+
+  gitRepository GitRepository @relation(fields: [gitRepositoryId], references: [id], onDelete: Cascade)
 }
 
 // Encrypted credential store that GitRepository.credentialRef points to.
@@ -254,6 +289,13 @@ model GitCredential {
   // AES-256-GCM ciphertext (iv:tag:ciphertext); NEVER logged or returned to clients.
   encryptedToken  String
   tokenHint       String? // last 4 chars for UI display only
+  // The account a Bitbucket Data Center personal token belongs to (git's Basic-auth username).
+  // Not a secret, but never logged. Null for every provider that authenticates by token alone.
+  accountUsername String?
+  // The Bitbucket Data Center server base URL the connection named (https://host[:port][/context]),
+  // which the git-worker may reach without an administrator allowlisting it. Null for every other
+  // provider. Not a secret.
+  serverUrl       String?
   createdByUserId String      @db.Uuid
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
@@ -281,19 +323,35 @@ model GitOperation {
   conflicts GitConflict[]
   // "One active op per project" (single-flight + write-lock) is enforced by a PARTIAL UNIQUE index
   // on projectId WHERE state IN (QUEUED, RUNNING, AWAITING_CONFLICT), added by the
-  // 20260828120000_git_operation_active_op_unique_index migration. Prisma 7.9.1 cannot express a
+  // initial (0_init) migration. Prisma 7.9.1 cannot express a
   // partial UNIQUE index in the schema DSL (`@@index(where: ...)` needs the "partialIndexes" preview
   // feature and only produces a non-unique filtered index; `unique: true` alongside `where` is
   // rejected by the CLI), so it lives as raw SQL in that migration's migration.sql rather than here
   // (the same statement this comment used to only capture, unapplied, at
   // packages/infrastructure/src/persistence/git/git-operation-active-op-unique-index.sql). Workers
   // claim the next QUEUED row with SELECT … FOR UPDATE SKIP LOCKED (no queue library, no advisory
-  // locks — see PrismaGitOperationRepository#claimNextQueued); #withGuard's SERIALIZABLE
-  // check-and-touch remains the single-flight mechanism for synchronous callers, while an async
-  // queued operation's own active row plus this index are now what back its single-flight guarantee
-  // (see that class's docs).
+  // locks — see PrismaGitOperationRepository#claimNextQueued). Synchronous guarded actions hold no
+  // row here; they are excluded by the GitProjectLock lease below, which enqueue takes too.
 
   @@index([projectId])
+}
+
+// The per-project lease a synchronous guarded git action (stage, commit, discard, amend, connect,
+// disconnect, undo) holds while it runs — PrismaGitOperationRepository#withGuard. Enqueuing a
+// GitOperation takes the same lease for the instant of its insert, so a guarded action and a queued
+// operation never run together. Deliberately its own table: nothing a guarded action writes lives
+// here, so an action can never wait on its own guard (guarding by a lock on the GitRepository row
+// did exactly that). No database transaction is held for the lease's lifetime: it is a plain row,
+// renewed by its holder while the action runs, released by deleting it, and taken over once
+// `expiresAt` has passed — so a holder that crashed blocks the project for one lease lifetime at most.
+model GitProjectLock {
+  projectId String   @id @db.Uuid
+  // Random per acquisition, so a holder only ever renews or releases its own lease, never a successor's.
+  holderId  String   @db.Uuid
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 }
 
 // A conflicted file awaiting resolution during a PULL/SWITCH.

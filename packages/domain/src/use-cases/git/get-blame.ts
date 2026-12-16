@@ -1,11 +1,13 @@
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { UserId } from '../../value-objects/ids/user-id';
 import { Email } from '../../value-objects/identity/email';
+import { toRepositoryRelativePath } from '../../value-objects/files/repository-path';
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
 import { GitReadPort } from '../../ports/git/git-command-runner';
 import { UserRepository } from '../../ports/user/user.repository';
 import { DomainError } from '../../errors/domain-error';
 import { RepositoryNotConnectedError } from '../../errors/git/repository-not-connected';
+import { ValidationError } from '../../errors/common/validation-error';
 import { Logger } from '../../ports/observability/logger';
 import { Result } from '../../types/result';
 
@@ -13,7 +15,10 @@ import { Result } from '../../types/result';
 export interface GetBlameInput {
   /** The project whose file to blame. */
   readonly projectId: ProjectId;
-  /** The project-relative path of the file to blame. */
+  /**
+   * The file to blame, repository-relative (`docs/a.adoc`) or in the file tree's leading-slash form
+   * (`/docs/a.adoc`) — both are canonicalised before git sees them.
+   */
   readonly path: string;
   /** When given, blames the file as of this commit; without it, the current working-tree file. */
   readonly ref?: string;
@@ -32,6 +37,11 @@ export interface BlameLine {
   readonly hash: string;
   /** The subject/summary line of that commit (may be empty). */
   readonly message: string;
+  /**
+   * The author name recorded on that commit, as git stores it — the only "who" available for a line
+   * whose author maps to no platform user. Empty when the commit carries none.
+   */
+  readonly authorName: string;
   /** The platform user the line's author email resolved to, or undefined when unmapped. */
   readonly authorUserId?: UserId;
   /** When the line's commit was authored. */
@@ -71,18 +81,23 @@ export class GetBlameUseCase {
    * Reads the per-line authorship for `input.path`, optionally as of `input.ref`.
    *
    * @param input - The project, the file path to blame, and the optional commit to blame it as of.
-   * @returns Every line's authorship, in file order, on success; a {@link RepositoryNotConnectedError}
-   *   when the project has no repository link, or the `GitCommandFailedError` the blame read itself
-   *   fails with.
+   * @returns Every line's authorship, in file order, on success; a {@link ValidationError} when the
+   *   path is empty or climbs out of the repository, a {@link RepositoryNotConnectedError} when the
+   *   project has no repository link, or the `GitCommandFailedError` the blame read itself fails with.
    */
   async execute(input: GetBlameInput): Promise<Result<GetBlameResult, DomainError>> {
+    const path = toRepositoryRelativePath(input.path);
+    if (path === null) {
+      return { success: false, error: new ValidationError('The file path to blame is not a repository-relative path.') };
+    }
+
     const repository = await this.gitRepositoryRepo.findByProjectId(input.projectId);
     if (repository === null) {
       return { success: false, error: new RepositoryNotConnectedError() };
     }
 
     const blameResult = await this.commandRunner.blame(input.projectId, {
-      path: input.path,
+      path,
       ref: input.ref,
     });
     if (!blameResult.success) return blameResult;
@@ -97,6 +112,7 @@ export class GetBlameUseCase {
       lineNumber: line.lineNumber,
       hash: line.hash,
       message: line.message,
+      authorName: line.authorName,
       authorUserId: authorUserIdByEmail.get(line.authorEmail),
       authoredAt: line.authoredAt,
       content: line.content,

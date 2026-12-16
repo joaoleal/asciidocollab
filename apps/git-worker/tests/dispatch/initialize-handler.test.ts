@@ -9,6 +9,7 @@ import {
   ProjectId,
   ProjectMember,
   RemoteAlreadyInitializedError,
+  RemoteHostNotAllowedError,
   RepositoryUnreachableError,
   Role,
   UserId,
@@ -30,6 +31,25 @@ import { FakeInitializeCredentialSource } from '../helpers/fake-initialize-crede
 const OWNER_ID = UserId.create('550e8400-e29b-41d4-a716-446655440001');
 const REMOTE_URL = 'https://github.com/example/handbook.git';
 const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz1234567890';
+
+/** The provider a seeded repository link records, and the account username stored with its token (if any). */
+interface SeededCredential {
+  readonly provider: string;
+  readonly accountUsername?: string;
+  readonly remoteUrl?: string;
+  readonly serverUrl?: string;
+}
+
+/** The default seed: a GitHub token, which identifies its account by itself. */
+const GITHUB_CREDENTIAL: SeededCredential = { provider: 'github' };
+
+/** A Bitbucket Data Center personal token, stored with the account it belongs to. */
+const DATA_CENTER_CREDENTIAL: SeededCredential = {
+  provider: 'bitbucket-datacenter',
+  accountUsername: 'jsmith',
+  remoteUrl: 'https://bitbucket.corp.example/scm/DOCS/handbook.git',
+  serverUrl: 'https://bitbucket.corp.example',
+};
 
 const PUBLISH_OUTCOME: GitInitializeOutcome = {
   headCommit: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
@@ -82,12 +102,12 @@ function buildInitializeOperation(projectId: ProjectId, branch: string | null = 
 }
 
 /** Builds the placeholder `GitRepository` link a route would have pre-created before enqueuing. */
-function buildPlaceholderRepository(projectId: ProjectId): GitRepository {
+function buildPlaceholderRepository(projectId: ProjectId, provider = 'github', remoteUrl = REMOTE_URL): GitRepository {
   return new GitRepository(
     GitRepositoryId.create(randomUUID()),
     projectId,
-    GitProvider.create('github'),
-    REMOTE_URL,
+    GitProvider.create(provider),
+    remoteUrl,
     projectId.value,
     'main',
     'DISCONNECTED',
@@ -107,17 +127,31 @@ function buildPlaceholderRepository(projectId: ProjectId): GitRepository {
 async function seedPendingInitialize(
   harness: ReturnType<typeof buildHarness>,
   projectId: ProjectId,
+  credential: SeededCredential = GITHUB_CREDENTIAL,
 ): Promise<GitRepository> {
   await harness.projectMemberRepository.addMember(
     new ProjectMember(projectId, OWNER_ID, Role.create('owner'), new Date()),
   );
-  const placeholder = buildPlaceholderRepository(projectId);
+  const placeholder = buildPlaceholderRepository(projectId, credential.provider, credential.remoteUrl);
   await harness.gitRepositoryRepository.save(placeholder);
-  harness.credentialSource.seed(projectId, TOKEN);
+  harness.credentialSource.seed(projectId, TOKEN, credential.accountUsername, credential.serverUrl);
   return placeholder;
 }
 
 describe('createInitializeHandler', () => {
+  test('publishes to Bitbucket Data Center as the account the stored personal token belongs to', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingInitialize(harness, projectId, DATA_CENTER_CREDENTIAL);
+    harness.commandRunner.seedInitializeAndPublish(projectId, PUBLISH_OUTCOME);
+
+    await harness.handler(buildInitializeOperation(projectId));
+
+    expect(harness.commandRunner.initializeAndPublishCalls.map((call) => [call.input.username, call.input.serverUrl])).toEqual([
+      ['jsmith', 'https://bitbucket.corp.example'],
+    ]);
+  });
+
   test('happy path: publishes, and the repository link is completed in place', async () => {
     const harness = buildHarness();
     const projectId = ProjectId.create(randomUUID());
@@ -135,7 +169,7 @@ describe('createInitializeHandler', () => {
     expect(repository?.defaultBranch).toBe(PUBLISH_OUTCOME.defaultBranch);
 
     expect(harness.commandRunner.initializeAndPublishCalls).toEqual([
-      { projectId, input: { remoteUrl: REMOTE_URL, token: TOKEN, branch: undefined } },
+      { projectId, input: { remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: undefined } },
     ]);
     // Nothing was deleted on a successful run.
     expect(harness.credentialSource.deleteCalls).toHaveLength(0);
@@ -163,6 +197,18 @@ describe('createInitializeHandler', () => {
     const outcome = await harness.handler(buildInitializeOperation(projectId));
 
     expect(outcome).toEqual({ kind: 'failed', errorCode: 'repository_unreachable' });
+    expect(await harness.gitRepositoryRepository.findByProjectId(projectId)).toBeNull();
+  });
+
+  test('a remote refused by the egress policy fails with its own code, and cleans up the placeholder row', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingInitialize(harness, projectId);
+    harness.commandRunner.seedInitializeAndPublishFailure(projectId, new RemoteHostNotAllowedError());
+
+    const outcome = await harness.handler(buildInitializeOperation(projectId));
+
+    expect(outcome).toEqual({ kind: 'failed', errorCode: 'remote_host_not_allowed' });
     expect(await harness.gitRepositoryRepository.findByProjectId(projectId)).toBeNull();
   });
 
@@ -260,7 +306,7 @@ describe('createInitializeHandler', () => {
     await harness.handler(buildInitializeOperation(projectId, 'trunk'));
 
     expect(harness.commandRunner.initializeAndPublishCalls).toEqual([
-      { projectId, input: { remoteUrl: REMOTE_URL, token: TOKEN, branch: 'trunk' } },
+      { projectId, input: { remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: 'trunk' } },
     ]);
   });
 });

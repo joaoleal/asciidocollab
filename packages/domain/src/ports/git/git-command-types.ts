@@ -29,6 +29,11 @@ export type GitPendingChangeState = 'staged' | 'unstaged' | 'untracked' | 'confl
 export interface GitPendingChange {
   /** Project-relative path of the changed file. */
   readonly path: string;
+  /**
+   * For a `renamed` or `copied` change, the project-relative path the file was renamed or copied
+   * FROM (`path` is where it now lives). Absent for every other kind of change.
+   */
+  readonly previousPath?: string;
   /** The kind of change. */
   readonly changeType: GitPendingChangeType;
   /** Where this change currently stands in the working tree/index. */
@@ -41,6 +46,28 @@ export interface GitWorkingTreeStatus {
   readonly currentBranch: string;
   /** Every pending (uncommitted) change, staged or not. */
   readonly changes: readonly GitPendingChange[];
+  /**
+   * The paths git ignores (never committed), present only when the read asked for them with
+   * {@link GitStatusOptions.includeIgnored} — listing them costs a second walk of the working tree.
+   */
+  readonly ignored?: GitIgnoredListing;
+}
+
+/**
+ * The working tree's ignored paths. A directory ignored as a whole is listed once, with a trailing
+ * `/`, rather than file by file, so a large ignored build or dependency folder stays one entry.
+ */
+export interface GitIgnoredListing {
+  /** Project-relative ignored paths, in git's own order; a whole ignored directory ends in `/`. */
+  readonly paths: readonly string[];
+  /** True when the listing was cut off at the adapter's cap, so `paths` is not the complete set. */
+  readonly truncated: boolean;
+}
+
+/** Optional extras a {@link GitReadPort.getStatus} read can be asked to include. */
+export interface GitStatusOptions {
+  /** Also list the ignored paths (see {@link GitWorkingTreeStatus.ignored}). Off by default. */
+  readonly includeIgnored?: boolean;
 }
 
 /** Input for {@link GitCommandRunner.checkRemoteAccess}. */
@@ -49,6 +76,31 @@ export interface GitRemoteAccessCheck {
   readonly remoteUrl: string;
   /** The plaintext access token to authenticate with. Used only for this check, never persisted. */
   readonly token: string;
+  /**
+   * The username to present with the token on git's HTTP Basic challenge — the provider's
+   * documented token username, or an account username (see `GitProvider.credentialUsername`).
+   * Not a secret, but never logged.
+   */
+  readonly username: string;
+  /**
+   * The Bitbucket Data Center server base URL the connection named (see
+   * `GitProvider.serverUrlFor`), or null/omitted for every other provider. The runner may reach a
+   * user-chosen server under it (a host the administrator never allowlisted, even on a private
+   * network) only after it proves to be Bitbucket — and only for a remote under this base.
+   */
+  readonly serverUrl?: string | null;
+}
+
+/**
+ * What {@link GitReadPort.listRemoteBranches} reports about a remote: its branch names and the one
+ * its `HEAD` points at. A remote with no commits at all reports no branches; its `defaultBranch` is
+ * whatever unborn branch the host advertises for `HEAD`, or null when it advertises none.
+ */
+export interface GitRemoteBranchListing {
+  /** The branch the remote's `HEAD` points at, or null when the remote does not say. */
+  readonly defaultBranch: string | null;
+  /** Every branch on the remote (short names, without `refs/heads/`), sorted. */
+  readonly branches: readonly string[];
 }
 
 /** Input for {@link GitCommandRunner.clone}. */
@@ -63,6 +115,19 @@ export interface GitCloneInput {
   readonly remoteUrl: string;
   /** The plaintext access token to authenticate with. Used only for this call, never persisted. */
   readonly token: string;
+  /**
+   * The username to present with the token on git's HTTP Basic challenge — the provider's
+   * documented token username, or an account username (see `GitProvider.credentialUsername`).
+   * Not a secret, but never logged.
+   */
+  readonly username: string;
+  /**
+   * The Bitbucket Data Center server base URL the connection named (see
+   * `GitProvider.serverUrlFor`), or null/omitted for every other provider. The runner may reach a
+   * user-chosen server under it (a host the administrator never allowlisted, even on a private
+   * network) only after it proves to be Bitbucket — and only for a remote under this base.
+   */
+  readonly serverUrl?: string | null;
   /** The branch to check out, or the remote's default branch when omitted. */
   readonly branch?: string;
 }
@@ -129,6 +194,23 @@ export interface GitCommitInput {
    * live session, and every unstaged file, is absent — the adapter must not touch those.
    */
   readonly flush: readonly GitCommitFlushEntry[];
+  /**
+   * When present, commit ONLY these workspace-relative paths (a partial commit): any other change
+   * already in the index stays staged, uncommitted. Absent means commit the whole index. Every path
+   * listed must already be known to git (tracked or staged), and a rename lists both its old and its
+   * new path so the commit records the move rather than only one half of it.
+   */
+  readonly paths?: readonly string[];
+}
+
+/**
+ * The project's staging area (the git index) exactly as it stood at one moment, captured so a
+ * commit that stages files and then fails can put the index back as if it had never been touched.
+ * Opaque to the domain: only the runner that captured it reads it.
+ */
+export interface GitIndexSnapshot {
+  /** The index file's bytes, or null when the repository had no index yet (nothing ever staged). */
+  readonly bytes: Uint8Array | null;
 }
 
 /** What a completed commit produced. */
@@ -163,6 +245,19 @@ export interface GitPushInput {
   readonly remoteUrl: string;
   /** The plaintext access token to authenticate with. Used only for this call, never persisted or logged. */
   readonly token: string;
+  /**
+   * The username to present with the token on git's HTTP Basic challenge — the provider's
+   * documented token username, or an account username (see `GitProvider.credentialUsername`).
+   * Not a secret, but never logged.
+   */
+  readonly username: string;
+  /**
+   * The Bitbucket Data Center server base URL the connection named (see
+   * `GitProvider.serverUrlFor`), or null/omitted for every other provider. The runner may reach a
+   * user-chosen server under it (a host the administrator never allowlisted, even on a private
+   * network) only after it proves to be Bitbucket — and only for a remote under this base.
+   */
+  readonly serverUrl?: string | null;
   /** The local branch to push (and the remote branch it pushes to, by the same name). */
   readonly branch: string;
 }
@@ -186,6 +281,19 @@ export interface GitInitializeInput {
   readonly remoteUrl: string;
   /** The plaintext access token to authenticate with. Used only for this call, never persisted or logged. */
   readonly token: string;
+  /**
+   * The username to present with the token on git's HTTP Basic challenge — the provider's
+   * documented token username, or an account username (see `GitProvider.credentialUsername`).
+   * Not a secret, but never logged.
+   */
+  readonly username: string;
+  /**
+   * The Bitbucket Data Center server base URL the connection named (see
+   * `GitProvider.serverUrlFor`), or null/omitted for every other provider. The runner may reach a
+   * user-chosen server under it (a host the administrator never allowlisted, even on a private
+   * network) only after it proves to be Bitbucket — and only for a remote under this base.
+   */
+  readonly serverUrl?: string | null;
   /** The branch to publish under. Defaults to the project's current branch (or `'main'`) when omitted. */
   readonly branch?: string;
 }
@@ -211,6 +319,19 @@ export interface GitFetchInput {
   readonly remoteUrl: string;
   /** The plaintext access token to authenticate with. Used only for this call, never persisted or logged. */
   readonly token: string;
+  /**
+   * The username to present with the token on git's HTTP Basic challenge — the provider's
+   * documented token username, or an account username (see `GitProvider.credentialUsername`).
+   * Not a secret, but never logged.
+   */
+  readonly username: string;
+  /**
+   * The Bitbucket Data Center server base URL the connection named (see
+   * `GitProvider.serverUrlFor`), or null/omitted for every other provider. The runner may reach a
+   * user-chosen server under it (a host the administrator never allowlisted, even on a private
+   * network) only after it proves to be Bitbucket — and only for a remote under this base.
+   */
+  readonly serverUrl?: string | null;
   /** The remote branch whose tracking ref to update. */
   readonly branch: string;
 }
@@ -221,12 +342,35 @@ export interface GitFetchResult {
   readonly remoteHead: string;
 }
 
+/**
+ * What a background status-refresh fetch ({@link GitCommandRunner.fetchIfPublished}) observed. Unlike
+ * {@link GitFetchResult}, the remote is allowed not to have the branch at all.
+ */
+export interface GitPublishedFetchResult {
+  /**
+   * The tip of `origin/<branch>` after the fetch, or null when the remote has no such branch — a
+   * local branch that was never pushed, or one deleted on the remote since.
+   */
+  readonly remoteHead: string | null;
+}
+
 /** How far a local branch stands from its already-fetched remote-tracking ref. */
 export interface GitBehindAhead {
-  /** The number of commits the remote-tracking ref has that the local branch does not. */
+  /**
+   * The number of commits the remote-tracking ref has that the local branch does not. Always `0`
+   * for an unpublished branch: there is no remote counterpart to be behind.
+   */
   readonly behind: number;
-  /** The number of commits the local branch has that the remote-tracking ref does not. */
+  /**
+   * The number of commits the local branch has that the remote-tracking ref does not. For an
+   * unpublished branch, the commits no remote-tracking ref contains — what a first push would upload.
+   */
   readonly ahead: number;
+  /**
+   * Whether the remote has a counterpart of this branch (a remote-tracking ref exists). False for a
+   * branch created locally and never pushed, which a push would publish.
+   */
+  readonly published: boolean;
 }
 
 /**
@@ -240,13 +384,48 @@ export interface GitLogEntry {
   readonly message: string;
   /** The commit author's email, exactly as recorded in git (may map to no platform user). */
   readonly authorEmail: string;
+  /** The commit author's name, exactly as recorded in git (empty when it carries none). */
+  readonly authorName: string;
   /** When the commit was authored. */
   readonly authoredAt: Date;
 }
 
 /**
- * One line of a file's blame: which commit last touched it, by whom (a raw git author email — mapping it to a
- *  platform user is a domain concern, not the runner's), when, and the line's text.
+ * What one `GitReadPort.log` page read is narrowed by. Every field but `limit` is optional; the
+ * adapter passes caller-influenced values only in forms git cannot read as an option.
+ */
+export interface GitLogOptions {
+  /** Restricts the history to the commits that touched this single repository-relative file. */
+  readonly path?: string;
+  /** The most commits to return in this read. */
+  readonly limit: number;
+  /**
+   * The full hash of the commit to walk back from. Absent on a first page, where the adapter
+   * resolves `HEAD` itself and reports the hash it used as {@link GitLogPage.anchor}.
+   */
+  readonly anchor?: string;
+  /** How many matching commits to pass over before the first one returned. */
+  readonly skip?: number;
+  /** Keeps only commits whose message contains this text, compared literally and case-insensitively. */
+  readonly messageFilter?: string;
+  /** Keeps only commits whose author name or email contains this text, compared literally and case-insensitively. */
+  readonly authorFilter?: string;
+}
+
+/** One page of a project's history, as read by `GitReadPort.log`. */
+export interface GitLogPage {
+  /** The matching commits, newest first. */
+  readonly entries: readonly GitLogEntry[];
+  /**
+   * The full hash of the commit this walk started from — the requested anchor, or the `HEAD` the
+   * adapter resolved for a first page. Null only for a repository with no commits yet.
+   */
+  readonly anchor: string | null;
+}
+
+/**
+ * One line of a file's blame: which commit last touched it, by whom (the raw git author name and email — mapping
+ *  the email to a platform user is a domain concern, not the runner's), when, and the line's text.
  */
 export interface GitBlameLine {
   /** 1-based line number in the blamed file. */
@@ -255,6 +434,8 @@ export interface GitBlameLine {
   readonly hash: string;
   /** The subject/summary line of that commit (may be empty). */
   readonly message: string;
+  /** The author name recorded on that commit, as git stores it (empty when the commit carries none). */
+  readonly authorName: string;
   /** The author email recorded on that commit (may map to no platform user). */
   readonly authorEmail: string;
   /** When that commit was authored. */
@@ -269,6 +450,19 @@ export interface GitPreviewPullInput {
   readonly remoteUrl: string;
   /** The plaintext access token to authenticate with. Used only for this call, never persisted or logged. */
   readonly token: string;
+  /**
+   * The username to present with the token on git's HTTP Basic challenge — the provider's
+   * documented token username, or an account username (see `GitProvider.credentialUsername`).
+   * Not a secret, but never logged.
+   */
+  readonly username: string;
+  /**
+   * The Bitbucket Data Center server base URL the connection named (see
+   * `GitProvider.serverUrlFor`), or null/omitted for every other provider. The runner may reach a
+   * user-chosen server under it (a host the administrator never allowlisted, even on a private
+   * network) only after it proves to be Bitbucket — and only for a remote under this base.
+   */
+  readonly serverUrl?: string | null;
   /** The branch to preview incoming changes for. */
   readonly branch: string;
 }
@@ -316,6 +510,60 @@ export interface GitDiffInput {
 export interface GitDiffResult {
   /** The raw unified-diff text. */
   readonly unified: string;
+}
+
+/**
+ * What {@link GitCommandRunner.listChangedFiles} lists: one commit against its first parent (a root
+ * commit against the empty tree), or — with no `commit` — the uncommitted working tree against HEAD,
+ * untracked files included.
+ */
+export interface GitListChangedFilesInput {
+  /** The full hash of the commit to list. Omitted for the uncommitted working tree. */
+  readonly commit?: string;
+}
+
+/** One file a commit or the working tree changed. */
+export interface GitChangedFile {
+  /** Repository-relative path after the change. */
+  readonly path: string;
+  /** Repository-relative path before the change; set only for a rename or copy. */
+  readonly oldPath?: string;
+  /** The kind of change. */
+  readonly changeType: GitPendingChangeType;
+}
+
+/**
+ * One side of a changed file, as {@link GitCommandRunner.readFileVersions} found it. Content is
+ * carried only for a text file within the size cap; the other kinds tell the caller why not.
+ */
+export type GitFileVersion =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'text'; readonly content: string }
+  | { readonly kind: 'binary' }
+  | { readonly kind: 'tooLarge' };
+
+/** Which file's two sides {@link GitCommandRunner.readFileVersions} reads, and from where. */
+export interface GitReadFileVersionsInput {
+  /**
+   * The full hash of the commit whose change to read (old side: its first parent, or nothing for a
+   * root commit). Omitted for the uncommitted working tree (old side: HEAD; new side: the file on
+   * disk).
+   */
+  readonly commit?: string;
+  /** Repository-relative path of the file after the change. */
+  readonly path: string;
+  /** Repository-relative path before the change, for a rename or copy. Defaults to `path`. */
+  readonly oldPath?: string;
+  /** A side larger than this many bytes is reported as `tooLarge` instead of being read. */
+  readonly maxBytes: number;
+}
+
+/** Both sides of one changed file. */
+export interface GitFileVersions {
+  /** The file before the change. */
+  readonly old: GitFileVersion;
+  /** The file after the change. */
+  readonly new: GitFileVersion;
 }
 
 /** Everything {@link GitCommandRunner.merge} needs to merge a fetched remote-tracking ref into a branch. */
@@ -476,6 +724,15 @@ export interface GitDiscardInput {
 export interface GitRestoreToSnapshotInput {
   /** The operation whose pre-operation undo snapshot to restore. The snapshot is read from the `ConflictStageStore`. */
   readonly operationId: GitOperationId;
+  /**
+   * Whether the operation's change-set was ever landed into the project — true (the default) for a
+   * pull/switch that succeeded, false for one still awaiting conflict resolution, which landed
+   * nothing. It decides what the returned change-set is measured against: a landed operation's
+   * reversal is the working tree before the restore versus after it; an unlanded one's project
+   * content never moved, so its reversal is measured from the pre-operation content the snapshot
+   * pins, and reports only what genuinely differs from it.
+   */
+  readonly landed?: boolean;
 }
 
 /** What a completed {@link GitCommandRunner.restoreToSnapshot} call produced. */

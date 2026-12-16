@@ -1,5 +1,8 @@
 import convict from 'convict';
-import { DEFAULT_ALLOWED_GIT_HOSTS } from '../git/egress-allowlist.js';
+import { access, constants } from 'node:fs/promises';
+import path from 'node:path';
+import { DEFAULT_ALLOWED_GIT_HOSTS, parseCidrBlock } from '../git/egress-allowlist.js';
+import { withoutTrailingSlashes } from '../webhooks/remote-locator.js';
 
 /** Validates that `value` is a positive (non-zero) integer — bounds the run loop's timings so none can be misconfigured to 0 (busy-spin) or negative. */
 function positiveInt(value: unknown): void {
@@ -34,6 +37,70 @@ convict.addFormat({
   },
 });
 
+/** Like `comma-separated-strings`, but every entry must be an IPv4 or IPv6 CIDR block. */
+convict.addFormat({
+  name: 'comma-separated-cidrs',
+  coerce: (value: unknown) => {
+    if (typeof value !== 'string') return value;
+    return value
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0);
+  },
+  validate: (value: unknown) => {
+    if (!Array.isArray(value)) throw new TypeError('must be an array of CIDRs');
+    for (const entry of value) {
+      if (typeof entry !== 'string' || parseCidrBlock(entry) === null) {
+        throw new TypeError(`must be a list of IPv4/IPv6 CIDR blocks (got ${JSON.stringify(entry)})`);
+      }
+    }
+  },
+});
+
+/**
+ * Parses `value` as an absolute http(s) URL carrying no credentials, query or fragment.
+ *
+ * @throws {Error} When it is not one.
+ */
+function httpUrl(value: unknown): void {
+  if (typeof value !== 'string') throw new TypeError('must be a string');
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error('must be an absolute http(s) URL');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('must be an http(s) URL');
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error('must not carry credentials, a query or a fragment');
+  }
+}
+
+/** Like {@link httpUrl}, but empty is also accepted — it means "webhooks disabled". */
+function optionalPublicBaseUrl(value: unknown): void {
+  if (value === '') return;
+  httpUrl(value);
+}
+
+/** Path under the public base URL that the API serves webhook deliveries on. */
+const WEBHOOK_DELIVERY_PATH = '/api/git/webhooks';
+
+/**
+ * Turns the configured public base URL into a delivery-URL builder.
+ *
+ * @param publicBaseUrl - The validated `webhookPublicBaseUrl`.
+ * @returns A builder for `<base>/api/git/webhooks/<provider>/<webhookId>`, or null when the base is
+ *   empty (webhooks disabled).
+ */
+export function webhookCallbackUrlBuilder(
+  publicBaseUrl: string,
+): ((provider: string, webhookId: string) => string) | null {
+  if (publicBaseUrl.length === 0) return null;
+  const base = withoutTrailingSlashes(publicBaseUrl);
+  return (provider, webhookId) =>
+    `${base}${WEBHOOK_DELIVERY_PATH}/${encodeURIComponent(provider)}/${encodeURIComponent(webhookId)}`;
+}
+
 /** Typed configuration interface for the git-worker application. */
 export interface GitWorkerConfig {
   /**
@@ -59,9 +126,10 @@ export interface GitWorkerConfig {
   /**
    * Root directory for the off-working-tree conflict stage store: captured base/ours/theirs blobs
    * and the pre-operation undo snapshot for a conflicted (or freshly landed) pull/switch. MUST be
-   * a sibling of `storageRoot`'s per-project working-tree directories, never nested inside one —
-   * the per-job `ensureCleanWorkingTree` step runs `git clean -fdx` inside a project's working tree
-   * and would otherwise delete this store's contents while a conflict is still awaiting resolution.
+   * a sibling of `storageRoot`'s per-project working-tree directories, never nested inside one — a
+   * pull or branch switch stages ALL of a project's working-tree content before pinning it, and an
+   * import replaces a project's working tree wholesale, so a nested store would be committed into the
+   * project's history or deleted while a conflict is still awaiting resolution.
    */
   conflictStoreRoot: string;
 
@@ -88,11 +156,27 @@ export interface GitWorkerConfig {
   staleHeartbeatAfterMs: number;
 
   /**
-   * How long the background remote-refresh scheduler sleeps between full sweeps of the connected
-   * repositories. Each sweep fetches every connected repo's remote-tracking ref so a "behind by N —
-   * pull available" prompt surfaces without a member having to act.
+   * How long the background remote-refresh scheduler sleeps between sweeps of the connected
+   * repositories, and how often a repository somebody currently has open is fetched — so a
+   * teammate's push shows as "N to pull" within about this long. Per repository, never per viewer:
+   * however many members have the project open, it gets at most one `FETCH` per interval.
    */
   backgroundRefreshIntervalMs: number;
+
+  /**
+   * How often a repository nobody has open is fetched. Far longer than
+   * {@link backgroundRefreshIntervalMs}, so a large instance does not fetch every dormant repository
+   * from its provider every few seconds; the first read from a member opening the project makes it
+   * active again, and the next sweep fetches it.
+   */
+  backgroundRefreshIdleIntervalMs: number;
+
+  /**
+   * How long after the last status read from a member's open project tab that project still counts
+   * as open for {@link backgroundRefreshIntervalMs}. An open, visible tab reads every few seconds,
+   * so this only has to outlast a brief pause; a hidden tab stops reading and lets it lapse.
+   */
+  backgroundRefreshActiveWindowMs: number;
 
   /**
    * Whether the background remote-refresh scheduler runs at all. Defaults to on; set false to
@@ -113,9 +197,64 @@ export interface GitWorkerConfig {
   /**
    * Hostnames this worker's git network operations are permitted to reach (`git.egress.allowedHosts`,
    * shared with `apps/api`) — deny-by-default; a remote whose host is not here is rejected before
-   * any network attempt. Defaults cover the supported providers (GitHub, GitLab, Bitbucket).
+   * any network attempt. Defaults cover the hosted providers (GitHub, GitLab.com, Bitbucket Cloud);
+   * a self-hosted server such as Bitbucket Data Center must be added.
    */
   egressAllowedHosts: string[];
+
+  /**
+   * The public origin (scheme, host and optional path prefix) providers reach this instance's API
+   * at, e.g. `https://docs.example.com`. Empty (the default) disables push webhooks entirely: a
+   * server behind NAT keeps refreshing by background polling, exactly as before.
+   */
+  webhookPublicBaseUrl: string;
+
+  /**
+   * How often a repository whose push webhook is active is still fetched anyway — a safety net for
+   * deliveries that never arrive (a provider outage, a hook deleted on the provider side).
+   */
+  webhookSafetyNetIntervalMs: number;
+
+  /** The least time between two failed webhook registration attempts for one repository. */
+  webhookRegistrationRetryIntervalMs: number;
+
+  /** Timeout for each provider REST call made to register or delete a webhook. */
+  webhookProviderTimeoutMs: number;
+
+  /** GitHub's REST API base URL for github.com remotes (GitHub Enterprise remotes use `<host>/api/v3`). */
+  webhookGithubApiUrl: string;
+
+  /** Bitbucket Cloud's REST API base URL for bitbucket.org remotes. */
+  webhookBitbucketCloudApiUrl: string;
+
+  /**
+   * Allowlisted hosts permitted to resolve to LOOPBACK, so a local development git server
+   * (`scripts/dev-git-remote.mjs`) can stand in for a provider. Every other private address stays
+   * refused. Empty by default, and {@link assertLoopbackExemptionOutsideProduction} stops the
+   * worker from starting with any set when `NODE_ENV` is `production`.
+   */
+  devLoopbackRemoteHosts: string[];
+
+  /**
+   * Absolute path of an extra PEM CA bundle git trusts for HTTPS remotes (`http.sslCAInfo`), for a
+   * self-hosted server — a Bitbucket Data Center instance, say — whose certificate is signed by an
+   * internal CA. Empty (the default) trusts the system store alone. There is deliberately no
+   * setting that disables certificate verification.
+   */
+  caBundlePath: string;
+
+  /**
+   * Whether a Bitbucket Data Center connection may reach the server it names without an
+   * administrator allowlisting that host — including a server on a private network
+   * (`ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS`). `disabled` restores allowlist-only behaviour.
+   */
+  userDataCenterServers: 'enabled' | 'disabled';
+
+  /**
+   * Networks a user-named Data Center server may never resolve into, on top of the built-in
+   * refusals (loopback, link-local/metadata, unspecified, multicast) — CIDR notation, IPv4 or IPv6.
+   */
+  userDataCenterDenyCidrs: string[];
 
   /**
    * Configuration for reaching the collab server's internal edit endpoint — used by
@@ -189,7 +328,7 @@ export function createGitWorkerConfig() {
       env: 'ASCIIDOCOLLAB_STORAGE_PATH',
     },
     conflictStoreRoot: {
-      doc: "Root directory for the off-working-tree conflict stage store (captured base/ours/theirs blobs and pre-operation undo snapshots). MUST be a sibling of storageRoot's per-project working trees, never nested inside one — ensureCleanWorkingTree's `git clean -fdx` would otherwise delete it.",
+      doc: "Root directory for the off-working-tree conflict stage store (captured base/ours/theirs blobs and pre-operation undo snapshots). MUST be a sibling of storageRoot's per-project working trees, never nested inside one — a pull or switch stages all working-tree content (and would commit it), and an import replaces the working tree wholesale (and would delete it).",
       format: String,
       default: './storage-git-conflicts',
       env: 'ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT',
@@ -227,10 +366,22 @@ export function createGitWorkerConfig() {
       env: 'ASCIIDOCOLLAB_GIT_WORKER_STALE_HEARTBEAT_AFTER_MS',
     },
     backgroundRefreshIntervalMs: {
-      doc: 'Milliseconds the background remote-refresh scheduler sleeps between full sweeps of the connected repositories.',
+      doc: 'Milliseconds between background remote fetches of a repository somebody has open (also the sleep between sweeps). At most one fetch per repository per interval, however many members have it open.',
+      format: positiveInt,
+      default: 10_000,
+      env: 'ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_INTERVAL_MS',
+    },
+    backgroundRefreshIdleIntervalMs: {
+      doc: 'Milliseconds between background remote fetches of a repository nobody has open. Keeps the provider traffic of dormant repositories low.',
+      format: positiveInt,
+      default: 300_000,
+      env: 'ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_IDLE_INTERVAL_MS',
+    },
+    backgroundRefreshActiveWindowMs: {
+      doc: 'Milliseconds after the last status read from an open project tab that the project still counts as open for the faster refresh interval.',
       format: positiveInt,
       default: 60_000,
-      env: 'ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_INTERVAL_MS',
+      env: 'ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_ACTIVE_WINDOW_MS',
     },
     backgroundRefreshEnabled: {
       doc: 'Whether the background remote-refresh scheduler runs. Defaults to true; false disables periodic remote fetching.',
@@ -245,10 +396,73 @@ export function createGitWorkerConfig() {
       env: 'ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_MAX_CONCURRENCY',
     },
     egressAllowedHosts: {
-      doc: "Comma-separated hostnames this worker's git network operations may reach. Must match apps/api's git.egress.allowedHosts; defaults cover the supported providers (GitHub, GitLab, Bitbucket).",
+      doc: "Comma-separated hostnames this worker's git network operations may reach. Must match apps/api's git.egress.allowedHosts; defaults cover the hosted providers (GitHub, GitLab.com, Bitbucket Cloud); add a self-hosted server such as Bitbucket Data Center.",
       format: 'comma-separated-strings',
       default: [...DEFAULT_ALLOWED_GIT_HOSTS],
       env: 'ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS',
+    },
+    webhookPublicBaseUrl: {
+      doc: "Public origin providers reach this instance's API at (e.g. https://docs.example.com), used to build push webhook delivery URLs. Empty disables webhooks; repositories are then kept current by background polling.",
+      format: optionalPublicBaseUrl,
+      default: '',
+      env: 'ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL',
+    },
+    webhookSafetyNetIntervalMs: {
+      doc: 'Milliseconds between safety-net background fetches of a repository whose push webhook is active.',
+      format: positiveInt,
+      default: 600_000,
+      env: 'ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_SAFETY_NET_INTERVAL_MS',
+    },
+    webhookRegistrationRetryIntervalMs: {
+      doc: 'Milliseconds between two failed push webhook registration attempts for one repository. A credential rotation retries at once.',
+      format: positiveInt,
+      default: 3_600_000,
+      env: 'ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_REGISTRATION_RETRY_INTERVAL_MS',
+    },
+    webhookProviderTimeoutMs: {
+      doc: 'Timeout in milliseconds for each provider REST call that registers or deletes a push webhook.',
+      format: positiveInt,
+      default: 10_000,
+      env: 'ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_PROVIDER_TIMEOUT_MS',
+    },
+    webhookGithubApiUrl: {
+      doc: "GitHub's REST API base URL for github.com remotes. GitHub Enterprise Server remotes use <host>/api/v3 regardless.",
+      format: httpUrl,
+      default: 'https://api.github.com',
+      env: 'ASCIIDOCOLLAB_GIT_WEBHOOK_GITHUB_API_URL',
+    },
+    webhookBitbucketCloudApiUrl: {
+      doc: "Bitbucket Cloud's REST API base URL for bitbucket.org remotes.",
+      format: httpUrl,
+      default: 'https://api.bitbucket.org/2.0',
+      env: 'ASCIIDOCOLLAB_GIT_WEBHOOK_BITBUCKET_API_URL',
+    },
+    devLoopbackRemoteHosts: {
+      doc: 'DEVELOPMENT ONLY. Comma-separated allowlisted hosts that may resolve to loopback, so a local git server can stand in for a provider. Empty by default; the worker refuses to start with this set when NODE_ENV=production.',
+      format: 'comma-separated-strings',
+      default: [],
+      env: 'ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS',
+    },
+    caBundlePath: {
+      doc: 'Absolute path of an extra PEM CA bundle git trusts for HTTPS remotes (http.sslCAInfo), for a self-hosted server signed by an internal CA. Empty trusts the system store alone. TLS verification cannot be disabled.',
+      format: (value: unknown) => {
+        if (typeof value !== 'string') throw new TypeError('must be a string');
+        if (value.length > 0 && !path.isAbsolute(value)) throw new Error('must be an absolute path');
+      },
+      default: '',
+      env: 'ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH',
+    },
+    userDataCenterServers: {
+      doc: 'Whether a Bitbucket Data Center connection may reach the server it names (HTTPS only, after it proves to be Bitbucket) without that host being on the egress allowlist, private networks included. Loopback, link-local/metadata, unspecified and multicast addresses stay refused. "disabled" restores allowlist-only behaviour.',
+      format: ['enabled', 'disabled'],
+      default: 'enabled',
+      env: 'ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS',
+    },
+    userDataCenterDenyCidrs: {
+      doc: 'Comma-separated CIDRs (IPv4 or IPv6) a user-named Bitbucket Data Center server may never resolve into, e.g. the networks of internal services that must not be reached.',
+      format: 'comma-separated-cidrs',
+      default: [],
+      env: 'ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS',
     },
     collab: {
       editUrl: {
@@ -337,4 +551,41 @@ export function createGitWorkerConfig() {
       },
     },
   });
+}
+
+/**
+ * Refuses a production start with the development loopback exemption configured. The exemption
+ * reopens loopback to git egress — harmless against a developer's own git server, an SSRF path to
+ * every loopback service in production — so it must never survive into a deployed worker.
+ *
+ * @param loopbackHosts - The configured `devLoopbackRemoteHosts`.
+ * @param nodeEnvironment - The process's `NODE_ENV`.
+ * @throws {Error} When `nodeEnvironment` is `production` and any loopback host is configured.
+ */
+export function assertLoopbackExemptionOutsideProduction(
+  loopbackHosts: readonly string[],
+  nodeEnvironment: string | undefined,
+): void {
+  if (nodeEnvironment === 'production' && loopbackHosts.length > 0) {
+    throw new Error(
+      'ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS is a development-only setting and must be empty when NODE_ENV=production.',
+    );
+  }
+}
+
+/**
+ * Refuses to start with a configured CA bundle the worker cannot read, so a typo surfaces at startup
+ * as a named setting instead of as every HTTPS remote failing certificate verification later.
+ *
+ * @param bundlePath - The configured `caBundlePath`; empty means none is configured.
+ * @returns Resolves when no bundle is configured or the configured one is readable.
+ * @throws {Error} When a bundle is configured but cannot be read.
+ */
+export async function assertReadableCaBundle(bundlePath: string): Promise<void> {
+  if (bundlePath.length === 0) return;
+  try {
+    await access(bundlePath, constants.R_OK);
+  } catch {
+    throw new Error(`ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH points at a file that cannot be read: ${bundlePath}`);
+  }
 }

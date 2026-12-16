@@ -26,7 +26,7 @@ function buildHarness(options: HarnessOptions = {}) {
     role = 'editor',
     clientResult = {
       ok: true,
-      data: { commit: { hash: 'abc123', message: 'Fix typo', authoredAt: '2026-08-24T12:00:00.000Z' } },
+      data: { commit: { hash: 'abc123', message: 'Fix typo', authorName: 'Admin User', authoredAt: '2026-08-24T12:00:00.000Z' } },
     },
     clientError,
   } = options;
@@ -75,6 +75,7 @@ describe('POST /projects/:projectId/git/commit', () => {
         hash: 'abc123',
         message: 'Fix typo',
         authorUserId: ACTOR_ID,
+        authorName: 'Admin User',
         authoredAt: '2026-08-24T12:00:00.000Z',
       },
     });
@@ -83,6 +84,43 @@ describe('POST /projects/:projectId/git/commit', () => {
       actorId: ACTOR_ID,
       message: 'Fix typo',
     });
+
+    await app.close();
+  });
+
+  it('passes the paths of a partial commit to the worker', async () => {
+    const { build, commitChanges } = buildHarness();
+    const app = await build();
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/projects/${PROJECT_ID}/git/commit`,
+      payload: { message: 'Fix typo', paths: ['a.adoc', 'dir/b c.adoc'] },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(commitChanges).toHaveBeenCalledWith({
+      projectId: PROJECT_ID,
+      actorId: ACTOR_ID,
+      message: 'Fix typo',
+      paths: ['a.adoc', 'dir/b c.adoc'],
+    });
+
+    await app.close();
+  });
+
+  it('answers 400 for an empty selection of paths, without calling the worker', async () => {
+    const { build, commitChanges } = buildHarness();
+    const app = await build();
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/projects/${PROJECT_ID}/git/commit`,
+      payload: { message: 'Fix typo', paths: [] },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(commitChanges).not.toHaveBeenCalled();
 
     await app.close();
   });

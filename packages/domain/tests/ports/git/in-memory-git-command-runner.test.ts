@@ -26,6 +26,39 @@ describe('InMemoryGitCommandRunner', () => {
     ],
   };
 
+  describe('listRemoteBranches', () => {
+    const remoteUrl = 'https://github.com/example/repo.git';
+
+    it('reports the listing seeded for the remote URL and records the call', async () => {
+      const runner = new InMemoryGitCommandRunner();
+      runner.seedRemoteBranches(remoteUrl, { defaultBranch: 'main', branches: ['develop', 'main'] });
+
+      const result = await runner.listRemoteBranches({ remoteUrl, token: 'tok', username: 'x-access-token' });
+
+      expect(result).toEqual({ success: true, value: { defaultBranch: 'main', branches: ['develop', 'main'] } });
+      expect(runner.remoteBranchListCalls).toEqual([{ remoteUrl, token: 'tok', username: 'x-access-token' }]);
+    });
+
+    it('reports an empty remote when nothing was seeded', async () => {
+      const runner = new InMemoryGitCommandRunner();
+
+      const result = await runner.listRemoteBranches({ remoteUrl, token: 'tok', username: 'x-access-token' });
+
+      expect(result).toEqual({ success: true, value: { defaultBranch: null, branches: [] } });
+    });
+
+    it('shares the failures seeded for the remote access check', async () => {
+      const runner = new InMemoryGitCommandRunner();
+      const failure = new RepositoryUnreachableError();
+      runner.seedRemoteBranches(remoteUrl, { defaultBranch: 'main', branches: ['main'] });
+      runner.seedRemoteAccessFailure(remoteUrl, failure);
+
+      const result = await runner.listRemoteBranches({ remoteUrl, token: 'tok', username: 'x-access-token' });
+
+      expect(result).toEqual({ success: false, error: failure });
+    });
+  });
+
   describe('getStatus', () => {
     it('returns the exact status DTO seeded for a project', async () => {
       const runner = new InMemoryGitCommandRunner();
@@ -79,7 +112,7 @@ describe('InMemoryGitCommandRunner', () => {
   });
 
   describe('fetch', () => {
-    const fetchInput = { remoteUrl: 'https://example.com/repo.git', token: 'secret-token', branch: 'main' };
+    const fetchInput = { remoteUrl: 'https://example.com/repo.git', token: 'secret-token', username: 'x-access-token', branch: 'main' };
 
     it('returns the seeded GitFetchResult for a project', async () => {
       const runner = new InMemoryGitCommandRunner();
@@ -123,7 +156,7 @@ describe('InMemoryGitCommandRunner', () => {
   describe('getBehindAhead', () => {
     it('returns the seeded GitBehindAhead for a project', async () => {
       const runner = new InMemoryGitCommandRunner();
-      const seeded: GitBehindAhead = { behind: 2, ahead: 1 };
+      const seeded: GitBehindAhead = { behind: 2, ahead: 1, published: false };
       runner.seedBehindAhead(projectA, seeded);
 
       const result = await runner.getBehindAhead(projectA, 'main');
@@ -131,12 +164,21 @@ describe('InMemoryGitCommandRunner', () => {
       expect(result).toEqual({ success: true, value: seeded });
     });
 
-    it('defaults to zero behind and ahead when unseeded', async () => {
+    it('defaults to a published branch with zero behind and ahead when unseeded', async () => {
       const runner = new InMemoryGitCommandRunner();
 
       const result = await runner.getBehindAhead(projectA, 'main');
 
-      expect(result).toEqual({ success: true, value: { behind: 0, ahead: 0 } });
+      expect(result).toEqual({ success: true, value: { behind: 0, ahead: 0, published: true } });
+    });
+
+    it('treats a seed that omits published as a published branch', async () => {
+      const runner = new InMemoryGitCommandRunner();
+      runner.seedBehindAhead(projectA, { behind: 1, ahead: 0 });
+
+      const result = await runner.getBehindAhead(projectA, 'main');
+
+      expect(result).toEqual({ success: true, value: { behind: 1, ahead: 0, published: true } });
     });
 
     it('returns a seeded failure instead of the happy-path result', async () => {

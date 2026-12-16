@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { ProjectId, UserId } from '@asciidocollab/domain';
+import { ProjectId, UserId, toRepositoryRelativePath } from '@asciidocollab/domain';
 import { GitWorkerTransportError, type GitWorkerBlameData } from '@asciidocollab/infrastructure';
 import type { BlameDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
@@ -16,6 +16,8 @@ export function toBlameDto(data: GitWorkerBlameData): BlameDto {
       // git-worker: a producer that omitted the field (undefined at runtime, despite the `string`
       // type) would otherwise silently emit a DTO that violates its own contract. Default to ''.
       message: line.message ?? '',
+      // Same guard as `message`: a producer predating the field would otherwise emit `undefined`.
+      authorName: line.authorName ?? '',
       ...(line.authorUserId === undefined ? {} : { authorUserId: line.authorUserId }),
       authoredAt: line.authoredAt,
       content: line.content,
@@ -26,7 +28,13 @@ export function toBlameDto(data: GitWorkerBlameData): BlameDto {
 /**
  * Registers `GET /projects/:projectId/git/blame` — a project member's read of a single file's
  * per-line authorship (`?path=`, required), optionally as of a given commit (`?ref=`), each line's
- * git author already resolved to a platform user where possible.
+ * git author already resolved to a platform user where possible and always carrying the author
+ * name git recorded.
+ *
+ * `path` may arrive in the file tree's leading-slash form (`/guide.adoc`) — the editor keys blame on
+ * the open file's own tree path — or already repository-relative; it is canonicalised to the
+ * repository-relative form git needs, and a path that climbs out of the repository is refused with
+ * `400 invalid_path` before the worker is called.
  *
  * Any project member (viewer tier and up) may read blame; the route gates membership itself BEFORE
  * calling the worker, since the underlying worker call performs no authorization of its own.
@@ -61,9 +69,15 @@ export async function gitBlameRoutes(app: FastifyInstance): Promise<void> {
         return sendGitErrorResponse(reply, membershipCheck.error.name);
       }
 
-      const { path, ref } = request.query;
-      if (!path) {
+      const { path: rawPath, ref } = request.query;
+      if (!rawPath) {
         return reply.status(400).send({ error: { code: 'missing_path', message: 'A file path is required' } });
+      }
+      const path = toRepositoryRelativePath(rawPath);
+      if (path === null) {
+        return reply
+          .status(400)
+          .send({ error: { code: 'invalid_path', message: 'The file path must name a file inside the repository' } });
       }
 
       let result;

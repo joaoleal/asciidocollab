@@ -4,6 +4,9 @@ import { FilePath } from '../../value-objects/files/file-path';
 import { FileNode } from '../../entities/file-node';
 import {
   GitCommitFlushEntry,
+  GitCommitInput,
+  GitCommitResult,
+  GitPendingChange,
   GitMutationPort,
   GitReadPort,
 } from '../../ports/git/git-command-runner';
@@ -25,6 +28,7 @@ import { NothingStagedError } from '../../errors/git/nothing-staged';
 import { LiveContentFlushFailedError } from '../../errors/git/live-content-flush-failed';
 import { GitCommandFailedError } from '../../errors/git/git-command-failed';
 import { requireGitRole } from './git-role-guard';
+import { withIndexRestoredOnFailure } from './with-index-restored-on-failure';
 import { resolveCommitAuthorEmail } from './resolve-commit-author-email';
 import { resolveDownloadContentSource } from '../project/download-content-source';
 import { Result } from '../../types/result';
@@ -40,6 +44,12 @@ export interface CommitChangesInput {
   readonly projectId: ProjectId;
   /** The commit message. Rejected if empty or whitespace-only. */
   readonly message: string;
+  /**
+   * The workspace-relative paths to commit, when the user picked only some of the pending changes.
+   * Absent commits every pending change. A renamed file is selected by its NEW path; the path it
+   * was renamed from is committed along with it.
+   */
+  readonly paths?: readonly string[];
   /** Request origin, captured into audit metadata for a denial. */
   readonly context?: RequestContext;
 }
@@ -52,9 +62,25 @@ export interface CommitChangesResult {
     readonly hash: string;
     /** The commit message, as recorded. */
     readonly message: string;
+    /** The author's name, as recorded: the acting user's display name. */
+    readonly authorName: string;
     /** When the commit was authored. */
     readonly authoredAt: Date;
   };
+}
+
+/**
+ * The paths a partial commit must name so it records each selected change whole: the change's own
+ * path and, for a rename, the path it was renamed from (without it the commit would record the new
+ * file but leave the old one's deletion behind, staged). In first-seen order, without repeats.
+ */
+function commitPathsFor(changes: readonly GitPendingChange[]): string[] {
+  const paths = new Set<string>();
+  for (const change of changes) {
+    paths.add(change.path);
+    if (change.changeType === 'renamed' && change.previousPath !== undefined) paths.add(change.previousPath);
+  }
+  return [...paths];
 }
 
 /**
@@ -70,9 +96,12 @@ export interface CommitChangesResult {
  * Every pending change is committable EXCEPT a conflicted one, which is never auto-committed here.
  * An open document (active collaborative session) is flushed with its live text; a dormant
  * (no-session) document or a binary asset is committed from the bytes already on disk (staged first
- * when not yet indexed). If ANY committable open document's live read fails, the whole commit is
- * aborted — no file is written and the runner's commit is never called — so a commit never mixes
- * freshly-read live content with a stale copy of a file that could not be read.
+ * when not yet indexed); a deleted file — whose file-tree node is gone along with it — is staged as
+ * the deletion it is, so it commits instead of reappearing on the next pull. If ANY committable
+ * open document's live read fails, the whole commit is aborted — no file is written and the
+ * runner's commit is never called — so a commit never mixes freshly-read live content with a stale
+ * copy of a file that could not be read. A commit that fails once staging has begun puts the index
+ * back exactly as it was before, so a refused commit never leaves the selection staged behind it.
  */
 export class CommitChangesUseCase {
   /**
@@ -89,7 +118,7 @@ export class CommitChangesUseCase {
    * @param userRepo - Resolves the triggering user as the commit author.
    * @param editorPreferencesRepo - Resolves the author's editor preferences, to check whether they
    *   have opted into a privacy-preserving commit email.
-   * @param logger - Optional sink for best-effort audit-write failures.
+   * @param logger - Optional sink for best-effort audit-write and index-restore failures.
    */
   constructor(
     private readonly projectMemberRepo: ProjectMemberRepository,
@@ -165,8 +194,13 @@ export class CommitChangesUseCase {
     if (!statusResult.success) return statusResult;
 
     // Everything pending except conflicts: staged ∪ unstaged ∪ untracked. Conflicted files are
-    // never auto-committed here — the user resolves them through the merge flow first.
-    const committable = statusResult.value.changes.filter((change) => change.state !== 'conflicted');
+    // never auto-committed here — the user resolves them through the merge flow first. A selection
+    // narrows that to the changes the user picked; one that has since stopped being pending is
+    // simply no longer there to commit.
+    const selection = input.paths === undefined ? null : new Set(input.paths);
+    const committable = statusResult.value.changes.filter(
+      (change) => change.state !== 'conflicted' && (selection === null || selection.has(change.path)),
+    );
     if (committable.length === 0) {
       return { success: false, error: new NothingStagedError() };
     }
@@ -184,11 +218,20 @@ export class CommitChangesUseCase {
     const flush: GitCommitFlushEntry[] = [];
     const toStage: string[] = [];
     for (const change of committable) {
-      // Git paths carry no leading slash; a FilePath requires one. A path with no file-tree node
-      // (for example a managed dotfile) is left in whatever state it is already in — never
-      // force-staged.
+      // Git paths carry no leading slash; a FilePath requires one.
       const node = nodesByPath.get(FilePath.create('/' + change.path).value);
-      if (!node) continue;
+      if (!node) {
+        // A path with no file-tree node means one of two very different things. A `removed` change
+        // IS the deletion of a node: deleting a file drops its FileNode row along with the
+        // working-tree file, so there is nothing left to look up — stage it, or the commit would
+        // silently omit the deletion and the file would come back on the next pull. Any other
+        // node-less path (a managed dotfile, say) is left in whatever state it is already in —
+        // never force-staged.
+        if (change.changeType === 'removed' && change.state !== 'staged') {
+          toStage.push(change.path);
+        }
+        continue;
+      }
 
       const source = await resolveDownloadContentSource(
         {
@@ -216,16 +259,20 @@ export class CommitChangesUseCase {
       }
     }
 
+    // A move the project tree made on disk but nobody has staged yet: its new path was staged (or
+    // flushed) above like any other file, and its old path's deletion must be staged with it, or
+    // the commit would record a new file and leave the old one's removal behind.
+    for (const change of committable) {
+      if (change.changeType === 'renamed' && change.state !== 'staged' && change.previousPath !== undefined) {
+        toStage.push(change.previousPath);
+      }
+    }
+
     // Guard against a no-op commit: nothing to flush, nothing new to stage, and nothing already in
     // the index means there is genuinely nothing to record.
     const alreadyStaged = committable.some((change) => change.state === 'staged');
     if (flush.length === 0 && toStage.length === 0 && !alreadyStaged) {
       return { success: false, error: new NothingStagedError() };
-    }
-
-    if (toStage.length > 0) {
-      const staged = await this.commandRunner.stage(input.projectId, toStage);
-      if (!staged.success) return staged;
     }
 
     const user = await this.userRepo.findById(input.actorId);
@@ -240,11 +287,19 @@ export class CommitChangesUseCase {
 
     const preferences = await this.editorPreferencesRepo.findByUserId(input.actorId);
 
-    const commitResult = await this.commandRunner.commit(input.projectId, {
-      message: input.message,
-      author: { name: user.displayName, email: resolveCommitAuthorEmail(user, preferences) },
-      flush,
-    });
+    // Staging and the flush's re-stage both write the index before git decides whether to record
+    // the commit. Capture it first so a commit that fails — a refusing hook, git itself — leaves
+    // the index exactly as the user had it, rather than with their selection silently staged.
+    const commitResult = await withIndexRestoredOnFailure(
+      { commandRunner: this.commandRunner, projectId: input.projectId, actionName: 'commit', logger: this.logger },
+      () =>
+        this.stageAndCommit(input.projectId, toStage, {
+          message: input.message,
+          author: { name: user.displayName, email: resolveCommitAuthorEmail(user, preferences) },
+          flush,
+          ...(selection === null ? {} : { paths: commitPathsFor(committable) }),
+        }),
+    );
     if (!commitResult.success) return commitResult;
 
     await recordAuditSuccess(
@@ -267,9 +322,26 @@ export class CommitChangesUseCase {
         commit: {
           hash: commitResult.value.hash,
           message: commitResult.value.message,
+          authorName: user.displayName,
           authoredAt: commitResult.value.authoredAt,
         },
       },
     };
+  }
+
+  /**
+   * Stages the files whose on-disk bytes are what the commit records (when there are any), then
+   * records the commit — the two index-writing steps a failure must undo together.
+   */
+  private async stageAndCommit(
+    projectId: ProjectId,
+    toStage: readonly string[],
+    commitInput: GitCommitInput,
+  ): Promise<Result<GitCommitResult, GitCommandFailedError>> {
+    if (toStage.length > 0) {
+      const staged = await this.commandRunner.stage(projectId, toStage);
+      if (!staged.success) return staged;
+    }
+    return this.commandRunner.commit(projectId, commitInput);
   }
 }

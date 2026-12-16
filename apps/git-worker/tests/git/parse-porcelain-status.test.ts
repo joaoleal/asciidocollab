@@ -1,32 +1,39 @@
-import { parsePorcelainStatus } from '../../src/git/output-parsers.js';
+import { parseIgnoredListing, parsePorcelainStatus } from '../../src/git/output-parsers.js';
+
+/** Joins porcelain v2 `-z` records the way git emits them: each one NUL-terminated. */
+function z(...records: string[]): string {
+  return records.map((record) => `${record}\0`).join('');
+}
+
+const HASH_A = 'a'.repeat(40);
+const HASH_B = 'b'.repeat(40);
 
 /**
- * Unit tests for {@link parsePorcelainStatus} against SYNTHETIC porcelain v2 text.
- *
- * `RealGitCommandRunner.getStatus`'s own integration tests (`git-command-runner.test.ts`) exercise
- * this parser against real `git status` output; this file targets shapes real `git status` (in
- * this git version, with the flags this adapter passes) can never actually produce — a missing
- * `# branch.head` header, an ignored (`!`) line, and an unmerged (`u`) conflict line — so those
- * branches still have real coverage instead of being silently dead code.
+ * Unit tests for {@link parsePorcelainStatus} against SYNTHETIC `git status --porcelain=v2 -z`
+ * output. The real-git integration test (`working-tree-status.test.ts`) exercises the parser against
+ * what `git status` actually prints; this file targets shapes that are hard or impossible to make a
+ * real repository produce — a missing `# branch.head` header, an ignored (`!`) record, an unmerged
+ * (`u`) conflict record, paths holding characters the line-based format would have quoted — so
+ * those branches still have real coverage instead of being silently dead code.
  */
 describe('parsePorcelainStatus', () => {
   it('returns null when the mandatory branch.head header is missing', () => {
-    expect(parsePorcelainStatus('# branch.oid deadbeef\n')).toBeNull();
+    expect(parsePorcelainStatus(z('# branch.oid deadbeef'))).toBeNull();
   });
 
   it('returns null for empty output', () => {
     expect(parsePorcelainStatus('')).toBeNull();
   });
 
-  it('ignores a `!` (ignored file) line', () => {
-    const status = parsePorcelainStatus('# branch.head main\n! build/output.bin\n');
+  it('ignores a `!` (ignored file) record', () => {
+    const status = parsePorcelainStatus(z('# branch.head main', '! build/output.bin'));
 
     expect(status).toEqual({ currentBranch: 'main', changes: [] });
   });
 
-  it('maps an unmerged (`u`) conflict line to state "conflicted"', () => {
+  it('maps an unmerged (`u`) conflict record to state "conflicted"', () => {
     const status = parsePorcelainStatus(
-      '# branch.head main\nu UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflicted.adoc\n',
+      z('# branch.head main', 'u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflicted.adoc'),
     );
 
     expect(status).toEqual({
@@ -37,7 +44,7 @@ describe('parsePorcelainStatus', () => {
 
   it('maps a type-change code (T) to "modified"', () => {
     const status = parsePorcelainStatus(
-      '# branch.head main\n1 T. N... 120000 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb link-turned-file\n',
+      z('# branch.head main', `1 T. N... 120000 100644 100644 ${HASH_A} ${HASH_B} link-turned-file`),
     );
 
     expect(status).toEqual({
@@ -46,8 +53,8 @@ describe('parsePorcelainStatus', () => {
     });
   });
 
-  it('maps an untracked (`?`) line to state "untracked" (not "unstaged")', () => {
-    const status = parsePorcelainStatus('# branch.head main\n? brand-new.adoc\n');
+  it('maps an untracked (`?`) record to state "untracked" (not "unstaged")', () => {
+    const status = parsePorcelainStatus(z('# branch.head main', '? brand-new.adoc'));
 
     expect(status).toEqual({
       currentBranch: 'main',
@@ -57,7 +64,7 @@ describe('parsePorcelainStatus', () => {
 
   it('reports both sides of a file staged AND unstaged as two separate entries', () => {
     const status = parsePorcelainStatus(
-      '# branch.head main\n1 MM N... 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb both.adoc\n',
+      z('# branch.head main', `1 MM N... 100644 100644 100644 ${HASH_A} ${HASH_B} both.adoc`),
     );
 
     expect(status).toEqual({
@@ -68,5 +75,89 @@ describe('parsePorcelainStatus', () => {
       ]),
     });
     expect(status?.changes).toHaveLength(2);
+  });
+
+  it('reports a staged rename at its new path, carrying the path it came from', () => {
+    const status = parsePorcelainStatus(
+      z('# branch.head main', `2 R. N... 100644 100644 100644 ${HASH_A} ${HASH_A} R100 new name.adoc`, 'old name.adoc'),
+    );
+
+    expect(status?.changes).toEqual([
+      { path: 'new name.adoc', previousPath: 'old name.adoc', changeType: 'renamed', state: 'staged' },
+    ]);
+  });
+
+  it('reports a staged copy, carrying the path it was copied from', () => {
+    const status = parsePorcelainStatus(
+      z('# branch.head main', `2 C. N... 100644 100644 100644 ${HASH_A} ${HASH_A} C075 copy.adoc`, 'source.adoc'),
+    );
+
+    expect(status?.changes).toEqual([
+      { path: 'copy.adoc', previousPath: 'source.adoc', changeType: 'copied', state: 'staged' },
+    ]);
+  });
+
+  it('keeps the rename on the staged side and reports a later edit to the renamed file as unstaged', () => {
+    const status = parsePorcelainStatus(
+      z('# branch.head main', `2 RM N... 100644 100644 100644 ${HASH_A} ${HASH_A} R100 moved.adoc`, 'original.adoc'),
+    );
+
+    expect(status?.changes).toEqual([
+      { path: 'moved.adoc', previousPath: 'original.adoc', changeType: 'renamed', state: 'staged' },
+      { path: 'moved.adoc', changeType: 'modified', state: 'unstaged' },
+    ]);
+  });
+
+  it('does not mistake the record after a rename for its original path', () => {
+    const status = parsePorcelainStatus(
+      z(
+        '# branch.head main',
+        `2 R. N... 100644 100644 100644 ${HASH_A} ${HASH_A} R100 b.adoc`,
+        'a.adoc',
+        '? c.adoc',
+      ),
+    );
+
+    expect(status?.changes).toEqual([
+      { path: 'b.adoc', previousPath: 'a.adoc', changeType: 'renamed', state: 'staged' },
+      { path: 'c.adoc', changeType: 'added', state: 'untracked' },
+    ]);
+  });
+
+  it('takes paths verbatim — spaces, non-ASCII, quotes, tabs and newlines included', () => {
+    const awkward = 'chapter one/ünïcødé "quoted"\tand\nnewline.adoc';
+    const status = parsePorcelainStatus(
+      z('# branch.head main', `1 .M N... 100644 100644 100644 ${HASH_A} ${HASH_A} ${awkward}`, `? ${awkward}2`),
+    );
+
+    expect(status?.changes).toEqual([
+      { path: awkward, changeType: 'modified', state: 'unstaged' },
+      { path: `${awkward}2`, changeType: 'added', state: 'untracked' },
+    ]);
+  });
+
+  it('reports a staged deletion as "removed"', () => {
+    const status = parsePorcelainStatus(
+      z('# branch.head main', `1 D. N... 100644 000000 000000 ${HASH_A} ${'0'.repeat(40)} gone.adoc`),
+    );
+
+    expect(status?.changes).toEqual([{ path: 'gone.adoc', changeType: 'removed', state: 'staged' }]);
+  });
+});
+
+describe('parseIgnoredListing', () => {
+  it('lists every ignored path, keeping a whole ignored directory as one entry', () => {
+    expect(parseIgnoredListing(z('build/', 'notes.log', 'ünïcødé file.tmp'), 10)).toEqual({
+      paths: ['build/', 'notes.log', 'ünïcødé file.tmp'],
+      truncated: false,
+    });
+  });
+
+  it('cuts the listing off at the cap and says so', () => {
+    expect(parseIgnoredListing(z('a.log', 'b.log', 'c.log'), 2)).toEqual({ paths: ['a.log', 'b.log'], truncated: true });
+  });
+
+  it('reports an empty listing for empty output', () => {
+    expect(parseIgnoredListing('', 10)).toEqual({ paths: [], truncated: false });
   });
 });

@@ -130,7 +130,119 @@ describe('ConnectRepositoryUseCase', () => {
     });
 
     expect(harness.commandRunner.remoteAccessCalls).toHaveLength(1);
-    expect(harness.commandRunner.remoteAccessCalls[0]).toEqual({ remoteUrl: REMOTE_URL, token: TOKEN });
+    expect(harness.commandRunner.remoteAccessCalls[0]).toEqual({
+      remoteUrl: REMOTE_URL,
+      token: TOKEN,
+      username: 'x-access-token',
+    });
+  });
+
+  test('a Bitbucket Data Center remote on a self-hosted server with a port and context path connects, authenticating as the given account', async () => {
+    const harness = await buildHarness('owner');
+    const remoteUrl = 'https://bitbucket.example.com:8443/bitbucket/scm/PROJ/repo.git';
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'bitbucket-datacenter',
+      remoteUrl,
+      token: TOKEN,
+      accountUsername: '  jsmith ',
+      serverUrl: 'https://Bitbucket.example.com:8443/bitbucket/',
+    });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.value.repository.provider.value).toBe('bitbucket-datacenter');
+    const serverUrl = 'https://bitbucket.example.com:8443/bitbucket';
+    expect(harness.commandRunner.remoteAccessCalls).toEqual([{ remoteUrl, token: TOKEN, username: 'jsmith', serverUrl }]);
+    const stored = await harness.credentialStore.load(PROJECT_ID);
+    expect(stored!.accountUsername).toBe('jsmith');
+    expect(stored!.serverUrl).toBe(serverUrl);
+    const audited = await harness.auditRepo.findByProjectId(PROJECT_ID);
+    const connected = audited.find(
+      (entry) => entry.action === 'git.repository_connected',
+    );
+    expect(connected?.metadata).toEqual(expect.objectContaining({ serverUrl }));
+  });
+
+  test.each([
+    ['no server URL', undefined, 'https://bitbucket.example.com/scm/PROJ/repo.git'],
+    ['a repository outside the server', 'https://bitbucket.example.com', 'https://other.example.com/scm/PROJ/repo.git'],
+    ['a plain-HTTP server', 'http://bitbucket.example.com', 'http://bitbucket.example.com/scm/PROJ/repo.git'],
+  ])('a Bitbucket Data Center connection with %s is refused before the remote is contacted', async (_label, serverUrl, remoteUrl) => {
+    const harness = await buildHarness('owner');
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'bitbucket-datacenter',
+      remoteUrl,
+      token: TOKEN,
+      serverUrl,
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+    expect(harness.commandRunner.remoteAccessCalls).toHaveLength(0);
+    expect(await harness.credentialStore.load(PROJECT_ID)).toBeNull();
+  });
+
+  test('a Bitbucket Data Center project/repository token with no account username authenticates as x-token-auth', async () => {
+    const harness = await buildHarness('owner');
+    const remoteUrl = 'https://bitbucket.example.com/scm/PROJ/repo.git';
+
+    await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'bitbucket-datacenter',
+      remoteUrl,
+      token: TOKEN,
+      serverUrl: 'https://bitbucket.example.com',
+    });
+
+    expect(harness.commandRunner.remoteAccessCalls).toEqual([
+      { remoteUrl, token: TOKEN, username: 'x-token-auth', serverUrl: 'https://bitbucket.example.com' },
+    ]);
+    expect((await harness.credentialStore.load(PROJECT_ID))!.accountUsername).toBeNull();
+  });
+
+  test('Bitbucket Cloud authenticates as x-token-auth and stores no account username even when one is sent', async () => {
+    const harness = await buildHarness('owner');
+    const remoteUrl = 'https://bitbucket.org/workspace/repo.git';
+
+    await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'bitbucket',
+      remoteUrl,
+      token: TOKEN,
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.org',
+    });
+
+    expect(harness.commandRunner.remoteAccessCalls).toEqual([{ remoteUrl, token: TOKEN, username: 'x-token-auth' }]);
+    expect((await harness.credentialStore.load(PROJECT_ID))!.accountUsername).toBeNull();
+    expect((await harness.credentialStore.load(PROJECT_ID))!.serverUrl).toBeNull();
+  });
+
+  test('an account username git could not present is refused before the remote is contacted', async () => {
+    const harness = await buildHarness('owner');
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com/scm/PROJ/repo.git',
+      token: TOKEN,
+      accountUsername: 'js\nmith',
+      serverUrl: 'https://bitbucket.example.com',
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+    expect(harness.commandRunner.remoteAccessCalls).toHaveLength(0);
+    expect(await harness.credentialStore.load(PROJECT_ID)).toBeNull();
   });
 
   test('a non-OWNER (editor) is denied with InsufficientRoleError and nothing is created or stored', async () => {

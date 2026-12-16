@@ -4,6 +4,7 @@ import rateLimit from '@fastify/rate-limit';
 import { GitRepository, GitRepositoryId, ProjectId } from '@asciidocollab/domain';
 import { gitDisconnectRoutes } from '../../../../src/routes/projects/git/disconnect';
 import { errorHandler } from '../../../../src/plugins/error-handler';
+import { decorateApp } from '../../../helpers/decorate-app';
 
 jest.mock('../../../../src/plugins/require-auth', () => ({
   requireAuth: jest.fn((_request: unknown, _reply: unknown, done: () => void) => done()),
@@ -34,6 +35,8 @@ interface HarnessOptions {
   activeOperation?: boolean;
   /** When true, `services.gitCredentialStore` is left undefined (store not configured). */
   credentialStoreMissing?: boolean;
+  /** When true, the git-worker cannot be reached to remove the provider webhook. */
+  workerUnreachable?: boolean;
 }
 
 function buildHarness(options: HarnessOptions = {}) {
@@ -42,6 +45,7 @@ function buildHarness(options: HarnessOptions = {}) {
     existing = existingRepository(),
     activeOperation = false,
     credentialStoreMissing = false,
+    workerUnreachable = false,
   } = options;
 
   const deletedGitRepositoryIds: string[] = [];
@@ -55,6 +59,10 @@ function buildHarness(options: HarnessOptions = {}) {
     deletedCredentialProjectIds.push(projectId.value);
   });
   const findByProjectId = jest.fn(async () => existing);
+  const deregisterWebhook = jest.fn(async () => {
+    if (workerUnreachable) throw new Error('connect ECONNREFUSED 127.0.0.1:4010');
+    return { ok: true, data: { deregistered: true } };
+  });
 
   const build = async (): Promise<FastifyInstance> => {
     const app = Fastify();
@@ -82,12 +90,21 @@ function buildHarness(options: HarnessOptions = {}) {
         ? undefined
         : { save: jest.fn(), load: jest.fn(async () => null), delete: credentialDelete },
     } as never);
+    decorateApp(app, 'stores', { gitWorkerClient: { deregisterWebhook } });
     await app.register(gitDisconnectRoutes);
     await app.ready();
     return app;
   };
 
-  return { build, findByProjectId, gitRepositoryDelete, credentialDelete, deletedGitRepositoryIds, deletedCredentialProjectIds };
+  return {
+    build,
+    findByProjectId,
+    gitRepositoryDelete,
+    credentialDelete,
+    deletedGitRepositoryIds,
+    deletedCredentialProjectIds,
+    deregisterWebhook,
+  };
 }
 
 function disconnect(app: FastifyInstance, projectId: string) {
@@ -105,6 +122,32 @@ describe('POST /projects/:projectId/git/disconnect', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ ok: true });
     expect(deletedGitRepositoryIds).toEqual([repository.id.value]);
+    expect(deletedCredentialProjectIds).toEqual([PROJECT_ID]);
+
+    await app.close();
+  });
+
+  it('asks the git-worker to remove the provider webhook before the credential is deleted', async () => {
+    const { build, deregisterWebhook, credentialDelete } = buildHarness();
+    const app = await build();
+
+    await disconnect(app, PROJECT_ID);
+
+    expect(deregisterWebhook).toHaveBeenCalledWith({ projectId: PROJECT_ID });
+    // The worker needs the credential to call the provider, so it must still exist when asked.
+    expect(deregisterWebhook.mock.invocationCallOrder[0]).toBeLessThan(credentialDelete.mock.invocationCallOrder[0] ?? 0);
+
+    await app.close();
+  });
+
+  it('still disconnects when the git-worker cannot be reached to remove the webhook', async () => {
+    const { build, deletedGitRepositoryIds, deletedCredentialProjectIds } = buildHarness({ workerUnreachable: true });
+    const app = await build();
+
+    const response = await disconnect(app, PROJECT_ID);
+
+    expect(response.statusCode).toBe(200);
+    expect(deletedGitRepositoryIds).toHaveLength(1);
     expect(deletedCredentialProjectIds).toEqual([PROJECT_ID]);
 
     await app.close();
@@ -197,6 +240,9 @@ describe('POST /projects/:projectId/git/disconnect', () => {
     app.decorate('services', {
       gitCredentialStore: { save: jest.fn(), load: jest.fn(async () => null), delete: jest.fn() },
     } as never);
+    decorateApp(app, 'stores', {
+      gitWorkerClient: { deregisterWebhook: jest.fn(async () => ({ ok: true, data: { deregistered: true } })) },
+    });
     await app.register(gitDisconnectRoutes);
     await app.ready();
 

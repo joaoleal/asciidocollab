@@ -137,8 +137,9 @@ export function captureAnchor(
 /**
  * Resolves a stored {@link AnchorDto} to live document offsets by decoding its relative-position
  * pair and mapping BOTH endpoints through the current `ydoc` state. Returns order-correct
- * `{ from, to }` (from ≤ to), or `null` when the anchor has no relpos, the relpos is malformed, or
- * either endpoint no longer resolves — leaving degradation to the caller.
+ * `{ from, to }` (from ≤ to), or `null` when the anchor has no relpos, the relpos is malformed,
+ * either endpoint no longer resolves, or the passage's text has been deleted entirely (both
+ * endpoints collapse onto one point) — leaving degradation to the caller.
  */
 export function resolveAnchor(
   anchor: AnchorDto,
@@ -152,6 +153,9 @@ export function resolveAnchor(
   const absStart = Y.createAbsolutePositionFromRelativePosition(decoded.start, ydoc);
   const absEnd = Y.createAbsolutePositionFromRelativePosition(decoded.end, ydoc);
   if (!absStart || !absEnd) return null;
+  // A captured passage always spans at least one character, so endpoints that collapse onto one
+  // point mean every character of it was deleted: the positions now name where it used to be.
+  if (absStart.index === absEnd.index) return null;
   return { from: Math.min(absStart.index, absEnd.index), to: Math.max(absStart.index, absEnd.index) };
 }
 
@@ -220,6 +224,41 @@ export function findQuoteRange(
 }
 
 /**
+ * Length of the longest common subsequence of `a` and `b` — how many of one string's characters
+ * survive, in order, in the other. Two rolling rows, so memory is linear in `b`.
+ */
+function longestCommonSubsequenceLength(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, () => 0);
+  for (let row = 1; row <= a.length; row += 1) {
+    const current = Array.from({ length: b.length + 1 }, () => 0);
+    for (let column = 1; column <= b.length; column += 1) {
+      current[column] =
+        a[row - 1] === b[column - 1] ? previous[column - 1] + 1 : Math.max(previous[column], current[column - 1]);
+    }
+    previous = current;
+  }
+  return previous[b.length];
+}
+
+/**
+ * Whether the text the relative positions now span is still the commented passage. Positions follow
+ * the CRDT, not the wording: when a pull or branch switch lands as one splice that deletes the
+ * passage and inserts new wording in its place, they end up spanning the NEW text, none of which
+ * was commented. So the span counts only while at least half of the quoted passage's characters
+ * survive in it, in order — editing a word or typing more into the passage keeps it, replacing it
+ * wholesale does not. An anchor without a quote has nothing to compare and is trusted.
+ */
+function passageSurvives(anchor: AnchorDto, range: { from: number; to: number }, documentText: string): boolean {
+  const exact = anchor.quote?.exact;
+  if (exact === undefined || exact.length === 0) return true;
+  const spanned = documentText.slice(range.from, range.to);
+  if (spanned === exact) return true;
+  // Bounded so a span grown far beyond the passage cannot make the comparison expensive.
+  const compared = spanned.slice(0, MAX_ANCHOR_LEN * 2);
+  return longestCommonSubsequenceLength(exact, compared) * 2 >= exact.length;
+}
+
+/**
  * Resolves a stored anchor with graceful degradation: (1) the relative-position pair, else (2) the
  * text quote against `documentText`, else (3) the enclosing section via `findSectionRange`, else
  * (4) detached. Tiers 1–2 are `located`, tier 3 is `section`, tier 4 is `detached` — mapping the
@@ -232,7 +271,9 @@ export function resolveAnchorWithDegradation(
   options: DegradationOptions = {},
 ): AnchorResolution {
   const located = resolveAnchor(anchor, ytext, ydoc);
-  if (located) return { range: located, state: 'located' };
+  if (located && passageSurvives(anchor, located, options.documentText ?? ytext.toString())) {
+    return { range: located, state: 'located' };
+  }
 
   if (options.documentText !== undefined && anchor.quote) {
     const byQuote = findQuoteRange(options.documentText, anchor.quote);

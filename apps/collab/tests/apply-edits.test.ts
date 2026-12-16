@@ -1,7 +1,23 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { Server, type Extension } from '@hocuspocus/server';
 import * as Y from 'yjs';
-import { Re2RegexEngine } from '@asciidocollab/infrastructure';
-import type { MatchBudget, RegexEngine, YjsStateStore } from '@asciidocollab/domain';
+import { FilesystemProjectFileStore, FilesystemYjsStateStore, Re2RegexEngine } from '@asciidocollab/infrastructure';
+import type { DocumentRepository, FileNodeRepository, MatchBudget, RegexEngine, YjsStateStore } from '@asciidocollab/domain';
+import {
+  ContentId,
+  Document,
+  DocumentId,
+  FileNode,
+  FileNodeId,
+  FileNodeType,
+  FilePath,
+  MimeType,
+  ProjectId,
+  YjsStateId,
+} from '@asciidocollab/domain';
+import { PersistenceExtension } from '../src/extensions/persistence';
 import {
   applyReplacementsToYText,
   applyEditsToDocument,
@@ -177,6 +193,237 @@ describe('replaceDocumentContent', () => {
       expect(stored.at(-1)).toBe('= Doc\n\nnew content\n');
     } finally {
       await server.destroy();
+    }
+  });
+
+  // A pull or branch switch lands new content into a document someone has OPEN. The editor's own
+  // session must keep writing back afterwards — the landing's direct connection disconnecting must not
+  // unload the room or leave its store machinery wedged under the still-connected editor.
+  it('keeps writing back the still-open editor’s later edits after landing new content', async () => {
+    const stored: string[] = [];
+    const extension: Extension = {
+      async onStoreDocument({ document }: { document: Y.Doc }) {
+        stored.push(document.getText('codemirror').toString());
+      },
+    };
+    const server = new Server({ port: 0, debounce: 5, maxDebounce: 50, extensions: [extension] });
+    const room = '770e8400-e29b-41d4-a716-446655440003/11111111-e29b-41d4-a716-446655440111';
+    const editor = await server.hocuspocus.openDirectConnection(room);
+    try {
+      await editor.transact((document) => document.getText('codemirror').insert(0, 'main branch\n'));
+
+      await replaceDocumentContent(server.hocuspocus, {
+        projectId: '770e8400-e29b-41d4-a716-446655440003',
+        yjsStateId: '11111111-e29b-41d4-a716-446655440111',
+        content: 'other branch\n',
+      });
+      expect(server.hocuspocus.documents.has(room)).toBe(true);
+
+      await editor.transact((document) => document.getText('codemirror').insert(0, 'typed after the switch\n'));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(stored.at(-1)).toBe('typed after the switch\nother branch\n');
+    } finally {
+      await editor.disconnect();
+      await server.destroy();
+    }
+  });
+});
+
+/**
+ * A collab server wired to the REAL persistence extension over real filesystem stores, holding one
+ * document whose file node can be moved — so a test sees exactly what a reopened room loads (the
+ * persisted Yjs state, which outranks the file) and what its writeback puts on disk.
+ */
+async function persistedDocumentFixture() {
+  const storageRoot = await mkdtemp(path.join(tmpdir(), 'collab-landing-'));
+  const projectId = ProjectId.create('770e8400-e29b-41d4-a716-446655440003');
+  const yjsStateId = YjsStateId.create('11111111-e29b-41d4-a716-446655440111');
+  const fileNodeId = FileNodeId.create('22222222-e29b-41d4-a716-446655440222');
+  const rootFolderId = FileNodeId.create('55555555-e29b-41d4-a716-446655440555');
+  const document = new Document(
+    DocumentId.create('33333333-e29b-41d4-a716-446655440333'),
+    fileNodeId,
+    ContentId.create('44444444-e29b-41d4-a716-446655440444'),
+    yjsStateId,
+    MimeType.create('text/asciidoc'),
+  );
+  const nodeAt = (filePath: string) =>
+    new FileNode(fileNodeId, projectId, rootFolderId, filePath.split('/').at(-1)!, FileNodeType.create('file'), FilePath.create(filePath));
+  let fileNode = nodeAt('/intro.adoc');
+
+  const documentRepository: DocumentRepository = {
+    findById: async () => document,
+    findByFileNodeId: async () => document,
+    findByFileNodeIds: async () => [document],
+    save: async () => undefined,
+    delete: async () => undefined,
+    findByYjsStateId: async (id) => (id.equals(yjsStateId) ? document : null),
+  };
+  const fileNodeRepository: FileNodeRepository = {
+    findById: async (id) => (id.equals(fileNodeId) ? fileNode : null),
+    findByParentId: async () => [],
+    findByProjectId: async () => [fileNode],
+    save: async () => undefined,
+    move: async () => undefined,
+    delete: async () => undefined,
+  };
+  const yjsStateStore = new FilesystemYjsStateStore(storageRoot);
+  const fileStore = new FilesystemProjectFileStore(storageRoot);
+  const persistence = new PersistenceExtension(yjsStateStore, fileStore, documentRepository, fileNodeRepository);
+  const server = new Server({ port: 0, debounce: 5, maxDebounce: 50, extensions: [persistence] });
+  const roomName = `${projectId.value}/${yjsStateId.value}`;
+
+  return {
+    server,
+    projectId,
+    yjsStateId,
+    roomName,
+    fileStore,
+    /** Re-points the document's file node, as a landed rename does. */
+    moveTo(filePath: string) {
+      fileNode = nodeAt(filePath);
+    },
+    async fileText(filePath: string) {
+      const bytes = await fileStore.read(projectId, FilePath.create(filePath));
+      return bytes?.toString('utf8') ?? null;
+    },
+    async persistedText() {
+      const state = await yjsStateStore.load(projectId, yjsStateId);
+      if (!state) return null;
+      const decoded = new Y.Doc();
+      Y.applyUpdate(decoded, state);
+      const text = decoded.getText('codemirror').toString();
+      decoded.destroy();
+      return text;
+    },
+    async cleanup() {
+      await server.destroy();
+      await rm(storageRoot, { recursive: true, force: true });
+    },
+  };
+}
+
+/** Opens a session on the room, edits it, and closes it again — leaving persisted Yjs state behind. */
+async function editInSession(server: Server, roomName: string, edit: (text: Y.Text) => void): Promise<void> {
+  const session = await server.hocuspocus.openDirectConnection(roomName);
+  try {
+    await session.transact((document) => edit(document.getText('codemirror')));
+  } finally {
+    await session.disconnect();
+  }
+}
+
+// A pull, branch switch or undo lands content into a document nobody has open. The document still has
+// persisted Yjs state from its last session, and the next room open prefers that state over the file —
+// so landing the file alone would reopen the pre-landing text and the room's writeback would then
+// overwrite the landed file. Landing through the collab server reconciles the persisted state itself.
+describe('replaceDocumentContent on a dormant document with persisted Yjs state', () => {
+  it('reopens with the landed content, and the next writeback keeps it plus the new edit', async () => {
+    const fixture = await persistedDocumentFixture();
+    try {
+      await editInSession(fixture.server, fixture.roomName, (text) => text.insert(0, '= Doc\n\nbefore the pull\n'));
+      expect(fixture.server.hocuspocus.documents.has(fixture.roomName)).toBe(false);
+
+      // The landing, exactly as the git worker performs it: the file projection, then the server.
+      const landed = '= Doc\n\npulled content\n';
+      await fixture.fileStore.write(fixture.projectId, FilePath.create('/intro.adoc'), Buffer.from(landed, 'utf8'));
+      await replaceDocumentContent(fixture.server.hocuspocus, {
+        projectId: fixture.projectId.value,
+        yjsStateId: fixture.yjsStateId.value,
+        content: landed,
+      });
+      expect(await fixture.persistedText()).toBe(landed);
+
+      const session = await fixture.server.hocuspocus.openDirectConnection(fixture.roomName);
+      let reopened = '';
+      try {
+        await session.transact((document) => {
+          reopened = document.getText('codemirror').toString();
+        });
+        expect(reopened).toBe(landed);
+        await session.transact((document) => document.getText('codemirror').insert(landed.length, 'typed after\n'));
+      } finally {
+        await session.disconnect();
+      }
+
+      expect(await fixture.fileText('/intro.adoc')).toBe(`${landed}typed after\n`);
+      expect(await fixture.persistedText()).toBe(`${landed}typed after\n`);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  // A session can open between the file write and the landing reaching the server. It loads the
+  // pre-landing state — but it is the same in-memory document the landing then reconciles, so the
+  // editor sees the landed text live and its writeback carries it, rather than reverting it.
+  it('reconciles a session that opened between the file write and the landing', async () => {
+    const fixture = await persistedDocumentFixture();
+    try {
+      await editInSession(fixture.server, fixture.roomName, (text) => text.insert(0, 'before the pull\n'));
+      const landed = 'pulled content\n';
+      await fixture.fileStore.write(fixture.projectId, FilePath.create('/intro.adoc'), Buffer.from(landed, 'utf8'));
+
+      const session = await fixture.server.hocuspocus.openDirectConnection(fixture.roomName);
+      try {
+        let seenBeforeLanding = '';
+        await session.transact((document) => {
+          seenBeforeLanding = document.getText('codemirror').toString();
+        });
+        expect(seenBeforeLanding).toBe('before the pull\n');
+
+        await replaceDocumentContent(fixture.server.hocuspocus, {
+          projectId: fixture.projectId.value,
+          yjsStateId: fixture.yjsStateId.value,
+          content: landed,
+        });
+
+        let seenAfterLanding = '';
+        await session.transact((document) => {
+          seenAfterLanding = document.getText('codemirror').toString();
+          document.getText('codemirror').insert(0, 'typed after\n');
+        });
+        expect(seenAfterLanding).toBe(landed);
+      } finally {
+        await session.disconnect();
+      }
+
+      expect(await fixture.fileText('/intro.adoc')).toBe(`typed after\n${landed}`);
+      expect(await fixture.persistedText()).toBe(`typed after\n${landed}`);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  // A landed rename keeps the document's Yjs state id, so its persisted state follows it to the new
+  // path. The landing reconciles that state and the writeback lands at the destination, not the source.
+  it('lands into a document a rename moved, writing back at the new path', async () => {
+    const fixture = await persistedDocumentFixture();
+    try {
+      await editInSession(fixture.server, fixture.roomName, (text) => text.insert(0, 'before the rename\n'));
+      const landed = 'renamed and changed\n';
+      fixture.moveTo('/preface.adoc');
+      await fixture.fileStore.move(fixture.projectId, FilePath.create('/intro.adoc'), FilePath.create('/preface.adoc'));
+      await fixture.fileStore.write(fixture.projectId, FilePath.create('/preface.adoc'), Buffer.from(landed, 'utf8'));
+
+      await replaceDocumentContent(fixture.server.hocuspocus, {
+        projectId: fixture.projectId.value,
+        yjsStateId: fixture.yjsStateId.value,
+        content: landed,
+      });
+      let reopened = '';
+      await editInSession(fixture.server, fixture.roomName, (text) => {
+        reopened = text.toString();
+        text.insert(text.length, 'typed after\n');
+      });
+
+      expect(reopened).toBe(landed);
+
+      expect(await fixture.fileText('/preface.adoc')).toBe(`${landed}typed after\n`);
+      expect(await fixture.fileText('/intro.adoc')).toBeNull();
+      expect(await fixture.persistedText()).toBe(`${landed}typed after\n`);
+    } finally {
+      await fixture.cleanup();
     }
   });
 });

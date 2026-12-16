@@ -442,23 +442,25 @@ export function ProjectEditorLayout({
     // COUPLED to `<main className="…p-6">` in `(dashboard)/layout.tsx`: `-m-6` cancels its padding and
     // `3rem` re-adds the top+bottom (2 × the 1.5rem `p-6`). If that padding changes, update BOTH here.
     <div className="flex flex-col h-[calc(100%+3rem)] -m-6">
-      {/* Header */}
-      <div className="flex items-center gap-3 h-14 px-3 border-b shrink-0">
+      {/* Header — one line at every width from 1280 px up: the project name truncates, the git cluster
+          keeps one primary action (the rest sit in its "Git actions" menu), and below the `2xl`
+          breakpoint the export and project links collapse to named, tooltipped icons. Nothing here
+          scrolls or clips; `editor-header-fit.spec.ts` measures it at 1280 and 1440 px. */}
+      <div className="flex items-center gap-3 h-14 px-3 border-b shrink-0 min-w-0" data-testid="editor-header">
         <BackButton href="/dashboard" label="Back to projects" />
         <LogoMark className="h-5 w-5 text-primary shrink-0" />
-        <div className="min-w-0 flex flex-col">
+        <div className="min-w-0 flex-1 flex flex-col" title={projectName}>
           <span className="font-semibold text-sm truncate">{projectName}</span>
           {projectDescription && (
             <span className="text-xs text-muted-foreground truncate">{projectDescription}</span>
           )}
         </div>
-        <div className="ml-auto flex items-center gap-2 overflow-x-auto">
-          <div className="flex items-center gap-2 shrink-0">
-            <NonLiveIndicator active={nonLive} />
-            <GitToolbar git={git} canEdit={canEdit} />
-          </div>
-          <div className="flex items-center gap-2 shrink-0 border-l pl-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <NonLiveIndicator active={nonLive} />
+          <GitToolbar git={git} canEdit={canEdit} />
+          <div className="flex items-center gap-1 shrink-0 border-l pl-2">
             <PdfExportButton
+              compact
               onExport={handleExportPdf}
               isExporting={isExportingPdf}
               phase={exportPhase}
@@ -467,6 +469,7 @@ export function ProjectEditorLayout({
             {/* The HTML export needs the render config (its packaging/style/theme live there) but not the
                 PDF extension bundle, which only the PDF engine runs — so it unlocks a beat earlier. */}
             <HtmlExportButton
+              compact
               onExport={handleExportHtml}
               isExporting={isExportingHtml}
               phase={htmlExportPhase}
@@ -474,17 +477,17 @@ export function ProjectEditorLayout({
             />
           </div>
           {canManage && (
-            <div className="flex items-center gap-2 shrink-0 border-l pl-2">
-              <Button asChild variant="ghost" size="sm">
-                <Link href={`/dashboard/projects/${projectId}/settings`}>
-                  <Settings className="mr-2 h-4 w-4" />
-                  Settings
+            <div className="flex items-center gap-1 shrink-0 border-l pl-2">
+              <Button asChild variant="ghost" size="sm" className="px-2 2xl:px-3">
+                <Link href={`/dashboard/projects/${projectId}/settings`} aria-label="Settings" title="Settings">
+                  <Settings className="h-4 w-4 2xl:mr-2" aria-hidden="true" />
+                  <span className="hidden 2xl:inline">Settings</span>
                 </Link>
               </Button>
-              <Button asChild variant="ghost" size="sm">
-                <Link href={`/dashboard/projects/${projectId}/members`}>
-                  <Users className="mr-2 h-4 w-4" />
-                  Members
+              <Button asChild variant="ghost" size="sm" className="px-2 2xl:px-3">
+                <Link href={`/dashboard/projects/${projectId}/members`} aria-label="Members" title="Members">
+                  <Users className="h-4 w-4 2xl:mr-2" aria-hidden="true" />
+                  <span className="hidden 2xl:inline">Members</span>
                 </Link>
               </Button>
             </div>
@@ -821,7 +824,12 @@ export function ProjectEditorLayout({
         onRenamed={handleSymbolRenamed}
         onClose={() => setRefactorOpen(false)}
       />
-      <GitDialogs git={git} projectId={projectId} />
+      <GitDialogs
+        git={git}
+        projectId={projectId}
+        presenceByFile={presenceByFile}
+        ownOpenFile={selectedFile && contentState.collab ? { nodeId: selectedFile.nodeId, path: selectedFile.path } : null}
+      />
     </div>
   );
 }

@@ -1,7 +1,11 @@
 import path from 'path';
 import type { PrismaClient } from '@prisma/client';
 import { GitProvider, ProjectId, UserId } from '@asciidocollab/domain';
-import { PrismaGitCredentialStore, SessionEncryption } from '@asciidocollab/infrastructure';
+import {
+  PrismaGitCredentialStore,
+  PrismaRepositoryWebhookRepository,
+  SessionEncryption,
+} from '@asciidocollab/infrastructure';
 import { createServices } from '../../src/di/services';
 import { getConfig } from '../../src/config';
 import { setupTestEnvironment } from '../helpers/test-environment';
@@ -82,6 +86,36 @@ describe('git credential store wiring', () => {
     expect(independentEncryption.decrypt(stored!.encryptedToken)).toBe(plaintext);
 
     const decrypted = await store.loadDecrypted(projectId);
-    expect(decrypted).toEqual({ token: plaintext, tokenHint: '7890' });
+    expect(decrypted).toEqual({ token: plaintext, tokenHint: '7890', accountUsername: null, serverUrl: null });
+  });
+});
+
+describe('repository webhook store wiring', () => {
+  beforeAll(() => {
+    setupTestEnvironment();
+    process.env.ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY = GIT_CREDENTIAL_ENCRYPTION_KEY;
+  });
+
+  it('builds the webhook store and an adapter for every provider when a database is configured', () => {
+    const services = createServices({
+      appConfig: getConfig(),
+      prisma: fakePrismaClient(),
+      commonPasswordsPath: path.join(__dirname, '..', '..', 'data', 'common-passwords.txt'),
+    });
+
+    expect(services.repositoryWebhookRepository).toBeInstanceOf(PrismaRepositoryWebhookRepository);
+    for (const provider of ['github', 'gitlab', 'bitbucket', 'bitbucket-datacenter']) {
+      expect(services.webhookProviderAdapters.forProvider(GitProvider.create(provider))).toBeDefined();
+    }
+  });
+
+  it('leaves the webhook store unset without a database', () => {
+    const services = createServices({
+      appConfig: getConfig(),
+      prisma: undefined,
+      commonPasswordsPath: path.join(__dirname, '..', '..', 'data', 'common-passwords.txt'),
+    });
+
+    expect(services.repositoryWebhookRepository).toBeUndefined();
   });
 });

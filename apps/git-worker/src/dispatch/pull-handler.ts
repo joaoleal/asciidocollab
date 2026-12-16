@@ -17,6 +17,7 @@ import type {
 import { AuthenticationFailedError, PullChangesUseCase, RepositoryUnreachableError, buildGitDriftSummary } from '@asciidocollab/domain';
 import type { GitErrorCode } from '@asciidocollab/shared';
 import type { GitOperationOutcome } from './git-operation-dispatcher.js';
+import type { DecryptedCredential } from './decrypted-credential.js';
 
 /**
  * The credential store's decrypt-for-execution surface `createPullHandler` needs — a structural
@@ -31,9 +32,10 @@ export interface PullCredentialSource {
    * Reads back and decrypts the stored credential for a project.
    *
    * @param projectId - The project whose credential to decrypt.
-   * @returns The decrypted token (plus its display hint), or null if the project has none.
+   * @returns The decrypted token (plus its display hint and stored account username), or null if
+   *   the project has none.
    */
-  loadDecrypted(projectId: ProjectId): Promise<{ readonly token: string; readonly tokenHint: string | null } | null>;
+  loadDecrypted(projectId: ProjectId): Promise<DecryptedCredential | null>;
 }
 
 /** Safe, typed error code recorded when a claimed PULL operation has no `GitRepository` row to pull against — a route/enqueue bug, not a user-facing refusal. */
@@ -139,6 +141,8 @@ export function createPullHandler(deps: PullHandlerDeps): (operation: GitOperati
       projectId: operation.projectId,
       operationId: operation.id,
       token: credential.token,
+      accountUsername: credential.accountUsername,
+      serverUrl: credential.serverUrl,
     });
 
     if (!result.success) {

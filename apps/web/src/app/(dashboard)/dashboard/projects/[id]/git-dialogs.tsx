@@ -6,11 +6,18 @@ import { BranchSwitchDialog } from '@/components/git/branch-switch-dialog';
 import { HistoryPanelWithDiff } from '@/components/git/history-panel-with-diff';
 import { DiscardDialog } from '@/components/git/discard-dialog';
 import { ConflictPanel } from '@/components/git/conflict-panel';
+import { conflictSideLabels } from '@/lib/git/conflict-side-labels';
+import { useOpenDocuments } from '@/hooks/use-open-documents';
+import type { ParticipantPresence } from '@/hooks/use-collab-presence';
 import type { useProjectGit } from './use-project-git';
 
 interface GitDialogsProperties {
   git: ReturnType<typeof useProjectGit>;
   projectId: string;
+  /** Other members' open files by file node id, so the pull/switch warnings can name them. */
+  presenceByFile: ReadonlyMap<string, readonly ParticipantPresence[]>;
+  /** The viewer's own open collaborative document, or null. */
+  ownOpenFile: { nodeId: string; path: string } | null;
 }
 
 /**
@@ -18,7 +25,14 @@ interface GitDialogsProperties {
  * conflict resolution. Rendered unconditionally; each fetches only while open. Per-line blame is no
  * longer a dialog here: it is an inline gutter toggled from the editor toolbar.
  */
-export function GitDialogs({ git, projectId }: GitDialogsProperties) {
+export function GitDialogs({ git, projectId, presenceByFile, ownOpenFile }: GitDialogsProperties) {
+  // Resolved only while a warning that names them is on screen.
+  const openDocuments = useOpenDocuments({
+    projectId,
+    enabled: git.pull.confirmOpen || git.branches.confirmOpen,
+    presenceByFile,
+    ownOpenFile,
+  });
   return (
     <>
       <CommitDialog
@@ -40,15 +54,17 @@ export function GitDialogs({ git, projectId }: GitDialogsProperties) {
         open={git.pull.confirmOpen}
         onOpenChange={git.pull.closeConfirm}
         onConfirmed={git.pull.handleConfirmed}
+        openDocuments={openDocuments}
       />
       <PushPreviewDialog projectId={projectId} open={git.pushPreviewOpen} onOpenChange={git.setPushPreviewOpen} />
       <BranchSwitchDialog
         projectId={projectId}
         open={git.branches.confirmOpen}
         branchName={git.branches.confirmBranchName}
-        code={git.branches.confirmCode}
+        codes={git.branches.confirmCodes}
         onOpenChange={git.branches.closeConfirm}
         onConfirmed={git.branches.handleConfirmed}
+        openDocuments={openDocuments}
       />
       <HistoryPanelWithDiff
         projectId={projectId}
@@ -80,6 +96,7 @@ export function GitDialogs({ git, projectId }: GitDialogsProperties) {
         undo={git.conflicts.undo}
         completing={git.conflicts.completing}
         message={git.conflicts.message}
+        sideLabels={conflictSideLabels(git.activeGitOperation?.kind, git.gitStatus?.branch)}
       />
     </>
   );

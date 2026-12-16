@@ -11,6 +11,12 @@ const config = {
   },
   // Native ESM does not inject the `jest` global — expose it for all specs (see jest-setup.ts).
   setupFilesAfterEnv: ['<rootDir>/tests/jest-setup.ts'],
+  // Turns off commit/tag signing for every git child process and gives the run a private TMPDIR
+  // (see the file's own comment).
+  globalSetup: '<rootDir>/tests/global-setup.ts',
+  // Removes that run's private temp root and fails the run if any test or production path leaked
+  // into it (see the file's own comment).
+  globalTeardown: '<rootDir>/tests/global-teardown.ts',
   transform: {
     '^.+\\.ts$': ['ts-jest', {
       useESM: true,

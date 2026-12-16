@@ -17,6 +17,7 @@ function statusData(overrides: Partial<GitWorkerStatusData> = {}): GitWorkerStat
     currentBranch: 'main',
     changes: [],
     syncStatus: 'UP_TO_DATE',
+    provider: 'github',
     defaultBranch: 'main',
     lastKnownRemoteHead: 'abc123',
     lastSyncAt: '2026-08-24T00:00:00.000Z',
@@ -59,6 +60,35 @@ describe('bucketStatus (pure helper)', () => {
     const dto = bucketStatus(statusData({ changes: [{ path: 'a.adoc', changeType: 'modified', state: 'staged' }] }));
     expect(Object.keys(dto.staged[0]).toSorted()).toEqual(['changeType', 'path']);
   });
+
+  test('keeps the path a rename or copy came from', () => {
+    const dto = bucketStatus(
+      statusData({
+        changes: [
+          { path: 'new.adoc', previousPath: 'old.adoc', changeType: 'renamed', state: 'staged' },
+          { path: 'copy.adoc', previousPath: 'source.adoc', changeType: 'copied', state: 'staged' },
+        ],
+      }),
+    );
+    expect(dto.staged).toEqual([
+      { path: 'new.adoc', previousPath: 'old.adoc', changeType: 'renamed' },
+      { path: 'copy.adoc', previousPath: 'source.adoc', changeType: 'copied' },
+    ]);
+  });
+
+  test('carries the connected provider so a client can tell which credential fields apply', () => {
+    expect(bucketStatus(statusData({ provider: 'bitbucket-datacenter' })).provider).toBe('bitbucket-datacenter');
+  });
+
+  test('leaves the provider out rather than passing through a name the shared contract does not know', () => {
+    expect(bucketStatus(statusData({ provider: 'sourceforge' }))).not.toHaveProperty('provider');
+  });
+
+  test('carries the ignored listing only when the worker sent one', () => {
+    expect(bucketStatus(statusData())).not.toHaveProperty('ignored');
+    const ignored = { paths: ['build/', 'x.log'], truncated: true };
+    expect(bucketStatus(statusData({ ignored })).ignored).toEqual(ignored);
+  });
 });
 
 /** Builds a `getStatus` fake resolving (or, for a transport failure, rejecting) with a fixed result. */
@@ -66,8 +96,14 @@ function mockGetStatus(result: GitWorkerResult<GitWorkerStatusData>) {
   return jest.fn(async () => result);
 }
 
-function buildServer(options: { role?: string | null; client?: Partial<GitWorkerClient> }): FastifyInstance {
-  const { role = 'viewer', client = {} } = options;
+function buildServer(options: {
+  role?: string | null;
+  client?: Partial<GitWorkerClient>;
+  storedServerUrl?: string | null;
+  loadCredential?: jest.Mock;
+}): FastifyInstance {
+  const { role = 'viewer', client = {}, storedServerUrl = null } = options;
+  const loadCredential = options.loadCredential ?? jest.fn(async () => ({ serverUrl: storedServerUrl }));
   const instance = Fastify();
   instance.setErrorHandler(errorHandler);
   instance.decorate('repos', {
@@ -82,6 +118,7 @@ function buildServer(options: { role?: string | null; client?: Partial<GitWorker
       ...client,
     },
   } as never);
+  instance.decorate('services', { gitCredentialStore: { load: loadCredential } } as never);
   return instance;
 }
 
@@ -109,6 +146,7 @@ describe('GET /projects/:projectId/git/status', () => {
     expect(response.json()).toEqual({
       branch: 'main',
       syncStatus: 'UP_TO_DATE',
+      provider: 'github',
       ahead: 0,
       behind: 0,
       lastSyncAt: '2026-08-24T00:00:00.000Z',
@@ -117,6 +155,90 @@ describe('GET /projects/:projectId/git/status', () => {
       untracked: [],
       conflicted: [],
     });
+
+    await instance.close();
+  });
+
+  test('names the stored Data Center server of a Bitbucket Data Center connection', async () => {
+    const loadCredential = jest.fn(async () => ({ serverUrl: 'https://bitbucket.corp.example/bitbucket' }));
+    const instance = await register(
+      buildServer({
+        loadCredential,
+        client: { getStatus: mockGetStatus({ ok: true, data: statusData({ provider: 'bitbucket-datacenter' }) }) },
+      }),
+    );
+
+    const response = await getStatus(instance, PROJECT_ID);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().serverUrl).toBe('https://bitbucket.corp.example/bitbucket');
+    expect(loadCredential).toHaveBeenCalledTimes(1);
+
+    await instance.close();
+  });
+
+  test('reads no credential and names no server for a provider that takes none', async () => {
+    const loadCredential = jest.fn(async () => ({ serverUrl: 'https://never.example' }));
+    const instance = await register(buildServer({ loadCredential }));
+
+    const response = await getStatus(instance, PROJECT_ID);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).not.toHaveProperty('serverUrl');
+    expect(loadCredential).not.toHaveBeenCalled();
+
+    await instance.close();
+  });
+
+  test('leaves the server out when a Data Center connection has no stored credential', async () => {
+    const instance = await register(
+      buildServer({
+        loadCredential: jest.fn(async () => null),
+        client: { getStatus: mockGetStatus({ ok: true, data: statusData({ provider: 'bitbucket-datacenter' }) }) },
+      }),
+    );
+
+    const response = await getStatus(instance, PROJECT_ID);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).not.toHaveProperty('serverUrl');
+
+    await instance.close();
+  });
+
+  test('asks the worker for the ignored paths only when the query includes them', async () => {
+    const ignored = { paths: ['build/'], truncated: false };
+    const getStatusMock = mockGetStatus({ ok: true, data: statusData({ ignored }) });
+    const instance = await register(buildServer({ role: 'viewer', client: { getStatus: getStatusMock } }));
+
+    const plain = await getStatus(instance, PROJECT_ID);
+    const withIgnored = await instance.inject({
+      method: 'GET',
+      url: `/api/projects/${PROJECT_ID}/git/status?includeIgnored=true`,
+    });
+
+    expect(plain.statusCode).toBe(200);
+    expect(withIgnored.statusCode).toBe(200);
+    expect(withIgnored.json().ignored).toEqual(ignored);
+    expect(getStatusMock.mock.calls).toEqual([
+      [{ projectId: PROJECT_ID, actorId: ACTOR_ID }],
+      [{ projectId: PROJECT_ID, actorId: ACTOR_ID, includeIgnored: true }],
+    ]);
+
+    await instance.close();
+  });
+
+  test('answers 400 for an includeIgnored value that is not a boolean', async () => {
+    const getStatusMock = mockGetStatus({ ok: true, data: statusData() });
+    const instance = await register(buildServer({ role: 'viewer', client: { getStatus: getStatusMock } }));
+
+    const response = await instance.inject({
+      method: 'GET',
+      url: `/api/projects/${PROJECT_ID}/git/status?includeIgnored=sometimes`,
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(getStatusMock).not.toHaveBeenCalled();
 
     await instance.close();
   });

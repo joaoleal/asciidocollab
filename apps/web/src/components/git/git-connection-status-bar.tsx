@@ -4,16 +4,21 @@ import {
   ArrowDown,
   ArrowUp,
   AlertTriangle,
+  Eye,
   GitBranch,
   GitCommitHorizontal,
   GitMerge,
   GitPullRequestArrow,
+  History,
   KeyRound,
+  RefreshCw,
+  Trash2,
   Unplug,
   Upload,
   type LucideIcon,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { CompactActionButton } from '@/components/git/compact-action-button';
+import { GitActionsMenu, type GitMenuAction } from '@/components/git/git-actions-menu';
 import { formatRelativeTime } from '@/lib/format-relative-time';
 import type { BehindAheadDto, GitStatusDto, GitSyncStatus } from '@asciidocollab/shared';
 
@@ -69,6 +74,71 @@ const SYNC_STATUS_ICON: Readonly<Record<GitSyncStatus, LucideIcon>> = {
   NEEDS_REAUTH: KeyRound,
 };
 
+/**
+ * Stored sync states that outrank the ahead/behind counts: each needs the user's attention for a
+ * reason the counts cannot express, so its own label stays on screen (with the counts beside it).
+ */
+const ATTENTION_STATES: ReadonlySet<GitSyncStatus> = new Set(['CONFLICTED', 'DISCONNECTED', 'NEEDS_REAUTH']);
+
+/** "1 commit" / "3 commits". */
+function commits(count: number): string {
+  return `${count} commit${count === 1 ? '' : 's'}`;
+}
+
+/** What the sync readout shows: which style to borrow, whether counts lead, and the full sentence. */
+export interface SyncReadout {
+  /**
+   * The sync state whose {@link syncStatusStyle} colours the readout — derived from the counts when
+   * they are known, so it can differ from the stored status.
+   */
+  styleStatus: GitSyncStatus;
+  /**
+   * `'push'`/`'pull'`: the readout is the count itself ("1 to push" / "2 to pull"). `'label'`: it is
+   * the style's label ("Up to date", "Diverged", "Conflicted", …) with any non-zero counts beside it.
+   * `'unpublished'`: the current branch does not exist on the remote yet — "Not published", with the
+   * commits its first push would upload beside it.
+   */
+  form: 'push' | 'pull' | 'label' | 'unpublished';
+  /** The state spelled out in full, for the tooltip. */
+  sentence: string;
+}
+
+/**
+ * Derives the sync readout from the stored status and the live ahead/behind counts. The stored status
+ * is refreshed only by a remote fetch, so it routinely lags a fresh commit — printing it beside the
+ * counts used to produce "Up to date ↑1". Whenever the counts are known they decide the wording; the
+ * stored status speaks only for the attention states (conflicts, a lost remote, a rejected credential)
+ * and while the counts have not loaded yet. Pure and exported for unit testing.
+ *
+ * @param syncStatus - The repository's stored sync status.
+ * @param behindAhead - The live counts, or null while unknown.
+ * @returns The style to use, the readout's form, and its full sentence.
+ */
+export function describeSyncReadout(syncStatus: GitSyncStatus, behindAhead: BehindAheadDto | null): SyncReadout {
+  if (ATTENTION_STATES.has(syncStatus) || behindAhead === null) {
+    return { styleStatus: syncStatus, form: 'label', sentence: syncStatusStyle(syncStatus).label };
+  }
+  const { ahead, behind } = behindAhead;
+  // A missing flag means an older API: treat the branch as published, as before.
+  if (behindAhead.published === false) {
+    const sentence =
+      ahead > 0
+        ? `This branch is not on the remote yet: ${commits(ahead)} to publish`
+        : 'This branch is not on the remote yet';
+    return { styleStatus: 'AHEAD', form: 'unpublished', sentence };
+  }
+  if (ahead > 0 && behind > 0) {
+    return { styleStatus: 'DIVERGED', form: 'label', sentence: `Diverged: ${ahead} to push, ${behind} to pull` };
+  }
+  if (ahead > 0) {
+    return { styleStatus: 'AHEAD', form: 'push', sentence: `${commits(ahead)} to push` };
+  }
+  if (behind > 0) {
+    return { styleStatus: 'BEHIND', form: 'pull', sentence: `${commits(behind)} to pull` };
+  }
+  return { styleStatus: 'UP_TO_DATE', form: 'label', sentence: syncStatusStyle('UP_TO_DATE').label };
+}
+
 /** Props for {@link GitConnectionStatusBar}. */
 export interface GitConnectionStatusBarProperties {
   /** The connected repository's current status, or null when not connected (or still loading). */
@@ -104,15 +174,93 @@ export interface GitConnectionStatusBarProperties {
   onPushClick?: () => void;
   /** True while a push is in flight — disables the Push button. */
   pushPending?: boolean;
+  /**
+   * Called when "Check for updates" is activated — fetches the remote now rather than waiting for the
+   * background refresh. Left undefined to hide the button.
+   */
+  onCheckForUpdates?: () => void;
+  /** True while a requested check is running — disables the button and spins its icon. */
+  checkingForUpdates?: boolean;
+  /** Opens the commit history. Left undefined to leave History out of the menu. */
+  onHistoryClick?: () => void;
+  /**
+   * Opens the discard confirmation. Left undefined when there is nothing the viewer may discard, which
+   * leaves Discard changes out of the menu.
+   */
+  onDiscardClick?: () => void;
+  /**
+   * Opens the conflict resolver. While the repository is conflicted, "Resolve conflicts" replaces
+   * every other primary action — nothing else can run until the conflicts are settled.
+   */
+  onResolveConflictsClick?: () => void;
+}
+
+/** Shown when Commit is disabled because the working tree matches the last commit. */
+export const NOTHING_TO_COMMIT_HINT = 'Nothing to commit — no file has changed since the last commit';
+
+/** Which git action earns the one button beside the readout; every other applicable one goes in the menu. */
+export type PrimaryGitAction = 'resolve' | 'pull' | 'commit' | 'push' | 'none';
+
+/** The inputs {@link choosePrimaryGitAction} decides from. */
+export interface PrimaryGitActionInputs {
+  /** The repository is conflicted and a resolver entry point is available. */
+  conflicted: boolean;
+  /** Pull is permitted and the remote has commits the branch lacks. */
+  pullAvailable: boolean;
+  /** Commit is permitted. */
+  canCommit: boolean;
+  /** The working tree has changes a commit would record. */
+  hasChangesToCommit: boolean;
+  /** Push is permitted and would succeed in principle (ahead, not behind, credential accepted). */
+  pushAvailable: boolean;
 }
 
 /**
- * Compact status-bar readout of a project's connected git repository: current branch, sync state,
- * and last-sync time, plus (when the viewer can commit) the Commit button that a previous task
- * placed standalone in the editor header — absorbed here so the git affordances live together.
- * Renders nothing for a project with no connected git repository (a 404 from the status endpoint) —
- * that is distinct from the rendered `DISCONNECTED` sync status, which means a repo exists but its
- * remote link is currently down.
+ * Picks the header's single primary git action, in the order a member has to deal with things:
+ * settle conflicts first (nothing else can run), then take in what teammates pushed, then record
+ * local work, then publish it. With nothing to do, Commit stays as a disabled button saying so —
+ * the place a member looks for it never moves. Pure and exported for unit testing.
+ *
+ * @param inputs - What is permitted and pending right now.
+ * @returns The action to show as a button.
+ */
+export function choosePrimaryGitAction(inputs: PrimaryGitActionInputs): PrimaryGitAction {
+  if (inputs.conflicted) return 'resolve';
+  if (inputs.pullAvailable) return 'pull';
+  if (inputs.canCommit && inputs.hasChangesToCommit) return 'commit';
+  if (inputs.pushAvailable) return 'push';
+  if (inputs.canCommit) return 'commit';
+  return 'none';
+}
+
+/** Whether the working tree has anything a commit would record. */
+function hasPendingChanges(status: GitStatusDto): boolean {
+  return status.staged.length > 0 || status.unstaged.length > 0 || status.untracked.length > 0;
+}
+
+/** A count badge (↑2 / ↓3) whose accessible label names the count and its direction. */
+function CountBadge({ count, direction }: { count: number; direction: 'ahead' | 'behind' }) {
+  const Arrow = direction === 'ahead' ? ArrowUp : ArrowDown;
+  return (
+    <span className="flex items-center gap-0.5 tabular-nums" aria-label={`${count} commits ${direction}`}>
+      <Arrow className="h-3 w-3" aria-hidden="true" />
+      {count}
+    </span>
+  );
+}
+
+/**
+ * The editor header's git cluster after the branch switcher: the sync readout, ONE primary action
+ * button, and a "Git actions" menu holding everything else. Renders nothing for a project with no
+ * connected git repository (a 404 from the status endpoint) — that is distinct from the rendered
+ * `DISCONNECTED` sync status, which means a repo exists but its remote link is down.
+ *
+ * The primary action follows {@link choosePrimaryGitAction}. Commit is never offered when there is
+ * nothing to commit: the button (or menu entry) is disabled and says so, derived from the live
+ * working-tree status, which re-reads a few seconds after edits settle. One button plus a menu is what
+ * keeps the header on one line at laptop widths; below the `2xl` breakpoint the button collapses to
+ * its icon (see {@link CompactActionButton}) and the last-sync time lives in the readout's tooltip.
+ * Accessible names are identical at every width and wherever an action is placed.
  */
 export function GitConnectionStatusBar({
   status,
@@ -128,76 +276,167 @@ export function GitConnectionStatusBar({
   canPush = false,
   onPushClick,
   pushPending = false,
+  onCheckForUpdates,
+  checkingForUpdates = false,
+  onHistoryClick,
+  onDiscardClick,
+  onResolveConflictsClick,
 }: GitConnectionStatusBarProperties): React.JSX.Element | null {
   if (!connected) return null;
   if (loading && !status) return null;
   if (!status) return null;
 
-  const syncStyle = syncStatusStyle(status.syncStatus);
-  const SyncIcon = SYNC_STATUS_ICON[status.syncStatus];
+  const readout = describeSyncReadout(status.syncStatus, behindAhead);
+  const syncStyle = syncStatusStyle(readout.styleStatus);
+  const SyncIcon = checkingForUpdates ? RefreshCw : SYNC_STATUS_ICON[readout.styleStatus];
+  const lastSync = status.lastSyncAt ? formatRelativeTime(status.lastSyncAt) : null;
+  const tooltip = `${readout.sentence} · ${lastSync ? `last synced ${lastSync}` : 'never synced'}`;
+  const ahead = behindAhead?.ahead ?? 0;
+  const behind = behindAhead?.behind ?? 0;
   // A rejected credential ("Reconnect needed"): the ahead count still reports commits from the last
   // known remote head, but a push would fail auth immediately. Suppress the Push affordance so the
   // owner is steered to reconnect rather than into a guaranteed auth failure. Keyed on the same sync
   // status that drives the "Reconnect needed" label so the affordance and the label never disagree.
   const needsReauth = status.syncStatus === 'NEEDS_REAUTH';
+  const pushAvailable = canPush && !needsReauth && behindAhead !== null && behind === 0 && ahead > 0;
+  const pullAvailable = canPull && behind > 0;
+  const hasChangesToCommit = hasPendingChanges(status);
+  const primary = choosePrimaryGitAction({
+    conflicted: status.syncStatus === 'CONFLICTED' && onResolveConflictsClick !== undefined,
+    pullAvailable,
+    canCommit,
+    hasChangesToCommit,
+    pushAvailable,
+  });
+
+  const pushName = `ahead by ${ahead} — push available`;
+  const pullName = `behind by ${behind} — pull available`;
+  const commitHint = hasChangesToCommit ? undefined : NOTHING_TO_COMMIT_HINT;
+
+  const menu: GitMenuAction[] = [];
+  if (canCommit && primary !== 'commit') {
+    menu.push({
+      key: 'commit',
+      label: 'Commit…',
+      icon: GitCommitHorizontal,
+      onSelect: onCommitClick,
+      disabled: !hasChangesToCommit,
+      hint: commitHint,
+    });
+  }
+  if (pushAvailable && primary !== 'push') {
+    menu.push({
+      key: 'push',
+      label: pushPending ? 'Pushing…' : `Push ${ahead} commit${ahead === 1 ? '' : 's'}`,
+      accessibleLabel: pushName,
+      icon: Upload,
+      onSelect: () => onPushClick?.(),
+      disabled: pushPending,
+    });
+  }
+  if (onPreviewPushClick && ahead > 0) {
+    menu.push({ key: 'preview-push', label: 'Preview push', icon: Eye, onSelect: onPreviewPushClick });
+  }
+  if (onCheckForUpdates) {
+    menu.push({
+      key: 'check',
+      label: checkingForUpdates ? 'Checking for updates…' : 'Check for updates',
+      icon: RefreshCw,
+      iconClassName: checkingForUpdates ? 'animate-spin' : '',
+      onSelect: onCheckForUpdates,
+      disabled: checkingForUpdates,
+      hint: lastSync ? `Last checked ${lastSync}` : 'Never checked',
+      separatorBefore: menu.length > 0,
+    });
+  }
+  if (onHistoryClick) {
+    menu.push({ key: 'history', label: 'History', icon: History, onSelect: onHistoryClick });
+  }
+  if (onDiscardClick) {
+    menu.push({
+      key: 'discard',
+      label: 'Discard changes',
+      icon: Trash2,
+      onSelect: onDiscardClick,
+      separatorBefore: true,
+    });
+  }
 
   return (
-    <div className="flex items-center gap-3 text-sm">
-      <span className={`flex items-center gap-1 shrink-0 whitespace-nowrap ${syncStyle.className}`} title={syncStyle.label}>
-        <SyncIcon className="h-3.5 w-3.5" aria-hidden="true" />
-        {syncStyle.label}
-        {behindAhead !== null && behindAhead.ahead > 0 && (
-          <span className="flex items-center gap-0.5 tabular-nums" aria-label={`${behindAhead.ahead} commits ahead`}>
-            <ArrowUp className="h-3 w-3" aria-hidden="true" />
-            {behindAhead.ahead}
-          </span>
+    <div className="flex min-w-0 items-center gap-1.5 text-sm">
+      <span
+        className={`flex min-w-0 items-center gap-1 whitespace-nowrap ${syncStyle.className}`}
+        title={tooltip}
+        data-testid="git-sync-readout"
+      >
+        <SyncIcon className={`h-3.5 w-3.5 shrink-0 ${checkingForUpdates ? 'animate-spin' : ''}`} aria-hidden="true" />
+        {readout.form === 'push' && (
+          <>
+            <span className="tabular-nums" aria-label={`${ahead} commits ahead`}>{ahead}</span> to push
+          </>
         )}
-        {behindAhead !== null && behindAhead.behind > 0 && (
-          <span className="flex items-center gap-0.5 tabular-nums" aria-label={`${behindAhead.behind} commits behind`}>
-            <ArrowDown className="h-3 w-3" aria-hidden="true" />
-            {behindAhead.behind}
-          </span>
+        {readout.form === 'pull' && (
+          <>
+            <span className="tabular-nums" aria-label={`${behind} commits behind`}>{behind}</span> to pull
+          </>
+        )}
+        {readout.form === 'unpublished' && (
+          <>
+            Not published
+            {ahead > 0 && <CountBadge count={ahead} direction="ahead" />}
+          </>
+        )}
+        {readout.form === 'label' && (
+          <>
+            <span className="truncate">{syncStyle.label}</span>
+            {ahead > 0 && <CountBadge count={ahead} direction="ahead" />}
+            {behind > 0 && <CountBadge count={behind} direction="behind" />}
+          </>
         )}
       </span>
-      <span className="text-muted-foreground shrink-0 whitespace-nowrap">
-        {status.lastSyncAt ? formatRelativeTime(status.lastSyncAt) : 'Never synced'}
+      <span className="hidden shrink-0 whitespace-nowrap text-muted-foreground min-[1800px]:inline">
+        {lastSync ?? 'Never synced'}
       </span>
-      {onPreviewPushClick && behindAhead !== null && behindAhead.ahead > 0 && (
-        <Button variant="outline" size="sm" onClick={onPreviewPushClick}>
-          <ArrowUp className="mr-2 h-4 w-4" aria-hidden="true" />
-          Preview push
-        </Button>
+      {primary === 'resolve' && (
+        <CompactActionButton
+          icon={AlertTriangle}
+          label="Resolve conflicts"
+          variant="destructive"
+          onClick={onResolveConflictsClick}
+        />
       )}
-      {canPush && !needsReauth && behindAhead !== null && behindAhead.behind === 0 && behindAhead.ahead > 0 && (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onPushClick}
-          disabled={pushPending}
-          aria-label={`ahead by ${behindAhead.ahead} — push available`}
-        >
-          <Upload className="mr-2 h-4 w-4" aria-hidden="true" />
-          {pushPending ? 'Pushing…' : 'Push'}
-        </Button>
-      )}
-      {canPull && behindAhead !== null && behindAhead.behind > 0 && (
-        <Button
-          variant="outline"
-          size="sm"
+      {primary === 'pull' && (
+        <CompactActionButton
+          icon={GitPullRequestArrow}
+          label={pullPending ? 'Pulling…' : 'Pull'}
+          accessibleLabel={pullName}
           onClick={onPullClick}
           disabled={pullPending}
-          aria-label={`behind by ${behindAhead.behind} — pull available`}
-        >
-          <GitPullRequestArrow className="mr-2 h-4 w-4" aria-hidden="true" />
-          {pullPending ? 'Pulling…' : 'Pull'}
-        </Button>
+        />
       )}
-      {canCommit && (
-        <Button variant="outline" size="sm" onClick={onCommitClick}>
-          <GitCommitHorizontal className="mr-2 h-4 w-4" aria-hidden="true" />
-          Commit…
-        </Button>
+      {primary === 'push' && (
+        <CompactActionButton
+          icon={Upload}
+          label={pushPending ? 'Pushing…' : 'Push'}
+          accessibleLabel={pushName}
+          onClick={onPushClick}
+          disabled={pushPending}
+        />
       )}
+      {primary === 'commit' && (
+        // The wrapper carries the tooltip while the button is disabled: a disabled button receives
+        // no pointer events, so its own title would never show.
+        <span className="shrink-0" title={commitHint}>
+          <CompactActionButton
+            icon={GitCommitHorizontal}
+            label="Commit…"
+            onClick={onCommitClick}
+            disabled={!hasChangesToCommit}
+            tooltip={commitHint}
+          />
+        </span>
+      )}
+      <GitActionsMenu actions={menu} />
     </div>
   );
 }

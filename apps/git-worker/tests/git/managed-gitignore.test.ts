@@ -61,6 +61,19 @@ describe('buildManagedGitignore', () => {
     }
   });
 
+  it('preserves an existing user block when the caller does not know the project’s patterns', () => {
+    // `undefined` means "unknown here", NOT "the project has none" — the distinction the hardcoded
+    // `null` at the initialize call site collapsed, silently emptying a populated user block.
+    const firstGeneration = buildManagedGitignore(null, 'build/\n*.log');
+    const regenerated = buildManagedGitignore(firstGeneration, undefined);
+
+    expect(regenerated).toContain('build/');
+    expect(regenerated).toContain('*.log');
+    for (const entry of MANAGED_GITIGNORE_ENTRIES) {
+      expect(regenerated).toContain(entry);
+    }
+  });
+
   it('clears a previously-set user pattern on the next regeneration when patterns become null', () => {
     const firstGeneration = buildManagedGitignore(null, 'build/');
     const cleared = buildManagedGitignore(firstGeneration, null);

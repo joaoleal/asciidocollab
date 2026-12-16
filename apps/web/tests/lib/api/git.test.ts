@@ -13,11 +13,13 @@ import {
   discardChanges,
   disconnectRepository,
   getBehindAhead,
+  getGitLiveUpdates,
   getBlame,
   getBranches,
   getConflicts,
   getConflictStages,
-  getDiff,
+  getFileDiff,
+  listChangedFiles,
   getGitOperation,
   getGitStatus,
   getGitTreeStatus,
@@ -27,10 +29,12 @@ import {
   importRepository,
   initializeRepository,
   isGitOperationTerminal,
+  listRemoteBranches,
   resolveConflict,
   rotateGitCredential,
   startPull,
   startPush,
+  startRemoteRefresh,
   undoPull,
 } from '@/lib/api/git';
 
@@ -100,6 +104,26 @@ describe('importRepository', () => {
     });
 
     expect(requestBody()).toMatchObject({ branch: 'develop' });
+  });
+
+  test('sends an account username alongside a Bitbucket Data Center personal token', async () => {
+    okOnce({ operationId: 'op1', projectId: 'proj1' });
+
+    await importRepository({
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git',
+      token: 'dc_secret',
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.example.com',
+    });
+
+    expect(requestBody()).toEqual({
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git',
+      token: 'dc_secret',
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.example.com',
+    });
   });
 
   test('surfaces a validation failure', async () => {
@@ -188,6 +212,14 @@ describe('getGitStatus', () => {
     expect(result).toEqual(status);
   });
 
+  test('asks for the ignored paths through the query string only when told to', async () => {
+    okOnce({});
+
+    await getGitStatus('proj1', { includeIgnored: true });
+
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/status?includeIgnored=true`);
+  });
+
   test('surfaces a not-connected refusal for a project with no git repo', async () => {
     failOnce(404, { error: { code: 'NOT_FOUND', message: 'Project is not connected to a git repository' } });
 
@@ -212,6 +244,14 @@ describe('commitChanges', () => {
     expect(result).toEqual({ commit });
   });
 
+  test('sends only the selected paths for a partial commit', async () => {
+    okOnce({ commit: { hash: 'abc123', message: 'Fix typo', authoredAt: '2026-08-24T00:00:00Z' } });
+
+    await commitChanges('proj1', 'Fix typo', ['a.adoc', 'dir/b c.adoc']);
+
+    expect(requestBody()).toEqual({ message: 'Fix typo', paths: ['a.adoc', 'dir/b c.adoc'] });
+  });
+
   test('surfaces a typed refusal, e.g. nothing staged', async () => {
     failOnce(409, { error: { code: 'nothing_staged', message: 'There is nothing staged to commit' } });
 
@@ -219,6 +259,25 @@ describe('commitChanges', () => {
       status: 409,
       code: 'nothing_staged',
     });
+  });
+});
+
+describe('getGitLiveUpdates', () => {
+  test('GETs the project-scoped live-updates endpoint', async () => {
+    const body = { mode: 'polling', reason: 'insufficient_permission', provider: 'github' };
+    okOnce(body);
+
+    const result = await getGitLiveUpdates('proj1');
+
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/live-updates`);
+    expect(requestInit().credentials).toBe('include');
+    expect(result).toEqual(body);
+  });
+
+  test('surfaces a not-connected refusal', async () => {
+    failOnce(404, { error: { code: 'repository_not_connected', message: 'This project has no connected Git repository' } });
+
+    await expect(getGitLiveUpdates('proj1')).rejects.toMatchObject({ status: 404 });
   });
 });
 
@@ -272,6 +331,29 @@ describe('startPull', () => {
     await expect(startPull('proj1')).rejects.toMatchObject({
       status: 409,
       code: 'open_files_need_confirm',
+    });
+  });
+});
+
+describe('startRemoteRefresh', () => {
+  test('POSTs to the project-scoped fetch endpoint with an empty body and returns the operation to poll', async () => {
+    okOnce({ operationId: 'op-fetch', projectId: 'proj1' });
+
+    const result = await startRemoteRefresh('proj1');
+
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/fetch`);
+    expect(requestInit().method).toBe('POST');
+    expect(requestInit().credentials).toBe('include');
+    expect(requestBody()).toEqual({});
+    expect(result).toEqual({ operationId: 'op-fetch', projectId: 'proj1' });
+  });
+
+  test('surfaces a refusal from a busy repository', async () => {
+    failOnce(409, { error: { code: 'git_operation_in_progress', message: 'busy' } });
+
+    await expect(startRemoteRefresh('proj1')).rejects.toMatchObject({
+      status: 409,
+      code: 'git_operation_in_progress',
     });
   });
 });
@@ -625,6 +707,25 @@ describe('connectRepository', () => {
     expect(requestBody()).not.toHaveProperty('branch');
   });
 
+  test('includes an account username when given', async () => {
+    okOnce({ repository: {} });
+    await connectRepository('proj1', {
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git',
+      token: 'dc_secret',
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.example.com',
+    });
+    expect(requestBody()).toMatchObject({ provider: 'bitbucket-datacenter', accountUsername: 'jsmith', serverUrl: 'https://bitbucket.example.com' });
+  });
+
+  test('omits the account username when not given', async () => {
+    okOnce({ repository: {} });
+    await connectRepository('proj1', { provider: 'bitbucket-datacenter', remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git', token: 'dc_secret' });
+    expect(requestBody()).not.toHaveProperty('accountUsername');
+    expect(requestBody()).not.toHaveProperty('serverUrl');
+  });
+
   test('surfaces an already-connected refusal', async () => {
     failOnce(409, { error: { code: 'already_connected', message: 'This project already has a connected repository' } });
 
@@ -688,6 +789,25 @@ describe('initializeRepository', () => {
     expect(requestBody()).not.toHaveProperty('branch');
   });
 
+  test('includes an account username when given', async () => {
+    okOnce({ operationId: 'op1', projectId: 'proj1' });
+    await initializeRepository('proj1', {
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git',
+      token: 'dc_secret',
+      accountUsername: 'jsmith',
+      serverUrl: 'https://bitbucket.example.com',
+    });
+    expect(requestBody()).toMatchObject({ provider: 'bitbucket-datacenter', accountUsername: 'jsmith', serverUrl: 'https://bitbucket.example.com' });
+  });
+
+  test('omits the account username when not given', async () => {
+    okOnce({ operationId: 'op1', projectId: 'proj1' });
+    await initializeRepository('proj1', { provider: 'bitbucket-datacenter', remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git', token: 'dc_secret' });
+    expect(requestBody()).not.toHaveProperty('accountUsername');
+    expect(requestBody()).not.toHaveProperty('serverUrl');
+  });
+
   test('surfaces an already-connected refusal', async () => {
     failOnce(409, { error: { code: 'already_connected', message: 'This project already has a connected repository' } });
 
@@ -729,6 +849,54 @@ describe('disconnectRepository', () => {
   });
 });
 
+describe('listRemoteBranches', () => {
+  test('POSTs the provider, URL and token in the body — never the query string — and returns the listing', async () => {
+    okOnce({ defaultBranch: 'main', branches: ['develop', 'main'] });
+    const controller = new AbortController();
+
+    const result = await listRemoteBranches(
+      { provider: 'github', remoteUrl: 'https://github.com/acme/handbook.git', token: 'ghp_typed' },
+      controller.signal,
+    );
+
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/git/remote-branches`);
+    expect(requestUrl()).not.toContain('ghp_typed');
+    expect(requestInit().method).toBe('POST');
+    expect(requestInit().signal).toBe(controller.signal);
+    expect(requestBody()).toEqual({ provider: 'github', remoteUrl: 'https://github.com/acme/handbook.git', token: 'ghp_typed' });
+    expect(result).toEqual({ defaultBranch: 'main', branches: ['develop', 'main'] });
+  });
+
+  test('sends an account username when given', async () => {
+    okOnce({ defaultBranch: 'main', branches: ['main'] });
+    await listRemoteBranches({ provider: 'bitbucket-datacenter', remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git', token: 'dc', accountUsername: 'jsmith', serverUrl: 'https://bitbucket.example.com' });
+    expect(requestBody()).toEqual({ provider: 'bitbucket-datacenter', remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git', token: 'dc', accountUsername: 'jsmith', serverUrl: 'https://bitbucket.example.com' });
+  });
+
+  test('omits the account username when not given', async () => {
+    okOnce({ defaultBranch: 'main', branches: ['main'] });
+    await listRemoteBranches({ provider: 'bitbucket-datacenter', remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git', token: 'dc' });
+    expect(requestBody()).not.toHaveProperty('accountUsername');
+    expect(requestBody()).not.toHaveProperty('serverUrl');
+  });
+
+  test('surfaces a rejected token as its typed code', async () => {
+    failOnce(401, { error: { code: 'authentication_failed', message: 'Authentication with the remote repository failed' } });
+
+    await expect(
+      listRemoteBranches({ provider: 'github', remoteUrl: 'https://github.com/acme/handbook.git', token: 'bad' }),
+    ).rejects.toMatchObject({ status: 401, code: 'authentication_failed' });
+  });
+
+  test('propagates a network failure', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    await expect(
+      listRemoteBranches({ provider: 'github', remoteUrl: 'https://github.com/acme/handbook.git', token: 't' }),
+    ).rejects.toThrow('Failed to fetch');
+  });
+});
+
 describe('rotateGitCredential', () => {
   test('PUTs the token to the project-scoped credential endpoint and returns the new hint', async () => {
     okOnce({ tokenHint: '…a1b2' });
@@ -740,6 +908,18 @@ describe('rotateGitCredential', () => {
     expect(requestInit().credentials).toBe('include');
     expect(requestBody()).toEqual({ token: 'ghp_new_secret' });
     expect(result).toEqual({ tokenHint: '…a1b2' });
+  });
+
+  test('sends an account username when given', async () => {
+    okOnce({ tokenHint: '…a1b2' });
+    await rotateGitCredential('proj1', { token: 'dc_new', accountUsername: 'jsmith' });
+    expect(requestBody()).toEqual({ token: 'dc_new', accountUsername: 'jsmith' });
+  });
+
+  test('omits the account username when not given', async () => {
+    okOnce({ tokenHint: '…a1b2' });
+    await rotateGitCredential('proj1', { token: 'dc_new' });
+    expect(requestBody()).toEqual({ token: 'dc_new' });
   });
 
   test('surfaces a not-connected refusal', async () => {
@@ -783,14 +963,26 @@ describe('rotateGitCredential', () => {
 describe('getHistory', () => {
   test('GETs the project-scoped history endpoint with no query when no options are given', async () => {
     const commits = [{ hash: 'abc1234567', message: 'Initial commit', authoredAt: '2026-08-24T00:00:00Z' }];
-    okOnce({ commits });
+    okOnce({ commits, nextCursor: null });
 
     const result = await getHistory('proj1');
 
     expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/history`);
     expect(requestInit().method).toBeUndefined();
     expect(requestInit().credentials).toBe('include');
-    expect(result).toEqual({ commits });
+    expect(result).toEqual({ commits, nextCursor: null });
+  });
+
+  test('sends the cursor and the message/author filters, and returns the next cursor', async () => {
+    const cursor = `${'a'.repeat(40)}.50`;
+    okOnce({ commits: [], nextCursor: `${'a'.repeat(40)}.100` });
+
+    const result = await getHistory('proj1', { cursor, message: 'fix typo', author: 'alice' });
+
+    expect(requestUrl()).toBe(
+      `${API_BASE_URL}/api/projects/proj1/git/history?cursor=${cursor}&message=fix+typo&author=alice`,
+    );
+    expect(result.nextCursor).toBe(`${'a'.repeat(40)}.100`);
   });
 
   test('includes path and limit only when given', async () => {
@@ -809,6 +1001,14 @@ describe('getHistory', () => {
     expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/history?path=docs%2Fintro.adoc`);
   });
 
+  test("sends a file-tree path without its leading slash, since git names files relative to the repository", async () => {
+    okOnce({ commits: [] });
+
+    await getHistory('proj1', { path: '/docs/intro.adoc' });
+
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/history?path=docs%2Fintro.adoc`);
+  });
+
   test('surfaces a not-connected refusal for a project with no git repo', async () => {
     failOnce(404, { error: { code: 'NOT_FOUND', message: 'Project is not connected to a git repository' } });
 
@@ -816,32 +1016,51 @@ describe('getHistory', () => {
   });
 });
 
-describe('getDiff', () => {
-  test('GETs the project-scoped diff endpoint with no query when no options are given', async () => {
-    const diff = { unified: '@@ -1 +1 @@\n-old\n+new\n' };
+describe('listChangedFiles', () => {
+  test("GETs a commit's changed files", async () => {
+    const changes = { files: [{ path: 'a.adoc', status: 'modified' }] };
+    okOnce(changes);
+
+    const result = await listChangedFiles('proj1', { commit: 'abc1234' });
+
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/changes?commit=abc1234`);
+    expect(result).toEqual(changes);
+  });
+
+  test('GETs the working tree changes with no query when no commit is given', async () => {
+    okOnce({ files: [] });
+
+    await listChangedFiles('proj1');
+
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/changes`);
+  });
+});
+
+describe('getFileDiff', () => {
+  test("GETs one file's two texts, sending tree paths repository-relative", async () => {
+    const diff = {
+      path: 'b.adoc',
+      oldPath: 'a.adoc',
+      status: 'renamed',
+      oldContent: 'x',
+      newContent: 'y',
+      isBinary: false,
+      tooLarge: false,
+    };
     okOnce(diff);
 
-    const result = await getDiff('proj1');
+    const result = await getFileDiff('proj1', { path: '/b.adoc', oldPath: '/a.adoc', commit: 'abc1234' });
 
-    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/diff`);
-    expect(requestInit().method).toBeUndefined();
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/file-diff?path=b.adoc&oldPath=a.adoc&commit=abc1234`);
     expect(result).toEqual(diff);
   });
 
-  test('includes path, from, and to only when given', async () => {
-    okOnce({ unified: '' });
+  test('sends only the path for a working-tree file', async () => {
+    okOnce({});
 
-    await getDiff('proj1', { path: 'a.adoc', from: 'abc123', to: 'def456' });
+    await getFileDiff('proj1', { path: 'a.adoc' });
 
-    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/diff?path=a.adoc&from=abc123&to=def456`);
-  });
-
-  test('omits from/to when not given', async () => {
-    okOnce({ unified: '' });
-
-    await getDiff('proj1', { path: 'a.adoc' });
-
-    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/diff?path=a.adoc`);
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/file-diff?path=a.adoc`);
   });
 });
 
@@ -855,6 +1074,22 @@ describe('getBlame', () => {
     expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/blame?path=a.adoc`);
     expect(requestInit().method).toBeUndefined();
     expect(result).toEqual(blame);
+  });
+
+  test("sends the open file's tree path without its leading slash, since git names files relative to the repository", async () => {
+    okOnce({ lines: [] });
+
+    await getBlame('proj1', '/guide.adoc');
+
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/blame?path=guide.adoc`);
+  });
+
+  test('strips the leading slash from a nested tree path too', async () => {
+    okOnce({ lines: [] });
+
+    await getBlame('proj1', '/chapters/intro.adoc');
+
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/blame?path=chapters%2Fintro.adoc`);
   });
 
   test('includes ref only when given', async () => {

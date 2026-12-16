@@ -2,23 +2,63 @@
 
 import { useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { GitCommitHorizontal } from 'lucide-react';
+import { FolderTree, GitCommitHorizontal, List, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
+import { cn } from '@/lib/utilities';
 import { commitChanges, getGitStatus } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
-import type { PendingChangeDto, PendingChangeType } from '@asciidocollab/shared';
+import { IgnoredFilesSection } from './ignored-files-section';
+import { PendingChangesList, type ChangesViewMode } from './pending-changes-list';
+import { toChangeEntries, type ChangeEntry } from './pending-changes-model';
 
 const MESSAGE_FIELD_ID = 'commit-dialog-message';
 
-/** Tokenized label for a pending change's kind, shown beside its path in the changes list. */
-const CHANGE_TYPE_LABELS: Record<PendingChangeType, string> = {
-  added: 'Added',
-  modified: 'Modified',
-  removed: 'Removed',
-  renamed: 'Renamed',
-  copied: 'Copied',
-};
+/** Where the changes list's flat/tree choice is remembered, per browser. */
+export const CHANGES_VIEW_STORAGE_KEY = 'asciidocollab.commitDialog.changesView';
+
+/** Reads the remembered flat/tree choice; a flat list when none is stored or storage is unavailable. */
+function readChangesView(): ChangesViewMode {
+  try {
+    return localStorage.getItem(CHANGES_VIEW_STORAGE_KEY) === 'tree' ? 'tree' : 'list';
+  } catch {
+    return 'list';
+  }
+}
+
+/** Remembers the flat/tree choice; a no-op when storage is unavailable. */
+function rememberChangesView(view: ChangesViewMode): void {
+  try {
+    localStorage.setItem(CHANGES_VIEW_STORAGE_KEY, view);
+  } catch {
+    // Storage unavailable (private mode, quota) — the choice just lasts for this dialog.
+  }
+}
+
+/** The flat-list / folder-tree switch above the changes list. */
+function ChangesViewToggle({ view, onChange }: { view: ChangesViewMode; onChange: (view: ChangesViewMode) => void }) {
+  const option = (value: ChangesViewMode, label: string, Icon: LucideIcon) => (
+    <button
+      type="button"
+      aria-pressed={view === value}
+      aria-label={label}
+      title={label}
+      onClick={() => onChange(value)}
+      className={cn(
+        'rounded-sm p-1 text-muted-foreground hover:bg-accent hover:text-foreground',
+        view === value && 'bg-accent text-foreground',
+      )}
+    >
+      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+    </button>
+  );
+  return (
+    <div role="group" aria-label="Show changes as" className="flex items-center gap-0.5">
+      {option('list', 'Flat list', List)}
+      {option('tree', 'Folder tree', FolderTree)}
+    </div>
+  );
+}
 
 /** Said when a commit is refused for a reason with no more specific wording of its own. */
 const GENERIC_COMMIT_FAILURE = "Couldn't create the commit.";
@@ -71,7 +111,9 @@ interface CommitFormProperties {
  * message, any error) never survives a close/reopen.
  */
 function CommitForm({ projectId, open, onOpenChange, onCommitted }: CommitFormProperties) {
-  const [committable, setCommittable] = useState<PendingChangeDto[]>([]);
+  const [committable, setCommittable] = useState<ChangeEntry[]>([]);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const [view, setView] = useState<ChangesViewMode>(readChangesView);
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
@@ -94,13 +136,17 @@ function CommitForm({ projectId, open, onOpenChange, onCommitted }: CommitFormPr
     getGitStatus(projectId)
       .then((status) => {
         if (!onScreen.current) return;
-        // Everything a commit would include: staged ∪ unstaged ∪ untracked. Conflicted changes are
-        // excluded — they are resolved through the merge flow, never by a plain commit.
-        setCommittable([...status.staged, ...status.unstaged, ...status.untracked]);
+        // Everything a commit would include: staged ∪ unstaged ∪ untracked, one entry per path, all
+        // selected to start with. Conflicted changes are excluded — they are resolved through the
+        // merge flow, never by a plain commit.
+        const entries = toChangeEntries(status);
+        setCommittable(entries);
+        setSelected(new Set(entries.map((entry) => entry.path)));
       })
       .catch(() => {
         if (!onScreen.current) return;
         setCommittable([]);
+        setSelected(new Set());
         setError('Failed to load changes.');
       })
       .finally(() => {
@@ -109,7 +155,13 @@ function CommitForm({ projectId, open, onOpenChange, onCommitted }: CommitFormPr
   }, [open, projectId]);
 
   const trimmedMessage = message.trim();
-  const canSubmit = trimmedMessage.length > 0 && committable.length > 0 && !pending;
+  const canSubmit = trimmedMessage.length > 0 && selected.size > 0 && !pending;
+  const allSelected = selected.size === committable.length;
+
+  const changeView = (next: ChangesViewMode) => {
+    setView(next);
+    rememberChangesView(next);
+  };
 
   const handleSubmit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -117,7 +169,11 @@ function CommitForm({ projectId, open, onOpenChange, onCommitted }: CommitFormPr
     setPending(true);
     setError(null);
     try {
-      await commitChanges(projectId, trimmedMessage);
+      // Everything selected commits the whole pending set, exactly as before selection existed; a
+      // partial selection names its paths so nothing else is swept into the commit.
+      await (allSelected
+        ? commitChanges(projectId, trimmedMessage)
+        : commitChanges(projectId, trimmedMessage, [...selected]));
       if (!onScreen.current) return;
       onCommitted?.();
       onOpenChange(false);
@@ -147,23 +203,31 @@ function CommitForm({ projectId, open, onOpenChange, onCommitted }: CommitFormPr
         )}
 
         <div className="space-y-2">
-          <span className="text-sm font-medium">Changes to commit</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-medium">Changes to commit</span>
+            {!loadingStatus && committable.length > 0 && (
+              <span className="flex items-center gap-2">
+                <span className="text-xs text-muted-foreground">
+                  {selected.size} of {committable.length} selected
+                </span>
+                <ChangesViewToggle view={view} onChange={changeView} />
+              </span>
+            )}
+          </div>
           {loadingStatus && <p className="text-sm text-muted-foreground">Loading changes…</p>}
           {!loadingStatus && committable.length === 0 && (
             <p className="text-sm text-muted-foreground">Nothing to commit.</p>
           )}
           {!loadingStatus && committable.length > 0 && (
-            <ul className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-input p-2">
-              {committable.map((change) => (
-                <li key={change.path} className="flex items-center justify-between gap-2 text-sm">
-                  <span className="truncate">{change.path}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {CHANGE_TYPE_LABELS[change.changeType]}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <PendingChangesList
+              entries={committable}
+              selected={selected}
+              onSelectedChange={setSelected}
+              view={view}
+              disabled={pending}
+            />
           )}
+          {!loadingStatus && <IgnoredFilesSection projectId={projectId} />}
         </div>
 
         <div className="space-y-2">
@@ -219,7 +283,7 @@ export function CommitDialog({ projectId, open, onOpenChange, onCommitted }: Com
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
         <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-md rounded-lg bg-background p-6 shadow-lg"
+          className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-2xl rounded-lg bg-background p-6 shadow-lg"
           onPointerDownOutside={(event) => event.preventDefault()}
           onEscapeKeyDown={(event) => event.preventDefault()}
         >

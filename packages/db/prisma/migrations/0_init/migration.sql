@@ -11,7 +11,10 @@ CREATE TYPE "RegistrationMethod" AS ENUM ('SELF_REGISTERED', 'INVITED');
 CREATE TYPE "FileNodeType" AS ENUM ('FILE', 'FOLDER');
 
 -- CreateEnum
-CREATE TYPE "GitProvider" AS ENUM ('GITHUB', 'GITLAB', 'BITBUCKET');
+CREATE TYPE "GitProvider" AS ENUM ('GITHUB', 'GITLAB', 'BITBUCKET', 'BITBUCKET_DATACENTER');
+
+-- CreateEnum
+CREATE TYPE "GitRepositoryWebhookStatus" AS ENUM ('PENDING', 'ACTIVE', 'FAILED');
 
 -- CreateEnum
 CREATE TYPE "GitSyncStatus" AS ENUM ('UP_TO_DATE', 'AHEAD', 'BEHIND', 'DIVERGED', 'CONFLICTED', 'DISCONNECTED', 'NEEDS_REAUTH');
@@ -156,12 +159,33 @@ CREATE TABLE "GitRepository" (
 );
 
 -- CreateTable
+CREATE TABLE "GitRepositoryWebhook" (
+    "id" UUID NOT NULL,
+    "gitRepositoryId" UUID NOT NULL,
+    "projectId" UUID NOT NULL,
+    "provider" "GitProvider" NOT NULL,
+    "status" "GitRepositoryWebhookStatus" NOT NULL DEFAULT 'PENDING',
+    "providerHookId" TEXT,
+    "failureReason" TEXT,
+    "encryptedSecret" TEXT,
+    "lastAttemptAt" TIMESTAMP(3),
+    "lastDeliveryAt" TIMESTAMP(3),
+    "refreshRequestedAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "GitRepositoryWebhook_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
 CREATE TABLE "GitCredential" (
     "id" UUID NOT NULL,
     "projectId" UUID NOT NULL,
     "provider" "GitProvider" NOT NULL,
     "encryptedToken" TEXT NOT NULL,
     "tokenHint" TEXT,
+    "accountUsername" TEXT,
+    "serverUrl" TEXT,
     "createdByUserId" UUID NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
@@ -199,6 +223,16 @@ CREATE TABLE "GitConflict" (
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "GitConflict_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "GitProjectLock" (
+    "projectId" UUID NOT NULL,
+    "holderId" UUID NOT NULL,
+    "expiresAt" TIMESTAMP(3) NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "GitProjectLock_pkey" PRIMARY KEY ("projectId")
 );
 
 -- CreateTable
@@ -430,10 +464,31 @@ CREATE UNIQUE INDEX "collaboration_sessions_projectId_documentId_key" ON "collab
 CREATE UNIQUE INDEX "GitRepository_projectId_key" ON "GitRepository"("projectId");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "GitRepositoryWebhook_gitRepositoryId_key" ON "GitRepositoryWebhook"("gitRepositoryId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "GitRepositoryWebhook_projectId_key" ON "GitRepositoryWebhook"("projectId");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "GitCredential_projectId_key" ON "GitCredential"("projectId");
 
 -- CreateIndex
 CREATE INDEX "GitOperation_projectId_idx" ON "GitOperation"("projectId");
+
+-- Enforces "at most one active GitOperation per project" (single-flight guard + write-lock) at the
+-- database level: a partial UNIQUE index on projectId, scoped to the non-terminal states. Prisma
+-- 7.9's schema DSL cannot express a partial UNIQUE index (`@@index(..., where: ...)` needs the
+-- unreleased "partialIndexes" preview feature and only produces a non-unique filtered index; adding
+-- `unique: true` alongside `where` is rejected by the CLI), so this is hand-authored raw SQL rather
+-- than something `prisma migrate dev` could have generated from the schema.
+--
+-- The identical statement was previously captured (unapplied) at
+-- packages/infrastructure/src/persistence/git/git-operation-active-op-unique-index.sql pending
+-- authorization to add a migration for this feature; see the comment on the `GitOperation` model in
+-- packages/db/prisma/schema.prisma.
+CREATE UNIQUE INDEX IF NOT EXISTS "GitOperation_one_active_per_project"
+  ON "GitOperation" ("projectId")
+  WHERE "state" IN ('QUEUED', 'RUNNING', 'AWAITING_CONFLICT');
 
 -- CreateIndex
 CREATE INDEX "GitConflict_operationId_idx" ON "GitConflict"("operationId");
@@ -577,6 +632,9 @@ ALTER TABLE "Template" ADD CONSTRAINT "Template_sourceProjectId_fkey" FOREIGN KE
 ALTER TABLE "GitRepository" ADD CONSTRAINT "GitRepository_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "GitRepositoryWebhook" ADD CONSTRAINT "GitRepositoryWebhook_gitRepositoryId_fkey" FOREIGN KEY ("gitRepositoryId") REFERENCES "GitRepository"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "GitCredential" ADD CONSTRAINT "GitCredential_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
@@ -584,6 +642,9 @@ ALTER TABLE "GitOperation" ADD CONSTRAINT "GitOperation_projectId_fkey" FOREIGN 
 
 -- AddForeignKey
 ALTER TABLE "GitConflict" ADD CONSTRAINT "GitConflict_operationId_fkey" FOREIGN KEY ("operationId") REFERENCES "GitOperation"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "GitProjectLock" ADD CONSTRAINT "GitProjectLock_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "AuditLog" ADD CONSTRAINT "AuditLog_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
