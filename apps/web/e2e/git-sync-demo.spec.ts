@@ -38,10 +38,11 @@ import {
 
 const shotDirectory = process.env.DEMO_SHOT_DIR ?? path.resolve(__dirname, '../test-results/git-sync-demo-shots');
 
-/** Takes a labelled, full-page screenshot into `shotDirectory`, logging its name first. */
+/** Takes a labelled, full-page screenshot into `shotDirectory` and lists it in the test's report. */
 async function shot(page: Page, name: string): Promise<void> {
-  console.log(`[shot] ${name}`);
-  await page.screenshot({ path: path.join(shotDirectory, `${name}.png`), fullPage: true });
+  const file = path.join(shotDirectory, `${name}.png`);
+  await page.screenshot({ path: file, fullPage: true });
+  test.info().annotations.push({ type: 'shot', description: file });
 }
 
 /**
