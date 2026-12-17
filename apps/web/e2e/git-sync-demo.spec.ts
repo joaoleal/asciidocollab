@@ -113,93 +113,28 @@ async function openCommitDialogFilled(page: Page, message: string): Promise<Loca
   return dialog;
 }
 
-/**
- * Submits an already-filled commit dialog, retrying past the intended single-flight collision. The
- * git-worker schedules a background FETCH for every connected repo (~60s interval); while that FETCH
- * holds the single-flight slot (a few seconds — both contend on the same `.git` locks), a commit is
- * correctly refused with "A git operation is already in progress. Try again shortly." That is a
- * retryable transient, not a defect, so re-submit until the slot frees.
- */
-async function submitCommitWithRetry(page: Page, dialog: Locator): Promise<void> {
-  const commitButton = dialog.getByRole('button', { name: 'Commit', exact: true });
-  const inProgressAlert = dialog.getByText('A git operation is already in progress', { exact: false });
-  const deadline = Date.now() + 90_000;
-  for (;;) {
-    await commitButton.click();
-    const outcome = await Promise.race([
-      dialog
-        .waitFor({ state: 'hidden', timeout: 15_000 })
-        .then(() => 'committed' as const)
-        .catch(() => 'still-open' as const),
-      inProgressAlert
-        .waitFor({ state: 'visible', timeout: 15_000 })
-        .then(() => 'in-progress' as const)
-        .catch(() => 'still-open' as const),
-    ]);
-    if (outcome === 'committed') break;
-    if (Date.now() >= deadline) {
-      throw new Error(`Commit still refused after retries (last outcome: ${outcome}).`);
-    }
-    // Background FETCH still holds the slot — wait a beat and re-submit.
-    await page.waitForTimeout(3000);
-  }
-  await expect(dialog).toBeHidden({ timeout: 15_000 });
+/** Submits an already-filled commit dialog. The app itself waits for a background check to finish. */
+async function submitCommit(dialog: Locator): Promise<void> {
+  await dialog.getByRole('button', { name: 'Commit', exact: true }).click();
+  await expect(dialog).toBeHidden({ timeout: 30_000 });
 }
 
 /**
- * Switches to `branchName` through the toolbar's branch menu, confirming the "files are open"
- * warning, and retries the whole gesture until the switch actually lands. A branch switch enqueues
- * an async operation, and while a background FETCH holds the project's single-flight slot the enqueue
- * is refused (the same transient collision the commit path retries past); the confirm dialog then
- * shows a generic failure and stays open rather than auto-retrying. Re-driving the switch clears it.
+ * Agrees to switch with the document open, and waits for the toolbar to show `branchName`. The journey
+ * always has its document open, so the app always asks.
  */
-async function switchBranchWithRetry(page: Page, branchName: string): Promise<void> {
-  const switchButton = page.getByRole('button', { name: 'Switch branch' });
-  const onTarget = () =>
-    switchButton
-      .filter({ hasText: branchName })
-      .isVisible({ timeout: 500 })
-      .catch(() => false);
-  const deadline = Date.now() + 180_000;
-  for (;;) {
-    // A prior attempt's async switch may have landed late — if we're already on the target, done.
-    if (await onTarget()) return;
+async function confirmSwitch(page: Page, branchName: string): Promise<void> {
+  await page.getByRole('button', { name: 'Switch', exact: true }).click({ timeout: 15_000 });
+  await expect(page.getByRole('button', { name: 'Switch branch' }).filter({ hasText: branchName })).toBeVisible({
+    timeout: 45_000,
+  });
+}
 
-    // Dismiss any confirm dialog left open by a previous refused attempt before re-opening the menu.
-    const lingeringCancel = page.getByRole('dialog').getByRole('button', { name: 'Cancel' });
-    if (await lingeringCancel.isVisible({ timeout: 500 }).catch(() => false)) {
-      await lingeringCancel.click().catch(() => undefined);
-    }
-
-    await switchButton.click();
-    const targetItem = page.getByRole('menuitem', { name: branchName, exact: true });
-    await targetItem.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => undefined);
-    // A disabled target item means it is the current branch — the switch already landed. Clicking a
-    // disabled item would block on Playwright actionability until the whole test times out, so bail.
-    if (await targetItem.isDisabled().catch(() => false)) {
-      await page.keyboard.press('Escape').catch(() => undefined);
-      return;
-    }
-    await targetItem.click();
-
-    const confirmButton = page.getByRole('button', { name: 'Switch', exact: true });
-    if (await confirmButton.isVisible({ timeout: 10_000 }).catch(() => false)) {
-      await confirmButton.click();
-    }
-
-    // The switch is an async operation polled to completion — allow generous time under queue load.
-    const landed = await switchButton
-      .filter({ hasText: branchName })
-      .isVisible({ timeout: 30_000 })
-      .catch(() => false);
-    if (landed) return;
-
-    if (Date.now() >= deadline) {
-      throw new Error(`Branch switch to ${branchName} never landed after retries.`);
-    }
-    // The enqueue collided with a background FETCH — wait a beat and re-drive the switch.
-    await page.waitForTimeout(3000);
-  }
+/** Switches to `branchName` through the toolbar's branch menu. */
+async function switchBranch(page: Page, branchName: string): Promise<void> {
+  await page.getByRole('button', { name: 'Switch branch' }).click({ timeout: 15_000 });
+  await page.getByRole('menuitem', { name: branchName, exact: true }).click({ timeout: 15_000 });
+  await confirmSwitch(page, branchName);
 }
 
 const FILE_NAME = 'git-sync-demo.adoc';
@@ -236,7 +171,7 @@ test.describe('Git repository sync — demo journey', () => {
   }) => {
     // A single run walks first-run login through pull, exercising a real remote end to end — well
     // past the shared suite's per-test budget, so this overrides it for itself alone.
-    test.setTimeout(600_000);
+    test.setTimeout(240_000);
 
     const remote = requireEmptyRemote('e2e-sync-demo');
     const branch = `demo-git-sync-${Date.now()}`;
@@ -279,7 +214,7 @@ test.describe('Git repository sync — demo journey', () => {
     const commitDialog = await openCommitDialogFilled(page, 'Add a paragraph via the demo journey');
     await shot(page, '06-commit-dialog-filled');
 
-    await submitCommitWithRetry(page, commitDialog);
+    await submitCommit(commitDialog);
     await expectAheadBadge(page, 1);
     await shot(page, '07-commit-success-ahead');
 
@@ -320,7 +255,8 @@ test.describe('Git repository sync — demo journey', () => {
     await newBranchDialog.getByRole('button', { name: 'Create branch' }).click();
     await expect(newBranchDialog).toBeHidden({ timeout: 15_000 });
 
-    await switchBranchWithRetry(page, newBranch);
+    // "Switch to the new branch" is ticked by default, so creating it goes straight on to switching.
+    await confirmSwitch(page, newBranch);
     await shot(page, '11-branch-switched');
 
     // ── 8. History panel ──────────────────────────────────────────────────────────────────────
@@ -359,7 +295,7 @@ test.describe('Git repository sync — demo journey', () => {
     await page.getByRole('button', { name: 'Editor settings' }).click();
 
     // Switch back to the branch the collaborator below actually pushes to.
-    await switchBranchWithRetry(page, branch);
+    await switchBranch(page, branch);
 
     // ── 11. A collaborator pushes, then this project pulls it in ────────────────────────────
     const collaboratorContext = await browser.newContext();
@@ -373,7 +309,7 @@ test.describe('Git repository sync — demo journey', () => {
         collaboratorPage,
         'Append a line as an external collaborator',
       );
-      await submitCommitWithRetry(collaboratorPage, collaboratorCommitDialog);
+      await submitCommit(collaboratorCommitDialog);
       await pushViaUi(collaboratorPage);
     } finally {
       await collaboratorContext.close();

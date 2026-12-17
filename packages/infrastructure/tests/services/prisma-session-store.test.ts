@@ -11,7 +11,7 @@ import { randomUUID } from 'crypto';
 const KEY = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
 const DAY_MS = 86_400_000;
 
-type StoredSession = { cookie?: { expires?: Date | null }; userId?: string };
+type StoredSession = { cookie?: { expires?: Date | null }; userId?: string; loadedFromStore?: boolean };
 
 /**
  * Runs `set` and resolves with the arguments the callback received — the array itself, so that a
@@ -143,6 +143,30 @@ describe('PrismaSessionStore', () => {
       expect(rows[0].expiresAt.getTime()).toBe(secondExpiry.getTime());
     });
 
+    it('updates a session that was loaded, without storing how it got here', async () => {
+      const userId = await saveUser();
+      await setSession(store, 'sid-loaded', { cookie: { expires: new Date(Date.now() + 60_000) } });
+      const expires = new Date(Date.now() + 120_000);
+
+      const callbackArguments = await setSession(store, 'sid-loaded', { cookie: { expires }, userId, loadedFromStore: true });
+
+      expect(callbackArguments).toEqual([]);
+      const row = await client.session.findUniqueOrThrow({ where: { sid: 'sid-loaded' } });
+      expect(row.userId).toBe(userId);
+      expect(row.expiresAt.getTime()).toBe(expires.getTime());
+      expect(encryption.decrypt(row.data as string)).toBe(JSON.stringify({ cookie: { expires }, userId }));
+    });
+
+    it('does not bring back a loaded session that was ended in the meantime', async () => {
+      const cookie = { expires: new Date(Date.now() + 60_000) };
+      await setSession(store, 'sid-ended', { cookie });
+      await destroySession(store, 'sid-ended');
+
+      expect(await setSession(store, 'sid-ended', { cookie, loadedFromStore: true })).toEqual([]);
+
+      expect(await client.session.count()).toBe(0);
+    });
+
     it('leaves other sessions alone', async () => {
       await setSession(store, 'sid-a', { cookie: { expires: new Date(Date.now() + 60_000) } });
       await setSession(store, 'sid-b', { cookie: { expires: new Date(Date.now() + 60_000) } });
@@ -170,7 +194,7 @@ describe('PrismaSessionStore', () => {
       const [error, result] = await getSession(store, 'sid-roundtrip');
 
       expect(error).toBeNull();
-      expect(result).toEqual({ cookie: { expires: expires.toISOString() }, userId });
+      expect(result).toEqual({ cookie: { expires: expires.toISOString() }, userId, loadedFromStore: true });
     });
 
     it('returns the session for the requested sid, not another one', async () => {
@@ -187,7 +211,7 @@ describe('PrismaSessionStore', () => {
 
       const [, result] = await getSession(store, 'sid-wanted');
 
-      expect(result).toEqual({ marker: 'wanted' });
+      expect(result).toEqual({ marker: 'wanted', loadedFromStore: true });
     });
 
     it('calls back with a null result when the sid is unknown', async () => {
