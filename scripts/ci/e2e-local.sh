@@ -287,6 +287,6 @@ NEXT_PUBLIC_API_URL="http://localhost:${API_PORT}" \
 NEXT_PUBLIC_WEB_URL="http://localhost:${WEB_PORT}" \
 NEXT_PUBLIC_COLLAB_URL="ws://localhost:${COLLAB_PORT}" \
 MAILPIT_URL="http://localhost:${MAILPIT_UI_PORT}" \
-  pnpm --filter @asciidocollab/web e2e ${E2E_FILES:+-- "$E2E_FILES"}
+  pnpm --filter @asciidocollab/web e2e ${E2E_FILES:+"$E2E_FILES"}
 
 ok "E2E suite passed — isolated stack, dev data untouched."
