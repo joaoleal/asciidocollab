@@ -43,7 +43,7 @@ These hold in every package.
 
 ```
 apps/web          Next.js 16 App Router; CodeMirror 6 + Yjs; Asciidoctor.js preview in a worker → apps/web/AGENTS.md
-apps/api          Fastify; Passport (local, SAML 2.0, Entra ID); Nodemailer               → apps/api/AGENTS.md
+apps/api          Fastify; password sign-in with server-side sessions; Nodemailer         → apps/api/AGENTS.md
 apps/collab       Hocuspocus 4 collaboration server, native ESM                          → apps/collab/AGENTS.md
 apps/git-worker   the only process that runs git/git-lfs or calls GitHub, GitLab or Bitbucket → apps/git-worker/AGENTS.md
 packages/domain           entities, value objects, ports, use cases; zero external deps

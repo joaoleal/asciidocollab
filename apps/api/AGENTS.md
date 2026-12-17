@@ -5,8 +5,9 @@ Loaded when an agent reads files under `apps/api/`. The git routes follow `apps/
 **Writing project files:** every route that creates, changes, moves or removes them does so inside `writeProjectFiles`
 (`src/lib/git-write-lock.ts`), after the membership check. A bare look at the lock lets git begin before the write.
 
-**Signing in — one way in.** Every route that signs a user in, whatever the identity provider, creates the
-session with `startSession` (`apps/api/src/lib/start-session.ts`) and passes what the sign-in was decided on.
+**Signing in — one way in.** A password is the only way to sign in; SAML 2.0 and Entra ID are planned, and
+no sign-in reads `User.samlSubject` yet. Every route that signs a user in creates the session with
+`startSession` (`apps/api/src/lib/start-session.ts`) and passes what the sign-in was decided on.
 It stores the session and *then* reads the user again, because a password reset, a loss of administrator
 rights or a removal changes the user first and ends the sessions after. Setting `request.session.userId`
 anywhere else reopens that race. For the same reason a use case that changes a stored user calls
