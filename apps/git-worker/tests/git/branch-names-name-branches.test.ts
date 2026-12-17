@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { BranchExistsOnRemoteError, GitOperationId, NonFastForwardError, ProjectId, RemoteHostNotAllowedError } from '@asciidocollab/domain';
+import { BranchExistsOnRemoteError, GitOperationId, ProjectId, RemoteHostNotAllowedError } from '@asciidocollab/domain';
 import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
 import { startGitHttpServer } from '../helpers/git-http-server.js';
 import { createPushedRepoPair, createTemporaryStorageRootWithProject } from '../helpers/temporary-git-repo.js';
@@ -115,7 +115,8 @@ describe('a branch name given to git names a branch and nothing else', () => {
       expect(pushed.success).toBe(true);
       expect(await git(remotePath, 'rev-parse', 'refs/heads/main')).toBe(remoteTip);
       expect(await git(remotePath, 'rev-parse', 'refs/heads/+main')).toBe(await git(cwd, 'rev-parse', 'HEAD'));
-      expect(pushedMain.success ? null : pushedMain.error).toBeInstanceOf(NonFastForwardError);
+      // No fetch ever brought the remote's main in, so the refusal names the taken branch name.
+      expect(pushedMain.success ? null : pushedMain.error).toBeInstanceOf(BranchExistsOnRemoteError);
     } finally {
       await server.close();
     }

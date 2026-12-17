@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   AuthenticationFailedError,
+  BranchExistsOnRemoteError,
   GitCommandFailedError,
   NonFastForwardError,
   RemoteAccessDeniedError,
@@ -41,6 +42,7 @@ import {
   escapesWorkingRoot,
   readCurrentBranch,
   readRevParseAnswer,
+  referenceExists,
   refuseReservedNames,
   toEgressRefusal,
   toFetchFailure,
@@ -116,13 +118,19 @@ function toRemoteAccessFailure(error: unknown): RepositoryUnreachableError | Aut
  * unclassified falls back to a generic `GitCommandFailedError`.
  *
  * @param error - The failure thrown by the underlying push invocation.
+ * @param branchWasFetched - Whether the remote's branch of this name was known locally before the push.
  * @returns The typed error the port surfaces for the failure.
  */
 function toPushFailure(
   error: unknown,
-): NonFastForwardError | RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError {
+  branchWasFetched: boolean,
+): GitPushError {
   if (error instanceof GitProcessError) {
-    if (error.networkFailureKind === 'non-fast-forward') return new NonFastForwardError();
+    // Only a branch the remote already has can be refused as not a fast-forward. If no fetch ever
+    // brought that branch in, this one was created here under a name someone else had taken.
+    if (error.networkFailureKind === 'non-fast-forward') {
+      return branchWasFetched ? new NonFastForwardError() : new BranchExistsOnRemoteError();
+    }
     if (error.networkFailureKind === 'unreachable') return new RepositoryUnreachableError();
     if (error.networkFailureKind === 'authentication-failed') return new AuthenticationFailedError();
   }
@@ -773,7 +781,9 @@ export class RemoteOps {
    * @param projectId - The project whose working tree to push from.
    * @param input - The remote URL, the plaintext token to authenticate with, and the branch to push.
    * @returns The remote branch's new tip commit on success; a {@link NonFastForwardError} when the
-   *   remote has commits this branch does not, a {@link RepositoryUnreachableError}/
+   *   remote has commits this branch does not, a {@link BranchExistsOnRemoteError} when the remote has
+   *   a branch of this name that no fetch has brought in (so this one was made apart from it), a
+   *   {@link RepositoryUnreachableError}/
    *   {@link AuthenticationFailedError} on the same terms as {@link RemoteOps.checkRemoteAccess}, or
    *   a {@link GitCommandFailedError} for any other failure.
    */
@@ -787,6 +797,7 @@ export class RemoteOps {
       return { success: false, error: toEgressRefusal(error) };
     }
 
+    const branchWasFetched = await referenceExists(cwd, `refs/remotes/origin/${input.branch}`);
     try {
       // The `pre-push` hook git-lfs installs uploads the large files the pushed commits reference.
       await admitted.withLargeFiles(input, (config) =>
@@ -799,7 +810,7 @@ export class RemoteOps {
         }),
       );
     } catch (error) {
-      return { success: false, error: toPushFailure(error) };
+      return { success: false, error: toPushFailure(error, branchWasFetched) };
     }
 
     // A successful push uploads the commit but does not advance any local remote-tracking ref, so

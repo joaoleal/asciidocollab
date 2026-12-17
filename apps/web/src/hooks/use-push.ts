@@ -64,6 +64,8 @@ function describeStartFailure(caught: unknown): string {
  */
 const OPERATION_FAILURE_MESSAGES: Record<string, string> = {
   non_fast_forward: 'The remote has commits this branch does not have — pull first, then push again.',
+  branch_exists_on_remote:
+    'The remote already has a different branch with this name. Create a branch with another name from this one, switch to it and push that.',
   ...CONNECTED_REMOTE_FAILURE_MESSAGES,
   PUSH_CREDENTIAL_NOT_FOUND: 'No stored credential was found for this repository. Connect one and try again.',
   PUSH_REPOSITORY_NOT_FOUND: "This project's repository could not be found on the remote.",

@@ -5,6 +5,7 @@ import { RepositoryUnreachableError } from '../../errors/git/repository-unreacha
 import { AuthenticationFailedError } from '../../errors/git/authentication-failed';
 import { RemoteAlreadyInitializedError } from '../../errors/git/remote-already-initialized';
 import { NonFastForwardError } from '../../errors/git/non-fast-forward';
+import { BranchExistsOnRemoteError } from '../../errors/git/branch-exists-on-remote';
 import { CommitAlreadyPushedError } from '../../errors/git/commit-already-pushed';
 import { ConflictResolution } from '../../types/conflict-resolution';
 
@@ -290,6 +291,7 @@ export interface GitPushResult {
 export type GitPushError =
   | GitCommandFailedError
   | NonFastForwardError
+  | BranchExistsOnRemoteError
   | RepositoryUnreachableError
   | AuthenticationFailedError;
 
@@ -744,6 +746,11 @@ export interface GitBranchList {
 export interface GitCreateBranchInput {
   /** The new branch's name. */
   readonly name: string;
+  /**
+   * The branches the remote has right now, when it could be asked. A name among them is refused like
+   * one the last fetch saw, although no fetch has brought it in yet.
+   */
+  readonly remoteBranches?: readonly string[];
 }
 
 /** The branch a {@link GitCommandRunner.createBranch} call produced. */

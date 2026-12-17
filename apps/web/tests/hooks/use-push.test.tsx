@@ -172,6 +172,30 @@ describe('usePush polling outcomes', () => {
     expect(result.current.pending).toBe(false);
   });
 
+  test('FAILED because the remote already has another branch of that name says how to push under a new name', async () => {
+    const { result } = renderHook(() => usePush('proj1', jest.fn()));
+
+    await act(async () => {
+      result.current.start();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(mockGetGitOperation).toHaveBeenCalledTimes(1));
+
+    mockGetGitOperation.mockResolvedValue({ id: 'op1', kind: 'PUSH', state: 'FAILED', progress: 40, errorCode: 'branch_exists_on_remote', driftSummary: null });
+    await act(async () => {
+      jest.advanceTimersByTime(1500);
+    });
+
+    await waitFor(() =>
+      expect(result.current.message).toEqual({
+        tone: 'error',
+        text: 'The remote already has a different branch with this name. Create a branch with another name from this one, switch to it and push that.',
+      }),
+    );
+    expect(result.current.pending).toBe(false);
+  });
+
   test('FAILED because the egress policy refuses the remote host says so, not "unreachable"', async () => {
     const { result } = renderHook(() => usePush('proj1', jest.fn()));
 

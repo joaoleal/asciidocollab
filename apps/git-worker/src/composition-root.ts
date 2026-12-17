@@ -113,6 +113,7 @@ import {
 import { createImportHandler } from './dispatch/import-handler.js';
 import { createInitializeHandler } from './dispatch/initialize-handler.js';
 import { createPushHandler } from './dispatch/push-handler.js';
+import type { DecryptedCredential } from './dispatch/decrypted-credential.js';
 import { afterContentWrites, flushingAfterContentWrites } from './awaited-content-writes.js';
 import {
   createRenewingCredentialSource,
@@ -630,7 +631,19 @@ export async function compositionRoot() {
     gitRepositoryRepository,
     gitCommandRunner,
     useCaseLogger,
+    gitCommandRunner,
   );
+  // A new branch asks the remote whether the name is taken; without a usable credential it falls back
+  // to what the last fetch saw, so a credential problem never stops a local branch from being created.
+  const branchCreationCredentials = orNoCredential(renewingCredentials);
+  const loadBranchCreationCredential = async (projectId: ProjectId): Promise<DecryptedCredential | null> => {
+    try {
+      return await branchCreationCredentials.loadDecrypted(projectId);
+    } catch (error) {
+      logger.warn({ err: error instanceof Error ? error.name : 'unknown' }, 'Could not load the credential to check a new branch name on the remote');
+      return null;
+    }
+  };
   // Complete, undo and discard run SYNC over this same internal RPC seam rather than through the queue.
   // Each has an operation in RUNNING while it does the git work in-line, outside the run loop that
   // heartbeats queued jobs; each call therefore gets its own heartbeating view of the repository, or a
@@ -804,12 +817,18 @@ export async function compositionRoot() {
     });
   const getBranches = (input: { projectId: string; actorId: string }): Promise<Result<GetBranchesResult, DomainError>> =>
     getBranchesUseCase.execute({ projectId: ProjectId.create(input.projectId) });
-  const createBranch = (input: { projectId: string; actorId: string; name: string }): Promise<Result<CreateBranchResult, DomainError>> =>
-    createBranchUseCase.execute({
-      projectId: ProjectId.create(input.projectId),
+  const createBranch = async (input: { projectId: string; actorId: string; name: string }): Promise<Result<CreateBranchResult, DomainError>> => {
+    const projectId = ProjectId.create(input.projectId);
+    const credential = await loadBranchCreationCredential(projectId);
+    return createBranchUseCase.execute({
+      projectId,
       actorId: UserId.create(input.actorId),
       name: input.name,
+      ...(credential === null
+        ? {}
+        : { remoteCredential: { token: credential.token, accountUsername: credential.accountUsername, serverUrl: credential.serverUrl } }),
     });
+  };
   const completePull = async (
     input: { projectId: string; actorId: string },
   ): Promise<Result<CompleteMergeWireResult, DomainError>> => {

@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import {
   AuthenticationFailedError,
+  BranchExistsOnRemoteError,
   GitOperation,
   GitOperationId,
   GitProvider,
@@ -154,6 +155,17 @@ describe('createPushHandler', () => {
     const outcome = await harness.handler(buildPushOperation(projectId));
 
     expect(outcome).toEqual({ kind: 'failed', errorCode: 'non_fast_forward' });
+  });
+
+  test('a push refused because the remote already has another branch of that name fails with its own code', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingPush(harness, projectId);
+    harness.commandRunner.seedPushFailure(projectId, new BranchExistsOnRemoteError());
+
+    const outcome = await harness.handler(buildPushOperation(projectId));
+
+    expect(outcome).toEqual({ kind: 'failed', errorCode: 'branch_exists_on_remote' });
   });
 
   test('a remote host the egress policy refuses fails with its own code, not "unreachable"', async () => {

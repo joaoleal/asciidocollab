@@ -67,7 +67,8 @@ export class BranchOps {
   /**
    * Creates a new local branch from the current branch tip WITHOUT switching to it (HEAD unchanged).
    * Touches no network. A name the remote already has is refused: the new branch would start from the
-   * wrong commit, so that its first push is rejected and a pull mixes two unrelated branches.
+   * wrong commit, so that its first push is rejected and a pull mixes two unrelated branches. "Already
+   * has" means what the last fetch saw, or `input.remoteBranches` when the caller just asked the remote.
    *
    * `git branch <name>` with `name` as a positional AFTER `--end-of-options` (the option-injection
    * guard `runGitCommand` applies to every positional), so a name beginning with `-` can never be
@@ -89,7 +90,8 @@ export class BranchOps {
     try {
       if (
         !(await referenceExists(cwd, `refs/heads/${input.name}`)) &&
-        (await referenceExists(cwd, `refs/remotes/origin/${input.name}`))
+        ((input.remoteBranches?.includes(input.name) ?? false) ||
+          (await referenceExists(cwd, `refs/remotes/origin/${input.name}`)))
       ) {
         return { success: false, error: new BranchExistsOnRemoteError() };
       }

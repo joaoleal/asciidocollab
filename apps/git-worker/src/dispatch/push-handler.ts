@@ -10,6 +10,7 @@ import type {
 } from '@asciidocollab/domain';
 import {
   AuthenticationFailedError,
+  BranchExistsOnRemoteError,
   NonFastForwardError,
   PushChangesUseCase,
   RepositoryUnreachableError,
@@ -82,6 +83,10 @@ function mapPushErrorToCode(error: DomainError): string {
   }
   if (error instanceof NonFastForwardError) {
     const code: GitErrorCode = 'non_fast_forward';
+    return code;
+  }
+  if (error instanceof BranchExistsOnRemoteError) {
+    const code: GitErrorCode = 'branch_exists_on_remote';
     return code;
   }
   return PUSH_FAILED_ERROR_CODE;

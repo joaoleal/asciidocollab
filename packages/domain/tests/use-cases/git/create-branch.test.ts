@@ -4,6 +4,7 @@ import { InsufficientRoleError } from '../../../src/errors/git/insufficient-role
 import { RepositoryNotConnectedError } from '../../../src/errors/git/repository-not-connected';
 import { ValidationError } from '../../../src/errors/common/validation-error';
 import { GitCommandFailedError } from '../../../src/errors/git/git-command-failed';
+import { RepositoryUnreachableError } from '../../../src/errors/git/repository-unreachable';
 import { ProjectMember } from '../../../src/entities/project-member';
 import { GitRepository } from '../../../src/entities/git-repository';
 import { GitRepositoryId } from '../../../src/value-objects/ids/git-repository-id';
@@ -19,6 +20,8 @@ import { InMemoryGitCommandRunner } from '../../ports/git/in-memory-git-command-
 const PROJECT_ID = ProjectId.create('550e8400-e29b-41d4-a716-446655440020');
 const ACTOR_ID = UserId.create('550e8400-e29b-41d4-a716-446655440021');
 const BRANCH_NAME = 'feature/new-chapter';
+const REMOTE_URL = 'https://github.com/example/repo.git';
+const CREDENTIAL = { token: 'ghp_token', accountUsername: null, serverUrl: null };
 
 async function memberRepoWithRole(role: string | null): Promise<InMemoryProjectMemberRepository> {
   const repo = new InMemoryProjectMemberRepository();
@@ -53,13 +56,13 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
         GitRepositoryId.create('550e8400-e29b-41d4-a716-446655440098'),
         PROJECT_ID,
         GitProvider.create('github'),
-        'https://github.com/example/repo.git',
+        REMOTE_URL,
         PROJECT_ID.value,
       ),
     );
   }
 
-  const useCase = new CreateBranchUseCase(memberRepo, auditRepo, gitRepositoryRepo, commandRunner);
+  const useCase = new CreateBranchUseCase(memberRepo, auditRepo, gitRepositoryRepo, commandRunner, undefined, commandRunner);
 
   return { useCase, commandRunner, auditRepo };
 }
@@ -165,5 +168,38 @@ describe('CreateBranchUseCase', () => {
     const entry = entries.find((entry) => entry.action === AUDIT_GIT_BRANCH_CREATED);
     expect(entry).toBeDefined();
     expect(entry?.metadata).toMatchObject({ name: BRANCH_NAME });
+  });
+
+  describe('asking the remote whether the name is taken', () => {
+    test('hands the runner the branches the remote has now, asked with the project credential', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedRemoteBranches(REMOTE_URL, { defaultBranch: 'main', branches: ['main', BRANCH_NAME] });
+
+      await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, name: BRANCH_NAME, remoteCredential: CREDENTIAL });
+
+      expect(harness.commandRunner.remoteBranchListCalls).toEqual([
+        expect.objectContaining({ remoteUrl: REMOTE_URL, token: CREDENTIAL.token }),
+      ]);
+      expect(harness.commandRunner.createBranchCalls[0]?.input).toEqual({ name: BRANCH_NAME, remoteBranches: ['main', BRANCH_NAME] });
+    });
+
+    test('without a credential the remote is not asked and the runner decides from the last fetch', async () => {
+      const harness = await buildHarness();
+
+      await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, name: BRANCH_NAME });
+
+      expect(harness.commandRunner.remoteBranchListCalls).toEqual([]);
+      expect(harness.commandRunner.createBranchCalls[0]?.input).toEqual({ name: BRANCH_NAME });
+    });
+
+    test('an unreachable remote does not stop the branch from being created', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedRemoteAccessFailure(REMOTE_URL, new RepositoryUnreachableError());
+
+      const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, name: BRANCH_NAME, remoteCredential: CREDENTIAL });
+
+      expect(result.success).toBe(true);
+      expect(harness.commandRunner.createBranchCalls[0]?.input).toEqual({ name: BRANCH_NAME });
+    });
   });
 });
