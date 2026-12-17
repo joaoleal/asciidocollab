@@ -88,7 +88,14 @@ worker does not notice that by itself, so all work runs under a `Claim` and ever
 (`underClaim` in the composition root), every git command and every direct file write (`confirmClaim()`) confirms it
 first. Wrap a new writing adapter the same way. A guarded action confirms its lease likewise. Work that was stopped
 leaves its operation `RUNNING` (`{ kind: 'unfinished' }`) for whoever claims it next, so **every handler must be safe to
-run again** from any point. What this can not stop is a git process that was already running.
+run again** from any point. **Open gap, not closed:** a confirmation is a check, not a fence. A step that has
+been confirmed still lands if the worker is stopped after the confirmation and resumes after the takeover: one
+file write, one database statement or collab request already sent (a TCP retransmission can deliver it minutes
+later), or a git process already running. If that happens after the new holder finished and someone edited the
+file, the late write replaces the edit. This was reproduced with a real `SIGSTOP` between `confirmClaim()` and a
+`FilesystemProjectFileStore.write`. Only a fencing token that every store checks can close it: Postgres, the
+content store, the working tree and collab's `apply-edits`. The filesystem stores cannot check one. Do not call
+this window harmless.
 
 **Always-revertible, never-lossy sync (the feature's core invariant):** Only **pull** and **branch switch** replay
 other changes over the user's work, so only they can conflict. The working tree is the live content store: **nothing
