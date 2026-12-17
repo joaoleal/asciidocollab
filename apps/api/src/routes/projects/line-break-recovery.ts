@@ -165,7 +165,7 @@ export async function lineBreakRecoveryRoutes(app: FastifyInstance): Promise<voi
           requestContextFrom(request),
         );
         if (!result.success) return sendError(reply, result.error);
-        return reply.status(204).send();
+        return reply.status(200).send({ ok: true });
       });
     },
   );
@@ -186,7 +186,7 @@ export async function lineBreakRecoveryRoutes(app: FastifyInstance): Promise<voi
         requestContextFrom(request),
       );
       if (!result.success) return sendError(reply, result.error);
-      return reply.status(204).send();
+      return reply.status(200).send({ ok: true });
     },
   );
 }

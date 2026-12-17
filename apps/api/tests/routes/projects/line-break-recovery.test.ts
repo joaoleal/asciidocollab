@@ -174,11 +174,11 @@ describe('GET /projects/:projectId/files/:fileNodeId/line-break-recovery', () =>
 });
 
 describe('POST /projects/:projectId/files/:fileNodeId/line-break-recovery/restore', () => {
-  it('204 — puts the chosen text in, keeping the replaced one', async () => {
+  it('200 — puts the chosen text in, keeping the replaced one', async () => {
     const server = await buildServer();
     app = server.app;
     const response = await restore(app, { text: 'first\n', shownCurrent: 'current\n' });
-    expect(response.statusCode).toBe(204);
+    expect(response.statusCode).toBe(200);
     expect(server.live()).toBe('first\n');
     expect(server.kept()?.replaced).toBe('current\n');
   });
@@ -223,10 +223,10 @@ describe('POST /projects/:projectId/files/:fileNodeId/line-break-recovery/restor
 });
 
 describe('POST /projects/:projectId/files/:fileNodeId/line-break-recovery/reviewed', () => {
-  it('204 — the file is no longer listed', async () => {
+  it('200 — the file is no longer listed', async () => {
     const server = await buildServer();
     app = server.app;
-    expect(await reviewStatus(app)).toBe(204);
+    expect(await reviewStatus(app)).toBe(200);
     expect(server.kept()?.reviewedAt).toBeInstanceOf(Date);
     const listed = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/line-break-recoveries` });
     expect(listed.json()).toEqual({ data: [] });
