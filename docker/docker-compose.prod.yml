@@ -192,7 +192,11 @@ services:
       ASCIIDOCOLLAB_AUTH_SMTP_PASSWORD: ${ASCIIDOCOLLAB_AUTH_SMTP_PASSWORD:-}
     volumes:
       - project_storage:/data/storage
-      - ./pki:/run/pki:ro
+      # Its own certificate and key, and the CA certificate to check the others with. Never the whole
+      # directory: ca.key can mint a certificate for any of them.
+      - {type: bind, source: ./pki/ca.crt, target: /run/pki/ca.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./pki/api.crt, target: /run/pki/api.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./pki/api.key, target: /run/pki/api.key, read_only: true, bind: {create_host_path: false}}
       # A bind mount, not a baked image path: the whole point is that an administrator can add an
       # extension without rebuilding. Read-only, because the api only ever scans and reads here.
       - ./pdf-extensions:/data/pdf-extensions:ro
@@ -260,7 +264,10 @@ services:
       ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_TLS_CLIENT_CA: /run/pki/ca.crt
     volumes:
       - project_storage:/data/storage
-      - ./pki:/run/pki:ro
+      # Its own certificate and key only, as for the api.
+      - {type: bind, source: ./pki/ca.crt, target: /run/pki/ca.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./pki/collab.crt, target: /run/pki/collab.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./pki/collab.key, target: /run/pki/collab.key, read_only: true, bind: {create_host_path: false}}
     healthcheck:
       # Hocuspocus exposes no HTTP health route, so probe the listening socket.
       test:
@@ -316,8 +323,8 @@ services:
       ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB: ${ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB:-500}
       ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES: ${ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES:-10485760}
       ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS: ${ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS:-}
-      # For a self-hosted server with a certificate from your own CA: put the PEM file in docker/pki and
-      # set this to /run/pki/<file>.
+      # For a self-hosted server with a certificate from your own CA: put the PEM file in docker/git-ca
+      # and set this to /run/git-ca/<file>.
       ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH: ${ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH:-}
       # Where providers deliver push notifications. Empty means the worker polls instead.
       ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL: ${ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL:-}
@@ -339,7 +346,12 @@ services:
       - project_storage:/data/storage
       # Conflicts waiting for a decision, and scratch clones.
       - git_worker_data:/data/git
-      - ./pki:/run/pki:ro
+      # Its own certificate and key only, as for the api.
+      - {type: bind, source: ./pki/ca.crt, target: /run/pki/ca.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./pki/git-worker.crt, target: /run/pki/git-worker.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./pki/git-worker.key, target: /run/pki/git-worker.key, read_only: true, bind: {create_host_path: false}}
+      # Extra CA certificates for self-hosted git servers (ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH).
+      - ./git-ca:/run/git-ca:ro
     healthcheck:
       # The RPC port only accepts mTLS clients, so probe the listening socket.
       test:

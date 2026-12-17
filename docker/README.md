@@ -114,7 +114,7 @@ add it to `docker/.env` and run `docker compose -f docker/docker-compose.prod.ym
 | `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` | `github.com,gitlab.com,bitbucket.org` | Hosts repositories may be on |
 | `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS` | `enabled` | `disabled` stops users from naming their own Bitbucket Data Center server |
 | `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS` | empty | Networks such a server may never be in, like `10.0.5.0/24` |
-| `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH` | empty | For servers with a certificate from your own CA: put the PEM file in `docker/pki/` and set `/run/pki/<file>` |
+| `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH` | empty | For servers with a certificate from your own CA: put the PEM file in `docker/git-ca/` and set `/run/git-ca/<file>` |
 | `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` | empty | Set it to `https://<your domain>` to have providers announce pushes. The provider must be able to reach that address. When empty, the worker checks for new commits itself |
 | `ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB` | `500` | Largest repository that can be imported |
 | `ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES` | `10485760` | Files from this size on are stored with Git LFS |
@@ -349,8 +349,9 @@ can read them owns the instance. Both are gitignored — including the timestamp
 backups that rotation creates — and are never copied into an image.
 
 `docker/pki/ca.key` is the most sensitive file: it can mint certificates the
-services will trust. No container ever needs it, so it stays readable only by
-you.
+services will trust. No container ever needs it and none gets it: each
+service is given its own certificate and key and the CA certificate, not the directory.
+It stays readable only by you.
 
 ### What the stack does for you
 

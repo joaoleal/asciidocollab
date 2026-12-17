@@ -63,6 +63,7 @@ trap cleanup EXIT
 
 step "Starting the production stack …"
 mkdir -p "$WORK/docker/pdf-extensions"
+mkdir -p "$WORK/docker/git-ca"
 cp docker/docker-compose.prod.yml docker/Caddyfile docker/generate-secrets.sh "$WORK/docker/"
 bash "$WORK/docker/generate-secrets.sh" --domain stack-check.internal >/dev/null
 # The containers read the keys as uid 1000, which need not be the user running this. Throwaway keys.
@@ -79,5 +80,14 @@ if ! compose up -d --no-build --wait --wait-timeout 240; then
   die "The production stack did not become healthy."
 fi
 compose ps
+
+# A service that could read the CA key could mint a certificate for any other one, and one that could
+# read another's key could pass for it.
+step "Checking which keys each service can read …"
+for service in api collab git-worker; do
+  expected="$(printf '%s\n' ca.crt "$service.crt" "$service.key" | sort)"
+  mounted="$(compose exec -T "$service" ls /run/pki | tr -d '\r' | sort)"
+  [ "$mounted" = "$expected" ] || die "$service can read these files in /run/pki: $(echo "$mounted" | tr '\n' ' ')"
+done
 
 ok "All production images built (${TARGETS[*]}) and the stack they form is healthy."
