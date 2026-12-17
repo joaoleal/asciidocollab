@@ -52,6 +52,7 @@ import {
 } from '@asciidocollab/domain';
 import {
   PrismaGitOperationRepository,
+  PrismaProjectContentWrites,
   BackgroundFetchYieldingGitOperationRepository,
   PrismaGitCredentialStore,
   PrismaRepositoryWebhookRepository,
@@ -110,6 +111,7 @@ import {
 import { createImportHandler } from './dispatch/import-handler.js';
 import { createInitializeHandler } from './dispatch/initialize-handler.js';
 import { createPushHandler } from './dispatch/push-handler.js';
+import { afterContentWrites, flushingAfterContentWrites } from './awaited-content-writes.js';
 import { createPullHandler } from './dispatch/pull-handler.js';
 import { createResumedActionHandler } from './dispatch/resumed-action-handler.js';
 import { createSwitchBranchHandler } from './dispatch/switch-branch-handler.js';
@@ -386,6 +388,10 @@ export async function compositionRoot() {
   // settings page never claims to be setting up updates this server does not offer.
   const settleWebhook = createSettleWebhook({ gitRepositoryRepository, reconciler: webhookReconciler, logger });
 
+  // Undo, discard and completion look at what the project holds before they change it, so whatever other
+  // processes are writing has to be in place by then. Queued operations wait in their handlers below.
+  const contentWrites = new PrismaProjectContentWrites(prisma);
+  const settledContentFlusher = flushingAfterContentWrites(contentWrites, collaborativeContentReader);
   const buildUndoPullUseCase = (operations: GitOperationRepository): UndoPullUseCase =>
     new UndoPullUseCase(
       projectMemberRepository,
@@ -395,7 +401,7 @@ export async function compositionRoot() {
       gitCommandRunner,
       conflictStageStore,
       gitChangeReconciler,
-      collaborativeContentReader,
+      settledContentFlusher,
       useCaseLogger,
     );
   // Discard reuses the SAME `gitChangeReconciler` the PULL handler below lands with.
@@ -408,7 +414,7 @@ export async function compositionRoot() {
       gitCommandRunner,
       conflictStageStore,
       gitChangeReconciler,
-      collaborativeContentReader,
+      settledContentFlusher,
       useCaseLogger,
     );
 
@@ -445,7 +451,7 @@ export async function compositionRoot() {
       credentialSource: gitCredentialStore,
       logger: useCaseLogger,
     }),
-    PULL: createPullHandler({
+    PULL: afterContentWrites(contentWrites, createPullHandler({
       projectMemberRepository,
       auditLogRepository,
       gitRepositoryRepository,
@@ -460,8 +466,8 @@ export async function compositionRoot() {
       editorPreferencesRepository,
       credentialSource: gitCredentialStore,
       logger: useCaseLogger,
-    }),
-    BRANCH_SWITCH: createSwitchBranchHandler({
+    })),
+    BRANCH_SWITCH: afterContentWrites(contentWrites, createSwitchBranchHandler({
       projectMemberRepository,
       auditLogRepository,
       gitRepositoryRepository,
@@ -475,11 +481,17 @@ export async function compositionRoot() {
       credentialSource: gitCredentialStore,
       largeFiles: gitCommandRunner,
       logger: useCaseLogger,
-    }),
+    })),
     // A discard and an undo run directly, below. They get here only when that run was cut short, or could
     // not bring its changes into the whole project, and are then finished.
-    DISCARD: createResumedActionHandler(buildDiscardChangesUseCase(gitOperationRepository), useCaseLogger),
-    UNDO_PULL: createResumedActionHandler(buildUndoPullUseCase(gitOperationRepository), useCaseLogger),
+    DISCARD: afterContentWrites(
+      contentWrites,
+      createResumedActionHandler(buildDiscardChangesUseCase(gitOperationRepository), useCaseLogger),
+    ),
+    UNDO_PULL: afterContentWrites(
+      contentWrites,
+      createResumedActionHandler(buildUndoPullUseCase(gitOperationRepository), useCaseLogger),
+    ),
     // The background remote-refresh scheduler (below) enqueues a FETCH per connected repo; this
     // handler runs the refs-only refresh when the run loop claims it, so the fetch is serialized
     // against user pull/push/switch through the same single-flight queue rather than racing them.
@@ -618,7 +630,7 @@ export async function compositionRoot() {
       gitChangeReconciler,
       userRepository,
       editorPreferencesRepository,
-      collaborativeContentReader,
+      settledContentFlusher,
       useCaseLogger,
     );
   // The three conflict read/resolve ops likewise run SYNC over this same internal RPC seam,

@@ -24,6 +24,7 @@ describe('EditorStatusBar', () => {
     { state: 'saving',  text: 'Saving' },
     { state: 'unsaved', text: 'Unsaved' },
     { state: 'error',   text: 'Error' },
+    { state: 'held',    text: 'Not saved yet: git is changing the files' },
   ];
 
   test.each(saveStates)(

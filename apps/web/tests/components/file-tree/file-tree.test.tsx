@@ -848,6 +848,21 @@ describe('FileTree move to root (drop on the root area)', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/failed to move file/i));
   });
 
+  it('says that git is at work when that is why a move was refused', async () => {
+    const { moveFileNode } = jest.requireMock('@/lib/api/file-tree');
+    moveFileNode.mockRejectedValueOnce(Object.assign(new Error('refused'), { code: 'git_operation_in_progress' }));
+
+    render(<FileTree projectId={projectId} canEdit onSelectFile={jest.fn()} selectedNodeId={null} />);
+    await waitFor(() => expect(screen.getByTestId('node-nested.adoc')).toBeInTheDocument());
+    fireEvent.dragStart(screen.getByTestId('node-nested.adoc'), { dataTransfer: { setData: jest.fn(), effectAllowed: '' } });
+    fireEvent.drop(screen.getByTestId('file-tree-drop-zone'), { dataTransfer: { items: {} } });
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/git is changing/i));
+  });
+
   it('cancelling the move dialog closes it without calling moveFileNode', async () => {
     const { moveFileNode } = jest.requireMock('@/lib/api/file-tree');
     render(<FileTree projectId={projectId} canEdit onSelectFile={jest.fn()} selectedNodeId={null} />);

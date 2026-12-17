@@ -615,13 +615,18 @@ describe('UndoPullUseCase', () => {
       const harness = await buildHarness();
       await seedSucceededPull(harness);
       const restoredBeforeFlush: number[] = [];
+      const activeDuringFlush: (string | undefined)[] = [];
       harness.writebackFlusher.flushPendingWritebacks = async () => {
         restoredBeforeFlush.push(harness.commandRunner.restoreToSnapshotCalls.length);
+        const active = await harness.gitOperationRepo.findActiveOperation(PROJECT_ID);
+        activeDuringFlush.push(active?.kind);
         return { success: true, value: undefined };
       };
 
       expect(await harness.useCase.execute(undoInput())).toMatchObject({ success: true });
       expect(restoredBeforeFlush).toEqual([0]);
+      // The project is locked by then, or an upload could still slip in after the comparison.
+      expect(activeDuringFlush).toEqual(['UNDO_PULL']);
     });
 
     test('an undo is refused while pending edits can not be landed, because they may be at stake', async () => {
@@ -633,6 +638,7 @@ describe('UndoPullUseCase', () => {
 
       expect(!result.success && result.error).toBeInstanceOf(ChangesNotSettledError);
       expect(harness.commandRunner.restoreToSnapshotCalls).toHaveLength(0);
+      expect(await harness.gitOperationRepo.findActiveOperation(PROJECT_ID)).toBeNull();
     });
 
     test('abandoning a conflict lands pending edits first, and goes ahead when that fails', async () => {

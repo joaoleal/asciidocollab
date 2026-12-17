@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { fileTreePatchRoutes } from '../../src/routes/projects/file-tree-patch';
 import { FileConflictError } from '@asciidocollab/domain';
 import { decorateApp } from '../helpers/decorate-app';
+import { announcingNothing } from '../helpers/git-activity';
 
 jest.mock('../../src/plugins/require-auth', () => ({
   requireAuth: jest.fn((_request: unknown, _rep: unknown, done: () => void) => done()),
@@ -77,6 +78,7 @@ function buildRenameServer(options: {
     auditLog: {
       save: jest.fn().mockResolvedValue(undefined),
     },
+    contentWrites: { during: announcingNothing },
     gitOperation: {
       findActiveOperation: jest.fn().mockResolvedValue(
         options.activeGitOperation === undefined ? null : options.activeGitOperation,
@@ -150,6 +152,7 @@ function buildMoveServer(options: {
     auditLog: {
       save: jest.fn().mockResolvedValue(undefined),
     },
+    contentWrites: { during: announcingNothing },
     gitOperation: {
       findActiveOperation: jest.fn().mockResolvedValue(
         options.activeGitOperation === undefined ? null : options.activeGitOperation,
@@ -220,6 +223,7 @@ function buildRenameMoveServer(options: {
     auditLog: {
       save: jest.fn().mockResolvedValue(undefined),
     },
+    contentWrites: { during: announcingNothing },
     gitOperation: {
       findActiveOperation: jest.fn().mockResolvedValue(
         options.activeGitOperation === undefined ? null : options.activeGitOperation,

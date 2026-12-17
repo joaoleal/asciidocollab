@@ -24,6 +24,21 @@ export async function getDocumentContent(projectId: string, fileNodeId: string):
   return response.text();
 }
 
+/** Thrown when the server turns down a save, with what it gave as the reason. */
+export class ContentNotSavedError extends Error {
+  /**
+   * @param code - The server's error code.
+   * @param message - The server's explanation.
+   */
+  constructor(
+    public readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ContentNotSavedError';
+  }
+}
+
 /**
  * Saves updated text content for a document file.
  *  Returns the ETag from the response so callers can seed external-change polling.
@@ -45,7 +60,10 @@ export async function saveDocumentContent(
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body?.error?.message ?? `Failed to save content: ${response.status}`);
+    throw new ContentNotSavedError(
+      body?.error?.code ?? 'ERROR',
+      body?.error?.message ?? `Failed to save content: ${response.status}`,
+    );
   }
 
   return { etag: response.headers.get('ETag') };

@@ -10,6 +10,7 @@ import {
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { requestLogger } from '../../lib/request-logger';
+import { requireProjectMembership, writeProjectFiles } from '../../lib/git-write-lock';
 
 /**
  * Registers the cross-file refactoring endpoints:
@@ -123,47 +124,55 @@ export async function projectRefactoringRoutes(app: FastifyInstance): Promise<vo
       const actorId = UserId.create(getAuthenticatedUserId(request));
       const projectId = ProjectId.create(request.params.projectId);
 
-      const useCase = new RenameSymbolUseCase(
-        request.server.repos.projectMember,
-        request.server.repos.fileNode,
-        request.server.stores.fileStore,
-        request.server.repos.auditLog,
-        requestLogger(request),
-        // Route the rewrite through the Yjs source of truth for any file open in a live collab
-        // room, so the rename is visible in the editor and not clobbered by the next writeback,
-        // and SCAN live content so a just-typed (unsaved) symbol is found and renamed.
-        request.server.repos.document,
-        request.server.stores.collaborativeContentEditor,
-        request.server.stores.collaborativeContentEditor,
-        // Read only for the configured main file id, so inherited id-generation attributes
-        // (`idprefix`/`idseparator`) resolve section ids the same way the preview/editor do.
-        request.server.repos.project,
-      );
-
-      const result = await useCase.execute(
-        actorId,
-        projectId,
-        {
-          symbolKind: request.body.symbolKind,
-          oldName: request.body.oldName,
-          newName: request.body.newName,
-          definitionAlreadyRenamed: request.body.definitionAlreadyRenamed ?? false,
-          renamedDefinitionIsSection: request.body.renamedDefinitionIsSection ?? false,
-        },
-        requestContextFrom(request),
-      );
-
-      if (!result.success) {
-        if (result.error instanceof PermissionDeniedError) {
-          return reply.status(403).send({ error: { code: 'FORBIDDEN', message: result.error.message } });
-        }
-        if (result.error instanceof ValidationError) {
-          return reply.status(400).send({ error: { code: 'INVALID_SYMBOL_RENAME', message: result.error.message } });
-        }
-        return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'Failed to rename symbol' } });
+      // A non-member is refused before the write-lock is looked up, or its 409 would tell them about the project.
+      const membership = await requireProjectMembership(request, actorId, projectId);
+      if (!membership.success) {
+        return reply.status(403).send({ error: { code: 'FORBIDDEN', message: membership.error.message } });
       }
 
-      return reply.status(200).send({ data: result.value });
+      return writeProjectFiles(request, reply, projectId, async () => {
+        const useCase = new RenameSymbolUseCase(
+          request.server.repos.projectMember,
+          request.server.repos.fileNode,
+          request.server.stores.fileStore,
+          request.server.repos.auditLog,
+          requestLogger(request),
+          // Route the rewrite through the Yjs source of truth for any file open in a live collab
+          // room, so the rename is visible in the editor and not clobbered by the next writeback,
+          // and SCAN live content so a just-typed (unsaved) symbol is found and renamed.
+          request.server.repos.document,
+          request.server.stores.collaborativeContentEditor,
+          request.server.stores.collaborativeContentEditor,
+          // Read only for the configured main file id, so inherited id-generation attributes
+          // (`idprefix`/`idseparator`) resolve section ids the same way the preview/editor do.
+          request.server.repos.project,
+        );
+
+        const result = await useCase.execute(
+          actorId,
+          projectId,
+          {
+            symbolKind: request.body.symbolKind,
+            oldName: request.body.oldName,
+            newName: request.body.newName,
+            definitionAlreadyRenamed: request.body.definitionAlreadyRenamed ?? false,
+            renamedDefinitionIsSection: request.body.renamedDefinitionIsSection ?? false,
+          },
+          requestContextFrom(request),
+        );
+
+        if (!result.success) {
+          if (result.error instanceof PermissionDeniedError) {
+            return reply.status(403).send({ error: { code: 'FORBIDDEN', message: result.error.message } });
+          }
+          if (result.error instanceof ValidationError) {
+            return reply.status(400).send({ error: { code: 'INVALID_SYMBOL_RENAME', message: result.error.message } });
+          }
+          return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'Failed to rename symbol' } });
+        }
+
+        return reply.status(200).send({ data: result.value });
+      });
     },
   );
 }

@@ -142,6 +142,7 @@ model Project {
   gitCredential         GitCredential?
   gitOperations         GitOperation[]
   gitProjectLock        GitProjectLock?
+  contentWrites         ProjectContentWrite[]
   auditLogs             AuditLog[]
   templates             Template[]              @relation("TemplateSourceProject")
   collaborationSessions CollaborationSession[]
@@ -387,6 +388,20 @@ model GitProjectLock {
   createdAt DateTime @default(now())
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+// One write to a project's files that is under way in the API or the collaboration server, for the git
+// worker to wait for before it changes the same files. Inserted BEFORE the writer looks whether git is
+// at work, and deleted after the write; the git worker does the reverse, so one of the two always sees
+// the other. A writer that died stops counting once `expiresAt` has passed.
+model ProjectContentWrite {
+  id        String   @id @default(uuid()) @db.Uuid
+  projectId String   @db.Uuid
+  expiresAt DateTime
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
 }
 
 // A conflicted file awaiting resolution during a PULL/SWITCH.

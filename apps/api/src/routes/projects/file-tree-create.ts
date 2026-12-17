@@ -12,7 +12,7 @@ import type { FileTreeEventDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { requestLogger } from '../../lib/request-logger';
-import { isGitWriteLocked, requireProjectMembership, sendGitOperationInProgressError } from '../../lib/git-write-lock';
+import { requireProjectMembership, writeProjectFiles } from '../../lib/git-write-lock';
 import { sendFileTreeError, sendHiddenMetadataError } from './file-tree-errors';
 
 type CreateBody = { type: 'file' | 'folder'; parentId: string; name: string; mimeType?: string };
@@ -46,52 +46,48 @@ export async function fileTreeCreateRoutes(app: FastifyInstance): Promise<void> 
         return sendHiddenMetadataError(reply);
       }
 
-      // Membership gate: a non-member must be refused (403) before the write-lock check below, or
+      // Membership gate: a non-member must be refused (403) before the write-lock is looked up below, or
       // its 409 would leak that the project exists and has active git activity.
       const membershipCheck = await requireProjectMembership(request, actorId, projectId);
       if (!membershipCheck.success) {
         return sendFileTreeError(reply, membershipCheck.error);
       }
 
-      // Write-lock: a content-changing git operation (import/pull/checkout) is currently replacing
-      // this project's working tree, so no file-tree mutation may run concurrently with it.
-      if (await isGitWriteLocked(request.server.repos.gitOperation, projectId)) {
-        return sendGitOperationInProgressError(reply);
-      }
+      return writeProjectFiles(request, reply, projectId, async () => {
+        const parentFileNodeId = FileNodeId.create(parentId);
 
-      const parentFileNodeId = FileNodeId.create(parentId);
+        if (type === 'folder') {
+          const useCase = new CreateFolderUseCase(
+            request.server.repos.projectMember,
+            request.server.repos.fileNode,
+            request.server.stores.fileStore,
+            request.server.repos.auditLog,
+            requestLogger(request),
+          );
+          const result = await useCase.execute(actorId, projectId, parentFileNodeId, name, requestContextFrom(request));
 
-      if (type === 'folder') {
-        const useCase = new CreateFolderUseCase(
-          request.server.repos.projectMember,
-          request.server.repos.fileNode,
-          request.server.stores.fileStore,
-          request.server.repos.auditLog,
-          requestLogger(request),
-        );
-        const result = await useCase.execute(actorId, projectId, parentFileNodeId, name, requestContextFrom(request));
+          if (!result.success) return sendFileTreeError(reply, result.error);
+          const event: FileTreeEventDto = { type: 'created', fileNodeId: result.value.fileNodeId.value, nodeType: 'folder', name, path: result.value.path.value, parentId: parentId };
+          request.server.fileTreeEventBus.emit(projectId.value, event);
+          return reply.status(201).send({ fileNodeId: result.value.fileNodeId.value, path: result.value.path.value });
+        } else {
+          const mime = MimeType.create(mimeType ?? 'text/asciidoc');
+          const useCase = new CreateFileUseCase(
+            request.server.repos.projectMember,
+            request.server.repos.fileNode,
+            request.server.repos.document,
+            request.server.stores.fileStore,
+            request.server.repos.auditLog,
+            requestLogger(request),
+          );
+          const result = await useCase.execute(actorId, projectId, parentFileNodeId, name, mime, Buffer.alloc(0), requestContextFrom(request));
 
-        if (!result.success) return sendFileTreeError(reply, result.error);
-        const event: FileTreeEventDto = { type: 'created', fileNodeId: result.value.fileNodeId.value, nodeType: 'folder', name, path: result.value.path.value, parentId: parentId };
-        request.server.fileTreeEventBus.emit(projectId.value, event);
-        return reply.status(201).send({ fileNodeId: result.value.fileNodeId.value, path: result.value.path.value });
-      } else {
-        const mime = MimeType.create(mimeType ?? 'text/asciidoc');
-        const useCase = new CreateFileUseCase(
-          request.server.repos.projectMember,
-          request.server.repos.fileNode,
-          request.server.repos.document,
-          request.server.stores.fileStore,
-          request.server.repos.auditLog,
-          requestLogger(request),
-        );
-        const result = await useCase.execute(actorId, projectId, parentFileNodeId, name, mime, Buffer.alloc(0), requestContextFrom(request));
-
-        if (!result.success) return sendFileTreeError(reply, result.error);
-        const event: FileTreeEventDto = { type: 'created', fileNodeId: result.value.fileNodeId.value, nodeType: 'file', name, path: result.value.path.value, parentId: parentId };
-        request.server.fileTreeEventBus.emit(projectId.value, event);
-        return reply.status(201).send({ fileNodeId: result.value.fileNodeId.value, path: result.value.path.value });
-      }
+          if (!result.success) return sendFileTreeError(reply, result.error);
+          const event: FileTreeEventDto = { type: 'created', fileNodeId: result.value.fileNodeId.value, nodeType: 'file', name, path: result.value.path.value, parentId: parentId };
+          request.server.fileTreeEventBus.emit(projectId.value, event);
+          return reply.status(201).send({ fileNodeId: result.value.fileNodeId.value, path: result.value.path.value });
+        }
+      });
     },
   );
 }

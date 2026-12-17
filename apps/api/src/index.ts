@@ -15,6 +15,7 @@ import type {
   ProjectMemberRepository,
   GitRepositoryRepository,
   GitOperationRepository,
+  ProjectContentWrites,
   GitCredentialStore,
   RepositoryWebhookRepository,
   PendingWebhookDeregistrationRepository,
@@ -85,6 +86,8 @@ export interface AppContainer {
     gitRepository: GitRepositoryRepository;
     /** Repository for whole-project git operations: the durable work-list, single-flight guard, and write-lock check. */
     gitOperation: GitOperationRepository;
+    /** Announces writes to project files, for git to wait for. */
+    contentWrites: ProjectContentWrites;
     /** Repository for template persistence. */
     template: TemplateRepository;
     /** Repository for asset persistence. */
@@ -342,6 +345,7 @@ declare module 'fastify' {
       projectMember: ProjectMemberRepository;
       gitRepository: GitRepositoryRepository;
       gitOperation: GitOperationRepository;
+      contentWrites: ProjectContentWrites;
       template: TemplateRepository;
       asset: AssetRepository;
       auditLog: AuditLogRepository;

@@ -59,7 +59,7 @@ export function UploadProgressPanel({ progress, onDismiss }: Properties) {
             )}
             <span className="flex-1 truncate">{item.name}</span>
             {item.status === 'error' && item.errorMessage && (
-              <span className="text-xs text-destructive truncate max-w-[120px]">{item.errorMessage}</span>
+              <span className="max-w-[60%] text-xs text-destructive">{item.errorMessage}</span>
             )}
           </li>
         ))}

@@ -12,7 +12,7 @@ import { requestContextFrom } from './request-context';
 import { requestLogger } from './request-logger';
 
 /**
- * The write-lock check shared by file-tree mutation routes and the collab edit-session gate: while
+ * The write-lock check behind {@link writeProjectFiles}, the same as the collab edit-session gate's: while
  * a content-changing git operation (import/pull/checkout — see `CONTENT_CHANGING_GIT_OPERATION_KINDS`)
  * is active for a project, neither may proceed. Read-only operations, and every other operation kind,
  * never trip this.
@@ -21,12 +21,38 @@ import { requestLogger } from './request-logger';
  * @param projectId - The project to check.
  * @returns True when a content-changing operation is currently active for the project.
  */
-export async function isGitWriteLocked(
+async function isGitWriteLocked(
   gitOperationRepo: GitOperationRepository,
   projectId: ProjectId,
 ): Promise<boolean> {
   const active = await gitOperationRepo.findActiveOperation(projectId);
   return active !== null && CONTENT_CHANGING_GIT_OPERATION_KINDS.includes(active.kind);
+}
+
+/**
+ * Runs a request's writes to a project's files, unless a content-changing git operation is active, which
+ * is answered with a `409`. Every route that creates, changes, moves or removes project files writes
+ * through here. The write is announced before the lock is looked up, and git waits for announced writes
+ * before it touches the files, so git can not begin between the look and the write either.
+ *
+ * Callers refuse non-members first (see {@link requireProjectMembership}).
+ *
+ * @param request - The current Fastify request.
+ * @param reply - Fastify reply the refusal is sent on.
+ * @param projectId - The project whose files are written.
+ * @param write - Writes them and answers the request.
+ * @returns The answer.
+ */
+export async function writeProjectFiles(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  projectId: ProjectId,
+  write: () => Promise<FastifyReply>,
+): Promise<FastifyReply> {
+  const { contentWrites, gitOperation } = request.server.repos;
+  return contentWrites.during(projectId, async () =>
+    (await isGitWriteLocked(gitOperation, projectId)) ? sendGitOperationInProgressError(reply) : write(),
+  );
 }
 
 /**
@@ -120,11 +146,11 @@ export async function requireOwnerRole(
  * Sends the standard `409` response for a mutation (or new edit session) refused because a
  * content-changing git operation is currently running for the project.
  */
-export function sendGitOperationInProgressError(reply: FastifyReply) {
+export function sendGitOperationInProgressError(reply: FastifyReply): FastifyReply {
   return reply.status(409).send({
     error: {
       code: 'git_operation_in_progress',
-      message: 'A git operation is already in progress for this project',
+      message: 'Git is changing the files of this project. Nothing was changed; try again in a moment.',
     },
   });
 }

@@ -449,6 +449,7 @@ model {
     api.projectRoutes -> asciidocollab.domain.ucFileTree
     api.projectRoutes -> asciidocollab.domain.ucContent
     api.projectRoutes -> asciidocollab.domain.ucSettings
+    api.projectRoutes -> asciidocollab.domain.gitMonitor 'announces file writes through'
     api.reviewRoutes -> asciidocollab.domain.ucReview
     api.grammarRoutes -> asciidocollab.domain.ucGrammar
     api.gitRoutes -> asciidocollab.domain.ucGit
@@ -461,7 +462,7 @@ model {
     collab.roomSessions -> asciidocollab.domain.ucProject 'opens and closes sessions with'
     collab.persistence -> asciidocollab.domain.yjsStore 'loads and saves state through'
     collab.persistence -> asciidocollab.domain.fileStore 'writes plain text through'
-    collab.persistence -> asciidocollab.domain.gitMonitor 'asks whether git is at work'
+    collab.persistence -> asciidocollab.domain.gitMonitor 'announces writes and asks whether git is at work'
     collab.anchorHints -> asciidocollab.domain.reviewRepos 'updates'
     collab.editServer -> asciidocollab.domain.regexEngine 'matches with'
     collab.editServer -> asciidocollab.domain.yjsStore 'reads a closed document through'
@@ -471,6 +472,8 @@ model {
     gitWorker.webhooks -[implements]-> asciidocollab.domain.webhookRegistrar 'implements'
     gitWorker.commandRunner -[implements]-> asciidocollab.domain.gitRunner 'implements'
     gitWorker.conflictStageStore -[implements]-> asciidocollab.domain.conflictStages 'implements'
+    gitWorker.rpcServer -> asciidocollab.domain.gitMonitor 'waits for other writers through'
+    gitWorker.handlers -> asciidocollab.domain.gitMonitor 'waits for other writers through'
     gitWorker.heartbeatRepo -[implements]-> asciidocollab.domain.gitOperations 'implements'
     gitWorker.workerLoop -> asciidocollab.domain.gitOperations 'claims and settles operations in'
     gitWorker.refreshScheduler -> asciidocollab.domain.gitOperations 'queues fetches in'

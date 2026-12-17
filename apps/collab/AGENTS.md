@@ -27,7 +27,8 @@ is provided by `apps/collab/tests/jest-setup.ts`); collab unit tests run in Job 
 
 **Sessions and git:** while git holds the write lock a connection is refused with the shared reason
 `git_operation_in_progress`; the web shows the saved text read-only and asks again by itself. Plain-text write-backs
-wait until git is done, the Yjs state is still saved.
+wait until git is done, the Yjs state is still saved. Every such write is announced (`ProjectContentWrites`) before
+the lock is looked up, because git waits for announced writes.
 
 **Hocuspocus gaps we close; do not remove these without the tests in `apps/collab/tests/`:**
 

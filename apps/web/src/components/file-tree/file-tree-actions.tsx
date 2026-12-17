@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { ConfirmationDialog } from '@/components/confirmation-dialog';
 import { UploadProgressPanel } from './upload-progress-panel';
+import { isRefusedDuringGit, REFUSED_DURING_GIT_MESSAGE } from '@/lib/git/refused-during-git';
 import { useDropUpload } from '@/hooks/use-drop-upload';
 import { createFolder, createFileNode, renameFileNode, deleteFileNode, FileTreeApiError } from '@/lib/api/file-tree';
 import { isThemeFilePath } from '@asciidocollab/shared';
@@ -165,7 +166,9 @@ export function FileTreeActions({
       onUpdate?.();
       return true;
     } catch (error_) {
-      if (error_ instanceof FileTreeApiError && error_.status === 409) {
+      if (isRefusedDuringGit(error_)) {
+        onError?.(REFUSED_DURING_GIT_MESSAGE);
+      } else if (error_ instanceof FileTreeApiError && error_.status === 409) {
         onError?.('A file or folder with that name already exists.');
       } else {
         onError?.(error_ instanceof Error ? error_.message : 'An error occurred.');

@@ -7,6 +7,7 @@ import { DragDropZone } from './drag-drop-zone';
 import { FindPanel } from './find-panel';
 import { MoveConfirmationDialog } from './move-confirmation-dialog';
 import { moveFileNode, renameFileNode } from '@/lib/api/file-tree';
+import { isRefusedDuringGit, REFUSED_DURING_GIT_MESSAGE } from '@/lib/git/refused-during-git';
 import { Button, IconButton } from '@/components/ui/button';
 import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
 import { useKeyBindings } from '@/hooks/use-key-bindings';
@@ -464,8 +465,8 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
     try {
       await moveFileNode(projectId, moveDialog.sourceId, moveDialog.targetId);
       await fetchTree();
-    } catch {
-      setOperationError('Failed to move file. Please try again.');
+    } catch (error) {
+      setOperationError(isRefusedDuringGit(error) ? REFUSED_DURING_GIT_MESSAGE : 'Failed to move file. Please try again.');
     }
   }, [moveDialog, projectId, fetchTree, setOperationError]);
 
@@ -479,8 +480,10 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
       await renameFileNode(projectId, moveDialog.sourceId, newName);
       await moveFileNode(projectId, moveDialog.sourceId, moveDialog.targetId);
       await fetchTree();
-    } catch {
-      setOperationError('Failed to move and rename file. Please try again.');
+    } catch (error) {
+      setOperationError(
+        isRefusedDuringGit(error) ? REFUSED_DURING_GIT_MESSAGE : 'Failed to move and rename file. Please try again.',
+      );
     }
   }, [moveDialog, tree, projectId, fetchTree, setOperationError]);
 

@@ -197,8 +197,9 @@ model {
         summary 'Conflicting versions, and what an undo returns to.'
         description 'The versions of a conflicting file, and the snapshot an undo returns to.'
       }
-      gitMonitor = port 'GitContentChangeMonitor' {
-        description 'Whether git is changing a project right now.'
+      gitMonitor = port 'Git and other writers' {
+        summary 'Keeps git and other writes to the files apart.'
+        description 'GitContentChangeMonitor tells whether git is changing a project. Through ProjectContentWrites a save, an upload or a write-back announces itself before it asks, and git waits for it.'
       }
       webhookRegistrar = port 'RepositoryWebhookRegistrar' {
         summary 'Registers and deletes a push webhook.'
@@ -304,8 +305,9 @@ model {
         #credentials
         description 'Encrypts with a key of its own, never the session key.'
       }
-      prismaGitMonitor = adapter 'PrismaGitContentChangeMonitor' {
-        summary 'Sees a running operation in the queue.'
+      prismaGitMonitor = adapter 'Prisma git and writers' {
+        summary 'Sees running operations and announced writes.'
+        description 'PrismaGitContentChangeMonitor looks for a running operation in the queue, PrismaProjectContentWrites keeps a row for every write under way.'
       }
       filesystemStore = adapter 'FilesystemProjectFileStore' {
         summary 'Files under the storage root.'

@@ -3,6 +3,7 @@ import path from 'node:path';
 import Fastify from 'fastify';
 import { assetsRoutes } from '../../src/routes/projects/assets';
 import { decorateApp } from '../helpers/decorate-app';
+import { gitActivity } from '../helpers/git-activity';
 
 jest.mock('../../src/plugins/require-auth', () => ({
   requireAuth: jest.fn((_request: unknown, _reply: unknown, done: () => void) => done()),
@@ -12,6 +13,7 @@ jest.mock('../../src/plugins/require-auth', () => ({
 async function buildAssetsTestServer() {
   const app = Fastify();
   decorateApp(app, 'repos', {
+    ...gitActivity(),
     projectMember: { findByCompositeKey: jest.fn().mockResolvedValue({ role: { value: 'editor' } }) },
     fileNode: { findById: jest.fn().mockResolvedValue(null) },
     asset: { findById: jest.fn().mockResolvedValue(null), save: jest.fn() },

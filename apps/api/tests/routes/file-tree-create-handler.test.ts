@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { fileTreeCreateRoutes } from '../../src/routes/projects/file-tree-create';
 import { FileConflictError } from '@asciidocollab/domain';
 import { decorateApp } from '../helpers/decorate-app';
+import { announcingNothing } from '../helpers/git-activity';
 
 jest.mock('../../src/plugins/require-auth', () => ({
   requireAuth: jest.fn((_request: unknown, _rep: unknown, done: () => void) => done()),
@@ -56,6 +57,7 @@ function buildTestServer(options: BuildOptions = {}) {
     auditLog: {
       save: jest.fn().mockResolvedValue(undefined),
     },
+    contentWrites: { during: announcingNothing },
     gitOperation: {
       findActiveOperation: jest.fn().mockResolvedValue(
         options.activeGitOperation === undefined ? null : options.activeGitOperation,

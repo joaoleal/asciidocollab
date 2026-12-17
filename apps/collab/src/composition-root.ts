@@ -10,6 +10,7 @@ import {
   PrismaFileNodeRepository,
   PrismaReviewCommentRepository,
   PrismaGitContentChangeMonitor,
+  PrismaProjectContentWrites,
   Re2RegexEngine,
 } from '@asciidocollab/infrastructure';
 import { OpenCollaborationSessionUseCase, CloseCollaborationSessionUseCase } from '@asciidocollab/domain';
@@ -84,6 +85,7 @@ export async function compositionRoot() {
     documentRepository,
     fileNodeRepository,
     new PrismaGitContentChangeMonitor(prisma),
+    new PrismaProjectContentWrites(prisma),
   );
 
   // Re-measures each review anchor's stored line hint on write-back, so the cross-file comments &

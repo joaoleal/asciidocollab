@@ -381,4 +381,22 @@ describe('useDropUpload', () => {
     expect(doneItems).toHaveLength(1);
     expect(errorItems[0].errorMessage).toBeDefined();
   });
+
+  it('uploads nothing and says why when git is changing the files while the folders are made', async () => {
+    const mockCreateFolder = jest.requireMock('@/lib/api/file-tree').createFolder as jest.Mock;
+    mockCreateFolder.mockRejectedValueOnce(new FileTreeApiError(409, 'git_operation_in_progress', 'refused'));
+    mockWalkEntries.mockReturnValue(makeAsyncIterable([
+      { file: makeFile('a.txt'), relativePath: 'docs/a.txt' },
+      { file: makeFile('b.txt'), relativePath: 'docs/b.txt' },
+    ]));
+    const { result } = renderHook(() => useDropUpload(targetFolderId, projectId));
+
+    await act(async () => {
+      await result.current.onDrop({} as DataTransferItemList).catch(() => undefined);
+    });
+
+    expect(mockUploadAsset).not.toHaveBeenCalled();
+    const told = expect.objectContaining({ status: 'error', errorMessage: expect.stringContaining('Git is changing') });
+    expect(result.current.progress).toEqual([told, told]);
+  });
 });

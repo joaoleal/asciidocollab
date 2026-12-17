@@ -11,6 +11,7 @@ import {
 } from '@asciidocollab/domain';
 import { assetsRoutes } from '../../src/routes/projects/assets';
 import { decorateApp } from '../helpers/decorate-app';
+import { gitActivity } from '../helpers/git-activity';
 
 jest.mock('../../src/plugins/require-auth', () => ({
   requireAuth: jest.fn((_request: unknown, _reply: unknown, done: () => void) => done()),
@@ -24,6 +25,7 @@ const ASSET_ID = '550e8400-e29b-41d4-a716-446655440004';
 async function buildTestServer() {
   const app = Fastify();
   decorateApp(app, 'repos', {
+    ...gitActivity(),
     projectMember: { findByCompositeKey: jest.fn().mockResolvedValue({ role: { value: 'editor' } }) },
     fileNode: { findById: jest.fn().mockResolvedValue(null) },
     asset: { findById: jest.fn().mockResolvedValue(null), save: jest.fn() },

@@ -609,6 +609,15 @@ describe('FileTreeActions — Download ZIP (root)', () => {
       );
     });
 
+    it('says that git is at work, not that the name is taken, when that is why it was refused', async () => {
+      const { renameFileNode, FileTreeApiError } = jest.requireMock('@/lib/api/file-tree');
+      renameFileNode.mockRejectedValueOnce(new FileTreeApiError(409, 'git_operation_in_progress', 'refused'));
+      const onError = jest.fn();
+      render(<FileTreeActions {...baseProperties} onError={onError} onUpdate={jest.fn()} />);
+      openRenameAndConfirm();
+      await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining('Git is changing')));
+    });
+
     it('reports a generic message when the failure is not an Error', async () => {
       const { renameFileNode } = jest.requireMock('@/lib/api/file-tree');
       renameFileNode.mockRejectedValueOnce('boom');

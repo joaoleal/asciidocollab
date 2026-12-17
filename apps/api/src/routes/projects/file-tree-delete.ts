@@ -10,7 +10,7 @@ import type { FileTreeEventDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { requestLogger } from '../../lib/request-logger';
-import { isGitWriteLocked, requireProjectMembership, sendGitOperationInProgressError } from '../../lib/git-write-lock';
+import { requireProjectMembership, writeProjectFiles } from '../../lib/git-write-lock';
 import { sendFileTreeError, toNodeType, sendHiddenMetadataError } from './file-tree-errors';
 
 /** Registers DELETE /projects/:projectId/files/:fileNodeId. */
@@ -42,28 +42,24 @@ export async function fileTreeDeleteRoutes(app: FastifyInstance): Promise<void> 
         return sendHiddenMetadataError(reply);
       }
 
-      // Membership gate: a non-member must be refused (403) before the write-lock check below, or
+      // Membership gate: a non-member must be refused (403) before the write-lock is looked up below, or
       // its 409 would leak that the project exists and has active git activity.
       const membershipCheck = await requireProjectMembership(request, actorId, projectId);
       if (!membershipCheck.success) {
         return sendFileTreeError(reply, membershipCheck.error);
       }
 
-      // Write-lock: a content-changing git operation (import/pull/checkout) is currently replacing
-      // this project's working tree, so no file-tree mutation may run concurrently with it.
-      if (await isGitWriteLocked(request.server.repos.gitOperation, projectId)) {
-        return sendGitOperationInProgressError(reply);
-      }
-
-      const result = await useCase.execute(actorId, fileNodeId, projectId, requestContextFrom(request));
-      if (!result.success) {
-        return sendFileTreeError(reply, result.error);
-      }
-      if (fileNodeBeforeDelete) {
-        const event: FileTreeEventDto = { type: 'deleted', fileNodeId: fileNodeId.value, nodeType: toNodeType(fileNodeBeforeDelete.type.value), name: fileNodeBeforeDelete.name, path: fileNodeBeforeDelete.path.value, parentId: fileNodeBeforeDelete.parentId?.value ?? null };
-        request.server.fileTreeEventBus.emit(projectId.value, event);
-      }
-      return reply.status(204).send();
+      return writeProjectFiles(request, reply, projectId, async () => {
+        const result = await useCase.execute(actorId, fileNodeId, projectId, requestContextFrom(request));
+        if (!result.success) {
+          return sendFileTreeError(reply, result.error);
+        }
+        if (fileNodeBeforeDelete) {
+          const event: FileTreeEventDto = { type: 'deleted', fileNodeId: fileNodeId.value, nodeType: toNodeType(fileNodeBeforeDelete.type.value), name: fileNodeBeforeDelete.name, path: fileNodeBeforeDelete.path.value, parentId: fileNodeBeforeDelete.parentId?.value ?? null };
+          request.server.fileTreeEventBus.emit(projectId.value, event);
+        }
+        return reply.status(204).send();
+      });
     },
   );
 }

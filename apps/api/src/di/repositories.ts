@@ -7,6 +7,7 @@ import {
   PrismaProjectMemberRepository,
   PrismaGitRepositoryRepository,
   PrismaGitOperationRepository,
+  PrismaProjectContentWrites,
   BackgroundFetchYieldingGitOperationRepository,
   PrismaTemplateRepository,
   PrismaAssetRepository,
@@ -46,6 +47,7 @@ export function createRepositories(prisma: PrismaClient): AppContainer['repos'] 
     // A member's pull/push/branch switch waits out a background remote refresh holding the project's
     // single operation slot instead of being refused by it.
     gitOperation: new BackgroundFetchYieldingGitOperationRepository(new PrismaGitOperationRepository(prisma)),
+    contentWrites: new PrismaProjectContentWrites(prisma),
     template: new PrismaTemplateRepository(prisma),
     asset: new PrismaAssetRepository(prisma),
     auditLog: new PrismaAuditLogRepository(prisma),

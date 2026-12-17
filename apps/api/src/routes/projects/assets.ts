@@ -18,6 +18,7 @@ import type { FileTreeEventDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { requestLogger } from '../../lib/request-logger';
+import { requireProjectMembership, writeProjectFiles } from '../../lib/git-write-lock';
 import { sanitizeContentDispositionFilename } from '../../lib/sanitize-filename';
 
 interface AssetContent {
@@ -78,45 +79,53 @@ export async function assetsRoutes(app: FastifyInstance): Promise<void> {
       const bytes = await data.toBuffer();
       const mimeType = MimeType.create(data.mimetype || 'application/octet-stream');
 
-      const useCase = new UploadAssetUseCase(
-        request.server.repos.projectMember,
-        request.server.repos.fileNode,
-        request.server.repos.asset,
-        request.server.repos.document,
-        request.server.stores.fileStore,
-        request.server.repos.systemSetting,
-        request.server.config.storage.maxUploadSizeBytes,
-        request.server.repos.auditLog,
-        requestLogger(request),
-      );
-
-      const result = await useCase.execute(actorId, projectId, parentId, data.filename, mimeType, bytes, requestContextFrom(request));
-
-      if (!result.success) {
-        if (result.error instanceof PermissionDeniedError) {
-          return reply.status(403).send({ error: { code: 'FORBIDDEN', message: result.error.message } });
-        }
-        if (result.error instanceof ValidationError) {
-          if (result.error.message.includes('MIME type')) {
-            return reply.status(415).send({ error: { code: 'UNSUPPORTED_MEDIA_TYPE', message: result.error.message } });
-          }
-          return reply.status(413).send({ error: { code: 'FILE_TOO_LARGE', message: 'File exceeds maximum permitted size' } });
-        }
-        if (result.error instanceof FileConflictError) {
-          return reply.status(409).send({ error: { code: 'CONFLICT', message: result.error.message } });
-        }
-        if (result.error instanceof FileNodeNotFoundError) {
-          return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Parent folder not found' } });
-        }
-        return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } });
+      // A non-member is refused before the write-lock is looked up, or its 409 would tell them about the project.
+      const membership = await requireProjectMembership(request, actorId, projectId);
+      if (!membership.success) {
+        return reply.status(403).send({ error: { code: 'FORBIDDEN', message: membership.error.message } });
       }
 
-      const event: FileTreeEventDto = { type: 'created', fileNodeId: result.value.fileNodeId.value, nodeType: 'file', name: data.filename, path: result.value.storagePath, parentId: request.query.parentId };
-      request.server.fileTreeEventBus.emit(projectId.value, event);
+      return writeProjectFiles(request, reply, projectId, async () => {
+        const useCase = new UploadAssetUseCase(
+          request.server.repos.projectMember,
+          request.server.repos.fileNode,
+          request.server.repos.asset,
+          request.server.repos.document,
+          request.server.stores.fileStore,
+          request.server.repos.systemSetting,
+          request.server.config.storage.maxUploadSizeBytes,
+          request.server.repos.auditLog,
+          requestLogger(request),
+        );
 
-      return reply.status(201).send({
-        assetId: result.value.fileNodeId.value,
-        storagePath: result.value.storagePath,
+        const result = await useCase.execute(actorId, projectId, parentId, data.filename, mimeType, bytes, requestContextFrom(request));
+
+        if (!result.success) {
+          if (result.error instanceof PermissionDeniedError) {
+            return reply.status(403).send({ error: { code: 'FORBIDDEN', message: result.error.message } });
+          }
+          if (result.error instanceof ValidationError) {
+            if (result.error.message.includes('MIME type')) {
+              return reply.status(415).send({ error: { code: 'UNSUPPORTED_MEDIA_TYPE', message: result.error.message } });
+            }
+            return reply.status(413).send({ error: { code: 'FILE_TOO_LARGE', message: 'File exceeds maximum permitted size' } });
+          }
+          if (result.error instanceof FileConflictError) {
+            return reply.status(409).send({ error: { code: 'CONFLICT', message: result.error.message } });
+          }
+          if (result.error instanceof FileNodeNotFoundError) {
+            return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Parent folder not found' } });
+          }
+          return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } });
+        }
+
+        const event: FileTreeEventDto = { type: 'created', fileNodeId: result.value.fileNodeId.value, nodeType: 'file', name: data.filename, path: result.value.storagePath, parentId: request.query.parentId };
+        request.server.fileTreeEventBus.emit(projectId.value, event);
+
+        return reply.status(201).send({
+          assetId: result.value.fileNodeId.value,
+          storagePath: result.value.storagePath,
+        });
       });
     },
   );

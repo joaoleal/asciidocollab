@@ -88,7 +88,7 @@ function pathsForSelection(plan: DiscardPlan, selected: readonly string[]): Resu
  * truth, overwriting the user's discarded live text with what was just restored. That is the
  * intended behavior, not a bug.
  *
- * From the moment files are touched the discard is a `DISCARD` operation of its own. It keeps the
+ * From before the changes are read again the discard is a `DISCARD` operation of its own. It keeps the
  * project locked until everything has arrived, and should that fail, or the process die, the git worker
  * finishes it ({@link DiscardChangesUseCase.resume}).
  */
@@ -194,14 +194,18 @@ export class DiscardChangesUseCase {
   private async discardWhileGuarded(
     input: DiscardChangesInput,
   ): Promise<Result<DiscardChangesResult, DomainError>> {
-    const reviewed = await this.reviewedPaths(input);
-    if (!reviewed.success) return reviewed;
-
+    // Begun before reading the changes again: from here on nobody else writes to the project, so what is
+    // discarded is what is compared with the reviewed list.
     const { id: operationId } = await this.gitOperationRepo.begin({
       projectId: input.projectId,
       kind: 'DISCARD',
       triggeredByUserId: input.actorId,
     });
+    const reviewed = await this.reviewedPaths(input);
+    if (!reviewed.success) {
+      await this.gitOperationRepo.transition(operationId, 'ABORTED');
+      return reviewed;
+    }
     const changeSet = await this.commandRunner.discardChanges(input.projectId, {
       paths: reviewed.value,
       fromCommit: input.fromCommit,

@@ -276,14 +276,18 @@ export class UndoPullUseCase {
       return { success: false, error: ChangedSinceOperationError.because('newer_operation') };
     }
 
-    const flushed = await this.writebackFlusher.flushPendingWritebacks(input.projectId, { forRunningGitAction: true });
-    if (!flushed.success) return { success: false, error: new ChangesNotSettledError() };
-
+    // Begun before looking at what the project holds: from here on nobody else writes to it, so what is
+    // found to be unchanged stays so.
     const { id: undoId } = await this.gitOperationRepo.begin({
       projectId: input.projectId,
       kind: 'UNDO_PULL',
       triggeredByUserId: input.actorId,
     });
+    const flushed = await this.writebackFlusher.flushPendingWritebacks(input.projectId, { forRunningGitAction: true });
+    if (!flushed.success) {
+      await this.gitOperationRepo.transition(undoId, 'ABORTED');
+      return { success: false, error: new ChangesNotSettledError() };
+    }
     const undone = await this.takeBack(input, operation, gitRepository, {});
     if (!undone.success) {
       if (undone.error instanceof LandingUnfinishedError) return undone;

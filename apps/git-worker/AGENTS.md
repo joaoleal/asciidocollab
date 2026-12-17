@@ -65,6 +65,13 @@ it would surface through `findActiveOperation` (the web's git-activity read) and
 `QUEUED → RUNNING` is `claimNextQueued`'s job, not `transition`'s, and a queued `FETCH` can go straight to `ABORTED`
 through `withdrawQueuedFetch`.
 
+**Other writers of the working tree (`ProjectContentWrites`):** the API and collab write the same files. Looking at the lock
+and writing afterwards leaves a gap, so a writer announces itself first and looks then, and git marks its operation
+active first and waits for announced writers then (`src/awaited-content-writes.ts`). In the API every route that writes
+project files goes through `writeProjectFiles` (`apps/api/src/lib/git-write-lock.ts`), which answers `409
+git_operation_in_progress`; add each new one to `apps/api/tests/routes/projects/writes-during-git.test.ts`. Undo and
+discard begin their operation BEFORE they compare what the project holds.
+
 **A worker may be replaced, so it asks before it writes (`src/claim.ts`):** claiming an operation gives it a fresh
 `claimId`; heartbeats and state changes name it, and fail for a worker whose operation was claimed again. A suspended
 worker does not notice that by itself, so all work runs under a `Claim` and every adapter that changes something

@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { DeleteFileUseCase, PermissionDeniedError } from '@asciidocollab/domain';
 import { fileTreeDeleteRoutes } from '../../src/routes/projects/file-tree-delete';
 import { decorateApp } from '../helpers/decorate-app';
+import { announcingNothing } from '../helpers/git-activity';
 
 jest.mock('../../src/plugins/require-auth', () => ({
   requireAuth: jest.fn((_request: unknown, _rep: unknown, done: () => void) => done()),
@@ -44,6 +45,7 @@ function buildTestServer(options: {
     collaborationSession: {
       isActive: jest.fn().mockResolvedValue(options.activeSession ?? false),
     },
+    contentWrites: { during: announcingNothing },
     gitOperation: {
       findActiveOperation: jest.fn().mockResolvedValue(
         options.activeGitOperation === undefined ? null : options.activeGitOperation,

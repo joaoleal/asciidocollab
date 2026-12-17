@@ -6,6 +6,7 @@ import {
   DocumentRepository,
   FileNodeRepository,
   GitContentChangeMonitor,
+  ProjectContentWrites,
   FilePath,
   ProjectId,
   YjsStateId,
@@ -37,7 +38,8 @@ const logger = pino();
  *
  * The files are also git's working tree. While git is at work in a project, only the Yjs state is
  * saved: writing the file then would put the old text back over what git just brought in. The file
- * waits until the git action has landed its result in the document, or is over.
+ * waits until the git action has landed its result in the document, or is over. Every file write is
+ * announced, so that git in turn waits for one that had begun before it.
  */
 export class PersistenceExtension implements HeldWritebacks {
   private readonly held = new Set<string>();
@@ -52,6 +54,7 @@ export class PersistenceExtension implements HeldWritebacks {
    * @param documentRepo - Finds the document behind a room.
    * @param fileNodeRepo - Finds the document's current path.
    * @param gitActivity - Tells whether git is at work in a project's files; left out where none can be.
+   * @param contentWrites - Announces file writes to git; left out where none can be at work.
    */
   constructor(
     private readonly yjsStateStore: YjsStateStore,
@@ -59,6 +62,7 @@ export class PersistenceExtension implements HeldWritebacks {
     private readonly documentRepo: DocumentRepository,
     private readonly fileNodeRepo: FileNodeRepository,
     private readonly gitActivity?: GitContentChangeMonitor,
+    private readonly contentWrites?: ProjectContentWrites,
   ) {}
 
   private async resolveFilePath(yjsStateId: YjsStateId): Promise<FilePath | null> {
@@ -113,13 +117,12 @@ export class PersistenceExtension implements HeldWritebacks {
       const state = Buffer.from(Y.encodeStateAsUpdate(document));
       await this.yjsStateStore.save(projectId, yjsStateId, state);
 
-      if (await this.gitIsAtWorkIn(projectId)) {
-        this.hold(documentName);
-        return;
-      }
-      this.held.delete(documentName);
-      const content = Buffer.from(document.getText('codemirror').toString(), 'utf8');
-      await this.projectFileStore.write(projectId, filePath, content);
+      const isWritten = await this.unlessGitIsAtWork(projectId, async () => {
+        this.held.delete(documentName);
+        const content = Buffer.from(document.getText('codemirror').toString(), 'utf8');
+        await this.projectFileStore.write(projectId, filePath, content);
+      });
+      if (!isWritten) this.hold(documentName);
     });
   }
 
@@ -179,6 +182,26 @@ export class PersistenceExtension implements HeldWritebacks {
     }
   }
 
+  /** Writes files unless git is at work in them. Returns whether it did. */
+  private async unlessGitIsAtWork(projectId: ProjectId, write: () => Promise<void>): Promise<boolean> {
+    let hasLooked = false;
+    const lookAndWrite = async (): Promise<boolean> => {
+      hasLooked = true;
+      if (await this.gitIsAtWorkIn(projectId)) return false;
+      await write();
+      return true;
+    };
+    if (this.contentWrites === undefined) return lookAndWrite();
+    try {
+      return await this.contentWrites.during(projectId, lookAndWrite);
+    } catch (error) {
+      if (hasLooked) throw error;
+      // As below: that git can not be told is no reason to lose the text.
+      logger.warn({ err: error, projectId: projectId.value }, 'Could not announce a write; saving the file');
+      return lookAndWrite();
+    }
+  }
+
   private async gitIsAtWorkIn(projectId: ProjectId): Promise<boolean> {
     try {
       return (await this.gitActivity?.isChangingContent(projectId)) === true;
@@ -209,7 +232,7 @@ export class PersistenceExtension implements HeldWritebacks {
   private async writeWhatMayBeWritten(): Promise<void> {
     const projects = new Set([...this.held].map((room) => parseRoomName(room).projectId.value));
     for (const projectId of projects) {
-      if (!(await this.gitIsAtWorkIn(ProjectId.create(projectId)))) await this.writeHeld(projectId);
+      await this.unlessGitIsAtWork(ProjectId.create(projectId), () => this.writeHeld(projectId));
     }
   }
 }

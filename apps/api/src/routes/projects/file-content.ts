@@ -15,6 +15,7 @@ import type { CollabDocumentInfo } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { logAuthorizationDenial } from '../audit-log-denial';
 import { requestLogger } from '../../lib/request-logger';
+import { requireProjectMembership, writeProjectFiles } from '../../lib/git-write-lock';
 
 /** Registers GET and PUT routes for reading/writing file content. */
 export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
@@ -137,37 +138,45 @@ export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
         ? rawBody
         : Buffer.from(typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody));
 
-      const useCase = new SaveDocumentContentUseCase(
-        request.server.repos.projectMember,
-        request.server.repos.fileNode,
-        request.server.repos.document,
-        request.server.stores.fileStore,
-        request.server.repos.collaborationSession,
-      );
-
-      const result = await useCase.execute(actorId, projectId, fileNodeId, content);
-
-      if (!result.success) {
-        if (result.error instanceof ActiveCollaborationSessionError) {
-          return reply.status(409).send({ error: { code: 'CONFLICT', message: 'This file is currently being edited by active collaborators. Please try again later.' } });
-        }
-        if (result.error instanceof PermissionDeniedError) {
-          return reply.status(403).send({ error: { code: 'FORBIDDEN', message: result.error.message } });
-        }
-        if (result.error instanceof FileNodeNotFoundError) {
-          return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'File not found' } });
-        }
-        return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } });
+      // A non-member is refused before the write-lock is looked up, or its 409 would tell them about the project.
+      const membership = await requireProjectMembership(request, actorId, projectId);
+      if (!membership.success) {
+        return reply.status(403).send({ error: { code: 'FORBIDDEN', message: membership.error.message } });
       }
 
-      // A save changes a file's persisted content — tell any open dependent documents to refresh so a
-      // sessionless (or session) save propagates without a reconnect or a structural file event.
-      request.server.fileTreeEventBus.emit(projectId.value, {
-        type: 'content-changed',
-        fileNodeId: fileNodeId.value,
-      });
+      return writeProjectFiles(request, reply, projectId, async () => {
+        const useCase = new SaveDocumentContentUseCase(
+          request.server.repos.projectMember,
+          request.server.repos.fileNode,
+          request.server.repos.document,
+          request.server.stores.fileStore,
+          request.server.repos.collaborationSession,
+        );
 
-      return reply.status(204).header('ETag', `"${result.value.contentId}"`).send();
+        const result = await useCase.execute(actorId, projectId, fileNodeId, content);
+
+        if (!result.success) {
+          if (result.error instanceof ActiveCollaborationSessionError) {
+            return reply.status(409).send({ error: { code: 'CONFLICT', message: 'This file is currently being edited by active collaborators. Please try again later.' } });
+          }
+          if (result.error instanceof PermissionDeniedError) {
+            return reply.status(403).send({ error: { code: 'FORBIDDEN', message: result.error.message } });
+          }
+          if (result.error instanceof FileNodeNotFoundError) {
+            return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'File not found' } });
+          }
+          return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } });
+        }
+
+        // A save changes a file's persisted content — tell any open dependent documents to refresh so a
+        // sessionless (or session) save propagates without a reconnect or a structural file event.
+        request.server.fileTreeEventBus.emit(projectId.value, {
+          type: 'content-changed',
+          fileNodeId: fileNodeId.value,
+        });
+
+        return reply.status(204).header('ETag', `"${result.value.contentId}"`).send();
+      });
     },
   );
 }

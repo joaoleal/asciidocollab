@@ -3,6 +3,7 @@ import { useState, useCallback } from 'react';
 import { walkEntries } from '../lib/fs-entry-walker';
 import { uploadAsset } from '../lib/api/assets';
 import { createFolder, FileTreeApiError } from '../lib/api/file-tree';
+import { isRefusedDuringGit, REFUSED_DURING_GIT_MESSAGE } from '../lib/git/refused-during-git';
 
 /** Status of a single upload item in the progress panel. */
 export type UploadItemStatus = 'pending' | 'uploading' | 'done' | 'error';
@@ -19,6 +20,11 @@ export interface UploadProgress {
   status: UploadItemStatus;
   /** Error message if status is 'error'. */
   errorMessage?: string;
+}
+
+function uploadFailureMessage(error: unknown): string {
+  if (isRefusedDuringGit(error)) return REFUSED_DURING_GIT_MESSAGE;
+  return error instanceof Error ? error.message : 'Upload failed';
 }
 
 /** React hook that handles drag-and-drop file uploads into a project folder. */
@@ -56,7 +62,7 @@ export function useDropUpload(targetFolderId: string, projectId: string, onCompl
         folderCache.set(folderPath, result.fileNodeId);
         return result.fileNodeId;
       } catch (error) {
-        if (error instanceof FileTreeApiError && error.status === 409) {
+        if (error instanceof FileTreeApiError && error.status === 409 && !isRefusedDuringGit(error)) {
           const resolvedId = error.existingFileNodeId ?? parentId;
           folderCache.set(folderPath, resolvedId);
           return resolvedId;
@@ -73,8 +79,15 @@ export function useDropUpload(targetFolderId: string, projectId: string, onCompl
         folderPaths.add(parts.slice(0, index).join('/'));
       }
     }
-    for (const folderPath of [...folderPaths].toSorted()) {
-      await getOrCreateFolder(folderPath);
+    try {
+      for (const folderPath of [...folderPaths].toSorted()) {
+        await getOrCreateFolder(folderPath);
+      }
+    } catch (error) {
+      // Without its folders nothing can be uploaded to the right place.
+      const errorMessage = uploadFailureMessage(error);
+      setProgress((previous) => previous.map((item) => ({ ...item, status: 'error', errorMessage })));
+      throw error;
     }
 
     // Upload files
@@ -90,8 +103,7 @@ export function useDropUpload(targetFolderId: string, projectId: string, onCompl
         await uploadAsset(projectId, parentId, file);
         updateItem(item.id, { status: 'done' });
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Upload failed';
-        updateItem(item.id, { status: 'error', errorMessage: message });
+        updateItem(item.id, { status: 'error', errorMessage: uploadFailureMessage(error) });
       }
     }
 

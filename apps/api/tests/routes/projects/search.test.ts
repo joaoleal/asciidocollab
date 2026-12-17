@@ -5,6 +5,7 @@ import { ProjectId, FileNodeId, FileNode, FileNodeType, FilePath, ProjectNotFoun
 import { Re2RegexEngine } from '@asciidocollab/infrastructure';
 import { projectSearchRoutes } from '../../../src/routes/projects/search';
 import { decorateApp } from '../../helpers/decorate-app';
+import { gitActivity } from '../../helpers/git-activity';
 
 jest.mock('../../../src/plugins/require-auth', () => ({
   requireAuth: jest.fn((_request: unknown, _rep: unknown, done: () => void) => done()),
@@ -53,6 +54,7 @@ async function buildServer(options: ServerOptions = {}): Promise<FastifyInstance
     },
   });
   decorateApp(app, 'repos', {
+    ...gitActivity(),
     projectMember: { findByCompositeKey: jest.fn(async () => (isMember ? { role: { value: options.role ?? 'viewer' } } : null)) },
     fileNode: { findByProjectId: jest.fn(async () => nodes()) },
     document: { findByFileNodeId: jest.fn(async () => null) },

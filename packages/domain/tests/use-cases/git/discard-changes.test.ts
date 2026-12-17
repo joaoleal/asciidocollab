@@ -318,6 +318,13 @@ describe('DiscardChangesUseCase — only what the user reviewed is ever discarde
   test('pending live edits are landed before the list is compared, and a failure to land them refuses', async () => {
     const harness = await buildHarness();
     const input = await reviewed(harness);
+    const activeDuringFlush: (string | undefined)[] = [];
+    const flush = harness.flusher.flushPendingWritebacks.bind(harness.flusher);
+    harness.flusher.flushPendingWritebacks = async (projectId, options) => {
+      const active = await harness.gitOperationRepo.findActiveOperation(projectId);
+      activeDuringFlush.push(active?.kind);
+      return flush(projectId, options);
+    };
     harness.flusher.failNext(new Error('collaboration server unreachable'));
 
     const result = await harness.useCase.execute(input);
@@ -325,6 +332,9 @@ describe('DiscardChangesUseCase — only what the user reviewed is ever discarde
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(ChangesNotSettledError);
     expect(harness.commandRunner.discardChangesCalls).toHaveLength(0);
+    // The project is locked while its changes are compared with the list, and free again after the refusal.
+    expect(activeDuringFlush).toEqual(['DISCARD']);
+    expect(await harness.gitOperationRepo.findActiveOperation(input.projectId)).toBeNull();
     expect(harness.flusher.flushedProjects).toHaveLength(2);
     // The preview must not write while somebody else's git action runs; the discard holds the project.
     expect(harness.flusher.forRunningGitAction).toEqual([false, true]);

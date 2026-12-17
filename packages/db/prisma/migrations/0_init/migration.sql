@@ -258,6 +258,15 @@ CREATE TABLE "GitProjectLock" (
 );
 
 -- CreateTable
+CREATE TABLE "ProjectContentWrite" (
+    "id" UUID NOT NULL,
+    "projectId" UUID NOT NULL,
+    "expiresAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "ProjectContentWrite_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
 CREATE TABLE "AuditLog" (
     "id" UUID NOT NULL,
     "userId" UUID,
@@ -500,6 +509,9 @@ CREATE UNIQUE INDEX "GitCredential_projectId_key" ON "GitCredential"("projectId"
 -- CreateIndex
 CREATE INDEX "GitOperation_projectId_idx" ON "GitOperation"("projectId");
 
+-- CreateIndex
+CREATE INDEX "ProjectContentWrite_projectId_idx" ON "ProjectContentWrite"("projectId");
+
 -- Enforces "at most one active GitOperation per project" (single-flight guard + write-lock) at the
 -- database level: a partial UNIQUE index on projectId, scoped to the non-terminal states. Prisma
 -- 7.9's schema DSL cannot express a partial UNIQUE index (`@@index(..., where: ...)` needs the
@@ -670,6 +682,9 @@ ALTER TABLE "GitConflict" ADD CONSTRAINT "GitConflict_operationId_fkey" FOREIGN 
 
 -- AddForeignKey
 ALTER TABLE "GitProjectLock" ADD CONSTRAINT "GitProjectLock_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ProjectContentWrite" ADD CONSTRAINT "ProjectContentWrite_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "AuditLog" ADD CONSTRAINT "AuditLog_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;

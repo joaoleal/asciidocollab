@@ -10,6 +10,7 @@ import {
 } from '@asciidocollab/domain';
 import { projectRefactoringRoutes } from '../../../src/routes/projects/refactoring';
 import { decorateApp } from '../../helpers/decorate-app';
+import { gitActivity } from '../../helpers/git-activity';
 
 jest.mock('../../../src/plugins/require-auth', () => ({
   requireAuth: jest.fn((_request: unknown, _rep: unknown, done: () => void) => done()),
@@ -58,6 +59,7 @@ async function buildServer(options: ServerOptions = {}): Promise<{ app: FastifyI
     },
   });
   decorateApp(app, 'repos', {
+    ...gitActivity(),
     projectMember: {
       findByCompositeKey: jest.fn(async () => (role === null ? null : { role: { value: role } })),
     },

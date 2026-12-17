@@ -8,6 +8,7 @@ import {
 } from '@asciidocollab/domain';
 import { fileContentRoutes } from '../../src/routes/projects/file-content';
 import { decorateApp } from '../helpers/decorate-app';
+import { gitActivity } from '../helpers/git-activity';
 
 jest.mock('../../src/plugins/require-auth', () => ({
   requireAuth: jest.fn((_request: unknown, _rep: unknown, done: () => void) => done()),
@@ -25,6 +26,8 @@ const YJS_STATE_ID = '880e8400-e29b-41d4-a716-446655440006';
 function buildTestServer(options: { contentId?: string; activeSession?: boolean } = {}) {
   const app = Fastify();
   decorateApp(app, 'repos', {
+    ...gitActivity(),
+    auditLog: { save: jest.fn() },
     projectMember: { findByCompositeKey: jest.fn().mockResolvedValue({ role: { value: 'viewer' } }) },
     fileNode: { findById: jest.fn().mockResolvedValue({ projectId: { value: PROJECT_ID }, path: { value: '/test.adoc' } }) },
     document: {
@@ -277,6 +280,8 @@ describe('PUT /projects/:projectId/files/:fileNodeId/content', () => {
 
     const app = Fastify();
     decorateApp(app, 'repos', {
+      ...gitActivity(),
+    auditLog: { save: jest.fn() },
       projectMember: { findByCompositeKey: jest.fn().mockResolvedValue({ role: { value: 'viewer' } }) },
       fileNode: { findById: jest.fn().mockResolvedValue({ projectId: { value: PROJECT_ID }, path: { value: '/test.adoc' } }) },
       document: {

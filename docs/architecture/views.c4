@@ -556,8 +556,8 @@ views {
   view domainGit {
     title 'Level 3 — Domain: git'
     description '''
-      The git use cases and their ports. The content change monitor is used by
-      the collaboration server, not by a use case.
+      The git use cases and their ports. What keeps git and other writers
+      apart is used by the apps, not by a use case.
     '''
 
     include

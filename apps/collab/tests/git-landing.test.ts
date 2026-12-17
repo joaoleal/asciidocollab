@@ -216,3 +216,69 @@ describe('flushing while git is at work', () => {
     }
   });
 });
+
+/** Records the order in which a write is announced, git is looked up, and the file is written. */
+async function recordedDocument(options: { gitAtWork?: boolean; announcingFails?: boolean } = {}) {
+  const steps: string[] = [];
+  const fixture = await persistedDocumentFixture(
+    {
+      isChangingContent: async () => {
+        steps.push('looked');
+        return options.gitAtWork === true;
+      },
+    },
+    {
+      async during(_projectId, write) {
+        if (options.announcingFails) throw new Error('the database is away');
+        steps.push('announced');
+        const result = await write();
+        steps.push('over');
+        return result;
+      },
+      areFinished: async () => true,
+    },
+  );
+  const write = fixture.fileStore.write.bind(fixture.fileStore);
+  fixture.fileStore.write = async (...content) => {
+    steps.push('written');
+    return write(...content);
+  };
+  return { ...fixture, steps };
+}
+
+describe('telling git about a write to the file', () => {
+  it('announces it before looking whether git is at work, until the file is written', async () => {
+    const project = await recordedDocument();
+    try {
+      await editInSession(project.server, project.roomName, (text) => text.insert(0, BEFORE));
+
+      expect(project.steps.slice(0, 4)).toEqual(['announced', 'looked', 'written', 'over']);
+    } finally {
+      await project.cleanup();
+    }
+  });
+
+  it('is over without a write when git is at work, and the text waits', async () => {
+    const project = await recordedDocument({ gitAtWork: true });
+    try {
+      await editInSession(project.server, project.roomName, (text) => text.insert(0, BEFORE));
+
+      expect(project.steps.slice(0, 3)).toEqual(['announced', 'looked', 'over']);
+      expect(await project.fileStore.read(project.projectId, INTRO)).toBeNull();
+      expect(await project.persistedText()).toBe(BEFORE);
+    } finally {
+      await project.cleanup();
+    }
+  });
+
+  it('saves the text also when git can not be told', async () => {
+    const project = await recordedDocument({ announcingFails: true });
+    try {
+      await editInSession(project.server, project.roomName, (text) => text.insert(0, BEFORE));
+
+      expect(await project.fileText('/intro.adoc')).toBe(BEFORE);
+    } finally {
+      await project.cleanup();
+    }
+  });
+});

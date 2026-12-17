@@ -19,6 +19,7 @@ import type { SearchMode, SearchResultDto, ReplaceScope, ReplaceResultDto } from
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { requestLogger } from '../../lib/request-logger';
+import { requireProjectMembership, writeProjectFiles } from '../../lib/git-write-lock';
 
 /** Body of the project-wide search request (the `SearchQueryDto` wire shape). */
 interface SearchRequestBody {
@@ -229,37 +230,45 @@ export async function projectSearchRoutes(app: FastifyInstance): Promise<void> {
       const actorId = UserId.create(getAuthenticatedUserId(request));
       const projectId = ProjectId.create(request.params.projectId);
 
-      const useCase = new ReplaceProjectContentUseCase(
-        request.server.repos.projectMember,
-        request.server.repos.fileNode,
-        request.server.stores.fileStore,
-        request.server.repos.auditLog,
-        // The untrusted regex pattern runs ONLY on this injected engine (RE2 in production —
-        // linear-time, ReDoS-safe); see toDomainQuery for the rationale.
-        request.server.stores.regexEngine,
-        request.server.stores.structuredCollaborativeEditor,
-        request.server.repos.document,
-        requestLogger(request),
-      );
-
-      const result = await useCase.execute(
-        actorId,
-        projectId,
-        toReplaceInput(request.body),
-        requestContextFrom(request),
-      );
-
-      if (!result.success) {
-        if (result.error instanceof PermissionDeniedError) {
-          return reply.status(403).send({ error: { code: 'FORBIDDEN', message: result.error.message } });
-        }
-        if (result.error instanceof ValidationError) {
-          return reply.status(400).send({ error: { code: 'INVALID_PATTERN', message: result.error.message } });
-        }
-        return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'Failed to replace project content' } });
+      // A non-member is refused before the write-lock is looked up, or its 409 would tell them about the project.
+      const membership = await requireProjectMembership(request, actorId, projectId);
+      if (!membership.success) {
+        return reply.status(403).send({ error: { code: 'FORBIDDEN', message: membership.error.message } });
       }
 
-      return reply.status(200).send({ data: toReplaceResultDto(result.value) });
+      return writeProjectFiles(request, reply, projectId, async () => {
+        const useCase = new ReplaceProjectContentUseCase(
+          request.server.repos.projectMember,
+          request.server.repos.fileNode,
+          request.server.stores.fileStore,
+          request.server.repos.auditLog,
+          // The untrusted regex pattern runs ONLY on this injected engine (RE2 in production —
+          // linear-time, ReDoS-safe); see toDomainQuery for the rationale.
+          request.server.stores.regexEngine,
+          request.server.stores.structuredCollaborativeEditor,
+          request.server.repos.document,
+          requestLogger(request),
+        );
+
+        const result = await useCase.execute(
+          actorId,
+          projectId,
+          toReplaceInput(request.body),
+          requestContextFrom(request),
+        );
+
+        if (!result.success) {
+          if (result.error instanceof PermissionDeniedError) {
+            return reply.status(403).send({ error: { code: 'FORBIDDEN', message: result.error.message } });
+          }
+          if (result.error instanceof ValidationError) {
+            return reply.status(400).send({ error: { code: 'INVALID_PATTERN', message: result.error.message } });
+          }
+          return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'Failed to replace project content' } });
+        }
+
+        return reply.status(200).send({ data: toReplaceResultDto(result.value) });
+      });
     },
   );
 }
