@@ -6,6 +6,7 @@ import {
   YjsStateId,
   computeMatches,
   selectSpans,
+  withUnixLineEndings,
   type ContentReplacement,
   type YjsStateStore,
   type RegexEngine,
@@ -14,6 +15,7 @@ import {
   type ReplaceSelection,
 } from '@asciidocollab/domain';
 import { carryOver, holdsChange } from './carry-over.js';
+import { rememberLineEnding } from './line-endings.js';
 
 /** The Y.Text name the CodeMirror binding (and persistence) uses for document content. */
 const CODEMIRROR_TEXT = 'codemirror';
@@ -70,6 +72,18 @@ export interface HeldWritebacks {
   writeHeld(projectId: string, documentName?: string): Promise<void>;
 }
 
+/** Knows the files behind the documents, as far as their line endings go. */
+export interface FileTexts {
+  /**
+   * The text a room's file will hold once the document is written to it.
+   *
+   * @param documentName - The room.
+   * @param document - Its document, live or as it was saved.
+   * @returns The document's text with the file's line endings.
+   */
+  fileText(documentName: string, document: Y.Doc): Promise<string>;
+}
+
 /** A request to read the live text of one collaborative document. */
 export interface ReadContentRequest {
   /** Project that owns the document. */
@@ -83,7 +97,8 @@ export interface ReadContentRequest {
  * transaction. Every occurrence of each `find` is replaced; the string is re-read after each
  * splice so offsets stay valid, and the scan resumes past the inserted text so a `replace` that
  * contains `find` cannot loop forever. A `find` that is absent (or equal to `replace`, or empty)
- * is skipped — making the operation a safe no-op when the live text has already diverged.
+ * is skipped — making the operation a safe no-op when the live text has already diverged. Line
+ * breaks in the deltas count as `\n`, the only one a document holds.
  *
  * @param ytext - The Y.Text to mutate.
  * @param replacements - The deltas to apply.
@@ -94,7 +109,9 @@ export function applyReplacementsToYText(
   replacements: ReadonlyArray<ContentReplacement>,
 ): number {
   let applied = 0;
-  for (const { find, replace } of replacements) {
+  for (const replacement of replacements) {
+    const find = withUnixLineEndings(replacement.find);
+    const replace = withUnixLineEndings(replacement.replace);
     if (find.length === 0 || find === replace) continue;
     let searchFrom = 0;
     for (;;) {
@@ -185,7 +202,8 @@ const landedChanges = new WeakMap<object, Map<string, string>>();
  *
  * Git takes its time, and people go on typing. With `request.base` only the difference between it and
  * `request.content` is applied (see {@link carryOver}), so that what was typed since git read the
- * document stays. Landing the same change again, as a retried operation does, changes nothing more.
+ * document stays. The document takes over the line endings of what is landed, for its file; in the text
+ * itself every line break is `\n`. Landing the same change again, as a retried operation does, changes nothing more.
  *
  * @param hocuspocus - The Hocuspocus instance owning the live documents.
  * @param request - The document identity, the target content, and what it was made from.
@@ -196,7 +214,8 @@ export async function replaceDocumentContent(
   request: ApplyFullContentRequest,
   heldWritebacks?: HeldWritebacks,
 ): Promise<void> {
-  const { base, content } = request;
+  const content = withUnixLineEndings(request.content);
+  const base = request.base === undefined ? undefined : withUnixLineEndings(request.base);
   const roomName = `${request.projectId}/${request.yjsStateId}`;
   // Nobody has typed into a room that is closed and has nothing waiting for git. If it differs from the
   // base all the same, its stored state is older than the file, and that is not an edit to keep.
@@ -210,6 +229,7 @@ export async function replaceDocumentContent(
     await connection.transact((document) => {
       const text = document.getText(CODEMIRROR_TEXT);
       const live = text.toString();
+      rememberLineEnding(document, request.content);
       if (base === undefined || !mayHoldEdits) {
         replaceTextMinimalDiff(text, content);
       } else if (landed.get(roomName) !== change || !holdsChange(base, content, live)) {
@@ -299,7 +319,8 @@ export async function applyStructuredReplacementToDocument(
  *   authoritative state `openDirectConnection` would have loaded, but without opening the room (and
  *   so without the store-on-disconnect writeback that a dormant-room open + disconnect would force).
  *
- * Unlike the plain-text file store, both paths reflect edits that have not yet been written back.
+ * Unlike the plain-text file store, both paths reflect edits that have not yet been written back. The
+ * text has the line endings of the file, so that whoever saves, copies or downloads it changes none.
  * Returns null when there is NO live source — a dormant room with no persisted Yjs state yet (such
  * as a document that has a record but was never actually opened/edited). That is not an error: the
  * caller falls back to the authoritative file store for such files.
@@ -307,24 +328,26 @@ export async function applyStructuredReplacementToDocument(
  * @param hocuspocus - The Hocuspocus instance owning the live documents (its `documents` map).
  * @param yjsStateStore - Store used to load the persisted Yjs state for a dormant room.
  * @param request - The document identity to read.
+ * @param fileTexts - Gives a document's text the line endings of its file.
  * @returns The current document text, or null when no live source exists for it.
  */
 export async function readDocumentContent(
   hocuspocus: Pick<Hocuspocus, 'documents'>,
   yjsStateStore: YjsStateStore,
   request: ReadContentRequest,
+  fileTexts: FileTexts,
 ): Promise<string | null> {
   const roomName = `${request.projectId}/${request.yjsStateId}`;
 
   const loaded = hocuspocus.documents.get(roomName);
-  if (loaded) return loaded.getText(CODEMIRROR_TEXT).toString();
+  if (loaded) return fileTexts.fileText(roomName, loaded);
 
   const state = await yjsStateStore.load(ProjectId.create(request.projectId), YjsStateId.create(request.yjsStateId));
   if (!state) return null;
   const document = new Y.Doc();
   try {
     Y.applyUpdate(document, state);
-    return document.getText(CODEMIRROR_TEXT).toString();
+    return await fileTexts.fileText(roomName, document);
   } finally {
     document.destroy();
   }

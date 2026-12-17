@@ -20,9 +20,7 @@ const CODEMIRROR_TEXT = 'codemirror';
  * `state.doc.lineAt(pos).number` — which is what captured the hint in the first place, so the
  * refreshed value stays on the same scale as an anchor created in the browser. An offset landing on a
  * `\n` belongs to the line that newline TERMINATES, and an out-of-range offset is clamped into the
- * document. Line breaks are `\n` (and therefore `\r\n`, which contains one); a document using a LONE
- * `\r` as its terminator would count as a single line here where CodeMirror splits it, which no
- * editor-authored content produces. Linear-time, no regex.
+ * document. `\n` is the only line break a shared document holds. Linear-time, no regex.
  *
  * @param text - The full document text.
  * @param offset - A character offset into `text`.

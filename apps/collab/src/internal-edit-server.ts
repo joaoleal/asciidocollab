@@ -12,6 +12,7 @@ import {
   replaceDocumentContent,
   type ApplyEditsRequest,
   type ApplyFullContentRequest,
+  type FileTexts,
   type HeldWritebacks,
   type ReadContentRequest,
   type StructuredApplyRequest,
@@ -400,6 +401,8 @@ export interface InternalEditServerOptions {
   yjsStateStore: YjsStateStore;
   /** The file writes that wait while git is at work, which a landing and git's own flush make at once. */
   heldWritebacks?: HeldWritebacks;
+  /** Gives the text the read endpoint answers with the line endings of its file. */
+  fileTexts: FileTexts;
   /** Linear-time (RE2) engine used by the structured-apply endpoint to re-match a regex query. */
   regexEngine: RegexEngine;
   /** Interface to bind to — defaults to loopback for safety. */
@@ -428,7 +431,7 @@ export function startInternalEditServer(options: InternalEditServerOptions): Pro
     applyStructuredReplacement: (request) =>
       applyStructuredReplacementToDocument(options.hocuspocus, options.regexEngine, request),
     applyFullContent: (request) => replaceDocumentContent(options.hocuspocus, request, options.heldWritebacks),
-    readContent: (request) => readDocumentContent(options.hocuspocus, options.yjsStateStore, request),
+    readContent: (request) => readDocumentContent(options.hocuspocus, options.yjsStateStore, request, options.fileTexts),
     flushWritebacks: (request) => flushProjectWritebacks(options.hocuspocus, request, options.heldWritebacks),
     ...(options.secret ? { secret: options.secret } : {}),
     logger: options.logger,

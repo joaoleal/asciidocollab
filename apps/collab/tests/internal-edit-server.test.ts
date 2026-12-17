@@ -152,6 +152,9 @@ function fakeHocuspocus(initial = 'a', loadedRooms: Map<string, Y.Doc> = new Map
   return { openDirectConnection: jest.fn().mockResolvedValue(connection), documents: loadedRooms } as never;
 }
 
+/** Stands in for the files: all of them have `\n` line breaks. */
+const plainTexts = { fileText: async (_room: string, document: Y.Doc) => document.getText('codemirror').toString() };
+
 describe('parseApplyEditsBody', () => {
   const valid = JSON.stringify({
     projectId: PROJECT_ID,
@@ -372,6 +375,7 @@ describe('internal edit server (HTTP)', () => {
     server = await startInternalEditServer({
       hocuspocus: fakeHocuspocus(),
       yjsStateStore: fakeStateStore(),
+      fileTexts: plainTexts,
       regexEngine,
       host: '127.0.0.1',
       port: 0,
@@ -524,6 +528,7 @@ describe('internal edit server (HTTP)', () => {
       startInternalEditServer({
         hocuspocus: fakeHocuspocus(),
         yjsStateStore: fakeStateStore(),
+        fileTexts: plainTexts,
         regexEngine,
         host: '127.0.0.1',
         port: inUsePort,
@@ -540,6 +545,7 @@ describe('internal edit server (HTTP)', () => {
     server = await startInternalEditServer({
       hocuspocus: fakeHocuspocus('a', rooms),
       yjsStateStore: fakeStateStore(),
+      fileTexts: plainTexts,
       regexEngine,
       host: '127.0.0.1',
       port: 0,
@@ -564,7 +570,7 @@ describe('internal edit server (HTTP)', () => {
   it('returns 500 when applying the edits throws', async () => {
     // openDirectConnection rejects → applyEditsToDocument throws → 500 (no secret required here).
     const hocuspocus = { openDirectConnection: jest.fn().mockRejectedValue(new Error('room boom')), documents: new Map() } as never;
-    server = await startInternalEditServer({ hocuspocus, yjsStateStore: fakeStateStore(), regexEngine, host: '127.0.0.1', port: 0, logger: silentLogger });
+    server = await startInternalEditServer({ hocuspocus, yjsStateStore: fakeStateStore(), fileTexts: plainTexts, regexEngine, host: '127.0.0.1', port: 0, logger: silentLogger });
     await waitListening(server);
     const address = server.address() as AddressInfo;
     const response = await fetch(`http://127.0.0.1:${address.port}${APPLY_EDITS_PATH}`, { method: 'POST', body });
@@ -927,6 +933,7 @@ describe('startInternalEditServer wiring', () => {
     const server = await startInternalEditServer({
       hocuspocus: fakeHocuspocus(),
       yjsStateStore: fakeStateStore(),
+      fileTexts: plainTexts,
       regexEngine,
       host: '127.0.0.1',
       port: 0,
@@ -960,6 +967,7 @@ describe('startInternalEditServer wiring', () => {
       const server = await startInternalEditServer({
         hocuspocus: collab.hocuspocus,
         yjsStateStore: fakeStateStore(),
+        fileTexts: plainTexts,
         regexEngine,
         host: '127.0.0.1',
         port: 0,
@@ -992,6 +1000,7 @@ describe('startInternalEditServer wiring', () => {
       started = startInternalEditServer({
         hocuspocus: fakeHocuspocus(),
         yjsStateStore: fakeStateStore(),
+        fileTexts: plainTexts,
         regexEngine,
         host: '127.0.0.1',
         port: 0,

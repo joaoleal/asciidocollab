@@ -69,6 +69,7 @@ export async function persistedDocumentFixture(gitActivity?: GitContentChangeMon
   return {
     server,
     persistence,
+    yjsStateStore,
     projectId,
     yjsStateId,
     roomName,

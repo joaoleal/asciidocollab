@@ -551,6 +551,9 @@ function encodeText(text: string): Buffer {
   return Buffer.from(Y.encodeStateAsUpdate(document));
 }
 
+/** Stands in for the files: all of them have `\n` line breaks. */
+const plainTexts = { fileText: async (_room: string, document: Y.Doc) => document.getText('codemirror').toString() };
+
 describe('readDocumentContent', () => {
   const PROJECT_ID = '770e8400-e29b-41d4-a716-446655440003';
   const YJS_STATE_ID = '11111111-e29b-41d4-a716-446655440111';
@@ -563,7 +566,7 @@ describe('readDocumentContent', () => {
     const hocuspocus = { documents: new Map([[ROOM, document]]) } as never;
     const store = fakeStateStore(null);
 
-    const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID });
+    const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID }, plainTexts);
 
     expect(content).toBe(seed);
     expect(store.load).not.toHaveBeenCalled(); // loaded room → no state-store read, no writeback
@@ -574,7 +577,7 @@ describe('readDocumentContent', () => {
     const hocuspocus = { documents: new Map() } as never; // room not loaded
     const store = fakeStateStore(encodeText(seed));
 
-    const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID });
+    const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID }, plainTexts);
 
     expect(content).toBe(seed);
     expect(store.load).toHaveBeenCalledTimes(1);
@@ -589,7 +592,7 @@ describe('readDocumentContent', () => {
     const destroy = jest.spyOn(Y.Doc.prototype, 'destroy');
 
     try {
-      const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID });
+      const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID }, plainTexts);
 
       expect(content).toBe(seed);
       // The scratch document is per-read: leaving it alive leaks a Y.Doc on every dormant read.
@@ -602,7 +605,7 @@ describe('readDocumentContent', () => {
   it('returns null when a dormant room has no persisted state (caller falls back to the file store)', async () => {
     const hocuspocus = { documents: new Map() } as never;
     const store = fakeStateStore(null);
-    const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID });
+    const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID }, plainTexts);
     expect(content).toBeNull();
   });
 });

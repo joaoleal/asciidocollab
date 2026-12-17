@@ -53,6 +53,7 @@ async function main() {
     hocuspocus: server.hocuspocus,
     yjsStateStore: root.yjsStateStore,
     heldWritebacks: root.persistenceExtension,
+    fileTexts: root.persistenceExtension,
     regexEngine: root.regexEngine,
     host: config.get('internalEditHost'),
     port: config.get('internalEditPort'),

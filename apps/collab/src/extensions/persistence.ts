@@ -10,8 +10,10 @@ import {
   FilePath,
   ProjectId,
   YjsStateId,
+  restoreLineEndings,
 } from '@asciidocollab/domain';
-import type { HeldWritebacks } from '../apply-edits.js';
+import type { FileTexts, HeldWritebacks } from '../apply-edits.js';
+import { rememberedLineEnding, seedFromFile, settleLineEndings } from '../line-endings.js';
 import { parseRoomName } from '../server.js';
 import { isPresenceRoom } from '@asciidocollab/shared';
 
@@ -40,8 +42,11 @@ const logger = pino();
  * saved: writing the file then would put the old text back over what git just brought in. The file
  * waits until the git action has landed its result in the document, or is over. Every file write is
  * announced, so that git in turn waits for one that had begun before it.
+ *
+ * A document holds its text with `\n` line breaks, whatever the file has: that is how the editor counts.
+ * The file's own line endings are put back each time it is written, line by line as they are in it.
  */
-export class PersistenceExtension implements HeldWritebacks {
+export class PersistenceExtension implements HeldWritebacks, FileTexts {
   private readonly held = new Set<string>();
   private readonly writing = new Map<string, Promise<void>>();
   private retry: NodeJS.Timeout | undefined;
@@ -81,6 +86,7 @@ export class PersistenceExtension implements HeldWritebacks {
     const state = await this.yjsStateStore.load(projectId, yjsStateId);
     if (state) {
       Y.applyUpdate(document, state);
+      if (settleLineEndings(document)) await this.saveState(projectId, yjsStateId, document);
       return;
     }
 
@@ -90,9 +96,31 @@ export class PersistenceExtension implements HeldWritebacks {
     const content = await this.projectFileStore.read(projectId, filePath);
     if (!content) return;
 
-    document.getText('codemirror').insert(0, content.toString('utf8'));
-    const initialState = Buffer.from(Y.encodeStateAsUpdate(document));
-    await this.yjsStateStore.save(projectId, yjsStateId, initialState);
+    seedFromFile(document, content.toString('utf8'));
+    await this.saveState(projectId, yjsStateId, document);
+  }
+
+  private async saveState(projectId: ProjectId, yjsStateId: YjsStateId, document: Y.Doc): Promise<void> {
+    await this.yjsStateStore.save(projectId, yjsStateId, Buffer.from(Y.encodeStateAsUpdate(document)));
+  }
+
+  /** The document's text as it goes into the file at that path, or went into one that is gone. */
+  private async textFor(projectId: ProjectId, filePath: FilePath | null, document: Y.Doc): Promise<string> {
+    const inFile = filePath && (await this.projectFileStore.read(projectId, filePath));
+    const text = document.getText('codemirror').toString();
+    return restoreLineEndings(text, inFile?.toString('utf8') ?? '', rememberedLineEnding(document));
+  }
+
+  /**
+   * The text a room's file will hold once the document is written to it.
+   *
+   * @param documentName - The room.
+   * @param document - Its document, live or as it was saved.
+   * @returns The document's text with the file's line endings.
+   */
+  async fileText(documentName: string, document: Y.Doc): Promise<string> {
+    const { projectId, yjsStateId } = parseRoomName(documentName);
+    return this.textFor(projectId, await this.resolveFilePath(yjsStateId), document);
   }
 
   /**
@@ -114,12 +142,11 @@ export class PersistenceExtension implements HeldWritebacks {
     if (!filePath) return;
 
     await this.inOrder(documentName, async () => {
-      const state = Buffer.from(Y.encodeStateAsUpdate(document));
-      await this.yjsStateStore.save(projectId, yjsStateId, state);
+      await this.saveState(projectId, yjsStateId, document);
 
       const isWritten = await this.unlessGitIsAtWork(projectId, async () => {
         this.held.delete(documentName);
-        const content = Buffer.from(document.getText('codemirror').toString(), 'utf8');
+        const content = Buffer.from(await this.textFor(projectId, filePath, document), 'utf8');
         await this.projectFileStore.write(projectId, filePath, content);
       });
       if (!isWritten) this.hold(documentName);
@@ -163,9 +190,8 @@ export class PersistenceExtension implements HeldWritebacks {
     if (filePath && state) {
       const saved = new Y.Doc();
       Y.applyUpdate(saved, state);
-      const content = Buffer.from(saved.getText('codemirror').toString(), 'utf8');
-      saved.destroy();
-      await this.projectFileStore.write(projectId, filePath, content);
+      const text = await this.textFor(projectId, filePath, saved).finally(() => saved.destroy());
+      await this.projectFileStore.write(projectId, filePath, Buffer.from(text, 'utf8'));
     }
     this.held.delete(documentName);
   }

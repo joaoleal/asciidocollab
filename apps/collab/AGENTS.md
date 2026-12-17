@@ -30,6 +30,12 @@ is provided by `apps/collab/tests/jest-setup.ts`); collab unit tests run in Job 
 wait until git is done, the Yjs state is still saved. Every such write is announced (`ProjectContentWrites`) before
 the lock is looked up, because git waits for announced writes.
 
+**Line endings:** the shared `Y.Text` holds `\n` only, because CodeMirror counts a line break as one character; a `\r`
+in it shifts every offset behind it. Text that enters a document goes through `seedFromFile`, `settleLineEndings` or
+`withUnixLineEndings`, and text that leaves it for a file or the API through `PersistenceExtension.fileText`. That puts
+the file's endings back line by line from the file itself, and falls back on the usual one kept in the document's
+`file` map (`src/line-endings.ts`).
+
 **Hocuspocus gaps we close; do not remove these without the tests in `apps/collab/tests/`:**
 
 - A client that leaves during setup, or whose document fails to load, gets no `onDisconnect`. `server.ts` gives back its
