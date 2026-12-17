@@ -85,7 +85,12 @@ jest.mock('@/hooks/use-file-tree-events', () => ({
 }));
 
 let mockUnsent: 'waiting' | null = null;
-jest.mock('@/hooks/use-unsent-text', () => ({ useUnsentState: (doc: unknown) => (doc ? mockUnsent : null) }));
+let mockKeptForReload = false;
+jest.mock('@/hooks/use-unsent-text', () => ({
+  useUnsentState: (doc: unknown) => (doc ? mockUnsent : null),
+  useKeptForReload: (doc: unknown) => (doc ? mockKeptForReload : false),
+  useOfferedOutdatedPageText: () => null,
+}));
 
 const mockGetCollabInfo = jest.fn();
 jest.mock('@/lib/api/collab', () => ({ getCollabDocumentInfo: (...a: unknown[]) => mockGetCollabInfo(...a) }));
@@ -175,6 +180,7 @@ beforeEach(() => {
   mockRefusal = null;
   mockHasSynced = true;
   mockUnsent = null;
+  mockKeptForReload = false;
   mockContentChangedHandlers.clear();
   mockGit.operation = null;
   mockGit.openConflicts.mockReset();
@@ -326,6 +332,15 @@ describe('ProjectEditorLayout — a file whose editing session is turned away', 
     mockUnsent = 'waiting';
     render(<ProjectEditorLayout {...defaultProps} />);
     expect(screen.getByTestId('editor')).toHaveTextContent(/keep this page open/);
+  });
+
+  test('on a page older than the server, says that the typing is offered again after the reload once it is kept', () => {
+    mockHasSynced = true;
+    mockRefusal = 'outdated';
+    mockUnsent = 'waiting';
+    mockKeptForReload = true;
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('editor')).toHaveTextContent(/This browser keeps it, and offers it again/);
   });
 
   test('asks for the session again when the git operation moves on', () => {
