@@ -10,7 +10,10 @@ jest.mock('../../../src/plugins/require-auth', () => ({
 }));
 jest.mock('../../../src/lib/git-oauth', () => ({
   ...jest.requireActual('../../../src/lib/git-oauth'),
-  exchangeCodeForToken: jest.fn(async () => ({ success: true, value: { accessToken: 'the-approvers-token' } })),
+  exchangeCodeForToken: jest.fn(async () => ({
+    success: true,
+    value: { accessToken: 'the-approvers-token', refreshToken: null, expiresAt: null },
+  })),
 }));
 
 const PROJECT_ID = '550e8400-e29b-41d4-a716-446655440002';

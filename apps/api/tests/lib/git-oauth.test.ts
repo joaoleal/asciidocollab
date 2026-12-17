@@ -127,7 +127,37 @@ describe('exchangeCodeForToken', () => {
 
     const result = await exchangeCodeForToken({ tokenUrl: `${baseUrl}/token`, ...INPUT });
 
-    expect(result).toEqual({ success: true, value: { accessToken: 'gho_the-access-token' } });
+    expect(result).toEqual({
+      success: true,
+      value: { accessToken: 'gho_the-access-token', refreshToken: null, expiresAt: null },
+    });
+  });
+
+  it.each([7200, '7200'])('returns the refresh token and expiry of a token that runs out (expires_in: %j)', async (expiresIn) => {
+    respond = (_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ access_token: 'tok', refresh_token: 'the-refresh-token', expires_in: expiresIn }));
+    };
+    const before = Date.now();
+
+    const result = await exchangeCodeForToken({ tokenUrl: `${baseUrl}/token`, ...INPUT });
+
+    if (!result.success) throw new Error('expected tokens');
+    expect(result.value.refreshToken).toBe('the-refresh-token');
+    const expiresAt = result.value.expiresAt?.getTime() ?? 0;
+    expect(expiresAt).toBeGreaterThanOrEqual(before + 7_200_000);
+    expect(expiresAt).toBeLessThanOrEqual(Date.now() + 7_200_000);
+  });
+
+  it.each([0, -1, 'soon', null])('takes an unusable expires_in (%j) for none', async (expiresIn) => {
+    respond = (_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ access_token: 'tok', expires_in: expiresIn }));
+    };
+
+    const result = await exchangeCodeForToken({ tokenUrl: `${baseUrl}/token`, ...INPUT });
+
+    expect(result).toEqual({ success: true, value: { accessToken: 'tok', refreshToken: null, expiresAt: null } });
   });
 
   it('sends the code, verifier, client credentials, redirect_uri, and grant_type in the request body', async () => {

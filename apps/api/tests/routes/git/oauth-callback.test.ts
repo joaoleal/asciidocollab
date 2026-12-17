@@ -130,7 +130,7 @@ function callback(app: FastifyInstance, provider: string, query: Record<string, 
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockExchangeCodeForToken.mockResolvedValue({ success: true, value: { accessToken: ACCESS_TOKEN } });
+  mockExchangeCodeForToken.mockResolvedValue({ success: true, value: { accessToken: ACCESS_TOKEN, refreshToken: null, expiresAt: null } });
 });
 
 describe('GET /api/git/oauth/:provider/callback', () => {
@@ -162,6 +162,22 @@ describe('GET /api/git/oauth/:provider/callback', () => {
       branch: 'develop',
     });
 
+    await app.close();
+  });
+
+  it('hands over what the access token is renewed with, when the provider gives it out', async () => {
+    mockExchangeCodeForToken.mockResolvedValue({
+      success: true,
+      value: { accessToken: ACCESS_TOKEN, refreshToken: 'the-refresh-token', expiresAt: new Date('2026-03-01T14:00:00.000Z') },
+    });
+    const { build, connect } = buildHarness();
+    const app = await build();
+
+    await callback(app, 'github', { code: AUTH_CODE, state: mintValidState() });
+
+    expect(connect).toHaveBeenCalledWith(
+      expect.objectContaining({ refreshToken: 'the-refresh-token', tokenExpiresAt: '2026-03-01T14:00:00.000Z' }),
+    );
     await app.close();
   });
 

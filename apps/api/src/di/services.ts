@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
+import pino from 'pino';
 import {
   Argon2PasswordHasher,
   HIBPBreachChecker,
@@ -14,12 +15,14 @@ import {
   SmtpEmailVerificationNotifier,
   InMemoryActiveCloneRegistry,
   PrismaGitCredentialStore,
+  PrismaGitCredentialRenewals,
   PrismaRepositoryWebhookRepository,
   PrismaPendingWebhookDeregistrationRepository,
   createWebhookProviderAdapterRegistry,
 } from '@asciidocollab/infrastructure';
 import type { EmailSender } from '@asciidocollab/domain';
 import type { getConfig } from '../config';
+import { GitCredentialRenewal } from '../lib/git-credential-renewal';
 import type { AppContainer } from '..';
 
 /** Inputs required to construct the domain service container. */
@@ -93,6 +96,14 @@ export function createServices(input: CreateServicesInput): AppContainer['servic
 
   const gitCredentialStore = prisma
     ? new PrismaGitCredentialStore(prisma, gitCredentialEncryption)
+    : undefined;
+
+  const gitCredentialRenewal = prisma
+    ? new GitCredentialRenewal({
+        renewals: new PrismaGitCredentialRenewals(prisma, gitCredentialEncryption),
+        oauth: appConfig.git.oauth,
+        logger: pino(),
+      })
     : undefined;
 
   // Each repository's webhook secret is sealed under the same dedicated credential key — the
@@ -169,6 +180,7 @@ export function createServices(input: CreateServicesInput): AppContainer['servic
     gitOAuthStateEncryption,
     repositoryWebhookRepository,
     pendingWebhookDeregistrations,
+    gitCredentialRenewal,
     webhookProviderAdapters,
   };
 }

@@ -101,6 +101,6 @@ describe('createInternalServer', () => {
         }),
       }),
     );
-    expect(fakeApp.register).toHaveBeenCalledTimes(4);
+    expect(fakeApp.register).toHaveBeenCalledTimes(5);
   });
 });

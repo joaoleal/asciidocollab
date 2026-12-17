@@ -32,8 +32,8 @@ function redirectSuccess(reply: FastifyReply, frontendUrl: string, projectId: st
 
 /**
  * Registers `GET /api/git/oauth/:provider/callback` — the second step of the guided OAuth
- * authorization-code + PKCE connect flow, and the only place the exchanged access token exists
- * outside the encrypted credential store. NOT project-scoped in its path: the target project lives
+ * authorization-code + PKCE connect flow. The tokens it exchanges the code for go straight to the git
+ * worker, which stores them encrypted. NOT project-scoped in its path: the target project lives
  * inside the (encrypted, authenticated) `state` parameter, not the URL.
  *
  * PUBLIC — deliberately registered outside `requireAuth`, and the only git route that is. The
@@ -155,6 +155,8 @@ export async function gitOAuthCallbackRoutes(app: FastifyInstance): Promise<void
           provider: oauthState.provider,
           remoteUrl: oauthState.remoteUrl,
           token: exchangeResult.value.accessToken,
+          ...(exchangeResult.value.refreshToken === null ? {} : { refreshToken: exchangeResult.value.refreshToken }),
+          ...(exchangeResult.value.expiresAt === null ? {} : { tokenExpiresAt: exchangeResult.value.expiresAt.toISOString() }),
           ...(oauthState.branch === undefined ? {} : { branch: oauthState.branch }),
         });
       } catch (error_) {

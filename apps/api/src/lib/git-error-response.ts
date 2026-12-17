@@ -185,6 +185,13 @@ const GIT_ERROR_TABLE: Readonly<Record<string, GitErrorTableEntry>> = {
     code: 'authentication_failed',
     message: 'Authentication with the remote repository failed',
   },
+  // The provider no longer renews a guided connection's access. 422 rather than 401, as the caller is
+  // signed in to this application all right.
+  RepositoryConnectionExpiredError: {
+    status: 422,
+    code: 'connection_expired',
+    message: 'The connection to the remote repository has expired and has to be made again',
+  },
   CommitAlreadyPushedError: {
     status: 409,
     code: 'commit_already_pushed',

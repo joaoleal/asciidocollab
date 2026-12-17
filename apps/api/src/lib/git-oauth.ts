@@ -102,10 +102,14 @@ export interface ExchangeCodeForTokenInput {
   redirectUri: string;
 }
 
-/** The subset of a token endpoint's JSON response this function actually reads. */
-interface TokenResponseBody {
-  access_token?: unknown;
-  error?: unknown;
+/** The access a token endpoint hands out. */
+export interface OAuthTokens {
+  /** The plaintext access token. */
+  readonly accessToken: string;
+  /** What to obtain the next access token with, or null when the provider gives out none. */
+  readonly refreshToken: string | null;
+  /** When the access token stops working, or null when the provider did not say: GitHub's do not expire. */
+  readonly expiresAt: Date | null;
 }
 
 /** Narrows an unknown JSON value to a plain, non-array object. */
@@ -121,24 +125,92 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  */
 const TOKEN_EXCHANGE_TIMEOUT_MS = 5000;
 
+/** The error code by which a token endpoint says that a code or refresh token is spent, expired or withdrawn. */
+const INVALID_GRANT = 'invalid_grant';
+
+/** Why a token endpoint handed out nothing. */
+interface TokenRefusal {
+  readonly reason: OAuthExchangeFailureReason;
+  /** Whether the endpoint said that the grant itself is no good, so that asking again is pointless. */
+  readonly grantInvalid: boolean;
+}
+
+/** Reads the error code out of a token endpoint's answer, which need not be JSON at all. */
+function errorCodeOf(body: unknown): string | null {
+  return isPlainObject(body) && typeof body.error === 'string' ? body.error : null;
+}
+
 /**
- * Exchanges an authorization code for an access token at a provider's token endpoint: a
- * server-to-server `POST` (via Node's built-in `fetch`), form-encoded, with `Accept:
- * application/json` sent so every provider — including GitHub, whose default response is
- * form-encoded — answers with a uniformly parseable JSON body.
+ * Sends one request to a token endpoint: a server-to-server `POST`, form-encoded, with `Accept:
+ * application/json` so that every provider, GitHub included, answers in JSON. Never logs anything:
+ * the request holds secrets, and the answer may echo them.
+ */
+async function requestTokens(tokenUrl: string, parameters: Record<string, string>): Promise<Result<OAuthTokens, TokenRefusal>> {
+  const refused = (reason: OAuthExchangeFailureReason, code: string | null = null): Result<OAuthTokens, TokenRefusal> => ({
+    success: false,
+    error: { reason, grantInvalid: code === INVALID_GRANT },
+  });
+
+  // Counted from before the request, so that a slow answer never makes a token look longer-lived.
+  const askedAt = Date.now();
+  let response: Response;
+  try {
+    response = await fetch(tokenUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: new URLSearchParams(parameters).toString(),
+      signal: AbortSignal.timeout(TOKEN_EXCHANGE_TIMEOUT_MS),
+    });
+  } catch {
+    // Any throw here — connection refused, DNS/TLS failure, or the timeout above aborting the
+    // request — is a "could not reach the endpoint" outcome and maps to the same coarse reason.
+    return refused('network_error');
+  }
+
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return refused(response.ok ? 'invalid_response' : 'provider_rejected');
+  }
+  const errorCode = errorCodeOf(body);
+  if (!response.ok || errorCode !== null) return refused('provider_rejected', errorCode);
+  if (!isPlainObject(body) || typeof body.access_token !== 'string' || body.access_token.length === 0) {
+    return refused('invalid_response');
+  }
+
+  const { refresh_token: refreshToken, expires_in: expiresIn } = body;
+  // RFC 6749 makes this a number; some servers send it as a string all the same.
+  const lifetimeSeconds = Number(expiresIn);
+  return {
+    success: true,
+    value: {
+      accessToken: body.access_token,
+      refreshToken: typeof refreshToken === 'string' && refreshToken.length > 0 ? refreshToken : null,
+      expiresAt: lifetimeSeconds > 0 && Number.isFinite(lifetimeSeconds) ? new Date(askedAt + lifetimeSeconds * 1000) : null,
+    },
+  };
+}
+
+/**
+ * Exchanges an authorization code for an access token at a provider's token endpoint.
  *
- * Never logs the code, verifier, client secret, or access token — including on failure: the typed
+ * Never logs the code, verifier, client secret, or any token — including on failure: the typed
  * {@link OAuthExchangeError} this returns carries only a coarse {@link OAuthExchangeFailureReason},
  * never any part of the request or the provider's response body (which could otherwise echo
  * request parameters back into a log line or an error surfaced to the caller).
  *
  * @param input - The token endpoint plus every value the exchange needs.
- * @returns The access token on success; a typed, secret-free refusal otherwise.
+ * @returns The access token, with what it takes to renew it where the provider's expire; a typed,
+ *   secret-free refusal otherwise.
  */
 export async function exchangeCodeForToken(
   input: ExchangeCodeForTokenInput,
-): Promise<Result<{ accessToken: string }, OAuthExchangeError>> {
-  const body = new URLSearchParams({
+): Promise<Result<OAuthTokens, OAuthExchangeError>> {
+  const result = await requestTokens(input.tokenUrl, {
     grant_type: 'authorization_code',
     code: input.code,
     redirect_uri: input.redirectUri,
@@ -146,45 +218,41 @@ export async function exchangeCodeForToken(
     client_secret: input.clientSecret,
     code_verifier: input.codeVerifier,
   });
+  return result.success ? result : { success: false, error: oauthExchangeError(result.error.reason) };
+}
 
-  let response: Response;
-  try {
-    response = await fetch(input.tokenUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Accept: 'application/json',
-      },
-      body: body.toString(),
-      signal: AbortSignal.timeout(TOKEN_EXCHANGE_TIMEOUT_MS),
-    });
-  } catch {
-    // Any throw here — connection refused, DNS/TLS failure, or the timeout above aborting the
-    // request — is a "could not reach the endpoint" outcome and maps to the same coarse reason.
-    return { success: false, error: oauthExchangeError('network_error') };
-  }
+/** Inputs {@link refreshAccessToken} needs. */
+export interface RefreshAccessTokenInput {
+  /** The provider's token endpoint. */
+  tokenUrl: string;
+  /** The refresh token the provider gave out last. Sent only in the request body; never logged. */
+  refreshToken: string;
+  /** The OAuth app's client id. */
+  clientId: string;
+  /** The OAuth app's client secret. Sent only in the request body; never logged. */
+  clientSecret: string;
+  /** The redirect URI of the original authorization, which GitLab wants to see again. */
+  redirectUri: string;
+}
 
-  if (!response.ok) {
-    return { success: false, error: oauthExchangeError('provider_rejected') };
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = await response.json();
-  } catch {
-    return { success: false, error: oauthExchangeError('invalid_response') };
-  }
-
-  if (!isPlainObject(parsed)) {
-    return { success: false, error: oauthExchangeError('invalid_response') };
-  }
-  const tokenBody: TokenResponseBody = parsed;
-  if (typeof tokenBody.error === 'string') {
-    return { success: false, error: oauthExchangeError('provider_rejected') };
-  }
-  if (typeof tokenBody.access_token !== 'string' || tokenBody.access_token.length === 0) {
-    return { success: false, error: oauthExchangeError('invalid_response') };
-  }
-
-  return { success: true, value: { accessToken: tokenBody.access_token } };
+/**
+ * Obtains a new access token with a refresh token. GitLab and Bitbucket Cloud both hand out a new
+ * refresh token with it and stop accepting the old one, so the result has to be stored at once.
+ *
+ * @param input - The token endpoint plus every value the request needs.
+ * @returns The new tokens; or `grant_refused` when the provider does not accept this refresh token any
+ *   more, and one of the reasons of {@link OAuthExchangeFailureReason} when asking again may help.
+ */
+export async function refreshAccessToken(
+  input: RefreshAccessTokenInput,
+): Promise<Result<OAuthTokens, 'grant_refused' | OAuthExchangeFailureReason>> {
+  const result = await requestTokens(input.tokenUrl, {
+    grant_type: 'refresh_token',
+    refresh_token: input.refreshToken,
+    client_id: input.clientId,
+    client_secret: input.clientSecret,
+    redirect_uri: input.redirectUri,
+  });
+  if (result.success) return result;
+  return { success: false, error: result.error.grantInvalid ? 'grant_refused' : result.error.reason };
 }

@@ -63,6 +63,7 @@ import { createServices } from './di/services';
 import { registerPlugins } from './di/plugins';
 import { registerRoutes } from './di/routes';
 import { createInternalServer } from './internal-server';
+import type { GitCredentialRenewal } from './lib/git-credential-renewal';
 import { createShutdown } from './lib/graceful-shutdown';
 import { provisionDemoProject } from './bootstrap/demo-project';
 
@@ -174,6 +175,11 @@ export interface AppContainer {
      * Prisma client is configured.
      */
     gitCredentialStore: GitCredentialStore | undefined;
+    /**
+     * Renews the access tokens of guided connections, for the git worker to use. Undefined when no
+     * Prisma client is configured.
+     */
+    gitCredentialRenewal: GitCredentialRenewal | undefined;
     /**
      * Encrypts/decrypts the OAuth guided-connect flow's stateless `state` parameter, keyed with the
      * dedicated `git.oauth.stateEncryptionKey` (never the session or credential encryption key).
@@ -390,6 +396,7 @@ declare module 'fastify' {
       emailVerificationNotifier: EmailVerificationNotifier;
       activeCloneRegistry: ActiveCloneRegistry;
       gitCredentialStore: GitCredentialStore | undefined;
+      gitCredentialRenewal: GitCredentialRenewal | undefined;
       gitOAuthStateEncryption: SessionEncryption;
       repositoryWebhookRepository: RepositoryWebhookRepository | undefined;
       pendingWebhookDeregistrations: PendingWebhookDeregistrationRepository | undefined;

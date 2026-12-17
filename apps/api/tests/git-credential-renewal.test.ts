@@ -1,0 +1,269 @@
+import { randomUUID } from 'node:crypto';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { Email, GitProvider, Project, ProjectId, ProjectName, User, UserId } from '@asciidocollab/domain';
+import {
+  PrismaGitCredentialRenewals,
+  PrismaGitCredentialStore,
+  PrismaProjectRepository,
+  PrismaUserRepository,
+  SessionEncryption,
+} from '@asciidocollab/infrastructure';
+import { GitCredentialRenewal } from '../src/lib/git-credential-renewal';
+import { gitCredentialRenewalRoute } from '../src/routes/internal/git-credential-renewal';
+import type { GitOAuthProviderConfig } from '../src/config/schema-git';
+import { decorateApp } from './helpers/decorate-app';
+import { startTestContainer, stopTestContainer, type TestContainer } from './helpers/prisma-test-container';
+import { StandInTokenEndpoint } from './helpers/stand-in-token-endpoint';
+
+const MINUTE_MS = 60_000;
+const CLIENT_SECRET = 'the-client-secret';
+const UNCONFIGURED: GitOAuthProviderConfig = {
+  clientId: '', clientSecret: '', redirectUri: '', scopes: '', authorizeUrl: '', tokenUrl: '',
+};
+
+describe('renewing the access token of a guided connection', () => {
+  const encryption = new SessionEncryption({ encryptionKey: Buffer.alloc(32, 7).toString('base64') });
+  let container: TestContainer;
+  let store: PrismaGitCredentialStore;
+  let endpoint: StandInTokenEndpoint;
+  let app: FastifyInstance;
+  let projectId: ProjectId;
+  let ownerId: UserId;
+  let logged: string[];
+
+  beforeAll(async () => {
+    container = await startTestContainer();
+    store = new PrismaGitCredentialStore(container.client, encryption);
+  });
+
+  afterAll(async () => {
+    await stopTestContainer(container);
+  });
+
+  beforeEach(async () => {
+    const owner = new User(UserId.create(randomUUID()), Email.create(`${randomUUID()}@example.com`), 'Owner', 'hash', [], null, null);
+    await new PrismaUserRepository(container.client).save(owner);
+    ownerId = owner.id;
+    projectId = ProjectId.create(randomUUID());
+    await new PrismaProjectRepository(container.client).save(new Project(projectId, ProjectName.create('Handbook'), null, [], null));
+    endpoint = new StandInTokenEndpoint('refresh-token-0');
+    app = await serve(await endpoint.listen());
+  });
+
+  afterEach(async () => {
+    await app.close();
+    await endpoint.close();
+  });
+
+  async function serve(tokenUrl: string, maxWaitMs?: number): Promise<FastifyInstance> {
+    logged = [];
+    const log = (fields: Record<string, unknown>, message: string) => {
+      logged.push(`${message} ${JSON.stringify(fields)}`);
+    };
+    const server = Fastify();
+    decorateApp(server, 'services', {
+      gitCredentialRenewal: new GitCredentialRenewal({
+        renewals: new PrismaGitCredentialRenewals(container.client, encryption),
+        oauth: {
+          stateEncryptionKey: '',
+          github: UNCONFIGURED,
+          gitlab: {
+            ...UNCONFIGURED,
+            clientId: 'the-client-id',
+            clientSecret: CLIENT_SECRET,
+            redirectUri: 'https://docs.example.com/api/git/oauth/gitlab/callback',
+            tokenUrl,
+          },
+          bitbucket: UNCONFIGURED,
+        },
+        logger: { warn: log, error: log },
+        ...(maxWaitMs === undefined ? {} : { maxWaitMs }),
+      }),
+    });
+    await server.register(gitCredentialRenewalRoute);
+    return server;
+  }
+
+  async function connect(expiresInMs: number | null, options: { provider?: string; refreshToken?: string | null } = {}) {
+    await store.save(projectId, {
+      token: 'access-token-0',
+      provider: GitProvider.create(options.provider ?? 'gitlab'),
+      createdByUserId: ownerId,
+      refreshToken: options.refreshToken === undefined ? 'refresh-token-0' : options.refreshToken,
+      expiresAt: expiresInMs === null ? null : new Date(Date.now() + expiresInMs),
+    });
+  }
+
+  async function renew(server = app): Promise<unknown> {
+    const response = await server.inject({
+      method: 'POST',
+      url: '/internal/git/credential-renewal',
+      payload: { projectId: projectId.value },
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json();
+  }
+
+  async function storedToken(): Promise<string | undefined> {
+    const credential = await store.loadDecrypted(projectId);
+    return credential?.token;
+  }
+
+  it('gets a new token for an expired one, with what GitLab documents for that', async () => {
+    await connect(-MINUTE_MS);
+
+    expect(await renew()).toEqual({ outcome: 'usable' });
+
+    expect(await storedToken()).toBe('access-token-1');
+    expect(endpoint.requests.map((form) => Object.fromEntries(form))).toEqual([
+      {
+        grant_type: 'refresh_token',
+        refresh_token: 'refresh-token-0',
+        client_id: 'the-client-id',
+        client_secret: CLIENT_SECRET,
+        redirect_uri: 'https://docs.example.com/api/git/oauth/gitlab/callback',
+      },
+    ]);
+  });
+
+  it('keeps going when every renewal replaces the refresh token', async () => {
+    await connect(-MINUTE_MS);
+    endpoint.expiresIn = 1;
+
+    for (const expected of ['access-token-1', 'access-token-2', 'access-token-3']) {
+      expect(await renew()).toEqual({ outcome: 'usable' });
+      expect(await storedToken()).toBe(expected);
+    }
+  });
+
+  it('asks the provider once when many need the token at the same time', async () => {
+    await connect(-MINUTE_MS);
+    endpoint.delayMs = 300;
+
+    const outcomes = await Promise.all(Array.from({ length: 6 }, () => renew()));
+
+    expect(outcomes).toEqual(Array.from({ length: 6 }, () => ({ outcome: 'usable' })));
+    expect(endpoint.requests).toHaveLength(1);
+    expect(await storedToken()).toBe('access-token-1');
+  });
+
+  it.each([
+    ['works for a while', 10 * MINUTE_MS],
+    ['does not expire', null],
+  ])('leaves a token alone that %s', async (_name, expiresInMs) => {
+    await connect(expiresInMs);
+
+    expect(await renew()).toEqual({ outcome: 'usable' });
+
+    expect(endpoint.requests).toHaveLength(0);
+    expect(await storedToken()).toBe('access-token-0');
+  });
+
+  it('reports a refused renewal, and does not bother the provider again', async () => {
+    await connect(-MINUTE_MS);
+    endpoint.mode = 'refuses';
+
+    expect(await renew()).toEqual({ outcome: 'refused' });
+    expect(await renew()).toEqual({ outcome: 'refused' });
+
+    expect(endpoint.requests).toHaveLength(1);
+  });
+
+  it('lets the last minutes of a token be used after its renewal was refused', async () => {
+    await connect(2 * MINUTE_MS);
+    endpoint.mode = 'refuses';
+
+    expect(await renew()).toEqual({ outcome: 'usable' });
+    expect(await storedToken()).toBe('access-token-0');
+  });
+
+  it('reports an expired token that cannot be renewed at all as refused', async () => {
+    await connect(-MINUTE_MS, { refreshToken: null });
+
+    expect(await renew()).toEqual({ outcome: 'refused' });
+  });
+
+  it('keeps the refresh token while the provider is out of order, and uses it afterwards', async () => {
+    await connect(-MINUTE_MS);
+    endpoint.mode = 'fails';
+    expect(await renew()).toEqual({ outcome: 'unavailable' });
+
+    endpoint.mode = 'renews';
+    expect(await renew()).toEqual({ outcome: 'usable' });
+    expect(await storedToken()).toBe('access-token-1');
+  });
+
+  it('cannot renew what the administrator no longer offers, and says so in the log', async () => {
+    await connect(-MINUTE_MS, { provider: 'bitbucket' });
+
+    expect(await renew()).toEqual({ outcome: 'unavailable' });
+    expect(logged.join('\n')).toContain('no longer configured');
+  });
+
+  it('gives up waiting for a renewal that does not end', async () => {
+    await connect(-MINUTE_MS);
+    await new PrismaGitCredentialRenewals(container.client, encryption).claim(projectId, new Date());
+    const impatient = await serve('http://127.0.0.1:1', 50);
+
+    expect(await renew(impatient)).toEqual({ outcome: 'unavailable' });
+    await impatient.close();
+  });
+
+  it('keeps a token typed in by the owner while the old connection was being renewed', async () => {
+    await connect(-MINUTE_MS);
+    endpoint.delayMs = 300;
+
+    const renewing = renew();
+    while (endpoint.requests.length === 0) await new Promise((resolve) => setTimeout(resolve, 10));
+    await store.save(projectId, { token: 'typed-in-token', provider: GitProvider.create('gitlab'), createdByUserId: ownerId });
+
+    expect(await renewing).toEqual({ outcome: 'usable' });
+    expect(await storedToken()).toBe('typed-in-token');
+  });
+
+  it('puts no token or secret into the answer or the log', async () => {
+    await connect(-MINUTE_MS);
+    const renewed = JSON.stringify(await renew());
+    await connect(-MINUTE_MS);
+    const refused = JSON.stringify(await renew());
+
+    const said = [renewed, refused, ...logged].join('\n');
+    expect(said).toContain('refused');
+    for (const secret of ['access-token', 'refresh-token', CLIENT_SECRET]) expect(said).not.toContain(secret);
+  });
+
+  it('has nothing to renew for a project without a credential', async () => {
+    expect(await renew()).toEqual({ outcome: 'usable' });
+  });
+});
+
+async function serveWith(services: Record<string, unknown>): Promise<FastifyInstance> {
+  const app = Fastify();
+  decorateApp(app, 'services', services);
+  await app.register(gitCredentialRenewalRoute);
+  return app;
+}
+
+describe('POST /internal/git/credential-renewal', () => {
+  it.each([{}, { projectId: 'handbook' }, { projectId: 7 }])('refuses a request without a project id: %j', async (payload) => {
+    const app = await serveWith({ gitCredentialRenewal: { renew: jest.fn() } });
+
+    const response = await app.inject({ method: 'POST', url: '/internal/git/credential-renewal', payload });
+
+    expect(response.statusCode).toBe(400);
+    await app.close();
+  });
+
+  it('answers 503 when the server runs without a database', async () => {
+    const app = await serveWith({ gitCredentialRenewal: undefined });
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/internal/git/credential-renewal',
+      payload: { projectId: '550e8400-e29b-41d4-a716-446655440002' },
+    });
+
+    expect(response.statusCode).toBe(503);
+    await app.close();
+  });
+});

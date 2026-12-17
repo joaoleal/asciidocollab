@@ -23,6 +23,7 @@ describe('gitErrorResponse', () => {
     ['RemoteRepositoryNotFoundError', 422, 'remote_repository_not_found'],
     ['RemoteAccessDeniedError', 422, 'remote_access_denied'],
     ['AuthenticationFailedError', 401, 'authentication_failed'],
+    ['RepositoryConnectionExpiredError', 422, 'connection_expired'],
     ['RepositoryAlreadyConnectedError', 409, 'already_connected'],
     ['CommitAlreadyPushedError', 409, 'commit_already_pushed'],
     ['RepositoryTooLargeError', 413, 'repository_too_large'],
