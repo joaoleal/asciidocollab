@@ -49,7 +49,7 @@ describe('mermaid diagram shim', () => {
     expect(captured?.htmlLabels).toBe(false);
     // The deprecated per-diagram flag is read only when the global one is absent, and mermaid logs a
     // deprecation warning on every render that sets it.
-    expect(captured?.flowchart?.htmlLabels).toBeUndefined();
+    expect(captured?.flowchart ?? {}).not.toHaveProperty('htmlLabels');
     // Deterministic ids keep byte output stable across identical renders.
     expect(captured?.deterministicIds).toBe(true);
     expect(captured?.startOnLoad).toBe(false);
