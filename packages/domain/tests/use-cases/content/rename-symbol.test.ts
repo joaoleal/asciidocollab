@@ -1,3 +1,4 @@
+import type { RenamableSymbolKind } from '../../../src/use-cases/content/rename-symbol';
 import { RenameSymbolUseCase } from '../../../src/use-cases/content/rename-symbol';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
@@ -82,6 +83,18 @@ describe('RenameSymbolUseCase', () => {
     expect(chapter).toContain('<<overview,the intro>>'); // label preserved
     expect(chapter).toContain('<<book.adoc#overview>>'); // cross-file fragment rewritten, path preserved
     expect(chapter).toContain('<<other>>'); // unrelated anchor untouched
+  });
+
+  it.each([
+    ['anchor', '[[taken]]\n', 'an anchor'],
+    ['attribute', ':taken: 1\n', 'an attribute'],
+  ] satisfies [RenamableSymbolKind, string, string][])('words the refusal of a taken %s name correctly', async (symbolKind, definition, named) => {
+    const oldName = symbolKind === 'anchor' ? 'intro' : 'edition';
+    await fileStore.write(projectId, FilePath.create('/book.adoc'), Buffer.from(`[[intro]]\n:edition: 2\n${definition}`));
+    const result = await useCase.execute(editorId, projectId, { symbolKind, oldName, newName: 'taken' });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error.message).toBe(`Cannot rename to "taken": ${named} with that name already exists`);
   });
 
   it('blocks a merge when the new name collides with a section id inherited from the main file', async () => {

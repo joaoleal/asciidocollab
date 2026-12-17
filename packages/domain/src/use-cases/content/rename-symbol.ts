@@ -46,6 +46,12 @@ function toReplacements(content: string, edits: Edit[]): ContentReplacement[] {
   return dedupeReplacements(edits.map((edit) => ({ find: content.slice(edit.from, edit.to), replace: edit.replacement })));
 }
 
+/** Each kind of symbol as the refusal of a taken name calls it, with its article. */
+const SYMBOL_WITH_ARTICLE: Record<RenamableSymbolKind, string> = {
+  anchor: 'an anchor',
+  attribute: 'an attribute',
+};
+
 /** A file of the project as the scan read it. */
 interface ScannedFile extends ResolvedFileContent {
   /** The file's node in the project tree. */
@@ -248,7 +254,7 @@ export class RenameSymbolUseCase {
     if (merge) {
       return {
         success: false,
-        error: new ValidationError(`Cannot rename to "${newName}": a ${symbolKind} with that name already exists`),
+        error: new ValidationError(`Cannot rename to "${newName}": ${SYMBOL_WITH_ARTICLE[symbolKind]} with that name already exists`),
       };
     }
 

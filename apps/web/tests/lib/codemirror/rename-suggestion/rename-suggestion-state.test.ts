@@ -733,7 +733,7 @@ const press = async (name: 'apply' | 'undo' | 'dismiss') => {
 };
 
 describe('a rename the server does not carry out', () => {
-  const NAME_TAKEN = 'Cannot rename to "release": a attribute with that name already exists';
+  const NAME_TAKEN = 'Cannot rename to "release": an attribute with that name already exists';
   const UNREACHABLE = 'The server could not be reached. Check your connection and try again.';
   const originalFetch = globalThis.fetch;
   const mockFetch = jest.fn();

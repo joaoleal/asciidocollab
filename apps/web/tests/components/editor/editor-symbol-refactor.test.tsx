@@ -90,7 +90,7 @@ describe('EditorSymbolRefactor', () => {
 
   test('surfaces a rename error from the API', async () => {
     const failing = jest.fn(async () => {
-      const error: Error & { code?: string } = new Error('Cannot rename to "summary": a anchor with that name already exists');
+      const error: Error & { code?: string } = new Error('Cannot rename to "summary": an anchor with that name already exists');
       error.code = 'INVALID_SYMBOL_RENAME';
       throw error;
     });
