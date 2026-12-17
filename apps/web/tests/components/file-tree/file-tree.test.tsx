@@ -34,8 +34,9 @@ jest.mock('@/hooks/use-drop-upload', () => ({
 
 // The move dialog handlers call these directly; mock so no real network request fires.
 jest.mock('@/lib/api/file-tree', () => ({
-  moveFileNode: jest.fn().mockResolvedValue(undefined),
-  renameFileNode: jest.fn().mockResolvedValue(undefined),
+  moveFileNode: jest.fn().mockResolvedValue([]),
+  renameFileNode: jest.fn().mockResolvedValue([]),
+  describeUnrewrittenReferences: jest.requireActual('@/lib/api/file-tree').describeUnrewrittenReferences,
 }));
 
 // Recursive mock: renders data-node-id (so the reveal scroll query can find a node)
@@ -784,8 +785,8 @@ describe('FileTree move to root (drop on the root area)', () => {
 
   beforeEach(() => {
     const api = jest.requireMock('@/lib/api/file-tree');
-    api.moveFileNode.mockClear().mockResolvedValue(undefined);
-    api.renameFileNode.mockClear().mockResolvedValue(undefined);
+    api.moveFileNode.mockClear().mockResolvedValue([]);
+    api.renameFileNode.mockClear().mockResolvedValue([]);
     globalThis.fetch = jest.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(rootMoveTree) } as Response);
     (globalThis as unknown as Record<string, unknown>).__lastOnEvent = undefined;
   });
@@ -829,6 +830,24 @@ describe('FileTree move to root (drop on the root area)', () => {
     // Dialog closes and the tree re-fetches (initial fetch + post-move fetch).
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('a move that left references at the old path says which and why', async () => {
+    const { moveFileNode } = jest.requireMock('@/lib/api/file-tree');
+    moveFileNode.mockResolvedValueOnce(['book.adoc still refers to "docs/nested.adoc": why.']);
+    globalThis.fetch = jest.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(rootMoveTree) } as Response);
+
+    render(<FileTree projectId={projectId} canEdit onSelectFile={jest.fn()} selectedNodeId={null} />);
+    await waitFor(() => expect(screen.getByTestId('node-nested.adoc')).toBeInTheDocument());
+
+    fireEvent.dragStart(screen.getByTestId('node-nested.adoc'), { dataTransfer: { setData: jest.fn(), effectAllowed: '' } });
+    fireEvent.drop(screen.getByTestId('file-tree-drop-zone'), { dataTransfer: { items: {} } });
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Moved, but one reference still points at the old name: book.adoc still refers to "docs/nested.adoc": why.',
+    );
   });
 
   it('a failed move surfaces an error banner (handleMoveConfirm catch path)', async () => {
@@ -898,8 +917,8 @@ describe('FileTree move with name conflict (Move & Rename)', () => {
 
   beforeEach(() => {
     const api = jest.requireMock('@/lib/api/file-tree');
-    api.moveFileNode.mockClear().mockResolvedValue(undefined);
-    api.renameFileNode.mockClear().mockResolvedValue(undefined);
+    api.moveFileNode.mockClear().mockResolvedValue([]);
+    api.renameFileNode.mockClear().mockResolvedValue([]);
     globalThis.fetch = jest.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(conflictTree) } as Response);
     (globalThis as unknown as Record<string, unknown>).__lastOnEvent = undefined;
   });

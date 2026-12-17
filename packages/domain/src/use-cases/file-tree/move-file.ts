@@ -48,7 +48,7 @@ export class MoveFileUseCase {
     fileNodeId: FileNodeId,
     newParentId: FileNodeId,
     context?: RequestContext,
-  ): Promise<Result<{ fileNodeId: FileNodeId; newPath: FilePath; mainFileCleared: boolean }, DomainError>> {
+  ): Promise<Result<{ fileNodeId: FileNodeId; newPath: FilePath; mainFileCleared: boolean; referenceWarnings: string[] }, DomainError>> {
     // Moving a file mutates the project's structure, so it requires write access
     // (editor or owner). A viewer — including every member of a read-only shared
     // project such as the bundled demo — is denied here.
@@ -111,8 +111,9 @@ export class MoveFileUseCase {
     // Best-effort: the move has already persisted to disk + DB, so a
     // reference-rewrite I/O failure must not fail the move — log and continue,
     // mirroring how audit-write failures are handled.
+    let referenceWarnings: string[] = [];
     try {
-      await rewriteReferencesForPathChanges(
+      ({ warnings: referenceWarnings } = await rewriteReferencesForPathChanges(
         {
           fileNodeRepo: this.fileNodeRepo,
           fileStore: this.fileStore,
@@ -123,7 +124,7 @@ export class MoveFileUseCase {
         },
         projectId,
         pathChanges,
-      );
+      ));
     } catch (error) {
       this.logger?.warn('Cross-file reference rewrite failed after move', { error, fileNodeId: fileNodeId.value });
     }
@@ -140,6 +141,6 @@ export class MoveFileUseCase {
 
     // A move never changes the file's identity, so a configured main file keeps
     // pointing at it — nothing to clear.
-    return { success: true, value: { fileNodeId, newPath, mainFileCleared: false } };
+    return { success: true, value: { fileNodeId, newPath, mainFileCleared: false, referenceWarnings } };
   }
 }

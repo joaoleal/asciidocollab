@@ -45,8 +45,9 @@ jest.mock('@radix-ui/react-dialog', () => ({
 jest.mock('@/lib/api/file-tree', () => ({
   createFolder: jest.fn().mockResolvedValue({ fileNodeId: 'new-folder', path: '/new-folder' }),
   createFileNode: jest.fn().mockResolvedValue({ fileNodeId: 'new-file', path: '/new-file.adoc' }),
-  renameFileNode: jest.fn().mockResolvedValue(undefined),
-  moveFileNode: jest.fn().mockResolvedValue(undefined),
+  renameFileNode: jest.fn().mockResolvedValue([]),
+  describeUnrewrittenReferences: jest.requireActual('@/lib/api/file-tree').describeUnrewrittenReferences,
+  moveFileNode: jest.fn().mockResolvedValue([]),
   deleteFileNode: jest.fn().mockResolvedValue(undefined),
   FileTreeApiError: class FileTreeApiError extends Error {
     constructor(public status: number, public code: string, message: string) { super(message); }

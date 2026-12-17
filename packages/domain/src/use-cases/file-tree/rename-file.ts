@@ -58,7 +58,8 @@ export class RenameFileUseCase {
    * @param fileNodeId - The file or folder to rename.
    * @param newName - The new name for the file or folder.
    * @param projectId - The project containing the file or folder.
-   * @returns The updated file node ID, new name, and new path.
+   * @returns The updated file node ID, new name and new path, and why any reference to it could not be
+   *   rewritten (each one is left as it was).
    * On failure returns `PermissionDeniedError` if `actorId` is not a project member,
    * or `FileNodeNotFoundError` if the file node does not exist.
    */
@@ -68,7 +69,7 @@ export class RenameFileUseCase {
     newName: string,
     projectId: ProjectId,
     context?: RequestContext,
-  ): Promise<Result<{ fileNodeId: FileNodeId; newName: string; newPath: FilePath; mainFileCleared: boolean }, DomainError>> {
+  ): Promise<Result<{ fileNodeId: FileNodeId; newName: string; newPath: FilePath; mainFileCleared: boolean; referenceWarnings: string[] }, DomainError>> {
     // Renaming a file mutates the project's structure, so it requires write
     // access (editor or owner). A viewer — including every member of a read-only
     // shared project such as the bundled demo — is denied here.
@@ -141,11 +142,12 @@ export class RenameFileUseCase {
       throw error;
     }
 
+    let referenceWarnings: string[] = [];
     if (this.fileStore) {
       // Best-effort: the rename has already persisted, so a reference-rewrite
       // I/O failure must not fail the rename — log and continue (as audit writes do).
       try {
-        await rewriteReferencesForPathChanges(
+        ({ warnings: referenceWarnings } = await rewriteReferencesForPathChanges(
           {
             fileNodeRepo: this.fileNodeRepo,
             fileStore: this.fileStore,
@@ -156,7 +158,7 @@ export class RenameFileUseCase {
           },
           projectId,
           pathChanges,
-        );
+        ));
       } catch (error) {
         this.logger?.warn('Cross-file reference rewrite failed after rename', { error, fileNodeId: fileNodeId.value });
       }
@@ -186,7 +188,7 @@ export class RenameFileUseCase {
 
     return {
       success: true,
-      value: { fileNodeId, newName, newPath, mainFileCleared },
+      value: { fileNodeId, newName, newPath, mainFileCleared, referenceWarnings },
     };
   }
 }

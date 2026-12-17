@@ -10,7 +10,7 @@ import { CollaborativeContentEditor, ContentReplacement } from '../../ports/stor
 import { CollaborativeContentReader } from '../../ports/storage/collaborative-content-reader';
 import { Logger } from '../../ports/observability/logger';
 import { Reference } from '../../types/asciidoc';
-import { extractReferences, restoreLineEndings } from '@asciidocollab/asciidoc-core';
+import { extractReferences, referenceFormOf, referenceTargetFor, restoreLineEndings } from '@asciidocollab/asciidoc-core';
 import { resolveFileContent, liveContentDeps } from '../content/live-content';
 import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
 import { resolveSandboxedPath } from '../../value-objects/files/sandboxed-path';
@@ -82,6 +82,12 @@ function toReplacements(edits: ReferenceEdit[]): ContentReplacement[] {
   return dedupeReplacements(edits.map((edit) => ({ find: edit.find, replace: edit.replacement })));
 }
 
+/** A reference that names a file: everything but an attribute reference. */
+type PathReference = Reference & { kind: 'xref' | 'include' | 'image' };
+
+/** An attribute reference, which makes a target a template the rewrite cannot keep. */
+const ATTRIBUTE_REFERENCE = /\{[A-Za-z0-9][\w-]*\}/;
+
 /** Split a reference target into its path part and optional `#fragment` (xref only). */
 function splitTarget(reference: Reference): { pathPart: string; fragment?: string } {
   if (reference.kind === 'include' || reference.kind === 'image') {
@@ -138,7 +144,7 @@ export async function rewriteReferencesForPathChanges(
     const fromPath = stripLeadingSlash(node.path.value);
 
     const references = extractReferences(node.id.value, content)
-      .filter((reference) => reference.kind !== 'attributeRef');
+      .filter((reference): reference is PathReference => reference.kind !== 'attributeRef');
 
     const edits: ReferenceEdit[] = [];
     for (const reference of references) {
@@ -146,25 +152,36 @@ export async function rewriteReferencesForPathChanges(
       if (pathPart === '') continue;
       // A target with `{attr}` references is templated; we can't rewrite it to a literal
       // relative path without losing the variable, so leave it untouched on move/rename.
-      if (pathPart.includes('{')) continue;
+      if (ATTRIBUTE_REFERENCE.test(pathPart)) continue;
 
       const resolved = resolveSandboxedPath(fromPath, pathPart);
       if (!resolved.ok) continue; // out-of-sandbox / unresolvable: not ours to touch
       const newRelative = pathChanges.get(resolved.path);
       if (newRelative === undefined) continue; // does not point at a changed file
 
-      const newTarget = relativeProjectPath(fromPath, newRelative);
+      const slice = content.slice(reference.range.from, reference.range.to);
+      // Escape what this kind of reference cannot hold (`[` ends every macro target, `#` starts an
+      // xref's anchor), so every reader takes the new target back as the new file.
+      const written = referenceTargetFor(
+        relativeProjectPath(fromPath, newRelative),
+        referenceFormOf(reference.kind, slice.trimStart()),
+      );
+      if (!written.ok) {
+        warnings.push(`${fromPath} still refers to "${pathPart}": ${written.reason}.`);
+        continue;
+      }
+      const newTarget = written.target;
       // Refuse to write a target that would not resolve back to the new location.
       const verification = resolveSandboxedPath(fromPath, newTarget);
       if (!verification.ok || verification.path !== newRelative) {
-        warnings.push(`Could not rewrite reference to "${pathPart}" in ${fromPath}`);
+        warnings.push(`${fromPath} still refers to "${pathPart}": no reference written there resolves to the new location.`);
         continue;
       }
 
       const oldRaw = fragment === undefined ? pathPart : `${pathPart}#${fragment}`;
       const newRaw = fragment === undefined ? newTarget : `${newTarget}#${fragment}`;
-      const slice = content.slice(reference.range.from, reference.range.to);
-      const replacedSlice = slice.replace(oldRaw, newRaw);
+      // A function, so a `$` in a name is never read as a replacement pattern.
+      const replacedSlice = slice.replace(oldRaw, () => newRaw);
       if (replacedSlice !== slice) {
         edits.push({ from: reference.range.from, to: reference.range.to, find: slice, replacement: replacedSlice });
       }

@@ -30,8 +30,16 @@ import { ConfirmationDialog } from '@/components/confirmation-dialog';
 import { UploadProgressPanel } from './upload-progress-panel';
 import { isRefusedDuringGit, REFUSED_DURING_GIT_MESSAGE } from '@/lib/git/refused-during-git';
 import { useDropUpload } from '@/hooks/use-drop-upload';
-import { createFolder, createFileNode, renameFileNode, deleteFileNode, FileTreeApiError } from '@/lib/api/file-tree';
+import {
+  createFolder,
+  createFileNode,
+  renameFileNode,
+  deleteFileNode,
+  describeUnrewrittenReferences,
+  FileTreeApiError,
+} from '@/lib/api/file-tree';
 import { isThemeFilePath } from '@asciidocollab/shared';
+import { unreferenceableNameReason } from '@asciidocollab/asciidoc-core';
 import { saveDocumentContent } from '@/lib/api/file-content';
 import { themeSeedContent } from '@/lib/pdf/theme-seed';
 import { API_BASE_URL } from '@/lib/api/base-url';
@@ -216,7 +224,10 @@ export function FileTreeActions({
     let ok = false;
     switch (dialog.type) {
     case 'rename': {
-      ok = await handleAction(() => renameFileNode(projectId, fileNodeId, inputValue));
+      ok = await handleAction(async () => {
+        const warnings = await renameFileNode(projectId, fileNodeId, inputValue);
+        if (warnings.length > 0) onError?.(describeUnrewrittenReferences('Renamed', warnings));
+      });
 
     break;
     }
@@ -258,6 +269,8 @@ export function FileTreeActions({
   };
 
   const isInputDialog = dialog?.type === 'rename' || dialog?.type === 'create-file' || dialog?.type === 'create-folder';
+  // Said while the name is chosen, not after a reference to it has already failed to render.
+  const unreferenceableReason = isInputDialog ? unreferenceableNameReason(inputValue) : null;
   const inputDialog = INPUT_DIALOGS[isInputDialog ? dialog.type : 'rename'];
   const isDeleteDialog = dialog?.type === 'delete';
 
@@ -427,8 +440,14 @@ export function FileTreeActions({
             aria-label="Name"
             value={inputValue}
             onChange={(event_) => setInputValue(event_.target.value)}
+            aria-describedby={unreferenceableReason === null ? undefined : 'file-tree-name-reference-note'}
             autoFocus
           />
+          {unreferenceableReason !== null && (
+            <p id="file-tree-name-reference-note" className="text-xs text-muted-foreground">
+              Documents will not be able to refer to it: {unreferenceableReason}.
+            </p>
+          )}
         </AppDialog>
       )}
 

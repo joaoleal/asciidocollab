@@ -264,6 +264,23 @@ describe('MoveFileUseCase — reference rewrite + main-file consistency', () => 
     expect(book).not.toContain('chapters/intro.adoc');
   });
 
+  it('reports a reference it had to leave, so the caller can say why', async () => {
+    const oddFolderId = FileNodeId.create('880e8400-e29b-41d4-a716-44665544000b');
+    await fileNodeRepo.save(new FileNode(oddFolderId, project, rootId, 'a%41', FileNodeType.create('folder'), FilePath.create('/a%41')));
+    await fileStore.createDirectory(project, FilePath.create('/a%41'));
+
+    const result = await buildUseCase().execute(actor, project, introId, oddFolderId);
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.value.referenceWarnings).toEqual([
+        expect.stringMatching(/^book\.adoc still refers to "chapters\/intro\.adoc": /),
+        expect.stringMatching(/^book\.adoc still refers to "chapters\/intro\.adoc": /),
+      ]);
+    }
+    expect((await fileStore.read(project, FilePath.create('/book.adoc')))!.toString('utf8')).toBe(BOOK);
+  });
+
   it('keeps the project main-file configuration pointing at the moved file', async () => {
     projectEntity.setMainFile(introId);
     await projectRepo.save(projectEntity);

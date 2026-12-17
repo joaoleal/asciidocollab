@@ -369,8 +369,61 @@ describe('rewriteReferencesForPathChanges — which targets it will and will not
     );
 
     expect(result.rewrittenFiles).toBe(0);
-    expect(result.warnings).toEqual(['Could not rewrite reference to "intro.adoc" in book.adoc']);
+    expect(result.warnings).toEqual([
+      'book.adoc still refers to "intro.adoc": a reference drops the space at the start or end of a name, so it cannot name this one.',
+    ]);
     expect(await bookOnDisk()).toContain('include::intro.adoc[]');
+  });
+
+  it('escapes in each new target what that kind of reference cannot hold', async () => {
+    await writeBook(
+      '= Book\n\ninclude::intro.adoc[]\n\nimage::shot.png[Shot]\n\nInline image:shot.png[] and xref:intro.adoc#start[the start] and <<intro.adoc#start,again>>.\n',
+    );
+
+    const result = await rewriteReferencesForPathChanges(
+      { fileNodeRepo, fileStore },
+      projectId,
+      new Map([
+        ['intro.adoc', 'intro [draft] #2, 50%.adoc'],
+        ['shot.png', 'shot [1] $&.png'],
+      ]),
+    );
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await bookOnDisk()).toBe(
+      '= Book\n\ninclude::intro %5Bdraft] #2, 50%25.adoc[]\n\nimage::shot %5B1] $&.png[Shot]\n\n'
+        + 'Inline image:shot %5B1] $&.png[] and xref:intro %5Bdraft] %232, 50%25.adoc#start[the start] '
+        + 'and <<intro %5Bdraft] %232%2C 50%25.adoc#start,again>>.\n',
+    );
+  });
+
+  it('leaves a reference and says why when no target can name the new file', async () => {
+    await writeBook('= Book\n\nimage::shot.png[]\n');
+
+    const result = await rewriteReferencesForPathChanges(
+      { fileNodeRepo, fileStore },
+      projectId,
+      new Map([['shot.png', 'shot%20final.png']]),
+    );
+
+    expect(result.rewrittenFiles).toBe(0);
+    expect(result.warnings).toEqual([
+      'book.adoc still refers to "shot.png": a name holding "%" followed by two hexadecimal digits (such as "%20") is read as an escaped character, so a reference cannot name it.',
+    ]);
+    expect(await bookOnDisk()).toBe('= Book\n\nimage::shot.png[]\n');
+  });
+
+  it('rewrites a reference that was escaped by an earlier rename', async () => {
+    await writeBook('= Book\n\ninclude::intro %5Bdraft].adoc[]\n');
+
+    const result = await rewriteReferencesForPathChanges(
+      { fileNodeRepo, fileStore },
+      projectId,
+      new Map([['intro [draft].adoc', 'intro {final}.adoc']]),
+    );
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await bookOnDisk()).toBe('= Book\n\ninclude::intro %7Bfinal}.adoc[]\n');
   });
 
   it('warns when the live document matched no occurrence, rather than counting a rewrite', async () => {

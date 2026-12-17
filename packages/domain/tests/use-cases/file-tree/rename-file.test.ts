@@ -425,6 +425,26 @@ describe('RenameFileUseCase — reference rewrite + main-file consistency', () =
     expect(book).not.toContain('include::intro.adoc');
   });
 
+  it('reports each reference it had to leave, so the caller can say why', async () => {
+    const result = await buildUseCase().execute(actor, introId, 'intro%20final.adoc', project);
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.value.referenceWarnings).toHaveLength(2);
+      expect(result.value.referenceWarnings[0]).toMatch(/^book\.adoc still refers to "intro\.adoc": .*%20/);
+    }
+    const book = (await fileStore.read(project, FilePath.create('/book.adoc')))!.toString('utf8');
+    expect(book).toBe(BOOK);
+  });
+
+  it('reports no warnings when every reference was rewritten', async () => {
+    const result = await buildUseCase().execute(actor, introId, 'intro [v2].adoc', project);
+
+    expect(result.success && result.value.referenceWarnings).toEqual([]);
+    const book = (await fileStore.read(project, FilePath.create('/book.adoc')))!.toString('utf8');
+    expect(book).toBe('= Book\n\ninclude::intro %5Bv2].adoc[]\n\nimage::intro %5Bv2].adoc[]\n');
+  });
+
   it('keeps the main-file configuration when the main file is renamed to another .adoc', async () => {
     projectEntity.setMainFile(introId);
     await projectRepo.save(projectEntity);

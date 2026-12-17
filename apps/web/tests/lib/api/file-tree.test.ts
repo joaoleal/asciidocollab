@@ -7,6 +7,7 @@ import {
   moveFileNode,
   deleteFileNode,
   FileTreeApiError,
+  describeUnrewrittenReferences,
 } from '@/lib/api/file-tree';
 
 const mockFetch = jest.fn();
@@ -222,16 +223,34 @@ describe('createFileNode', () => {
   });
 });
 
+/** A finished rename or move after which every reference was rewritten. */
+function noContent(): void {
+  mockFetch.mockResolvedValueOnce({ ok: true, status: 204, json: () => Promise.reject(new Error('no body')) });
+}
+
 describe('renameFileNode', () => {
-  test('PATCHes the node with the new name and resolves to undefined', async () => {
-    okJson({});
+  test('PATCHes the node with the new name and resolves to no warnings', async () => {
+    noContent();
     const result = await renameFileNode('p1', 'n1', 'renamed.adoc');
     const { url, options } = lastCall();
     expect(url).toContain('/projects/p1/files/n1');
     expect(options.method).toBe('PATCH');
     expect(JSON.parse(String(options.body))).toEqual({ name: 'renamed.adoc' });
-    expect(result).toBeUndefined();
+    expect(result).toEqual([]);
   });
+
+  test('resolves to why each reference was left at the old name', async () => {
+    okJson({ data: { referenceWarnings: ['book.adoc still refers to "a.png": reason.', 7] } });
+    expect(await renameFileNode('p1', 'n1', 'a%20b.png')).toEqual(['book.adoc still refers to "a.png": reason.']);
+  });
+
+  test.each([{}, { data: null }, { data: {} }, { data: { referenceWarnings: 'x' } }, null])(
+    'resolves to no warnings when a 200 body has none: %j',
+    async (body) => {
+      okJson(body);
+      expect(await renameFileNode('p1', 'n1', 'x')).toEqual([]);
+    },
+  );
 
   test('throws the contract error on failure', async () => {
     errorJson(409, { error: { code: 'CONFLICT', message: 'name taken' } });
@@ -268,14 +287,19 @@ describe('renameFileNode', () => {
 });
 
 describe('moveFileNode', () => {
-  test('PATCHes the node with the new parent and resolves to undefined', async () => {
-    okJson({});
+  test('PATCHes the node with the new parent and resolves to no warnings', async () => {
+    noContent();
     const result = await moveFileNode('p1', 'n1', 'new-parent');
     const { url, options } = lastCall();
     expect(url).toContain('/projects/p1/files/n1');
     expect(options.method).toBe('PATCH');
     expect(JSON.parse(String(options.body))).toEqual({ parentId: 'new-parent' });
-    expect(result).toBeUndefined();
+    expect(result).toEqual([]);
+  });
+
+  test('resolves to why each reference was left at the old path', async () => {
+    okJson({ data: { referenceWarnings: ['one.', 'two.'] } });
+    expect(await moveFileNode('p1', 'n1', 'p')).toEqual(['one.', 'two.']);
   });
 
   test('throws the contract error on failure', async () => {
@@ -354,5 +378,12 @@ describe('deleteFileNode', () => {
       code: 'ERROR',
       message: 'Failed to delete',
     });
+  });
+});
+
+describe('describeUnrewrittenReferences', () => {
+  test('counts the references and gives each reason', () => {
+    expect(describeUnrewrittenReferences('Renamed', ['A.'])).toBe('Renamed, but one reference still points at the old name: A.');
+    expect(describeUnrewrittenReferences('Moved', ['A.', 'B.'])).toBe('Moved, but 2 references still point at the old name: A. B.');
   });
 });

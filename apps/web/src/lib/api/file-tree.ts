@@ -60,8 +60,46 @@ export async function createFileNode(projectId: string, parentId: string, name: 
   return response.json();
 }
 
-/** Renames a file node. */
-export async function renameFileNode(projectId: string, fileNodeId: string, name: string): Promise<void> {
+/**
+ * Reads why references were left pointing at a node's old path out of a rename or move answer: `204`
+ * means every one was rewritten, `200` lists the rest.
+ *
+ * @param response - The successful PATCH response.
+ * @returns One sentence per reference left as it was; empty when there are none.
+ */
+async function referenceWarningsOf(response: Response): Promise<string[]> {
+  if (response.status === 204) return [];
+  const body: unknown = await response.json().catch(() => null);
+  if (typeof body !== 'object' || body === null || !('data' in body)) return [];
+  const { data } = body;
+  if (typeof data !== 'object' || data === null || !('referenceWarnings' in data)) return [];
+  const { referenceWarnings } = data;
+  return Array.isArray(referenceWarnings) ? referenceWarnings.filter((warning) => typeof warning === 'string') : [];
+}
+
+/**
+ * Says that a rename or move finished but some documents still name the old path, and why each one
+ * could not be changed.
+ *
+ * @param done - What finished, such as `Renamed`.
+ * @param warnings - The server's sentence for each reference it left.
+ * @returns The message to show the user.
+ */
+export function describeUnrewrittenReferences(done: string, warnings: readonly string[]): string {
+  const count = warnings.length === 1 ? 'one reference still points' : `${warnings.length} references still point`;
+  return `${done}, but ${count} at the old name: ${warnings.join(' ')}`;
+}
+
+/**
+ * Renames a file node.
+ *
+ * @param projectId - The project holding the node.
+ * @param fileNodeId - The node to rename.
+ * @param name - Its new name.
+ * @returns Why any reference to it was left at the old name; empty when every one was rewritten.
+ * @throws {FileTreeApiError} When the server refuses the rename.
+ */
+export async function renameFileNode(projectId: string, fileNodeId: string, name: string): Promise<string[]> {
   const response = await fetch(`${API_BASE_URL}/projects/${projectId}/files/${fileNodeId}`, {
     method: 'PATCH',
     credentials: 'include',
@@ -73,10 +111,19 @@ export async function renameFileNode(projectId: string, fileNodeId: string, name
     const body = await response.json().catch(() => ({}));
     throw new FileTreeApiError(response.status, body?.error?.code ?? 'ERROR', body?.error?.message ?? 'Failed to rename');
   }
+  return referenceWarningsOf(response);
 }
 
-/** Moves a file node to a new parent. */
-export async function moveFileNode(projectId: string, fileNodeId: string, parentId: string): Promise<void> {
+/**
+ * Moves a file node to a new parent.
+ *
+ * @param projectId - The project holding the node.
+ * @param fileNodeId - The node to move.
+ * @param parentId - The folder to move it into.
+ * @returns Why any reference to it was left at the old path; empty when every one was rewritten.
+ * @throws {FileTreeApiError} When the server refuses the move.
+ */
+export async function moveFileNode(projectId: string, fileNodeId: string, parentId: string): Promise<string[]> {
   const response = await fetch(`${API_BASE_URL}/projects/${projectId}/files/${fileNodeId}`, {
     method: 'PATCH',
     credentials: 'include',
@@ -88,6 +135,7 @@ export async function moveFileNode(projectId: string, fileNodeId: string, parent
     const body = await response.json().catch(() => ({}));
     throw new FileTreeApiError(response.status, body?.error?.code ?? 'ERROR', body?.error?.message ?? 'Failed to move');
   }
+  return referenceWarningsOf(response);
 }
 
 /** Deletes a file or folder. */

@@ -6,7 +6,7 @@ import { FileTreeActions } from './file-tree-actions';
 import { DragDropZone } from './drag-drop-zone';
 import { FindPanel } from './find-panel';
 import { MoveConfirmationDialog } from './move-confirmation-dialog';
-import { moveFileNode, renameFileNode } from '@/lib/api/file-tree';
+import { describeUnrewrittenReferences, moveFileNode, renameFileNode } from '@/lib/api/file-tree';
 import { isRefusedDuringGit, REFUSED_DURING_GIT_MESSAGE } from '@/lib/git/refused-during-git';
 import { Button, IconButton } from '@/components/ui/button';
 import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
@@ -463,8 +463,9 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
     if (!moveDialog) return;
     setMoveDialog(null);
     try {
-      await moveFileNode(projectId, moveDialog.sourceId, moveDialog.targetId);
+      const warnings = await moveFileNode(projectId, moveDialog.sourceId, moveDialog.targetId);
       await fetchTree();
+      if (warnings.length > 0) setOperationError(describeUnrewrittenReferences('Moved', warnings));
     } catch (error) {
       setOperationError(isRefusedDuringGit(error) ? REFUSED_DURING_GIT_MESSAGE : 'Failed to move file. Please try again.');
     }
@@ -477,9 +478,12 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
     if (!sourceNode) return;
     const newName = `${sourceNode.name.replace(/(\.[^.]+)$/, '')} (1)${sourceNode.name.match(/(\.[^.]+)$/)?.[0] ?? ''}`;
     try {
-      await renameFileNode(projectId, moveDialog.sourceId, newName);
-      await moveFileNode(projectId, moveDialog.sourceId, moveDialog.targetId);
+      const warnings = [
+        ...(await renameFileNode(projectId, moveDialog.sourceId, newName)),
+        ...(await moveFileNode(projectId, moveDialog.sourceId, moveDialog.targetId)),
+      ];
       await fetchTree();
+      if (warnings.length > 0) setOperationError(describeUnrewrittenReferences('Moved and renamed', warnings));
     } catch (error) {
       setOperationError(
         isRefusedDuringGit(error) ? REFUSED_DURING_GIT_MESSAGE : 'Failed to move and rename file. Please try again.',

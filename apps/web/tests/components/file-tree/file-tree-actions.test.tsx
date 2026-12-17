@@ -62,8 +62,9 @@ jest.mock('@/components/confirmation-dialog', () => ({
 jest.mock('@/lib/api/file-tree', () => ({
   createFolder: jest.fn().mockResolvedValue({ fileNodeId: 'new-folder', path: '/new-folder' }),
   createFileNode: jest.fn().mockResolvedValue({ fileNodeId: 'new-file', path: '/new-file.adoc' }),
-  renameFileNode: jest.fn().mockResolvedValue(undefined),
-  moveFileNode: jest.fn().mockResolvedValue(undefined),
+  renameFileNode: jest.fn().mockResolvedValue([]),
+  describeUnrewrittenReferences: jest.requireActual('@/lib/api/file-tree').describeUnrewrittenReferences,
+  moveFileNode: jest.fn().mockResolvedValue([]),
   deleteFileNode: jest.fn().mockResolvedValue(undefined),
   FileTreeApiError: class FileTreeApiError extends Error {
     constructor(public status: number, public code: string, message: string) { super(message); }
@@ -210,6 +211,58 @@ describe('FileTreeActions', () => {
     fireEvent.click(within(screen.getByTestId('dialog-content')).getByRole('button', { name: 'Rename' }));
 
     await waitFor(() => expect(renameFileNode).toHaveBeenCalledWith(projectId, fileNodeId, 'renamed.adoc'));
+  });
+
+  it('Rename Dialog: says while the name is typed that documents cannot refer to it', () => {
+    render(
+      <FileTreeActions
+        projectId={projectId}
+        fileNodeId={fileNodeId}
+        parentId={parentId}
+        nodeType="file"
+        nodeName="test.adoc"
+        hasChildren={false}
+        onUpdate={jest.fn()}
+        onError={jest.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText(/Rename/i));
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'shot [1] 50%.png' } });
+    expect(screen.queryByText(/Documents will not be able to refer to it/)).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: 'shot%20final.png' } });
+    expect(screen.getByText(/Documents will not be able to refer to it: .*"%20"/)).toBeInTheDocument();
+    expect(input).toHaveAttribute('aria-describedby', 'file-tree-name-reference-note');
+  });
+
+  it('Rename Dialog: reports the references the server had to leave at the old name', async () => {
+    const { renameFileNode } = jest.requireMock('@/lib/api/file-tree');
+    renameFileNode.mockResolvedValueOnce(['book.adoc still refers to "test.adoc": why.']);
+    const onError = jest.fn();
+    render(
+      <FileTreeActions
+        projectId={projectId}
+        fileNodeId={fileNodeId}
+        parentId={parentId}
+        nodeType="file"
+        nodeName="test.adoc"
+        hasChildren={false}
+        onUpdate={jest.fn()}
+        onError={onError}
+      />,
+    );
+
+    fireEvent.click(screen.getByText(/Rename/i));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'test%20b.adoc' } });
+    fireEvent.click(within(screen.getByTestId('dialog-content')).getByRole('button', { name: 'Rename' }));
+
+    await waitFor(() =>
+      expect(onError).toHaveBeenLastCalledWith(
+        'Renamed, but one reference still points at the old name: book.adoc still refers to "test.adoc": why.',
+      ),
+    );
   });
 
   // Delete file/empty folder — ConfirmationDialog appears; confirming calls deleteFileNode
@@ -629,7 +682,7 @@ describe('FileTreeActions — Download ZIP (root)', () => {
 
     it('tolerates missing onError and onUpdate callbacks on success', async () => {
       const { renameFileNode } = jest.requireMock('@/lib/api/file-tree');
-      renameFileNode.mockResolvedValueOnce(undefined);
+      renameFileNode.mockResolvedValueOnce([]);
       render(<FileTreeActions {...baseProperties} />);
       expect(() => openRenameAndConfirm()).not.toThrow();
       await waitFor(() => expect(renameFileNode).toHaveBeenCalled());

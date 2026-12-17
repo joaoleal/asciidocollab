@@ -57,8 +57,16 @@ function buildRenameServer(options: {
   /** If set, findById always returns this value. Otherwise returns mockFileNode. */
   findByIdOverride?: unknown;
   activeGitOperation?: { kind: string } | null;
+  /** The text of a `book.adoc` beside the renamed file, whose references the rename rewrites. */
+  referencingBook?: string;
 } = {}) {
   const app = Fastify();
+  const book = {
+    ...mockFileNode,
+    id: { value: '550e8400-e29b-41d4-a716-446655440005' },
+    name: 'book.adoc',
+    path: { value: '/book.adoc' },
+  };
 
   decorateApp(app, 'repos', {
     projectMember: {
@@ -71,7 +79,7 @@ function buildRenameServer(options: {
         options.findByIdOverride === undefined ? mockFileNode : options.findByIdOverride,
       ),
       findByParentId: jest.fn().mockResolvedValue([]),
-      findByProjectId: jest.fn().mockResolvedValue([]),
+      findByProjectId: jest.fn().mockResolvedValue(options.referencingBook === undefined ? [] : [book]),
       save: jest.fn().mockResolvedValue(undefined),
     },
     project: { findById: jest.fn().mockResolvedValue(null), save: jest.fn().mockResolvedValue(undefined) },
@@ -88,7 +96,9 @@ function buildRenameServer(options: {
 
   decorateApp(app, 'stores', {
     fileStore: {
-      read: jest.fn().mockResolvedValue(null),
+      read: jest.fn().mockResolvedValue(
+        options.referencingBook === undefined ? null : Buffer.from(options.referencingBook),
+      ),
       write: jest.fn().mockResolvedValue(undefined),
       move: jest.fn().mockResolvedValue({ success: true }),
       createExclusive: jest.fn().mockResolvedValue({ success: true }),
@@ -265,6 +275,31 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
         url: PATCH_URL,
         headers: { 'content-type': 'application/json' },
         payload: { name: 'renamed.adoc' },
+      });
+      expect(response.statusCode).toBe(204);
+    });
+
+    test('answers 200 with why a reference to the old name was left as it was', async () => {
+      const app = buildRenameServer({ referencingBook: '= Book\n\ninclude::doc.adoc[]\n' });
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name: 'doc%20final.adoc' },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({
+        data: { referenceWarnings: [expect.stringMatching(/^book\.adoc still refers to "doc\.adoc": .*%20/)] },
+      });
+    });
+
+    test('answers 204 when every reference to the old name was rewritten', async () => {
+      const app = buildRenameServer({ referencingBook: '= Book\n\ninclude::doc.adoc[]\n' });
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name: 'doc [final].adoc' },
       });
       expect(response.statusCode).toBe(204);
     });

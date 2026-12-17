@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
   RenameFileUseCase,
   MoveFileUseCase,
@@ -94,7 +94,7 @@ export async function fileTreePatchRoutes(app: FastifyInstance): Promise<void> {
             };
             request.server.fileTreeEventBus.emit(projectId.value, event);
           }
-          return reply.status(204).send();
+          return sendReferenceWarnings(reply, [...renameResult.value.referenceWarnings, ...moveResult.value.referenceWarnings]);
         } else if (name !== undefined) {
           const useCase = new RenameFileUseCase(
             request.server.repos.projectMember,
@@ -114,7 +114,7 @@ export async function fileTreePatchRoutes(app: FastifyInstance): Promise<void> {
             const event: FileTreeEventDto = { type: 'renamed', fileNodeId: fileNodeId.value, nodeType: toNodeType(renamedNode.type.value), name, path: result.value.newPath.value, parentId: renamedNode.parentId?.value ?? null };
             request.server.fileTreeEventBus.emit(projectId.value, event);
           }
-          return reply.status(204).send();
+          return sendReferenceWarnings(reply, result.value.referenceWarnings);
         } else if (parentId !== undefined) {
           const useCase = new MoveFileUseCase(
             request.server.repos.projectMember,
@@ -134,11 +134,25 @@ export async function fileTreePatchRoutes(app: FastifyInstance): Promise<void> {
             const event: FileTreeEventDto = { type: 'moved', fileNodeId: fileNodeId.value, nodeType: toNodeType(movedNode.type.value), name: movedNode.name, path: result.value.newPath.value, parentId: parentId };
             request.server.fileTreeEventBus.emit(projectId.value, event);
           }
-          return reply.status(204).send();
+          return sendReferenceWarnings(reply, result.value.referenceWarnings);
         }
 
         return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'Provide name or parentId' } });
       });
     },
   );
+}
+
+/**
+ * Answers a finished rename or move: `204` when every reference to the node was rewritten, otherwise
+ * `200` with why each remaining one was left as it was, so the user learns that a document still names
+ * the old path.
+ *
+ * @param reply - Fastify reply the answer is sent on.
+ * @param referenceWarnings - One sentence per reference that could not be rewritten.
+ * @returns The sent reply.
+ */
+function sendReferenceWarnings(reply: FastifyReply, referenceWarnings: readonly string[]): FastifyReply {
+  if (referenceWarnings.length === 0) return reply.status(204).send();
+  return reply.status(200).send({ data: { referenceWarnings } });
 }
