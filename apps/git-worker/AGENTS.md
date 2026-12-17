@@ -10,7 +10,7 @@ remote. It works two ways at once: it **polls the `GitOperation` work queue** fo
 operations (import, initialize, pull, push, branch switch), running at most one per project with a heartbeat so a
 crashed worker's op is reclaimed rather than stuck; and it **serves an internal RPC endpoint** (
 `src/internal-git-server.ts`) that `apps/api` calls for the short synchronous ops (status, stage/unstage, commit,
-connect, list branches, history, diff, blame, conflict resolution, pull/push previews). Credentials are decrypted only
+connect, list branches, history, diff, blame, conflict resolution, pull/push previews). Access tokens are decrypted only
 inside this process, at job time, and handed to `git` out-of-band via `GIT_ASKPASS` — never a CLI argument, a remote
 URL, `.git/config`, or a log line. Every invocation goes through `src/git/run-git-command.ts`, which pins a secure
 global `-c` config (no cross-host HTTP redirects, a closed protocol allowlist, cleared credential helpers,
@@ -19,6 +19,16 @@ files are written by users, so git must never take one for its own configuration
 outside `run-git-command.ts`, and run a command that needs no repository (`ls-remote`) in an empty scratch directory.
 Git sync is **not** in `docker/docker-compose.prod.yml` — self-hosters add the service
 themselves (`docker/git-worker-egress-policy.md`).
+
+**Renewing access tokens:** GitLab and Bitbucket Cloud let a guided connection's access token expire after two hours
+and replace the refresh token on every use. The worker never renews one itself: the OAuth client secrets stay in
+`apps/api`, which already calls the token endpoints to connect. Whatever contacts a remote takes its credential from
+`src/credentials/renewing-credential-source.ts`, never from the store directly; when the token is due (five minutes
+before it expires) that asks the API's internal server (`POST /internal/git/credential-renewal`) and then reads the new
+token from the database, so no token crosses the channel. `apps/api/src/lib/git-credential-renewal.ts` renews under a
+claim on the `GitCredential` row (`PrismaGitCredentialRenewals`): a refresh token works once, so two renewals at a time
+would end the connection. A refused renewal forgets the refresh token, marks the repository `NEEDS_REAUTH` and reports
+`connection_expired`; an API or provider that cannot be reached is `repository_unreachable` and changes nothing.
 
 **Live remote updates = provider webhooks, polling as fallback:** the worker registers a push
 webhook per connected repository (only it may call a provider API: `src/webhooks/provider-api-client.ts`

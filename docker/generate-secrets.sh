@@ -257,6 +257,7 @@ chmod 600 "$ENV_FILE"
 #
 # Every internal channel is mutually authenticated:
 #   collab     -> api        : the api's internal auth server      (port 4001)
+#   git-worker -> api        : the same server, to renew expiring access tokens
 #   api        -> collab     : the collab internal edit server     (port 4003)
 #   git-worker -> collab     : the same edit server
 #   api        -> git-worker : the worker's internal git endpoint  (port 4010)

@@ -125,6 +125,26 @@ describe('createConnectOpFunction', () => {
     expect(harness.warnings.every((entry) => JSON.stringify(entry) !== TOKEN)).toBe(true);
   });
 
+  it('stores what a guided connection is renewed with next to its token', async () => {
+    const harness = await buildHarness('owner');
+    const tokenExpiresAt = new Date('2026-03-01T14:00:00.000Z');
+
+    const result = await harness.connect({
+      projectId: PROJECT_ID.value,
+      actorId: OWNER_ID.value,
+      provider: 'gitlab',
+      remoteUrl: 'https://gitlab.com/example/handbook.git',
+      token: TOKEN,
+      refreshToken: 'the-refresh-token',
+      tokenExpiresAt,
+    });
+
+    expect(result.success).toBe(true);
+    expect(harness.gitCredentialStore.saveCalls.map(({ credential }) => credential)).toEqual([
+      expect.objectContaining({ token: TOKEN, refreshToken: 'the-refresh-token', expiresAt: tokenExpiresAt }),
+    ]);
+  });
+
   it('connects a Bitbucket Data Center remote as the given account and stores that username with the token', async () => {
     const harness = await buildHarness('owner');
     const remoteUrl = 'https://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git';

@@ -93,6 +93,8 @@ export function createConnectOpFunction(
       remoteUrl: request.remoteUrl,
       token: request.token,
       accountUsername: request.accountUsername,
+      ...(request.refreshToken === undefined ? {} : { refreshToken: request.refreshToken }),
+      ...(request.tokenExpiresAt === undefined ? {} : { tokenExpiresAt: request.tokenExpiresAt }),
       ...(request.branch === undefined ? {} : { branch: request.branch }),
     });
     if (!result.success) return result;

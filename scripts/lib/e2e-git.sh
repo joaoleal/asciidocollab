@@ -7,6 +7,8 @@
 e2e_git_env() {
   export ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_PORT="$1"
   export ASCIIDOCOLLAB_GIT_WORKER_URL="http://127.0.0.1:$1"
+  # The worker has the API renew the access tokens of guided connections.
+  export ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_URL="http://127.0.0.1:${ASCIIDOCOLLAB_COLLAB_INTERNAL_PORT:-4001}"
   # apps/web/e2e/helpers/git.ts reads these two to find the remote.
   export ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT="$2"
   export ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN="e2e-git-token"

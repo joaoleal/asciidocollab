@@ -503,6 +503,26 @@ the exact `redirectUri` you configure here, then set that provider's `CLIENT_ID`
 `ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY`. See **Operator actions required** above for the
 host name the `redirectUri` must use and the security review this flow needs before it is exposed to real users.
 
+#### Renewing access tokens
+
+GitLab and Bitbucket Cloud let the access token of a guided connection expire after two hours and hand
+out a refresh token to obtain the next one with. Both are stored encrypted with
+`ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY`. Before it uses a token with less than five minutes left,
+the git worker asks the API to renew it: the API holds the client secrets, which the worker never needs.
+Nothing has to be configured while both run on one host with the default ports. Otherwise, point the
+worker at the server the API binds with `ASCIIDOCOLLAB_COLLAB_INTERNAL_PORT` / `_HOST`:
+
+| Variable (git worker)                                             | Purpose                                                                                     |
+|-------------------------------------------------------------------|---------------------------------------------------------------------------------------------|
+| `ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_URL`                       | Base URL of the API's internal server (default `http://127.0.0.1:4001`)                     |
+| `ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_TLS_CERT` / `_KEY` / `_CA` | Client mTLS material for it. Required when that server has mTLS on, as in the Docker stack  |
+
+When a provider refuses to renew a token (the user withdrew the access, or Bitbucket's refresh token lay
+unused for three months), the repository shows "Reconnect needed", and an owner has to disconnect and
+connect it again or enter an access token. Keep `..._CLIENT_ID`, `..._CLIENT_SECRET`, `..._TOKEN_URL` and
+`..._REDIRECT_URI` set for as long as guided connections exist: without them tokens cannot be renewed. A
+connection made by a version that did not store refresh tokens has to be made once more.
+
 ## Behind a reverse proxy
 
 | Variable                           | Purpose                                                                                                                                                                |

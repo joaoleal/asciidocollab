@@ -16,7 +16,7 @@ It does two things at once:
   connect, list branches, history, diff, blame, conflict resolution, and pull/push previews. This
   channel is authenticated with a shared secret (and can be put behind mTLS) and is never logged.
 
-Git credentials (personal access tokens, OAuth tokens) are decrypted only inside this process, at the
+Access tokens (personal and OAuth ones) are decrypted only inside this process, at the
 moment a job needs them, and are handed to the `git` CLI out-of-band via `GIT_ASKPASS` — never as a
 command-line argument, never in a remote URL, and never written into `.git/config` or a log line.
 
@@ -92,6 +92,8 @@ All of these are read with [`convict`](https://github.com/mozilla/node-convict) 
 | `ASCIIDOCOLLAB_COLLAB_EDIT_URL`                       | `collab.editUrl`               | `http://127.0.0.1:4003`      | Collab server's internal edit endpoint — used to read a staged file's current live (unsaved) content before recording a commit |
 | `ASCIIDOCOLLAB_COLLAB_EDIT_SECRET`                    | `collab.editSecret`            | *(empty)*                    | Shared secret for that endpoint; must match `apps/collab`'s `ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_SECRET` |
 | `ASCIIDOCOLLAB_COLLAB_EDIT_TLS_CERT/_KEY/_CA`         | `collab.editTls.*`             | *(empty)*                    | Client mTLS material for that endpoint; all empty disables mTLS (loopback HTTP)                 |
+| `ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_URL`           | `apiInternalUrl`               | `http://127.0.0.1:4001`      | `apps/api`'s internal server, asked to renew the access token of a guided connection before it runs out |
+| `ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_TLS_CERT/_KEY/_CA` | `apiInternalTls.*`         | *(empty)*                    | Client mTLS material for that server; all empty disables mTLS (loopback HTTP)                   |
 | `ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_HOST`              | `internalGitHost`              | `127.0.0.1`                  | Interface the internal git-ops RPC server binds to                                              |
 | `ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_PORT`              | `internalGitPort`              | `4010`                       | Port `apps/api` calls for the synchronous git ops listed above                                   |
 | `ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_SECRET`            | `internalGitSecret`            | *(empty)*                    | Shared secret enforced on that endpoint. Empty relies on loopback trust — **set this off loopback/in production**; must match `apps/api`'s `ASCIIDOCOLLAB_GIT_WORKER_SECRET` |

@@ -453,6 +453,18 @@ describe('parseConnectBody', () => {
     expect(parseConnectBody(JSON.stringify(dataCenter))).toEqual(dataCenter);
   });
 
+  it('accepts what a guided connection is renewed with', () => {
+    const renewable = { ...valid, refreshToken: 'the-refresh-token', tokenExpiresAt: '2026-03-01T14:00:00.000Z' };
+    expect(parseConnectBody(JSON.stringify(renewable))).toEqual({
+      ...renewable,
+      tokenExpiresAt: new Date('2026-03-01T14:00:00.000Z'),
+    });
+  });
+
+  it.each([{ refreshToken: 7 }, { tokenExpiresAt: 7 }, { tokenExpiresAt: 'soon' }])('rejects unusable renewal details: %j', (details) => {
+    expect(parseConnectBody(JSON.stringify({ ...valid, ...details }))).toBeNull();
+  });
+
   it('drops a server URL a caller still sends: the server is derived from the remote URL', () => {
     expect(parseConnectBody(JSON.stringify({ ...valid, serverUrl: 'https://elsewhere.example' }))).toEqual(valid);
   });

@@ -87,6 +87,10 @@ export interface ConnectRequest {
   readonly token: string;
   /** The account username a Bitbucket Data Center personal token belongs to. Never logged. */
   readonly accountUsername?: string;
+  /** What a guided connection obtains further access tokens with. Never logged, echoed, or persisted as-is. */
+  readonly refreshToken?: string;
+  /** When the access token stops working. */
+  readonly tokenExpiresAt?: Date;
   /** The branch to check out initially. Defaults to `'main'` when omitted. */
   readonly branch?: string;
 }
@@ -379,13 +383,17 @@ export function parseStatusReadBody(raw: string): StatusReadRequest | null {
  * @returns The parsed request, or null if invalid.
  */
 export function parseConnectBody(raw: string): ConnectRequest | null {
-  return parseBody(raw, ({ projectId, actorId, provider, remoteUrl, token, accountUsername, branch }) => {
+  return parseBody(raw, ({ projectId, actorId, provider, remoteUrl, token, accountUsername, refreshToken, tokenExpiresAt, branch }) => {
     if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
     if (typeof actorId !== 'string' || !UUID_REGEX.test(actorId)) return null;
     if (typeof provider !== 'string' || provider.length === 0) return null;
     if (typeof remoteUrl !== 'string' || remoteUrl.length === 0) return null;
     if (typeof token !== 'string' || token.length === 0) return null;
     if (accountUsername !== undefined && typeof accountUsername !== 'string') return null;
+    if (refreshToken !== undefined && typeof refreshToken !== 'string') return null;
+    if (tokenExpiresAt !== undefined && typeof tokenExpiresAt !== 'string') return null;
+    const expiry = tokenExpiresAt === undefined ? undefined : new Date(tokenExpiresAt);
+    if (expiry !== undefined && Number.isNaN(expiry.getTime())) return null;
     if (branch !== undefined && typeof branch !== 'string') return null;
     return {
       projectId,
@@ -394,6 +402,8 @@ export function parseConnectBody(raw: string): ConnectRequest | null {
       remoteUrl,
       token,
       ...(accountUsername === undefined ? {} : { accountUsername }),
+      ...(refreshToken === undefined ? {} : { refreshToken }),
+      ...(expiry === undefined ? {} : { tokenExpiresAt: expiry }),
       ...(branch === undefined ? {} : { branch }),
     };
   });

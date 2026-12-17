@@ -1,5 +1,6 @@
 import type { GitOperation, GitOperationKind, GitDriftSummary } from '@asciidocollab/domain';
 import { ClaimLostError } from '../claim.js';
+import { CredentialNotUsableError } from '../credentials/renewing-credential-source.js';
 
 /**
  * How a dispatched `GitOperation` finished. `succeeded`/`failed`/`aborted` are terminal — the run
@@ -73,6 +74,7 @@ export async function dispatchGitOperation(
     return await handler(operation);
   } catch (error) {
     if (error instanceof ClaimLostError) return { kind: 'unfinished' };
+    if (error instanceof CredentialNotUsableError) return { kind: 'failed', errorCode: error.errorCode };
     return { kind: 'failed', errorCode: GIT_OPERATION_HANDLER_FAILED_ERROR_CODE };
   }
 }

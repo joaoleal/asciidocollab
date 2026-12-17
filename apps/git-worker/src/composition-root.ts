@@ -55,6 +55,8 @@ import {
   PrismaProjectContentWrites,
   BackgroundFetchYieldingGitOperationRepository,
   PrismaGitCredentialStore,
+  PrismaGitCredentialRenewals,
+  HttpGitCredentialRenewer,
   PrismaRepositoryWebhookRepository,
   PrismaPendingWebhookDeregistrationRepository,
   PrismaAuditLogRepository,
@@ -112,6 +114,11 @@ import { createImportHandler } from './dispatch/import-handler.js';
 import { createInitializeHandler } from './dispatch/initialize-handler.js';
 import { createPushHandler } from './dispatch/push-handler.js';
 import { afterContentWrites, flushingAfterContentWrites } from './awaited-content-writes.js';
+import {
+  createRenewingCredentialSource,
+  orNoCredential,
+  withCredentialRefusalAsResult,
+} from './credentials/renewing-credential-source.js';
 import { createPullHandler } from './dispatch/pull-handler.js';
 import { createResumedActionHandler } from './dispatch/resumed-action-handler.js';
 import { createSwitchBranchHandler } from './dispatch/switch-branch-handler.js';
@@ -307,6 +314,22 @@ export async function compositionRoot() {
   // `config/git-worker-config.ts`'s docs on why the two must never be conflated.
   const fileStore = underClaim(new FilesystemProjectFileStore(config.get('contentStorageRoot')));
   const gitRepositoryRepository = underClaim(new PrismaGitRepositoryRepository(prisma));
+  // A guided connection's token runs out after a few hours. Whatever contacts the remote takes the
+  // credential from here, where it is renewed first. An import or first publish runs with a token typed
+  // in a moment ago, so it reads the store directly.
+  const apiTls = config.get('apiInternalTls');
+  const renewingCredentials = createRenewingCredentialSource({
+    store: gitCredentialStore,
+    renewals: new PrismaGitCredentialRenewals(prisma, credentialEncryption),
+    renewer: new HttpGitCredentialRenewer({
+      baseUrl: config.get('apiInternalUrl'),
+      ...(apiTls.cert && apiTls.key && apiTls.ca
+        ? { tls: { cert: readFileSync(apiTls.cert), key: readFileSync(apiTls.key), ca: readFileSync(apiTls.ca) } }
+        : {}),
+    }),
+    gitRepositoryRepository,
+    logger,
+  });
   const projectMemberRepository = underClaim(new PrismaProjectMemberRepository(prisma));
   // Every commit a member causes — a commit, an amend, an initial publish, a merge — is authored by
   // them, under the address their preferences choose (see `resolveCommitAuthor` in the domain package).
@@ -382,7 +405,7 @@ export async function compositionRoot() {
       retryIntervalMs: config.get('webhookRegistrationRetryIntervalMs'),
       verifyIntervalMs: config.get('webhookVerifyIntervalMs'),
     }),
-    credentialSource: gitCredentialStore,
+    credentialSource: orNoCredential(renewingCredentials),
   });
   // The scheduler's sweep keeps webhooks registered; a new connection settles its own at once, so the
   // settings page never claims to be setting up updates this server does not offer.
@@ -448,7 +471,7 @@ export async function compositionRoot() {
       auditLogRepository,
       gitRepositoryRepository,
       commandRunner: gitCommandRunner,
-      credentialSource: gitCredentialStore,
+      credentialSource: renewingCredentials,
       logger: useCaseLogger,
     }),
     PULL: afterContentWrites(contentWrites, createPullHandler({
@@ -464,7 +487,7 @@ export async function compositionRoot() {
       reconciler: gitChangeReconciler,
       userRepository,
       editorPreferencesRepository,
-      credentialSource: gitCredentialStore,
+      credentialSource: renewingCredentials,
       logger: useCaseLogger,
     })),
     BRANCH_SWITCH: afterContentWrites(contentWrites, createSwitchBranchHandler({
@@ -478,7 +501,7 @@ export async function compositionRoot() {
       collaborativeContentReader,
       collaborationSessionRepository,
       reconciler: gitChangeReconciler,
-      credentialSource: gitCredentialStore,
+      credentialSource: renewingCredentials,
       largeFiles: gitCommandRunner,
       logger: useCaseLogger,
     })),
@@ -498,7 +521,7 @@ export async function compositionRoot() {
     FETCH: createFetchHandler({
       gitRepositoryRepository,
       commandRunner: gitCommandRunner,
-      credentialSource: gitCredentialStore,
+      credentialSource: renewingCredentials,
       logger: useCaseLogger,
     }),
   };
@@ -573,7 +596,7 @@ export async function compositionRoot() {
   });
   const deregisterWebhook = createDeregisterWebhookOpFunction({
     gitRepositoryRepository,
-    credentialSource: gitCredentialStore,
+    credentialSource: orNoCredential(renewingCredentials),
     deregister: new DeregisterRepositoryWebhookUseCase(repositoryWebhookRepository, webhookRegistrars),
   });
   // A rotated token may be allowed to manage webhooks where the old one was not: retry at once.
@@ -590,15 +613,15 @@ export async function compositionRoot() {
   ), settleWebhook);
   // A connection that predates attaching (or whose worker storage was lost) has a repository row but
   // no working tree; this restores one with the stored credential, decrypted here at call time.
-  const reattach = createReattachOpFunction({
+  const reattach = withCredentialRefusalAsResult(createReattachOpFunction({
     gitRepositoryRepository,
-    gitCredentialStore,
+    gitCredentialStore: renewingCredentials,
     gitCommandRunner,
     gitOperationRepository,
     projectMemberRepository,
     auditLogRepository,
     logger: useCaseLogger,
-  });
+  }));
   const getBranchesUseCase = new GetBranchesUseCase(gitRepositoryRepository, gitCommandRunner, useCaseLogger);
   const createBranchUseCase = new CreateBranchUseCase(
     projectMemberRepository,
@@ -684,15 +707,15 @@ export async function compositionRoot() {
   // not a plain read-only check every project member may run. previewPull additionally decrypts the
   // stored credential here (mirroring the PULL/PUSH dispatch handlers' own `credentialSource`), since
   // a sync RPC op fn has no separate dispatch-handler layer to do that ahead of time.
-  const previewPull = createPreviewPullOpFunction({
+  const previewPull = withCredentialRefusalAsResult(createPreviewPullOpFunction({
     projectMemberRepository,
     auditLogRepository,
     gitRepositoryRepository,
     gitCommandRunner,
     userRepository,
-    gitCredentialStore,
+    gitCredentialStore: renewingCredentials,
     logger: useCaseLogger,
-  });
+  }));
   const previewPush = createPreviewPushOpFunction({
     projectMemberRepository,
     auditLogRepository,

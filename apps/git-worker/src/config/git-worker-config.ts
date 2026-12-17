@@ -1,6 +1,7 @@
 import convict from 'convict';
 import { access, constants } from 'node:fs/promises';
 import path from 'node:path';
+import { COLLAB_INTERNAL_PORT_DEFAULT } from '@asciidocollab/shared';
 import { DEFAULT_ALLOWED_GIT_HOSTS, parseCidrBlock } from '../git/egress-allowlist.js';
 import { withoutTrailingSlashes } from '../webhooks/remote-locator.js';
 
@@ -293,6 +294,22 @@ export interface GitWorkerConfig {
   };
 
   /**
+   * Base URL of the API's internal server, which renews the access tokens of guided connections: it
+   * holds the OAuth client secrets, and this worker does not.
+   */
+  apiInternalUrl: string;
+
+  /** Client mTLS material for that server. All fields empty disables mTLS (loopback HTTP). */
+  apiInternalTls: {
+    /** Path to the PEM file containing the client certificate presented to the API. */
+    cert: string;
+    /** Path to the PEM file containing the client private key. */
+    key: string;
+    /** Path to the PEM file containing the CA certificate used to verify the API's internal server. */
+    ca: string;
+  };
+
+  /**
    * Maximum repository size (megabytes) permitted for import/clone. Same env var, format, and
    * default as `apps/api`'s `git.maxRepoSizeMB` (`apps/api/src/config/schema-git.ts`), so the two
    * never drift. Enforced by `RealGitCommandRunner.clone` against the cloned working tree, before
@@ -522,6 +539,32 @@ export function createGitWorkerConfig() {
           default: '',
           env: 'ASCIIDOCOLLAB_COLLAB_EDIT_TLS_CA',
         },
+      },
+    },
+    apiInternalUrl: {
+      doc: "Base URL of the API's internal server, asked to renew the access token of a guided connection before it runs out. Must match apps/api's collab.internalHost/internalPort.",
+      format: httpUrl,
+      default: `http://127.0.0.1:${COLLAB_INTERNAL_PORT_DEFAULT}`,
+      env: 'ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_URL',
+    },
+    apiInternalTls: {
+      cert: {
+        doc: "Path to PEM file containing the client certificate presented to the API's internal server (mTLS). Empty disables mTLS.",
+        format: String,
+        default: '',
+        env: 'ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_TLS_CERT',
+      },
+      key: {
+        doc: "Path to PEM file containing the client private key for the mTLS connection to the API's internal server.",
+        format: String,
+        default: '',
+        env: 'ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_TLS_KEY',
+      },
+      ca: {
+        doc: "Path to PEM file containing the CA certificate used to verify the API's internal server.",
+        format: String,
+        default: '',
+        env: 'ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_TLS_CA',
       },
     },
     maxRepoSizeMB: {

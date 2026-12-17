@@ -242,7 +242,9 @@ node "$ROOT/scripts/dev-git-remote.mjs" &
 GIT_REMOTE_PID=$!
 
 info "Starting git worker …"
-(cd "$ROOT/apps/git-worker" && NODE_ENV=development node dist/index.js) &
+(cd "$ROOT/apps/git-worker" && NODE_ENV=development \
+  ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_URL="${ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_URL:-http://127.0.0.1:${INTERNAL_PORT}}" \
+  node dist/index.js) &
 GIT_WORKER_PID=$!
 
 # NEXT_DIST_DIR keeps the dev server's Turbopack cache out of `.next`, which every build path

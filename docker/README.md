@@ -160,11 +160,12 @@ an overlap would be shadowed by the api.
 
 ### mTLS between the services
 
-Four internal channels connect them: collab calls the api's auth
+Five internal channels connect them: collab calls the api's auth
 server (4001) to authorise every WebSocket connection, and the api calls
 collab's edit server (4003) to rewrite references inside live documents. The api
-calls the git-worker (4010) for git actions, and the git-worker calls collab's edit
-server so that commits and pulls see live documents.
+calls the git-worker (4010) for git actions. The git-worker calls collab's edit
+server so that commits and pulls see live documents, and the api's server on 4001 to have
+the access token of a guided connection renewed before it runs out.
 
 In a single-process deployment all of them are loopback-only. Under Docker they must
 bind `0.0.0.0`, so they are protected by three independent layers: the internal
