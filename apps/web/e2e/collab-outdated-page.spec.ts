@@ -7,8 +7,9 @@ import { openFileInEditor } from './helpers/review';
 // A page older than the collaboration server is refused before any of its edits reach a document. The
 // server is updated while the page is open, so this page stands in for an old one: once "updated", the
 // route answers every room it opens the way the server answers a page that does not name the current
-// document format. What the user typed while the server was away must stay visible and copyable, and
-// the page must ask for a reload instead of promising a save that never comes.
+// document format. What the user typed while the server was away must stay visible and copyable, the
+// page must ask for a reload instead of promising a save that never comes, and the reloaded page offers
+// the text again without putting it in by itself.
 
 const COLLAB_URL = process.env.NEXT_PUBLIC_COLLAB_URL ?? 'ws://localhost:4002';
 
@@ -103,7 +104,7 @@ test.describe('A page loaded before the collaboration server was updated', () =>
     if (projectId) await cleanupProject(page, projectId);
   });
 
-  test('keeps what was typed, says it was not saved, and reloads into an editable file', async ({ page, context }) => {
+  test('keeps what was typed, says it was not saved, and offers it again in the reloaded, editable file', async ({ page, context }) => {
     test.slow();
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     const server = await serverUpdate(page);
@@ -126,7 +127,7 @@ test.describe('A page loaded before the collaboration server was updated', () =>
 
     server.update();
     await expect(page.getByText(/This page was loaded before AsciiDoCollab was updated/)).toBeVisible({ timeout: 45_000 });
-    await expect(page.getByText(/What you typed last was not saved: copy the text before you reload/)).toBeVisible();
+    await expect(page.getByText(/This browser keeps it, and offers it again when you open this file after the reload/)).toBeVisible();
     await expect(editor).toHaveAttribute('contenteditable', 'false');
     await expect(editor).toContainText('Saved before. Typed during the update.');
 
@@ -144,5 +145,12 @@ test.describe('A page loaded before the collaboration server was updated', () =>
     await openFileInEditor(page, projectId, 'typed.adoc');
     await expect(editor).toHaveAttribute('contenteditable', 'true', { timeout: 15_000 });
     await expect(editor).toHaveText('Saved before. ');
+    const offer = page.getByText(/before the page was reloaded was not saved/);
+    await expect(offer).toBeVisible();
+
+    await page.getByRole('button', { name: 'Restore' }).click();
+    await expect(editor).toHaveText('Saved before. Typed during the update.');
+    await expect(offer).toBeHidden();
+    await expect(statusBar.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 });
   });
 });

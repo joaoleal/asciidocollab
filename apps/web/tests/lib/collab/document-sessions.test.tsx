@@ -6,11 +6,13 @@ import {
   findSessionFile,
   getHeldTexts,
   hasUnsentText,
+  isKeptForReload,
   keepOnlySessionsOf,
   releaseSession,
   unsentStateOf,
 } from '@/lib/collab/document-sessions';
 import type { DocumentSession } from '@/lib/collab/document-session';
+import { readOutdatedPageText } from '@/lib/collab/outdated-page-text';
 import { HeldTextNotice } from '@/components/held-text-notice';
 import { EditorStatusBar } from '@/components/editor/editor-status-bar';
 import { UserMenu } from '@/components/user-menu';
@@ -54,6 +56,7 @@ function leaveUnsentText() {
 const notice = () => screen.queryByTestId('held-text-notice');
 
 beforeEach(() => {
+  localStorage.clear();
   mockGetCollabInfo.mockReset().mockResolvedValue(COLLAB);
   mockLogout.mockReset().mockResolvedValue({ message: 'ok' });
   mockPush.mockReset();
@@ -274,3 +277,47 @@ describe('signing out', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
+
+describe('text typed on a page the server refuses as outdated', () => {
+  const ADA_IN_GUIDE = { userId: 'ada', projectId: 'p1', yjsStateId: 'y1' };
+
+  test('is kept in the browser for its author, and the notice says it is offered again after the reload', async () => {
+    render(<HeldTextNotice userId="ada" />);
+    const { session, provider } = leaveUnsentText();
+    expect(readOutdatedPageText(ADA_IN_GUIDE)).toBeNull();
+
+    await act(async () => { provider.connect(); provider.refuse(COLLAB_REFUSED_OUTDATED_CLIENT); });
+
+    expect(readOutdatedPageText(ADA_IN_GUIDE)).toBe('typed offline');
+    expect(readOutdatedPageText({ ...ADA_IN_GUIDE, userId: 'bob' })).toBeNull();
+    expect(isKeptForReload(session.doc)).toBe(true);
+    expect(notice()).toHaveTextContent('This browser keeps the text and offers it again when you open the file after the reload');
+  });
+
+  test('is forgotten in the browser as well when its author discards it', async () => {
+    render(<HeldTextNotice userId="ada" />);
+    const { provider } = leaveUnsentText();
+    await act(async () => { provider.connect(); provider.refuse(COLLAB_REFUSED_OUTDATED_CLIENT); });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard text' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard text' }));
+
+    expect(readOutdatedPageText(ADA_IN_GUIDE)).toBeNull();
+    expect(provider.destroyed).toBe(true);
+  });
+
+  test('keeps nothing when everything typed had reached the server', async () => {
+    const { session, provider } = open();
+    await act(async () => {
+      provider.connect();
+      provider.accept();
+      provider.drop();
+      provider.connect();
+      provider.refuse(COLLAB_REFUSED_OUTDATED_CLIENT);
+    });
+
+    expect(readOutdatedPageText(ADA_IN_GUIDE)).toBeNull();
+    expect(isKeptForReload(session.doc)).toBe(false);
+  });
+});
+

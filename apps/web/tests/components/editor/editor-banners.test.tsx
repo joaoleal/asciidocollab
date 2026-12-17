@@ -137,6 +137,16 @@ describe('SessionRefusedNotice', () => {
     expect(screen.getByRole('button', { name: 'Reload page' })).toBeInTheDocument();
   });
 
+  test('a page older than the server says its typing is offered again after the reload once the browser keeps it', () => {
+    render(
+      <SessionRefusedNotice refusal="outdated" operationKind={null} awaitsDecision={false} keepsTyping keptForReload getText={() => 'typed'} />,
+    );
+    expect(shown()).toMatch(/This browser keeps it, and offers it again when you open this file after the reload/);
+    expect(shown()).not.toMatch(/paste it in again/);
+    expect(screen.getByRole('button', { name: 'Copy text' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reload page' })).toBeInTheDocument();
+  });
+
   test('no other refusal offers a reload', () => {
     render(<SessionRefusedNotice refusal="not-accepted" operationKind={null} awaitsDecision={false} keepsTyping getText={() => 'typed'} />);
     expect(screen.queryByRole('button', { name: 'Reload page' })).not.toBeInTheDocument();

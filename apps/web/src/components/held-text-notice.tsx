@@ -14,7 +14,7 @@ interface HeldTextNoticeProperties {
   userId: string;
 }
 
-function explain({ fileName, state }: HeldText): string {
+function explain({ fileName, state, keptForReload }: HeldText): string {
   switch (state) {
     case 'waiting': {
       return `What you typed last in “${fileName}” is not saved yet. It is sent as soon as that is possible; keep this page open.`;
@@ -23,7 +23,9 @@ function explain({ fileName, state }: HeldText): string {
       return `The server does not accept what you typed last in “${fileName}”. Keep this page open to go on trying, or copy the text.`;
     }
     case 'outdated': {
-      return `This page is older than the server, which no longer accepts what you typed last in “${fileName}”. Copy the text, reload the page and paste it in again.`;
+      return keptForReload === true
+        ? `This page is older than the server, which no longer accepts what you typed last in “${fileName}”. This browser keeps the text and offers it again when you open the file after the reload.`
+        : `This page is older than the server, which no longer accepts what you typed last in “${fileName}”. Copy the text, reload the page and paste it in again.`;
     }
     case 'deleted': {
       return `“${fileName}” was deleted before what you typed last in it was saved. Copy the text if you still need it.`;

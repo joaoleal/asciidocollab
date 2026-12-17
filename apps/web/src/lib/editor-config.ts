@@ -113,6 +113,12 @@ export const EXTERNAL_CHANGE_POLL_INTERVAL_MS = Number(
 /** LocalStorage key prefix for offline draft content. */
 export const OFFLINE_QUEUE_KEY_PREFIX = 'asciidocollab:editor-draft:';
 
+/**
+ * LocalStorage key prefix for text typed on a page the collaboration server refused as outdated. The key
+ * goes on with the user's id and the document's room, so the text is offered to nobody else.
+ */
+export const OUTDATED_PAGE_TEXT_KEY_PREFIX = 'asciidocollab:outdated-page-text:';
+
 /** Minimum allowed editor font size in pixels. */
 export const FONT_SIZE_MIN = 8;
 

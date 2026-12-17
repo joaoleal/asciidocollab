@@ -22,7 +22,8 @@ interface EditorBannersProperties {
   blameError?: string | null;
 }
 
-const INFO_CLASS =
+/** The look of a strip above the editor that informs without warning. */
+export const INFO_CLASS =
   'px-3 py-1 text-xs border-b flex items-center gap-2 bg-[hsl(var(--info-bg))] border-[hsl(var(--info-border))] text-[hsl(var(--info))]';
 const WARNING_CLASS =
   'px-3 py-1 text-xs border-b flex items-center gap-2 bg-[hsl(var(--warning-bg))] border-[hsl(var(--warning-border))] text-[hsl(var(--warning))]';

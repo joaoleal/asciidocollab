@@ -192,6 +192,7 @@ export function ProjectEditorLayout({
     editorConnectionState,
     editorRefusal,
     editorKeepsTyping,
+    editorKeptForReload,
     editorContentError,
     editorPending,
   } = useManagedCollab({
@@ -650,6 +651,7 @@ export function ProjectEditorLayout({
                       gitOperation ? gitOperation.state === 'AWAITING_CONFLICT' : git.gitStatus?.syncStatus === 'CONFLICTED'
                     }
                     keepsTyping={editorKeepsTyping}
+                    keptForReload={editorKeptForReload}
                     getText={editorCollab ? () => editorCollab.doc.getText(COLLAB_YTEXT_KEY).toString() : undefined}
                     // The same people who may pull, switch and resolve.
                     onOpenConflicts={canEdit ? openConflicts : undefined}

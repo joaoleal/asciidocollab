@@ -15,6 +15,8 @@ interface SessionRefusedNoticeProperties {
   awaitsDecision: boolean;
   /** True when this page still holds typing that could not be sent before the session ended. */
   keepsTyping: boolean;
+  /** True when that typing is kept in the browser, to be offered again after the page is reloaded. */
+  keptForReload?: boolean;
   /** Reads the text on this page, for copying it when nothing can save it; left out when there is none. */
   getText?: () => string;
   /** Opens the conflicts; left out for people who may not resolve them. */
@@ -61,7 +63,7 @@ function explain({ refusal, operationKind, awaitsDecision, onOpenConflicts }: Se
  * gets one.
  */
 export function SessionRefusedNotice(properties: SessionRefusedNoticeProperties) {
-  const { refusal, awaitsDecision, keepsTyping, getText, onOpenConflicts } = properties;
+  const { refusal, awaitsDecision, keepsTyping, keptForReload = false, getText, onOpenConflicts } = properties;
   const willBeSaved = refusal !== 'file-deleted' && refusal !== 'outdated';
   return (
     <>
@@ -69,7 +71,10 @@ export function SessionRefusedNotice(properties: SessionRefusedNoticeProperties)
         {explain(properties)}
         {keepsTyping && willBeSaved && ' What you typed last is not saved yet: keep this page open and it is saved then.'}
         {keepsTyping && refusal === 'file-deleted' && ' What you typed last was not saved. Copy the text if you still need it.'}
-        {keepsTyping && refusal === 'outdated' && ' What you typed last was not saved: copy the text before you reload, and paste it in again afterwards.'}
+        {keepsTyping && refusal === 'outdated' && keptForReload &&
+          ' What you typed last was not saved. This browser keeps it, and offers it again when you open this file after the reload.'}
+        {keepsTyping && refusal === 'outdated' && !keptForReload &&
+          ' What you typed last was not saved: copy the text before you reload, and paste it in again afterwards.'}
       </span>
       {keepsTyping && getText && refusal !== 'git-operation' && <CopyTextButton getText={getText} />}
       {refusal === 'outdated' && (

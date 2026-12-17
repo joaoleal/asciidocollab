@@ -37,6 +37,7 @@ import { usePdfExtensionBundle } from '@/hooks/use-pdf-extension-bundle';
 import type { ProjectAssetCache } from '@/hooks/use-project-asset-cache';
 import { EditorChrome } from '@/components/editor/editor-chrome';
 import { ConnectionBanner, DraftBanner } from '@/components/editor/editor-banners';
+import { OutdatedPageTextOffer } from '@/components/editor/outdated-page-text-offer';
 import { EditorStatusBar } from '@/components/editor/editor-status-bar';
 import type { ConnectionState } from '@/hooks/use-collab-document';
 import { useEditorPreferences } from '@/hooks/use-editor-preferences';
@@ -430,6 +431,7 @@ export function ThemeEditor({
             {draft !== null && canEdit && !onCollabPath && (
               <DraftBanner onRestore={restoreDraft} onDiscard={discardDraft} />
             )}
+            {collab && <OutdatedPageTextOffer doc={collab.doc} getView={() => view.current} canEdit={canEdit} />}
 
             {preview.error !== undefined && (
               <div role="alert" className="border-b px-3 py-2 text-sm text-destructive bg-destructive/10">

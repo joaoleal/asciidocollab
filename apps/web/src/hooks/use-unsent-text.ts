@@ -5,6 +5,8 @@ import type * as Y from 'yjs';
 import {
   getHeldTexts,
   hasUnsentText,
+  isKeptForReload,
+  offeredOutdatedPageText,
   subscribeToSessions,
   unsentStateOf,
   type HeldText,
@@ -42,4 +44,27 @@ export function useHeldTexts(): readonly HeldText[] | null {
  */
 export function useHasUnsentText(): boolean {
   return useSyncExternalStore(subscribeToSessions, hasUnsentText, isNothingUnsent);
+}
+
+/**
+ * Follows whether the text a page refused as outdated could not deliver is kept for after the reload.
+ *
+ * @param sharedDocument - The document of an open editor, or null when there is none to follow.
+ * @returns True once it is kept in the browser.
+ */
+export function useKeptForReload(sharedDocument: Y.Doc | null | undefined): boolean {
+  const getState = useCallback(() => isKeptForReload(sharedDocument), [sharedDocument]);
+  return useSyncExternalStore(subscribeToSessions, getState, isNothingUnsent);
+}
+
+/**
+ * Follows the text an earlier, outdated page could not deliver for a document, so that the editor can
+ * offer it to its author.
+ *
+ * @param sharedDocument - The document of an open editor, or null when there is none.
+ * @returns The text, or null when there is nothing to offer.
+ */
+export function useOfferedOutdatedPageText(sharedDocument: Y.Doc | null | undefined): string | null {
+  const getText = useCallback(() => offeredOutdatedPageText(sharedDocument), [sharedDocument]);
+  return useSyncExternalStore(subscribeToSessions, getText, getNoHeldTexts);
 }
