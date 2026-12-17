@@ -45,6 +45,15 @@ describe('ReattachRepositoryNotice', () => {
     expect(onReattached).not.toHaveBeenCalled();
   });
 
+  it('says how to get an expired connection going again', async () => {
+    mockReattachRepository.mockRejectedValue(new ApiError(422, 'connection_expired', 'expired'));
+    render(<ReattachRepositoryNotice projectId={PROJECT_ID} canReattach onReattached={jest.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Re-attach' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/expired.*connect it again/);
+  });
+
   it('shows a general failure when the request never reached the server, and offers the button again', async () => {
     mockReattachRepository.mockRejectedValue(new Error('network down'));
     render(<ReattachRepositoryNotice projectId={PROJECT_ID} canReattach onReattached={jest.fn()} />);

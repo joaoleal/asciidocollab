@@ -16,6 +16,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { describePullFailure } from '@/components/git/pull-dialog';
 import { getGitOperation, isGitOperationTerminal, startPull, type StartPullResult } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
+import { describeFailedOperation } from '@/components/git/repository-error-messages';
 import { describeDrift } from '@/lib/git/describe-drift';
 
 /** How often the pull operation's status is re-read while it is queued or running. */
@@ -139,7 +140,7 @@ export function usePull(projectId: string, onSucceeded: (operationId: string) =>
           } else {
             setMessage({
               tone: 'error',
-              text: status.state === 'FAILED' ? 'The pull failed.' : 'The pull was aborted.',
+              text: status.state === 'FAILED' ? describeFailedOperation(status.errorCode, 'The pull failed.') : 'The pull was aborted.',
             });
           }
         }

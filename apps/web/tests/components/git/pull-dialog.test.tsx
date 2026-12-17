@@ -175,6 +175,7 @@ describe('PullDialog preview', () => {
   test.each([
     ['git_worker_unavailable', 'The git service is unavailable. Try again shortly.'],
     ['repository_not_connected', 'This project has no connected repository.'],
+    ['connection_expired', /expired.*connect it again/],
     ['some_unmapped_code', "Couldn't load the pull preview."],
   ])('maps a %s preview refusal to its own wording', async (code, expectedMessage) => {
     mockGetPullPreview.mockRejectedValue(new ApiError(409, code, 'server said so'));

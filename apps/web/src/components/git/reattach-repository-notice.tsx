@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { AlertTriangle, Link2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
+import { CONNECTION_EXPIRED_MESSAGE } from './repository-error-messages';
 import { reattachRepository } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
 
@@ -32,6 +33,9 @@ function describeFailure(caught: unknown): string {
   switch (caught.code) {
     case 'authentication_failed': {
       return 'The stored access token was rejected. Update it in the project settings, then re-attach.';
+    }
+    case 'connection_expired': {
+      return CONNECTION_EXPIRED_MESSAGE;
     }
     case 'insufficient_role': {
       return 'You need editor access to do this.';

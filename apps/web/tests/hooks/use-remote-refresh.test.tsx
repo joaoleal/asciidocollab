@@ -106,6 +106,19 @@ describe('useRemoteRefresh', () => {
     expect(result.current.pending).toBe(false);
   });
 
+  test('an expired connection is reported with the way to get it going again', async () => {
+    const { result } = renderHook(() => useRemoteRefresh('proj1', jest.fn()));
+    await startAndSettle(result);
+    await waitFor(() => expect(mockGetGitOperation).toHaveBeenCalledTimes(1));
+
+    mockGetGitOperation.mockResolvedValue(operation('FAILED', 'connection_expired'));
+    await act(async () => {
+      jest.advanceTimersByTime(1500);
+    });
+
+    await waitFor(() => expect(result.current.message?.text).toMatch(/expired.*connect it again/));
+  });
+
   test('a remote host the egress policy refuses is named as such, not as unreachable', async () => {
     const { result } = renderHook(() => useRemoteRefresh('proj1', jest.fn()));
     await startAndSettle(result);

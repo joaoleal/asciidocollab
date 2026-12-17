@@ -2,6 +2,7 @@ import {
   DATA_CENTER_SERVER_REFUSAL_MESSAGES,
   describeConnectFailure,
   describeDisconnectFailure,
+  describeFailedOperation,
   describeHostNotAllowed,
   describeInitializeStartFailure,
   describeOAuthStartFailure,
@@ -378,5 +379,15 @@ describe('Data Center server refusals', () => {
     for (const message of Object.values(DATA_CENTER_SERVER_REFUSAL_MESSAGES)) {
       expect(message).not.toMatch(/\d/);
     }
+  });
+});
+
+describe('describeFailedOperation', () => {
+  it('says how to get an expired connection going again', () => {
+    expect(describeFailedOperation('connection_expired', 'The pull failed.')).toMatch(/expired.*connect it again/);
+  });
+
+  it.each(['git_command_failed', null])('keeps to the general sentence for %s', (code) => {
+    expect(describeFailedOperation(code, 'The pull failed.')).toBe('The pull failed.');
   });
 });

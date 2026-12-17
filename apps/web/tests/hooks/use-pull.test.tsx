@@ -415,6 +415,25 @@ describe('usePull polling outcomes', () => {
     expect(result.current.pending).toBe(false);
   });
 
+  test('an expired connection is reported with the way to get it going again', async () => {
+    const { result } = renderHook(() => usePull('proj1', jest.fn()));
+
+    await act(async () => {
+      result.current.start();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(mockGetGitOperation).toHaveBeenCalledTimes(1));
+
+    mockGetGitOperation.mockResolvedValue({ id: 'op1', kind: 'PULL', state: 'FAILED', progress: 40, errorCode: 'connection_expired', driftSummary: null });
+    await act(async () => {
+      jest.advanceTimersByTime(1500);
+    });
+
+    await waitFor(() => expect(result.current.message).toEqual({ tone: 'error', text: expect.stringMatching(/expired.*connect it again/) }));
+    expect(result.current.pending).toBe(false);
+  });
+
   test('ABORTED stops polling and reports the pull as aborted', async () => {
     const onSucceeded = jest.fn();
     const { result } = renderHook(() => usePull('proj1', onSucceeded));

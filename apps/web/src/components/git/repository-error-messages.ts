@@ -81,6 +81,24 @@ function describeDataCenterServerRefusal(code: string | null | undefined): strin
     : null;
 }
 
+/**
+ * Said when the access a guided connection was given has run out and the provider does not renew it.
+ * Names both ways out, as either is done by an owner in the project settings.
+ */
+export const CONNECTION_EXPIRED_MESSAGE =
+  'The connection to the git provider has expired. In the project settings, an owner can disconnect the repository and connect it again, or rotate the credential to an access token.';
+
+/**
+ * Words a pull or branch switch that ended in `FAILED`.
+ *
+ * @param errorCode - The operation's typed failure code, if it reported one.
+ * @param fallback - Said for a code the user can do nothing about.
+ * @returns The sentence to show.
+ */
+export function describeFailedOperation(errorCode: string | null, fallback: string): string {
+  return errorCode === 'connection_expired' ? CONNECTION_EXPIRED_MESSAGE : fallback;
+}
+
 /** Said when the git service itself could not be reached. */
 const WORKER_UNAVAILABLE_MESSAGE = 'The git service is unavailable. Try again shortly.';
 

@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getGitOperation, isGitOperationTerminal, startRemoteRefresh } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
-import { DATA_CENTER_SERVER_REFUSAL_MESSAGES } from '@/components/git/repository-error-messages';
+import { CONNECTION_EXPIRED_MESSAGE, DATA_CENTER_SERVER_REFUSAL_MESSAGES } from '@/components/git/repository-error-messages';
 
 /** How often the queued fetch is re-read while it is queued or running — the push/pull cadence. */
 const POLL_INTERVAL_MS = 1500;
@@ -52,6 +52,7 @@ const OPERATION_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
   remote_host_not_allowed:
     "This server is not allowed to reach the repository's host. Ask an administrator to add it to the git egress allowlist.",
   authentication_failed: 'The stored credential was rejected. Rotate it and try again.',
+  connection_expired: CONNECTION_EXPIRED_MESSAGE,
   ...DATA_CENTER_SERVER_REFUSAL_MESSAGES,
   FETCH_CREDENTIAL_NOT_FOUND: 'No stored credential was found for this repository. Connect one and try again.',
   FETCH_REPOSITORY_NOT_FOUND: 'This project has no connected repository.',

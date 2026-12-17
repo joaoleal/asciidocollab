@@ -10,6 +10,7 @@ import { ConsequencePoints, type ConsequencePoint } from '@/components/git/conse
 import type { UseOpenDocuments } from '@/hooks/use-open-documents';
 import { getPullPreview, startPull, type StartPullResult } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
+import { CONNECTION_EXPIRED_MESSAGE } from './repository-error-messages';
 import type { PullPreviewDto } from '@asciidocollab/shared';
 
 /** What a pull does to open documents and uncommitted work, as short points (see {@link ConsequencePoints}). */
@@ -79,6 +80,9 @@ function describePullPreviewFailure(caught: unknown): string {
     }
     case 'repository_not_connected': {
       return 'This project has no connected repository.';
+    }
+    case 'connection_expired': {
+      return CONNECTION_EXPIRED_MESSAGE;
     }
     default: {
       return GENERIC_PULL_PREVIEW_FAILURE;

@@ -9,6 +9,7 @@
  * single flagged retry (see `BranchSwitchDialog`) acknowledges them together, exactly like
  * `PullConfirmForm` retries the pull.
  */
+import { describeFailedOperation } from '@/components/git/repository-error-messages';
 import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readBranchSwitchConfirmCodes, type BranchDto } from '@asciidocollab/shared';
@@ -253,7 +254,7 @@ export function useBranches(projectId: string, onSucceeded: (operationId: string
           } else {
             setSwitchMessage({
               tone: 'error',
-              text: status.state === 'FAILED' ? 'The branch switch failed.' : 'The branch switch was aborted.',
+              text: status.state === 'FAILED' ? describeFailedOperation(status.errorCode, 'The branch switch failed.') : 'The branch switch was aborted.',
             });
           }
         }

@@ -458,6 +458,21 @@ describe('useBranches polling outcomes', () => {
     expect(result.current.switchPending).toBe(false);
   });
 
+  test('an expired connection is reported with the way to get it going again', async () => {
+    const { result } = renderHook(() => useBranches('proj1', jest.fn()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await startSwitch(result);
+
+    mockGetGitOperation.mockResolvedValue({ id: 'op1', kind: 'BRANCH_SWITCH', state: 'FAILED', progress: 40, errorCode: 'connection_expired', driftSummary: null });
+    await act(async () => {
+      jest.advanceTimersByTime(1500);
+    });
+
+    await waitFor(() => expect(result.current.switchMessage).toEqual({ tone: 'error', text: expect.stringMatching(/expired.*connect it again/) }));
+    expect(result.current.switchPending).toBe(false);
+  });
+
   test('an older poll tick resolving after a newer tick does not incorrectly settle the switch', async () => {
     const onSucceeded = jest.fn();
     let resolveTick1!: (value: typeof RUNNING_STATUS) => void;
