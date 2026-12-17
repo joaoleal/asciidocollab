@@ -502,7 +502,7 @@ describe('CommitChangesUseCase', () => {
     ]);
   });
 
-  test('a node-less path that is not a deletion (a managed dotfile) is still never force-staged', async () => {
+  test('a file kept outside the file tree (a managed dotfile) is staged and commits with the rest', async () => {
     const harness = await buildHarness();
     harness.commandRunner.seedStatus(PROJECT_ID, {
       currentBranch: 'main',
@@ -524,11 +524,44 @@ describe('CommitChangesUseCase', () => {
     });
 
     expect(result.success).toBe(true);
-    // The dotfile keeps whatever state it was already in — neither staged nor flushed.
-    expect(harness.commandRunner.stageCalls).toHaveLength(0);
+    // Committed from disk: staged, never flushed.
+    expect(harness.commandRunner.stageCalls.map((call) => call.paths)).toEqual([[MANAGED_DOTFILE_PATH]]);
     expect(harness.commandRunner.commitCalls[0].input.flush).toEqual([
       { path: STAGED_LIVE_PATH, content: LIVE_TEXT },
     ]);
+  });
+
+  test('a managed dotfile alone is something to commit, not NothingStaged', async () => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedStatus(PROJECT_ID, {
+      currentBranch: 'main',
+      changes: [{ path: MANAGED_DOTFILE_PATH, changeType: 'added', state: 'untracked' }],
+    });
+    harness.commandRunner.seedCommitResult(PROJECT_ID, {
+      hash: COMMIT_HASH,
+      message: MESSAGE,
+      authoredAt: new Date('2024-06-01T12:00:00.000Z'),
+    });
+
+    const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, message: MESSAGE });
+
+    expect(result.success).toBe(true);
+    expect(harness.commandRunner.stageCalls.map((call) => call.paths)).toEqual([[MANAGED_DOTFILE_PATH]]);
+    expect(harness.commandRunner.commitCalls).toHaveLength(1);
+  });
+
+  test('a pending path inside the platform metadata directory is never staged', async () => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedStatus(PROJECT_ID, {
+      currentBranch: 'main',
+      changes: [{ path: '.collab/state.yjs', changeType: 'added', state: 'untracked' }],
+    });
+
+    const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, message: MESSAGE });
+
+    expect(result.success).toBe(false);
+    expect(harness.commandRunner.stageCalls).toHaveLength(0);
+    expect(harness.commandRunner.commitCalls).toHaveLength(0);
   });
 
   test('uses a privacy-preserving commit email when the author has opted in, keeping their display name', async () => {

@@ -1,6 +1,7 @@
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FilePath } from '../../value-objects/files/file-path';
+import { hasReservedMetadataSegment } from '../../value-objects/files/repository-path';
 import { FileNode } from '../../entities/file-node';
 import {
   GitCommitFlushEntry,
@@ -93,7 +94,8 @@ function commitPathsFor(changes: readonly GitPendingChange[]): string[] {
  * binary file's on-disk bytes are `git add`ed — so the commit reflects what collaborators currently
  * see rather than the older bytes the index captured when a file was first staged.
  *
- * Every pending change is committable EXCEPT a conflicted one, which is never auto-committed here.
+ * Every pending change is committable EXCEPT a conflicted one, which is never auto-committed here,
+ * and a path inside the platform's own metadata directories (`.git`, `.collab`).
  * An open document (active collaborative session) is flushed with its live text; a dormant
  * (no-session) document or a binary asset is committed from the bytes already on disk (staged first
  * when not yet indexed); a deleted file — whose file-tree node is gone along with it — is staged as
@@ -221,13 +223,15 @@ export class CommitChangesUseCase {
       // Git paths carry no leading slash; a FilePath requires one.
       const node = nodesByPath.get(FilePath.create('/' + change.path).value);
       if (!node) {
-        // A path with no file-tree node means one of two very different things. A `removed` change
-        // IS the deletion of a node: deleting a file drops its FileNode row along with the
-        // working-tree file, so there is nothing left to look up — stage it, or the commit would
-        // silently omit the deletion and the file would come back on the next pull. Any other
-        // node-less path (a managed dotfile, say) is left in whatever state it is already in —
-        // never force-staged.
-        if (change.changeType === 'removed' && change.state !== 'staged') {
+        // A path with no file-tree node is committed from what is on disk. A `removed` change IS the
+        // deletion of a node: deleting a file drops its FileNode row along with the working-tree
+        // file, so there is nothing left to look up — stage it, or the commit would silently omit
+        // the deletion and the file would come back on the next pull. Anything else is a file the
+        // platform keeps outside the file tree, such as the managed `.gitignore` and
+        // `.gitattributes`: everybody who clones the repository needs them, and leaving them out
+        // kept a change in the list that no commit could ever take. The platform's own metadata
+        // directories are never committed.
+        if (change.state !== 'staged' && !hasReservedMetadataSegment(change.path)) {
           toStage.push(change.path);
         }
         continue;
