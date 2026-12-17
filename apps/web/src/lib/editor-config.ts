@@ -1,3 +1,5 @@
+import { COLLAB_DOCUMENT_FORMAT, COLLAB_DOCUMENT_FORMAT_PARAMETER } from '@asciidocollab/shared';
+
 /**
  * Client-side editor configuration.
  *
@@ -126,6 +128,18 @@ export const FONT_SIZE_MAX = 32;
  */
 export const COLLAB_URL =
   process.env.NEXT_PUBLIC_COLLAB_URL ?? 'ws://localhost:4002';
+
+/**
+ * The collaboration server's URL for an editing session, naming the document format this page edits in.
+ * The server refuses a page whose format differs from its own, before any of its edits reach a document.
+ *
+ * @returns The collaboration server URL with the document format added to its query.
+ */
+export function collabDocumentUrl(): string {
+  const url = new URL(COLLAB_URL);
+  url.searchParams.set(COLLAB_DOCUMENT_FORMAT_PARAMETER, COLLAB_DOCUMENT_FORMAT);
+  return url.toString();
+}
 
 /**
  * Maximum milliseconds to wait for the provider to reach `synced` before the

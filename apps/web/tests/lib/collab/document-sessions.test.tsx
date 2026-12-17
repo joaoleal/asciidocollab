@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { CollabDocumentInfo } from '@asciidocollab/shared';
+import { COLLAB_REFUSED_OUTDATED_CLIENT, type CollabDocumentInfo } from '@asciidocollab/shared';
 import {
   abandonAllSessions,
   acquireSession,
@@ -25,6 +25,8 @@ jest.mock('@/lib/api', () => ({ authApi: { logout: () => mockLogout() } }));
 const mockPush = jest.fn();
 jest.mock('next/navigation', () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock('@/components/avatar', () => ({ Avatar: () => null }));
+const mockReloadPage = jest.fn();
+jest.mock('@/lib/navigate', () => ({ reloadPage: () => mockReloadPage() }));
 
 const COLLAB: CollabDocumentInfo = { yjsStateId: 'y1', documentId: 'd1', role: 'editor' };
 const FILE = { nodeId: 'n1', name: 'guide.adoc', collab: COLLAB };
@@ -103,6 +105,33 @@ describe('text typed in a file that is closed before the server has it', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard text' }));
     expect(provider.destroyed).toBe(true);
     expect(notice()).not.toBeInTheDocument();
+  });
+
+  test('on a page older than the server, is offered for copying before a reload, and never asked for again', async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    mockReloadPage.mockClear();
+    jest.useFakeTimers();
+    try {
+      render(<HeldTextNotice userId="ada" />);
+      const { provider } = leaveUnsentText();
+      await act(async () => { provider.connect(); provider.refuse(COLLAB_REFUSED_OUTDATED_CLIENT); await jest.advanceTimersByTimeAsync(0); });
+      expect(notice()).toHaveTextContent('This page is older than the server, which no longer accepts what you typed last in “guide.adoc”');
+      expect(hasUnsentText()).toBe(true);
+      expect(provider.destroyed).toBe(false);
+      expect(mockGetCollabInfo).not.toHaveBeenCalled();
+
+      act(() => { provider.drop(); jest.advanceTimersByTime(120_000); });
+      expect(provider.timesAsked).toBe(0);
+      expect(notice()).toHaveTextContent('This page is older than the server');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Copy text' }));
+      expect(writeText).toHaveBeenCalledWith('typed offline');
+      fireEvent.click(screen.getByRole('button', { name: 'Reload page' }));
+      expect(mockReloadPage).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test('says so when copying is not possible', async () => {

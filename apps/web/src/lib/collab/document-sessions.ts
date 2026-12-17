@@ -18,8 +18,11 @@ export interface HeldText {
   readonly id: string;
   /** The file it was typed in. */
   readonly fileName: string;
-  /** `waiting` gets through by itself, `blocked` needs the server to change its mind, `deleted` never does. */
-  readonly state: 'waiting' | 'blocked' | 'deleted';
+  /**
+   * `waiting` gets through by itself, `blocked` needs the server to change its mind, `outdated` needs the
+   * page reloaded and the text typed in again, `deleted` never gets through.
+   */
+  readonly state: 'waiting' | 'blocked' | 'outdated' | 'deleted';
 }
 
 interface Entry {
@@ -43,14 +46,19 @@ function askBeforeLeaving(event: Event): void {
   event.preventDefault();
 }
 
+function heldState(session: DocumentSession): HeldText['state'] {
+  const { refusal } = session.view;
+  if (refusal === 'outdated') return 'outdated';
+  return session.readOnly || refusal === 'not-accepted' ? 'blocked' : 'waiting';
+}
+
 function listHeldTexts(): HeldText[] {
   const held: HeldText[] = [...undeliverable].map(([id, { fileName }]) => ({ id, fileName, state: 'deleted' }));
   for (const [id, { session, users }] of entries) {
     // Connected and accepted, it is on its way: not worth mentioning after every quick file switch.
     const onItsWay = session.view.connectionState === 'synced' && !session.readOnly;
     if (users > 0 || onItsWay) continue;
-    const blocked = session.readOnly || session.view.refusal === 'not-accepted';
-    held.push({ id, fileName: session.options.file?.name ?? 'a file', state: blocked ? 'blocked' : 'waiting' });
+    held.push({ id, fileName: session.options.file?.name ?? 'a file', state: heldState(session) });
   }
   return held;
 }

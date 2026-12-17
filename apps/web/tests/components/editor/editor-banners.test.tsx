@@ -2,6 +2,9 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { EditorBanners } from '@/components/editor/editor-banners';
 import { SessionRefusedNotice } from '@/components/editor/session-refused-notice';
 
+const mockReloadPage = jest.fn();
+jest.mock('@/lib/navigate', () => ({ reloadPage: () => mockReloadPage() }));
+
 const noop = () => {};
 const baseProperties = {
   externalChange: false,
@@ -113,6 +116,30 @@ describe('SessionRefusedNotice', () => {
     expect(shown()).toMatch(/This file was deleted\. What you typed last was not saved/);
     expect(shown()).not.toMatch(/keep this page open/);
     expect(screen.getByRole('button', { name: 'Copy text' })).toBeInTheDocument();
+  });
+
+  test('a page older than the server is told to reload, which the notice does', () => {
+    mockReloadPage.mockClear();
+    render(<SessionRefusedNotice refusal="outdated" operationKind={null} awaitsDecision={false} keepsTyping={false} />);
+    expect(shown()).toMatch(/loaded before AsciiDoCollab was updated/);
+    expect(shown()).toMatch(/read-only until you reload the page/);
+    expect(shown()).not.toMatch(/keeps trying|returns by itself/);
+    expect(screen.queryByRole('button', { name: 'Copy text' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reload page' }));
+    expect(mockReloadPage).toHaveBeenCalledTimes(1);
+  });
+
+  test('a page older than the server promises nothing for its typing, and lets it be copied first', () => {
+    render(<SessionRefusedNotice refusal="outdated" operationKind={null} awaitsDecision={false} keepsTyping getText={() => 'typed'} />);
+    expect(shown()).toMatch(/What you typed last was not saved: copy the text before you reload/);
+    expect(shown()).not.toMatch(/keep this page open/);
+    expect(screen.getByRole('button', { name: 'Copy text' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reload page' })).toBeInTheDocument();
+  });
+
+  test('no other refusal offers a reload', () => {
+    render(<SessionRefusedNotice refusal="not-accepted" operationKind={null} awaitsDecision={false} keepsTyping getText={() => 'typed'} />);
+    expect(screen.queryByRole('button', { name: 'Reload page' })).not.toBeInTheDocument();
   });
 
   test('any other refusal says that it keeps trying', () => {
