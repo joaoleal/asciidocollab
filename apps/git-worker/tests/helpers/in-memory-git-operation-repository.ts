@@ -54,6 +54,7 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
     if (alreadyActive) {
       throw new GitOperationInProgressError();
     }
+    await input.beforeQueued?.();
     const operation = new GitOperation(
       GitOperationId.create(randomUUID()),
       input.projectId,

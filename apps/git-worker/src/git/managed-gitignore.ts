@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { confirmClaim } from '../claim.js';
 
@@ -134,6 +134,30 @@ export async function writeManagedGitignore(
   const content = buildManagedGitignore(existing, userPatterns);
   await confirmClaim();
   await writeFile(gitignorePath, content, 'utf8');
+}
+
+/**
+ * Tells whether the working tree's `.gitignore` already holds exactly what
+ * {@link writeManagedGitignore} would write for `userPatterns`. A project without a repository, or a
+ * file that cannot be read, counts as current: there is nothing this could fix.
+ *
+ * @param cwd - The working tree.
+ * @param userPatterns - The project's saved patterns, or null when it has none.
+ * @returns False only when a write would change the file.
+ */
+export async function managedGitignoreIsCurrent(cwd: string, userPatterns: string | null): Promise<boolean> {
+  try {
+    await stat(path.join(cwd, '.git'));
+  } catch {
+    return true;
+  }
+  let existing: string | null = null;
+  try {
+    existing = await readFile(path.join(cwd, '.gitignore'), 'utf8');
+  } catch (error: unknown) {
+    if (!isEnoent(error)) return true;
+  }
+  return existing === buildManagedGitignore(existing, userPatterns);
 }
 
 function isEnoent(error: unknown): boolean {

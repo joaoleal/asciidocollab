@@ -209,11 +209,9 @@ const GUARD_LEASE_CONFIRMED_FOR_MS = 10_000;
  * `dispatch/git-operation-dispatcher.ts`), so it always reaches a terminal state — and releases
  * the single-flight lock it holds — rather than hanging forever. `gitCredentialStore` and
  * `gitCommandRunner` are already constructed here, ready for those future handlers to close over
- * too. `writeManagedGitignore` (`git/managed-gitignore.ts`) is called today by
- * `RemoteOps.initializeAndPublish`, which merges in the project's current `gitIgnorePatterns` — read
- * through the `projectRepository` wired into `gitCommandRunner` below. A future write-on-every-job
- * step (after `recoverInterruptedGitState`) can reuse that same pairing so the managed `.gitignore`, and
- * its merged owner-set patterns, stays current on every job rather than only at publish time.
+ * too. `writeManagedGitignore` (`git/managed-gitignore.ts`) merges in the project's current
+ * `gitIgnorePatterns`, read through the `projectRepository` wired into `gitCommandRunner` below: on
+ * initialize, on connect, and on every status read whose `.gitignore` no longer matches them.
  *
  * @returns The composed application, ready to start. Structurally satisfies `GitWorkerApp` plus a
  *   few extra fields (below) exposed for tests and future use-case wiring — no explicit
@@ -532,11 +530,14 @@ export async function compositionRoot() {
   // Status flushes the project's pending collaborative write-backs first (best-effort, short
   // timeout) so an edit typed seconds ago is in the working tree it reads, not still debounced in
   // the collab server. The same HTTP adapter implements the flusher port.
+  // Saved ignore patterns take effect on the next status read: the managed `.gitignore` is rewritten
+  // under the project's guard when it no longer matches them.
   const getGitStatusUseCase = new GetGitStatusUseCase(
     gitRepositoryRepository,
     gitCommandRunner,
     useCaseLogger,
     collaborativeContentReader,
+    { rules: gitCommandRunner, guard: gitOperationRepository },
   );
   const getBehindAheadUseCase = new GetBehindAheadUseCase(gitRepositoryRepository, gitCommandRunner, useCaseLogger);
   const stageChangesUseCase = new StageChangesUseCase(

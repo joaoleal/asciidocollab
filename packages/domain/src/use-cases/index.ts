@@ -43,7 +43,7 @@ export type { RotateGitCredentialInput, RotateGitCredentialResult } from './git/
 export { ListRemoteBranchesUseCase } from './git/list-remote-branches';
 export type { ListRemoteBranchesInput } from './git/list-remote-branches';
 export { GetGitStatusUseCase } from './git/get-git-status';
-export type { GetGitStatusInput, GetGitStatusResult } from './git/get-git-status';
+export type { GetGitStatusInput, GetGitStatusResult, GitStatusIgnoreRulesRefresh } from './git/get-git-status';
 export { CreateBranchUseCase } from './git/create-branch';
 export type { CreateBranchInput, CreateBranchResult } from './git/create-branch';
 export { GetBranchesUseCase } from './git/get-branches';

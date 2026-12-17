@@ -18,6 +18,11 @@ import { requireGitIgnorePatternsOwner, GIT_IGNORE_PATTERNS_RESOURCE_TYPE } from
  * Validates authorization and persists a project's maintainer-editable git-ignore patterns (merged
  * into the managed `.gitignore` by the worker, alongside the always-ignored internal entries).
  * Only the project owner may change them; the change is audited.
+ *
+ * On a connected project they take effect on the next status read, which rewrites the managed
+ * `.gitignore` (a change the next commit takes along). Files git already tracks stay tracked and
+ * keep showing their edits: an ignore rule only keeps new files out, and nothing is untracked or
+ * deleted on the owner's behalf.
  */
 export class SaveProjectGitIgnorePatternsUseCase {
   /**

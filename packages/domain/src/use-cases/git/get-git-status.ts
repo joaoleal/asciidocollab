@@ -7,6 +7,16 @@ import { RepositoryNotConnectedError } from '../../errors/git/repository-not-con
 import { Logger } from '../../ports/observability/logger';
 import { CollaborativeWritebackFlusher } from '../../ports/storage/collaborative-writeback-flusher';
 import { Result } from '../../types/result';
+import type { GitIgnoreRules } from '../../ports/git/git-ignore-rules';
+import type { GitOperationRepository } from '../../ports/git/git-operation-repository';
+
+/** What brings the managed `.gitignore` up to date before the status is read. */
+export interface GitStatusIgnoreRulesRefresh {
+  /** Reads and writes the project's managed `.gitignore`. */
+  readonly rules: GitIgnoreRules;
+  /** The project's single-flight guard the write runs under. */
+  readonly guard: Pick<GitOperationRepository, 'withGuard'>;
+}
 
 /** Everything `GetGitStatusUseCase.execute` needs to read a project's working-tree status. */
 export interface GetGitStatusInput {
@@ -68,12 +78,16 @@ export class GetGitStatusUseCase {
    * @param logger - Optional sink for best-effort diagnostics.
    * @param writebackFlusher - Optional flusher that lands the project's pending live edits in the
    *   working tree before it is read.
+   * @param ignoreRules - Optional refresh of the managed `.gitignore`, so ignore patterns the owner
+   *   saved take effect on the next status read. Written only under the project's guard; a busy
+   *   project is read as it is and refreshed on a later read.
    */
   constructor(
     private readonly gitRepositoryRepo: GitRepositoryRepository,
     private readonly commandRunner: GitReadPort,
     private readonly logger?: Logger,
     private readonly writebackFlusher?: CollaborativeWritebackFlusher,
+    private readonly ignoreRules?: GitStatusIgnoreRulesRefresh,
   ) {}
 
   /**
@@ -100,6 +114,8 @@ export class GetGitStatusUseCase {
       }
     }
 
+    await this.refreshIgnoreRules(input.projectId);
+
     const statusResult = await this.commandRunner.getStatus(input.projectId, {
       includeIgnored: input.includeIgnored === true,
     });
@@ -118,5 +134,20 @@ export class GetGitStatusUseCase {
         ...(statusResult.value.ignored === undefined ? {} : { ignored: statusResult.value.ignored }),
       },
     };
+  }
+
+  /** Brings the managed `.gitignore` up to date when the saved patterns changed; never fails the read. */
+  private async refreshIgnoreRules(projectId: ProjectId): Promise<void> {
+    if (this.ignoreRules === undefined) return;
+    const { rules, guard } = this.ignoreRules;
+    if (await rules.ignoreRulesAreCurrent(projectId)) return;
+    const written = await guard.withGuard(projectId, () => rules.writeIgnoreRules(projectId));
+    const failure = written.success ? (written.value.success ? null : written.value.error) : null;
+    if (failure !== null) {
+      this.logger?.warn('Could not bring the managed .gitignore up to date before reading git status', {
+        projectId: projectId.value,
+        error: failure.message,
+      });
+    }
   }
 }

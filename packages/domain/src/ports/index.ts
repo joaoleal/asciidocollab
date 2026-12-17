@@ -20,6 +20,7 @@ export type { ActiveCloneRegistry } from './project/active-clone-registry';
 
 // git/
 export type { GitContentChangeMonitor } from './git/git-content-change-monitor';
+export type { GitIgnoreRules } from './git/git-ignore-rules';
 export type { ProjectContentWrites } from './git/project-content-writes';
 export type { GitCredentialStore, GitCredentialRecord, GitCredentialSaveInput } from './git/git-credential-store';
 export type { ConflictStageStore, ConflictStages, ConflictUndoSnapshot, GitOperationOutcomeState } from './git/conflict-stage-store';
