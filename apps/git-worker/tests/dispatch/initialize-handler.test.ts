@@ -311,4 +311,45 @@ describe('createInitializeHandler', () => {
       { projectId, input: { remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: 'trunk', author: COMMIT_AUTHOR } },
     ]);
   });
+
+  describe('run again after the worker died', () => {
+    test('a completed publish is reported as such, with its connection and credential intact', async () => {
+      const harness = buildHarness();
+      const projectId = ProjectId.create(randomUUID());
+      await seedPendingInitialize(harness, projectId);
+      harness.commandRunner.seedInitializeAndPublish(projectId, PUBLISH_OUTCOME);
+      const operation = buildInitializeOperation(projectId);
+      await harness.handler(operation);
+      // The remote is no longer empty, so publishing again could only fail.
+      harness.commandRunner.seedInitializeAndPublishFailure(projectId, new RemoteAlreadyInitializedError());
+
+      expect(await harness.handler(operation)).toEqual({ kind: 'succeeded' });
+
+      expect((await harness.gitRepositoryRepository.findByProjectId(projectId))?.syncStatus).toBe('UP_TO_DATE');
+      expect(harness.credentialSource.deleteCalls).toHaveLength(0);
+      expect(harness.commandRunner.initializeAndPublishCalls).toHaveLength(1);
+    });
+
+    test('a half-done clean-up is finished, so that no credential outlives its connection', async () => {
+      const harness = buildHarness();
+      const projectId = ProjectId.create(randomUUID());
+      const placeholder = await seedPendingInitialize(harness, projectId);
+      await harness.gitRepositoryRepository.delete(placeholder.id);
+
+      const outcome = await harness.handler(buildInitializeOperation(projectId));
+
+      expect(outcome).toEqual({ kind: 'failed', errorCode: INITIALIZE_REPOSITORY_NOT_FOUND_ERROR_CODE });
+      expect(harness.credentialSource.deleteCalls.map((id) => id.value)).toEqual([projectId.value]);
+    });
+
+    test('a connection that has lost its credential is removed, so that the project can be connected anew', async () => {
+      const harness = buildHarness();
+      const projectId = ProjectId.create(randomUUID());
+      await harness.gitRepositoryRepository.save(buildPlaceholderRepository(projectId));
+
+      await harness.handler(buildInitializeOperation(projectId));
+
+      expect(await harness.gitRepositoryRepository.findByProjectId(projectId)).toBeNull();
+    });
+  });
 });

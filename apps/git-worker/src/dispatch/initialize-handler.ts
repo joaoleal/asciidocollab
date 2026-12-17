@@ -5,6 +5,7 @@ import type {
   GitCommandRunner,
   GitOperation,
   GitOperationRepository,
+  GitRepository,
   GitRepositoryRepository,
   Logger,
   ProjectId,
@@ -144,14 +145,28 @@ export function createInitializeHandler(
     deps.logger,
   );
 
+  // Reverts the project to one without git. Safe to run again, also when only half of it was done.
+  async function abandon(projectId: ProjectId, placeholder: GitRepository | null): Promise<void> {
+    if (placeholder !== null) await deps.gitRepositoryRepository.delete(placeholder.id);
+    await deps.credentialSource.delete(projectId);
+  }
+
   return async function initializeHandler(operation: GitOperation): Promise<GitOperationOutcome> {
     const gitRepository = await deps.gitRepositoryRepository.findByProjectId(operation.projectId);
     if (gitRepository === null) {
+      await abandon(operation.projectId, null);
       return { kind: 'failed', errorCode: INITIALIZE_REPOSITORY_NOT_FOUND_ERROR_CODE };
+    }
+
+    if (gitRepository.syncStatus !== 'DISCONNECTED') {
+      // Completed by a worker that died before it could say so. The project is in use by now, so neither
+      // its connection nor its remote may be touched.
+      return { kind: 'succeeded' };
     }
 
     const credential = await deps.credentialSource.loadDecrypted(operation.projectId);
     if (credential === null) {
+      await abandon(operation.projectId, gitRepository);
       return { kind: 'failed', errorCode: INITIALIZE_CREDENTIAL_NOT_FOUND_ERROR_CODE };
     }
 
@@ -170,8 +185,7 @@ export function createInitializeHandler(
       // Abandoned-cleanup: the use case itself leaves the placeholder row untouched on failure, so
       // this handler removes it (and the now-orphaned stored credential) itself — a failed
       // initialize must never leave a dangling repository link or an orphaned credential behind.
-      await deps.gitRepositoryRepository.delete(gitRepository.id);
-      await deps.credentialSource.delete(operation.projectId);
+      await abandon(operation.projectId, gitRepository);
       return { kind: 'failed', errorCode: mapInitializeErrorToCode(result.error) };
     }
 

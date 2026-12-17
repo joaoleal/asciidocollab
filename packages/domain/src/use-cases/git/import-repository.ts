@@ -113,6 +113,9 @@ type ImportOutcome =
  * the stored credential, translate both into an `ImportRepositoryInput`, invoke this use case, and
  * transition the operation to its terminal state from the `Result` this returns.
  *
+ * Running it again is safe: a run that was cut short before the commit point is cleared away first, and
+ * one that got past it is finished, whatever the user has written into the project since.
+ *
  * Single-flight does not apply here: the route's synchronous allocation is what already prevents
  * a second import from being enqueued against the same project.
  */
@@ -182,8 +185,15 @@ export class ImportRepositoryUseCase {
       };
     }
 
+    // The worker that ran this import before may have died anywhere in it, also right after committing.
+    if (await this.isCommitted(input.projectId)) {
+      return { success: true, value: { project, repository: gitRepository } };
+    }
+
     let outcome: ImportOutcome;
     try {
+      await this.removeMaterializedTree(input.projectId);
+      await this.fileStore.removeProject(input.projectId);
       const rootFolderId = FileNodeId.create(randomUUID());
       await this.fileNodeRepo.save(
         new FileNode(rootFolderId, input.projectId, null, project.name.value, FileNodeType.create('folder'), FilePath.create('/')),
@@ -241,7 +251,9 @@ export class ImportRepositoryUseCase {
     }
 
     if (!outcome.built) {
-      await this.cleanUpAbandonedImport(input.projectId);
+      // The commit may have gone through although its answer was lost; a project in use is never taken down.
+      const committed = await this.isCommitted(input.projectId).catch(() => true);
+      if (!committed) await this.cleanUpAbandonedImport(input.projectId);
       return { success: false, error: outcome.error };
     }
 
@@ -262,6 +274,12 @@ export class ImportRepositoryUseCase {
     );
 
     return { success: true, value: { project: outcome.project, repository: outcome.repository } };
+  }
+
+  /** Whether the project has an owner already, which is what makes it visible and the import final. */
+  private async isCommitted(projectId: ProjectId): Promise<boolean> {
+    const members = await this.projectMemberRepo.findByProjectId(projectId);
+    return members.length > 0;
   }
 
   /**
@@ -348,7 +366,7 @@ export class ImportRepositoryUseCase {
    * them is touched here.
    *
    * Only what this run itself materialized is removed: the tree (and the stored bytes underneath
-   * it) rooted at the folder this run created. Deleting it is safe unconditionally — nothing but a
+   * it) rooted at the folder this run created. Deleting it is safe before the commit point only: nothing but a
    * successful import ever writes into a project's tree before its owner-membership row lands, so
    * an invisible project can hold nothing this run did not itself just write.
    *

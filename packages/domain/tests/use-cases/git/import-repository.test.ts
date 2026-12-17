@@ -548,9 +548,11 @@ describe('ImportRepositoryUseCase', () => {
     const harness = buildHarness(logger);
     const projectId = ProjectId.create(randomUUID());
     await seedPendingImport(harness, projectId, OWNER_ID);
-    harness.commandRunner.seedCloneFailure(REMOTE_URL, new RepositoryUnreachableError());
-    jest.spyOn(harness.fileNodeRepo, 'findByProjectId').mockRejectedValue(new Error('tree read unavailable'));
-    jest.spyOn(harness.fileStore, 'removeProject').mockRejectedValue('the file store went away');
+    harness.commandRunner.clone = async () => {
+      jest.spyOn(harness.fileNodeRepo, 'findByProjectId').mockRejectedValue(new Error('tree read unavailable'));
+      jest.spyOn(harness.fileStore, 'removeProject').mockRejectedValue('the file store went away');
+      return { success: false, error: new RepositoryUnreachableError() };
+    };
 
     const result = await harness.useCase.execute({
       actorId: OWNER_ID,
@@ -566,5 +568,102 @@ describe('ImportRepositoryUseCase', () => {
     expect(logger.warnCalls).toHaveLength(2);
     expect(logger.warnCalls[0].meta).toMatchObject({ error: 'tree read unavailable' });
     expect(logger.warnCalls[1].meta).toMatchObject({ error: 'the file store went away' });
+  });
+
+  describe('run again after the worker died', () => {
+    /** Lets `steps` calls through any adapter wrapped with it, then refuses everything, as a dead process does. */
+    function lifeOf(steps: number) {
+      let left = steps;
+      return function mortal<T extends object>(adapter: T): T {
+        return new Proxy(adapter, {
+          get(target, property) {
+            const member: unknown = Reflect.get(target, property, target);
+            if (typeof member !== 'function') return member;
+            return async (...parameters: unknown[]): Promise<unknown> => {
+              if (left === 0) throw new Error('the worker died');
+              left -= 1;
+              return Reflect.apply(member, target, parameters);
+            };
+          },
+        });
+      };
+    }
+
+    function dyingAfter(harness: Harness, steps: number): ImportRepositoryUseCase {
+      const mortal = lifeOf(steps);
+      return new ImportRepositoryUseCase(
+        mortal(harness.projectRepo),
+        mortal(harness.fileNodeRepo),
+        mortal(harness.documentRepo),
+        mortal(harness.assetRepo),
+        mortal(harness.fileStore),
+        mortal(harness.gitRepositoryRepo),
+        mortal(harness.commandRunner),
+        mortal(harness.memberRepo),
+        mortal(harness.auditRepo),
+      );
+    }
+
+    it('ends in one complete project, at whatever moment that was', async () => {
+      let died = true;
+      for (let steps = 0; died; steps += 1) {
+        const harness = buildHarness();
+        const projectId = ProjectId.create(randomUUID());
+        await seedPendingImport(harness, projectId, OWNER_ID);
+        harness.commandRunner.seedClone(REMOTE_URL, CLONED_REPOSITORY);
+        const input = { actorId: OWNER_ID, projectId, provider: 'github', remoteUrl: REMOTE_URL, token: TOKEN };
+        const first = await dyingAfter(harness, steps).execute(input).catch(() => null);
+        died = first?.success !== true;
+
+        const second = await harness.useCase.execute(input);
+
+        expect(second.success).toBe(true);
+        const nodes = await harness.fileNodeRepo.findByProjectId(projectId);
+        expect(nodes.map((node) => node.path.value).toSorted()).toEqual([
+          '/',
+          '/chapters',
+          '/chapters/intro.adoc',
+          '/images',
+          '/images/logo.png',
+          '/index.adoc',
+        ]);
+        expect(await harness.memberRepo.findByProjectId(projectId)).toHaveLength(1);
+      }
+    });
+
+    it('leaves what users have written since alone when the import had been committed', async () => {
+      const harness = buildHarness();
+      const projectId = ProjectId.create(randomUUID());
+      await seedPendingImport(harness, projectId, OWNER_ID);
+      harness.commandRunner.seedClone(REMOTE_URL, CLONED_REPOSITORY);
+      const input = { actorId: OWNER_ID, projectId, provider: 'github', remoteUrl: REMOTE_URL, token: TOKEN };
+      await harness.useCase.execute(input);
+      const written = Buffer.from('= Written since\n');
+      await harness.fileStore.write(projectId, FilePath.create('/index.adoc'), written);
+      const clone = jest.spyOn(harness.commandRunner, 'clone');
+
+      const again = await harness.useCase.execute(input);
+
+      expect(again.success).toBe(true);
+      expect(clone).not.toHaveBeenCalled();
+      expect(await harness.fileStore.read(projectId, FilePath.create('/index.adoc'))).toEqual(written);
+    });
+
+    it('does not take down a project whose commit went through although its answer was lost', async () => {
+      const harness = buildHarness();
+      const projectId = ProjectId.create(randomUUID());
+      await seedPendingImport(harness, projectId, OWNER_ID);
+      harness.commandRunner.seedClone(REMOTE_URL, CLONED_REPOSITORY);
+      const addMember = harness.memberRepo.addMember.bind(harness.memberRepo);
+      jest.spyOn(harness.memberRepo, 'addMember').mockImplementation(async (member) => {
+        await addMember(member);
+        throw new Error('the connection was lost');
+      });
+
+      await harness.useCase.execute({ actorId: OWNER_ID, projectId, provider: 'github', remoteUrl: REMOTE_URL, token: TOKEN });
+
+      expect(await harness.fileNodeRepo.findByProjectId(projectId)).not.toHaveLength(0);
+      expect(await harness.fileStore.read(projectId, FilePath.create('/index.adoc'))).not.toBeNull();
+    });
   });
 });
