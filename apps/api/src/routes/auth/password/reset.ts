@@ -40,6 +40,7 @@ export async function passwordResetRoute(app: FastifyInstance): Promise<void> {
       request.server.services.tokenGenerator,
       buildPasswordPolicy(),
       request.server.repos.auditLog,
+      request.server.repos.session,
       requestLogger(request),
     );
 

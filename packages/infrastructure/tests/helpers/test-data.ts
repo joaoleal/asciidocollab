@@ -12,7 +12,7 @@ function value<T>(overrides: UserOverrides | undefined, key: string, definition:
 
 export function createTestUser(overrides?: UserOverrides): User {
   const id = overrides?.id ?? UserId.create(randomUUID());
-  const email = overrides?.email ?? Email.create(`test-${Date.now()}@example.com`);
+  const email = overrides?.email ?? Email.create(`test-${id.value}@example.com`);
   return new User(
     id,
     email,

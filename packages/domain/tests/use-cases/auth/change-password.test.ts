@@ -7,7 +7,10 @@ import { Timestamps } from '../../../src/value-objects/common/timestamps';
 import { PasswordPolicy } from '../../../src/value-objects/identity/password-policy';
 import { PasswordHasher } from '../../../src/services/password-hasher';
 import { BreachChecker } from '../../../src/services/breach-checker';
+import { InMemorySessionRepository } from '../../ports/user/in-memory-session.repository';
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
+
+const CURRENT_SESSION = 'current-session';
 
 function createTestUser(passwordHash: string = 'current-hash'): User {
   return new User(
@@ -29,6 +32,7 @@ describe('ChangePasswordUseCase', () => {
   let passwordHasher: PasswordHasher;
   let breachChecker: BreachChecker;
   let auditLogRepo: InMemoryAuditLogRepository;
+  let sessionRepo: InMemorySessionRepository;
 
   const defaultPolicy: PasswordPolicy = {
     minLength: 8,
@@ -57,6 +61,10 @@ describe('ChangePasswordUseCase', () => {
     } as unknown as BreachChecker;
 
     auditLogRepo = new InMemoryAuditLogRepository();
+    sessionRepo = new InMemorySessionRepository();
+    sessionRepo.sessions.set(CURRENT_SESSION, testUser.id.value);
+    sessionRepo.sessions.set('other-session', testUser.id.value);
+    sessionRepo.sessions.set('somebody-else', '550e8400-e29b-41d4-a716-446655440009');
 
     useCase = new ChangePasswordUseCase(
       userRepo,
@@ -64,6 +72,7 @@ describe('ChangePasswordUseCase', () => {
       defaultPolicy,
       breachChecker,
       auditLogRepo,
+      sessionRepo,
     );
   });
 
@@ -74,11 +83,24 @@ describe('ChangePasswordUseCase', () => {
         'CurrentP@ssw0rd1',
         'NewSecureP@ssw0rd1',
         5,
+        CURRENT_SESSION,
       );
 
       expect(result.success).toBe(true);
       expect(passwordHasher.hash).toHaveBeenCalledWith('NewSecureP@ssw0rd1');
       expect(userRepo.save).toHaveBeenCalled();
+    });
+
+    test('ends the other sessions of the user and keeps the one the change is made from', async () => {
+      await useCase.execute(
+        UserId.create('550e8400-e29b-41d4-a716-446655440000'),
+        'CurrentP@ssw0rd1',
+        'NewSecureP@ssw0rd1',
+        5,
+        CURRENT_SESSION,
+      );
+
+      expect([...sessionRepo.sessions.keys()]).toEqual([CURRENT_SESSION, 'somebody-else']);
     });
 
     test('records an audit log entry on successful password change', async () => {
@@ -87,6 +109,7 @@ describe('ChangePasswordUseCase', () => {
         'CurrentP@ssw0rd1',
         'NewSecureP@ssw0rd1',
         5,
+        CURRENT_SESSION,
       );
 
       expect(result.success).toBe(true);
@@ -106,6 +129,7 @@ describe('ChangePasswordUseCase', () => {
         defaultPolicy,
         breachChecker,
         throwingAudit,
+        sessionRepo,
         logger,
       );
 
@@ -117,6 +141,7 @@ describe('ChangePasswordUseCase', () => {
         'CurrentP@ssw0rd1',
         'NewSecureP@ssw0rd1',
         5,
+        CURRENT_SESSION,
       );
 
       expect(result.success).toBe(true);
@@ -131,6 +156,7 @@ describe('ChangePasswordUseCase', () => {
         'CurrentP@ssw0rd1',
         'weak',
         5,
+        CURRENT_SESSION,
       );
 
       expect(result.success).toBe(false);
@@ -147,6 +173,7 @@ describe('ChangePasswordUseCase', () => {
         'CurrentP@ssw0rd1',
         'BreachedP@ssw0rd1',
         5,
+        CURRENT_SESSION,
       );
 
       expect(result.success).toBe(false);
@@ -165,6 +192,7 @@ describe('ChangePasswordUseCase', () => {
         'CurrentP@ssw0rd1',
         'NewSecureP@ssw0rd1',
         5,
+        CURRENT_SESSION,
       );
 
       expect(result.success).toBe(true);
@@ -182,6 +210,7 @@ describe('ChangePasswordUseCase', () => {
         'CurrentP@ssw0rd1',
         'NewSecureP@ssw0rd1',
         5,
+        CURRENT_SESSION,
       );
 
       expect(result.success).toBe(false);
@@ -196,10 +225,12 @@ describe('ChangePasswordUseCase', () => {
         'WrongPassword1',
         'NewSecureP@ssw0rd1',
         5,
+        CURRENT_SESSION,
       );
 
       expect(result.success).toBe(false);
       if (!result.success) expect(result.error.name).toBe('InvalidPasswordError');
+      expect(sessionRepo.deletedUserIds).toEqual([]);
     });
 
     test('returns PasswordReuseError when new password matches a recent password', async () => {
@@ -226,6 +257,7 @@ describe('ChangePasswordUseCase', () => {
         'CurrentP@ssw0rd1',
         'OldP@ssw0rd1',
         5,
+        CURRENT_SESSION,
       );
 
       expect(result.success).toBe(false);
@@ -242,6 +274,7 @@ describe('ChangePasswordUseCase', () => {
         'CurrentP@ssw0rd1',
         'NewSecureP@ssw0rd1',
         5,
+        CURRENT_SESSION,
       );
 
       expect(result.success).toBe(true);
@@ -256,6 +289,7 @@ describe('ChangePasswordUseCase', () => {
         'CurrentP@ssw0rd1',
         'NewSecureP@ssw0rd1',
         5,
+        CURRENT_SESSION,
       );
 
       expect(result.success).toBe(true);

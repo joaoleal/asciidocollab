@@ -3,10 +3,11 @@ import { UserId } from '../../value-objects/ids/user-id';
 /** Repository interface for managing user session records. */
 export interface SessionRepository {
   /**
-   * Deletes all sessions belonging to the given user.
+   * Ends the sessions of the given user: all of them, or all but one.
    *
    * @param userId - The user whose sessions should be invalidated.
-   * @returns A promise that resolves when all sessions are deleted.
+   * @param exceptSessionId - The one session to keep, for a user who stays signed in where they are.
+   * @returns A promise that resolves when the sessions are deleted.
    */
-  deleteByUserId(userId: UserId): Promise<void>;
+  deleteByUserId(userId: UserId, exceptSessionId?: string): Promise<void>;
 }

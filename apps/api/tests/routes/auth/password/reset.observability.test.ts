@@ -60,6 +60,7 @@ function buildApp(auditSave: jest.Mock, logger: FastifyBaseLogger) {
     user: { findById: jest.fn().mockResolvedValue(user), save: jest.fn() },
     passwordResetToken: { findByTokenHash: jest.fn().mockResolvedValue(token), markAsUsed: jest.fn() },
     auditLog: { save: auditSave },
+    session: { deleteByUserId: jest.fn() },
   });
   decorateApp(app, 'services', {
     passwordHasher: { hash: jest.fn().mockResolvedValue('new-hash'), verify: jest.fn().mockResolvedValue(false) },

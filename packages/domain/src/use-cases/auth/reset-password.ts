@@ -1,6 +1,7 @@
 import { User } from '../../entities/user';
 import { UserId } from '../../value-objects/ids/user-id';
 import { UserRepository } from '../../ports/user/user.repository';
+import { SessionRepository } from '../../ports/user/session.repository';
 import { PasswordResetTokenRepository } from '../../ports/auth-tokens/password-reset-token.repository';
 import { DomainError } from '../../errors/domain-error';
 import { InvalidTokenError } from '../../errors/auth/invalid-token';
@@ -26,7 +27,8 @@ export interface ResetPasswordResult {
  * Resets a user's password using a valid reset token.
  *
  * Validates the token, validates the new password against policy,
- * checks password history, updates the password, and marks the token as used.
+ * checks password history, updates the password, ends every session of the
+ * user, and marks the token as used.
  */
 export class ResetPasswordUseCase {
   /**
@@ -35,6 +37,9 @@ export class ResetPasswordUseCase {
    * @param passwordHasher - Service for password hashing and verification.
    * @param tokenGenerator - Service for token generation and hashing.
    * @param passwordPolicy - Password policy to validate the new password against.
+   * @param auditLogRepo - Repository the reset is recorded in.
+   * @param sessionRepo - Repository used to end the user's sessions.
+   * @param logger - Reports an audit entry that could not be written.
    */
   constructor(
     private readonly userRepo: UserRepository,
@@ -43,6 +48,7 @@ export class ResetPasswordUseCase {
     private readonly tokenGenerator: TokenGenerator,
     private readonly passwordPolicy: PasswordPolicy,
     private readonly auditLogRepo: AuditLogRepository,
+    private readonly sessionRepo: SessionRepository,
     private readonly logger?: Logger,
   ) {}
 
@@ -112,6 +118,8 @@ export class ResetPasswordUseCase {
       user.registrationMethod,
     );
     await this.userRepo.save(updatedUser);
+    // Before the token is used up, so that a failure here can be retried with the same link.
+    await this.sessionRepo.deleteByUserId(user.id);
 
     await this.tokenRepo.markAsUsed(resetToken.id.value, new Date());
 

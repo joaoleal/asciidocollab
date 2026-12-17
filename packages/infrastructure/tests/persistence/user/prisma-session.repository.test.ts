@@ -57,6 +57,26 @@ describe('PrismaSessionRepository', () => {
     expect(remaining).toHaveLength(0);
   });
 
+  it('deleteByUserId keeps the one session it is told to, and those of other users', async () => {
+    const user = createTestUser();
+    const other = createTestUser();
+    await userRepo.save(user);
+    await userRepo.save(other);
+    const expiresAt = new Date(Date.now() + 3_600_000);
+    await client.session.createMany({
+      data: [
+        { userId: user.id.value, sid: 'kept', data: {}, expiresAt },
+        { userId: user.id.value, sid: 'ended', data: {}, expiresAt },
+        { userId: other.id.value, sid: 'somebody-else', data: {}, expiresAt },
+      ],
+    });
+
+    await repo.deleteByUserId(user.id, 'kept');
+
+    const remaining = await client.session.findMany({ orderBy: { sid: 'asc' } });
+    expect(remaining.map((session) => session.sid)).toEqual(['kept', 'somebody-else']);
+  });
+
   it('deleteByUserId is a no-op when no sessions exist', async () => {
     const randomId = UserId.create(randomUUID());
     await expect(repo.deleteByUserId(randomId)).resolves.not.toThrow();
