@@ -1,11 +1,8 @@
-import { execFile as execFileCallback } from 'node:child_process';
-import { promisify } from 'node:util';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { confirmClaim } from '../claim.js';
-
-const execFile = promisify(execFileCallback);
+import { claimIsLost, confirmClaim } from '../claim.js';
+import { runProcess, type FinishedProcess } from './run-process.js';
 
 /** Generous ceiling on captured stdout/stderr — status/diff/log output can be large. */
 const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
@@ -16,6 +13,19 @@ const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
  * lets the per-job recovery step tell a crashed job's stale lock from one still in use.
  */
 export const DEFAULT_TIMEOUT_MS = 60_000;
+
+/**
+ * Kill timeout of a command that transfers a repository or large files. It only has to end a transfer
+ * that never would: one that has gone silent is given up long before, by git itself
+ * ({@link STALLED_TRANSFER_CONFIG}) and by git-lfs, whose own limit is 30 seconds of inactivity.
+ *
+ * A transfer holds no lock while it waits for the network. Git locks refs only to store what it has
+ * received, so this limit does not make a lock file of a living process any older.
+ */
+export const TRANSFER_TIMEOUT_MS = 60 * 60_000;
+
+/** Has git give up an HTTP transfer that moved less than one byte a second for this many seconds. */
+const STALLED_TRANSFER_CONFIG: readonly string[] = ['-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=90'];
 
 /**
  * The global `-c` config this wrapper applies to every invocation, regardless of subcommand:
@@ -198,7 +208,12 @@ export interface GitCommandSpec {
   readonly credential?: GitCredential;
   /** The author/committer identity to record for this invocation only (only meaningful for `commit`). */
   readonly identity?: GitCommitIdentity;
-  /** Overrides {@link DEFAULT_TIMEOUT_MS} for this invocation. */
+  /**
+   * Whether the command moves a repository or large files over the network, which may take as long as
+   * {@link TRANSFER_TIMEOUT_MS}. Everything else has to be done within {@link DEFAULT_TIMEOUT_MS}.
+   */
+  readonly transfer?: boolean;
+  /** Overrides the time limit for this invocation. */
   readonly timeoutMs?: number;
   /**
    * Keeps what the process printed on {@link GitProcessError.failureOutput} when it fails. Off by
@@ -260,24 +275,6 @@ export class GitProcessError extends Error {
   }
 }
 
-/** Narrows an unknown value to one carrying a numeric Node child-process exit `code`. */
-function hasNumericExitCode(value: unknown): value is { code: number } {
-  if (typeof value !== 'object' || value === null || !('code' in value)) return false;
-  return typeof value.code === 'number';
-}
-
-/** Narrows an unknown value to one carrying the string `stderr` Node attaches to a failed `execFile`. */
-function hasStderrText(value: unknown): value is { stderr: string } {
-  if (typeof value !== 'object' || value === null || !('stderr' in value)) return false;
-  return typeof value.stderr === 'string';
-}
-
-/** Narrows an unknown value to one carrying the string `stdout` Node attaches to a failed `execFile`. */
-function hasStdoutText(value: unknown): value is { stdout: string } {
-  if (typeof value !== 'object' || value === null || !('stdout' in value)) return false;
-  return typeof value.stdout === 'string';
-}
-
 /**
  * A best-effort classification of why a network-facing `git` invocation failed, distinguishing a
  * remote that could not be reached at all from one that was reached but rejected the supplied
@@ -301,6 +298,7 @@ const UNREACHABLE_PATTERNS: readonly RegExp[] = [
   /connection reset/i,
   /connection timed out/i,
   /operation timed out/i,
+  /operation too slow/i,
   /network is unreachable/i,
   /no route to host/i,
   // The server's certificate is not trusted (typically a self-hosted server signed by an internal
@@ -497,6 +495,7 @@ async function prepareInvocation(cwd: string, spec: GitCommandSpec): Promise<Git
     ...SECURE_GLOBAL_CONFIG,
     ...repositoryHooksConfig(cwd),
     ...caBundleConfig(),
+    ...STALLED_TRANSFER_CONFIG,
     ...offlineLfsConfig(spec.config ?? []),
     spec.command,
     ...(spec.flags ?? []),
@@ -513,6 +512,9 @@ async function prepareInvocation(cwd: string, spec: GitCommandSpec): Promise<Git
     // rejected credential. Does not affect any machine-readable output this wrapper parses
     // elsewhere (porcelain/plumbing formats are locale-independent already).
     LC_ALL: 'C',
+    // Keeps a read such as `git status` from taking the index lock just to store refreshed file times:
+    // a commit or pull running at that moment would fail on it. Commands that change the index lock it anyway.
+    GIT_OPTIONAL_LOCKS: '0',
   };
   // An inherited `GIT_SSL_NO_VERIFY` would switch certificate verification off for this child
   // process regardless of the pinned `http.sslVerify=true`; verification is never optional here.
@@ -530,8 +532,36 @@ async function prepareInvocation(cwd: string, spec: GitCommandSpec): Promise<Git
 }
 
 /**
- * Runs a single `git` subcommand against `cwd` via `child_process.execFile` — array arguments,
- * never a shell string — applying the secure defaults every git-worker verb shares (see
+ * Runs one prepared `git` process within the time its command may take. A transfer, which can take long
+ * enough for another worker to take the operation over, is given up as soon as that happens.
+ */
+async function startGit(
+  cwd: string,
+  arguments_: readonly string[],
+  environment: NodeJS.ProcessEnv,
+  spec: GitCommandSpec,
+): Promise<FinishedProcess> {
+  const transfer = spec.transfer === true;
+  const finished = await runProcess('git', arguments_, {
+    cwd,
+    environment,
+    timeoutMs: spec.timeoutMs ?? (transfer ? TRANSFER_TIMEOUT_MS : DEFAULT_TIMEOUT_MS),
+    maxOutputBytes: MAX_BUFFER_BYTES,
+    ...(transfer ? { shouldStop: claimIsLost } : {}),
+  });
+  if (finished.stopped) await confirmClaim();
+  return finished;
+}
+
+/** Says which command failed and how, without any of its output. */
+function describeFailure(command: string, { exitCode, timedOut }: FinishedProcess): string {
+  if (timedOut) return `git ${command} took too long and was stopped`;
+  return `git ${command} failed${exitCode === null ? '' : ` (exit code ${exitCode})`}`;
+}
+
+/**
+ * Runs a single `git` subcommand against `cwd` with array arguments,
+ * never a shell string, applying the secure defaults every git-worker verb shares (see
  * {@link SECURE_GLOBAL_CONFIG} and {@link GitCommandSpec.positionals}).
  *
  * @param cwd - The directory to run in: a working tree, or a scratch directory for a command that
@@ -567,23 +597,16 @@ export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<
       environment.GIT_COMMITTER_EMAIL = spec.identity.email;
     }
 
-    const { stdout, stderr } = await execFile('git', arguments_, {
-      cwd,
-      env: environment,
-      timeout: spec.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      maxBuffer: MAX_BUFFER_BYTES,
-    });
-    return { stdout, stderr };
-  } catch (error) {
-    const exitCode = hasNumericExitCode(error) ? error.code : null;
-    const stderrText = hasStderrText(error) ? error.stderr : '';
-    const stdoutText = hasStdoutText(error) ? error.stdout : '';
+    const finished = await startGit(cwd, arguments_, environment, spec);
+    const stdout = finished.stdout.toString('utf8');
+    const stderr = finished.stderr.toString('utf8');
+    if (finished.exitCode === 0) return { stdout, stderr };
     throw new GitProcessError(
-      `git ${spec.command} failed${exitCode === null ? '' : ` (exit code ${exitCode})`}`,
-      exitCode,
-      classifyNetworkFailure(stderrText),
-      classifyRemoteRefusal(stderrText),
-      spec.keepFailureOutput === true ? `${stderrText}\n${stdoutText}` : undefined,
+      describeFailure(spec.command, finished),
+      finished.exitCode,
+      finished.timedOut && spec.transfer === true ? 'unreachable' : classifyNetworkFailure(stderr),
+      classifyRemoteRefusal(stderr),
+      spec.keepFailureOutput === true ? `${stderr}\n${stdout}` : undefined,
     );
   } finally {
     // Best-effort memory hygiene: drop every reference to the credential so it becomes eligible
@@ -607,9 +630,7 @@ export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<
  * :N:<path>`) without corrupting binary content. No credential/identity support (irrelevant to its
  * only caller, a purely local, no-network plumbing read); shares the same secure global config,
  * `--end-of-options` positional guard (see {@link GitCommandSpec.positionals}), and locale/env
- * hardening as {@link runGitCommand}. Uses the plain callback form of `execFile` directly (rather
- * than the shared `promisify`-wrapped one) so `encoding: 'buffer'` is unambiguous to the type
- * checker.
+ * hardening as {@link runGitCommand}.
  *
  * @param cwd - The directory to run in: a working tree, or a scratch directory for a command that
  *   needs no repository. A bare repository is refused (see {@link SECURE_GLOBAL_CONFIG}).
@@ -620,33 +641,9 @@ export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<
 export async function runGitCommandForBytes(cwd: string, spec: GitCommandSpec): Promise<Buffer> {
   await confirmClaim();
   const { arguments_, environment } = await prepareInvocation(cwd, spec);
-
-  return new Promise<Buffer>((resolve, reject) => {
-    execFileCallback(
-      'git',
-      arguments_,
-      {
-        cwd,
-        env: environment,
-        timeout: spec.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-        maxBuffer: MAX_BUFFER_BYTES,
-        encoding: 'buffer' as const,
-      },
-      (error, stdout) => {
-        if (error) {
-          const exitCode = hasNumericExitCode(error) ? error.code : null;
-          reject(
-            new GitProcessError(
-              `git ${spec.command} failed${exitCode === null ? '' : ` (exit code ${exitCode})`}`,
-              exitCode,
-            ),
-          );
-          return;
-        }
-        resolve(stdout);
-      },
-    );
-  });
+  const finished = await startGit(cwd, arguments_, environment, spec);
+  if (finished.exitCode !== 0) throw new GitProcessError(describeFailure(spec.command, finished), finished.exitCode);
+  return finished.stdout;
 }
 
 /**
@@ -661,21 +658,9 @@ export async function runGitCommandForBytes(cwd: string, spec: GitCommandSpec): 
  */
 export async function runNoIndexDiff(left: string, right: string): Promise<string> {
   const cwd = path.dirname(left);
-  const { arguments_, environment } = await prepareInvocation(cwd, {
-    command: 'diff',
-    flags: ['--no-index'],
-    positionals: [left, right],
-  });
-  try {
-    const { stdout } = await execFile('git', arguments_, {
-      cwd,
-      env: environment,
-      timeout: DEFAULT_TIMEOUT_MS,
-      maxBuffer: MAX_BUFFER_BYTES,
-    });
-    return stdout;
-  } catch (error) {
-    if (hasNumericExitCode(error) && error.code === 1 && hasStdoutText(error)) return error.stdout;
-    throw error;
-  }
+  const spec: GitCommandSpec = { command: 'diff', flags: ['--no-index'], positionals: [left, right] };
+  const { arguments_, environment } = await prepareInvocation(cwd, spec);
+  const finished = await startGit(cwd, arguments_, environment, spec);
+  if (finished.exitCode !== 0 && finished.exitCode !== 1) throw new Error(describeFailure(spec.command, finished));
+  return finished.stdout.toString('utf8');
 }

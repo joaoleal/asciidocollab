@@ -76,6 +76,11 @@ export class Claim {
     this.lost = false;
   }
 
+  /** Whether another worker is known to have taken the work over. Asks nobody. */
+  get isLost(): boolean {
+    return this.lost;
+  }
+
   /** Whether work has been stopped under this claim, which may have left it half done. */
   get hasStoppedWork(): boolean {
     return this.refused;
@@ -120,6 +125,16 @@ export function runUnderClaim<T>(claim: Claim, work: () => Promise<T>): Promise<
  */
 export async function confirmClaim(): Promise<void> {
   for (const claim of claims.getStore() ?? []) await claim.confirm();
+}
+
+/**
+ * Whether the running work is already known to be another worker's. Unlike {@link confirmClaim} it never
+ * asks, so a long wait can look at it often without a short database outage ending the work.
+ *
+ * @returns False for work that nobody can take over as well.
+ */
+export function claimIsLost(): boolean {
+  return (claims.getStore() ?? []).some((claim) => claim.isLost);
 }
 
 /**
