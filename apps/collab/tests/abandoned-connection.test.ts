@@ -1,6 +1,7 @@
 import pino from 'pino';
 import type { Extension, Server } from '@hocuspocus/server';
 import type { SystemSettingRepository } from '@asciidocollab/domain';
+import { COLLAB_DOCUMENT_FORMAT, COLLAB_DOCUMENT_FORMAT_PARAMETER } from '@asciidocollab/shared';
 import { createCollabServer, type DocumentByYjsStateLookup } from '../src/server.js';
 
 const ROOM = '550e8400-e29b-41d4-a716-446655440001/550e8400-e29b-41d4-a716-446655440002';
@@ -84,7 +85,7 @@ describe('a connection that ends before it is set up', () => {
   }
 
   async function connect(room = ROOM): Promise<WebSocket> {
-    const socket = new WebSocket(`ws://127.0.0.1:${server.address.port}`);
+    const socket = new WebSocket(`ws://127.0.0.1:${server.address.port}?${COLLAB_DOCUMENT_FORMAT_PARAMETER}=${COLLAB_DOCUMENT_FORMAT}`);
     sockets.push(socket);
     await new Promise((resolve, reject) => {
       socket.addEventListener('open', resolve);

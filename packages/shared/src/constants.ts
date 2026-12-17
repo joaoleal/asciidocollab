@@ -15,6 +15,26 @@ export const COLLAB_AUTH_PRESENCE_PATH = '/internal/collab/auth/presence';
 export const COLLAB_REFUSED_DURING_GIT_OPERATION = 'git_operation_in_progress';
 
 /**
+ * Query parameter on the collaboration socket's URL through which a browser says which document format
+ * it edits in. A page loaded before the server changed format says nothing, or an older value, and is
+ * refused before any of its edits reach a document.
+ */
+export const COLLAB_DOCUMENT_FORMAT_PARAMETER = 'documentFormat';
+
+/**
+ * The document format the collaboration server accepts edits in: a shared text holds Unix line breaks
+ * only, whatever the file on disk uses. Change the value whenever the meaning of a position in the
+ * shared text changes, so that pages still running the earlier code are refused.
+ */
+export const COLLAB_DOCUMENT_FORMAT = 'unix-line-breaks';
+
+/**
+ * Reason the collaboration server gives for refusing a page that edits in an older document format. The
+ * page can never be accepted again; only loading it anew helps.
+ */
+export const COLLAB_REFUSED_OUTDATED_CLIENT = 'client_outdated';
+
+/**
  * Path of the internal content-changed notify endpoint (apps/api internal server). The collab server
  * POSTs here on a debounced live edit so the API can broadcast a content-changed event to the
  * project's SSE subscribers. Shared so the collab notifier and the API route reference one source.

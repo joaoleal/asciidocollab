@@ -12,6 +12,7 @@ import type { Result } from '@asciidocollab/domain';
 import { PRESENCE_ROOM_PREFIX, isPresenceRoom, parseContentRoom } from '@asciidocollab/shared';
 import pino from 'pino';
 import { UnloadGuardExtension } from './extensions/unload-guard.js';
+import { DocumentFormatGuardExtension } from './extensions/document-format-guard.js';
 import { RoomSessions } from './room-sessions.js';
 
 const defaultLogger = pino({ redact: ['req.headers.cookie', 'req.headers.Cookie'] });
@@ -275,7 +276,7 @@ export async function createCollabServer(
     port: config.port,
     debounce: 2000,
     maxDebounce,
-    extensions: [new UnloadGuardExtension(), rememberLoading, ...extensions],
+    extensions: [new DocumentFormatGuardExtension(), new UnloadGuardExtension(), rememberLoading, ...extensions],
     ...(onConnect && { onConnect }),
     ...(onDisconnect && { onDisconnect }),
     ...(beforeHandleMessage && { beforeHandleMessage }),
