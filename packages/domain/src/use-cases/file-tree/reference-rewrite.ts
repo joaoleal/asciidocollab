@@ -10,7 +10,7 @@ import { CollaborativeContentEditor, ContentReplacement } from '../../ports/stor
 import { CollaborativeContentReader } from '../../ports/storage/collaborative-content-reader';
 import { Logger } from '../../ports/observability/logger';
 import { Reference } from '../../types/asciidoc';
-import { extractReferences } from '@asciidocollab/asciidoc-core';
+import { extractReferences, restoreLineEndings } from '@asciidocollab/asciidoc-core';
 import { resolveFileContent, liveContentDeps } from '../content/live-content';
 import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
 import { resolveSandboxedPath } from '../../value-objects/files/sandboxed-path';
@@ -134,7 +134,7 @@ export async function rewriteReferencesForPathChanges(
   for (const node of documents) {
     const resolved = await resolveFileContent(contentDeps, projectId, node);
     if (!resolved) continue;
-    const { content, document } = resolved;
+    const { content, original, document } = resolved;
     const fromPath = stripLeadingSlash(node.path.value);
 
     const references = extractReferences(node.id.value, content)
@@ -205,7 +205,7 @@ export async function rewriteReferencesForPathChanges(
     edits.sort((a, b) => b.from - a.from);
     let next = content;
     for (const edit of edits) next = next.slice(0, edit.from) + edit.replacement + next.slice(edit.to);
-    await deps.fileStore.write(projectId, node.path, Buffer.from(next, 'utf8'));
+    await deps.fileStore.write(projectId, node.path, Buffer.from(restoreLineEndings(next, original), 'utf8'));
     rewrittenFiles += 1;
   }
 

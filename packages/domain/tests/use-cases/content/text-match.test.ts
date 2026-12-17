@@ -232,4 +232,16 @@ describe('selectSpans', () => {
     );
     expect(edits).toEqual([{ from: 8, to: 11, replacement: 'bar' }]);
   });
+
+  it('confirms and writes line breaks as the editor counts them', () => {
+    const multiline: MatchSpan[] = [{ from: 0, to: 3, groups: ['a\nb'] }];
+    expect(selectSpans(multiline, [{ ordinal: 0, expectedText: 'a\r\nb' }], 'c\r\nd', 'literal')).toEqual([
+      { from: 0, to: 3, replacement: 'c\nd' },
+    ]);
+  });
+
+  it('finds a text that was copied with Windows line endings', () => {
+    const result = computeMatches('a\nb\n', query({ text: 'a\r\nb' }), undefined, budget());
+    expect(result.success && result.value.map((span) => [span.from, span.to])).toEqual([[0, 3]]);
+  });
 });

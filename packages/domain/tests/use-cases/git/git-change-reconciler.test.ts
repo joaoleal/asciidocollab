@@ -1118,6 +1118,29 @@ describe('GitChangeReconciler', () => {
       expect(await h.fileNodeRepo.findById(node.id)).toBeNull();
     });
 
+    it('does not take line endings for something typed', async () => {
+      const h = await makeHarness();
+      const { document, node } = await seedDocument(h, 'intro.adoc', 'one\r\ntwo\n');
+      h.writer.typeAtEnd(PROJECT_ID, document.yjsStateId, 'one\r\ntwo\r\n', '');
+
+      const result = await h.reconciler.apply(PROJECT_ID, [{ type: 'removed', path: 'intro.adoc', base: Buffer.from('one\r\ntwo\n') }]);
+
+      expect(result).toEqual({ success: true, value: { changedPaths: ['intro.adoc'], anomalies: [] } });
+      expect(await h.fileNodeRepo.findById(node.id)).toBeNull();
+    });
+
+    it('keeps the line endings of a file that stays because of it', async () => {
+      const h = await makeHarness();
+      const { document, node } = await seedDocument(h, 'intro.adoc', 'one\r\ntwo\n');
+      h.writer.typeAtEnd(PROJECT_ID, document.yjsStateId, 'one\r\ntwo\r\n', typed);
+      await h.fileStore.remove(PROJECT_ID, node.path);
+
+      await h.reconciler.apply(PROJECT_ID, [{ type: 'removed', path: 'intro.adoc', base: Buffer.from('one\r\ntwo\n') }]);
+
+      const onDisk = await h.fileStore.read(PROJECT_ID, node.path);
+      expect(onDisk?.toString('utf8')).toBe(`one\r\ntwo\n${typed}`);
+    });
+
     it('removes nothing when it can not be seen whether there is any', async () => {
       const h = await makeHarness();
       const { node } = await seedDocument(h, 'intro.adoc', 'old\n');

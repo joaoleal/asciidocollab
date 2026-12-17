@@ -1,3 +1,4 @@
+import { withUnixLineEndings } from '@asciidocollab/asciidoc-core';
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
@@ -141,9 +142,7 @@ function mapNamed(named: Readonly<Record<string, string | undefined>>): Record<s
 function lineTextAt(content: string, starts: number[], lineIndex: number): string {
   const start = starts[lineIndex];
   const end = lineIndex + 1 < starts.length ? starts[lineIndex + 1] - 1 : content.length;
-  // Trim a trailing CR from a CRLF line.
-  const raw = content.slice(start, end);
-  return raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+  return content.slice(start, end);
 }
 
 /**
@@ -274,7 +273,8 @@ export class SearchProjectContentUseCase {
    * Resolves a file's searchable text: the live Yjs content when open, else the
    * store projection. Returns `null` when there is no content at all, the
    * {@link SKIPPED} sentinel when the file is binary or over the size budget, or
-   * the decoded text otherwise.
+   * the decoded text otherwise, with line breaks counted as the editor does, so
+   * that a match is where the search says.
    */
   private async readSearchableContent(
     projectId: ProjectId,
@@ -286,7 +286,7 @@ export class SearchProjectContentUseCase {
       const live = await this.collaborativeContentReader.readContent(projectId, document.yjsStateId);
       if (live.success && live.value !== null) {
         // Live rooms hold collaborative text, so no binary sniff is needed.
-        return Buffer.byteLength(live.value, 'utf8') > maxFileBytes ? SKIPPED : live.value;
+        return Buffer.byteLength(live.value, 'utf8') > maxFileBytes ? SKIPPED : withUnixLineEndings(live.value);
       }
       if (!live.success) {
         this.logger?.warn('Live content read failed during search; falling back to file store', {
@@ -299,6 +299,6 @@ export class SearchProjectContentUseCase {
     if (!buffer) return null;
     if (buffer.byteLength > maxFileBytes) return SKIPPED;
     if (!isSearchableTextFile(buffer.subarray(0, TEXT_SNIFF_BYTES))) return SKIPPED;
-    return buffer.toString('utf8');
+    return withUnixLineEndings(buffer.toString('utf8'));
   }
 }

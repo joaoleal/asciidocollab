@@ -125,6 +125,22 @@ describe('rewriteReferencesForPathChanges — collaborative source of truth', ()
     expect(onDisk).not.toContain('intro.adoc');
   });
 
+  it('keeps Windows line endings, in the file store and in what it asks the editor to replace', async () => {
+    const book = '= Book\r\n\r\nSee xref:intro.adoc[the\r\nintroduction].\r\n\r\ninclude::intro.adoc[]\r\n';
+    await fileStore.write(projectId, bookPath, Buffer.from(book));
+
+    await rewriteReferencesForPathChanges(deps(), projectId, pathChanges);
+    const stored = await fileStore.read(projectId, bookPath);
+    expect(stored?.toString('utf8')).toBe(book.replaceAll('intro.adoc', 'introduction.adoc'));
+
+    await fileStore.write(projectId, bookPath, Buffer.from(book));
+    await giveBookACollaborativeDocument();
+    await rewriteReferencesForPathChanges(deps(), projectId, pathChanges);
+    let live = book.replaceAll('\r\n', '\n');
+    for (const { find, replace } of editor.calls[0].replacements) live = live.split(find).join(replace);
+    expect(live).toBe(book.replaceAll('\r\n', '\n').replaceAll('intro.adoc', 'introduction.adoc'));
+  });
+
   it('does not clobber the file store when the collaborative editor fails — warns instead', async () => {
     await giveBookACollaborativeDocument();
     editor.result = { success: false, error: new Error('collab unreachable') };

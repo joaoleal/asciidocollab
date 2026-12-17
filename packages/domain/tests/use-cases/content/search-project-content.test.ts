@@ -288,4 +288,25 @@ describe('SearchProjectContentUseCase', () => {
       expect(warnings).toHaveLength(1);
     });
   });
+
+  describe('in a file with Windows line endings', () => {
+    const WINDOWS = 'one\r\ntwo\r\nthree\r\n';
+
+    it.each([
+      ['stored', undefined],
+      ['live', readerReturning({ success: true, value: WINDOWS })],
+    ])('reports where the editor shows a match in the %s text', async (_kind, reader) => {
+      await seedOpenDocument(WINDOWS);
+      const result = await build(reader).execute(memberId, projectId, { query: literal('three'), limits: LIMITS });
+      expect(result.success && result.value.groups[0].matches[0]).toMatchObject({ line: 3, column: 1, from: 8, to: 13, lineText: 'three' });
+    });
+
+    it('matches a pattern at the end of a line, and one that spans a line break', async () => {
+      await seedFile(alphaId, 'alpha.adoc', WINDOWS);
+      const atEnd = await build().execute(memberId, projectId, { query: literal('two$', { mode: 'regex' }), limits: LIMITS });
+      expect(atEnd.success && atEnd.value.totalMatches).toBe(1);
+      const spanning = await build().execute(memberId, projectId, { query: literal(String.raw`two\nthree`, { mode: 'regex' }), limits: LIMITS });
+      expect(spanning.success && spanning.value.groups[0]?.matches[0].matchText).toBe('two\nthree');
+    });
+  });
 });

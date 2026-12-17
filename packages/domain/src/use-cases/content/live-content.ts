@@ -1,3 +1,4 @@
+import { withUnixLineEndings } from '@asciidocollab/asciidoc-core';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FileNode } from '../../entities/file-node';
 import { Document } from '../../entities/document';
@@ -8,8 +9,13 @@ import { Logger } from '../../ports/observability/logger';
 
 /** A document file's resolved content plus the collaborative document it came from (if any). */
 export interface ResolvedFileContent {
-  /** The file's current text — live Yjs content for an open file, else the file store projection. */
+  /**
+   * The file's current text — live Yjs content for an open file, else the file store projection. Its
+   * line breaks are `\n` whatever the file has, so that offsets mean the same as in the editor.
+   */
   content: string;
+  /** The same text with the file's own line endings, to restore them when the file is written. */
+  original: string;
   /** The collaborative document for this file when it has a live room, else null. */
   document: Document | null;
 }
@@ -75,7 +81,7 @@ export async function resolveFileContent(
     // A non-null value is the live source of truth. A null value means the document has no live
     // source (a dormant room never opened/edited) — fall through to the file store silently. Only a
     // genuine read error (collab unreachable) is worth a warning.
-    if (live.success && live.value !== null) return { content: live.value, document };
+    if (live.success && live.value !== null) return { content: withUnixLineEndings(live.value), original: live.value, document };
     if (!live.success) {
       deps.logger?.warn('Live content read failed; falling back to file store', {
         path: node.path.value,
@@ -86,5 +92,6 @@ export async function resolveFileContent(
 
   const buffer = await deps.fileStore.read(projectId, node.path);
   if (!buffer) return null;
-  return { content: buffer.toString('utf8'), document };
+  const original = buffer.toString('utf8');
+  return { content: withUnixLineEndings(original), original, document };
 }

@@ -220,4 +220,17 @@ describe('ReplaceProjectContentUseCase', () => {
     expect(entry).toBeDefined();
     expect(entry?.metadata).toMatchObject({ scope: 'project', mode: 'regex', replacedCount: 1, affectedFiles: 1 });
   });
+
+  it('replaces what the search showed in a never opened file with Windows line endings, and keeps those', async () => {
+    const path = FilePath.create('/dormant.adoc');
+    await fileStore.write(projectId, path, Buffer.from('one\r\ntwo\r\nthree\r\n'));
+    const result = await useCase.execute(editorId, projectId, input({
+      query: { text: String.raw`two\nthree`, mode: 'regex', caseSensitive: true, wholeWord: false },
+      replacement: 'two\nand a half\nthree',
+      files: [{ fileNodeId: dormantFileId, selections: [{ ordinal: 0, expectedText: 'two\nthree' }] }],
+    }));
+    expect(result.success && result.value.replacedCount).toBe(1);
+    const stored = await fileStore.read(projectId, path);
+    expect(stored?.toString('utf8')).toBe('one\r\ntwo\r\nand a half\r\nthree\r\n');
+  });
 });

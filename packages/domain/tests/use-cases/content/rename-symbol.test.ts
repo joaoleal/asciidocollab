@@ -119,6 +119,17 @@ describe('RenameSymbolUseCase', () => {
     expect(result.error).toBeInstanceOf(ValidationError);
   });
 
+  it('sees the headings of a file with Windows line endings, and keeps those', async () => {
+    await fileStore.write(projectId, FilePath.create('/book.adoc'), Buffer.from(':edition: 2\r\n\r\nThe {edition} edition.\r\n\r\n== My Section\r\n'));
+    const renamed = await useCase.execute(editorId, projectId, { symbolKind: 'attribute', oldName: 'edition', newName: 'revision' });
+    expect(renamed.success).toBe(true);
+    expect(await read('/book.adoc')).toBe(':revision: 2\r\n\r\nThe {revision} edition.\r\n\r\n== My Section\r\n');
+
+    await fileStore.write(projectId, FilePath.create('/chapter.adoc'), Buffer.from('[[foo]]\n'));
+    const merged = await useCase.execute(editorId, projectId, { symbolKind: 'anchor', oldName: 'foo', newName: '_my_section' });
+    expect(merged.success).toBe(false);
+  });
+
   it('renames an attribute definition and references case-insensitively', async () => {
     await fileStore.write(projectId, FilePath.create('/book.adoc'), Buffer.from(':edition: 2\n\nThis is the {edition} edition; also {Edition}.\n'));
     const result = await useCase.execute(editorId, projectId, { symbolKind: 'attribute', oldName: 'edition', newName: 'revision' });
