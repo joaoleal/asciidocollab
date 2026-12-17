@@ -225,10 +225,21 @@ export class BackgroundFetchYieldingGitOperationRepository implements GitOperati
 
   /**
    * @param operationId - Forwarded unchanged; see the port.
-   * @returns Resolves once the heartbeat is refreshed.
+   * @param claimId - Forwarded unchanged; see the port.
+   * @returns Whether the operation is still held.
    */
-  heartbeat(operationId: GitOperationId): Promise<void> {
-    return this.inner.heartbeat(operationId);
+  heartbeat(operationId: GitOperationId, claimId?: string): Promise<boolean> {
+    return this.inner.heartbeat(operationId, claimId);
+  }
+
+  /**
+   * Never waits: its caller holds the project's guard, so no background refresh can be in the way.
+   *
+   * @param input - Forwarded unchanged; see the port.
+   * @returns The running operation.
+   */
+  begin(input: EnqueueGitOperationInput): Promise<GitOperation> {
+    return this.inner.begin(input);
   }
 
   /**

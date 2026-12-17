@@ -327,7 +327,7 @@ model {
       }
       heartbeatRepo = adapter 'Heartbeating repository' {
         summary 'Keeps a synchronous operation from looking abandoned.'
-        description 'HeartbeatingGitOperationRepository. Keeps a synchronous conflict resolution or undo from looking abandoned.'
+        description 'HeartbeatingGitOperationRepository. Keeps a synchronous conflict resolution or undo from looking abandoned, and stops it once another worker has taken it over.'
       }
       refreshScheduler = module 'remote-refresh-scheduler' {
         summary 'Queues a background fetch when one is due.'

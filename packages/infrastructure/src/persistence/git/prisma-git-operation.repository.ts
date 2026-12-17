@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import {
   GitOperation,
@@ -26,7 +27,7 @@ import type {
   GitDriftAnomaly,
   Result,
 } from '@asciidocollab/domain';
-import { PrismaGitProjectLock } from './prisma-git-project-lock';
+import { PrismaGitProjectLock, type RunWhileHeld } from './prisma-git-project-lock';
 import { isForeignKeyViolation } from './prisma-constraint-errors';
 import type { WithdrawableFetchRepository } from './background-fetch-yielding-git-operation.repository';
 
@@ -42,6 +43,8 @@ export interface PrismaGitOperationRepositoryOptions {
   guardLeaseTtlMs?: number;
   /** How often a running guarded action renews its lease. Default 5000 ms. */
   guardLeaseRenewEveryMs?: number;
+  /** Runs each guarded action; see {@link GitProjectLockOptions.whileHeld}. */
+  runGuarded?: RunWhileHeld;
 }
 
 const DEFAULT_GUARD_LEASE_TTL_MS = 30_000;
@@ -57,6 +60,7 @@ type GitOperationRow = {
   triggeredByUserId: string;
   progress: number;
   heartbeatAt: Date | null;
+  claimId: string | null;
   errorCode: string | null;
   driftSummary: Prisma.JsonValue | null;
   startedAt: Date | null;
@@ -149,6 +153,7 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
     this.guardLock = new PrismaGitProjectLock(prisma, {
       leaseTtlMs: options.guardLeaseTtlMs ?? DEFAULT_GUARD_LEASE_TTL_MS,
       renewEveryMs: options.guardLeaseRenewEveryMs ?? DEFAULT_GUARD_LEASE_RENEW_EVERY_MS,
+      whileHeld: options.runGuarded,
     });
   }
 
@@ -186,6 +191,33 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
   }
 
   /**
+   * Inserts an operation that is running already. The partial unique index refuses it while the project
+   * has another active one; unlike {@link enqueue} it takes no lease, which its caller holds.
+   */
+  async begin(input: EnqueueGitOperationInput): Promise<GitOperation> {
+    const now = new Date();
+    try {
+      const record = await this.prisma.gitOperation.create({
+        data: {
+          projectId: input.projectId.value,
+          kind: input.kind,
+          triggeredByUserId: input.triggeredByUserId.value,
+          branch: input.branch ?? null,
+          state: 'RUNNING',
+          heartbeatAt: now,
+          startedAt: now,
+          claimId: randomUUID(),
+        },
+      });
+      return toDomainGitOperation(record);
+    } catch (error) {
+      if (isUniqueConstraintViolation(error)) throw new GitOperationInProgressError();
+      if (isForeignKeyViolation(error)) throw new ProjectNotFoundError(input.projectId.value);
+      throw error;
+    }
+  }
+
+  /**
    * Atomically claims the oldest QUEUED operation, or — if none is queued — the oldest RUNNING
    * operation whose heartbeat is stale, via one `SELECT … FOR UPDATE SKIP LOCKED` folded into the
    * claiming `UPDATE`. See the class docs for why this is the one place raw SQL is used.
@@ -211,24 +243,26 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
       SET
         "state" = 'RUNNING'::"GitOperationState",
         "heartbeatAt" = ${now},
+        "claimId" = ${randomUUID()}::uuid,
         "startedAt" = COALESCE(g."startedAt", ${now})
       FROM candidate
       WHERE g."id" = candidate."id"
       RETURNING
         g."id", g."projectId", g."kind", g."state", g."branch", g."triggeredByUserId",
-        g."progress", g."heartbeatAt", g."errorCode", g."driftSummary", g."startedAt", g."finishedAt", g."createdAt";
+        g."progress", g."heartbeatAt", g."claimId", g."errorCode", g."driftSummary", g."startedAt", g."finishedAt", g."createdAt";
     `;
 
     const [row] = rows;
     return row ? toDomainGitOperation(row) : null;
   }
 
-  /** Refreshes the heartbeat of a running operation. `updateMany` makes this a no-op, not a throw, when the id is unknown. */
-  async heartbeat(operationId: GitOperationId): Promise<void> {
-    await this.prisma.gitOperation.updateMany({
-      where: { id: operationId.value },
+  /** Refreshes the heartbeat of a running operation, in one conditional update that also tells whether it is still held. */
+  async heartbeat(operationId: GitOperationId, claimId?: string): Promise<boolean> {
+    const refreshed = await this.prisma.gitOperation.updateMany({
+      where: { id: operationId.value, state: 'RUNNING', ...(claimId === undefined ? {} : { claimId }) },
       data: { heartbeatAt: new Date() },
     });
+    return refreshed.count > 0;
   }
 
   /**
@@ -262,14 +296,19 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
     const now = new Date();
 
     const updated = await this.prisma.gitOperation.updateMany({
-      where: { id: operationId.value, state: { in: legalFromStates } },
+      where: {
+        id: operationId.value,
+        state: { in: legalFromStates },
+        ...(input.claimId === undefined ? {} : { claimId: input.claimId }),
+      },
       data: {
         state: toState,
         // Resuming into RUNNING (e.g. AWAITING_CONFLICT → RUNNING when a conflict is resolved) must
         // refresh liveness: the operation was last beaten while first claimed and, after minutes in
         // AWAITING_CONFLICT, that heartbeat is stale — `claimNextQueued` reclaims stale RUNNING rows,
         // so without this a second worker could re-claim and double-execute the operation.
-        ...(toState === 'RUNNING' ? { heartbeatAt: now } : {}),
+        // It is a claim like any other, so it gets an id of its own.
+        ...(toState === 'RUNNING' ? { heartbeatAt: now, claimId: randomUUID() } : {}),
         errorCode: toState === 'FAILED' ? (input.errorCode ?? null) : null,
         // Recorded only on a terminal SUCCEEDED move carrying a summary (a pull whose reconcile hit
         // drift); every other move clears it back to null so a row's summary reflects its final run.
@@ -542,6 +581,7 @@ function toDomainGitOperation(record: GitOperationRow): GitOperation {
     record.finishedAt,
     record.createdAt,
     parseDriftSummary(record.driftSummary),
+    record.claimId,
   );
 }
 

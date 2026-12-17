@@ -1,5 +1,6 @@
 import { ProjectId, UserId } from '@asciidocollab/domain';
 import type { GitOperation, GitOperationRepository } from '@asciidocollab/domain';
+import { ClaimLostError, confirmClaim } from '../src/claim.js';
 import { HeartbeatingGitOperationRepository } from '../src/heartbeating-git-operation-repository.js';
 import { InMemoryGitOperationRepository } from './helpers/in-memory-git-operation-repository.js';
 
@@ -7,6 +8,7 @@ const PROJECT_ID = ProjectId.create('550e8400-e29b-41d4-a716-446655440900');
 const ACTOR_ID = UserId.create('550e8400-e29b-41d4-a716-446655440901');
 const HEARTBEAT_INTERVAL_MS = 5000;
 const STALE_AFTER_MS = 30_000;
+const OPTIONS = { heartbeatIntervalMs: HEARTBEAT_INTERVAL_MS, confirmedForMs: STALE_AFTER_MS / 2 };
 
 /** A PULL left AWAITING_CONFLICT, exactly as a conflicted pull leaves it for the user to resolve. */
 async function seedAwaitingConflict(repository: GitOperationRepository): Promise<GitOperation> {
@@ -41,7 +43,7 @@ describe('HeartbeatingGitOperationRepository', () => {
   it('keeps an operation a synchronous use case resumed into RUNNING from being reclaimed while it works', async () => {
     const inner = new InMemoryGitOperationRepository();
     const operation = await seedAwaitingConflict(inner);
-    const repository = new HeartbeatingGitOperationRepository(inner, HEARTBEAT_INTERVAL_MS);
+    const repository = new HeartbeatingGitOperationRepository(inner, OPTIONS);
 
     try {
       await repository.transition(operation.id, 'RUNNING');
@@ -57,7 +59,7 @@ describe('HeartbeatingGitOperationRepository', () => {
     const inner = new InMemoryGitOperationRepository();
     const operation = await seedAwaitingConflict(inner);
     const heartbeat = jest.spyOn(inner, 'heartbeat');
-    const repository = new HeartbeatingGitOperationRepository(inner, HEARTBEAT_INTERVAL_MS);
+    const repository = new HeartbeatingGitOperationRepository(inner, OPTIONS);
 
     try {
       await repository.transition(operation.id, 'RUNNING');
@@ -75,7 +77,7 @@ describe('HeartbeatingGitOperationRepository', () => {
   it('stopAll ends the heartbeat of an operation a failed use case left RUNNING, so it becomes reclaimable', async () => {
     const inner = new InMemoryGitOperationRepository();
     const operation = await seedAwaitingConflict(inner);
-    const repository = new HeartbeatingGitOperationRepository(inner, HEARTBEAT_INTERVAL_MS);
+    const repository = new HeartbeatingGitOperationRepository(inner, OPTIONS);
 
     await repository.transition(operation.id, 'RUNNING');
     repository.stopAll();
@@ -91,12 +93,60 @@ describe('HeartbeatingGitOperationRepository', () => {
     const queued = await inner.findActiveOperation(PROJECT_ID);
     if (queued === null) throw new Error('expected a queued operation');
     const heartbeat = jest.spyOn(inner, 'heartbeat');
-    const repository = new HeartbeatingGitOperationRepository(inner, HEARTBEAT_INTERVAL_MS);
+    const repository = new HeartbeatingGitOperationRepository(inner, OPTIONS);
 
     const refused = await repository.transition(queued.id, 'RUNNING');
     await jest.advanceTimersByTimeAsync(HEARTBEAT_INTERVAL_MS * 3);
 
     expect(refused.success).toBe(false);
     expect(heartbeat).not.toHaveBeenCalled();
+  });
+
+  it('stops a use case whose operation was taken over while this process was suspended', async () => {
+    const inner = new InMemoryGitOperationRepository();
+    const operation = await seedAwaitingConflict(inner);
+    const repository = new HeartbeatingGitOperationRepository(inner, OPTIONS);
+    const changed: string[] = [];
+
+    const work = repository.run(async () => {
+      await repository.transition(operation.id, 'RUNNING');
+      await confirmClaim();
+      changed.push('before');
+      // The process is suspended: the clock goes on, its timers do not.
+      jest.setSystemTime(Date.now() + STALE_AFTER_MS * 2);
+      await inner.claimNextQueued(STALE_AFTER_MS);
+      await confirmClaim();
+      changed.push('after');
+    });
+
+    await expect(work).rejects.toBeInstanceOf(ClaimLostError);
+    expect(changed).toEqual(['before']);
+  });
+
+  it('does not end the run of a worker that took the operation over', async () => {
+    const inner = new InMemoryGitOperationRepository();
+    const operation = await seedAwaitingConflict(inner);
+    const repository = new HeartbeatingGitOperationRepository(inner, OPTIONS);
+    await repository.transition(operation.id, 'RUNNING');
+    jest.setSystemTime(Date.now() + STALE_AFTER_MS * 2);
+    await inner.claimNextQueued(STALE_AFTER_MS);
+
+    const refused = await repository.transition(operation.id, 'FAILED');
+
+    expect(refused.success).toBe(false);
+    expect((await inner.findById(operation.id))?.state).toBe('RUNNING');
+    repository.stopAll();
+  });
+
+  it('keeps an operation that it began itself', async () => {
+    const inner = new InMemoryGitOperationRepository();
+    const repository = new HeartbeatingGitOperationRepository(inner, OPTIONS);
+    try {
+      await repository.begin({ projectId: PROJECT_ID, kind: 'DISCARD', triggeredByUserId: ACTOR_ID });
+      await jest.advanceTimersByTimeAsync(STALE_AFTER_MS * 4);
+      expect(await inner.claimNextQueued(STALE_AFTER_MS)).toBeNull();
+    } finally {
+      repository.stopAll();
+    }
   });
 });

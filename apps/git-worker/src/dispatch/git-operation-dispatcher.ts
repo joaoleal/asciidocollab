@@ -1,17 +1,21 @@
 import type { GitOperation, GitOperationKind, GitDriftSummary } from '@asciidocollab/domain';
+import { ClaimLostError } from '../claim.js';
 
 /**
  * How a dispatched `GitOperation` finished. `succeeded`/`failed`/`aborted` are terminal — the run
  * loop transitions the operation to the matching state and records an `AuditLog` entry.
  * `awaitingConflict` is not terminal: the run loop moves the operation to `AWAITING_CONFLICT` and
  * stops without auditing (the conflict-resolution use case that eventually resumes it is a story
- * task's concern, not this one's).
+ * task's concern, not this one's). `unfinished` is not terminal either: what git did is not in the
+ * project's files yet and could not be put there now, or the work is another worker's by now. The run
+ * loop leaves the operation as it is, so that it is claimed and run again once its heartbeat is stale.
  */
 export type GitOperationOutcome =
   | { readonly kind: 'succeeded'; readonly driftSummary?: GitDriftSummary }
   | { readonly kind: 'failed'; readonly errorCode: string }
   | { readonly kind: 'aborted' }
-  | { readonly kind: 'awaitingConflict' };
+  | { readonly kind: 'awaitingConflict' }
+  | { readonly kind: 'unfinished' };
 
 /**
  * Runs the use case for one claimed `GitOperation`, returning how it finished. May throw — the
@@ -67,7 +71,8 @@ export async function dispatchGitOperation(
 
   try {
     return await handler(operation);
-  } catch {
+  } catch (error) {
+    if (error instanceof ClaimLostError) return { kind: 'unfinished' };
     return { kind: 'failed', errorCode: GIT_OPERATION_HANDLER_FAILED_ERROR_CODE };
   }
 }

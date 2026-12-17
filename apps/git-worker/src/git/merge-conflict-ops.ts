@@ -46,6 +46,7 @@ import {
   type WorkInProgress,
 } from './work-in-progress.js';
 import { hasUnmergedEntries, recoverInterruptedGitState, resolveWorkingTreePath } from './working-tree.js';
+import { confirmClaim } from '../claim.js';
 
 /** Said when a conflict's sides could not be kept, which leaves nothing to resolve it from. */
 const CONFLICT_NOT_RECORDED_MESSAGE = 'The conflict could not be recorded.';
@@ -672,6 +673,7 @@ export class MergeConflictOps {
         }
       } else {
         for (const entry of input.flush) {
+          await confirmClaim();
           await writeFile(path.join(cwd, entry.path), entry.content, 'utf8');
           await runGitCommand(cwd, { command: 'add', positionals: [entry.path] });
         }

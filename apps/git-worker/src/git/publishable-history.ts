@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { GitCommitAuthor } from '@asciidocollab/domain';
 import { locateIndexFile, readRevParseAnswer } from './git-command-helpers.js';
 import { runGitCommand } from './run-git-command.js';
+import { confirmClaim } from '../claim.js';
 
 /**
  * The commit message recorded for the initial commit of a project that had no history.
@@ -87,6 +88,7 @@ export async function rememberRepositoryState(cwd: string, branch: string): Prom
       } else if (headCommit !== null) {
         await runGitCommand(cwd, { command: 'update-ref', flags: ['--no-deref'], positionals: ['HEAD', headCommit] });
       }
+      await confirmClaim();
       await (hadIndex ? copyFile(indexCopy, indexFile) : rm(indexFile, { force: true }));
     },
     release: () => rm(scratchDirectory, { recursive: true, force: true }),

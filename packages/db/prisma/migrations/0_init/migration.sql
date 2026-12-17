@@ -224,6 +224,7 @@ CREATE TABLE "GitOperation" (
     "triggeredByUserId" UUID NOT NULL,
     "progress" INTEGER NOT NULL DEFAULT 0,
     "heartbeatAt" TIMESTAMP(3),
+    "claimId" UUID,
     "errorCode" TEXT,
     "driftSummary" JSONB,
     "startedAt" TIMESTAMP(3),

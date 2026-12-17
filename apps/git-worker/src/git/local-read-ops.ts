@@ -51,6 +51,7 @@ import {
 } from './output-parsers.js';
 import { runGitCommand, runGitCommandForBytes, runNoIndexDiff } from './run-git-command.js';
 import { PROJECT_CONTENT_PATHSPECS, resolveWorkingTreePath } from './working-tree.js';
+import { confirmClaim } from '../claim.js';
 
 /** How many untracked paths one `git add --intent-to-add` names, keeping its argument list bounded. */
 const INTENT_TO_ADD_BATCH = 500;
@@ -701,6 +702,7 @@ export class LocalReadOps {
       for (const pathspecs of literalPathspecBatches(toRemove)) {
         await runGitCommand(cwd, { command: 'reset', positionals: ['--', ...pathspecs] });
       }
+      await confirmClaim();
       await mapBounded(toRemove, (removedPath) => rm(path.join(cwd, removedPath), { force: true }));
 
       const changes = await mapBounded(input.paths, async (requestedPath): Promise<GitMergeFileChange> => {

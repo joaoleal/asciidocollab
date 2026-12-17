@@ -16,6 +16,29 @@ import type {
   ProjectId,
   Result,
 } from '@asciidocollab/domain';
+import { Claim, runUnderClaim, type ClaimOptions } from './claim.js';
+
+/** A held operation's claim and the timer that keeps it. */
+interface HeldOperation {
+  readonly claim: Claim;
+  readonly claimId: string | null;
+  readonly timer: ReturnType<typeof setInterval>;
+  /** The refresh that is under way, if any; never rejects. */
+  refreshing: Promise<void>;
+}
+
+/** Tuning for {@link HeartbeatingGitOperationRepository}. */
+export interface HeartbeatingOptions extends ClaimOptions {
+  /** How often a held operation's heartbeat is refreshed; the run loop's own interval. */
+  readonly heartbeatIntervalMs: number;
+  /**
+   * Receives a failed refresh. The refresh is best-effort and retried on the next tick.
+   *
+   * @param error - Why it failed.
+   * @param operationId - The operation it was for.
+   */
+  readonly onHeartbeatError?: (error: unknown, operationId: GitOperationId) => void;
+}
 
 /**
  * A {@link GitOperationRepository} decorator that keeps an operation's heartbeat fresh for as long as
@@ -29,35 +52,56 @@ import type {
  * case's repository in this decorator heartbeats every operation it moves into `RUNNING`, on the same
  * interval the run loop uses, until the operation leaves `RUNNING` through this same repository.
  *
- * One instance per call: {@link stopAll} MUST run when the call ends (in a `finally`), so an
- * operation left `RUNNING` by a use case that threw does not keep a heartbeat forever — that would
- * make a genuinely abandoned operation unreclaimable. Every other method delegates unchanged.
+ * Should it be reclaimed all the same, because this process was suspended for a while, {@link run} is
+ * what makes the call stop: from then on nothing it does goes through (see `claim.ts`).
+ *
+ * One instance per call: an operation left `RUNNING` by a use case that threw must not keep its
+ * heartbeat, or nobody could ever pick it up. Every other method delegates unchanged.
  */
 export class HeartbeatingGitOperationRepository implements GitOperationRepository {
-  private readonly timers = new Map<string, ReturnType<typeof setInterval>>();
+  private readonly held = new Map<string, HeldOperation>();
 
   /**
    * @param inner - The repository every call is delegated to.
-   * @param heartbeatIntervalMs - How often a held operation's heartbeat is refreshed; the run loop's
-   *   own interval, which is well inside the stale-reclaim threshold.
-   * @param onHeartbeatError - Receives a failed refresh; the refresh is best-effort and retried on the
-   *   next tick.
+   * @param options - The refresh interval, and how long one answer is good for.
    */
   constructor(
     private readonly inner: GitOperationRepository,
-    private readonly heartbeatIntervalMs: number,
-    private readonly onHeartbeatError: (error: unknown, operationId: GitOperationId) => void = () => undefined,
+    private readonly options: HeartbeatingOptions,
   ) {}
+
+  /**
+   * Runs a use case that works through this repository, so that it stops as soon as an operation it
+   * holds was taken over, and lets go of every operation it still holds in the end.
+   *
+   * @param work - Runs the use case.
+   * @returns Whatever the use case returns.
+   */
+  async run<T>(work: () => Promise<T>): Promise<T> {
+    // Asked anew each time: the operation is claimed only in the course of the work.
+    const everyHeld = new Claim(
+      async () => {
+        for (const { claim } of this.held.values()) await claim.confirm();
+        return true;
+      },
+      { confirmedForMs: 0 },
+    );
+    try {
+      return await runUnderClaim(everyHeld, work);
+    } finally {
+      this.stopAll();
+    }
+  }
 
   /** Stops every heartbeat this instance started. Idempotent. */
   stopAll(): void {
-    for (const timer of this.timers.values()) clearInterval(timer);
-    this.timers.clear();
+    for (const { timer } of this.held.values()) clearInterval(timer);
+    this.held.clear();
   }
 
   /**
-   * Transitions the operation, then starts heartbeating it when it entered `RUNNING` and stops when
-   * it left it.
+   * Transitions the operation under the claim it is held with, then starts heartbeating it when it
+   * entered `RUNNING` and stops when it left it.
    *
    * @param operationId - Forwarded unchanged; see the port.
    * @param toState - Forwarded unchanged; see the port.
@@ -69,23 +113,45 @@ export class HeartbeatingGitOperationRepository implements GitOperationRepositor
     toState: GitOperationTransitionTarget,
     input?: GitOperationTransitionInput,
   ): Promise<Result<GitOperation, IllegalGitOperationTransitionError>> {
-    const result = await this.inner.transition(operationId, toState, input);
+    const holding = this.held.get(operationId.value);
+    // A refresh still under way would find the operation ended and take that for a lost claim.
+    await holding?.refreshing;
+    const result = await this.inner.transition(
+      operationId,
+      toState,
+      holding?.claimId ? { ...input, claimId: holding.claimId } : input,
+    );
     if (!result.success) return result;
-    this.stop(operationId);
-    if (toState === 'RUNNING') {
-      const timer = setInterval(() => {
-        this.inner.heartbeat(operationId).catch((error: unknown) => this.onHeartbeatError(error, operationId));
-      }, this.heartbeatIntervalMs);
-      this.timers.set(operationId.value, timer);
-    }
+    if (holding) clearInterval(holding.timer);
+    this.held.delete(operationId.value);
+    if (toState === 'RUNNING') this.hold(result.value);
     return result;
   }
 
-  private stop(operationId: GitOperationId): void {
-    const timer = this.timers.get(operationId.value);
-    if (timer === undefined) return;
-    clearInterval(timer);
-    this.timers.delete(operationId.value);
+  /**
+   * Records an operation that starts at once, and heartbeats it from then on.
+   *
+   * @param input - Forwarded unchanged; see the port.
+   * @returns The running operation.
+   */
+  async begin(input: EnqueueGitOperationInput): Promise<GitOperation> {
+    const operation = await this.inner.begin(input);
+    this.hold(operation);
+    return operation;
+  }
+
+  /** Starts keeping a running operation, which has just been claimed. */
+  private hold({ id, claimId }: GitOperation): void {
+    const claim = new Claim(() => this.inner.heartbeat(id, claimId ?? undefined), this.options);
+    const holding: HeldOperation = {
+      claim,
+      claimId,
+      refreshing: Promise.resolve(),
+      timer: setInterval(() => {
+        holding.refreshing = claim.refresh().catch((error: unknown) => this.options.onHeartbeatError?.(error, id));
+      }, this.options.heartbeatIntervalMs),
+    };
+    this.held.set(id.value, holding);
   }
 
   /**
@@ -120,10 +186,11 @@ export class HeartbeatingGitOperationRepository implements GitOperationRepositor
 
   /**
    * @param operationId - Forwarded unchanged; see the port.
-   * @returns Resolves once refreshed.
+   * @param claimId - Forwarded unchanged; see the port.
+   * @returns Whether the operation is still held.
    */
-  heartbeat(operationId: GitOperationId): Promise<void> {
-    return this.inner.heartbeat(operationId);
+  heartbeat(operationId: GitOperationId, claimId?: string): Promise<boolean> {
+    return this.inner.heartbeat(operationId, claimId);
   }
 
   /**

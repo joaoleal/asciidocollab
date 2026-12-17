@@ -3,6 +3,12 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { ProjectNotFoundError } from '@asciidocollab/domain';
 import { isForeignKeyViolation } from './prisma-constraint-errors';
 
+/**
+ * Runs the work done under a lease. `isStillHeld` renews the lease and answers whether it is still the
+ * caller's; it rejects when the database does not answer.
+ */
+export type RunWhileHeld = <T>(isStillHeld: () => Promise<boolean>, work: () => Promise<T>) => Promise<T>;
+
 /** Lifetime and renewal cadence of a project guard lease. */
 export interface GitProjectLockOptions {
   /**
@@ -13,6 +19,11 @@ export interface GitProjectLockOptions {
   leaseTtlMs: number;
   /** How often a holder pushes its lease's expiry out while its work is still running. */
   renewEveryMs: number;
+  /**
+   * Wraps the work of every holder, so that it can make sure of its lease before each thing it changes
+   * and stop once the lease was taken over. Left out, the work simply runs.
+   */
+  whileHeld?: RunWhileHeld;
 }
 
 /** What {@link PrismaGitProjectLock.runExclusive} reports: whether the lease was won, and if so the work's value. */
@@ -38,9 +49,9 @@ export type GitProjectLockOutcome<T> = { acquired: true; value: T } | { acquired
  * Every statement commits on its own, so the lease never pins a pooled connection and locks nothing
  * the work itself may write: the work cannot wait on its own lease. A holder that crashes keeps its
  * project blocked for at most one `leaseTtlMs`. The one way two holders can overlap is a live holder
- * that fails to renew for a whole lease lifetime (a database outage, a stalled process) — the same
- * exposure the worker's stale-heartbeat reclaim of a `RUNNING` operation accepts, and the reason the
- * lifetime is several renewal periods long. Expiry compares against the application clock, as the
+ * that fails to renew for a whole lease lifetime (a database outage, a stalled process), which is why
+ * the lifetime is several renewal periods long, and why a holder that changes files makes sure of its
+ * lease as it goes (see {@link GitProjectLockOptions.whileHeld}). Expiry compares against the application clock, as the
  * worker's heartbeat does; hosts sharing the database are expected to keep their clocks in sync.
  */
 export class PrismaGitProjectLock {
@@ -75,7 +86,9 @@ export class PrismaGitProjectLock {
     }, this.options.renewEveryMs);
     renewal.unref();
     try {
-      return { acquired: true, value: await work() };
+      const { whileHeld } = this.options;
+      const value = await (whileHeld === undefined ? work() : whileHeld(() => this.renew(projectId, holderId), work));
+      return { acquired: true, value };
     } finally {
       clearInterval(renewal);
       await this.release(projectId, holderId).catch(ignoreLeaseUpkeepFailure);
@@ -99,11 +112,12 @@ export class PrismaGitProjectLock {
     return takenOver.count === 1;
   }
 
-  private async renew(projectId: string, holderId: string): Promise<void> {
-    await this.prisma.gitProjectLock.updateMany({
+  private async renew(projectId: string, holderId: string): Promise<boolean> {
+    const renewed = await this.prisma.gitProjectLock.updateMany({
       where: { projectId, holderId },
       data: { expiresAt: new Date(Date.now() + this.options.leaseTtlMs) },
     });
+    return renewed.count > 0;
   }
 
   private async release(projectId: string, holderId: string): Promise<void> {

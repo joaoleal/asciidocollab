@@ -98,8 +98,13 @@ class SingleSlotRepository implements WithdrawableFetchRepository {
     this.calls.push('claimNextQueued');
     return null;
   }
-  async heartbeat(): Promise<void> {
+  async heartbeat(): Promise<boolean> {
     this.calls.push('heartbeat');
+    return true;
+  }
+  async begin(input: EnqueueGitOperationInput): Promise<GitOperation> {
+    this.calls.push('begin');
+    return operation(input.kind);
   }
   async transition(): Promise<Result<GitOperation, never>> {
     this.calls.push('transition');
@@ -385,7 +390,8 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
     const repository = new BackgroundFetchYieldingGitOperationRepository(inner);
 
     await repository.claimNextQueued(1000);
-    await repository.heartbeat(OPERATION_ID);
+    expect(await repository.heartbeat(OPERATION_ID)).toBe(true);
+    await repository.begin({ projectId: PROJECT, kind: 'DISCARD', triggeredByUserId: USER });
     await repository.transition(OPERATION_ID, 'SUCCEEDED');
     await repository.findById(OPERATION_ID);
     await repository.findMostRecentByKind(PROJECT, 'PULL');
@@ -401,6 +407,7 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
     expect(inner.calls).toEqual([
       'claimNextQueued',
       'heartbeat',
+      'begin',
       'transition',
       'findById',
       'findMostRecentByKind',

@@ -4,6 +4,7 @@ import { readTreeEntries, type TreeEntry } from './combined-merge.js';
 import { listChangedPaths, readProjectContentTree } from './content-trees.js';
 import { literalPathspecBatches, staysInsideWorkingTree } from './git-command-helpers.js';
 import { runGitCommand } from './run-git-command.js';
+import { confirmClaim } from '../claim.js';
 
 function sameEntry(left: TreeEntry | undefined, right: TreeEntry | undefined): boolean {
   return left?.object === right?.object && left?.mode === right?.mode;
@@ -12,6 +13,7 @@ function sameEntry(left: TreeEntry | undefined, right: TreeEntry | undefined): b
 /** Deletes a file and the folders it leaves empty, as a checkout does. */
 async function removeFile(cwd: string, filePath: string): Promise<void> {
   if (!staysInsideWorkingTree(cwd, filePath)) return;
+  await confirmClaim();
   await rm(path.join(cwd, filePath), { force: true });
   for (let folder = path.dirname(filePath); folder !== '.'; folder = path.dirname(folder)) {
     try {

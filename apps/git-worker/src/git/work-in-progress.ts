@@ -6,6 +6,7 @@ import { listChangedPaths, readProjectContentTree, resolveTree, resolveTreeOrNul
 import { SERVICE_COMMIT_IDENTITY, literalPathspecBatches, readRevParseAnswer } from './git-command-helpers.js';
 import { runGitCommand } from './run-git-command.js';
 import { hasUnmergedEntries, stageAllProjectContent } from './working-tree.js';
+import { confirmClaim } from '../claim.js';
 
 /** Subject of the index commit a {@link WorkInProgress} records — never on any branch. */
 const WORK_IN_PROGRESS_INDEX_MESSAGE = 'Staged changes before a pull or branch switch';
@@ -52,6 +53,7 @@ export async function captureWorkInProgress(
   const indexTree = await writeIndexTree(cwd);
   const tree = await withIndexCopy(cwd, async (indexFile) => {
     for (const entry of flush) {
+      await confirmClaim();
       await writeFile(path.join(cwd, entry.path), entry.content, 'utf8');
       await runGitCommand(cwd, { command: 'add', positionals: [entry.path], indexFile });
     }

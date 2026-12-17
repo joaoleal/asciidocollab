@@ -17,6 +17,7 @@ import { shouldTrackWithLfs } from './lfs-pointer.js';
 import { buildManagedGitattributes, isPathAlreadyLfsTracked, writeManagedGitattributes } from './managed-gitattributes.js';
 import { GitProcessError, runGitCommand } from './run-git-command.js';
 import { resolveWorkingTreePath } from './working-tree.js';
+import { confirmClaim } from '../claim.js';
 
 /** Whether every path names project content; a folder may carry the trailing slash git reports it with. */
 function namesProjectContent(cwd: string, paths: readonly string[]): boolean {
@@ -222,10 +223,12 @@ export class StagingOps {
     try {
       const indexPath = await locateIndexFile(cwd);
       if (snapshot.bytes === null) {
+        await confirmClaim();
         await rm(indexPath, { force: true });
       } else {
         const staging = `${indexPath}.adc-restore`;
         await writeFile(staging, snapshot.bytes);
+        await confirmClaim();
         await rename(staging, indexPath);
       }
       return { success: true, value: undefined };
@@ -263,6 +266,7 @@ export class StagingOps {
 
     try {
       for (const entry of input.flush) {
+        await confirmClaim();
         await writeFile(path.join(cwd, entry.path), entry.content, 'utf8');
         // No leading `--` here either — see `stage`'s docs for why a bare `git add` rejects one.
         await runGitCommand(cwd, { command: 'add', positionals: [entry.path] });
@@ -378,6 +382,7 @@ export class StagingOps {
       }
 
       for (const entry of input.flush) {
+        await confirmClaim();
         await writeFile(path.join(cwd, entry.path), entry.content, 'utf8');
         await runGitCommand(cwd, { command: 'add', positionals: [entry.path] });
       }

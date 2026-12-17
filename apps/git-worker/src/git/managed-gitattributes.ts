@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { declaresLfsFilter } from './lfs-pointer.js';
+import { confirmClaim } from '../claim.js';
 
 const MANAGED_BEGIN = '# --- asciidocollab: managed lfs patterns (regenerated on every job, do not edit) ---';
 const MANAGED_END = '# --- asciidocollab: end managed lfs patterns ---';
@@ -117,6 +118,7 @@ export async function writeManagedGitattributes(cwd: string, patterns: readonly 
   }
 
   const content = buildManagedGitattributes(existing, patterns);
+  await confirmClaim();
   await writeFile(gitattributesPath, content, 'utf8');
 }
 

@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { confirmClaim } from '../claim.js';
 
 /**
  * Internal path patterns the working tree must never track, regardless of any project-level
@@ -131,6 +132,7 @@ export async function writeManagedGitignore(
   }
 
   const content = buildManagedGitignore(existing, userPatterns);
+  await confirmClaim();
   await writeFile(gitignorePath, content, 'utf8');
 }
 

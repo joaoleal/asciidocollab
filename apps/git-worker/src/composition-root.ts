@@ -112,6 +112,7 @@ import { createPushHandler } from './dispatch/push-handler.js';
 import { createPullHandler } from './dispatch/pull-handler.js';
 import { createSwitchBranchHandler } from './dispatch/switch-branch-handler.js';
 import { createFetchHandler } from './dispatch/fetch-handler.js';
+import { Claim, runUnderClaim, underClaim } from './claim.js';
 import { HeartbeatingGitOperationRepository } from './heartbeating-git-operation-repository.js';
 import type { GitOperationHandlerRegistry } from './dispatch/git-operation-dispatcher.js';
 import {
@@ -182,6 +183,9 @@ export interface GitWorkerApp {
   isRunning(): boolean;
 }
 
+/** For how long a guarded action trusts that it still holds the project's lease; well below the lease's lifetime. */
+const GUARD_LEASE_CONFIRMED_FOR_MS = 10_000;
+
 /**
  * Wires up the git-worker application: constructs the real adapters (`GitOperationRepository`,
  * `GitCredentialStore`, `GitCommandRunner`, `AuditLogRepository`, and the persistence stack each
@@ -246,24 +250,30 @@ export async function compositionRoot() {
   // out a background remote refresh holding the project's single operation slot instead of being
   // refused by it; the scheduler's own FETCH enqueues are never made to wait.
   const gitOperationRepository = new BackgroundFetchYieldingGitOperationRepository(
-    new PrismaGitOperationRepository(prisma),
+    new PrismaGitOperationRepository(prisma, {
+      runGuarded: (isStillHeld, work) =>
+        runUnderClaim(new Claim(isStillHeld, { confirmedForMs: GUARD_LEASE_CONFIRMED_FOR_MS }), work),
+    }),
   );
-  const auditLogRepository = new PrismaAuditLogRepository(prisma);
+  // Everything a claimed operation or a guarded action changes goes through these adapters or through
+  // git. Each asks first whether the work is still this worker's (see `claim.ts`), so a worker that
+  // was suspended for too long can not go on writing a project another one has taken over.
+  const auditLogRepository = underClaim(new PrismaAuditLogRepository(prisma));
   const credentialEncryption = new SessionEncryption({ encryptionKey: config.get('credentialEncryptionKey') });
   // gitCredentialStore.loadDecrypted() is the IMPORT handler's execution-time credential source
   // (below); gitCommandRunner is likewise reused there, and both stay constructed here for future
   // handlers to close over too.
-  const gitCredentialStore = new PrismaGitCredentialStore(prisma, credentialEncryption);
+  const gitCredentialStore = underClaim(new PrismaGitCredentialStore(prisma, credentialEncryption));
   const storageRoot = config.get('storageRoot');
   // Off-working-tree store for captured conflict stages and pre-operation undo snapshots — rooted
   // outside every project's working tree (never under storageRoot): a pull or switch stages ALL
   // project content before pinning it, and an import replaces a project's working tree wholesale, so
   // a store nested inside one would be committed or deleted while a conflict awaits resolution.
-  const conflictStageStore = new FilesystemConflictStageStore(config.get('conflictStoreRoot'));
+  const conflictStageStore = underClaim(new FilesystemConflictStageStore(config.get('conflictStoreRoot')));
   // Hoisted above the command runner (from beside the IMPORT handler below) so both share one
   // instance: the runner needs it to read each project's persisted `gitIgnorePatterns` when it
   // writes the managed `.gitignore` on an initialize-and-publish.
-  const projectRepository = new PrismaProjectRepository(prisma);
+  const projectRepository = underClaim(new PrismaProjectRepository(prisma));
   const gitCommandRunner = new RealGitCommandRunner(
     storageRoot,
     config.get('egressAllowedHosts'),
@@ -286,15 +296,15 @@ export async function compositionRoot() {
   // share one instance each, rather than each constructing its own redundant Prisma wrapper.
   // `assetRepository` and `fileStore` are also shared with the PULL handler's `GitChangeReconciler`
   // below, for the same reason.
-  const fileNodeRepository = new PrismaFileNodeRepository(prisma);
-  const documentRepository = new PrismaDocumentRepository(prisma);
-  const assetRepository = new PrismaAssetRepository(prisma);
+  const fileNodeRepository = underClaim(new PrismaFileNodeRepository(prisma));
+  const documentRepository = underClaim(new PrismaDocumentRepository(prisma));
+  const assetRepository = underClaim(new PrismaAssetRepository(prisma));
   // The CONTENT-BYTES projection path — deliberately `contentStorageRoot`, NOT `storageRoot`
   // (that root is this worker's own git working-tree directory). See
   // `config/git-worker-config.ts`'s docs on why the two must never be conflated.
-  const fileStore = new FilesystemProjectFileStore(config.get('contentStorageRoot'));
-  const gitRepositoryRepository = new PrismaGitRepositoryRepository(prisma);
-  const projectMemberRepository = new PrismaProjectMemberRepository(prisma);
+  const fileStore = underClaim(new FilesystemProjectFileStore(config.get('contentStorageRoot')));
+  const gitRepositoryRepository = underClaim(new PrismaGitRepositoryRepository(prisma));
+  const projectMemberRepository = underClaim(new PrismaProjectMemberRepository(prisma));
   // Every commit a member causes — a commit, an amend, an initial publish, a merge — is authored by
   // them, under the address their preferences choose (see `resolveCommitAuthor` in the domain package).
   const userRepository = new PrismaUserRepository(prisma);
@@ -309,7 +319,7 @@ export async function compositionRoot() {
   const collaborationSessionRepository = new PrismaCollaborationSessionRepository(prisma);
   const collabEditTls = config.get('collab.editTls');
   const useCollabEditMtls = Boolean(collabEditTls.cert && collabEditTls.key && collabEditTls.ca);
-  const collaborativeContentReader = new HttpCollaborativeContentEditor({
+  const collaborativeContentReader = underClaim(new HttpCollaborativeContentEditor({
     baseUrl: config.get('collab.editUrl'),
     ...(config.get('collab.editSecret') ? { secret: config.get('collab.editSecret') } : {}),
     ...(useCollabEditMtls
@@ -321,7 +331,7 @@ export async function compositionRoot() {
           },
         }
       : {}),
-  });
+  }));
 
   // Lands a clean PULL merge's change-set into the project — reuses the exact per-file
   // construction the IMPORT flow uses (id minting, path normalization, AsciiDoc/theme-versus-asset
@@ -560,16 +570,13 @@ export async function compositionRoot() {
   // heartbeats queued jobs; each call therefore gets its own heartbeating view of the repository, or a
   // resolve slower than the stale threshold would be reclaimed (and its merge aborted) mid-flight.
   const withOperationHeartbeat = async <T>(run: (operations: HeartbeatingGitOperationRepository) => Promise<T>): Promise<T> => {
-    const operations = new HeartbeatingGitOperationRepository(
-      gitOperationRepository,
-      config.get('heartbeatIntervalMs'),
-      (error, operationId) => logger.warn({ err: error, operationId: operationId.value }, 'git-worker heartbeat refresh failed'),
-    );
-    try {
-      return await run(operations);
-    } finally {
-      operations.stopAll();
-    }
+    const operations = new HeartbeatingGitOperationRepository(gitOperationRepository, {
+      heartbeatIntervalMs: config.get('heartbeatIntervalMs'),
+      confirmedForMs: config.get('staleHeartbeatAfterMs') / 2,
+      onHeartbeatError: (error, operationId) =>
+        logger.warn({ err: error, operationId: operationId.value }, 'git-worker heartbeat refresh failed'),
+    });
+    return operations.run(() => run(operations));
   };
   const buildCompleteMergeUseCase = (operations: HeartbeatingGitOperationRepository): CompleteMergeUseCase =>
     new CompleteMergeUseCase(

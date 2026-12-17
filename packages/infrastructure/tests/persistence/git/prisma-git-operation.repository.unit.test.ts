@@ -21,6 +21,7 @@ type OperationRow = {
   triggeredByUserId: string;
   progress: number;
   heartbeatAt: Date | null;
+  claimId: string | null;
   errorCode: string | null;
   driftSummary: Prisma.JsonValue | null;
   startedAt: Date | null;
@@ -79,20 +80,21 @@ function fakePrismaClient() {
         async ({
           data,
         }: {
-          data: { projectId: string; kind: string; triggeredByUserId: string; branch: string | null };
+          data: { projectId: string; kind: string; triggeredByUserId: string; branch: string | null } & Partial<OperationRow>;
         }) => {
           const row: OperationRow = {
             id: randomUUID(),
             projectId: data.projectId,
             kind: data.kind,
-            state: 'QUEUED',
+            state: data.state ?? 'QUEUED',
             branch: data.branch ?? null,
             triggeredByUserId: data.triggeredByUserId,
             progress: 0,
-            heartbeatAt: null,
+            heartbeatAt: data.heartbeatAt ?? null,
+            claimId: data.claimId ?? null,
             errorCode: null,
             driftSummary: null,
-            startedAt: null,
+            startedAt: data.startedAt ?? null,
             finishedAt: null,
             createdAt: new Date(),
           };
@@ -127,12 +129,14 @@ function fakePrismaClient() {
           where,
           data,
         }: {
-          where: { id: string; state?: { in: string[] } };
+          where: { id: string; state?: string | { in: string[] }; claimId?: string };
           data: Partial<OperationRow>;
         }) => {
           const row = operations.get(where.id);
           if (!row) return { count: 0 };
-          if (where.state && !where.state.in.includes(row.state)) return { count: 0 };
+          const states = typeof where.state === 'string' ? [where.state] : where.state?.in;
+          if (states && !states.includes(row.state)) return { count: 0 };
+          if (where.claimId !== undefined && where.claimId !== row.claimId) return { count: 0 };
           Object.assign(row, data);
           // Prisma writes SQL NULL for a `Json?` column via the `Prisma.DbNull` sentinel, not JS null;
           // normalize it here so the stored row mirrors what a real read would return.
@@ -396,6 +400,7 @@ describe('PrismaGitOperationRepository', () => {
         triggeredByUserId: user.value,
         progress: 0,
         heartbeatAt: new Date('2026-01-01T00:00:05.000Z'),
+        claimId: null,
         errorCode: null,
         driftSummary: null,
         startedAt: new Date('2026-01-01T00:00:00.000Z'),
@@ -430,11 +435,10 @@ describe('PrismaGitOperationRepository', () => {
       expect(client.$queryRaw).toHaveBeenCalledTimes(1);
       const call = (client.$queryRaw as unknown as jest.Mock).mock.calls[0] as [
         readonly string[],
-        Date,
-        Date,
-        Date,
+        ...unknown[],
       ];
-      const [strings, staleBefore, nowA, nowB] = call;
+      const [strings, ...values] = call;
+      const [staleBefore, nowA, nowB] = values.filter((value) => value instanceof Date);
       const sql = [...strings].join('');
 
       // The claim + reclaim + RUNNING transition happen in one atomic statement.
@@ -457,7 +461,9 @@ describe('PrismaGitOperationRepository', () => {
       const repo = new PrismaGitOperationRepository(client);
       const enqueued = await repo.enqueue({ projectId: projA, kind: 'COMMIT', triggeredByUserId: user });
 
-      await repo.heartbeat(enqueued.id);
+      operations.get(enqueued.id.value)!.state = 'RUNNING';
+
+      expect(await repo.heartbeat(enqueued.id)).toBe(true);
 
       expect(operations.get(enqueued.id.value)?.heartbeatAt).toBeInstanceOf(Date);
     });
@@ -466,7 +472,7 @@ describe('PrismaGitOperationRepository', () => {
       const { client } = fakePrismaClient();
       const repo = new PrismaGitOperationRepository(client);
 
-      await expect(repo.heartbeat(GitOperationId.create(randomUUID()))).resolves.toBeUndefined();
+      await expect(repo.heartbeat(GitOperationId.create(randomUUID()))).resolves.toBe(false);
     });
   });
 
@@ -901,6 +907,7 @@ describe('PrismaGitOperationRepository', () => {
         triggeredByUserId: user.value,
         progress: 0,
         heartbeatAt: new Date(),
+        claimId: null,
         errorCode: null,
         driftSummary: null,
         startedAt: new Date(),
@@ -927,6 +934,7 @@ describe('PrismaGitOperationRepository', () => {
         triggeredByUserId: user.value,
         progress: 100,
         heartbeatAt: null,
+        claimId: null,
         errorCode: null,
         driftSummary: null,
         startedAt: new Date(),
@@ -970,6 +978,7 @@ describe('PrismaGitOperationRepository', () => {
         triggeredByUserId: user.value,
         progress: 40,
         heartbeatAt: new Date(),
+        claimId: null,
         errorCode: null,
         driftSummary: null,
         startedAt: new Date(),

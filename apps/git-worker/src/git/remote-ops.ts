@@ -57,6 +57,7 @@ import {
 import { measureWorkingTreeSizeBytes, repoSizeExceedsLimit } from './repo-size.js';
 import { GitProcessError, runGitCommand } from './run-git-command.js';
 import { resolveWorkingTreePath } from './working-tree.js';
+import { confirmClaim } from '../claim.js';
 
 /** The branch {@link RealGitCommandRunner.initializeAndPublish} publishes a project without history under when `input.branch` is omitted. */
 const DEFAULT_INITIALIZE_BRANCH = 'main';
@@ -688,6 +689,7 @@ export class RemoteOps {
       // project working tree need not share a filesystem; a stale tree from an abandoned prior
       // import is cleared first so the copy always lands on empty ground.
       const workingTreePath = resolveWorkingTreePath(this.storageRoot, input.projectId);
+      await confirmClaim();
       await rm(workingTreePath, { recursive: true, force: true });
       await mkdir(path.dirname(workingTreePath), { recursive: true });
       await cp(workingDirectory, workingTreePath, { recursive: true });
@@ -847,6 +849,7 @@ export class RemoteOps {
         }),
       );
     } catch (error) {
+      await confirmClaim();
       if (!hadRepository) await rm(path.join(cwd, '.git'), { recursive: true, force: true });
       await previous?.restore().catch(() => undefined);
       return { success: false, error: toInitializeFailure(error) };
@@ -944,6 +947,7 @@ export class RemoteOps {
       await writeManagedGitignore(cwd, await this.readProjectIgnorePatterns(projectId));
       return { success: true, value: { branch, remoteHead } };
     } catch (error) {
+      await confirmClaim();
       if (!hadRepository) await rm(path.join(cwd, '.git'), { recursive: true, force: true });
       if (!hadGitignore) await rm(path.join(cwd, '.gitignore'), { force: true });
       if (lfsObjectsMissing) {

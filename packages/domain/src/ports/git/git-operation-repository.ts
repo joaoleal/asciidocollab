@@ -30,6 +30,11 @@ export interface GitOperationTransitionInput {
    * whose reconcile hit drift; ignored otherwise. Surfaced to the triggering user.
    */
   driftSummary?: GitDriftSummary;
+  /**
+   * The claim the caller runs the operation under. Given, the move is refused once another worker has
+   * claimed the operation, whose end is then that worker's to record.
+   */
+  claimId?: string;
 }
 
 /**
@@ -107,30 +112,49 @@ export interface GitOperationRepository {
    * @param staleHeartbeatAfterMs - How long a `RUNNING` operation may go
    *   without a heartbeat before it is considered abandoned and reclaimable.
    * @returns The claimed operation (now `RUNNING`, with a freshened
-   *   heartbeat), or null when there is no work to claim.
+   *   heartbeat and a new {@link GitOperation.claimId}), or null when there is no work to claim.
    */
   claimNextQueued(staleHeartbeatAfterMs: number): Promise<GitOperation | null>;
 
   /**
    * Refreshes the heartbeat of a running operation, signalling that its
-   * worker is still alive. A no-op if the operation does not exist.
+   * worker is still alive, and tells that worker whether the operation is still its own.
    *
    * @param operationId - The operation whose heartbeat to refresh.
-   * @returns A promise that resolves once the heartbeat has been refreshed.
+   * @param claimId - The claim the caller runs the operation under. Given, the heartbeat of an
+   *   operation that another worker has claimed since is left alone.
+   * @returns Whether there was such a running operation to refresh. A worker told `false` must stop.
    */
-  heartbeat(operationId: GitOperationId): Promise<void>;
+  heartbeat(operationId: GitOperationId, claimId?: string): Promise<boolean>;
+
+  /**
+   * Records an operation that starts at once: `RUNNING`, with a fresh heartbeat and a claim. For a
+   * synchronous action that is about to change the project's files, so that the change is visible to
+   * everybody else who writes them, and is picked up by a worker should this one stop half-way.
+   *
+   * Call it only from within {@link withGuard}: the guard is what keeps other work out until the
+   * operation is recorded.
+   *
+   * @param input - The operation to record.
+   * @returns The running operation.
+   * @throws {GitOperationInProgressError} When the project already has an active operation.
+   * @throws {ProjectNotFoundError} When the project does not exist (any more).
+   */
+  begin(input: EnqueueGitOperationInput): Promise<GitOperation>;
 
   /**
    * Moves an operation to a new state, validating the move against
    * {@link GIT_OPERATION_LEGAL_TRANSITIONS}. Sets `finishedAt` and `progress = 100` when `toState`
    * is terminal (`SUCCEEDED`/`FAILED`/`ABORTED`); records `errorCode` only when `toState` is
-   * `FAILED` (cleared to null for every other target).
+   * `FAILED` (cleared to null for every other target). Moving to `RUNNING` is a claim: it freshens the
+   * heartbeat and gives the operation a new {@link GitOperation.claimId}.
    *
    * @param operationId - The operation to transition.
    * @param toState - The state to move it to.
    * @param input - `errorCode`, required (and only meaningful) when `toState` is `FAILED`.
    * @returns The updated operation, or an `IllegalGitOperationTransitionError` when the move is
-   *   not a legal edge from the operation's current state, or the operation does not exist.
+   *   not a legal edge from the operation's current state, the operation does not exist, or it is no
+   *   longer held under the given claim.
    */
   transition(
     operationId: GitOperationId,

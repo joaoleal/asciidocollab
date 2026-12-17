@@ -69,6 +69,31 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
     return operation;
   }
 
+  /** Records an operation that is running from the start. */
+  async begin(input: EnqueueGitOperationInput): Promise<GitOperation> {
+    const active = await this.findActiveOperation(input.projectId);
+    if (active !== null) throw new GitOperationInProgressError();
+    const now = this.clock();
+    const operation = new GitOperation(
+      GitOperationId.create(randomUUID()),
+      input.projectId,
+      input.kind,
+      'RUNNING',
+      input.triggeredByUserId,
+      input.branch ?? null,
+      0,
+      now,
+      null,
+      now,
+      null,
+      now,
+      null,
+      randomUUID(),
+    );
+    this.store(operation);
+    return operation;
+  }
+
   /**
    * Claims the oldest QUEUED operation, or — if none is queued — the oldest
    * RUNNING operation whose heartbeat has gone stale. Returns null when
@@ -89,9 +114,9 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
   }
 
   /** Refreshes the heartbeat of a running operation. No-op if it does not exist. */
-  async heartbeat(operationId: GitOperationId): Promise<void> {
+  async heartbeat(operationId: GitOperationId, claimId?: string): Promise<boolean> {
     const operation = this.operations.get(operationId.value);
-    if (!operation) return;
+    if (operation?.state !== 'RUNNING' || (claimId !== undefined && operation.claimId !== claimId)) return false;
 
     this.store(
       new GitOperation(
@@ -107,8 +132,11 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
         operation.startedAt,
         operation.finishedAt,
         operation.createdAt,
+        operation.driftSummary,
+        operation.claimId,
       ),
     );
+    return true;
   }
 
   /**
@@ -124,7 +152,7 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
     const operation = this.operations.get(operationId.value);
     const fromState = operation?.state ?? null;
 
-    if (!operation || !(GIT_OPERATION_LEGAL_TRANSITIONS[operation.state] as readonly string[]).includes(toState)) {
+    if (!operation || !(GIT_OPERATION_LEGAL_TRANSITIONS[operation.state] as readonly string[]).includes(toState) || (input.claimId !== undefined && operation.claimId !== input.claimId)) {
       return { success: false, error: new IllegalGitOperationTransitionError(fromState, toState) };
     }
 
@@ -138,12 +166,13 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
       operation.triggeredByUserId,
       operation.branch,
       isTerminal ? 100 : operation.progress,
-      operation.heartbeatAt,
+      toState === 'RUNNING' ? now : operation.heartbeatAt,
       toState === 'FAILED' ? (input.errorCode ?? null) : null,
       operation.startedAt,
       isTerminal ? now : operation.finishedAt,
       operation.createdAt,
       toState === 'SUCCEEDED' ? (input.driftSummary ?? null) : null,
+      toState === 'RUNNING' ? randomUUID() : operation.claimId,
     );
     this.store(transitioned);
     return { success: true, value: transitioned };
@@ -325,6 +354,8 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
       operation.startedAt ?? now,
       operation.finishedAt,
       operation.createdAt,
+      null,
+      randomUUID(),
     );
     this.store(claimed);
     return claimed;

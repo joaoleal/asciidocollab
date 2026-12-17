@@ -65,6 +65,14 @@ it would surface through `findActiveOperation` (the web's git-activity read) and
 `QUEUED → RUNNING` is `claimNextQueued`'s job, not `transition`'s, and a queued `FETCH` can go straight to `ABORTED`
 through `withdrawQueuedFetch`.
 
+**A worker may be replaced, so it asks before it writes (`src/claim.ts`):** claiming an operation gives it a fresh
+`claimId`; heartbeats and state changes name it, and fail for a worker whose operation was claimed again. A suspended
+worker does not notice that by itself, so all work runs under a `Claim` and every adapter that changes something
+(`underClaim` in the composition root), every git command and every direct file write (`confirmClaim()`) confirms it
+first. Wrap a new writing adapter the same way. A guarded action confirms its lease likewise. Work that was stopped
+leaves its operation `RUNNING` (`{ kind: 'unfinished' }`) for whoever claims it next, so **every handler must be safe to
+run again** from any point. What this can not stop is a git process that was already running.
+
 **Always-revertible, never-lossy sync (the feature's core invariant):** Only **pull** and **branch switch** replay
 other changes over the user's work, so only they can conflict. The working tree is the live content store: **nothing
 may reset or clean it**, and no git action may destroy work its user has not been shown.

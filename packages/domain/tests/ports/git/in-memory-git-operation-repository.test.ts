@@ -147,7 +147,7 @@ describe('InMemoryGitOperationRepository', () => {
       const unknownId = enqueued.id;
       await repo.clearConflicts(unknownId); // sanity: unrelated id doesn't throw either
 
-      await expect(repo.heartbeat(unknownId)).resolves.toBeUndefined();
+      await expect(repo.heartbeat(unknownId)).resolves.toBe(false);
     });
   });
 

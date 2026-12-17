@@ -7,6 +7,7 @@ import {
   AUDIT_GIT_OPERATION_ABORTED,
 } from '@asciidocollab/domain';
 import type { GitOperationTransitionTarget, GitOperationTransitionInput } from '@asciidocollab/domain';
+import { Claim, ClaimLostError, runUnderClaim } from './claim.js';
 import { dispatchGitOperation, WORKING_TREE_RECOVERY_FAILED_ERROR_CODE } from './dispatch/git-operation-dispatcher.js';
 import type { GitOperationHandlerRegistry, GitOperationOutcome } from './dispatch/git-operation-dispatcher.js';
 
@@ -19,8 +20,18 @@ import type { GitOperationHandlerRegistry, GitOperationOutcome } from './dispatc
  */
 const REF_ONLY_OPERATION_KINDS: ReadonlySet<GitOperation['kind']> = new Set(['FETCH', 'PUSH']);
 
-/** A terminal `GitOperationOutcome` — every variant except `awaitingConflict`, which is not terminal. */
-type TerminalGitOperationOutcome = Exclude<GitOperationOutcome, { kind: 'awaitingConflict' }>;
+/** A terminal `GitOperationOutcome`: every variant that ends the operation. */
+type TerminalGitOperationOutcome = Exclude<GitOperationOutcome, { kind: 'awaitingConflict' | 'unfinished' }>;
+
+/** An operation this worker is running. */
+interface RunningOperation {
+  /** The operation as last claimed. */
+  operation: GitOperation;
+  /** The worker's hold on it. */
+  readonly claim: Claim;
+  /** Settles once the operation is off this worker's hands. Never rejects. */
+  ended: Promise<void>;
+}
 
 /** Maps a terminal outcome to the `GitOperation` state the run loop transitions to. */
 function terminalStateFor(outcome: TerminalGitOperationOutcome): GitOperationTransitionTarget {
@@ -30,14 +41,16 @@ function terminalStateFor(outcome: TerminalGitOperationOutcome): GitOperationTra
 }
 
 /**
- * Builds the transition input for a terminal outcome: the failure's error code, or a successful
- * pull's drift summary (persisted on the row so the triggering user can be warned). Undefined when
- * the outcome carries neither.
+ * Builds the transition input for an outcome: the failure's error code, or a successful pull's drift
+ * summary (persisted on the row so the triggering user can be warned), and the claim the operation was
+ * run under, without which a worker that was replaced would end its successor's run.
  */
-function transitionInputFor(outcome: TerminalGitOperationOutcome): GitOperationTransitionInput | undefined {
-  if (outcome.kind === 'failed') return { errorCode: outcome.errorCode };
-  if (outcome.kind === 'succeeded' && outcome.driftSummary) return { driftSummary: outcome.driftSummary };
-  return undefined;
+function transitionInputFor(outcome: GitOperationOutcome, operation: GitOperation): GitOperationTransitionInput {
+  return {
+    ...(operation.claimId === null ? {} : { claimId: operation.claimId }),
+    ...(outcome.kind === 'failed' ? { errorCode: outcome.errorCode } : {}),
+    ...(outcome.kind === 'succeeded' && outcome.driftSummary ? { driftSummary: outcome.driftSummary } : {}),
+  };
 }
 
 /** Maps a terminal outcome to the `AuditLog` action string recorded for it. */
@@ -98,9 +111,11 @@ export interface GitWorkerLoop {
  * opportunistically reclaims a stale-heartbeat `RUNNING` op in the same call — dispatches it to
  * the handler registered for its `GitOperationKind`, refreshes its heartbeat on an interval while
  * the handler runs, and on completion sets the terminal state (or `AWAITING_CONFLICT`) and, for a
- * terminal outcome, records an `AuditLog` entry. Up to `maxConcurrentOperations` run side by side, so
- * that one project's long import does not hold up everybody else's pull; beyond that nothing is
- * claimed, which leaves the rest to other workers. Sleeps a bounded `pollIntervalMs` between claim
+ * terminal outcome, records an `AuditLog` entry. An operation another worker has taken over in the
+ * meantime is that worker's: the handler stops at its next change and nothing is recorded here.
+ *
+ * Up to `maxConcurrentOperations` run side by side, so that one project's long import does not hold up
+ * everybody else's pull; beyond that nothing is claimed, which leaves the rest to other workers. Sleeps a bounded `pollIntervalMs` between claim
  * attempts that find nothing to do, so the loop never busy-spins.
  *
  * @param deps - The loop's collaborators; see {@link GitWorkerLoopDeps}.
@@ -110,8 +125,8 @@ export function createGitWorkerLoop(deps: GitWorkerLoopDeps): GitWorkerLoop {
   let running = false;
   let iteration: Promise<void> = Promise.resolve();
   let wake: (() => void) | null = null;
-  /** What this worker is running right now, by operation id. Never rejects. */
-  const runningOperations = new Map<string, Promise<void>>();
+  /** What this worker is running right now, by operation id. */
+  const runningOperations = new Map<string, RunningOperation>();
 
   function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => {
@@ -127,34 +142,52 @@ export function createGitWorkerLoop(deps: GitWorkerLoopDeps): GitWorkerLoop {
     });
   }
 
-  async function processClaimed(operation: GitOperation): Promise<void> {
+  /** Extends the worker's hold on an operation it has claimed. */
+  function heartbeatOf({ id, claimId }: GitOperation): () => Promise<boolean> {
+    return () => deps.gitOperationRepository.heartbeat(id, claimId ?? undefined);
+  }
+
+  async function runClaimed(operation: GitOperation): Promise<GitOperationOutcome> {
+    // Failing fast here (rather than letting recoverWorkingTree's throw propagate uncaught) keeps
+    // a working tree that can't be recovered from getting stuck RUNNING for the stale-heartbeat
+    // sweep to repeatedly, silently retry — see the error code's own docs.
+    try {
+      if (!REF_ONLY_OPERATION_KINDS.has(operation.kind)) await deps.recoverWorkingTree(operation);
+    } catch (error) {
+      if (error instanceof ClaimLostError) return { kind: 'unfinished' };
+      return { kind: 'failed', errorCode: WORKING_TREE_RECOVERY_FAILED_ERROR_CODE };
+    }
+    return dispatchGitOperation(operation, deps.handlers);
+  }
+
+  async function processClaimed(running: RunningOperation): Promise<void> {
+    const { operation, claim } = running;
     const heartbeatTimer = setInterval(() => {
-      deps.gitOperationRepository.heartbeat(operation.id).catch((error: unknown) => {
+      claim.refresh().catch((error: unknown) => {
         deps.logger.warn({ err: error, operationId: operation.id.value }, 'git-worker heartbeat refresh failed');
       });
     }, deps.heartbeatIntervalMs);
 
     let outcome: GitOperationOutcome;
     try {
-      // Failing fast here (rather than letting recoverWorkingTree's throw propagate uncaught) keeps
-      // a working tree that can't be recovered from getting stuck RUNNING for the stale-heartbeat
-      // sweep to repeatedly, silently retry — see the error code's own docs.
-      if (!REF_ONLY_OPERATION_KINDS.has(operation.kind)) {
-        await deps.recoverWorkingTree(operation);
-      }
-      outcome = await dispatchGitOperation(operation, deps.handlers);
-    } catch {
-      outcome = { kind: 'failed', errorCode: WORKING_TREE_RECOVERY_FAILED_ERROR_CODE };
+      outcome = await runUnderClaim(claim, () => runClaimed(operation));
     } finally {
       clearInterval(heartbeatTimer);
     }
 
-    await applyOutcome(operation, outcome);
+    // Whatever the handler made of being stopped, the operation is only half done.
+    await applyOutcome(running.operation, claim.hasStoppedWork ? { kind: 'unfinished' } : outcome);
   }
 
   async function applyOutcome(operation: GitOperation, outcome: GitOperationOutcome): Promise<void> {
+    if (outcome.kind === 'unfinished') {
+      // Left running, without a heartbeat: whoever claims it next, this worker included, goes on with it.
+      deps.logger.warn({ operationId: operation.id.value }, 'git-worker: an operation was left to be picked up again');
+      return;
+    }
+    const input = transitionInputFor(outcome, operation);
     if (outcome.kind === 'awaitingConflict') {
-      const result = await deps.gitOperationRepository.transition(operation.id, 'AWAITING_CONFLICT');
+      const result = await deps.gitOperationRepository.transition(operation.id, 'AWAITING_CONFLICT', input);
       if (!result.success) {
         deps.logger.error(
           { err: result.error, operationId: operation.id.value },
@@ -165,11 +198,7 @@ export function createGitWorkerLoop(deps: GitWorkerLoopDeps): GitWorkerLoop {
     }
 
     const toState = terminalStateFor(outcome);
-    const result = await deps.gitOperationRepository.transition(
-      operation.id,
-      toState,
-      transitionInputFor(outcome),
-    );
+    const result = await deps.gitOperationRepository.transition(operation.id, toState, input);
     if (!result.success) {
       deps.logger.error(
         { err: result.error, operationId: operation.id.value },
@@ -205,13 +234,21 @@ export function createGitWorkerLoop(deps: GitWorkerLoopDeps): GitWorkerLoop {
     if (!operation) return false;
 
     const key = operation.id.value;
-    if (runningOperations.has(key)) {
-      // Its heartbeats went unrecorded for so long that it looked abandoned. It is not: claiming it
-      // has just renewed the heartbeat, and running it twice would let both loose on one working tree.
+    const alreadyRunning = runningOperations.get(key);
+    if (alreadyRunning) {
+      // Its heartbeats went unrecorded for so long that it looked abandoned. It is not: it goes on under
+      // the new claim, and running it twice would let both loose on one working tree.
+      alreadyRunning.operation = operation;
+      alreadyRunning.claim.replace(heartbeatOf(operation));
       deps.logger.warn({ operationId: key }, 'git-worker: claimed an operation that is still running here');
       return false;
     }
-    const ended = processClaimed(operation)
+    const running: RunningOperation = {
+      operation,
+      claim: new Claim(heartbeatOf(operation), { confirmedForMs: deps.staleHeartbeatAfterMs / 2 }),
+      ended: Promise.resolve(),
+    };
+    running.ended = processClaimed(running)
       .catch((error: unknown) => {
         deps.logger.error({ err: error, operationId: key }, 'git-worker: an operation could not be brought to an end');
       })
@@ -220,14 +257,14 @@ export function createGitWorkerLoop(deps: GitWorkerLoopDeps): GitWorkerLoop {
         // There is room again, and the project's next operation may be waiting.
         wake?.();
       });
-    runningOperations.set(key, ended);
+    runningOperations.set(key, running);
     return true;
   }
 
   async function loop(): Promise<void> {
     while (running) {
       if (runningOperations.size >= deps.maxConcurrentOperations) {
-        await Promise.race(runningOperations.values());
+        await Promise.race([...runningOperations.values()].map(({ ended }) => ended));
         continue;
       }
       let claimed = false;
@@ -242,7 +279,7 @@ export function createGitWorkerLoop(deps: GitWorkerLoopDeps): GitWorkerLoop {
         await sleep(deps.pollIntervalMs);
       }
     }
-    await Promise.all(runningOperations.values());
+    await Promise.all([...runningOperations.values()].map(({ ended }) => ended));
   }
 
   return {

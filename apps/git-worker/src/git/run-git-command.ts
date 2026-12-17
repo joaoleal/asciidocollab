@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { confirmClaim } from '../claim.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -522,6 +523,7 @@ async function prepareInvocation(cwd: string, spec: GitCommandSpec): Promise<Git
  * @throws {GitProcessError} If `git` cannot be spawned or exits non-zero.
  */
 export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<GitCommandResult> {
+  await confirmClaim();
   const { arguments_, environment } = await prepareInvocation(cwd, spec);
   let askpassDirectory: string | undefined;
 
@@ -597,6 +599,7 @@ export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<
  * @throws {GitProcessError} If `git` cannot be spawned or exits non-zero.
  */
 export async function runGitCommandForBytes(cwd: string, spec: GitCommandSpec): Promise<Buffer> {
+  await confirmClaim();
   const { arguments_, environment } = await prepareInvocation(cwd, spec);
 
   return new Promise<Buffer>((resolve, reject) => {

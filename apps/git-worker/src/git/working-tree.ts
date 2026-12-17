@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { ProjectId } from '@asciidocollab/domain';
 import { MANAGED_GITIGNORE_ENTRIES } from './managed-gitignore.js';
 import { DEFAULT_TIMEOUT_MS, runGitCommand } from './run-git-command.js';
+import { confirmClaim } from '../claim.js';
 
 /**
  * Resolves a project's git working tree directory: `<storageRoot>/<projectId>/`.
@@ -104,6 +105,7 @@ async function removeStaleLockFiles(gitDirectory: string, now: number): Promise<
   for (const candidate of candidates) {
     const details = await stat(candidate).catch(() => null);
     if (details === null || now - details.mtimeMs < STALE_GIT_LOCK_AGE_MS) continue;
+    await confirmClaim();
     await rm(candidate, { force: true });
   }
 }

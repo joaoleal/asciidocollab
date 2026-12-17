@@ -45,6 +45,11 @@ export class GitOperation {
      * dropped — surfaced to the triggering user (who has no log access). Null on every other operation.
      */
     public readonly driftSummary: GitDriftSummary | null = null,
+    /**
+     * Names the one worker that may run this operation. Each claim gets a new one, so a worker whose
+     * operation was taken over can tell that it is no longer its own. Null while nobody claimed it.
+     */
+    public readonly claimId: string | null = null,
   ) {}
 
   /**

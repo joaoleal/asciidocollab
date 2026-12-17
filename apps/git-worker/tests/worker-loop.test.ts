@@ -1,6 +1,7 @@
 import pino from 'pino';
 import { ProjectId, UserId } from '@asciidocollab/domain';
 import type { GitOperation } from '@asciidocollab/domain';
+import { confirmClaim } from '../src/claim.js';
 import { createGitWorkerLoop } from '../src/worker-loop.js';
 import type { GitOperationHandlerRegistry } from '../src/dispatch/git-operation-dispatcher.js';
 import { InMemoryGitOperationRepository } from './helpers/in-memory-git-operation-repository.js';
@@ -588,5 +589,57 @@ describe('git-worker run loop with several projects', () => {
       letGo(thirdProjectId);
       await loop.stop();
     }
+  });
+
+  it('stops an operation that another worker took over while this one was stalled, and leaves its end to that one', async () => {
+    const changed: string[] = [];
+    const { promise: stalled, resolve: resume } = Promise.withResolvers<void>();
+    const { loop, gitOperationRepository, auditLogRepository } = buildLoop({
+      staleHeartbeatAfterMs: 20,
+      handlers: {
+        PULL: async () => {
+          await confirmClaim();
+          changed.push('before');
+          await stalled;
+          await confirmClaim();
+          changed.push('after');
+          return { kind: 'succeeded' };
+        },
+      },
+    });
+    const enqueued = await gitOperationRepository.enqueue({ projectId, kind: 'PULL', triggeredByUserId: user });
+    loop.start();
+    await waitUntil(() => changed.length === 1);
+    // Nothing is heard from the first worker, so the operation goes to a second one.
+    const heartbeat = jest.spyOn(gitOperationRepository, 'heartbeat').mockRejectedValue(new Error('the database is away'));
+    await waitUntil(async () => (await gitOperationRepository.claimNextQueued(20)) !== null);
+    heartbeat.mockRestore();
+    const successor = (await gitOperationRepository.findById(enqueued.id))?.claimId;
+    resume();
+    await loop.stop();
+
+    expect(changed).toEqual(['before']);
+    expect(await gitOperationRepository.findById(enqueued.id)).toMatchObject({ state: 'RUNNING', claimId: successor });
+    expect(await auditLogRepository.findAll()).toHaveLength(0);
+  });
+
+  it('leaves an operation that was stopped half done to be picked up again, whatever its handler made of that', async () => {
+    const { loop, gitOperationRepository } = buildLoop({
+      staleHeartbeatAfterMs: 0,
+      handlers: {
+        PULL: async () => {
+          jest.spyOn(gitOperationRepository, 'heartbeat').mockRejectedValue(new Error('the database is away'));
+          jest.spyOn(gitOperationRepository, 'claimNextQueued').mockResolvedValue(null);
+          const stopped = await confirmClaim().then(() => false, () => true);
+          return { kind: 'failed', errorCode: stopped ? 'stopped' : 'went on' };
+        },
+      },
+    });
+    const enqueued = await gitOperationRepository.enqueue({ projectId, kind: 'PULL', triggeredByUserId: user });
+    loop.start();
+    await waitUntil(async () => (await gitOperationRepository.findById(enqueued.id))?.state === 'RUNNING');
+    await loop.stop();
+
+    expect((await gitOperationRepository.findById(enqueued.id))?.state).toBe('RUNNING');
   });
 });

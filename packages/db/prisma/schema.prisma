@@ -347,6 +347,7 @@ model GitOperation {
   triggeredByUserId String            @db.Uuid
   progress          Int               @default(0) // 0..100
   heartbeatAt       DateTime? // worker liveness; a stale heartbeat on a non-terminal op → swept to FAILED
+  claimId           String?           @db.Uuid // random per claim: a worker whose operation was taken over finds another one here, and stops
   errorCode         String? // typed domain error code (safe, no internals)
   driftSummary      Json? // set on a SUCCEEDED pull/switch whose reconcile hit drift: { total, droppedCount, anomalies[] } — surfaced to the user who has no log access
   startedAt         DateTime?

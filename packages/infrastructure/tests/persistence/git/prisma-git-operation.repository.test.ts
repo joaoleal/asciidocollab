@@ -349,7 +349,7 @@ describe('PrismaGitOperationRepository', () => {
       const beforeRefresh = claimed!.heartbeatAt!.getTime();
       await wait(20);
 
-      await repo.heartbeat(enqueued.id);
+      expect(await repo.heartbeat(enqueued.id)).toBe(true);
 
       const row = await client.gitOperation.findUniqueOrThrow({ where: { id: enqueued.id.value } });
       expect(row.heartbeatAt).not.toBeNull();
@@ -361,7 +361,87 @@ describe('PrismaGitOperationRepository', () => {
       const enqueued = await repo.enqueue({ projectId: project.id, kind: 'COMMIT', triggeredByUserId: owner.id });
       await client.gitOperation.delete({ where: { id: enqueued.id.value } });
 
-      await expect(repo.heartbeat(enqueued.id)).resolves.toBeUndefined();
+      await expect(repo.heartbeat(enqueued.id)).resolves.toBe(false);
+    });
+
+    it('tells a worker whose operation another one claimed since, and leaves that one its operation', async () => {
+      const { project, owner } = await setupProjectAndUser();
+      await repo.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id });
+      const stalled = await repo.claimNextQueued(30_000);
+      await client.gitOperation.update({ where: { id: stalled!.id.value }, data: { heartbeatAt: new Date(0) } });
+      const successor = await repo.claimNextQueued(30_000);
+
+      expect(successor!.id.value).toBe(stalled!.id.value);
+      expect(successor!.claimId).not.toBe(stalled!.claimId);
+      expect(await repo.heartbeat(stalled!.id, stalled!.claimId!)).toBe(false);
+      const refused = await repo.transition(stalled!.id, 'FAILED', { errorCode: 'late', claimId: stalled!.claimId! });
+      expect(refused.success).toBe(false);
+
+      expect(await repo.heartbeat(successor!.id, successor!.claimId!)).toBe(true);
+      const ended = await repo.transition(successor!.id, 'SUCCEEDED', { claimId: successor!.claimId! });
+      expect(ended).toMatchObject({ success: true, value: { state: 'SUCCEEDED', errorCode: null } });
+    });
+
+    it('gives an operation resumed after its conflicts a claim of its own', async () => {
+      const { project, owner } = await setupProjectAndUser();
+      await repo.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id });
+      const claimed = await repo.claimNextQueued(30_000);
+      await repo.transition(claimed!.id, 'AWAITING_CONFLICT', { claimId: claimed!.claimId! });
+
+      const resumed = await repo.transition(claimed!.id, 'RUNNING');
+
+      if (!resumed.success) throw resumed.error;
+      expect(resumed.value.claimId).not.toBe(claimed!.claimId);
+      expect(await repo.heartbeat(claimed!.id, resumed.value.claimId!)).toBe(true);
+    });
+  });
+
+  describe('begin', () => {
+    it('records an operation that is running and held from the start, also while its caller guards the project', async () => {
+      const { project, owner } = await setupProjectAndUser();
+
+      const guarded = await repo.withGuard(project.id, () =>
+        repo.begin({ projectId: project.id, kind: 'DISCARD', triggeredByUserId: owner.id }),
+      );
+
+      if (!guarded.success) throw guarded.error;
+      expect(guarded.value).toMatchObject({ kind: 'DISCARD', state: 'RUNNING' });
+      expect(await repo.heartbeat(guarded.value.id, guarded.value.claimId!)).toBe(true);
+      await expect(repo.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id })).rejects.toBeInstanceOf(
+        GitOperationInProgressError,
+      );
+      await expect(repo.begin({ projectId: project.id, kind: 'DISCARD', triggeredByUserId: owner.id })).rejects.toBeInstanceOf(
+        GitOperationInProgressError,
+      );
+      await repo.transition(guarded.value.id, 'SUCCEEDED');
+    });
+
+    it('reports a project that does not exist', async () => {
+      const { owner } = await setupProjectAndUser();
+      await expect(
+        repo.begin({ projectId: ProjectId.create(randomUUID()), kind: 'DISCARD', triggeredByUserId: owner.id }),
+      ).rejects.toBeInstanceOf(ProjectNotFoundError);
+    });
+  });
+
+  describe('a guard whose lease was taken over', () => {
+    it('can tell so before each thing it does', async () => {
+      const { project } = await setupProjectAndUser();
+      const held: boolean[] = [];
+      const watching = new PrismaGitOperationRepository(client, {
+        runGuarded: async (isStillHeld, work) => {
+          held.push(await isStillHeld());
+          const value = await work();
+          held.push(await isStillHeld());
+          return value;
+        },
+      });
+
+      await watching.withGuard(project.id, () =>
+        client.gitProjectLock.update({ where: { projectId: project.id.value }, data: { holderId: randomUUID() } }),
+      );
+
+      expect(held).toEqual([true, false]);
     });
   });
 
