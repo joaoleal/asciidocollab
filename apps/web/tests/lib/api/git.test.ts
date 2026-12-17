@@ -35,6 +35,8 @@ import {
   reattachRepository,
   resolveConflict,
   rotateGitCredential,
+  getGitIgnorePatterns,
+  saveGitIgnorePatterns,
   startPull,
   startPush,
   startRemoteRefresh,
@@ -1314,5 +1316,36 @@ describe('getGitProviders', () => {
   test('surfaces a refusal', async () => {
     failOnce(401, { error: { code: 'UNAUTHORIZED', message: 'Sign in' } });
     await expect(getGitProviders()).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe('git ignore patterns', () => {
+  test('reads the saved lines from the owner-only endpoint', async () => {
+    okOnce({ data: { gitIgnorePatterns: 'build/\n*.log' } });
+
+    const patterns = await getGitIgnorePatterns('proj1');
+
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git-ignore-patterns`);
+    expect(patterns).toBe('build/\n*.log');
+  });
+
+  test('PUTs the lines and returns what the server stored', async () => {
+    okOnce({ data: { gitIgnorePatterns: 'build/' } });
+
+    const stored = await saveGitIgnorePatterns('proj1', ' build/ ');
+
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git-ignore-patterns`);
+    expect(requestInit().method).toBe('PUT');
+    expect(requestBody()).toEqual({ gitIgnorePatterns: ' build/ ' });
+    expect(stored).toBe('build/');
+  });
+
+  test('a refused save rejects with the server message', async () => {
+    failOnce(400, { error: { code: 'ValidationFailed', message: 'gitIgnorePatterns must not exceed 20000 characters' } });
+
+    await expect(saveGitIgnorePatterns('proj1', 'x')).rejects.toMatchObject({
+      status: 400,
+      message: 'gitIgnorePatterns must not exceed 20000 characters',
+    });
   });
 });

@@ -75,6 +75,19 @@ jest.mock('@/components/settings/extensions-section', () => ({
   ExtensionsSection: () => <div data-testid="extensions-section" />,
 }));
 
+jest.mock('@/components/git/repository-section', () => ({
+  RepositorySection: () => <div data-testid="repository-section" />,
+}));
+
+// The editor's own reads and saves are its own suite's business; here it only reports unsaved text.
+jest.mock('@/components/git/ignore-patterns-section', () => ({
+  IgnorePatternsSection: ({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) => (
+    <button type="button" onClick={() => onDirtyChange?.(true)}>
+      type-ignore-pattern
+    </button>
+  ),
+}));
+
 interface ArchiveButtonProperties {
   onArchive?: () => void;
   onRestore?: () => void;
@@ -254,6 +267,26 @@ describe('SettingsClient — unsaved edit protection', () => {
       '/dashboard/projects/proj-1/settings?section=pdf',
       { scroll: false },
     );
+  });
+
+  test('asks before leaving the repository section with unsaved ignore patterns', () => {
+    renderClient({}, 'repository');
+    expect(screen.getByTestId('repository-section')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'type-ignore-pattern' }));
+    fireEvent.click(screen.getByRole('link', { name: 'General' }));
+
+    expect(screen.getByText(/discard unsaved changes/i)).toBeInTheDocument();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  test('leaves the repository section at once when its ignore patterns are saved', () => {
+    renderClient({}, 'repository');
+    fireEvent.click(screen.getByRole('link', { name: 'General' }));
+
+    expect(screen.queryByText(/discard unsaved changes/i)).not.toBeInTheDocument();
+    expect(mockRouter.replace).toHaveBeenCalledWith('/dashboard/projects/proj-1/settings?section=general', {
+      scroll: false,
+    });
   });
 
   test('does not ask when the section is unedited', () => {

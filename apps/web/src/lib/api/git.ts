@@ -665,6 +665,43 @@ export async function rotateGitCredential(
   });
 }
 
+/** The body the git-ignore-patterns endpoints answer with. */
+interface GitIgnorePatternsResponse {
+  data: {
+    /** The saved pattern lines, newline-separated, or null when none are saved. */
+    gitIgnorePatterns: string | null;
+  };
+}
+
+/**
+ * Reads the ignore patterns the project's owner added to the project's `.gitignore`. Owner-only.
+ *
+ * @param projectId - The project whose patterns to read.
+ * @returns The saved lines, newline-separated, or null when there are none.
+ * @throws {ApiError} When the server refuses the read (403 for anyone but the owner, 404 for no project).
+ */
+export async function getGitIgnorePatterns(projectId: string): Promise<string | null> {
+  const response = await apiRequest<GitIgnorePatternsResponse>(`/api/projects/${projectId}/git-ignore-patterns`);
+  return response.data.gitIgnorePatterns;
+}
+
+/**
+ * Replaces the project's added ignore patterns. The git worker writes them into the project's
+ * `.gitignore` the next time it reads the project's status. Owner-only.
+ *
+ * @param projectId - The project whose patterns to replace.
+ * @param patterns - One pattern per line, or null to remove them all.
+ * @returns The lines as the server stored them (trimmed; null when nothing is left).
+ * @throws {ApiError} When the server refuses the write (400 when the text is too long).
+ */
+export async function saveGitIgnorePatterns(projectId: string, patterns: string | null): Promise<string | null> {
+  const response = await apiRequest<GitIgnorePatternsResponse>(`/api/projects/${projectId}/git-ignore-patterns`, {
+    method: 'PUT',
+    body: JSON.stringify({ gitIgnorePatterns: patterns }),
+  });
+  return response.data.gitIgnorePatterns;
+}
+
 /** Options selecting which page of {@link getHistory} to read and how to narrow it. */
 export interface GetHistoryOptions {
   /** Project-relative path to scope the history to a single file's commits. Omitted for whole-repository history. */
