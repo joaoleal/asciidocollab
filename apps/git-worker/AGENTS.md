@@ -138,6 +138,26 @@ Shelved work is pinned under **`refs/adc/undo/<operationId>`** (`src/git/backup-
 pull or switch would stage them and an import would delete them. The per-job scrub (`recoverInterruptedGitState`,
 `working-tree.ts`) only removes stale locks and aborts a crashed merge or stash-pop.
 
+**What an import, pull or switch may bring in:** a name is anything but a separator, a control character, a
+text-direction override or more than 255 bytes (`unsupportedNameReason` in the domain, the one rule for repositories
+and for names typed or uploaded in the app); a file whose name breaks it is left out and reported as drift. Submodules
+and symbolic links are never files of the project: they stay in git and are reported (`GitSkippedEntry`). A tree
+holding `.git` or `.collab` at any depth, in any spelling, is refused before anything is written
+(`refuseReservedNames`, `RepositoryHasReservedNamesError`). Paths reach git as `:(literal)` pathspecs, after `--`.
+
+**Time limits:** a git command is killed after a minute, one that transfers a repository or large files after an hour
+(`TRANSFER_TIMEOUT_MS`); a stalled transfer is given up long before by git's own low-speed limit and by git-lfs. A
+transfer holds no lock while it waits for the network, so the stale-lock age stays tied to the one-minute limit. Reads
+run with `GIT_OPTIONAL_LOCKS=0`, so a status never takes the index lock a commit or pull needs.
+
+**Saved ignore patterns:** the managed `.gitignore` is brought up to date with the patterns a project saved on the
+next status read, under the project guard (`GitIgnoreRules`); a busy project is skipped and caught up later. Files
+already tracked stay tracked, as in git: a pattern only keeps new files out.
+
+**Connect and initialize write nothing they could not keep:** the repository row and the credential are written by
+`enqueue`'s `beforeQueued`, under the lease and only once no other operation is active; a refused request leaves the
+running one's remote and token alone, and re-attaching restores a repository's own `origin` if it fails.
+
 **The queue:** one worker runs up to `ASCIIDOCOLLAB_GIT_WORKER_MAX_CONCURRENT_OPERATIONS` operations at once, each for
 a different project and each with its own heartbeat. A member's action does not wait for a background refresh that has
 not started: the queued `FETCH` is withdrawn (`BackgroundFetchYieldingGitOperationRepository`) and the scheduler queues

@@ -191,7 +191,7 @@ model {
       }
       gitRunner = port 'GitCommandRunner' {
         summary 'Everything git does.'
-        description 'Everything git does, split into GitReadPort, GitMutationPort and GitRemotePort.'
+        description 'Everything git does, split into GitReadPort, GitMutationPort and GitRemotePort, plus GitIgnoreRules, which brings the managed .gitignore up to date with the patterns a project saved.'
       }
       conflictStages = port 'ConflictStageStore' {
         summary 'Conflicting versions, and what an undo returns to.'
