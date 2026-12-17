@@ -115,3 +115,25 @@ describe.each(CONFIGS)('$path (CI job "$job")', ({ path, jobTimeoutMinutes }) =>
     expect(names).not.toContain('html');
   });
 });
+
+describe('../playwright.tools.config.ts', () => {
+  const previous = process.env.E2E_TOOL;
+  afterEach(() => {
+    if (previous === undefined) delete process.env.E2E_TOOL;
+    else process.env.E2E_TOOL = previous;
+  });
+
+  it.each([undefined, '', 'no-such-tool'])('selects only the file that refuses to run for the name %p', (name) => {
+    if (name === undefined) delete process.env.E2E_TOOL;
+    else process.env.E2E_TOOL = name;
+    expect(loadConfig('../playwright.tools.config.ts', undefined).testMatch).toBe('**/no-tool-named.tool.ts');
+    expect(() => jest.requireActual('../e2e/no-tool-named.tool')).toThrow(/^Set E2E_TOOL to one of: /);
+  });
+
+  it('selects the named tool', () => {
+    process.env.E2E_TOOL = 'preview-baseline';
+    expect(loadConfig('../playwright.tools.config.ts', undefined).testMatch).toBe(
+      '**/baseline/preview-baseline.tool.ts',
+    );
+  });
+});
