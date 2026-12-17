@@ -32,7 +32,25 @@ import { InMemoryGitOperationRepository } from './helpers/in-memory-git-operatio
 import { InMemoryProjectMemberRepository } from './helpers/in-memory-project-member-repository.js';
 import { InMemoryAuditLogRepository } from './helpers/in-memory-audit-log-repository.js';
 
+/** How many TCP sockets the process holds open right now. */
+function openTcpSockets(): number {
+  return process.getActiveResourcesInfo().filter((resource) => resource === 'TCPSocketWrap').length;
+}
+
 describe('git-worker composition root', () => {
+  // Without a database URL the worker would connect to whatever Postgres listens on this machine's
+  // default port, as the OS user with no password. A server that asks for a SCRAM password makes the
+  // pg driver fail inside the handshake and keep that socket open past `$disconnect()`, which held
+  // the jest worker open after the run. Nothing listens on port 1, so the connection is refused.
+  const previousDatabaseUrl = process.env.ASCIIDOCOLLAB_DATABASE_URL;
+  beforeAll(() => {
+    process.env.ASCIIDOCOLLAB_DATABASE_URL = 'postgresql://git-worker-test:unused@127.0.0.1:1/git_worker_test';
+  });
+  afterAll(() => {
+    if (previousDatabaseUrl === undefined) delete process.env.ASCIIDOCOLLAB_DATABASE_URL;
+    else process.env.ASCIIDOCOLLAB_DATABASE_URL = previousDatabaseUrl;
+  });
+
   it('constructs, starts, and cleanly shuts down without throwing', async () => {
     const app = await compositionRoot();
 
@@ -43,6 +61,16 @@ describe('git-worker composition root', () => {
 
     await app.shutdown();
     expect(app.isRunning()).toBe(false);
+  });
+
+  it('leaves no socket open once it has shut down', async () => {
+    const socketsBefore = openTcpSockets();
+    const app = await compositionRoot();
+
+    await app.start();
+    await app.shutdown();
+
+    expect(openTcpSockets()).toBe(socketsBefore);
   });
 });
 
