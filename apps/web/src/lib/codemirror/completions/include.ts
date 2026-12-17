@@ -23,19 +23,23 @@ export function createIncludeCompletionSource(
     const prefix = match.text.slice('include::'.length);
     const filtered = currentPaths.filter((filePath) => filePath.startsWith(prefix));
 
-    const options: Completion[] = filtered.map((label) => ({
-      label,
-      type: 'file',
-      apply: (view, _completion, from, to) => {
-        // The list shows the path; the macro gets it escaped where its syntax requires (`[`).
-        const written = referenceTargetFor(label, 'include');
-        const target = written.ok ? written.target : label;
-        view.dispatch({
-          changes: { from, to, insert: `${target}[]` },
-          selection: { anchor: from + target.length + 1 },
-        });
-      },
-    }));
+    // A file no target can name (a name holding `%20`) is left out: written as it is, it would name
+    // a different file. The list shows the path; the macro gets it escaped where its syntax requires.
+    const options: Completion[] = filtered.flatMap((label) => {
+      const written = referenceTargetFor(label, 'include');
+      if (!written.ok) return [];
+      const { target } = written;
+      return [{
+        label,
+        type: 'file',
+        apply: (view, _completion, from, to) => {
+          view.dispatch({
+            changes: { from, to, insert: `${target}[]` },
+            selection: { anchor: from + target.length + 1 },
+          });
+        },
+      }];
+    });
 
     return {
       from: match.from + 'include::'.length,

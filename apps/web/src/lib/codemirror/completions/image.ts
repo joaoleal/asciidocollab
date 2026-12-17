@@ -36,19 +36,23 @@ export function createImageCompletionSource(
     const filtered = currentPaths.filter((p) => isImageFile(p) && p.startsWith(prefix));
 
     const form: ReferenceForm = text.startsWith('image::') ? 'block-image' : 'inline-image';
-    const options: Completion[] = filtered.map((label) => ({
-      label,
-      type: 'file',
-      apply: (view, _completion, from, to) => {
-        // The list shows the path; the macro gets it escaped where its syntax requires (`[`).
-        const written = referenceTargetFor(label, form);
-        const target = written.ok ? written.target : label;
-        view.dispatch({
-          changes: { from, to, insert: `${target}[]` },
-          selection: { anchor: from + target.length + 1 },
-        });
-      },
-    }));
+    // A file no target can name (a name holding `%20`) is left out: written as it is, it would name
+    // a different file. The list shows the path; the macro gets it escaped where its syntax requires.
+    const options: Completion[] = filtered.flatMap((label) => {
+      const written = referenceTargetFor(label, form);
+      if (!written.ok) return [];
+      const { target } = written;
+      return [{
+        label,
+        type: 'file',
+        apply: (view, _completion, from, to) => {
+          view.dispatch({
+            changes: { from, to, insert: `${target}[]` },
+            selection: { anchor: from + target.length + 1 },
+          });
+        },
+      }];
+    });
 
     return {
       from: match.from + triggerLength,

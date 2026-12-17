@@ -473,6 +473,16 @@ describe('AsciiDoc Completion Sources', () => {
       expect(await insertedBy(source, 'image::')).toBe('shot %5B1].png[]');
       expect(await insertedBy(source, 'See image:')).toBe('shot %5B1].png[]');
     });
+    test('a file no target can name is not offered, since written as it is it names another file', async () => {
+      const images = createImageCompletionSource(['a%20b.png', 'ok.png']);
+      const includes = createIncludeCompletionSource(['part%41.adoc', 'ok.adoc']);
+      const labels = async (source: typeof images, document: string) => {
+        const result = await getCompletions(source, document, document.length);
+        return result?.options.map((option) => option.label);
+      };
+      expect(await labels(images, 'image::')).toEqual(['ok.png']);
+      expect(await labels(includes, 'include::')).toEqual(['ok.adoc']);
+    });
   });
 
   // ── Issue: tableCellCompletionSource inserts hardcoded 2-column row ───────────
