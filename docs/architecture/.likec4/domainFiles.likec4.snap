@@ -1,0 +1,944 @@
+{
+  "_type": "element",
+  "tags": null,
+  "links": null,
+  "_stage": "layouted",
+  "sourcePath": "views.c4",
+  "description": {
+    "md": "Both directories write through the collaborative content port when a\ndocument may be open, and to the file store when it is not."
+  },
+  "title": "Level 3 — Domain: files and their content",
+  "id": "domainFiles",
+  "routing": "ortho",
+  "autoLayout": {
+    "direction": "LR",
+    "nodeSep": 24,
+    "rankSep": 260
+  },
+  "notation": {
+    "nodes": [
+      {
+        "title": "Package (packages/*)",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "package"
+        ]
+      },
+      {
+        "title": "Port: an interface the domain owns",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "port"
+        ]
+      },
+      {
+        "title": "Use cases",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "usecases"
+        ]
+      }
+    ]
+  },
+  "hash": "BI1ts9x6St7psCaMtSQ3OtVvkh-yVPuaHvqx52iJ47k",
+  "bounds": {
+    "x": -200,
+    "y": -140,
+    "width": 1720,
+    "height": 1080
+  },
+  "nodes": [
+    {
+      "id": "asciidocollab.domain",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.domain.ucFileTree",
+        "asciidocollab.domain.ucContent",
+        "asciidocollab.domain.yjsStore",
+        "asciidocollab.domain.projectRepos",
+        "asciidocollab.domain.fileTreeRepos",
+        "asciidocollab.domain.fileStore",
+        "asciidocollab.domain.collabContent",
+        "asciidocollab.domain.adminRepos",
+        "asciidocollab.domain.regexEngine",
+        "asciidocollab.domain.gitOperations"
+      ],
+      "inEdges": [],
+      "outEdges": [],
+      "title": "domain",
+      "modelRef": "asciidocollab.domain",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Entities, ports and use cases. Names no technology."
+      },
+      "tags": [
+        "ring-domain"
+      ],
+      "notation": "Package (packages/*)",
+      "technology": "TypeScript, no external dependencies",
+      "kind": "package",
+      "depth": 1,
+      "x": -190,
+      "y": -130,
+      "width": 1700,
+      "height": 1060,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 49,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucFileTree",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "jgd2ub",
+        "9pquya",
+        "1qfert3",
+        "15e30ud",
+        "rdmm1m"
+      ],
+      "title": "file-tree",
+      "modelRef": "asciidocollab.domain.ucFileTree",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Create, move, rename, delete, and fix references."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 500,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 33,
+        "y": 56,
+        "width": 255,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucContent",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "dno3kr",
+        "omiuvi",
+        "94l5n0",
+        "1lz85w3",
+        "12pmcu9",
+        "7aawk6",
+        "10xolbd"
+      ],
+      "title": "content",
+      "modelRef": "asciidocollab.domain.ucContent",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Read, save, search, replace, and decide who may join a room."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 500,
+      "y": 420,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 24,
+        "y": 56,
+        "width": 273,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.yjsStore",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "jgd2ub"
+      ],
+      "outEdges": [],
+      "title": "YjsStateStore",
+      "modelRef": "asciidocollab.domain.yjsStore",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The saved Yjs state of each document."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 1160,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 28,
+        "y": 65,
+        "width": 263,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.domain.projectRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "9pquya",
+        "dno3kr"
+      ],
+      "outEdges": [],
+      "title": "Project repositories",
+      "modelRef": "asciidocollab.domain.projectRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Projects, members, sessions, render configuration."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": -160,
+      "y": 160,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 36,
+        "y": 56,
+        "width": 247,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.fileTreeRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1qfert3",
+        "omiuvi"
+      ],
+      "outEdges": [],
+      "title": "File tree repositories",
+      "modelRef": "asciidocollab.domain.fileTreeRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "File nodes, documents, assets."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 280,
+      "y": 160,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 55,
+        "y": 65,
+        "width": 211,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.domain.fileStore",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "15e30ud",
+        "94l5n0"
+      ],
+      "outEdges": [],
+      "title": "ProjectFileStore",
+      "modelRef": "asciidocollab.domain.fileStore",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The bytes of every project file."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 720,
+      "y": 160,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 58,
+        "y": 65,
+        "width": 204,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.domain.collabContent",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "rdmm1m",
+        "1lz85w3"
+      ],
+      "outEdges": [],
+      "title": "Collaborative content",
+      "modelRef": "asciidocollab.domain.collabContent",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Reads or changes a document somebody may have open."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 1160,
+      "y": 160,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 19,
+        "y": 56,
+        "width": 282,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.adminRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "12pmcu9"
+      ],
+      "outEdges": [],
+      "title": "Admin repositories",
+      "modelRef": "asciidocollab.domain.adminRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Audit log, sign-in attempts, system settings."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": -160,
+      "y": 420,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 44,
+        "y": 56,
+        "width": 232,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.regexEngine",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "7aawk6"
+      ],
+      "outEdges": [],
+      "title": "RegexEngine",
+      "modelRef": "asciidocollab.domain.regexEngine",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Searches with a pattern a user wrote, in linear time."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 1160,
+      "y": 420,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 26,
+        "y": 56,
+        "width": 268,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.gitOperations",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "10xolbd"
+      ],
+      "outEdges": [],
+      "title": "GitOperationRepository",
+      "modelRef": "asciidocollab.domain.gitOperations",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The work queue, and one active operation per project."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 500,
+      "y": 720,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 18,
+        "y": 56,
+        "width": 284,
+        "height": 65
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "jgd2ub",
+      "source": "asciidocollab.domain.ucFileTree",
+      "target": "asciidocollab.domain.yjsStore",
+      "label": null,
+      "points": [
+        [
+          820,
+          20
+        ],
+        [
+          820,
+          20
+        ],
+        [
+          1152,
+          20
+        ],
+        [
+          1152,
+          20
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "kb9bi1"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "9pquya",
+      "source": "asciidocollab.domain.ucFileTree",
+      "target": "asciidocollab.domain.projectRepos",
+      "label": null,
+      "points": [
+        [
+          500,
+          80
+        ],
+        [
+          500,
+          80
+        ],
+        [
+          140,
+          80
+        ],
+        [
+          140,
+          80
+        ],
+        [
+          140,
+          80
+        ],
+        [
+          140,
+          152
+        ],
+        [
+          140,
+          152
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "c5xilp"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "dno3kr",
+      "source": "asciidocollab.domain.ucContent",
+      "target": "asciidocollab.domain.projectRepos",
+      "label": null,
+      "points": [
+        [
+          500,
+          440
+        ],
+        [
+          500,
+          440
+        ],
+        [
+          200,
+          440
+        ],
+        [
+          200,
+          440
+        ],
+        [
+          200,
+          440
+        ],
+        [
+          200,
+          320
+        ],
+        [
+          200,
+          320
+        ],
+        [
+          200,
+          320
+        ],
+        [
+          168,
+          320
+        ],
+        [
+          168,
+          320
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "4vop1r"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1qfert3",
+      "source": "asciidocollab.domain.ucFileTree",
+      "target": "asciidocollab.domain.fileTreeRepos",
+      "label": null,
+      "points": [
+        [
+          540,
+          100
+        ],
+        [
+          540,
+          100
+        ],
+        [
+          540,
+          152
+        ],
+        [
+          540,
+          152
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "uylxcv"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "omiuvi",
+      "source": "asciidocollab.domain.ucContent",
+      "target": "asciidocollab.domain.fileTreeRepos",
+      "label": null,
+      "points": [
+        [
+          580,
+          420
+        ],
+        [
+          580,
+          420
+        ],
+        [
+          580,
+          348
+        ],
+        [
+          580,
+          348
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "qrdmsb"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "15e30ud",
+      "source": "asciidocollab.domain.ucFileTree",
+      "target": "asciidocollab.domain.fileStore",
+      "label": null,
+      "points": [
+        [
+          800,
+          100
+        ],
+        [
+          800,
+          100
+        ],
+        [
+          800,
+          152
+        ],
+        [
+          800,
+          152
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "2sbz3w"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "94l5n0",
+      "source": "asciidocollab.domain.ucContent",
+      "target": "asciidocollab.domain.fileStore",
+      "label": null,
+      "points": [
+        [
+          740,
+          420
+        ],
+        [
+          740,
+          420
+        ],
+        [
+          740,
+          348
+        ],
+        [
+          740,
+          348
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "1ot7tf6"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "rdmm1m",
+      "source": "asciidocollab.domain.ucFileTree",
+      "target": "asciidocollab.domain.collabContent",
+      "label": null,
+      "points": [
+        [
+          820,
+          80
+        ],
+        [
+          820,
+          80
+        ],
+        [
+          1120,
+          80
+        ],
+        [
+          1120,
+          80
+        ],
+        [
+          1120,
+          80
+        ],
+        [
+          1120,
+          180
+        ],
+        [
+          1120,
+          180
+        ],
+        [
+          1120,
+          180
+        ],
+        [
+          1152,
+          180
+        ],
+        [
+          1152,
+          180
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "zkfdi9"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1lz85w3",
+      "source": "asciidocollab.domain.ucContent",
+      "target": "asciidocollab.domain.collabContent",
+      "label": null,
+      "points": [
+        [
+          820,
+          440
+        ],
+        [
+          820,
+          440
+        ],
+        [
+          1120,
+          440
+        ],
+        [
+          1120,
+          440
+        ],
+        [
+          1120,
+          440
+        ],
+        [
+          1120,
+          320
+        ],
+        [
+          1120,
+          320
+        ],
+        [
+          1120,
+          320
+        ],
+        [
+          1152,
+          320
+        ],
+        [
+          1152,
+          320
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "1323y3y"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "12pmcu9",
+      "source": "asciidocollab.domain.ucContent",
+      "target": "asciidocollab.domain.adminRepos",
+      "label": null,
+      "points": [
+        [
+          500,
+          520
+        ],
+        [
+          500,
+          520
+        ],
+        [
+          168,
+          520
+        ],
+        [
+          168,
+          520
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "8a7evy"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "7aawk6",
+      "source": "asciidocollab.domain.ucContent",
+      "target": "asciidocollab.domain.regexEngine",
+      "label": null,
+      "points": [
+        [
+          820,
+          520
+        ],
+        [
+          820,
+          520
+        ],
+        [
+          1152,
+          520
+        ],
+        [
+          1152,
+          520
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "1otz7oq"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "10xolbd",
+      "source": "asciidocollab.domain.ucContent",
+      "target": "asciidocollab.domain.gitOperations",
+      "label": "refuses a room while\ngit holds the project",
+      "points": [
+        [
+          660,
+          600
+        ],
+        [
+          660,
+          600
+        ],
+        [
+          660,
+          712
+        ],
+        [
+          660,
+          712
+        ]
+      ],
+      "labelBBox": {
+        "x": 512,
+        "y": 639,
+        "width": 143,
+        "height": 42
+      },
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "1eaw9oy"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    }
+  ],
+  "_layout": "manual"
+}

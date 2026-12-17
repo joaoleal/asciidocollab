@@ -1,0 +1,1139 @@
+{
+  "_type": "element",
+  "tags": null,
+  "links": null,
+  "_stage": "layouted",
+  "sourcePath": "views.c4",
+  "description": {
+    "md": "Two ways in: the queue in the database, for anything that takes long, and\nthe internal endpoint, for anything that does not. Both run the git use\ncases. What those do with git is in the next view."
+  },
+  "title": "Level 3 — The git worker: how work comes in",
+  "id": "gitWorker",
+  "routing": "ortho",
+  "autoLayout": {
+    "direction": "LR",
+    "nodeSep": 40,
+    "rankSep": 140
+  },
+  "notation": {
+    "nodes": [
+      {
+        "title": "Where state lives",
+        "shape": "cylinder",
+        "color": "state",
+        "kinds": [
+          "store"
+        ]
+      },
+      {
+        "title": "App (apps/*)",
+        "shape": "rectangle",
+        "color": "delivery",
+        "kinds": [
+          "app"
+        ]
+      },
+      {
+        "title": "Module",
+        "shape": "rectangle",
+        "color": "quiet",
+        "kinds": [
+          "module"
+        ]
+      },
+      {
+        "title": "Package (packages/*)",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "package"
+        ]
+      },
+      {
+        "title": "Use cases",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "usecases"
+        ]
+      }
+    ]
+  },
+  "hash": "xHvCVVD8DWOsfOkEkWArbka-5XsAeVhPBNHI8YDMXjU",
+  "bounds": {
+    "x": -170,
+    "y": -538,
+    "width": 2120,
+    "height": 1268
+  },
+  "nodes": [
+    {
+      "id": "asciidocollab.api",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "soatdg"
+      ],
+      "title": "api",
+      "modelRef": "asciidocollab.api",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "REST API, event stream and sessions."
+      },
+      "tags": [
+        "ring-delivery"
+      ],
+      "notation": "App (apps/*)",
+      "technology": "Fastify, Node.js",
+      "kind": "app",
+      "x": -160,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 28,
+        "y": 55,
+        "width": 263,
+        "height": 67
+      }
+    },
+    {
+      "id": "asciidocollab.gitWorker",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.gitWorker.rpcServer",
+        "asciidocollab.gitWorker.workerLoop",
+        "asciidocollab.gitWorker.refreshScheduler",
+        "asciidocollab.gitWorker.handlers"
+      ],
+      "inEdges": [
+        "soatdg"
+      ],
+      "outEdges": [
+        "1tmgz2b",
+        "z4ki7i",
+        "1lrcy8c",
+        "ro3zs1",
+        "ifl4tz",
+        "qh0o54",
+        "15nqaop",
+        "37ww7t",
+        "tlh6ww",
+        "szewgf"
+      ],
+      "title": "git-worker",
+      "modelRef": "asciidocollab.gitWorker",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The only process that runs git."
+      },
+      "tags": [
+        "ring-delivery",
+        "unguarded"
+      ],
+      "notation": "App (apps/*)",
+      "technology": "Node.js, git, git-lfs",
+      "kind": "app",
+      "depth": 1,
+      "x": 410,
+      "y": -130,
+      "width": 920,
+      "height": 520,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 76,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.gitWorker.rpcServer",
+      "parent": "asciidocollab.gitWorker",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "soatdg"
+      ],
+      "outEdges": [
+        "1tmgz2b",
+        "z4ki7i",
+        "ifl4tz",
+        "tlh6ww"
+      ],
+      "title": "Internal git server",
+      "modelRef": "asciidocollab.gitWorker.rpcServer",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Short git operations, for the API."
+      },
+      "tags": [
+        "trust-boundary"
+      ],
+      "notation": "Module",
+      "technology": "HTTP, port 4010, mutual TLS",
+      "kind": "module",
+      "x": 440,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 51,
+        "y": 55,
+        "width": 217,
+        "height": 67
+      }
+    },
+    {
+      "id": "asciidocollab.gitWorker.workerLoop",
+      "parent": "asciidocollab.gitWorker",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "wq5l4b",
+        "15nqaop"
+      ],
+      "title": "worker-loop",
+      "modelRef": "asciidocollab.gitWorker.workerLoop",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Claims queued operations and renews a heartbeat."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 980,
+      "y": 180,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 24,
+        "y": 56,
+        "width": 273,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.gitWorker.refreshScheduler",
+      "parent": "asciidocollab.gitWorker",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "37ww7t"
+      ],
+      "title": "remote-refresh-scheduler",
+      "modelRef": "asciidocollab.gitWorker.refreshScheduler",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Queues a background fetch when one is due."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 440,
+      "y": 180,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 24,
+        "y": 56,
+        "width": 273,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.gitWorker.handlers",
+      "parent": "asciidocollab.gitWorker",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "wq5l4b"
+      ],
+      "outEdges": [
+        "1lrcy8c",
+        "ro3zs1",
+        "qh0o54",
+        "szewgf"
+      ],
+      "title": "dispatch",
+      "modelRef": "asciidocollab.gitWorker.handlers",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "One handler for each queued operation."
+      },
+      "tags": [
+        "credentials"
+      ],
+      "notation": "Module",
+      "kind": "module",
+      "x": 980,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 25,
+        "y": 65,
+        "width": 270,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.collab",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "1tmgz2b",
+        "1lrcy8c"
+      ],
+      "outEdges": [],
+      "title": "collab",
+      "modelRef": "asciidocollab.collab",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The source of truth for a document while it is open."
+      },
+      "tags": [
+        "ring-delivery"
+      ],
+      "notation": "App (apps/*)",
+      "technology": "Hocuspocus 4, Yjs, Node.js",
+      "kind": "app",
+      "x": 440,
+      "y": -440,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 18,
+        "y": 46,
+        "width": 284,
+        "height": 85
+      }
+    },
+    {
+      "id": "asciidocollab.domain",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.domain.ucGit"
+      ],
+      "inEdges": [
+        "z4ki7i",
+        "ro3zs1"
+      ],
+      "outEdges": [],
+      "title": "domain",
+      "modelRef": "asciidocollab.domain",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Entities, ports and use cases. Names no technology."
+      },
+      "tags": [
+        "ring-domain"
+      ],
+      "notation": "Package (packages/*)",
+      "technology": "TypeScript, no external dependencies",
+      "kind": "package",
+      "depth": 1,
+      "x": 950,
+      "y": -490,
+      "width": 380,
+      "height": 260,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 49,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.postgres",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "ifl4tz",
+        "qh0o54",
+        "15nqaop",
+        "37ww7t"
+      ],
+      "outEdges": [],
+      "title": "PostgreSQL",
+      "modelRef": "asciidocollab.postgres",
+      "shape": "cylinder",
+      "color": "state",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Users, projects, sessions and the git work queue."
+      },
+      "tags": [],
+      "notation": "Where state lives",
+      "technology": "PostgreSQL 18",
+      "kind": "store",
+      "x": 980,
+      "y": 540,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 20,
+        "y": 46,
+        "width": 281,
+        "height": 85
+      }
+    },
+    {
+      "id": "asciidocollab.projectStorage",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "tlh6ww",
+        "szewgf"
+      ],
+      "outEdges": [],
+      "title": "Project storage",
+      "modelRef": "asciidocollab.projectStorage",
+      "shape": "cylinder",
+      "color": "state",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Project files, which are also the git working tree, and Yjs state."
+      },
+      "tags": [],
+      "notation": "Where state lives",
+      "technology": "Filesystem",
+      "kind": "store",
+      "x": 1620,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 17,
+        "y": 46,
+        "width": 287,
+        "height": 85
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucGit",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "z4ki7i",
+        "ro3zs1"
+      ],
+      "outEdges": [],
+      "title": "git",
+      "modelRef": "asciidocollab.domain.ucGit",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Connect, commit, pull, push, branches, conflicts, undo."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 980,
+      "y": -440,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 28,
+        "y": 56,
+        "width": 263,
+        "height": 65
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "soatdg",
+      "source": "asciidocollab.api",
+      "target": "asciidocollab.gitWorker.rpcServer",
+      "label": "runs short operations on",
+      "points": [
+        [
+          160,
+          0
+        ],
+        [
+          160,
+          0
+        ],
+        [
+          432,
+          0
+        ],
+        [
+          432,
+          0
+        ]
+      ],
+      "labelBBox": {
+        "x": 217,
+        "y": -28,
+        "width": 166,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "i1gvq2"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "1tmgz2b",
+      "source": "asciidocollab.gitWorker.rpcServer",
+      "target": "asciidocollab.collab",
+      "label": "reads live text and merges\nchanges into it through",
+      "points": [
+        [
+          600,
+          -80
+        ],
+        [
+          600,
+          -80
+        ],
+        [
+          600,
+          -252
+        ],
+        [
+          600,
+          -252
+        ]
+      ],
+      "labelBBox": {
+        "x": 418,
+        "y": -183,
+        "width": 177,
+        "height": 42
+      },
+      "parent": null,
+      "relations": [
+        "7ljc1x"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "z4ki7i",
+      "source": "asciidocollab.gitWorker.rpcServer",
+      "target": "asciidocollab.domain.ucGit",
+      "label": "runs",
+      "points": [
+        [
+          440,
+          -60
+        ],
+        [
+          440,
+          -60
+        ],
+        [
+          400,
+          -60
+        ],
+        [
+          400,
+          -60
+        ],
+        [
+          400,
+          -60
+        ],
+        [
+          400,
+          -480
+        ],
+        [
+          400,
+          -480
+        ],
+        [
+          400,
+          -480
+        ],
+        [
+          940,
+          -480
+        ],
+        [
+          940,
+          -480
+        ],
+        [
+          940,
+          -480
+        ],
+        [
+          940,
+          -420
+        ],
+        [
+          940,
+          -420
+        ],
+        [
+          940,
+          -420
+        ],
+        [
+          972,
+          -420
+        ],
+        [
+          972,
+          -420
+        ]
+      ],
+      "labelBBox": {
+        "x": 650,
+        "y": -477,
+        "width": 40,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "tp7efv"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1lrcy8c",
+      "source": "asciidocollab.gitWorker.handlers",
+      "target": "asciidocollab.collab",
+      "label": "reads live text and merges\nchanges into it through",
+      "points": [
+        [
+          980,
+          -60
+        ],
+        [
+          980,
+          -60
+        ],
+        [
+          800,
+          -60
+        ],
+        [
+          800,
+          -60
+        ],
+        [
+          800,
+          -60
+        ],
+        [
+          800,
+          -280
+        ],
+        [
+          800,
+          -280
+        ],
+        [
+          800,
+          -280
+        ],
+        [
+          768,
+          -280
+        ],
+        [
+          768,
+          -280
+        ]
+      ],
+      "labelBBox": {
+        "x": 792,
+        "y": -57,
+        "width": 177,
+        "height": 42
+      },
+      "parent": null,
+      "relations": [
+        "1y78vz9"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "ro3zs1",
+      "source": "asciidocollab.gitWorker.handlers",
+      "target": "asciidocollab.domain.ucGit",
+      "label": "runs",
+      "points": [
+        [
+          1140,
+          -80
+        ],
+        [
+          1140,
+          -80
+        ],
+        [
+          1140,
+          -252
+        ],
+        [
+          1140,
+          -252
+        ]
+      ],
+      "labelBBox": {
+        "x": 1095,
+        "y": -174,
+        "width": 40,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "jbg71x"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "wq5l4b",
+      "source": "asciidocollab.gitWorker.workerLoop",
+      "target": "asciidocollab.gitWorker.handlers",
+      "label": "dispatches to",
+      "points": [
+        [
+          1140,
+          180
+        ],
+        [
+          1140,
+          180
+        ],
+        [
+          1140,
+          108
+        ],
+        [
+          1140,
+          108
+        ]
+      ],
+      "labelBBox": {
+        "x": 1038,
+        "y": 136,
+        "width": 97,
+        "height": 25
+      },
+      "parent": "asciidocollab.gitWorker",
+      "relations": [
+        "1rv1fxt"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "ifl4tz",
+      "source": "asciidocollab.gitWorker.rpcServer",
+      "target": "asciidocollab.postgres",
+      "label": "reads and updates credentials,\noperations and the file tree in",
+      "points": [
+        [
+          760,
+          80
+        ],
+        [
+          760,
+          80
+        ],
+        [
+          940,
+          80
+        ],
+        [
+          940,
+          80
+        ],
+        [
+          940,
+          80
+        ],
+        [
+          940,
+          560
+        ],
+        [
+          940,
+          560
+        ],
+        [
+          940,
+          560
+        ],
+        [
+          972,
+          560
+        ],
+        [
+          972,
+          560
+        ]
+      ],
+      "labelBBox": {
+        "x": 729,
+        "y": 129,
+        "width": 206,
+        "height": 42
+      },
+      "parent": null,
+      "relations": [
+        "r941gp"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "qh0o54",
+      "source": "asciidocollab.gitWorker.handlers",
+      "target": "asciidocollab.postgres",
+      "label": "reads credentials and\nupdates the file tree in",
+      "points": [
+        [
+          1300,
+          80
+        ],
+        [
+          1300,
+          80
+        ],
+        [
+          1340,
+          80
+        ],
+        [
+          1340,
+          80
+        ],
+        [
+          1340,
+          80
+        ],
+        [
+          1340,
+          560
+        ],
+        [
+          1340,
+          560
+        ],
+        [
+          1340,
+          560
+        ],
+        [
+          1308,
+          560
+        ],
+        [
+          1308,
+          560
+        ]
+      ],
+      "labelBBox": {
+        "x": 1345,
+        "y": 299,
+        "width": 154,
+        "height": 42
+      },
+      "parent": null,
+      "relations": [
+        "758hi8"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "15nqaop",
+      "source": "asciidocollab.gitWorker.workerLoop",
+      "target": "asciidocollab.postgres",
+      "label": "claims operations from",
+      "points": [
+        [
+          1140,
+          360
+        ],
+        [
+          1140,
+          360
+        ],
+        [
+          1140,
+          532
+        ],
+        [
+          1140,
+          532
+        ]
+      ],
+      "labelBBox": {
+        "x": 978,
+        "y": 438,
+        "width": 157,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "fio16t"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "37ww7t",
+      "source": "asciidocollab.gitWorker.refreshScheduler",
+      "target": "asciidocollab.postgres",
+      "label": "queues fetches in",
+      "points": [
+        [
+          740,
+          360
+        ],
+        [
+          740,
+          360
+        ],
+        [
+          740,
+          580
+        ],
+        [
+          740,
+          580
+        ],
+        [
+          740,
+          580
+        ],
+        [
+          972,
+          580
+        ],
+        [
+          972,
+          580
+        ]
+      ],
+      "labelBBox": {
+        "x": 799,
+        "y": 552,
+        "width": 123,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "ouavpi"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "tlh6ww",
+      "source": "asciidocollab.gitWorker.rpcServer",
+      "target": "asciidocollab.projectStorage",
+      "label": "writes changed files to",
+      "points": [
+        [
+          440,
+          -40
+        ],
+        [
+          440,
+          -40
+        ],
+        [
+          380,
+          -40
+        ],
+        [
+          380,
+          -40
+        ],
+        [
+          380,
+          -40
+        ],
+        [
+          380,
+          -500
+        ],
+        [
+          380,
+          -500
+        ],
+        [
+          380,
+          -500
+        ],
+        [
+          1640,
+          -500
+        ],
+        [
+          1640,
+          -500
+        ],
+        [
+          1640,
+          -500
+        ],
+        [
+          1640,
+          -88
+        ],
+        [
+          1640,
+          -88
+        ]
+      ],
+      "labelBBox": {
+        "x": 933,
+        "y": -528,
+        "width": 154,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "3x90qh"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "szewgf",
+      "source": "asciidocollab.gitWorker.handlers",
+      "target": "asciidocollab.projectStorage",
+      "label": "writes changed files to",
+      "points": [
+        [
+          1300,
+          20
+        ],
+        [
+          1300,
+          20
+        ],
+        [
+          1612,
+          20
+        ],
+        [
+          1612,
+          20
+        ]
+      ],
+      "labelBBox": {
+        "x": 1383,
+        "y": -8,
+        "width": 154,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "vonztg"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    }
+  ],
+  "_layout": "manual"
+}

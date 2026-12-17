@@ -1,0 +1,180 @@
+// What CI checks, in which order, and which of it can block a merge.
+//
+// Read from `.github/workflows/ci.yml` and `scripts/ci/`. Which checks are
+// required is the one fact that is not in the tree: it is set in the branch
+// protection of `main` on GitHub.
+//
+// The logos come with LikeC4 and are drawn into the page, so nothing is
+// fetched. README.md records where they come from.
+
+specification {
+  // Light, because the logos are drawn in their own colours. The plain icons
+  // would otherwise turn white in dark mode, on a card that stays light.
+  color paper #E8EDF4
+  color ink #1F2937
+
+  element trigger {
+    notation 'What starts a run'
+    style {
+      shape rectangle
+      color paper
+      iconPosition left
+      iconColor ink
+    }
+  }
+
+  element workflow {
+    notation 'GitHub Actions workflow'
+    style {
+      shape rectangle
+      color gray
+      opacity 12%
+    }
+  }
+
+  element job {
+    notation 'Job, required before a merge'
+    style {
+      shape rectangle
+      color paper
+      iconPosition left
+      iconColor ink
+    }
+  }
+
+  element helperJob {
+    notation 'Job, not required'
+    style {
+      shape rectangle
+      color paper
+      border dashed
+      iconPosition left
+      iconColor ink
+    }
+  }
+
+  relationship starts {
+    color gray
+    line solid
+  }
+
+  // `needs:` in the workflow.
+  relationship needs {
+    color gray
+    line solid
+  }
+}
+
+model {
+  pullRequest = trigger 'Pull request' {
+    style { icon bootstrap:github }
+    summary 'To main, opened or updated.'
+    description 'A newer push to the same pull request cancels the run before it.'
+  }
+  mainPush = trigger 'Push to main' {
+    style { icon bootstrap:git }
+    summary 'Every push keeps its own run.'
+    description 'The result says whether that commit can be released, so a later push never cancels it.'
+  }
+  localGate = trigger 'pnpm gate' {
+    style { icon bootstrap:terminal }
+    summary 'The same scripts, run by hand.'
+    description '''
+      Runs `scripts/ci/gate.sh`: ten jobs, one after the other, with an end to
+      end stack of its own. The wasm build and the production images are left
+      out unless asked for, so a green run of it is not yet a green CI.
+    '''
+  }
+
+  ciWorkflow = workflow 'ci.yml' {
+    description 'The only workflow. Runs on every pull request to main and on every push to it.'
+
+    quality = job 'Quality' {
+      style { icon bootstrap:check2-square }
+      summary 'Build, lint, types, architecture.'
+      description 'Also checks the committed stylesheets against their sources, and the migrations against the schema.'
+    }
+    security = job 'Security scan' {
+      style { icon bootstrap:shield-check }
+      summary 'Code, secrets, dependencies, workflows.'
+      description 'Semgrep, gitleaks over the full history, OSV-Scanner and zizmor.'
+    }
+    changes = helperJob 'Changed paths' {
+      style { icon bootstrap:signpost-split }
+      summary 'Does the PDF engine need a build?'
+      description 'Compares the engine\'s inputs, and the files generated from them, with the base. Also says yes when no built engine is left in the cache.'
+    }
+    unit = job 'Unit tests' {
+      style { icon bootstrap:clipboard-check }
+      summary 'Apps and packages, with coverage.'
+    }
+    integration = job 'Integration tests' {
+      style { icon bootstrap:database }
+      summary 'Against a real PostgreSQL.'
+      description 'The infrastructure adapters, against a database Testcontainers starts.'
+    }
+    docker = job 'Docker images' {
+      style { icon tech:docker }
+      summary 'The production images build.'
+      description 'Builds every production target. It does not run them.'
+    }
+    pdfWasm = job 'PDF engine build' {
+      style { icon tech:ruby }
+      summary 'Compiles Ruby to WebAssembly.'
+      description 'Skipped when nothing it depends on changed. Also holds the files generated from the gems against the gems.'
+    }
+    e2e = job 'End to end' {
+      style { icon bootstrap:window }
+      summary 'Playwright, on the whole stack.'
+    }
+    pdfParity = job 'PDF parity' {
+      style { icon bootstrap:file-earmark-pdf }
+      summary 'Our PDF against Asciidoctor PDF.'
+      description 'Renders the fixtures in the browser and compares them with what the canonical toolchain made of them.'
+    }
+    renderEquivalence = job 'Render equivalence' {
+      style { icon bootstrap:filetype-html }
+      summary 'Our preview against Asciidoctor.'
+    }
+
+    quality -[needs]-> unit
+    quality -[needs]-> integration
+    quality -[needs]-> docker
+    quality -[needs]-> pdfWasm
+    changes -[needs]-> pdfWasm
+    unit -[needs]-> e2e
+    integration -[needs]-> e2e
+    pdfWasm -[needs]-> e2e
+    unit -[needs]-> pdfParity
+    pdfWasm -[needs]-> pdfParity
+    unit -[needs]-> renderEquivalence
+    pdfWasm -[needs]-> renderEquivalence
+  }
+
+  pullRequest -[starts]-> ciWorkflow 'starts'
+  mainPush -[starts]-> ciWorkflow 'starts'
+  localGate -[starts]-> ciWorkflow 'runs the scripts of'
+}
+
+views {
+  view ci {
+    title 'What CI checks, and what can block a merge'
+    description '''
+      One workflow with ten jobs. A line runs from a job to one that waits for
+      it. Nine of the ten must pass before a pull request can merge; the one
+      with a dashed border only decides whether the PDF engine is built.
+
+      The three jobs on the right still run when that build was skipped, with
+      the engine from the cache.
+    '''
+
+    include pullRequest, mainPush, localGate, ciWorkflow, ciWorkflow.*
+
+    style ciWorkflow.* {
+      size small
+      textSize medium
+    }
+
+    autoLayout LeftRight 120 40
+  }
+}

@@ -1,0 +1,1257 @@
+{
+  "_type": "element",
+  "tags": null,
+  "links": null,
+  "_stage": "layouted",
+  "sourcePath": "ci.c4",
+  "description": {
+    "md": "One workflow with ten jobs. A line runs from a job to one that waits for\nit. Nine of the ten must pass before a pull request can merge; the one\nwith a dashed border only decides whether the PDF engine is built.\n\nThe three jobs on the right still run when that build was skipped, with\nthe engine from the cache."
+  },
+  "title": "What CI checks, and what can block a merge",
+  "id": "ci",
+  "routing": "ortho",
+  "autoLayout": {
+    "direction": "LR",
+    "nodeSep": 40,
+    "rankSep": 120
+  },
+  "notation": {
+    "nodes": [
+      {
+        "title": "GitHub Actions workflow",
+        "shape": "rectangle",
+        "color": "gray",
+        "kinds": [
+          "workflow"
+        ]
+      },
+      {
+        "title": "Job, not required",
+        "shape": "rectangle",
+        "color": "paper",
+        "kinds": [
+          "helperJob"
+        ]
+      },
+      {
+        "title": "Job, required before a merge",
+        "shape": "rectangle",
+        "color": "paper",
+        "kinds": [
+          "job"
+        ]
+      },
+      {
+        "title": "What starts a run",
+        "shape": "rectangle",
+        "color": "paper",
+        "kinds": [
+          "trigger"
+        ]
+      }
+    ]
+  },
+  "hash": "U0wyZ7VR6dOIFgD9bnY7bohEH24pngT3dbfxdtrIVqs",
+  "bounds": {
+    "x": -370,
+    "y": -120,
+    "width": 2230,
+    "height": 860
+  },
+  "nodes": [
+    {
+      "id": "pullRequest",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1vfqhqf"
+      ],
+      "title": "Pull request",
+      "modelRef": "pullRequest",
+      "shape": "rectangle",
+      "color": "paper",
+      "icon": "bootstrap:github",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "iconPosition": "left",
+        "iconColor": "ink"
+      },
+      "description": {
+        "txt": "To main, opened or updated."
+      },
+      "tags": [],
+      "notation": "What starts a run",
+      "kind": "trigger",
+      "x": -360,
+      "y": 0,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 48,
+        "y": 65,
+        "width": 254,
+        "height": 47
+      }
+    },
+    {
+      "id": "mainPush",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1sxoehy"
+      ],
+      "title": "Push to main",
+      "modelRef": "mainPush",
+      "shape": "rectangle",
+      "color": "paper",
+      "icon": "bootstrap:git",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "iconPosition": "left",
+        "iconColor": "ink"
+      },
+      "description": {
+        "txt": "Every push keeps its own run."
+      },
+      "tags": [],
+      "notation": "What starts a run",
+      "kind": "trigger",
+      "x": -360,
+      "y": 220,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 44,
+        "y": 65,
+        "width": 262,
+        "height": 47
+      }
+    },
+    {
+      "id": "localGate",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "lm4k15"
+      ],
+      "title": "pnpm gate",
+      "modelRef": "localGate",
+      "shape": "rectangle",
+      "color": "paper",
+      "icon": "bootstrap:terminal",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "iconPosition": "left",
+        "iconColor": "ink"
+      },
+      "description": {
+        "txt": "The same scripts, run by hand."
+      },
+      "tags": [],
+      "notation": "What starts a run",
+      "kind": "trigger",
+      "x": -360,
+      "y": 460,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 41,
+        "y": 65,
+        "width": 268,
+        "height": 47
+      }
+    },
+    {
+      "id": "ciWorkflow",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "ciWorkflow.quality",
+        "ciWorkflow.security",
+        "ciWorkflow.changes",
+        "ciWorkflow.unit",
+        "ciWorkflow.integration",
+        "ciWorkflow.docker",
+        "ciWorkflow.pdfWasm",
+        "ciWorkflow.e2e",
+        "ciWorkflow.pdfParity",
+        "ciWorkflow.renderEquivalence"
+      ],
+      "inEdges": [
+        "1vfqhqf",
+        "1sxoehy",
+        "lm4k15"
+      ],
+      "outEdges": [],
+      "title": "ci.yml",
+      "modelRef": "ciWorkflow",
+      "shape": "rectangle",
+      "color": "gray",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The only workflow. Runs on every pull request to main and on every push to it."
+      },
+      "tags": [],
+      "notation": "GitHub Actions workflow",
+      "kind": "workflow",
+      "depth": 1,
+      "x": 190,
+      "y": -110,
+      "width": 1660,
+      "height": 840,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 41,
+        "height": 15
+      }
+    },
+    {
+      "id": "ciWorkflow.quality",
+      "parent": "ciWorkflow",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "pw9dcx",
+        "16g6q0p",
+        "1uk7shf",
+        "1nf8ecd"
+      ],
+      "title": "Quality",
+      "modelRef": "ciWorkflow.quality",
+      "shape": "rectangle",
+      "color": "paper",
+      "icon": "bootstrap:check2-square",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "iconPosition": "left",
+        "iconColor": "ink",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Build, lint, types, architecture."
+      },
+      "tags": [],
+      "notation": "Job, required before a merge",
+      "kind": "job",
+      "x": 220,
+      "y": 240,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 50,
+        "y": 34,
+        "width": 159,
+        "height": 65
+      }
+    },
+    {
+      "id": "ciWorkflow.security",
+      "parent": "ciWorkflow",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [],
+      "title": "Security scan",
+      "modelRef": "ciWorkflow.security",
+      "shape": "rectangle",
+      "color": "paper",
+      "icon": "bootstrap:shield-check",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "iconPosition": "left",
+        "iconColor": "ink",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Code, secrets, dependencies, workflows."
+      },
+      "tags": [],
+      "notation": "Job, required before a merge",
+      "kind": "job",
+      "x": 220,
+      "y": -60,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 44,
+        "y": 25,
+        "width": 170,
+        "height": 83
+      }
+    },
+    {
+      "id": "ciWorkflow.changes",
+      "parent": "ciWorkflow",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1nmg2f9"
+      ],
+      "title": "Changed paths",
+      "modelRef": "ciWorkflow.changes",
+      "shape": "rectangle",
+      "color": "paper",
+      "icon": "bootstrap:signpost-split",
+      "style": {
+        "border": "dashed",
+        "opacity": 15,
+        "size": "sm",
+        "iconPosition": "left",
+        "iconColor": "ink",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Does the PDF engine need a build?"
+      },
+      "tags": [],
+      "notation": "Job, not required",
+      "kind": "helperJob",
+      "x": 220,
+      "y": 560,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 32,
+        "y": 34,
+        "width": 194,
+        "height": 65
+      }
+    },
+    {
+      "id": "ciWorkflow.unit",
+      "parent": "ciWorkflow",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "pw9dcx"
+      ],
+      "outEdges": [
+        "1b7tmv2",
+        "3y3huh",
+        "65a9w8"
+      ],
+      "title": "Unit tests",
+      "modelRef": "ciWorkflow.unit",
+      "shape": "rectangle",
+      "color": "paper",
+      "icon": "bootstrap:clipboard-check",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "iconPosition": "left",
+        "iconColor": "ink",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Apps and packages, with coverage."
+      },
+      "tags": [],
+      "notation": "Job, required before a merge",
+      "kind": "job",
+      "x": 1080,
+      "y": -60,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 36,
+        "y": 34,
+        "width": 186,
+        "height": 65
+      }
+    },
+    {
+      "id": "ciWorkflow.integration",
+      "parent": "ciWorkflow",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "16g6q0p"
+      ],
+      "outEdges": [
+        "1v5g17q"
+      ],
+      "title": "Integration tests",
+      "modelRef": "ciWorkflow.integration",
+      "shape": "rectangle",
+      "color": "paper",
+      "icon": "bootstrap:database",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "iconPosition": "left",
+        "iconColor": "ink",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Against a real PostgreSQL."
+      },
+      "tags": [],
+      "notation": "Job, required before a merge",
+      "kind": "job",
+      "x": 560,
+      "y": 240,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 33,
+        "y": 34,
+        "width": 192,
+        "height": 65
+      }
+    },
+    {
+      "id": "ciWorkflow.docker",
+      "parent": "ciWorkflow",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1uk7shf"
+      ],
+      "outEdges": [],
+      "title": "Docker images",
+      "modelRef": "ciWorkflow.docker",
+      "shape": "rectangle",
+      "color": "paper",
+      "icon": "tech:docker",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "iconPosition": "left",
+        "iconColor": "ink",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "The production images build."
+      },
+      "tags": [],
+      "notation": "Job, required before a merge",
+      "technology": "Docker",
+      "kind": "job",
+      "x": 560,
+      "y": -60,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 28,
+        "y": 34,
+        "width": 202,
+        "height": 65
+      }
+    },
+    {
+      "id": "ciWorkflow.pdfWasm",
+      "parent": "ciWorkflow",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1nf8ecd",
+        "1nmg2f9"
+      ],
+      "outEdges": [
+        "rys5fm",
+        "1tahckl",
+        "1ptmt44"
+      ],
+      "title": "PDF engine build",
+      "modelRef": "ciWorkflow.pdfWasm",
+      "shape": "rectangle",
+      "color": "paper",
+      "icon": "tech:ruby",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "iconPosition": "left",
+        "iconColor": "ink",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Compiles Ruby to WebAssembly."
+      },
+      "tags": [],
+      "notation": "Job, required before a merge",
+      "technology": "Ruby",
+      "kind": "job",
+      "x": 1080,
+      "y": 560,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 27,
+        "y": 34,
+        "width": 204,
+        "height": 65
+      }
+    },
+    {
+      "id": "ciWorkflow.e2e",
+      "parent": "ciWorkflow",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1b7tmv2",
+        "1v5g17q",
+        "rys5fm"
+      ],
+      "outEdges": [],
+      "title": "End to end",
+      "modelRef": "ciWorkflow.e2e",
+      "shape": "rectangle",
+      "color": "paper",
+      "icon": "bootstrap:window",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "iconPosition": "left",
+        "iconColor": "ink",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Playwright, on the whole stack."
+      },
+      "tags": [],
+      "notation": "Job, required before a merge",
+      "kind": "job",
+      "x": 900,
+      "y": 240,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 45,
+        "y": 34,
+        "width": 169,
+        "height": 65
+      }
+    },
+    {
+      "id": "ciWorkflow.pdfParity",
+      "parent": "ciWorkflow",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "3y3huh",
+        "1tahckl"
+      ],
+      "outEdges": [],
+      "title": "PDF parity",
+      "modelRef": "ciWorkflow.pdfParity",
+      "shape": "rectangle",
+      "color": "paper",
+      "icon": "bootstrap:file-earmark-pdf",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "iconPosition": "left",
+        "iconColor": "ink",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Our PDF against Asciidoctor PDF."
+      },
+      "tags": [],
+      "notation": "Job, required before a merge",
+      "kind": "job",
+      "x": 1240,
+      "y": 240,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 48,
+        "y": 34,
+        "width": 162,
+        "height": 65
+      }
+    },
+    {
+      "id": "ciWorkflow.renderEquivalence",
+      "parent": "ciWorkflow",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "65a9w8",
+        "1ptmt44"
+      ],
+      "outEdges": [],
+      "title": "Render equivalence",
+      "modelRef": "ciWorkflow.renderEquivalence",
+      "shape": "rectangle",
+      "color": "paper",
+      "icon": "bootstrap:filetype-html",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "iconPosition": "left",
+        "iconColor": "ink",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Our preview against Asciidoctor."
+      },
+      "tags": [],
+      "notation": "Job, required before a merge",
+      "kind": "job",
+      "x": 1580,
+      "y": 240,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 38,
+        "y": 22,
+        "width": 183,
+        "height": 89
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "pw9dcx",
+      "source": "ciWorkflow.quality",
+      "target": "ciWorkflow.unit",
+      "label": null,
+      "points": [
+        [
+          440,
+          240
+        ],
+        [
+          440,
+          240
+        ],
+        [
+          440,
+          120
+        ],
+        [
+          440,
+          120
+        ],
+        [
+          440,
+          120
+        ],
+        [
+          1100,
+          120
+        ],
+        [
+          1100,
+          120
+        ],
+        [
+          1100,
+          120
+        ],
+        [
+          1100,
+          83
+        ],
+        [
+          1100,
+          83
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "ciWorkflow",
+      "relations": [
+        "r4glsm"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "needs",
+      "isCustomized": true
+    },
+    {
+      "id": "16g6q0p",
+      "source": "ciWorkflow.quality",
+      "target": "ciWorkflow.integration",
+      "label": null,
+      "points": [
+        [
+          460,
+          300
+        ],
+        [
+          460,
+          300
+        ],
+        [
+          552,
+          300
+        ],
+        [
+          552,
+          300
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "ciWorkflow",
+      "relations": [
+        "bubpv3"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "needs",
+      "isCustomized": true
+    },
+    {
+      "id": "1uk7shf",
+      "source": "ciWorkflow.quality",
+      "target": "ciWorkflow.docker",
+      "label": null,
+      "points": [
+        [
+          420,
+          240
+        ],
+        [
+          420,
+          240
+        ],
+        [
+          420,
+          100
+        ],
+        [
+          420,
+          100
+        ],
+        [
+          420,
+          100
+        ],
+        [
+          520,
+          100
+        ],
+        [
+          520,
+          100
+        ],
+        [
+          520,
+          100
+        ],
+        [
+          520,
+          40
+        ],
+        [
+          520,
+          40
+        ],
+        [
+          520,
+          40
+        ],
+        [
+          552,
+          40
+        ],
+        [
+          552,
+          40
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "ciWorkflow",
+      "relations": [
+        "1dbg8sm"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "needs",
+      "isCustomized": true
+    },
+    {
+      "id": "1nf8ecd",
+      "source": "ciWorkflow.quality",
+      "target": "ciWorkflow.pdfWasm",
+      "label": null,
+      "points": [
+        [
+          460,
+          340
+        ],
+        [
+          460,
+          340
+        ],
+        [
+          520,
+          340
+        ],
+        [
+          520,
+          340
+        ],
+        [
+          520,
+          340
+        ],
+        [
+          520,
+          580
+        ],
+        [
+          520,
+          580
+        ],
+        [
+          520,
+          580
+        ],
+        [
+          1072,
+          580
+        ],
+        [
+          1072,
+          580
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "ciWorkflow",
+      "relations": [
+        "1e1l7k9"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "needs",
+      "isCustomized": true
+    },
+    {
+      "id": "1nmg2f9",
+      "source": "ciWorkflow.changes",
+      "target": "ciWorkflow.pdfWasm",
+      "label": null,
+      "points": [
+        [
+          460,
+          620
+        ],
+        [
+          460,
+          620
+        ],
+        [
+          1072,
+          620
+        ],
+        [
+          1072,
+          620
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "ciWorkflow",
+      "relations": [
+        "10xfo6"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "needs",
+      "isCustomized": true
+    },
+    {
+      "id": "1b7tmv2",
+      "source": "ciWorkflow.unit",
+      "target": "ciWorkflow.e2e",
+      "label": null,
+      "points": [
+        [
+          1120,
+          75
+        ],
+        [
+          1120,
+          75
+        ],
+        [
+          1120,
+          232
+        ],
+        [
+          1120,
+          232
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "ciWorkflow",
+      "relations": [
+        "pyr8ks"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "needs",
+      "isCustomized": true
+    },
+    {
+      "id": "3y3huh",
+      "source": "ciWorkflow.unit",
+      "target": "ciWorkflow.pdfParity",
+      "label": null,
+      "points": [
+        [
+          1260,
+          75
+        ],
+        [
+          1260,
+          75
+        ],
+        [
+          1260,
+          232
+        ],
+        [
+          1260,
+          232
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "ciWorkflow",
+      "relations": [
+        "ln66xy"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "needs",
+      "isCustomized": true
+    },
+    {
+      "id": "65a9w8",
+      "source": "ciWorkflow.unit",
+      "target": "ciWorkflow.renderEquivalence",
+      "label": null,
+      "points": [
+        [
+          1320,
+          40
+        ],
+        [
+          1320,
+          40
+        ],
+        [
+          1600,
+          40
+        ],
+        [
+          1600,
+          40
+        ],
+        [
+          1600,
+          40
+        ],
+        [
+          1600,
+          232
+        ],
+        [
+          1600,
+          232
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "ciWorkflow",
+      "relations": [
+        "60txt8"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "needs",
+      "isCustomized": true
+    },
+    {
+      "id": "1v5g17q",
+      "source": "ciWorkflow.integration",
+      "target": "ciWorkflow.e2e",
+      "label": null,
+      "points": [
+        [
+          800,
+          300
+        ],
+        [
+          800,
+          300
+        ],
+        [
+          892,
+          300
+        ],
+        [
+          892,
+          300
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "ciWorkflow",
+      "relations": [
+        "12318dz"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "needs",
+      "isCustomized": true
+    },
+    {
+      "id": "rys5fm",
+      "source": "ciWorkflow.pdfWasm",
+      "target": "ciWorkflow.e2e",
+      "label": null,
+      "points": [
+        [
+          1120,
+          560
+        ],
+        [
+          1120,
+          560
+        ],
+        [
+          1120,
+          383
+        ],
+        [
+          1120,
+          383
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "ciWorkflow",
+      "relations": [
+        "pvmf0y"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "needs",
+      "isCustomized": true
+    },
+    {
+      "id": "1tahckl",
+      "source": "ciWorkflow.pdfWasm",
+      "target": "ciWorkflow.pdfParity",
+      "label": null,
+      "points": [
+        [
+          1260,
+          560
+        ],
+        [
+          1260,
+          560
+        ],
+        [
+          1260,
+          383
+        ],
+        [
+          1260,
+          383
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "ciWorkflow",
+      "relations": [
+        "1hvacxn"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "needs",
+      "isCustomized": true
+    },
+    {
+      "id": "1ptmt44",
+      "source": "ciWorkflow.pdfWasm",
+      "target": "ciWorkflow.renderEquivalence",
+      "label": null,
+      "points": [
+        [
+          1320,
+          580
+        ],
+        [
+          1320,
+          580
+        ],
+        [
+          1600,
+          580
+        ],
+        [
+          1600,
+          580
+        ],
+        [
+          1600,
+          580
+        ],
+        [
+          1600,
+          383
+        ],
+        [
+          1600,
+          383
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "ciWorkflow",
+      "relations": [
+        "1tf8u35"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "needs",
+      "isCustomized": true
+    },
+    {
+      "id": "1vfqhqf",
+      "source": "pullRequest",
+      "target": "ciWorkflow",
+      "label": "starts",
+      "points": [
+        [
+          -40,
+          100
+        ],
+        [
+          -40,
+          100
+        ],
+        [
+          182,
+          100
+        ],
+        [
+          182,
+          100
+        ]
+      ],
+      "labelBBox": {
+        "x": 46,
+        "y": 72,
+        "width": 49,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "10hz1ij"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "starts",
+      "isCustomized": true
+    },
+    {
+      "id": "1sxoehy",
+      "source": "mainPush",
+      "target": "ciWorkflow",
+      "label": "starts",
+      "points": [
+        [
+          -40,
+          300
+        ],
+        [
+          -40,
+          300
+        ],
+        [
+          182,
+          300
+        ],
+        [
+          182,
+          300
+        ]
+      ],
+      "labelBBox": {
+        "x": 46,
+        "y": 272,
+        "width": 49,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "o47qob"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "starts",
+      "isCustomized": true
+    },
+    {
+      "id": "lm4k15",
+      "source": "localGate",
+      "target": "ciWorkflow",
+      "label": "runs the scripts of",
+      "points": [
+        [
+          -40,
+          540
+        ],
+        [
+          -40,
+          540
+        ],
+        [
+          182,
+          540
+        ],
+        [
+          182,
+          540
+        ]
+      ],
+      "labelBBox": {
+        "x": 8,
+        "y": 512,
+        "width": 125,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1eothvr"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "starts",
+      "isCustomized": true
+    }
+  ],
+  "_layout": "manual"
+}

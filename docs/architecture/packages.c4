@@ -1,0 +1,501 @@
+// The packages: domain, its ports, the adapters behind them, and the browser
+// libraries. These are libraries, so nothing here is a process.
+//
+// The edges from use cases to ports come from the imports under
+// `packages/domain/src/use-cases/`. Three ports are left off because nearly
+// every directory uses them, and drawing them would bury the rest:
+// ProjectMemberRepository (role checks), AuditLogRepository and Logger.
+
+model {
+
+  extend asciidocollab {
+
+    // ------------------------------------------------------- innermost ring --
+
+    asciidocCore = package 'asciidoc-core' {
+      #ring-core
+      technology 'TypeScript, no dependencies'
+      style {
+        color entity
+      }
+      summary 'The AsciiDoc rules that server and browser share.'
+      description '''
+        The AsciiDoc rules the server and the browser must agree on: which
+        include, attribute or conditional applies where. Both sides import it,
+        so a rename on the server and a preview in the browser resolve a
+        document the same way.
+      '''
+
+      extraction = module 'extraction' {
+        summary 'Headings, references, the include graph, offsets.'
+        description 'Headings, references, the include graph, attribute scope and level offset.'
+      }
+      assembly = module 'assembly' {
+        summary 'Inlines includes into one document.'
+        description 'Inlines includes into one document. The caller supplies the file reader and the sandbox check.'
+      }
+      attributes = module 'conditional-regions, attribute-substitution' {
+        description 'Which ifdef branches are live, and what an attribute reference resolves to.'
+      }
+
+      assembly -> extraction 'reads directives with'
+    }
+
+    primitives = package 'primitives' {
+      #ring-core
+      technology 'TypeScript, no dependencies'
+      style {
+        color entity
+      }
+      summary 'Closed sets of values that several rings share.'
+      description 'Closed sets of values that several rings share, with no behaviour.'
+    }
+
+    // --------------------------------------------------------------- domain --
+
+    domain = package 'domain' {
+      #ring-domain
+      technology 'TypeScript, no external dependencies'
+      style {
+        color rules
+      }
+      summary 'Entities, ports and use cases. Names no technology.'
+      description '''
+        Entities, value objects, ports and use cases. Knows nothing of Prisma,
+        Fastify, git or the filesystem. Use cases return a Result and check the
+        caller's role themselves.
+      '''
+
+      ucAuth = usecases 'auth' {
+        summary 'Sign-in, registration, invitations, password reset.'
+        description 'Sign-in, registration, invitations, password reset, email change.'
+      }
+      ucAdmin = usecases 'admin' {
+        summary 'Audit log and failed sign-ins.'
+        description 'Audit log, failed sign-ins, and purging old sign-in telemetry.'
+      }
+      ucSettings = usecases 'settings' {
+        summary 'System settings, preferences and render configuration.'
+        description 'System settings, editor preferences, key bindings, project render configuration.'
+      }
+      ucProject = usecases 'project' {
+        summary 'Create, clone, archive and delete; editing sessions.'
+        description 'Create, clone, archive, download and delete projects; open and close editing sessions.'
+      }
+      ucMembers = usecases 'members' {
+        description 'Change a role, remove a member.'
+      }
+      ucFileTree = usecases 'file-tree' {
+        summary 'Create, move, rename, delete, and fix references.'
+        description 'Create, move, rename and delete, rewriting the references other files make.'
+      }
+      ucContent = usecases 'content' {
+        summary 'Read, save, search, replace, and decide who may join a room.'
+        description '''
+          Read and save text, upload assets, search and replace, rename a
+          symbol. Also decides who may join an editing or presence room.
+        '''
+      }
+      ucReview = usecases 'review' {
+        description 'Comments, replies, reactions and tasks anchored in a document.'
+      }
+      ucGrammar = usecases 'grammar' {
+        description 'The project dictionary and the suggestions a project ignores.'
+      }
+      ucGit = usecases 'git' {
+        summary 'Connect, commit, pull, push, branches, conflicts, undo.'
+        description '''
+          Connect, commit, pull, push, branches, conflicts, undo and webhooks.
+          Most of these run in the git worker; the API runs disconnect, webhook
+          receipt and the live-update mode.
+        '''
+      }
+
+      // Repositories, one element per group.
+      projectRepos = port 'Project repositories' {
+        summary 'Projects, members, sessions, render configuration.'
+        description 'ProjectRepository, ProjectMemberRepository, CollaborationSessionRepository, ProjectRenderConfigRepository, TemplateRepository.'
+      }
+      fileTreeRepos = port 'File tree repositories' {
+        summary 'File nodes, documents, assets.'
+        description 'FileNodeRepository, DocumentRepository, AssetRepository.'
+      }
+      userRepos = port 'User repositories' {
+        summary 'Users, sessions, invitations, preferences.'
+        description 'UserRepository, SessionRepository, UserInvitationRepository, EditorPreferencesRepository, KeyBindingRepository.'
+      }
+      tokenRepos = port 'Token repositories' {
+        summary 'Password reset, email change, verification.'
+        description 'Tokens for password reset, email change and email verification.'
+      }
+      adminRepos = port 'Admin repositories' {
+        summary 'Audit log, sign-in attempts, system settings.'
+        description 'AuditLogRepository, AuthAttemptTelemetryRepository, SystemSettingRepository.'
+      }
+      reviewRepos = port 'Review repositories' {
+        summary 'Comments and reactions.'
+        description 'ReviewCommentRepository, ReviewReactionRepository.'
+      }
+      grammarRepos = port 'Grammar repositories' {
+        summary 'Dictionaries and ignored suggestions.'
+        description 'ProjectDictionaryRepository, IgnoredLintRepository.'
+      }
+      gitRepos = port 'Git repositories' {
+        summary 'Repositories and their webhooks.'
+        description 'GitRepositoryRepository, RepositoryWebhookRepository, PendingWebhookDeregistrationRepository.'
+      }
+
+      // Everything else.
+      fileStore = port 'ProjectFileStore' {
+        description 'The bytes of every project file.'
+      }
+      yjsStore = port 'YjsStateStore' {
+        description 'The saved Yjs state of each document.'
+      }
+      collabContent = port 'Collaborative content' {
+        summary 'Reads or changes a document somebody may have open.'
+        description '''
+          CollaborativeContentReader, Editor, Writer, WritebackFlusher and
+          StructuredCollaborativeEditor: how a use case reads or changes a
+          document somebody may have open.
+        '''
+      }
+      extensionSource = port 'PdfExtensionSourcePort' {
+        description 'The PDF converter extensions an administrator installed.'
+      }
+      regexEngine = port 'RegexEngine' {
+        description 'Searches with a pattern a user wrote, in linear time.'
+      }
+      cloneRegistry = port 'ActiveCloneRegistry' {
+        description 'Keeps each user to one clone at a time.'
+      }
+      credentialServices = port 'Password and token services' {
+        summary 'Hashes and checks passwords, makes tokens.'
+        description 'PasswordHasher, BreachChecker, CommonPasswordChecker, TokenGenerator.'
+      }
+      notifiers = port 'EmailSender and notifiers' {
+        summary 'Verification, invitation and reset mail.'
+        description 'Password reset, email change, email verification and invitation mail.'
+      }
+
+      gitOperations = port 'GitOperationRepository' {
+        summary 'The work queue, and one active operation per project.'
+        description '''
+          The work queue and the project's write lock in one: at most one
+          active operation per project. Owns the legal state transitions.
+        '''
+      }
+      gitCredentials = port 'GitCredentialStore' {
+        #credentials
+        description 'The access token of each connection, encrypted at rest.'
+      }
+      gitRunner = port 'GitCommandRunner' {
+        summary 'Everything git does.'
+        description 'Everything git does, split into GitReadPort, GitMutationPort and GitRemotePort.'
+      }
+      conflictStages = port 'ConflictStageStore' {
+        summary 'Conflicting versions, and what an undo returns to.'
+        description 'The versions of a conflicting file, and the snapshot an undo returns to.'
+      }
+      gitMonitor = port 'GitContentChangeMonitor' {
+        description 'Whether git is changing a project right now.'
+      }
+      webhookRegistrar = port 'RepositoryWebhookRegistrar' {
+        summary 'Registers and deletes a push webhook.'
+        description 'Registers and deletes a push webhook on the git host. RepositoryWebhookDeregistrar is its delete-only counterpart for the API.'
+      }
+      webhookAdapter = port 'WebhookProviderAdapter' {
+        #trust-boundary
+        summary 'Verifies and parses a webhook delivery.'
+        description 'Verifies the signature of a webhook delivery and parses it, one per provider.'
+      }
+
+      ucAuth -> userRepos
+      ucAuth -> tokenRepos
+      ucAuth -> adminRepos
+      ucAuth -> credentialServices
+      ucAuth -> notifiers
+      ucAdmin -> userRepos
+      ucAdmin -> adminRepos
+      ucSettings -> userRepos
+      ucSettings -> adminRepos
+      ucSettings -> projectRepos
+      ucProject -> projectRepos
+      ucProject -> fileTreeRepos
+      ucProject -> grammarRepos
+      ucProject -> gitRepos
+      ucProject -> fileStore
+      ucProject -> yjsStore
+      ucProject -> collabContent
+      ucProject -> cloneRegistry
+      ucProject -> extensionSource
+      ucMembers -> projectRepos
+      ucFileTree -> projectRepos
+      ucFileTree -> fileTreeRepos
+      ucFileTree -> fileStore
+      ucFileTree -> yjsStore
+      ucFileTree -> collabContent
+      ucContent -> projectRepos
+      ucContent -> fileTreeRepos
+      ucContent -> adminRepos
+      ucContent -> fileStore
+      ucContent -> collabContent
+      ucContent -> regexEngine
+      ucContent -> gitOperations 'refuses a room while git holds the project'
+      ucReview -> reviewRepos
+      ucGrammar -> grammarRepos
+      ucGrammar -> fileTreeRepos
+
+      ucGit -> gitRunner
+      ucGit -> gitOperations
+      ucGit -> gitRepos
+      ucGit -> gitCredentials
+      ucGit -> conflictStages
+      ucGit -> webhookRegistrar
+      ucGit -> webhookAdapter
+      ucGit -> projectRepos
+      ucGit -> fileTreeRepos
+      ucGit -> userRepos
+      ucGit -> fileStore
+      ucGit -> collabContent
+    }
+
+    // ------------------------------------------------------------ contracts --
+
+    shared = package 'shared' {
+      #ring-contracts
+      technology 'TypeScript, zod'
+      style {
+        color contracts
+      }
+      summary 'DTOs, schemas and wire constants. Safe for a browser.'
+      description '''
+        What crosses a process boundary: DTOs, zod schemas, room names and wire
+        constants. The browser imports it, so it may never import the domain. A
+        value the domain owns is mirrored here, and a test holds the two equal.
+      '''
+    }
+
+    // ------------------------------------------------------- infrastructure --
+
+    infrastructure = package 'infrastructure' {
+      #ring-adapters
+      technology 'Prisma, argon2, RE2, Nodemailer'
+      summary 'Implements the domain ports.'
+      description '''
+        Implements the domain ports. Catches whatever the outside throws and
+        turns it into a domain error.
+      '''
+
+      prismaRepos = adapter 'Prisma repositories' {
+        summary 'One class per repository port.'
+        description 'One class per repository port, under persistence/.'
+      }
+      prismaGitOperations = adapter 'PrismaGitOperationRepository' {
+        summary 'One active operation per project, held by an index.'
+        description '''
+          A partial unique index keeps one active operation per project, and a
+          lease row guards callers that hold no operation. Wrapped by
+          BackgroundFetchYieldingGitOperationRepository, so a member's action
+          does not wait for a background refresh that has not started.
+        '''
+      }
+      prismaGitCredentials = adapter 'PrismaGitCredentialStore' {
+        #credentials
+        description 'Encrypts with a key of its own, never the session key.'
+      }
+      prismaGitMonitor = adapter 'PrismaGitContentChangeMonitor' {
+        summary 'Sees a running operation in the queue.'
+      }
+      filesystemStore = adapter 'FilesystemProjectFileStore' {
+        summary 'Files under the storage root.'
+      }
+      filesystemYjs = adapter 'FilesystemYjsStateStore' {
+        summary 'State files under the storage root.'
+      }
+      filesystemExtensions = adapter 'FilesystemPdfExtensionSource' {
+        description 'Scans the extension folder, within limits set in the configuration.'
+      }
+      collabClients = adapter 'HTTP collaborative editors' {
+        description 'HttpCollaborativeContentEditor and HttpStructuredCollaborativeEditor.'
+      }
+      workerDeregistrar = adapter 'Webhook deregistrar' {
+        summary 'Asks the worker to delete a webhook.'
+        description 'GitWorkerRepositoryWebhookDeregistrar. Asks the worker to delete a webhook, because the API may not call a git host.'
+      }
+      gitWorkerClient = module 'HttpGitWorkerClient' {
+        summary 'The client for the git worker. Not a port.'
+        description 'The client for the git worker. Its interface is declared here rather than in the domain, so it is not a port.'
+      }
+      webhookVerifiers = adapter 'git-webhooks' {
+        #trust-boundary
+        summary 'One verifier and parser per provider.'
+        description 'One verifier and parser per provider. The signature covers the raw bytes.'
+      }
+      re2 = adapter 'Re2RegexEngine' {
+        summary 'Linear-time regular expressions.'
+      }
+      cloneRegistryAdapter = adapter 'InMemoryActiveCloneRegistry' {
+        description 'Counts within one API process.'
+      }
+      authServices = adapter 'Argon2, HIBP, common passwords, tokens' {
+        summary 'Passwords and tokens.'
+      }
+      mail = adapter 'NodemailerEmailSender and SMTP notifiers' {
+        summary 'Sends through SMTP.'
+      }
+
+      workerDeregistrar -> gitWorkerClient 'calls the worker with'
+
+      prismaRepos -[implements]-> domain.projectRepos 'implements'
+      prismaRepos -[implements]-> domain.fileTreeRepos 'implements'
+      prismaRepos -[implements]-> domain.userRepos 'implements'
+      prismaRepos -[implements]-> domain.tokenRepos 'implements'
+      prismaRepos -[implements]-> domain.adminRepos 'implements'
+      prismaRepos -[implements]-> domain.reviewRepos 'implements'
+      prismaRepos -[implements]-> domain.grammarRepos 'implements'
+      prismaRepos -[implements]-> domain.gitRepos 'implements'
+      prismaGitOperations -[implements]-> domain.gitOperations 'implements'
+      prismaGitCredentials -[implements]-> domain.gitCredentials 'implements'
+      prismaGitMonitor -[implements]-> domain.gitMonitor 'implements'
+      filesystemStore -[implements]-> domain.fileStore 'implements'
+      filesystemYjs -[implements]-> domain.yjsStore 'implements'
+      filesystemExtensions -[implements]-> domain.extensionSource 'implements'
+      collabClients -[implements]-> domain.collabContent 'implements'
+      workerDeregistrar -[implements]-> domain.webhookRegistrar 'implements'
+      webhookVerifiers -[implements]-> domain.webhookAdapter 'implements'
+      re2 -[implements]-> domain.regexEngine 'implements'
+      cloneRegistryAdapter -[implements]-> domain.cloneRegistry 'implements'
+      authServices -[implements]-> domain.credentialServices 'implements'
+      mail -[implements]-> domain.notifiers 'implements'
+    }
+
+    db = package 'db' {
+      #ring-adapters #unguarded
+      technology 'Prisma'
+      summary 'The schema and the committed migrations.'
+      description '''
+        The schema and the committed migrations. Development pushes the schema;
+        production applies only the migrations, so a schema change without one
+        never reaches it.
+      '''
+    }
+
+    testing = package 'testing' {
+      #ring-tooling #unguarded
+      technology 'Testcontainers'
+      style {
+        color tooling
+      }
+      summary 'Starts a real PostgreSQL for tests.'
+      description 'Starts a real PostgreSQL for integration tests.'
+    }
+
+    // ----------------------------------------------------------- PDF engine --
+
+    asciidocPdf = package 'asciidoc-pdf' {
+      #ring-adapters
+      technology 'ruby.wasm, Asciidoctor PDF'
+      summary 'Turns a project into a PDF inside the browser.'
+      description '''
+        Turns a project into a PDF inside the browser. Knows nothing of the
+        app: the worker that hosts it supplies the include assembler, the
+        rendering shims and the sandbox check.
+      '''
+
+      protocol = module 'protocol' {
+        description 'The messages between the page and the worker.'
+      }
+      pipeline = module 'pipeline' {
+        summary 'The stages before conversion, in a fixed order.'
+        description '''
+          The stages before conversion, in a fixed order: include-resolve,
+          citations, diagrams-math, image-guard, mount-assets.
+        '''
+      }
+      enginePorts = module 'ports' {
+        description 'IncludeAssembler and RenderShim, which the host implements.'
+      }
+      extensions = module 'extensions' {
+        description 'Mounts the converter extensions a project selected.'
+      }
+      vfs = module 'vfs' {
+        description 'Writes the project snapshot into the virtual filesystem.'
+      }
+      convert = module 'convert' {
+        description 'Runs Asciidoctor PDF and normalises the result.'
+      }
+      vm = module 'vm' {
+        description 'A Ruby VM on WebAssembly behind a WASI bridge.'
+      }
+
+      pipeline -> enginePorts 'resolves includes, diagrams and maths through'
+      vfs -> vm 'writes files into'
+      extensions -> vm 'mounts sources into'
+      convert -> vm 'runs Asciidoctor PDF in'
+    }
+
+    // ---------------------------------------------- the dependency rule ----
+    //
+    // `depends` is what a package.json declares in `dependencies`, and
+    // `devdepends` what it declares only in `devDependencies`.
+    // `onion.config.json` says what each layer may import, and
+    // `scripts/ci/architecture-guard.mjs` fails the build on anything else. The
+    // elements tagged `unguarded` are not layers in that file.
+
+    domain -[depends]-> asciidocCore
+    domain -[depends]-> primitives
+
+    shared -[depends]-> asciidocCore
+    shared -[depends]-> primitives
+
+    asciidocPdf -[depends]-> asciidocCore
+
+    infrastructure -[depends]-> domain
+    infrastructure -[depends]-> shared
+    infrastructure -[depends]-> db
+
+    asciidocollab.api -[depends]-> domain
+    asciidocollab.api -[depends]-> infrastructure
+    asciidocollab.api -[depends]-> shared
+    asciidocollab.api -[depends]-> primitives
+    asciidocollab.api -[depends]-> db
+
+    asciidocollab.collab -[depends]-> domain
+    asciidocollab.collab -[depends]-> infrastructure
+    asciidocollab.collab -[depends]-> shared
+    asciidocollab.collab -[depends]-> db
+
+    asciidocollab.gitWorker -[depends]-> domain
+    asciidocollab.gitWorker -[depends]-> infrastructure
+    asciidocollab.gitWorker -[depends]-> shared
+    asciidocollab.gitWorker -[depends]-> db
+
+    asciidocollab.web -[depends]-> shared
+    asciidocollab.web -[depends]-> asciidocCore
+    asciidocollab.web -[depends]-> asciidocPdf
+    asciidocollab.web -[depends]-> primitives
+
+    testing -[depends]-> db
+
+    asciidocollab.api -[devdepends]-> asciidocCore 'tests only'
+    asciidocollab.api -[devdepends]-> testing 'tests only'
+    asciidocollab.collab -[devdepends]-> testing 'tests only'
+    infrastructure -[devdepends]-> testing 'tests only'
+    asciidocPdf -[devdepends]-> shared 'tests only'
+  }
+
+  // --------------------------------------------- adapters to the outside --
+
+  asciidocollab.infrastructure.prismaRepos -[calls]-> asciidocollab.postgres 'reads and writes'
+  asciidocollab.infrastructure.prismaGitOperations -[calls]-> asciidocollab.postgres 'queues, claims and locks in'
+  asciidocollab.infrastructure.prismaGitCredentials -[calls]-> asciidocollab.postgres 'stores encrypted tokens in'
+  asciidocollab.infrastructure.prismaGitMonitor -[calls]-> asciidocollab.postgres 'looks for a running operation in'
+  asciidocollab.infrastructure.filesystemStore -[calls]-> asciidocollab.projectStorage 'reads and writes files in'
+  asciidocollab.infrastructure.filesystemYjs -[calls]-> asciidocollab.projectStorage 'reads and writes .yjs state in'
+  asciidocollab.infrastructure.filesystemExtensions -[calls]-> asciidocollab.extensionFolder 'scans'
+  asciidocollab.infrastructure.collabClients -[calls]-> asciidocollab.collab.editServer 'reads and edits live documents through'
+  asciidocollab.infrastructure.gitWorkerClient -[calls]-> asciidocollab.gitWorker.rpcServer 'calls'
+  asciidocollab.infrastructure.authServices -[calls]-> hibp 'checks new passwords with'
+  asciidocollab.infrastructure.mail -[calls]-> smtp 'sends mail through'
+}

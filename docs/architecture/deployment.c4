@@ -1,0 +1,99 @@
+// The production stack in `docker/docker-compose.prod.yml`: one Docker host,
+// one public entrance.
+//
+// The egress proxy is drawn because the repository documents one, but the
+// compose file does not start it. `docker/git-worker-egress-policy.md` holds the
+// fragment to add.
+
+deployment {
+
+  device member 'Member\'s device' {
+    description 'A browser. Rendering and PDF conversion happen here.'
+    app = instanceOf asciidocollab.web.browser
+  }
+
+  host prod 'Docker host' {
+
+    network edgeNet 'Network: edge' {
+      description 'Has a route out.'
+
+      container caddy 'caddy' {
+        technology 'Caddy 2, ports 80 and 443'
+        summary 'The only published ports. Ends TLS, routes by path.'
+        description 'The only container that publishes a port. Ends TLS, sets the security headers, and sends /api, /auth, /admin and /projects to the API, /collab to the collaboration server and the rest to the web server. Also goes out for its certificate, unless told to sign its own.'
+      }
+      container webContainer 'web' {
+        technology 'port 3000'
+        instanceOf asciidocollab.web.server
+      }
+    }
+
+    network bothNets 'Networks: edge and backend' {
+      container apiContainer 'api' {
+        technology 'ports 4000 and 4001'
+        instanceOf asciidocollab.api
+      }
+      container collabContainer 'collab' {
+        technology 'ports 4002 and 4003'
+        instanceOf asciidocollab.collab
+      }
+    }
+
+    network backendNet 'Network: backend' {
+      description 'Internal: no route in or out.'
+
+      container postgresContainer 'postgres' {
+        instanceOf asciidocollab.postgres
+      }
+      container migrate 'migrate' {
+        technology 'prisma migrate deploy'
+        description 'Runs once per deployment, before api, collab and git-worker start.'
+      }
+    }
+
+    network gitNets 'Networks: backend and git-egress' {
+      description 'The git worker has its own way out and takes nothing from outside.'
+
+      container gitWorkerContainer 'git-worker' {
+        technology 'port 4010'
+        instanceOf asciidocollab.gitWorker
+      }
+      container egressProxy 'git-egress-proxy' {
+        #operator-supplied
+        technology 'Squid'
+        summary 'Optional. Not in the compose file.'
+        description 'The network half of the egress allowlist, for whoever deploys the stack to add. The worker checks every host itself either way.'
+      }
+      volume conflictVolume 'git_worker_data' {
+        instanceOf asciidocollab.conflictStore
+      }
+    }
+
+    volume storageVolume 'project_storage' {
+      instanceOf asciidocollab.projectStorage
+    }
+    volume extensionMount 'pdf-extensions, read-only' {
+      instanceOf asciidocollab.extensionFolder
+    }
+
+    edgeNet.caddy -> edgeNet.webContainer 'everything else'
+    edgeNet.caddy -> bothNets.apiContainer 'API paths'
+    edgeNet.caddy -> bothNets.collabContainer '/collab, as a WebSocket'
+    backendNet.migrate -> backendNet.postgresContainer 'applies migrations to'
+    gitNets.gitWorkerContainer -> gitNets.egressProxy 'goes out through, if added'
+  }
+
+  outside internet 'Internet or company network' {
+    git = instanceOf gitHost
+    mail = instanceOf smtp
+    breaches = instanceOf hibp
+  }
+
+  member -> prod.edgeNet.caddy 'HTTPS and WSS'
+  prod.gitNets.gitWorkerContainer -> internet.git 'git and webhook management'
+  prod.gitNets.egressProxy -> internet.git 'allowlisted hosts only'
+  prod.bothNets.apiContainer -> internet.git 'OAuth code exchange'
+  prod.bothNets.apiContainer -> internet.mail 'SMTP'
+  prod.bothNets.apiContainer -> internet.breaches 'password checks'
+  internet.git -> prod.edgeNet.caddy 'push webhooks'
+}

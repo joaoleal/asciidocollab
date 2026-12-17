@@ -1,0 +1,15 @@
+{
+  "$schema": "https://likec4.dev/schemas/config.json",
+  "name": "asciidocollab",
+  "title": "AsciiDoCollab architecture",
+  "styles": {
+    "defaults": {
+      "relationship": {
+        "line": "solid"
+      },
+      "view": {
+        "routing": "ortho"
+      }
+    }
+  }
+}

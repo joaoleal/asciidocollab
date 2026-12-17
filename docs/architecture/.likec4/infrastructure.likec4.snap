@@ -1,0 +1,1321 @@
+{
+  "_type": "element",
+  "tags": null,
+  "links": null,
+  "_stage": "layouted",
+  "sourcePath": "views.c4",
+  "description": {
+    "md": "Each adapter that talks to something outside its process. The other three,\nfor regular expressions, webhook signatures and the clone registry, only\ncompute, and are in the view of the ports."
+  },
+  "title": "Level 3 — What the infrastructure adapters reach",
+  "id": "infrastructure",
+  "routing": "ortho",
+  "autoLayout": {
+    "direction": "LR",
+    "nodeSep": 24,
+    "rankSep": 200
+  },
+  "notation": {
+    "nodes": [
+      {
+        "title": "Adapter: implements a port",
+        "shape": "component",
+        "color": "translation",
+        "kinds": [
+          "adapter"
+        ]
+      },
+      {
+        "title": "Where state lives",
+        "shape": "cylinder",
+        "color": "state",
+        "kinds": [
+          "store"
+        ]
+      },
+      {
+        "title": "App (apps/*)",
+        "shape": "rectangle",
+        "color": "delivery",
+        "kinds": [
+          "app"
+        ]
+      },
+      {
+        "title": "Module",
+        "shape": "rectangle",
+        "color": "quiet",
+        "kinds": [
+          "module"
+        ]
+      },
+      {
+        "title": "Outside this repository",
+        "shape": "rectangle",
+        "color": "gray",
+        "kinds": [
+          "external"
+        ]
+      },
+      {
+        "title": "Package (packages/*)",
+        "shape": "rectangle",
+        "color": "translation",
+        "kinds": [
+          "package"
+        ]
+      }
+    ]
+  },
+  "hash": "DW1acPT1-IT0wOJjrBl9dS7gmbglKaq-Rvx0106dO0Y",
+  "bounds": {
+    "x": -170,
+    "y": -140,
+    "width": 2200,
+    "height": 1580
+  },
+  "nodes": [
+    {
+      "id": "asciidocollab.infrastructure",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.infrastructure.workerDeregistrar",
+        "asciidocollab.infrastructure.prismaRepos",
+        "asciidocollab.infrastructure.prismaGitOperations",
+        "asciidocollab.infrastructure.prismaGitCredentials",
+        "asciidocollab.infrastructure.prismaGitMonitor",
+        "asciidocollab.infrastructure.filesystemStore",
+        "asciidocollab.infrastructure.filesystemYjs",
+        "asciidocollab.infrastructure.filesystemExtensions",
+        "asciidocollab.infrastructure.collabClients",
+        "asciidocollab.infrastructure.authServices",
+        "asciidocollab.infrastructure.mail",
+        "asciidocollab.infrastructure.gitWorkerClient"
+      ],
+      "inEdges": [],
+      "outEdges": [
+        "remuon",
+        "rwhpf4",
+        "19f92ge",
+        "1rajinu",
+        "1kfumtv",
+        "10w96cs",
+        "16ynllx",
+        "xbd9l",
+        "1o1tk4a",
+        "pwj0t",
+        "1wgtiy3"
+      ],
+      "title": "infrastructure",
+      "modelRef": "asciidocollab.infrastructure",
+      "shape": "rectangle",
+      "color": "translation",
+      "style": {
+        "opacity": 12,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Implements the domain ports."
+      },
+      "tags": [
+        "ring-adapters"
+      ],
+      "notation": "Package (packages/*)",
+      "technology": "Prisma, argon2, RE2, Nodemailer",
+      "kind": "package",
+      "depth": 1,
+      "x": 430,
+      "y": -130,
+      "width": 1020,
+      "height": 1560,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 105,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.workerDeregistrar",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "qk8313"
+      ],
+      "title": "Webhook deregistrar",
+      "modelRef": "asciidocollab.infrastructure.workerDeregistrar",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Asks the worker to delete a webhook."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 1080,
+      "y": 180,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 63,
+        "y": 69,
+        "width": 203,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.prismaRepos",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "remuon"
+      ],
+      "title": "Prisma repositories",
+      "modelRef": "asciidocollab.infrastructure.prismaRepos",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "One class per repository port."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 460,
+      "y": -80,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 84,
+        "y": 69,
+        "width": 161,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.prismaGitOperations",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "rwhpf4"
+      ],
+      "title": "PrismaGitOperationRepository",
+      "modelRef": "asciidocollab.infrastructure.prismaGitOperations",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "One active operation per project, held by an index."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 460,
+      "y": 180,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 47,
+        "y": 62,
+        "width": 237,
+        "height": 54
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.prismaGitCredentials",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "19f92ge"
+      ],
+      "title": "PrismaGitCredentialStore",
+      "modelRef": "asciidocollab.infrastructure.prismaGitCredentials",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Encrypts with a key of its own, never the session key."
+      },
+      "tags": [
+        "credentials"
+      ],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 460,
+      "y": 440,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 34,
+        "y": 62,
+        "width": 262,
+        "height": 54
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.prismaGitMonitor",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1rajinu"
+      ],
+      "title": "PrismaGitContentChangeMonitor",
+      "modelRef": "asciidocollab.infrastructure.prismaGitMonitor",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Sees a running operation in the queue."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 460,
+      "y": 700,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 45,
+        "y": 69,
+        "width": 240,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.filesystemStore",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1kfumtv"
+      ],
+      "title": "FilesystemProjectFileStore",
+      "modelRef": "asciidocollab.infrastructure.filesystemStore",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Files under the storage root."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 460,
+      "y": 960,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 68,
+        "y": 69,
+        "width": 194,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.filesystemYjs",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "10w96cs"
+      ],
+      "title": "FilesystemYjsStateStore",
+      "modelRef": "asciidocollab.infrastructure.filesystemYjs",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "State files under the storage root."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 460,
+      "y": 1220,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 74,
+        "y": 69,
+        "width": 181,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.filesystemExtensions",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "16ynllx"
+      ],
+      "title": "FilesystemPdfExtensionSource",
+      "modelRef": "asciidocollab.infrastructure.filesystemExtensions",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Scans the extension folder, within limits set in the configuration."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 1080,
+      "y": 1220,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 42,
+        "y": 62,
+        "width": 245,
+        "height": 54
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.collabClients",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "xbd9l"
+      ],
+      "title": "HTTP collaborative editors",
+      "modelRef": "asciidocollab.infrastructure.collabClients",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "HttpCollaborativeContentEditor and HttpStructuredCollaborativeEditor."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 1080,
+      "y": -80,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 69,
+        "y": 62,
+        "width": 193,
+        "height": 54
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.authServices",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "pwj0t"
+      ],
+      "title": "Argon2, HIBP, common passwords, tokens",
+      "modelRef": "asciidocollab.infrastructure.authServices",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Passwords and tokens."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 1080,
+      "y": 700,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 79,
+        "y": 60,
+        "width": 172,
+        "height": 58
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.mail",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1wgtiy3"
+      ],
+      "title": "NodemailerEmailSender and SMTP notifiers",
+      "modelRef": "asciidocollab.infrastructure.mail",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Sends through SMTP."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 1080,
+      "y": 960,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 76,
+        "y": 60,
+        "width": 177,
+        "height": 58
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.gitWorkerClient",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "qk8313"
+      ],
+      "outEdges": [
+        "1o1tk4a"
+      ],
+      "title": "HttpGitWorkerClient",
+      "modelRef": "asciidocollab.infrastructure.gitWorkerClient",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "The client for the git worker. Not a port."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 1080,
+      "y": 440,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 54,
+        "y": 69,
+        "width": 211,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.postgres",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "remuon",
+        "rwhpf4",
+        "19f92ge",
+        "1rajinu"
+      ],
+      "outEdges": [],
+      "title": "PostgreSQL",
+      "modelRef": "asciidocollab.postgres",
+      "shape": "cylinder",
+      "color": "state",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Users, projects, sessions and the git work queue."
+      },
+      "tags": [],
+      "notation": "Where state lives",
+      "technology": "PostgreSQL 18",
+      "kind": "store",
+      "x": -160,
+      "y": 300,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 27,
+        "y": 61,
+        "width": 265,
+        "height": 56
+      }
+    },
+    {
+      "id": "asciidocollab.projectStorage",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "1kfumtv",
+        "10w96cs"
+      ],
+      "outEdges": [],
+      "title": "Project storage",
+      "modelRef": "asciidocollab.projectStorage",
+      "shape": "cylinder",
+      "color": "state",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Project files, which are also the git working tree, and Yjs state."
+      },
+      "tags": [],
+      "notation": "Where state lives",
+      "technology": "Filesystem",
+      "kind": "store",
+      "x": -160,
+      "y": 1080,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 31,
+        "y": 53,
+        "width": 257,
+        "height": 71
+      }
+    },
+    {
+      "id": "asciidocollab.extensionFolder",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "16ynllx"
+      ],
+      "outEdges": [],
+      "title": "PDF extension folder",
+      "modelRef": "asciidocollab.extensionFolder",
+      "shape": "cylinder",
+      "color": "state",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Converter extensions an administrator installed."
+      },
+      "tags": [],
+      "notation": "Where state lives",
+      "technology": "Filesystem, read-only",
+      "kind": "store",
+      "x": 1700,
+      "y": 1220,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 31,
+        "y": 61,
+        "width": 257,
+        "height": 56
+      }
+    },
+    {
+      "id": "asciidocollab.collab",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "xbd9l"
+      ],
+      "outEdges": [],
+      "title": "collab",
+      "modelRef": "asciidocollab.collab",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "The source of truth for a document while it is open."
+      },
+      "tags": [
+        "ring-delivery"
+      ],
+      "notation": "App (apps/*)",
+      "technology": "Hocuspocus 4, Yjs, Node.js",
+      "kind": "app",
+      "x": 1700,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 23,
+        "y": 61,
+        "width": 273,
+        "height": 56
+      }
+    },
+    {
+      "id": "hibp",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "pwj0t"
+      ],
+      "outEdges": [],
+      "title": "Have I Been Pwned",
+      "modelRef": "hibp",
+      "shape": "rectangle",
+      "color": "gray",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Says whether a password appeared in a breach."
+      },
+      "tags": [],
+      "notation": "Outside this repository",
+      "technology": "HTTPS",
+      "kind": "external",
+      "x": 1700,
+      "y": 700,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 29,
+        "y": 61,
+        "width": 261,
+        "height": 56
+      }
+    },
+    {
+      "id": "smtp",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "1wgtiy3"
+      ],
+      "outEdges": [],
+      "title": "Mail server",
+      "modelRef": "smtp",
+      "shape": "rectangle",
+      "color": "gray",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Delivers verification, invitation and password reset mail."
+      },
+      "tags": [],
+      "notation": "Outside this repository",
+      "technology": "SMTP",
+      "kind": "external",
+      "x": 1700,
+      "y": 960,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 25,
+        "y": 53,
+        "width": 270,
+        "height": 71
+      }
+    },
+    {
+      "id": "asciidocollab.gitWorker",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "1o1tk4a"
+      ],
+      "outEdges": [],
+      "title": "git-worker",
+      "modelRef": "asciidocollab.gitWorker",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "The only process that runs git."
+      },
+      "tags": [
+        "ring-delivery",
+        "unguarded",
+        "operator-supplied"
+      ],
+      "notation": "App (apps/*)",
+      "technology": "Node.js, git, git-lfs",
+      "kind": "app",
+      "x": 1700,
+      "y": 440,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 78,
+        "y": 61,
+        "width": 165,
+        "height": 56
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "qk8313",
+      "source": "asciidocollab.infrastructure.workerDeregistrar",
+      "target": "asciidocollab.infrastructure.gitWorkerClient",
+      "label": "calls the worker with",
+      "points": [
+        [
+          1240,
+          360
+        ],
+        [
+          1240,
+          360
+        ],
+        [
+          1240,
+          432
+        ],
+        [
+          1240,
+          432
+        ]
+      ],
+      "labelBBox": {
+        "x": 1092,
+        "y": 388,
+        "width": 143,
+        "height": 25
+      },
+      "parent": "asciidocollab.infrastructure",
+      "relations": [
+        "n4iyx8"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "remuon",
+      "source": "asciidocollab.infrastructure.prismaRepos",
+      "target": "asciidocollab.postgres",
+      "label": "reads and writes",
+      "points": [
+        [
+          460,
+          80
+        ],
+        [
+          460,
+          80
+        ],
+        [
+          140,
+          80
+        ],
+        [
+          140,
+          80
+        ],
+        [
+          140,
+          80
+        ],
+        [
+          140,
+          292
+        ],
+        [
+          140,
+          292
+        ]
+      ],
+      "labelBBox": {
+        "x": 242,
+        "y": 52,
+        "width": 117,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1davxml"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "rwhpf4",
+      "source": "asciidocollab.infrastructure.prismaGitOperations",
+      "target": "asciidocollab.postgres",
+      "label": "queues, claims and locks in",
+      "points": [
+        [
+          460,
+          340
+        ],
+        [
+          460,
+          340
+        ],
+        [
+          168,
+          340
+        ],
+        [
+          168,
+          340
+        ]
+      ],
+      "labelBBox": {
+        "x": 226,
+        "y": 312,
+        "width": 184,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "4r6qjd"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "19f92ge",
+      "source": "asciidocollab.infrastructure.prismaGitCredentials",
+      "target": "asciidocollab.postgres",
+      "label": "stores encrypted tokens in",
+      "points": [
+        [
+          460,
+          460
+        ],
+        [
+          460,
+          460
+        ],
+        [
+          168,
+          460
+        ],
+        [
+          168,
+          460
+        ]
+      ],
+      "labelBBox": {
+        "x": 229,
+        "y": 432,
+        "width": 179,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "m5wf9i"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "1rajinu",
+      "source": "asciidocollab.infrastructure.prismaGitMonitor",
+      "target": "asciidocollab.postgres",
+      "label": "looks for a running operation in",
+      "points": [
+        [
+          460,
+          720
+        ],
+        [
+          460,
+          720
+        ],
+        [
+          140,
+          720
+        ],
+        [
+          140,
+          720
+        ],
+        [
+          140,
+          720
+        ],
+        [
+          140,
+          488
+        ],
+        [
+          140,
+          488
+        ]
+      ],
+      "labelBBox": {
+        "x": 197,
+        "y": 692,
+        "width": 207,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "yu53cl"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "1kfumtv",
+      "source": "asciidocollab.infrastructure.filesystemStore",
+      "target": "asciidocollab.projectStorage",
+      "label": "reads and writes files in",
+      "points": [
+        [
+          460,
+          1120
+        ],
+        [
+          460,
+          1120
+        ],
+        [
+          168,
+          1120
+        ],
+        [
+          168,
+          1120
+        ]
+      ],
+      "labelBBox": {
+        "x": 238,
+        "y": 1092,
+        "width": 161,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "ysgal"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "10w96cs",
+      "source": "asciidocollab.infrastructure.filesystemYjs",
+      "target": "asciidocollab.projectStorage",
+      "label": "reads and writes .yjs state in",
+      "points": [
+        [
+          460,
+          1240
+        ],
+        [
+          460,
+          1240
+        ],
+        [
+          168,
+          1240
+        ],
+        [
+          168,
+          1240
+        ]
+      ],
+      "labelBBox": {
+        "x": 223,
+        "y": 1212,
+        "width": 190,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "19h0e69"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "16ynllx",
+      "source": "asciidocollab.infrastructure.filesystemExtensions",
+      "target": "asciidocollab.extensionFolder",
+      "label": "scans",
+      "points": [
+        [
+          1410,
+          1300
+        ],
+        [
+          1410,
+          1300
+        ],
+        [
+          1692,
+          1300
+        ],
+        [
+          1692,
+          1300
+        ]
+      ],
+      "labelBBox": {
+        "x": 1526,
+        "y": 1272,
+        "width": 49,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1daqknd"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "xbd9l",
+      "source": "asciidocollab.infrastructure.collabClients",
+      "target": "asciidocollab.collab",
+      "label": "reads and edits live\ndocuments through",
+      "points": [
+        [
+          1410,
+          0
+        ],
+        [
+          1410,
+          0
+        ],
+        [
+          1692,
+          0
+        ],
+        [
+          1692,
+          0
+        ]
+      ],
+      "labelBBox": {
+        "x": 1483,
+        "y": -45,
+        "width": 135,
+        "height": 42
+      },
+      "parent": null,
+      "relations": [
+        "1ipedp9"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "1o1tk4a",
+      "source": "asciidocollab.infrastructure.gitWorkerClient",
+      "target": "asciidocollab.gitWorker",
+      "label": "calls",
+      "points": [
+        [
+          1400,
+          520
+        ],
+        [
+          1400,
+          520
+        ],
+        [
+          1692,
+          520
+        ],
+        [
+          1692,
+          520
+        ]
+      ],
+      "labelBBox": {
+        "x": 1530,
+        "y": 492,
+        "width": 41,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "15x4jv6"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "pwj0t",
+      "source": "asciidocollab.infrastructure.authServices",
+      "target": "hibp",
+      "label": "checks new passwords with",
+      "points": [
+        [
+          1410,
+          780
+        ],
+        [
+          1410,
+          780
+        ],
+        [
+          1692,
+          780
+        ],
+        [
+          1692,
+          780
+        ]
+      ],
+      "labelBBox": {
+        "x": 1457,
+        "y": 752,
+        "width": 187,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "k9xniv"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "1wgtiy3",
+      "source": "asciidocollab.infrastructure.mail",
+      "target": "smtp",
+      "label": "sends mail through",
+      "points": [
+        [
+          1410,
+          1040
+        ],
+        [
+          1410,
+          1040
+        ],
+        [
+          1692,
+          1040
+        ],
+        [
+          1692,
+          1040
+        ]
+      ],
+      "labelBBox": {
+        "x": 1484,
+        "y": 1012,
+        "width": 133,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1rajwr4"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    }
+  ],
+  "_layout": "manual"
+}

@@ -1,0 +1,1658 @@
+{
+  "_type": "deployment",
+  "tags": null,
+  "links": null,
+  "_stage": "layouted",
+  "sourcePath": "views.c4",
+  "description": {
+    "md": "One Docker host and one public entrance. The database sits on a network\nwith no route out. The lines are what comes in, what goes out to another\nservice, and the migration that has to finish first. How the apps call\neach other, and which uses which store, is in the container views.\n\nThe egress proxy, with a dashed border, is optional: the compose file does\nnot start it, and the git worker then reaches the git host directly."
+  },
+  "title": "Deployment — the production stack",
+  "id": "production",
+  "routing": "ortho",
+  "autoLayout": {
+    "direction": "TB"
+  },
+  "notation": {
+    "nodes": [
+      {
+        "title": "Container",
+        "shape": "rectangle",
+        "color": "gray",
+        "kinds": [
+          "container"
+        ]
+      },
+      {
+        "title": "Device",
+        "shape": "rectangle",
+        "color": "secondary",
+        "kinds": [
+          "device"
+        ]
+      },
+      {
+        "title": "Docker host",
+        "shape": "rectangle",
+        "color": "muted",
+        "kinds": [
+          "host"
+        ]
+      },
+      {
+        "title": "Docker network membership",
+        "shape": "rectangle",
+        "color": "delivery",
+        "kinds": [
+          "network"
+        ]
+      },
+      {
+        "title": "Outside the deployment",
+        "shape": "rectangle",
+        "color": "gray",
+        "kinds": [
+          "outside"
+        ]
+      }
+    ]
+  },
+  "hash": "MOj2RVdU3ETCTnYl0k4QqKczV1kXI4Edg4pOxcASqUc",
+  "bounds": {
+    "x": -200,
+    "y": -260,
+    "width": 3400,
+    "height": 1560
+  },
+  "nodes": [
+    {
+      "id": "prod",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "prod.bothNets",
+        "prod.gitNets",
+        "prod.backendNet",
+        "prod.edgeNet",
+        "prod.storageVolume.projectStorage",
+        "prod.extensionMount.extensionFolder"
+      ],
+      "inEdges": [
+        "1eysrgi",
+        "nkzofx"
+      ],
+      "outEdges": [
+        "1ar320o",
+        "1f6q6qz",
+        "4aukln",
+        "1xlpp8n",
+        "n48uxh"
+      ],
+      "deploymentRef": "prod",
+      "title": "Docker host",
+      "kind": "host",
+      "notation": "Docker host",
+      "color": "muted",
+      "shape": "rectangle",
+      "tags": [],
+      "style": {
+        "opacity": 8,
+        "size": "md"
+      },
+      "depth": 3,
+      "x": 570,
+      "y": -250,
+      "width": 2100,
+      "height": 1540,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 85,
+        "height": 15
+      }
+    },
+    {
+      "id": "prod.bothNets",
+      "parent": "prod",
+      "level": 1,
+      "children": [
+        "prod.bothNets.apiContainer",
+        "prod.bothNets.collabContainer"
+      ],
+      "inEdges": [
+        "1i200ux",
+        "1ge5qdq"
+      ],
+      "outEdges": [
+        "1ar320o",
+        "1f6q6qz",
+        "4aukln"
+      ],
+      "deploymentRef": "prod.bothNets",
+      "title": "Networks: edge and backend",
+      "kind": "network",
+      "notation": "Docker network membership",
+      "color": "delivery",
+      "shape": "rectangle",
+      "tags": [],
+      "style": {
+        "opacity": 8,
+        "size": "md"
+      },
+      "depth": 2,
+      "x": 1250,
+      "y": -190,
+      "width": 460,
+      "height": 700,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 191,
+        "height": 15
+      }
+    },
+    {
+      "id": "prod.gitNets",
+      "parent": "prod",
+      "level": 1,
+      "children": [
+        "prod.gitNets.gitWorkerContainer",
+        "prod.gitNets.conflictVolume.conflictStore",
+        "prod.gitNets.egressProxy"
+      ],
+      "inEdges": [],
+      "outEdges": [
+        "1xlpp8n",
+        "n48uxh"
+      ],
+      "deploymentRef": "prod.gitNets",
+      "title": "Networks: backend and git-egress",
+      "kind": "network",
+      "notation": "Docker network membership",
+      "color": "delivery",
+      "shape": "rectangle",
+      "description": {
+        "txt": "The git worker has its own way out and takes nothing from outside."
+      },
+      "tags": [],
+      "style": {
+        "opacity": 8,
+        "size": "md"
+      },
+      "depth": 2,
+      "x": 1810,
+      "y": 590,
+      "width": 820,
+      "height": 660,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 228,
+        "height": 15
+      }
+    },
+    {
+      "id": "member",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "member.app"
+      ],
+      "inEdges": [],
+      "outEdges": [
+        "1eysrgi"
+      ],
+      "deploymentRef": "member",
+      "title": "Member's device",
+      "kind": "device",
+      "notation": "Device",
+      "color": "secondary",
+      "shape": "rectangle",
+      "modelRef": "asciidocollab.web.browser",
+      "description": {
+        "txt": "A browser. Rendering and PDF conversion happen here."
+      },
+      "tags": [],
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "depth": 1,
+      "navigateTo": "browser",
+      "x": -190,
+      "y": -130,
+      "width": 380,
+      "height": 260,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 107,
+        "height": 15
+      }
+    },
+    {
+      "id": "prod.backendNet",
+      "parent": "prod",
+      "level": 1,
+      "children": [
+        "prod.backendNet.postgresContainer",
+        "prod.backendNet.migrate"
+      ],
+      "inEdges": [],
+      "outEdges": [],
+      "deploymentRef": "prod.backendNet",
+      "title": "Network: backend",
+      "kind": "network",
+      "notation": "Docker network membership",
+      "color": "delivery",
+      "shape": "rectangle",
+      "description": {
+        "txt": "Internal: no route in or out."
+      },
+      "tags": [],
+      "style": {
+        "opacity": 8,
+        "size": "md"
+      },
+      "depth": 2,
+      "x": 1250,
+      "y": 650,
+      "width": 460,
+      "height": 600,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 123,
+        "height": 15
+      }
+    },
+    {
+      "id": "member.app",
+      "parent": "member",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [],
+      "kind": "instance",
+      "title": "Browser application",
+      "description": {
+        "txt": "Where editing, preview and PDF conversion happen."
+      },
+      "technology": "React, CodeMirror 6, Yjs",
+      "tags": [],
+      "color": "delivery",
+      "shape": "rectangle",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "deploymentRef": "member.app",
+      "modelRef": "asciidocollab.web.browser",
+      "navigateTo": "browser",
+      "x": -160,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 50,
+        "y": 47,
+        "width": 220,
+        "height": 84
+      }
+    },
+    {
+      "id": "prod.edgeNet",
+      "parent": "prod",
+      "level": 1,
+      "children": [
+        "prod.edgeNet.webContainer",
+        "prod.edgeNet.caddy"
+      ],
+      "inEdges": [
+        "1eysrgi",
+        "nkzofx"
+      ],
+      "outEdges": [
+        "1i200ux",
+        "1ge5qdq"
+      ],
+      "deploymentRef": "prod.edgeNet",
+      "title": "Network: edge",
+      "kind": "network",
+      "notation": "Docker network membership",
+      "color": "delivery",
+      "shape": "rectangle",
+      "description": {
+        "txt": "Has a route out."
+      },
+      "tags": [],
+      "style": {
+        "opacity": 8,
+        "size": "md"
+      },
+      "depth": 2,
+      "x": 610,
+      "y": -130,
+      "width": 460,
+      "height": 720,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 99,
+        "height": 15
+      }
+    },
+    {
+      "id": "prod.edgeNet.webContainer",
+      "parent": "prod.edgeNet",
+      "level": 2,
+      "children": [
+        "prod.edgeNet.webContainer.server"
+      ],
+      "inEdges": [
+        "2p5pqo"
+      ],
+      "outEdges": [],
+      "deploymentRef": "prod.edgeNet.webContainer",
+      "title": "web",
+      "kind": "container",
+      "technology": "port 3000",
+      "notation": "Container",
+      "color": "gray",
+      "shape": "rectangle",
+      "modelRef": "asciidocollab.web.server",
+      "tags": [],
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "depth": 1,
+      "x": 650,
+      "y": 290,
+      "width": 380,
+      "height": 260,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 30,
+        "height": 15
+      }
+    },
+    {
+      "id": "prod.edgeNet.webContainer.server",
+      "parent": "prod.edgeNet.webContainer",
+      "level": 3,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [],
+      "kind": "instance",
+      "title": "Next.js server",
+      "description": {
+        "txt": "Serves the pages and checks the session."
+      },
+      "technology": "Next.js, Node.js",
+      "tags": [],
+      "color": "delivery",
+      "shape": "rectangle",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "deploymentRef": "prod.edgeNet.webContainer.server",
+      "modelRef": "asciidocollab.web.server",
+      "x": 680,
+      "y": 340,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 18,
+        "y": 55,
+        "width": 285,
+        "height": 67
+      }
+    },
+    {
+      "id": "prod.bothNets.apiContainer",
+      "parent": "prod.bothNets",
+      "level": 2,
+      "children": [
+        "prod.bothNets.apiContainer.api"
+      ],
+      "inEdges": [
+        "1i200ux"
+      ],
+      "outEdges": [
+        "1ar320o",
+        "1f6q6qz",
+        "4aukln"
+      ],
+      "deploymentRef": "prod.bothNets.apiContainer",
+      "title": "api",
+      "kind": "container",
+      "technology": "ports 4000 and 4001",
+      "notation": "Container",
+      "color": "gray",
+      "shape": "rectangle",
+      "modelRef": "asciidocollab.api",
+      "tags": [],
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "depth": 1,
+      "x": 1290,
+      "y": 210,
+      "width": 380,
+      "height": 260,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 22,
+        "height": 15
+      }
+    },
+    {
+      "id": "prod.bothNets.apiContainer.api",
+      "parent": "prod.bothNets.apiContainer",
+      "level": 3,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [],
+      "kind": "instance",
+      "title": "api",
+      "description": {
+        "txt": "REST API, event stream and sessions."
+      },
+      "technology": "Fastify, Node.js",
+      "tags": [
+        "ring-delivery"
+      ],
+      "color": "delivery",
+      "shape": "rectangle",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "deploymentRef": "prod.bothNets.apiContainer.api",
+      "modelRef": "asciidocollab.api",
+      "x": 1320,
+      "y": 260,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 28,
+        "y": 55,
+        "width": 263,
+        "height": 67
+      }
+    },
+    {
+      "id": "prod.bothNets.collabContainer",
+      "parent": "prod.bothNets",
+      "level": 2,
+      "children": [
+        "prod.bothNets.collabContainer.collab"
+      ],
+      "inEdges": [
+        "1ge5qdq"
+      ],
+      "outEdges": [],
+      "deploymentRef": "prod.bothNets.collabContainer",
+      "title": "collab",
+      "kind": "container",
+      "technology": "ports 4002 and 4003",
+      "notation": "Container",
+      "color": "gray",
+      "shape": "rectangle",
+      "modelRef": "asciidocollab.collab",
+      "tags": [],
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "depth": 1,
+      "x": 1290,
+      "y": -130,
+      "width": 380,
+      "height": 260,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 50,
+        "height": 15
+      }
+    },
+    {
+      "id": "prod.bothNets.collabContainer.collab",
+      "parent": "prod.bothNets.collabContainer",
+      "level": 3,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [],
+      "kind": "instance",
+      "title": "collab",
+      "description": {
+        "txt": "The source of truth for a document while it is open."
+      },
+      "technology": "Hocuspocus 4, Yjs, Node.js",
+      "tags": [
+        "ring-delivery"
+      ],
+      "color": "delivery",
+      "shape": "rectangle",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "deploymentRef": "prod.bothNets.collabContainer.collab",
+      "modelRef": "asciidocollab.collab",
+      "x": 1320,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 18,
+        "y": 46,
+        "width": 284,
+        "height": 85
+      }
+    },
+    {
+      "id": "prod.backendNet.postgresContainer",
+      "parent": "prod.backendNet",
+      "level": 2,
+      "children": [
+        "prod.backendNet.postgresContainer.postgres"
+      ],
+      "inEdges": [
+        "1n57kgx"
+      ],
+      "outEdges": [],
+      "deploymentRef": "prod.backendNet.postgresContainer",
+      "title": "postgres",
+      "kind": "container",
+      "notation": "Container",
+      "color": "gray",
+      "shape": "rectangle",
+      "modelRef": "asciidocollab.postgres",
+      "tags": [],
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "depth": 1,
+      "x": 1290,
+      "y": 950,
+      "width": 380,
+      "height": 260,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 65,
+        "height": 15
+      }
+    },
+    {
+      "id": "prod.backendNet.postgresContainer.postgres",
+      "parent": "prod.backendNet.postgresContainer",
+      "level": 3,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [],
+      "kind": "instance",
+      "title": "PostgreSQL",
+      "description": {
+        "txt": "Users, projects, sessions and the git work queue."
+      },
+      "technology": "PostgreSQL 18",
+      "tags": [],
+      "color": "state",
+      "shape": "cylinder",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "deploymentRef": "prod.backendNet.postgresContainer.postgres",
+      "modelRef": "asciidocollab.postgres",
+      "x": 1320,
+      "y": 1000,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 20,
+        "y": 47,
+        "width": 281,
+        "height": 84
+      }
+    },
+    {
+      "id": "prod.backendNet.migrate",
+      "parent": "prod.backendNet",
+      "level": 2,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1n57kgx"
+      ],
+      "deploymentRef": "prod.backendNet.migrate",
+      "title": "migrate",
+      "kind": "container",
+      "technology": "prisma migrate deploy",
+      "notation": "Container",
+      "color": "gray",
+      "shape": "rectangle",
+      "description": {
+        "txt": "Runs once per deployment, before api, collab and git-worker start."
+      },
+      "tags": [],
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "x": 1320,
+      "y": 700,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 29,
+        "y": 47,
+        "width": 262,
+        "height": 84
+      }
+    },
+    {
+      "id": "prod.gitNets.gitWorkerContainer",
+      "parent": "prod.gitNets",
+      "level": 2,
+      "children": [
+        "prod.gitNets.gitWorkerContainer.gitWorker"
+      ],
+      "inEdges": [],
+      "outEdges": [
+        "1o6d0em",
+        "1xlpp8n"
+      ],
+      "deploymentRef": "prod.gitNets.gitWorkerContainer",
+      "title": "git-worker",
+      "kind": "container",
+      "technology": "port 4010",
+      "notation": "Container",
+      "color": "gray",
+      "shape": "rectangle",
+      "modelRef": "asciidocollab.gitWorker",
+      "tags": [],
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "depth": 1,
+      "x": 1850,
+      "y": 650,
+      "width": 380,
+      "height": 260,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 76,
+        "height": 15
+      }
+    },
+    {
+      "id": "prod.gitNets.gitWorkerContainer.gitWorker",
+      "parent": "prod.gitNets.gitWorkerContainer",
+      "level": 3,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [],
+      "kind": "instance",
+      "title": "git-worker",
+      "description": {
+        "txt": "The only process that runs git."
+      },
+      "technology": "Node.js, git, git-lfs",
+      "tags": [
+        "ring-delivery",
+        "unguarded"
+      ],
+      "color": "delivery",
+      "shape": "rectangle",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "deploymentRef": "prod.gitNets.gitWorkerContainer.gitWorker",
+      "modelRef": "asciidocollab.gitWorker",
+      "x": 1880,
+      "y": 700,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 58,
+        "y": 56,
+        "width": 205,
+        "height": 66
+      }
+    },
+    {
+      "id": "prod.gitNets.conflictVolume.conflictStore",
+      "parent": "prod.gitNets",
+      "level": 2,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [],
+      "kind": "instance",
+      "title": "Conflict store",
+      "description": {
+        "txt": "Conflicting versions and undo snapshots."
+      },
+      "technology": "Filesystem",
+      "tags": [],
+      "color": "state",
+      "shape": "cylinder",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "deploymentRef": "prod.gitNets.conflictVolume.conflictStore",
+      "modelRef": "asciidocollab.conflictStore",
+      "x": 2280,
+      "y": 1040,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 21,
+        "y": 56,
+        "width": 278,
+        "height": 66
+      }
+    },
+    {
+      "id": "prod.gitNets.egressProxy",
+      "parent": "prod.gitNets",
+      "level": 2,
+      "children": [],
+      "inEdges": [
+        "1o6d0em"
+      ],
+      "outEdges": [
+        "n48uxh"
+      ],
+      "deploymentRef": "prod.gitNets.egressProxy",
+      "title": "git-egress-proxy",
+      "kind": "container",
+      "technology": "Squid",
+      "notation": "Container",
+      "color": "gray",
+      "shape": "rectangle",
+      "description": {
+        "txt": "Optional. Not in the compose file."
+      },
+      "tags": [
+        "operator-supplied"
+      ],
+      "style": {
+        "opacity": 12,
+        "size": "md",
+        "border": "dashed"
+      },
+      "x": 1880,
+      "y": 1040,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 48,
+        "y": 55,
+        "width": 225,
+        "height": 67
+      }
+    },
+    {
+      "id": "internet",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "internet.git",
+        "internet.mail",
+        "internet.breaches"
+      ],
+      "inEdges": [
+        "1ar320o",
+        "1f6q6qz",
+        "4aukln",
+        "1xlpp8n",
+        "n48uxh"
+      ],
+      "outEdges": [
+        "nkzofx"
+      ],
+      "deploymentRef": "internet",
+      "title": "Internet or company network",
+      "kind": "outside",
+      "notation": "Outside the deployment",
+      "color": "gray",
+      "shape": "rectangle",
+      "tags": [],
+      "style": {
+        "opacity": 8,
+        "size": "md"
+      },
+      "depth": 1,
+      "x": 2810,
+      "y": -70,
+      "width": 380,
+      "height": 980,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 198,
+        "height": 15
+      }
+    },
+    {
+      "id": "internet.git",
+      "parent": "internet",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1ar320o",
+        "1xlpp8n",
+        "n48uxh"
+      ],
+      "outEdges": [
+        "nkzofx"
+      ],
+      "kind": "instance",
+      "title": "Git host",
+      "description": {
+        "txt": "The remote repository of a connected project."
+      },
+      "technology": "GitHub, GitLab, Bitbucket",
+      "tags": [],
+      "color": "gray",
+      "shape": "rectangle",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "deploymentRef": "internet.git",
+      "modelRef": "gitHost",
+      "x": 2840,
+      "y": 700,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 33,
+        "y": 46,
+        "width": 253,
+        "height": 85
+      }
+    },
+    {
+      "id": "prod.edgeNet.caddy",
+      "parent": "prod.edgeNet",
+      "level": 2,
+      "children": [],
+      "inEdges": [
+        "1eysrgi",
+        "nkzofx"
+      ],
+      "outEdges": [
+        "2p5pqo",
+        "1i200ux",
+        "1ge5qdq"
+      ],
+      "deploymentRef": "prod.edgeNet.caddy",
+      "title": "caddy",
+      "kind": "container",
+      "technology": "Caddy 2, ports 80 and 443",
+      "notation": "Container",
+      "color": "gray",
+      "shape": "rectangle",
+      "description": {
+        "txt": "The only published ports. Ends TLS, routes by path."
+      },
+      "tags": [],
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "x": 680,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 14,
+        "y": 47,
+        "width": 292,
+        "height": 84
+      }
+    },
+    {
+      "id": "internet.mail",
+      "parent": "internet",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1f6q6qz"
+      ],
+      "outEdges": [],
+      "kind": "instance",
+      "title": "Mail server",
+      "description": {
+        "txt": "Delivers verification, invitation and password reset mail."
+      },
+      "technology": "SMTP",
+      "tags": [],
+      "color": "gray",
+      "shape": "rectangle",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "deploymentRef": "internet.mail",
+      "modelRef": "smtp",
+      "x": 2840,
+      "y": -20,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 45,
+        "y": 46,
+        "width": 231,
+        "height": 85
+      }
+    },
+    {
+      "id": "internet.breaches",
+      "parent": "internet",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "4aukln"
+      ],
+      "outEdges": [],
+      "kind": "instance",
+      "title": "Have I Been Pwned",
+      "description": {
+        "txt": "Says whether a password appeared in a breach."
+      },
+      "technology": "HTTPS",
+      "tags": [],
+      "color": "gray",
+      "shape": "rectangle",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "deploymentRef": "internet.breaches",
+      "modelRef": "hibp",
+      "x": 2840,
+      "y": 260,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 24,
+        "y": 46,
+        "width": 272,
+        "height": 85
+      }
+    },
+    {
+      "id": "prod.storageVolume.projectStorage",
+      "parent": "prod",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [],
+      "kind": "instance",
+      "title": "Project storage",
+      "description": {
+        "txt": "Project files, which are also the git working tree, and Yjs state."
+      },
+      "technology": "Filesystem",
+      "tags": [],
+      "color": "state",
+      "shape": "cylinder",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "deploymentRef": "prod.storageVolume.projectStorage",
+      "modelRef": "asciidocollab.projectStorage",
+      "x": 680,
+      "y": 700,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 17,
+        "y": 47,
+        "width": 287,
+        "height": 84
+      }
+    },
+    {
+      "id": "prod.extensionMount.extensionFolder",
+      "parent": "prod",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [],
+      "kind": "instance",
+      "title": "PDF extension folder",
+      "description": {
+        "txt": "Converter extensions an administrator installed."
+      },
+      "technology": "Filesystem, read-only",
+      "tags": [],
+      "color": "state",
+      "shape": "cylinder",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "deploymentRef": "prod.extensionMount.extensionFolder",
+      "modelRef": "asciidocollab.extensionFolder",
+      "x": 680,
+      "y": 1000,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 31,
+        "y": 47,
+        "width": 257,
+        "height": 84
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "nkzofx",
+      "source": "internet.git",
+      "target": "prod.edgeNet.caddy",
+      "label": "push webhooks",
+      "points": [
+        [
+          2840,
+          740
+        ],
+        [
+          2840,
+          740
+        ],
+        [
+          2240,
+          740
+        ],
+        [
+          2240,
+          740
+        ],
+        [
+          2240,
+          740
+        ],
+        [
+          2240,
+          480
+        ],
+        [
+          2240,
+          480
+        ],
+        [
+          2240,
+          480
+        ],
+        [
+          1040,
+          480
+        ],
+        [
+          1040,
+          480
+        ],
+        [
+          1040,
+          480
+        ],
+        [
+          1040,
+          80
+        ],
+        [
+          1040,
+          80
+        ],
+        [
+          1040,
+          80
+        ],
+        [
+          1008,
+          80
+        ],
+        [
+          1008,
+          80
+        ]
+      ],
+      "labelBBox": {
+        "x": 2485,
+        "y": 712,
+        "width": 111,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1nxl6r0"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "n48uxh",
+      "source": "prod.gitNets.egressProxy",
+      "target": "internet.git",
+      "label": "allowlisted hosts only",
+      "points": [
+        [
+          2200,
+          1060
+        ],
+        [
+          2200,
+          1060
+        ],
+        [
+          2240,
+          1060
+        ],
+        [
+          2240,
+          1060
+        ],
+        [
+          2240,
+          1060
+        ],
+        [
+          2240,
+          860
+        ],
+        [
+          2240,
+          860
+        ],
+        [
+          2240,
+          860
+        ],
+        [
+          2832,
+          860
+        ],
+        [
+          2832,
+          860
+        ]
+      ],
+      "labelBBox": {
+        "x": 2466,
+        "y": 832,
+        "width": 148,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "19wccso"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1eysrgi",
+      "source": "member",
+      "target": "prod.edgeNet.caddy",
+      "label": "HTTPS and WSS",
+      "points": [
+        [
+          190,
+          0
+        ],
+        [
+          190,
+          0
+        ],
+        [
+          672,
+          0
+        ],
+        [
+          672,
+          0
+        ]
+      ],
+      "labelBBox": {
+        "x": 373,
+        "y": -28,
+        "width": 114,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "yveuop"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "2p5pqo",
+      "source": "prod.edgeNet.caddy",
+      "target": "prod.edgeNet.webContainer",
+      "label": "everything else",
+      "points": [
+        [
+          840,
+          100
+        ],
+        [
+          840,
+          100
+        ],
+        [
+          840,
+          282
+        ],
+        [
+          840,
+          282
+        ]
+      ],
+      "labelBBox": {
+        "x": 727,
+        "y": 178,
+        "width": 108,
+        "height": 25
+      },
+      "parent": "prod.edgeNet",
+      "relations": [
+        "13v8luq"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1n57kgx",
+      "source": "prod.backendNet.migrate",
+      "target": "prod.backendNet.postgresContainer",
+      "label": "applies migrations to",
+      "points": [
+        [
+          1480,
+          880
+        ],
+        [
+          1480,
+          880
+        ],
+        [
+          1480,
+          942
+        ],
+        [
+          1480,
+          942
+        ]
+      ],
+      "labelBBox": {
+        "x": 1331,
+        "y": 898,
+        "width": 144,
+        "height": 25
+      },
+      "parent": "prod.backendNet",
+      "relations": [
+        "1dgiopo"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1o6d0em",
+      "source": "prod.gitNets.gitWorkerContainer",
+      "target": "prod.gitNets.egressProxy",
+      "label": "goes out through, if added",
+      "points": [
+        [
+          2040,
+          910
+        ],
+        [
+          2040,
+          910
+        ],
+        [
+          2040,
+          1032
+        ],
+        [
+          2040,
+          1032
+        ]
+      ],
+      "labelBBox": {
+        "x": 1858,
+        "y": 958,
+        "width": 177,
+        "height": 25
+      },
+      "parent": "prod.gitNets",
+      "relations": [
+        "19ngjd7"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1i200ux",
+      "source": "prod.edgeNet.caddy",
+      "target": "prod.bothNets.apiContainer",
+      "label": "API paths",
+      "points": [
+        [
+          1000,
+          60
+        ],
+        [
+          1000,
+          60
+        ],
+        [
+          1260,
+          60
+        ],
+        [
+          1260,
+          60
+        ],
+        [
+          1260,
+          60
+        ],
+        [
+          1260,
+          240
+        ],
+        [
+          1260,
+          240
+        ],
+        [
+          1260,
+          240
+        ],
+        [
+          1282,
+          240
+        ],
+        [
+          1282,
+          240
+        ]
+      ],
+      "labelBBox": {
+        "x": 1093,
+        "y": 32,
+        "width": 74,
+        "height": 25
+      },
+      "parent": "prod",
+      "relations": [
+        "fymgkq"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1ge5qdq",
+      "source": "prod.edgeNet.caddy",
+      "target": "prod.bothNets.collabContainer",
+      "label": "/collab, as a WebSocket",
+      "points": [
+        [
+          1000,
+          0
+        ],
+        [
+          1000,
+          0
+        ],
+        [
+          1282,
+          0
+        ],
+        [
+          1282,
+          0
+        ]
+      ],
+      "labelBBox": {
+        "x": 1079,
+        "y": -28,
+        "width": 162,
+        "height": 25
+      },
+      "parent": "prod",
+      "relations": [
+        "1anv31u"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1ar320o",
+      "source": "prod.bothNets.apiContainer",
+      "target": "internet.git",
+      "label": "OAuth code exchange",
+      "points": [
+        [
+          1670,
+          440
+        ],
+        [
+          1670,
+          440
+        ],
+        [
+          2800,
+          440
+        ],
+        [
+          2800,
+          440
+        ],
+        [
+          2800,
+          440
+        ],
+        [
+          2800,
+          720
+        ],
+        [
+          2800,
+          720
+        ],
+        [
+          2800,
+          720
+        ],
+        [
+          2832,
+          720
+        ],
+        [
+          2832,
+          720
+        ]
+      ],
+      "labelBBox": {
+        "x": 2156,
+        "y": 412,
+        "width": 149,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1w83j3a"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1f6q6qz",
+      "source": "prod.bothNets.apiContainer",
+      "target": "internet.mail",
+      "label": "SMTP",
+      "points": [
+        [
+          1640,
+          210
+        ],
+        [
+          1640,
+          210
+        ],
+        [
+          1640,
+          140
+        ],
+        [
+          1640,
+          140
+        ],
+        [
+          1640,
+          140
+        ],
+        [
+          2832,
+          140
+        ],
+        [
+          2832,
+          140
+        ]
+      ],
+      "labelBBox": {
+        "x": 2216,
+        "y": 112,
+        "width": 48,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "v79avo"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "4aukln",
+      "source": "prod.bothNets.apiContainer",
+      "target": "internet.breaches",
+      "label": "password checks",
+      "points": [
+        [
+          1670,
+          340
+        ],
+        [
+          1670,
+          340
+        ],
+        [
+          2832,
+          340
+        ],
+        [
+          2832,
+          340
+        ]
+      ],
+      "labelBBox": {
+        "x": 2190,
+        "y": 312,
+        "width": 120,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1lvkfvf"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1xlpp8n",
+      "source": "prod.gitNets.gitWorkerContainer",
+      "target": "internet.git",
+      "label": "git and webhook management",
+      "points": [
+        [
+          2230,
+          780
+        ],
+        [
+          2230,
+          780
+        ],
+        [
+          2832,
+          780
+        ],
+        [
+          2832,
+          780
+        ]
+      ],
+      "labelBBox": {
+        "x": 2419,
+        "y": 752,
+        "width": 202,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1xbxndn"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    }
+  ],
+  "_layout": "manual"
+}

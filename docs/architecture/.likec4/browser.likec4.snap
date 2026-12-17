@@ -1,0 +1,1369 @@
+{
+  "_type": "element",
+  "tags": null,
+  "links": null,
+  "viewOf": "asciidocollab.web.browser",
+  "_stage": "layouted",
+  "sourcePath": "views.c4",
+  "description": {
+    "md": "Rendering, PDF conversion and grammar checking each run in a worker, so\nnone of them holds up typing. What these parts ask of the servers is in a\nview of its own."
+  },
+  "title": "Level 3 — The browser application: editing and rendering",
+  "id": "browser",
+  "routing": "ortho",
+  "autoLayout": {
+    "direction": "LR",
+    "nodeSep": 40,
+    "rankSep": 120
+  },
+  "notation": {
+    "nodes": [
+      {
+        "title": "Browser worker thread",
+        "shape": "browser",
+        "color": "quiet",
+        "kinds": [
+          "worker"
+        ]
+      },
+      {
+        "title": "Module",
+        "shape": "rectangle",
+        "color": "quiet",
+        "kinds": [
+          "module"
+        ]
+      },
+      {
+        "title": "Package (packages/*)",
+        "shape": "rectangle",
+        "color": "entity",
+        "kinds": [
+          "package"
+        ]
+      },
+      {
+        "title": "Package (packages/*)",
+        "shape": "rectangle",
+        "color": "translation",
+        "kinds": [
+          "package"
+        ]
+      },
+      {
+        "title": "Part of an app that runs on its own",
+        "shape": "rectangle",
+        "color": "delivery",
+        "kinds": [
+          "runtime"
+        ]
+      }
+    ]
+  },
+  "hash": "xl3YVxeNS_xsgJicSaFNANPLWgZKIaBFv5RYcjlvHwE",
+  "bounds": {
+    "x": -740,
+    "y": 100,
+    "width": 3130,
+    "height": 960
+  },
+  "nodes": [
+    {
+      "id": "asciidocollab.web.browser",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.web.browser.editor",
+        "asciidocollab.web.browser.fileTree",
+        "asciidocollab.web.browser.preview",
+        "asciidocollab.web.browser.pdf",
+        "asciidocollab.web.browser.review",
+        "asciidocollab.web.browser.gitUi",
+        "asciidocollab.web.browser.sessions",
+        "asciidocollab.web.browser.harperWorker",
+        "asciidocollab.web.browser.presence",
+        "asciidocollab.web.browser.renderWorker",
+        "asciidocollab.web.browser.symbolIndex",
+        "asciidocollab.web.browser.pdfWorker",
+        "asciidocollab.web.browser.eventsWorker"
+      ],
+      "inEdges": [],
+      "outEdges": [
+        "1kggto",
+        "q7j3ns",
+        "4ndjzk",
+        "4g28k9"
+      ],
+      "title": "Browser application",
+      "modelRef": "asciidocollab.web.browser",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Where editing, preview and PDF conversion happen."
+      },
+      "tags": [],
+      "notation": "Part of an app that runs on its own",
+      "technology": "React, CodeMirror 6, Yjs",
+      "kind": "runtime",
+      "depth": 1,
+      "x": -730,
+      "y": 110,
+      "width": 2540,
+      "height": 940,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 139,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.editor",
+      "parent": "asciidocollab.web.browser",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "cs68qu",
+        "1e2t8ib",
+        "135g2ht"
+      ],
+      "title": "Editor",
+      "modelRef": "asciidocollab.web.browser.editor",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Highlighting, completion, outline and review markers."
+      },
+      "tags": [],
+      "notation": "Module",
+      "technology": "CodeMirror 6",
+      "kind": "module",
+      "x": 380,
+      "y": 160,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 38,
+        "y": 46,
+        "width": 245,
+        "height": 85
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.fileTree",
+      "parent": "asciidocollab.web.browser",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "qanv9v",
+        "n0l0ub"
+      ],
+      "title": "File tree",
+      "modelRef": "asciidocollab.web.browser.fileTree",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Files and folders, with git colours and presence."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": -700,
+      "y": 840,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 35,
+        "y": 56,
+        "width": 251,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.preview",
+      "parent": "asciidocollab.web.browser",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "17opjx4",
+        "1bzcdwc"
+      ],
+      "title": "HTML preview",
+      "modelRef": "asciidocollab.web.browser.preview",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Sanitises the rendered HTML and patches it into the page."
+      },
+      "tags": [],
+      "notation": "Module",
+      "technology": "DOMPurify, MathJax, Mermaid",
+      "kind": "module",
+      "x": 920,
+      "y": 400,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 18,
+        "y": 46,
+        "width": 285,
+        "height": 85
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.pdf",
+      "parent": "asciidocollab.web.browser",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "8ecejk",
+        "yuoxbw"
+      ],
+      "title": "PDF preview and export",
+      "modelRef": "asciidocollab.web.browser.pdf",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Takes a snapshot of the project for the PDF worker."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 920,
+      "y": 840,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 30,
+        "y": 56,
+        "width": 260,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.review",
+      "parent": "asciidocollab.web.browser",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1u3d4zd"
+      ],
+      "title": "Review panel",
+      "modelRef": "asciidocollab.web.browser.review",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Comments and tasks, in text order."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": -700,
+      "y": 620,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 42,
+        "y": 65,
+        "width": 237,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.gitUi",
+      "parent": "asciidocollab.web.browser",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1bg2n6t"
+      ],
+      "title": "Git panels",
+      "modelRef": "asciidocollab.web.browser.gitUi",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Connect, commit, pull, push, branches, history."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": -700,
+      "y": 400,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 28,
+        "y": 56,
+        "width": 263,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.sessions",
+      "parent": "asciidocollab.web.browser",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "cs68qu"
+      ],
+      "outEdges": [],
+      "title": "Document sessions",
+      "modelRef": "asciidocollab.web.browser.sessions",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "One Y.Doc per open document, kept until every change is saved."
+      },
+      "tags": [],
+      "notation": "Module",
+      "technology": "Yjs, HocuspocusProvider",
+      "kind": "module",
+      "x": 920,
+      "y": 160,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 20,
+        "y": 46,
+        "width": 279,
+        "height": 85
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.harperWorker",
+      "parent": "asciidocollab.web.browser",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "135g2ht"
+      ],
+      "outEdges": [],
+      "title": "Grammar worker",
+      "modelRef": "asciidocollab.web.browser.harperWorker",
+      "shape": "browser",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Checks grammar locally. No text leaves the browser."
+      },
+      "tags": [],
+      "notation": "Browser worker thread",
+      "technology": "harper.js on WebAssembly",
+      "kind": "worker",
+      "x": -160,
+      "y": 160,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 26,
+        "y": 46,
+        "width": 267,
+        "height": 85
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.presence",
+      "parent": "asciidocollab.web.browser",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "qanv9v"
+      ],
+      "outEdges": [],
+      "title": "Project presence",
+      "modelRef": "asciidocollab.web.browser.presence",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Shares which file each member has open."
+      },
+      "tags": [],
+      "notation": "Module",
+      "technology": "Yjs awareness",
+      "kind": "module",
+      "x": -160,
+      "y": 840,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 18,
+        "y": 55,
+        "width": 283,
+        "height": 67
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.renderWorker",
+      "parent": "asciidocollab.web.browser",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1bzcdwc"
+      ],
+      "outEdges": [
+        "q7j3ns"
+      ],
+      "title": "Render worker",
+      "modelRef": "asciidocollab.web.browser.renderWorker",
+      "shape": "browser",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Converts AsciiDoc to HTML away from the typing thread."
+      },
+      "tags": [],
+      "notation": "Browser worker thread",
+      "technology": "Asciidoctor.js, highlight.js",
+      "kind": "worker",
+      "x": 1460,
+      "y": 400,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 17,
+        "y": 46,
+        "width": 287,
+        "height": 85
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.symbolIndex",
+      "parent": "asciidocollab.web.browser",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1e2t8ib",
+        "17opjx4",
+        "8ecejk"
+      ],
+      "outEdges": [
+        "uxqchn",
+        "1kggto"
+      ],
+      "title": "Project symbol index",
+      "modelRef": "asciidocollab.web.browser.symbolIndex",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Walks the include tree from the main file."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 380,
+      "y": 620,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 23,
+        "y": 65,
+        "width": 275,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.pdfWorker",
+      "parent": "asciidocollab.web.browser",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "yuoxbw"
+      ],
+      "outEdges": [
+        "4ndjzk",
+        "4g28k9"
+      ],
+      "title": "PDF worker",
+      "modelRef": "asciidocollab.web.browser.pdfWorker",
+      "shape": "browser",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Hosts the PDF engine."
+      },
+      "tags": [],
+      "notation": "Browser worker thread",
+      "technology": "asciidoc-pdf, MathJax, Graphviz",
+      "kind": "worker",
+      "x": 1460,
+      "y": 840,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 66,
+        "y": 55,
+        "width": 189,
+        "height": 67
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.eventsWorker",
+      "parent": "asciidocollab.web.browser",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "uxqchn",
+        "n0l0ub",
+        "1u3d4zd",
+        "1bg2n6t"
+      ],
+      "outEdges": [],
+      "title": "Event worker",
+      "modelRef": "asciidocollab.web.browser.eventsWorker",
+      "shape": "browser",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "One event stream per project, shared between tabs."
+      },
+      "tags": [],
+      "notation": "Browser worker thread",
+      "technology": "SharedWorker, EventSource",
+      "kind": "worker",
+      "x": -160,
+      "y": 620,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 34,
+        "y": 46,
+        "width": 252,
+        "height": 85
+      }
+    },
+    {
+      "id": "asciidocollab.asciidocCore",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "1kggto",
+        "q7j3ns",
+        "4ndjzk"
+      ],
+      "outEdges": [],
+      "title": "asciidoc-core",
+      "modelRef": "asciidocollab.asciidocCore",
+      "shape": "rectangle",
+      "color": "entity",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The AsciiDoc rules that server and browser share."
+      },
+      "tags": [
+        "ring-core"
+      ],
+      "notation": "Package (packages/*)",
+      "technology": "TypeScript, no dependencies",
+      "kind": "package",
+      "x": 2060,
+      "y": 620,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 43,
+        "y": 46,
+        "width": 233,
+        "height": 85
+      }
+    },
+    {
+      "id": "asciidocollab.asciidocPdf",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "4g28k9"
+      ],
+      "outEdges": [],
+      "title": "asciidoc-pdf",
+      "modelRef": "asciidocollab.asciidocPdf",
+      "shape": "rectangle",
+      "color": "translation",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Turns a project into a PDF inside the browser."
+      },
+      "tags": [
+        "ring-adapters"
+      ],
+      "notation": "Package (packages/*)",
+      "technology": "ruby.wasm, Asciidoctor PDF",
+      "kind": "package",
+      "x": 2060,
+      "y": 840,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 36,
+        "y": 46,
+        "width": 247,
+        "height": 85
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "cs68qu",
+      "source": "asciidocollab.web.browser.editor",
+      "target": "asciidocollab.web.browser.sessions",
+      "label": "binds its text to",
+      "points": [
+        [
+          700,
+          240
+        ],
+        [
+          700,
+          240
+        ],
+        [
+          912,
+          240
+        ],
+        [
+          912,
+          240
+        ]
+      ],
+      "labelBBox": {
+        "x": 756,
+        "y": 212,
+        "width": 109,
+        "height": 25
+      },
+      "parent": "asciidocollab.web.browser",
+      "relations": [
+        "1q61xlj"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1e2t8ib",
+      "source": "asciidocollab.web.browser.editor",
+      "target": "asciidocollab.web.browser.symbolIndex",
+      "label": "resolves links and\ncompletions with",
+      "points": [
+        [
+          540,
+          340
+        ],
+        [
+          540,
+          340
+        ],
+        [
+          540,
+          612
+        ],
+        [
+          540,
+          612
+        ]
+      ],
+      "labelBBox": {
+        "x": 411,
+        "y": 459,
+        "width": 124,
+        "height": 42
+      },
+      "parent": "asciidocollab.web.browser",
+      "relations": [
+        "1jgcpb4"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "135g2ht",
+      "source": "asciidocollab.web.browser.editor",
+      "target": "asciidocollab.web.browser.harperWorker",
+      "label": "checks prose with",
+      "points": [
+        [
+          380,
+          240
+        ],
+        [
+          380,
+          240
+        ],
+        [
+          168,
+          240
+        ],
+        [
+          168,
+          240
+        ]
+      ],
+      "labelBBox": {
+        "x": 215,
+        "y": 212,
+        "width": 126,
+        "height": 25
+      },
+      "parent": "asciidocollab.web.browser",
+      "relations": [
+        "1q4h3u9"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "qanv9v",
+      "source": "asciidocollab.web.browser.fileTree",
+      "target": "asciidocollab.web.browser.presence",
+      "label": "marks open files from",
+      "points": [
+        [
+          -380,
+          920
+        ],
+        [
+          -380,
+          920
+        ],
+        [
+          -168,
+          920
+        ],
+        [
+          -168,
+          920
+        ]
+      ],
+      "labelBBox": {
+        "x": -344,
+        "y": 892,
+        "width": 149,
+        "height": 25
+      },
+      "parent": "asciidocollab.web.browser",
+      "relations": [
+        "dl5e07"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "uxqchn",
+      "source": "asciidocollab.web.browser.symbolIndex",
+      "target": "asciidocollab.web.browser.eventsWorker",
+      "label": "refreshes on",
+      "points": [
+        [
+          380,
+          700
+        ],
+        [
+          380,
+          700
+        ],
+        [
+          168,
+          700
+        ],
+        [
+          168,
+          700
+        ]
+      ],
+      "labelBBox": {
+        "x": 233,
+        "y": 672,
+        "width": 91,
+        "height": 25
+      },
+      "parent": "asciidocollab.web.browser",
+      "relations": [
+        "17pnrvs"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "17opjx4",
+      "source": "asciidocollab.web.browser.preview",
+      "target": "asciidocollab.web.browser.symbolIndex",
+      "label": "reads the include tree from",
+      "points": [
+        [
+          920,
+          560
+        ],
+        [
+          920,
+          560
+        ],
+        [
+          680,
+          560
+        ],
+        [
+          680,
+          560
+        ],
+        [
+          680,
+          560
+        ],
+        [
+          680,
+          612
+        ],
+        [
+          680,
+          612
+        ]
+      ],
+      "labelBBox": {
+        "x": 709,
+        "y": 532,
+        "width": 183,
+        "height": 25
+      },
+      "parent": "asciidocollab.web.browser",
+      "relations": [
+        "3xij7p"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "8ecejk",
+      "source": "asciidocollab.web.browser.pdf",
+      "target": "asciidocollab.web.browser.symbolIndex",
+      "label": "reads the include tree from",
+      "points": [
+        [
+          940,
+          840
+        ],
+        [
+          940,
+          840
+        ],
+        [
+          940,
+          780
+        ],
+        [
+          940,
+          780
+        ],
+        [
+          940,
+          780
+        ],
+        [
+          708,
+          780
+        ],
+        [
+          708,
+          780
+        ]
+      ],
+      "labelBBox": {
+        "x": 737,
+        "y": 752,
+        "width": 183,
+        "height": 25
+      },
+      "parent": "asciidocollab.web.browser",
+      "relations": [
+        "1i19tg6"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1bzcdwc",
+      "source": "asciidocollab.web.browser.preview",
+      "target": "asciidocollab.web.browser.renderWorker",
+      "label": "renders with, debounced",
+      "points": [
+        [
+          1240,
+          480
+        ],
+        [
+          1240,
+          480
+        ],
+        [
+          1452,
+          480
+        ],
+        [
+          1452,
+          480
+        ]
+      ],
+      "labelBBox": {
+        "x": 1266,
+        "y": 452,
+        "width": 169,
+        "height": 25
+      },
+      "parent": "asciidocollab.web.browser",
+      "relations": [
+        "792lqm"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "yuoxbw",
+      "source": "asciidocollab.web.browser.pdf",
+      "target": "asciidocollab.web.browser.pdfWorker",
+      "label": "converts with",
+      "points": [
+        [
+          1240,
+          920
+        ],
+        [
+          1240,
+          920
+        ],
+        [
+          1452,
+          920
+        ],
+        [
+          1452,
+          920
+        ]
+      ],
+      "labelBBox": {
+        "x": 1302,
+        "y": 892,
+        "width": 97,
+        "height": 25
+      },
+      "parent": "asciidocollab.web.browser",
+      "relations": [
+        "xnmisg"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "n0l0ub",
+      "source": "asciidocollab.web.browser.fileTree",
+      "target": "asciidocollab.web.browser.eventsWorker",
+      "label": "listens to",
+      "points": [
+        [
+          -380,
+          860
+        ],
+        [
+          -380,
+          860
+        ],
+        [
+          -200,
+          860
+        ],
+        [
+          -200,
+          860
+        ],
+        [
+          -200,
+          860
+        ],
+        [
+          -200,
+          780
+        ],
+        [
+          -200,
+          780
+        ],
+        [
+          -200,
+          780
+        ],
+        [
+          -168,
+          780
+        ],
+        [
+          -168,
+          780
+        ]
+      ],
+      "labelBBox": {
+        "x": -325,
+        "y": 832,
+        "width": 70,
+        "height": 25
+      },
+      "parent": "asciidocollab.web.browser",
+      "relations": [
+        "17k8vjo"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1u3d4zd",
+      "source": "asciidocollab.web.browser.review",
+      "target": "asciidocollab.web.browser.eventsWorker",
+      "label": "listens to",
+      "points": [
+        [
+          -380,
+          700
+        ],
+        [
+          -380,
+          700
+        ],
+        [
+          -168,
+          700
+        ],
+        [
+          -168,
+          700
+        ]
+      ],
+      "labelBBox": {
+        "x": -305,
+        "y": 672,
+        "width": 70,
+        "height": 25
+      },
+      "parent": "asciidocollab.web.browser",
+      "relations": [
+        "j4lebw"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1bg2n6t",
+      "source": "asciidocollab.web.browser.gitUi",
+      "target": "asciidocollab.web.browser.eventsWorker",
+      "label": "listens to",
+      "points": [
+        [
+          -380,
+          560
+        ],
+        [
+          -380,
+          560
+        ],
+        [
+          -140,
+          560
+        ],
+        [
+          -140,
+          560
+        ],
+        [
+          -140,
+          560
+        ],
+        [
+          -140,
+          612
+        ],
+        [
+          -140,
+          612
+        ]
+      ],
+      "labelBBox": {
+        "x": -295,
+        "y": 532,
+        "width": 70,
+        "height": 25
+      },
+      "parent": "asciidocollab.web.browser",
+      "relations": [
+        "1efp5g7"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1kggto",
+      "source": "asciidocollab.web.browser.symbolIndex",
+      "target": "asciidocollab.asciidocCore",
+      "label": "finds references with",
+      "points": [
+        [
+          700,
+          720
+        ],
+        [
+          700,
+          720
+        ],
+        [
+          2052,
+          720
+        ],
+        [
+          2052,
+          720
+        ]
+      ],
+      "labelBBox": {
+        "x": 1308,
+        "y": 692,
+        "width": 144,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "hkfg6s"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "q7j3ns",
+      "source": "asciidocollab.web.browser.renderWorker",
+      "target": "asciidocollab.asciidocCore",
+      "label": "assembles includes with",
+      "points": [
+        [
+          1760,
+          580
+        ],
+        [
+          1760,
+          580
+        ],
+        [
+          1760,
+          640
+        ],
+        [
+          1760,
+          640
+        ],
+        [
+          1760,
+          640
+        ],
+        [
+          2052,
+          640
+        ],
+        [
+          2052,
+          640
+        ]
+      ],
+      "labelBBox": {
+        "x": 1827,
+        "y": 612,
+        "width": 166,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "idtmdo"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "4ndjzk",
+      "source": "asciidocollab.web.browser.pdfWorker",
+      "target": "asciidocollab.asciidocCore",
+      "label": "assembles includes with",
+      "points": [
+        [
+          1760,
+          840
+        ],
+        [
+          1760,
+          840
+        ],
+        [
+          1760,
+          780
+        ],
+        [
+          1760,
+          780
+        ],
+        [
+          1760,
+          780
+        ],
+        [
+          2052,
+          780
+        ],
+        [
+          2052,
+          780
+        ]
+      ],
+      "labelBBox": {
+        "x": 1827,
+        "y": 752,
+        "width": 166,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "19aybg2"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "4g28k9",
+      "source": "asciidocollab.web.browser.pdfWorker",
+      "target": "asciidocollab.asciidocPdf",
+      "label": "converts with",
+      "points": [
+        [
+          1780,
+          920
+        ],
+        [
+          1780,
+          920
+        ],
+        [
+          2052,
+          920
+        ],
+        [
+          2052,
+          920
+        ]
+      ],
+      "labelBBox": {
+        "x": 1872,
+        "y": 892,
+        "width": 97,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1uzc90k",
+        "1nsyk25",
+        "13zm497",
+        "1cg4wxq",
+        "qgatgl"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    }
+  ],
+  "_layout": "manual"
+}

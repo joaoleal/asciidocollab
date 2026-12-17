@@ -1,0 +1,1006 @@
+{
+  "_type": "element",
+  "tags": null,
+  "links": null,
+  "_stage": "layouted",
+  "sourcePath": "views.c4",
+  "description": {
+    "md": "A use case asks for git through a port. The command runner behind it\nmerges in the object database first, so the result is known before any\nfile changes. Whatever leaves for a git host, by git or by REST, is\ncleared by the egress guard first."
+  },
+  "title": "Level 3 — The git worker: how it reaches git and the git host",
+  "id": "gitWorkerRemote",
+  "routing": "ortho",
+  "autoLayout": {
+    "direction": "LR",
+    "nodeSep": 40,
+    "rankSep": 140
+  },
+  "notation": {
+    "nodes": [
+      {
+        "title": "Adapter: implements a port",
+        "shape": "component",
+        "color": "delivery",
+        "kinds": [
+          "adapter"
+        ]
+      },
+      {
+        "title": "Where state lives",
+        "shape": "cylinder",
+        "color": "state",
+        "kinds": [
+          "store"
+        ]
+      },
+      {
+        "title": "App (apps/*)",
+        "shape": "rectangle",
+        "color": "delivery",
+        "kinds": [
+          "app"
+        ]
+      },
+      {
+        "title": "Module",
+        "shape": "rectangle",
+        "color": "quiet",
+        "kinds": [
+          "module"
+        ]
+      },
+      {
+        "title": "Outside this repository",
+        "shape": "rectangle",
+        "color": "gray",
+        "kinds": [
+          "external"
+        ]
+      },
+      {
+        "title": "Port: an interface the domain owns",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "port"
+        ]
+      },
+      {
+        "title": "Use cases",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "usecases"
+        ]
+      }
+    ]
+  },
+  "hash": "2q3UtrvSdSB04pecwMVBmVw5TXIiuVL7DQ7dTCkptYY",
+  "bounds": {
+    "x": -790,
+    "y": -430,
+    "width": 2660,
+    "height": 868
+  },
+  "nodes": [
+    {
+      "id": "asciidocollab.domain.ucGit",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1fq0ch8"
+      ],
+      "title": "git",
+      "modelRef": "asciidocollab.domain.ucGit",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Connect, commit, pull, push, branches, conflicts, undo."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": -160,
+      "y": -420,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 28,
+        "y": 56,
+        "width": 263,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.gitWorker",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.gitWorker.commandRunner",
+        "asciidocollab.gitWorker.refreshScheduler",
+        "asciidocollab.gitWorker.gitProcess",
+        "asciidocollab.gitWorker.conflictStageStore",
+        "asciidocollab.gitWorker.webhooks",
+        "asciidocollab.gitWorker.egressGuard"
+      ],
+      "inEdges": [],
+      "outEdges": [
+        "1qqbxa3",
+        "1tc7hed",
+        "x59eh8",
+        "ivs1h4",
+        "awrfyh"
+      ],
+      "title": "git-worker",
+      "modelRef": "asciidocollab.gitWorker",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The only process that runs git."
+      },
+      "tags": [
+        "ring-delivery",
+        "unguarded",
+        "operator-supplied"
+      ],
+      "notation": "App (apps/*)",
+      "technology": "Node.js, git, git-lfs",
+      "kind": "app",
+      "depth": 1,
+      "x": -190,
+      "y": -130,
+      "width": 1480,
+      "height": 520,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 76,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.gitWorker.commandRunner",
+      "parent": "asciidocollab.gitWorker",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1qqbxa3",
+        "z4f1jg",
+        "3epxil",
+        "1ap3n8w"
+      ],
+      "title": "Git command runner",
+      "modelRef": "asciidocollab.gitWorker.commandRunner",
+      "shape": "component",
+      "color": "delivery",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Merges in the object database before touching files."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 380,
+      "y": -80,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 39,
+        "y": 56,
+        "width": 252,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.gitWorker.refreshScheduler",
+      "parent": "asciidocollab.gitWorker",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "169b9vk"
+      ],
+      "title": "remote-refresh-scheduler",
+      "modelRef": "asciidocollab.gitWorker.refreshScheduler",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Queues a background fetch when one is due."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": -160,
+      "y": 180,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 24,
+        "y": 56,
+        "width": 273,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.gitRunner",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "1fq0ch8",
+        "1qqbxa3"
+      ],
+      "outEdges": [],
+      "title": "GitCommandRunner",
+      "modelRef": "asciidocollab.domain.gitRunner",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Everything git does."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 380,
+      "y": -420,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 66,
+        "y": 65,
+        "width": 187,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.gitWorker.gitProcess",
+      "parent": "asciidocollab.gitWorker",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "z4f1jg"
+      ],
+      "outEdges": [
+        "1tc7hed",
+        "ivs1h4"
+      ],
+      "title": "run-git-command",
+      "modelRef": "asciidocollab.gitWorker.gitProcess",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Starts git with a locked-down configuration."
+      },
+      "tags": [
+        "credentials"
+      ],
+      "notation": "Module",
+      "kind": "module",
+      "x": 920,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 63,
+        "y": 56,
+        "width": 195,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.gitWorker.conflictStageStore",
+      "parent": "asciidocollab.gitWorker",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1ap3n8w"
+      ],
+      "outEdges": [
+        "x59eh8"
+      ],
+      "title": "FilesystemConflictStageStore",
+      "modelRef": "asciidocollab.gitWorker.conflictStageStore",
+      "shape": "component",
+      "color": "delivery",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Conflicting versions and undo snapshots."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": -160,
+      "y": -80,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 32,
+        "y": 56,
+        "width": 266,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.gitWorker.webhooks",
+      "parent": "asciidocollab.gitWorker",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "169b9vk"
+      ],
+      "outEdges": [
+        "1xcpjbu",
+        "awrfyh"
+      ],
+      "title": "Provider webhook registrars",
+      "modelRef": "asciidocollab.gitWorker.webhooks",
+      "shape": "component",
+      "color": "delivery",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Register, check and delete push webhooks."
+      },
+      "tags": [
+        "credentials"
+      ],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 920,
+      "y": 180,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 39,
+        "y": 56,
+        "width": 253,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.projectStorage",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "1tc7hed"
+      ],
+      "outEdges": [],
+      "title": "Project storage",
+      "modelRef": "asciidocollab.projectStorage",
+      "shape": "cylinder",
+      "color": "state",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Project files, which are also the git working tree, and Yjs state."
+      },
+      "tags": [],
+      "notation": "Where state lives",
+      "technology": "Filesystem",
+      "kind": "store",
+      "x": 1540,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 17,
+        "y": 46,
+        "width": 287,
+        "height": 85
+      }
+    },
+    {
+      "id": "asciidocollab.conflictStore",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "x59eh8"
+      ],
+      "outEdges": [],
+      "title": "Conflict store",
+      "modelRef": "asciidocollab.conflictStore",
+      "shape": "cylinder",
+      "color": "state",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Conflicting versions and undo snapshots."
+      },
+      "tags": [
+        "operator-supplied"
+      ],
+      "notation": "Where state lives",
+      "technology": "Filesystem",
+      "kind": "store",
+      "x": -780,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 21,
+        "y": 55,
+        "width": 278,
+        "height": 67
+      }
+    },
+    {
+      "id": "asciidocollab.gitWorker.egressGuard",
+      "parent": "asciidocollab.gitWorker",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "3epxil",
+        "1xcpjbu"
+      ],
+      "outEdges": [],
+      "title": "remote-egress-guard",
+      "modelRef": "asciidocollab.gitWorker.egressGuard",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Checks a host against the allowlist and private ranges."
+      },
+      "tags": [
+        "trust-boundary"
+      ],
+      "notation": "Module",
+      "kind": "module",
+      "x": 380,
+      "y": 180,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 29,
+        "y": 56,
+        "width": 262,
+        "height": 65
+      }
+    },
+    {
+      "id": "gitHost",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "ivs1h4",
+        "awrfyh"
+      ],
+      "outEdges": [],
+      "title": "Git host",
+      "modelRef": "gitHost",
+      "shape": "rectangle",
+      "color": "gray",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The remote repository of a connected project."
+      },
+      "tags": [],
+      "notation": "Outside this repository",
+      "technology": "GitHub, GitLab, Bitbucket",
+      "kind": "external",
+      "x": 1540,
+      "y": 180,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 34,
+        "y": 46,
+        "width": 253,
+        "height": 85
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "1fq0ch8",
+      "source": "asciidocollab.domain.ucGit",
+      "target": "asciidocollab.domain.gitRunner",
+      "label": null,
+      "points": [
+        [
+          160,
+          -340
+        ],
+        [
+          160,
+          -340
+        ],
+        [
+          372,
+          -340
+        ],
+        [
+          372,
+          -340
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "c0gml7"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1qqbxa3",
+      "source": "asciidocollab.gitWorker.commandRunner",
+      "target": "asciidocollab.domain.gitRunner",
+      "label": "implements",
+      "points": [
+        [
+          540,
+          -80
+        ],
+        [
+          540,
+          -80
+        ],
+        [
+          540,
+          -232
+        ],
+        [
+          540,
+          -232
+        ]
+      ],
+      "labelBBox": {
+        "x": 448,
+        "y": -164,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1n6tze7"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "z4f1jg",
+      "source": "asciidocollab.gitWorker.commandRunner",
+      "target": "asciidocollab.gitWorker.gitProcess",
+      "label": "runs git through",
+      "points": [
+        [
+          710,
+          0
+        ],
+        [
+          710,
+          0
+        ],
+        [
+          912,
+          0
+        ],
+        [
+          912,
+          0
+        ]
+      ],
+      "labelBBox": {
+        "x": 754,
+        "y": -28,
+        "width": 112,
+        "height": 25
+      },
+      "parent": "asciidocollab.gitWorker",
+      "relations": [
+        "1c5c69j"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "3epxil",
+      "source": "asciidocollab.gitWorker.commandRunner",
+      "target": "asciidocollab.gitWorker.egressGuard",
+      "label": "clears every remote with",
+      "points": [
+        [
+          540,
+          100
+        ],
+        [
+          540,
+          100
+        ],
+        [
+          540,
+          172
+        ],
+        [
+          540,
+          172
+        ]
+      ],
+      "labelBBox": {
+        "x": 368,
+        "y": 128,
+        "width": 167,
+        "height": 25
+      },
+      "parent": "asciidocollab.gitWorker",
+      "relations": [
+        "wbgqid"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1ap3n8w",
+      "source": "asciidocollab.gitWorker.commandRunner",
+      "target": "asciidocollab.gitWorker.conflictStageStore",
+      "label": "captures conflicts\nand undo points in",
+      "points": [
+        [
+          380,
+          0
+        ],
+        [
+          380,
+          0
+        ],
+        [
+          178,
+          0
+        ],
+        [
+          178,
+          0
+        ]
+      ],
+      "labelBBox": {
+        "x": 214,
+        "y": -45,
+        "width": 128,
+        "height": 42
+      },
+      "parent": "asciidocollab.gitWorker",
+      "relations": [
+        "3cxrgp"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "169b9vk",
+      "source": "asciidocollab.gitWorker.refreshScheduler",
+      "target": "asciidocollab.gitWorker.webhooks",
+      "label": "keeps registrations current with",
+      "points": [
+        [
+          140,
+          360
+        ],
+        [
+          140,
+          360
+        ],
+        [
+          140,
+          400
+        ],
+        [
+          140,
+          400
+        ],
+        [
+          140,
+          400
+        ],
+        [
+          940,
+          400
+        ],
+        [
+          940,
+          400
+        ],
+        [
+          940,
+          400
+        ],
+        [
+          940,
+          368
+        ],
+        [
+          940,
+          368
+        ]
+      ],
+      "labelBBox": {
+        "x": 434,
+        "y": 403,
+        "width": 212,
+        "height": 25
+      },
+      "parent": "asciidocollab.gitWorker",
+      "relations": [
+        "1kcktpb"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1xcpjbu",
+      "source": "asciidocollab.gitWorker.webhooks",
+      "target": "asciidocollab.gitWorker.egressGuard",
+      "label": "clears every API host with",
+      "points": [
+        [
+          920,
+          260
+        ],
+        [
+          920,
+          260
+        ],
+        [
+          708,
+          260
+        ],
+        [
+          708,
+          260
+        ]
+      ],
+      "labelBBox": {
+        "x": 730,
+        "y": 232,
+        "width": 176,
+        "height": 25
+      },
+      "parent": "asciidocollab.gitWorker",
+      "relations": [
+        "y19fr8"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1tc7hed",
+      "source": "asciidocollab.gitWorker.gitProcess",
+      "target": "asciidocollab.projectStorage",
+      "label": "runs in the working trees of",
+      "points": [
+        [
+          1240,
+          0
+        ],
+        [
+          1240,
+          0
+        ],
+        [
+          1532,
+          0
+        ],
+        [
+          1532,
+          0
+        ]
+      ],
+      "labelBBox": {
+        "x": 1299,
+        "y": -28,
+        "width": 183,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "8x8ej"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "x59eh8",
+      "source": "asciidocollab.gitWorker.conflictStageStore",
+      "target": "asciidocollab.conflictStore",
+      "label": "reads and writes",
+      "points": [
+        [
+          -160,
+          0
+        ],
+        [
+          -160,
+          0
+        ],
+        [
+          -452,
+          0
+        ],
+        [
+          -452,
+          0
+        ]
+      ],
+      "labelBBox": {
+        "x": -360,
+        "y": -28,
+        "width": 117,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1wgg4c5"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "ivs1h4",
+      "source": "asciidocollab.gitWorker.gitProcess",
+      "target": "gitHost",
+      "label": "fetches from and pushes to",
+      "points": [
+        [
+          1240,
+          80
+        ],
+        [
+          1240,
+          80
+        ],
+        [
+          1500,
+          80
+        ],
+        [
+          1500,
+          80
+        ],
+        [
+          1500,
+          80
+        ],
+        [
+          1500,
+          200
+        ],
+        [
+          1500,
+          200
+        ],
+        [
+          1500,
+          200
+        ],
+        [
+          1532,
+          200
+        ],
+        [
+          1532,
+          200
+        ]
+      ],
+      "labelBBox": {
+        "x": 1299,
+        "y": 52,
+        "width": 183,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1qtq29x"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "awrfyh",
+      "source": "asciidocollab.gitWorker.webhooks",
+      "target": "gitHost",
+      "label": "manages webhooks on",
+      "points": [
+        [
+          1250,
+          260
+        ],
+        [
+          1250,
+          260
+        ],
+        [
+          1532,
+          260
+        ],
+        [
+          1532,
+          260
+        ]
+      ],
+      "labelBBox": {
+        "x": 1312,
+        "y": 232,
+        "width": 156,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "6k3fb"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    }
+  ],
+  "_layout": "manual"
+}

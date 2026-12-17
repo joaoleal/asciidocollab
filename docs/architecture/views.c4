@@ -1,0 +1,990 @@
+// What the model is worth looking at through.
+//
+// Follow *Rules for the diagrams* in README.md in every view. Every view also
+// has to be readable at the zoom it opens at, which limits how much one may
+// show. A card shows an element's `summary`; opening the card shows its
+// `description`.
+
+views {
+
+  // One colour per layer, in every view. Ports and use cases have the domain's
+  // colour from spec.c4, and other modules are grey.
+  style
+    asciidocollab.gitWorker.commandRunner,
+    asciidocollab.gitWorker.conflictStageStore,
+    asciidocollab.gitWorker.heartbeatRepo,
+    asciidocollab.gitWorker.webhooks { color delivery }
+
+  // C4 level 1.
+  view index {
+    title 'Level 1 — System context'
+    description 'Who uses AsciiDoCollab, and which outside services it touches. No internal detail.'
+
+    include
+      author,
+      admin,
+      asciidocollab,
+      gitHost,
+      smtp,
+      hibp
+
+    include asciidocollab -> gitHost with {
+      title 'syncs repositories with'
+    }
+
+    autoLayout TopBottom
+  }
+
+  // C4 level 2. A container is something that runs or stores.
+  view containers of asciidocollab {
+    title 'Level 2 — Containers: what runs, and who calls whom'
+    description '''
+      Three servers, the git worker and the browser application. While a
+      document is open, its truth is in `collab`, so the API and the git worker
+      edit it there rather than on disk. Where state lives is in the next view.
+    '''
+
+    include
+      author,
+      admin,
+      gitHost,
+      smtp,
+      hibp,
+      asciidocollab,
+      asciidocollab.web.browser,
+      asciidocollab.web.server,
+      asciidocollab.api,
+      asciidocollab.collab,
+      asciidocollab.gitWorker
+
+    // Each of these merges several relationships, which LikeC4 labels `[...]`
+    // unless told otherwise. The component views hold the detail.
+    include asciidocollab.web.browser -> asciidocollab.api with {
+      title 'REST and events'
+    }
+    include asciidocollab.web.server -> asciidocollab.api with {
+      title 'loads first data from'
+    }
+    include asciidocollab.web.browser -> asciidocollab.collab with {
+      title 'text and presence'
+    }
+    include asciidocollab.collab -> asciidocollab.api with {
+      title 'authorises rooms, reports changes'
+    }
+    include asciidocollab.gitWorker -> asciidocollab.collab with {
+      title 'merges into live documents'
+    }
+    include asciidocollab.gitWorker -> gitHost with {
+      title 'runs git against'
+    }
+
+    autoLayout TopBottom
+  }
+
+  view state of asciidocollab {
+    title 'Level 2 — Containers: where state lives'
+    description '''
+      The four stores, and which process uses each. Project storage is one
+      volume that three processes mount. It holds the text of a document, while
+      its live state is in `collab`.
+    '''
+
+    include
+      asciidocollab.api,
+      asciidocollab.collab,
+      asciidocollab.gitWorker,
+      asciidocollab.postgres,
+      asciidocollab.projectStorage,
+      asciidocollab.conflictStore,
+      asciidocollab.extensionFolder
+
+    // The apps reach a store through an adapter in `infrastructure`, which
+    // has a view of its own.
+    exclude asciidocollab.infrastructure
+    exclude asciidocollab.api <-> asciidocollab.collab, asciidocollab.api <-> asciidocollab.gitWorker
+    exclude asciidocollab.collab <-> asciidocollab.gitWorker
+    exclude * -> * where kind is depends or kind is devdepends
+    include asciidocollab.collab -> asciidocollab.postgres with {
+      title 'records sessions in'
+    }
+    include asciidocollab.gitWorker -> asciidocollab.postgres with {
+      title 'takes work from'
+    }
+    include asciidocollab.gitWorker -> asciidocollab.projectStorage with {
+      title 'runs git in'
+    }
+
+    autoLayout TopBottom
+  }
+
+  // Not a C4 level: the source, not the processes. One band per layer,
+  // outermost at the top. `shared` and `domain` are one band because neither
+  // may depend on the other.
+  view layers of asciidocollab {
+    title 'The twelve workspaces, in layers'
+    description '''
+      Every workspace and every dependency between them, in layers: outermost at
+      the top, the innermost ring at the bottom. A line points at the workspace
+      that is depended on, down or sideways and never up.
+
+      **Line style** says what kind of dependency it is:
+
+      - solid: the workspace uses it (twenty-six)
+      - dashed: only its tests and tooling use it (five)
+
+      **Line colour** says which workspace it leaves: web blue, api orange,
+      collab purple, git-worker pink, infrastructure green, asciidoc-pdf teal,
+      shared indigo, domain red, testing grey. This many lines cannot all avoid
+      each other, so some cross, always at a right angle and always in different
+      colours.
+
+      The guard in CI enforces the rule for nine of the twelve. A dashed border
+      marks the three it does not cover.
+    '''
+
+    group 'Apps' {
+      color delivery
+      opacity 15%
+      border solid
+      include asciidocollab.web, asciidocollab.api, asciidocollab.collab, asciidocollab.gitWorker
+    }
+    group 'Adapters and tooling' {
+      color translation
+      opacity 15%
+      border solid
+      include asciidocollab.asciidocPdf, asciidocollab.infrastructure, asciidocollab.testing, asciidocollab.db
+    }
+    group 'Contracts and domain' {
+      color rules
+      opacity 15%
+      border solid
+      include asciidocollab.shared, asciidocollab.domain
+    }
+    group 'Core' {
+      color entity
+      opacity 15%
+      border solid
+      include asciidocollab.asciidocCore, asciidocollab.primitives
+    }
+
+    // One colour per source, so that a line can be followed past those it has
+    // to cross. The relationship kind still decides the line style.
+    include asciidocollab.web -> asciidocollab.* with { color fromWeb }
+    include asciidocollab.api -> asciidocollab.* with { color fromApi }
+    include asciidocollab.collab -> asciidocollab.* with { color fromCollab }
+    include asciidocollab.gitWorker -> asciidocollab.* with { color fromGitWorker }
+    include asciidocollab.infrastructure -> asciidocollab.* with { color fromInfrastructure }
+    include asciidocollab.asciidocPdf -> asciidocollab.* with { color fromPdf }
+    include asciidocollab.shared -> asciidocollab.* with { color fromShared }
+    include asciidocollab.domain -> asciidocollab.* with { color fromDomain }
+    include asciidocollab.testing -> asciidocollab.* with { color fromTesting }
+
+    exclude * -> * where kind is not depends and kind is not devdepends
+
+    style element.tag = #unguarded {
+      border dashed
+    }
+
+    rank same { asciidocollab.web, asciidocollab.api, asciidocollab.collab, asciidocollab.gitWorker }
+    rank same { asciidocollab.asciidocPdf, asciidocollab.infrastructure, asciidocollab.testing, asciidocollab.db }
+    rank same { asciidocollab.shared, asciidocollab.domain }
+    rank same { asciidocollab.asciidocCore, asciidocollab.primitives }
+
+    autoLayout TopBottom 90 60
+  }
+
+  // C4 level 3, the apps.
+  view browser of asciidocollab.web.browser {
+    title 'Level 3 — The browser application: editing and rendering'
+    description '''
+      Rendering, PDF conversion and grammar checking each run in a worker, so
+      none of them holds up typing. What these parts ask of the servers is in a
+      view of its own.
+    '''
+
+    include *
+    include
+      asciidocollab.asciidocCore,
+      asciidocollab.asciidocPdf
+    // The servers, and those parts whose only relations are with them.
+    exclude asciidocollab.web.server, asciidocollab.api, asciidocollab.collab, author, admin, asciidocollab.web.browser.account
+    exclude * -> * where kind is depends or kind is devdepends
+    include asciidocollab.web.browser.pdfWorker -> asciidocollab.asciidocPdf with {
+      title 'converts with'
+      color gray
+      line solid
+    }
+
+    autoLayout LeftRight 120 40
+  }
+
+  view browserServers {
+    title 'Level 3 — The browser application: what it asks of the servers'
+    description '''
+      Every call from the browser. Two connections stay open: the WebSocket to
+      collab, and one event stream per project. The page itself comes from the
+      Next.js server, which asks the API about the session first, and loads
+      what project and admin pages open with.
+    '''
+
+    include
+      author,
+      admin,
+      asciidocollab.web.browser,
+      asciidocollab.web.browser.sessions,
+      asciidocollab.web.browser.presence,
+      asciidocollab.web.browser.eventsWorker,
+      asciidocollab.web.browser.gitUi,
+      asciidocollab.web.browser.review,
+      asciidocollab.web.browser.editor,
+      asciidocollab.web.browser.fileTree,
+      asciidocollab.web.browser.pdf,
+      asciidocollab.web.browser.symbolIndex,
+      asciidocollab.web.browser.account,
+      asciidocollab.web.server,
+      asciidocollab.collab,
+      asciidocollab.collab.wsServer,
+      asciidocollab.api,
+      asciidocollab.api.eventStream,
+      asciidocollab.api.gitRoutes,
+      asciidocollab.api.reviewRoutes,
+      asciidocollab.api.grammarRoutes,
+      asciidocollab.api.projectRoutes,
+      asciidocollab.api.adminRoutes,
+      asciidocollab.api.authRoutes
+    exclude asciidocollab
+    exclude * -> * where kind is depends or kind is devdepends
+    exclude asciidocollab.web.browser.* -> asciidocollab.web.browser.*
+    exclude asciidocollab.api.* -> asciidocollab.api.*
+    exclude asciidocollab.collab -> asciidocollab.api
+    exclude asciidocollab.api -> asciidocollab.collab
+
+    style * {
+      size small
+      textSize medium
+    }
+
+    autoLayout LeftRight 200 30
+  }
+
+  view api {
+    title 'Level 3 — The API: who calls it, and how a change is announced'
+    description '''
+      Whatever changes a project ends on its event stream. A pull or a branch
+      switch is queued, so a watcher announces it once the git worker is done.
+      The guards run before every route. The use cases the routes run are in a
+      view of their own, and so are the calls from the browser.
+    '''
+
+    include
+      asciidocollab.api,
+      asciidocollab.api.compositionRoot,
+      asciidocollab.api.guards,
+      asciidocollab.api.authRoutes,
+      asciidocollab.api.adminRoutes,
+      asciidocollab.api.grammarRoutes,
+      asciidocollab.api.projectRoutes,
+      asciidocollab.api.reviewRoutes,
+      asciidocollab.api.gitRoutes,
+      asciidocollab.api.gitWatcher,
+      asciidocollab.api.webhookRoute,
+      asciidocollab.api.internalServer,
+      asciidocollab.api.eventStream,
+      asciidocollab.collab,
+      asciidocollab.gitWorker,
+      gitHost
+    exclude asciidocollab
+    exclude * -> * where kind is depends or kind is devdepends
+    exclude asciidocollab.collab -> asciidocollab.gitWorker
+    exclude asciidocollab.gitWorker -> asciidocollab.collab
+    exclude asciidocollab.gitWorker -> gitHost
+
+    include asciidocollab.collab -> asciidocollab.api.internalServer with {
+      title 'authorises rooms, reports changes'
+    }
+
+    autoLayout LeftRight 140 40
+  }
+
+  view apiUseCases {
+    title 'Level 3 — The API: which use cases each route runs'
+    description '''
+      A route parses the request, runs a use case and maps its result; the
+      decision is in the domain. The git routes are in the next view.
+    '''
+
+    include
+      asciidocollab.api,
+      asciidocollab.api.compositionRoot,
+      asciidocollab.api.guards,
+      asciidocollab.api.authRoutes,
+      asciidocollab.api.adminRoutes,
+      asciidocollab.api.grammarRoutes,
+      asciidocollab.api.projectRoutes,
+      asciidocollab.api.reviewRoutes,
+      asciidocollab.api.internalServer,
+      asciidocollab.domain,
+      asciidocollab.domain.ucAuth,
+      asciidocollab.domain.ucAdmin,
+      asciidocollab.domain.ucSettings,
+      asciidocollab.domain.ucProject,
+      asciidocollab.domain.ucMembers,
+      asciidocollab.domain.ucFileTree,
+      asciidocollab.domain.ucContent,
+      asciidocollab.domain.ucReview,
+      asciidocollab.domain.ucGrammar,
+      asciidocollab.domain.userRepos,
+      asciidocollab.infrastructure
+    exclude * -> * where kind is depends or kind is devdepends
+    exclude asciidocollab.api.* -> asciidocollab.api.*
+    exclude asciidocollab.domain.* -> asciidocollab.domain.*
+    exclude asciidocollab.infrastructure -> asciidocollab.domain
+    exclude asciidocollab.infrastructure -> asciidocollab.api
+
+    style * {
+      size small
+      textSize medium
+    }
+
+    autoLayout LeftRight 220 30
+  }
+
+  view apiGit {
+    title 'Level 3 — The API: git routes'
+    description '''
+      Most git use cases run in the git worker. The API queues an operation
+      when it may take long, and passes it on when it does not. It runs only a
+      few itself: disconnecting, receiving a webhook, and choosing how remote
+      changes are noticed.
+    '''
+
+    include
+      asciidocollab.web.browser.gitUi,
+      asciidocollab.api,
+      asciidocollab.api.gitRoutes,
+      asciidocollab.api.gitWatcher,
+      asciidocollab.api.webhookRoute,
+      asciidocollab.api.eventStream,
+      asciidocollab.domain,
+      asciidocollab.domain.ucGit,
+      asciidocollab.domain.gitOperations,
+      asciidocollab.gitWorker,
+      gitHost
+    exclude asciidocollab, asciidocollab.web, asciidocollab.web.browser
+    exclude * -> * where kind is depends or kind is devdepends
+    // What the neighbours do belongs to their own views.
+    exclude asciidocollab.gitWorker -> *
+    exclude asciidocollab.domain.* -> asciidocollab.domain.*
+
+    autoLayout LeftRight 140 40
+  }
+
+  view collab {
+    title 'Level 3 — Components of the collaboration server'
+    description '''
+      Everything that happens to a room hangs off the WebSocket server as an
+      extension. The internal edit server is the second way in, for the API
+      and the git worker. The domain ports these parts go through are left out.
+    '''
+
+    include
+      asciidocollab.web.browser,
+      asciidocollab.api,
+      asciidocollab.gitWorker,
+      asciidocollab.collab,
+      asciidocollab.collab.wsServer,
+      asciidocollab.collab.authHook,
+      asciidocollab.collab.changeNotifier,
+      asciidocollab.collab.connectionLimit,
+      asciidocollab.collab.unloadGuard,
+      asciidocollab.collab.editServer,
+      asciidocollab.collab.persistence,
+      asciidocollab.collab.roomSessions,
+      asciidocollab.collab.anchorHints,
+      asciidocollab.postgres,
+      asciidocollab.projectStorage
+    exclude * -> * where kind is depends or kind is devdepends
+    // What the neighbours say to each other belongs to their own views.
+    exclude asciidocollab.web.browser -> asciidocollab.api
+    exclude asciidocollab.api -> asciidocollab.gitWorker
+    exclude asciidocollab.api -> asciidocollab.postgres, asciidocollab.api -> asciidocollab.projectStorage
+    exclude asciidocollab.gitWorker -> asciidocollab.postgres, asciidocollab.gitWorker -> asciidocollab.projectStorage
+    include asciidocollab.web.browser -> asciidocollab.collab.wsServer with {
+      title 'text and presence'
+    }
+
+    include asciidocollab.gitWorker -> asciidocollab.collab.editServer with {
+      title 'merges into live documents through'
+    }
+
+    autoLayout LeftRight 140 40
+  }
+
+  view gitWorker {
+    title 'Level 3 — The git worker: how work comes in'
+    description '''
+      Two ways in: the queue in the database, for anything that takes long, and
+      the internal endpoint, for anything that does not. Both run the git use
+      cases. What those do with git is in the next view.
+    '''
+
+    include
+      asciidocollab.api,
+      asciidocollab.collab,
+      asciidocollab.domain.ucGit,
+      asciidocollab.gitWorker,
+      asciidocollab.gitWorker.rpcServer,
+      asciidocollab.gitWorker.handlers,
+      asciidocollab.gitWorker.workerLoop,
+      asciidocollab.gitWorker.refreshScheduler,
+      asciidocollab.postgres,
+      asciidocollab.projectStorage
+    exclude asciidocollab
+    exclude * -> * where kind is depends or kind is devdepends
+    // What the neighbours say to each other belongs to their own views.
+    exclude asciidocollab.api -> asciidocollab.collab, asciidocollab.collab -> asciidocollab.api
+    exclude asciidocollab.api -> asciidocollab.domain.*, asciidocollab.collab -> asciidocollab.domain.*
+    exclude asciidocollab.api -> asciidocollab.postgres, asciidocollab.api -> asciidocollab.projectStorage
+    exclude asciidocollab.collab -> asciidocollab.postgres, asciidocollab.collab -> asciidocollab.projectStorage
+
+    autoLayout LeftRight 140 40
+  }
+
+  view gitWorkerRemote {
+    title 'Level 3 — The git worker: how it reaches git and the git host'
+    description '''
+      A use case asks for git through a port. The command runner behind it
+      merges in the object database first, so the result is known before any
+      file changes. Whatever leaves for a git host, by git or by REST, is
+      cleared by the egress guard first.
+    '''
+
+    include
+      asciidocollab.domain.ucGit,
+      asciidocollab.domain.gitRunner,
+      asciidocollab.gitWorker,
+      asciidocollab.gitWorker.commandRunner,
+      asciidocollab.gitWorker.gitProcess,
+      asciidocollab.gitWorker.egressGuard,
+      asciidocollab.gitWorker.conflictStageStore,
+      asciidocollab.gitWorker.refreshScheduler,
+      asciidocollab.gitWorker.webhooks,
+      asciidocollab.projectStorage,
+      asciidocollab.conflictStore,
+      gitHost
+    exclude asciidocollab, asciidocollab.domain
+    exclude * -> * where kind is depends or kind is devdepends
+
+    autoLayout LeftRight 140 40
+  }
+
+  // C4 level 3, the packages. The domain has four views, because the use cases
+  // share too many ports for one without crossings.
+  view domainAccounts {
+    title 'Level 3 — Domain: accounts and settings'
+    description '''
+      The use cases for people and settings, one card per directory, and the
+      ports they reach through. Nearly every use case also checks a role, writes
+      the audit log and logs, which the domain views leave out.
+    '''
+
+    include
+      asciidocollab.domain,
+      asciidocollab.domain.ucAdmin,
+      asciidocollab.domain.ucAuth,
+      asciidocollab.domain.ucSettings,
+      asciidocollab.domain.ucMembers,
+      asciidocollab.domain.credentialServices,
+      asciidocollab.domain.tokenRepos,
+      asciidocollab.domain.notifiers,
+      asciidocollab.domain.userRepos,
+      asciidocollab.domain.adminRepos,
+      asciidocollab.domain.projectRepos
+
+    autoLayout LeftRight 260 24
+  }
+
+  view domainProjects {
+    title 'Level 3 — Domain: projects, reviews and grammar'
+    description '''
+      Cloning and deleting touch everything a project has, so the project use
+      cases reach more ports than any other.
+    '''
+
+    include
+      asciidocollab.domain,
+      asciidocollab.domain.ucProject,
+      asciidocollab.domain.ucGrammar,
+      asciidocollab.domain.ucReview,
+      asciidocollab.domain.cloneRegistry,
+      asciidocollab.domain.extensionSource,
+      asciidocollab.domain.projectRepos,
+      asciidocollab.domain.gitRepos,
+      asciidocollab.domain.fileStore,
+      asciidocollab.domain.yjsStore,
+      asciidocollab.domain.collabContent,
+      asciidocollab.domain.fileTreeRepos,
+      asciidocollab.domain.grammarRepos,
+      asciidocollab.domain.reviewRepos
+
+    autoLayout LeftRight 260 24
+  }
+
+  view domainFiles {
+    title 'Level 3 — Domain: files and their content'
+    description '''
+      Both directories write through the collaborative content port when a
+      document may be open, and to the file store when it is not.
+    '''
+
+    include
+      asciidocollab.domain,
+      asciidocollab.domain.ucFileTree,
+      asciidocollab.domain.ucContent,
+      asciidocollab.domain.yjsStore,
+      asciidocollab.domain.projectRepos,
+      asciidocollab.domain.fileTreeRepos,
+      asciidocollab.domain.fileStore,
+      asciidocollab.domain.collabContent,
+      asciidocollab.domain.adminRepos,
+      asciidocollab.domain.regexEngine,
+      asciidocollab.domain.gitOperations
+
+    autoLayout LeftRight 260 24
+  }
+
+  view domainGit {
+    title 'Level 3 — Domain: git'
+    description '''
+      The git use cases and their ports. The content change monitor is used by
+      the collaboration server, not by a use case.
+    '''
+
+    include
+      asciidocollab.domain,
+      asciidocollab.domain.ucGit,
+      asciidocollab.domain.gitRunner,
+      asciidocollab.domain.gitOperations,
+      asciidocollab.domain.gitRepos,
+      asciidocollab.domain.gitCredentials,
+      asciidocollab.domain.conflictStages,
+      asciidocollab.domain.webhookRegistrar,
+      asciidocollab.domain.webhookAdapter,
+      asciidocollab.domain.projectRepos,
+      asciidocollab.domain.fileTreeRepos,
+      asciidocollab.domain.userRepos,
+      asciidocollab.domain.fileStore,
+      asciidocollab.domain.collabContent
+
+    autoLayout LeftRight 260 24
+  }
+
+  view portsDatabase {
+    title 'Level 3 — The ports infrastructure implements: database'
+    description '''
+      The domain owns every port and depends on no adapter. One adapter stands
+      for the classes that only store and find. The git operations have a second
+      adapter in the git worker.
+    '''
+
+    include
+      asciidocollab.infrastructure,
+      asciidocollab.infrastructure.prismaRepos,
+      asciidocollab.infrastructure.prismaGitOperations,
+      asciidocollab.infrastructure.prismaGitCredentials,
+      asciidocollab.infrastructure.prismaGitMonitor,
+      asciidocollab.domain,
+      asciidocollab.domain.projectRepos,
+      asciidocollab.domain.fileTreeRepos,
+      asciidocollab.domain.userRepos,
+      asciidocollab.domain.tokenRepos,
+      asciidocollab.domain.adminRepos,
+      asciidocollab.domain.reviewRepos,
+      asciidocollab.domain.grammarRepos,
+      asciidocollab.domain.gitRepos,
+      asciidocollab.domain.gitOperations,
+      asciidocollab.domain.gitCredentials,
+      asciidocollab.domain.gitMonitor
+    exclude * -> * where kind is not implements
+
+    // Small text, because the longest names do not fit a card otherwise.
+    style * {
+      textSize small
+    }
+
+    autoLayout LeftRight 220 24
+  }
+
+  view portsServices {
+    title 'Level 3 — The ports infrastructure implements: files and services'
+    description '''
+      The other half of the ports infrastructure implements. The webhook
+      registrar has a second adapter in the git worker, which is the one that
+      calls the git host. Adapters are green and ports red, as everywhere.
+    '''
+
+    include
+      asciidocollab.infrastructure.filesystemStore,
+      asciidocollab.infrastructure.filesystemYjs,
+      asciidocollab.infrastructure.filesystemExtensions,
+      asciidocollab.infrastructure.collabClients,
+      asciidocollab.infrastructure.workerDeregistrar,
+      asciidocollab.infrastructure.webhookVerifiers,
+      asciidocollab.infrastructure.re2,
+      asciidocollab.infrastructure.cloneRegistryAdapter,
+      asciidocollab.infrastructure.authServices,
+      asciidocollab.infrastructure.mail,
+      asciidocollab.domain.fileStore,
+      asciidocollab.domain.yjsStore,
+      asciidocollab.domain.extensionSource,
+      asciidocollab.domain.collabContent,
+      asciidocollab.domain.webhookRegistrar,
+      asciidocollab.domain.webhookAdapter,
+      asciidocollab.domain.regexEngine,
+      asciidocollab.domain.cloneRegistry,
+      asciidocollab.domain.credentialServices,
+      asciidocollab.domain.notifiers
+    exclude asciidocollab, asciidocollab.infrastructure, asciidocollab.domain
+    exclude * -> * where kind is not implements
+
+    // Small text, because the longest names do not fit a card otherwise.
+    style * {
+      textSize small
+    }
+
+    autoLayout LeftRight 220 24
+  }
+
+  view gitWorkerPorts {
+    title 'Level 3 — The ports the git worker implements'
+    description '''
+      These adapters run git or call a git host, which no other process may do,
+      so they are in the app and not in infrastructure.
+    '''
+
+    include
+      asciidocollab.gitWorker,
+      asciidocollab.gitWorker.commandRunner,
+      asciidocollab.gitWorker.conflictStageStore,
+      asciidocollab.gitWorker.heartbeatRepo,
+      asciidocollab.gitWorker.webhooks,
+      asciidocollab.domain,
+      asciidocollab.domain.gitRunner,
+      asciidocollab.domain.conflictStages,
+      asciidocollab.domain.gitOperations,
+      asciidocollab.domain.webhookRegistrar
+    exclude asciidocollab.gitWorker.* -> asciidocollab.gitWorker.*
+    exclude asciidocollab.domain.* -> asciidocollab.domain.*
+
+    // Small text, because the longest names do not fit a card otherwise.
+    style * {
+      textSize small
+    }
+
+    autoLayout LeftRight 260 24
+  }
+
+  view infrastructure {
+    title 'Level 3 — What the infrastructure adapters reach'
+    description '''
+      Each adapter that talks to something outside its process. The other three,
+      for regular expressions, webhook signatures and the clone registry, only
+      compute, and are in the view of the ports.
+    '''
+
+    include
+      asciidocollab.infrastructure,
+      asciidocollab.infrastructure.prismaRepos,
+      asciidocollab.infrastructure.prismaGitOperations,
+      asciidocollab.infrastructure.prismaGitCredentials,
+      asciidocollab.infrastructure.prismaGitMonitor,
+      asciidocollab.infrastructure.filesystemStore,
+      asciidocollab.infrastructure.filesystemYjs,
+      asciidocollab.infrastructure.filesystemExtensions,
+      asciidocollab.infrastructure.collabClients,
+      asciidocollab.infrastructure.workerDeregistrar,
+      asciidocollab.infrastructure.gitWorkerClient,
+      asciidocollab.infrastructure.authServices,
+      asciidocollab.infrastructure.mail,
+      asciidocollab.postgres,
+      asciidocollab.projectStorage,
+      asciidocollab.extensionFolder,
+      asciidocollab.collab,
+      asciidocollab.gitWorker,
+      hibp,
+      smtp
+    exclude asciidocollab
+    exclude * -> * where kind is depends or kind is devdepends
+    include asciidocollab.infrastructure.workerDeregistrar -> asciidocollab.infrastructure.gitWorkerClient
+    exclude asciidocollab.collab -> *, asciidocollab.gitWorker -> *
+
+    // Small text, because the longest names do not fit a card otherwise.
+    style * {
+      textSize small
+    }
+
+    autoLayout LeftRight 200 24
+  }
+
+  view asciidocPdf {
+    title 'Level 3 — Components of asciidoc-pdf'
+    description '''
+      The Ruby converter runs unchanged, inside WebAssembly. The worker that
+      hosts it supplies what the package leaves open, and nothing in here
+      reaches the network.
+    '''
+
+    include
+      asciidocollab.web.browser.pdf,
+      asciidocollab.web.browser.pdfWorker,
+      asciidocollab.asciidocPdf,
+      asciidocollab.asciidocPdf.protocol,
+      asciidocollab.asciidocPdf.enginePorts,
+      asciidocollab.asciidocPdf.pipeline,
+      asciidocollab.asciidocPdf.vfs,
+      asciidocollab.asciidocPdf.extensions,
+      asciidocollab.asciidocPdf.convert,
+      asciidocollab.asciidocPdf.vm,
+      asciidocollab.asciidocCore
+    exclude asciidocollab, asciidocollab.web, asciidocollab.web.browser
+    exclude * -> * where kind is depends or kind is devdepends
+
+    autoLayout LeftRight 140 40
+  }
+
+  // Sequences. Steps name parts rather than the app around them, because the
+  // sequence layout refuses a participant that contains another one. Calls into
+  // infrastructure adapters are folded into the step that needs them.
+
+  dynamic view coEdit {
+    title 'Editing a document together'
+    description '''
+      The API decides who may join; collab holds the text. A save over REST is
+      refused while the session row exists, so nothing writes behind the room.
+    '''
+    variant sequence
+
+    author -> asciidocollab.web.browser.editor 'opens a file'
+    asciidocollab.web.browser.editor -> asciidocollab.api.projectRoutes 'asks for the room and the role'
+    asciidocollab.web.browser.editor -> asciidocollab.web.browser.sessions 'opens a session'
+    asciidocollab.web.browser.sessions -> asciidocollab.collab.wsServer 'connects to projectId/yjsStateId'
+    asciidocollab.collab.wsServer -> asciidocollab.collab.authHook 'checks the connection'
+    asciidocollab.collab.authHook -> asciidocollab.api.internalServer 'forwards the session cookie'
+    asciidocollab.collab.authHook <- asciidocollab.api.internalServer 'role and user, or a refusal'
+    asciidocollab.collab.wsServer -> asciidocollab.postgres 'records the open document'
+    asciidocollab.collab.wsServer -> asciidocollab.collab.persistence 'loads the document'
+    asciidocollab.collab.persistence -> asciidocollab.projectStorage 'reads the Yjs state, or the file if there is none'
+    asciidocollab.web.browser.sessions <- asciidocollab.collab.wsServer 'the document'
+
+    loop 'while anyone types' {
+      asciidocollab.web.browser.sessions -> asciidocollab.collab.wsServer 'sends an update'
+      asciidocollab.web.browser.sessions <- asciidocollab.collab.wsServer 'sends on everyone else\'s'
+    }
+
+    parallel 'after a pause' {
+      asciidocollab.collab.persistence -> asciidocollab.projectStorage 'saves Yjs state, then plain text'
+      asciidocollab.collab.changeNotifier -> asciidocollab.api.internalServer 'reports the change'
+    }
+    asciidocollab.api.internalServer -> asciidocollab.api.eventStream 'content-changed'
+    asciidocollab.web.browser.eventsWorker <- asciidocollab.api.eventStream 'other open files refresh'
+
+    // Titles only. The participants share the width, and every card is
+    // described where it lives.
+    style * {
+      size xsmall
+      textSize small
+    }
+  }
+
+  dynamic view renameFile {
+    title 'Renaming a file that others include'
+    description '''
+      The file moves first, then every reference to it is rewritten. A
+      reference in a collaborative document is changed through Yjs, because
+      writing the file would be undone by the next save of the room. Rewriting
+      is best effort and never fails the rename.
+    '''
+    variant sequence
+
+    author -> asciidocollab.web.browser.fileTree 'renames a file'
+    asciidocollab.web.browser.fileTree -> asciidocollab.api.projectRoutes 'PATCH'
+    asciidocollab.api.projectRoutes -> asciidocollab.domain.ucFileTree 'RenameFileUseCase'
+    asciidocollab.domain.ucFileTree -> asciidocollab.projectStorage 'moves the file'
+    asciidocollab.domain.ucFileTree -> asciidocollab.postgres 'saves the new path'
+
+    loop 'for each AsciiDoc file that refers to it' {
+      asciidocollab.domain.ucFileTree -> asciidocollab.collab.editServer 'reads the live text'
+      alt {
+        when 'it is a collaborative document' {
+          asciidocollab.domain.ucFileTree -> asciidocollab.collab.editServer 'replaces the reference'
+          asciidocollab.collab.editServer -> asciidocollab.collab.wsServer 'applies it as an edit'
+        }
+        else 'nobody has ever opened it' {
+          asciidocollab.domain.ucFileTree -> asciidocollab.projectStorage 'rewrites the file'
+        }
+      }
+    }
+
+    asciidocollab.api.projectRoutes -> asciidocollab.api.eventStream 'renamed'
+    asciidocollab.web.browser.eventsWorker <- asciidocollab.api.eventStream 'every tab updates its tree'
+
+    // Titles only. The participants share the width, and every card is
+    // described where it lives.
+    style * {
+      size xsmall
+      textSize small
+    }
+  }
+
+  dynamic view pull {
+    title 'Pulling from the git host'
+    description '''
+      The API only queues. The worker finishes whatever a crash interrupted,
+      then fetches and merges, and changes no file until it knows the result.
+      A conflict leaves the project untouched and locked until a member
+      resolves or abandons it.
+    '''
+    variant sequence
+
+    author -> asciidocollab.web.browser.gitUi 'pulls'
+    asciidocollab.web.browser.gitUi -> asciidocollab.api.gitRoutes 'asks for a pull'
+    asciidocollab.api.gitRoutes -> asciidocollab.postgres 'queues the operation, if none is active'
+    asciidocollab.web.browser.gitUi <- asciidocollab.api.gitRoutes '202 and the operation id'
+    asciidocollab.gitWorker.workerLoop -> asciidocollab.postgres 'claims it, and keeps a heartbeat'
+    asciidocollab.gitWorker.workerLoop -> asciidocollab.gitWorker.handlers 'dispatches'
+    asciidocollab.gitWorker.handlers -> asciidocollab.postgres 'reads and decrypts the token'
+    asciidocollab.gitWorker.handlers -> asciidocollab.domain.ucGit 'PullChangesUseCase'
+    asciidocollab.domain.ucGit -> asciidocollab.gitWorker.commandRunner 'finishes an interrupted pull, if there is one'
+    asciidocollab.domain.ucGit -> asciidocollab.collab.editServer 'reads the text of open documents'
+    asciidocollab.domain.ucGit -> asciidocollab.gitWorker.commandRunner 'fetches, then merges'
+    asciidocollab.gitWorker.commandRunner -> gitHost 'git fetch'
+
+    alt {
+      when 'the merge is clean' {
+        asciidocollab.domain.ucGit -> asciidocollab.projectStorage 'writes the changed files'
+        asciidocollab.domain.ucGit -> asciidocollab.collab.editServer 'carries the changes into open documents'
+        asciidocollab.gitWorker.workerLoop -> asciidocollab.postgres 'SUCCEEDED'
+      }
+      else 'files conflict' {
+        asciidocollab.domain.ucGit -> asciidocollab.postgres 'records each conflicting path'
+        asciidocollab.gitWorker.workerLoop -> asciidocollab.postgres 'AWAITING_CONFLICT'
+      }
+    }
+
+    asciidocollab.api.gitWatcher -> asciidocollab.postgres 'sees the operation settle'
+    asciidocollab.api.gitWatcher -> asciidocollab.api.eventStream 'tree-changed'
+    asciidocollab.web.browser.eventsWorker <- asciidocollab.api.eventStream 'every member sees the result'
+
+
+    // Titles only. The participants share the width, and every card is
+    // described where it lives.
+    style * {
+      size xsmall
+      textSize small
+    }
+  }
+
+  dynamic view remotePush {
+    title 'Noticing a push on the git host'
+    description '''
+      The webhook only leaves a note. The worker\'s scheduler turns it into one
+      fetch, so a burst of pushes costs one, and a push that arrives while the
+      project is busy is not lost. Without a webhook the same scheduler polls.
+    '''
+    variant sequence
+
+    gitHost -> asciidocollab.api.webhookRoute 'signed push notification'
+    asciidocollab.api.webhookRoute -> asciidocollab.domain.ucGit 'ReceiveRepositoryWebhookUseCase'
+    asciidocollab.domain.ucGit -> asciidocollab.postgres 'checks the signature, records that a refresh is due'
+    gitHost <- asciidocollab.api.webhookRoute '202, or one uniform 401'
+    asciidocollab.gitWorker.refreshScheduler -> asciidocollab.postgres 'finds it due and queues a FETCH'
+    asciidocollab.gitWorker.workerLoop -> asciidocollab.postgres 'claims it'
+    asciidocollab.gitWorker.workerLoop -> asciidocollab.gitWorker.handlers 'dispatches'
+    asciidocollab.gitWorker.handlers -> asciidocollab.gitWorker.commandRunner 'fetches refs only'
+    asciidocollab.gitWorker.commandRunner -> gitHost 'git fetch'
+    asciidocollab.web.browser.gitUi -> asciidocollab.api.gitRoutes 'polls how far behind it is'
+    asciidocollab.api.gitRoutes -> asciidocollab.gitWorker.rpcServer 'behind-ahead'
+
+
+    // Titles only. The participants share the width, and every card is
+    // described where it lives.
+    style * {
+      size xsmall
+      textSize small
+    }
+  }
+
+  dynamic view htmlPreview {
+    title 'Refreshing the HTML preview'
+    description '''
+      Everything happens in the browser. Asciidoctor runs in a worker, and
+      nothing it returns reaches the page before DOMPurify has cleaned it.
+    '''
+    variant sequence
+
+    author -> asciidocollab.web.browser.editor 'types'
+    asciidocollab.web.browser.editor -> asciidocollab.web.browser.preview 'new text, debounced'
+    asciidocollab.web.browser.preview -> asciidocollab.web.browser.renderWorker 'text and the files it includes'
+    asciidocollab.web.browser.renderWorker -> asciidocollab.asciidocCore.assembly 'assembles the includes'
+    asciidocollab.web.browser.renderWorker -> asciidocollab.web.browser.renderWorker 'converts and highlights'
+    asciidocollab.web.browser.preview <- asciidocollab.web.browser.renderWorker 'HTML'
+    asciidocollab.web.browser.preview -> asciidocollab.web.browser.preview 'sanitises, patches the page, draws maths and diagrams'
+
+    // Titles only. The participants share the width, and every card is
+    // described where it lives.
+    style * {
+      size xsmall
+      textSize small
+    }
+  }
+
+  dynamic view exportPdf {
+    title 'Exporting a PDF'
+    description '''
+      The server only supplies files. Mermaid needs a page to draw in, so it
+      runs before the worker starts; every other diagram, and the maths, are
+      drawn inside the worker.
+    '''
+    variant sequence
+
+    author -> asciidocollab.web.browser.pdf 'exports'
+    asciidocollab.web.browser.pdf -> asciidocollab.web.browser.pdf 'draws Mermaid diagrams'
+    asciidocollab.web.browser.pdf -> asciidocollab.web.browser.pdfWorker 'project snapshot, diagrams and extensions'
+    asciidocollab.web.browser.pdfWorker -> asciidocollab.asciidocPdf.vfs 'writes the snapshot'
+    asciidocollab.web.browser.pdfWorker -> asciidocollab.asciidocPdf.pipeline 'includes, citations, diagrams, images, fonts'
+    asciidocollab.web.browser.pdfWorker -> asciidocollab.asciidocPdf.extensions 'mounts the selected extensions'
+    asciidocollab.web.browser.pdfWorker -> asciidocollab.asciidocPdf.convert 'converts'
+    asciidocollab.asciidocPdf.convert -> asciidocollab.asciidocPdf.vm 'runs Asciidoctor PDF'
+    asciidocollab.web.browser.pdf <- asciidocollab.web.browser.pdfWorker 'PDF and diagnostics'
+
+    // Titles only. The participants share the width, and every card is
+    // described where it lives.
+    style * {
+      size xsmall
+      textSize small
+    }
+  }
+
+  deployment view production {
+    title 'Deployment — the production stack'
+    description '''
+      One Docker host and one public entrance. The database sits on a network
+      with no route out. The lines are what comes in, what goes out to another
+      service, and the migration that has to finish first. How the apps call
+      each other, and which uses which store, is in the container views.
+
+      The egress proxy, with a dashed border, is optional: the compose file does
+      not start it, and the git worker then reaches the git host directly.
+    '''
+
+    include *, member.**, prod.**, internet.**
+    // Relations between the instances, which the container view draws.
+    exclude * -> * where kind is calls or kind is streams
+
+    style prod.gitNets.egressProxy {
+      border dashed
+    }
+
+    autoLayout TopBottom
+  }
+}

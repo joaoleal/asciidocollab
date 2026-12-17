@@ -1,11 +1,19 @@
 {
-  "version": 1,
   "skills": {
+    "likec4-dsl": {
+      "commit": "aba06c012a36fd1592abb112960d627caef68860",
+      "computedHash": "4c1d6dd4a873f7f1647a3934b2df8255fdc03c80b9d4386bee14361baec6f032",
+      "ref": "v1.62.0",
+      "skillPath": "skills/likec4-dsl/SKILL.md",
+      "source": "likec4/likec4",
+      "sourceType": "github"
+    },
     "tdd": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "computedHash": "ce64d0ee73f35c0dcb09d1f9ce83c2ab1bc365f38329dc547eb0e1197f2115c6",
       "skillPath": "skills/engineering/tdd/SKILL.md",
-      "computedHash": "15a7b5e36383ebadb2dec5e586679e55e9663d292da418926b8da6fc0ef27d84"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

@@ -1,0 +1,1625 @@
+{
+  "_type": "element",
+  "tags": null,
+  "links": null,
+  "_stage": "layouted",
+  "sourcePath": "views.c4",
+  "description": {
+    "md": "A route parses the request, runs a use case and maps its result; the\ndecision is in the domain. The git routes are in the next view."
+  },
+  "title": "Level 3 — The API: which use cases each route runs",
+  "id": "apiUseCases",
+  "routing": "ortho",
+  "autoLayout": {
+    "direction": "LR",
+    "nodeSep": 30,
+    "rankSep": 220
+  },
+  "notation": {
+    "nodes": [
+      {
+        "title": "App (apps/*)",
+        "shape": "rectangle",
+        "color": "delivery",
+        "kinds": [
+          "app"
+        ]
+      },
+      {
+        "title": "Module",
+        "shape": "rectangle",
+        "color": "quiet",
+        "kinds": [
+          "module"
+        ]
+      },
+      {
+        "title": "Package (packages/*)",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "package"
+        ]
+      },
+      {
+        "title": "Package (packages/*)",
+        "shape": "rectangle",
+        "color": "translation",
+        "kinds": [
+          "package"
+        ]
+      },
+      {
+        "title": "Port: an interface the domain owns",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "port"
+        ]
+      },
+      {
+        "title": "Use cases",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "usecases"
+        ]
+      }
+    ]
+  },
+  "hash": "Ow_wh9chl5eGrOpY0Qnw4IdgEEbuHWZbjRCcKGvESig",
+  "bounds": {
+    "x": -650,
+    "y": -300,
+    "width": 1780,
+    "height": 1820
+  },
+  "nodes": [
+    {
+      "id": "asciidocollab.api",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.api.authRoutes",
+        "asciidocollab.api.adminRoutes",
+        "asciidocollab.api.projectRoutes",
+        "asciidocollab.api.internalServer",
+        "asciidocollab.api.reviewRoutes",
+        "asciidocollab.api.grammarRoutes",
+        "asciidocollab.api.guards",
+        "asciidocollab.api.compositionRoot"
+      ],
+      "inEdges": [],
+      "outEdges": [
+        "1dfooha",
+        "1duukkp",
+        "97gb8z",
+        "bk4iy6",
+        "11so8v7",
+        "1iybhr8",
+        "1nmdxq6",
+        "j1bvvy",
+        "1rjgag",
+        "1o5r2qj",
+        "10ejvea",
+        "1ogg8j3",
+        "wb3m9a",
+        "79a6b2",
+        "1wmp9ym",
+        "1dnqsdh"
+      ],
+      "title": "api",
+      "modelRef": "asciidocollab.api",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "REST API, event stream and sessions."
+      },
+      "tags": [
+        "ring-delivery"
+      ],
+      "notation": "App (apps/*)",
+      "technology": "Fastify, Node.js",
+      "kind": "app",
+      "depth": 1,
+      "x": -150,
+      "y": -290,
+      "width": 740,
+      "height": 1800,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 22,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.api.authRoutes",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1dfooha",
+        "11so8v7"
+      ],
+      "title": "Auth routes",
+      "modelRef": "asciidocollab.api.authRoutes",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Sign-in, registration, profile, preferences."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 320,
+      "y": 100,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 27,
+        "y": 34,
+        "width": 187,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api.adminRoutes",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1duukkp",
+        "bk4iy6",
+        "1iybhr8"
+      ],
+      "title": "Admin routes",
+      "modelRef": "asciidocollab.api.adminRoutes",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Users, invitations, settings, audit log."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": -120,
+      "y": 100,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 29,
+        "y": 34,
+        "width": 182,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api.projectRoutes",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "97gb8z",
+        "1nmdxq6",
+        "j1bvvy",
+        "1rjgag",
+        "1o5r2qj",
+        "10ejvea"
+      ],
+      "title": "Project routes",
+      "modelRef": "asciidocollab.api.projectRoutes",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Projects, members, files, assets, search."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 320,
+      "y": 640,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 36,
+        "y": 34,
+        "width": 168,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api.internalServer",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1ogg8j3"
+      ],
+      "title": "Internal server",
+      "modelRef": "asciidocollab.api.internalServer",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Authorises rooms and takes change notices."
+      },
+      "tags": [
+        "trust-boundary"
+      ],
+      "notation": "Module",
+      "technology": "Fastify, port 4001, mutual TLS",
+      "kind": "module",
+      "x": 320,
+      "y": 980,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 25,
+        "y": 34,
+        "width": 190,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api.reviewRoutes",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "wb3m9a"
+      ],
+      "title": "Review routes",
+      "modelRef": "asciidocollab.api.reviewRoutes",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Comments, replies, reactions and tasks."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 320,
+      "y": 1160,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 21,
+        "y": 34,
+        "width": 198,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api.grammarRoutes",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "79a6b2"
+      ],
+      "title": "Grammar routes",
+      "modelRef": "asciidocollab.api.grammarRoutes",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "The project dictionary and ignored suggestions."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 320,
+      "y": 1340,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 32,
+        "y": 34,
+        "width": 177,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api.guards",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1wmp9ym"
+      ],
+      "title": "Security plugins",
+      "modelRef": "asciidocollab.api.guards",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Session, admin, origin check, CORS and rate limits."
+      },
+      "tags": [
+        "trust-boundary"
+      ],
+      "notation": "Module",
+      "kind": "module",
+      "x": 320,
+      "y": -240,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 20,
+        "y": 34,
+        "width": 199,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api.compositionRoot",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1dnqsdh"
+      ],
+      "title": "di",
+      "modelRef": "asciidocollab.api.compositionRoot",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Builds every adapter once."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": -120,
+      "y": 460,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 29,
+        "y": 43,
+        "width": 182,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.domain",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.domain.ucAuth",
+        "asciidocollab.domain.ucAdmin",
+        "asciidocollab.domain.ucSettings",
+        "asciidocollab.domain.ucProject",
+        "asciidocollab.domain.ucMembers",
+        "asciidocollab.domain.ucFileTree",
+        "asciidocollab.domain.ucContent",
+        "asciidocollab.domain.ucReview",
+        "asciidocollab.domain.ucGrammar",
+        "asciidocollab.domain.userRepos"
+      ],
+      "inEdges": [
+        "1dfooha",
+        "1duukkp",
+        "97gb8z",
+        "bk4iy6",
+        "11so8v7",
+        "1iybhr8",
+        "1nmdxq6",
+        "j1bvvy",
+        "1rjgag",
+        "1o5r2qj",
+        "10ejvea",
+        "1ogg8j3",
+        "wb3m9a",
+        "79a6b2",
+        "1wmp9ym"
+      ],
+      "outEdges": [],
+      "title": "domain",
+      "modelRef": "asciidocollab.domain",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 12,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Entities, ports and use cases. Names no technology."
+      },
+      "tags": [
+        "ring-domain"
+      ],
+      "notation": "Package (packages/*)",
+      "technology": "TypeScript, no external dependencies",
+      "kind": "package",
+      "depth": 1,
+      "x": 810,
+      "y": -290,
+      "width": 300,
+      "height": 1800,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 49,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "1dnqsdh"
+      ],
+      "outEdges": [],
+      "title": "infrastructure",
+      "modelRef": "asciidocollab.infrastructure",
+      "shape": "rectangle",
+      "color": "translation",
+      "style": {
+        "opacity": 12,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Implements the domain ports."
+      },
+      "tags": [
+        "ring-adapters"
+      ],
+      "notation": "Package (packages/*)",
+      "technology": "Prisma, argon2, RE2, Nodemailer",
+      "kind": "package",
+      "x": -640,
+      "y": 460,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 19,
+        "y": 43,
+        "width": 202,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucAuth",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1dfooha",
+        "1duukkp",
+        "97gb8z"
+      ],
+      "outEdges": [],
+      "title": "auth",
+      "modelRef": "asciidocollab.domain.ucAuth",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Sign-in, registration, invitations, password reset."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 840,
+      "y": 280,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 14,
+        "y": 34,
+        "width": 212,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucAdmin",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "bk4iy6"
+      ],
+      "outEdges": [],
+      "title": "admin",
+      "modelRef": "asciidocollab.domain.ucAdmin",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Audit log and failed sign-ins."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 840,
+      "y": -60,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 24,
+        "y": 43,
+        "width": 192,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucSettings",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "11so8v7",
+        "1iybhr8",
+        "1nmdxq6"
+      ],
+      "outEdges": [],
+      "title": "settings",
+      "modelRef": "asciidocollab.domain.ucSettings",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "System settings, preferences and render configuration."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 840,
+      "y": 100,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 21,
+        "y": 34,
+        "width": 197,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucProject",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "j1bvvy"
+      ],
+      "outEdges": [],
+      "title": "project",
+      "modelRef": "asciidocollab.domain.ucProject",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Create, clone, archive and delete; editing sessions."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 840,
+      "y": 640,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 31,
+        "y": 34,
+        "width": 179,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucMembers",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1rjgag"
+      ],
+      "outEdges": [],
+      "title": "members",
+      "modelRef": "asciidocollab.domain.ucMembers",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Change a role, remove a member."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 840,
+      "y": 460,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 36,
+        "y": 34,
+        "width": 169,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucFileTree",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1o5r2qj"
+      ],
+      "outEdges": [],
+      "title": "file-tree",
+      "modelRef": "asciidocollab.domain.ucFileTree",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Create, move, rename, delete, and fix references."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 840,
+      "y": 800,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 17,
+        "y": 34,
+        "width": 207,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucContent",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "10ejvea",
+        "1ogg8j3"
+      ],
+      "outEdges": [],
+      "title": "content",
+      "modelRef": "asciidocollab.domain.ucContent",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Read, save, search, replace, and decide who may join a room."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 840,
+      "y": 980,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 8,
+        "y": 34,
+        "width": 224,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucReview",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "wb3m9a"
+      ],
+      "outEdges": [],
+      "title": "review",
+      "modelRef": "asciidocollab.domain.ucReview",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Comments, replies, reactions and tasks anchored in a document."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 840,
+      "y": 1160,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 21,
+        "y": 25,
+        "width": 198,
+        "height": 83
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucGrammar",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "79a6b2"
+      ],
+      "outEdges": [],
+      "title": "grammar",
+      "modelRef": "asciidocollab.domain.ucGrammar",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "The project dictionary and the suggestions a project ignores."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 840,
+      "y": 1340,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 18,
+        "y": 34,
+        "width": 203,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.userRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1wmp9ym"
+      ],
+      "outEdges": [],
+      "title": "User repositories",
+      "modelRef": "asciidocollab.domain.userRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Users, sessions, invitations, preferences."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 840,
+      "y": -240,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 26,
+        "y": 34,
+        "width": 189,
+        "height": 65
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "1dfooha",
+      "source": "asciidocollab.api.authRoutes",
+      "target": "asciidocollab.domain.ucAuth",
+      "label": null,
+      "points": [
+        [
+          540,
+          235
+        ],
+        [
+          540,
+          235
+        ],
+        [
+          540,
+          300
+        ],
+        [
+          540,
+          300
+        ],
+        [
+          540,
+          300
+        ],
+        [
+          832,
+          300
+        ],
+        [
+          832,
+          300
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "17a1dxs"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1duukkp",
+      "source": "asciidocollab.api.adminRoutes",
+      "target": "asciidocollab.domain.ucAuth",
+      "label": null,
+      "points": [
+        [
+          100,
+          235
+        ],
+        [
+          100,
+          235
+        ],
+        [
+          100,
+          320
+        ],
+        [
+          100,
+          320
+        ],
+        [
+          100,
+          320
+        ],
+        [
+          832,
+          320
+        ],
+        [
+          832,
+          320
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "uvccop"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "97gb8z",
+      "source": "asciidocollab.api.projectRoutes",
+      "target": "asciidocollab.domain.ucAuth",
+      "label": null,
+      "points": [
+        [
+          520,
+          640
+        ],
+        [
+          520,
+          640
+        ],
+        [
+          520,
+          380
+        ],
+        [
+          520,
+          380
+        ],
+        [
+          520,
+          380
+        ],
+        [
+          832,
+          380
+        ],
+        [
+          832,
+          380
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "196zbs7"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "bk4iy6",
+      "source": "asciidocollab.api.adminRoutes",
+      "target": "asciidocollab.domain.ucAdmin",
+      "label": null,
+      "points": [
+        [
+          80,
+          100
+        ],
+        [
+          80,
+          100
+        ],
+        [
+          80,
+          40
+        ],
+        [
+          80,
+          40
+        ],
+        [
+          80,
+          40
+        ],
+        [
+          832,
+          40
+        ],
+        [
+          832,
+          40
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "1rrgh27"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "11so8v7",
+      "source": "asciidocollab.api.authRoutes",
+      "target": "asciidocollab.domain.ucSettings",
+      "label": null,
+      "points": [
+        [
+          560,
+          160
+        ],
+        [
+          560,
+          160
+        ],
+        [
+          832,
+          160
+        ],
+        [
+          832,
+          160
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "6s9j24"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1iybhr8",
+      "source": "asciidocollab.api.adminRoutes",
+      "target": "asciidocollab.domain.ucSettings",
+      "label": null,
+      "points": [
+        [
+          100,
+          100
+        ],
+        [
+          100,
+          100
+        ],
+        [
+          100,
+          60
+        ],
+        [
+          100,
+          60
+        ],
+        [
+          100,
+          60
+        ],
+        [
+          800,
+          60
+        ],
+        [
+          800,
+          60
+        ],
+        [
+          800,
+          60
+        ],
+        [
+          800,
+          120
+        ],
+        [
+          800,
+          120
+        ],
+        [
+          800,
+          120
+        ],
+        [
+          832,
+          120
+        ],
+        [
+          832,
+          120
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "jgpmk7"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1nmdxq6",
+      "source": "asciidocollab.api.projectRoutes",
+      "target": "asciidocollab.domain.ucSettings",
+      "label": null,
+      "points": [
+        [
+          560,
+          660
+        ],
+        [
+          560,
+          660
+        ],
+        [
+          800,
+          660
+        ],
+        [
+          800,
+          660
+        ],
+        [
+          800,
+          660
+        ],
+        [
+          800,
+          620
+        ],
+        [
+          800,
+          620
+        ],
+        [
+          800,
+          620
+        ],
+        [
+          1120,
+          620
+        ],
+        [
+          1120,
+          620
+        ],
+        [
+          1120,
+          620
+        ],
+        [
+          1120,
+          200
+        ],
+        [
+          1120,
+          200
+        ],
+        [
+          1120,
+          200
+        ],
+        [
+          1088,
+          200
+        ],
+        [
+          1088,
+          200
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "10anaxz"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "j1bvvy",
+      "source": "asciidocollab.api.projectRoutes",
+      "target": "asciidocollab.domain.ucProject",
+      "label": null,
+      "points": [
+        [
+          560,
+          700
+        ],
+        [
+          560,
+          700
+        ],
+        [
+          832,
+          700
+        ],
+        [
+          832,
+          700
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "sd0kfw"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1rjgag",
+      "source": "asciidocollab.api.projectRoutes",
+      "target": "asciidocollab.domain.ucMembers",
+      "label": null,
+      "points": [
+        [
+          540,
+          640
+        ],
+        [
+          540,
+          640
+        ],
+        [
+          540,
+          560
+        ],
+        [
+          540,
+          560
+        ],
+        [
+          540,
+          560
+        ],
+        [
+          832,
+          560
+        ],
+        [
+          832,
+          560
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "1x193f1"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1o5r2qj",
+      "source": "asciidocollab.api.projectRoutes",
+      "target": "asciidocollab.domain.ucFileTree",
+      "label": null,
+      "points": [
+        [
+          540,
+          775
+        ],
+        [
+          540,
+          775
+        ],
+        [
+          540,
+          820
+        ],
+        [
+          540,
+          820
+        ],
+        [
+          540,
+          820
+        ],
+        [
+          832,
+          820
+        ],
+        [
+          832,
+          820
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "1ujjsss"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "10ejvea",
+      "source": "asciidocollab.api.projectRoutes",
+      "target": "asciidocollab.domain.ucContent",
+      "label": null,
+      "points": [
+        [
+          520,
+          775
+        ],
+        [
+          520,
+          775
+        ],
+        [
+          520,
+          940
+        ],
+        [
+          520,
+          940
+        ],
+        [
+          520,
+          940
+        ],
+        [
+          800,
+          940
+        ],
+        [
+          800,
+          940
+        ],
+        [
+          800,
+          940
+        ],
+        [
+          800,
+          1000
+        ],
+        [
+          800,
+          1000
+        ],
+        [
+          800,
+          1000
+        ],
+        [
+          832,
+          1000
+        ],
+        [
+          832,
+          1000
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "19ucquc"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1ogg8j3",
+      "source": "asciidocollab.api.internalServer",
+      "target": "asciidocollab.domain.ucContent",
+      "label": null,
+      "points": [
+        [
+          560,
+          1040
+        ],
+        [
+          560,
+          1040
+        ],
+        [
+          832,
+          1040
+        ],
+        [
+          832,
+          1040
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "54h8ez"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "wb3m9a",
+      "source": "asciidocollab.api.reviewRoutes",
+      "target": "asciidocollab.domain.ucReview",
+      "label": null,
+      "points": [
+        [
+          560,
+          1220
+        ],
+        [
+          560,
+          1220
+        ],
+        [
+          832,
+          1220
+        ],
+        [
+          832,
+          1220
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "1gr25py"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "79a6b2",
+      "source": "asciidocollab.api.grammarRoutes",
+      "target": "asciidocollab.domain.ucGrammar",
+      "label": null,
+      "points": [
+        [
+          560,
+          1400
+        ],
+        [
+          560,
+          1400
+        ],
+        [
+          832,
+          1400
+        ],
+        [
+          832,
+          1400
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "1yapljy"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1wmp9ym",
+      "source": "asciidocollab.api.guards",
+      "target": "asciidocollab.domain.userRepos",
+      "label": "looks the user up in",
+      "points": [
+        [
+          560,
+          -180
+        ],
+        [
+          560,
+          -180
+        ],
+        [
+          832,
+          -180
+        ],
+        [
+          832,
+          -180
+        ]
+      ],
+      "labelBBox": {
+        "x": 633,
+        "y": -208,
+        "width": 135,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1mm80v3"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1dnqsdh",
+      "source": "asciidocollab.api.compositionRoot",
+      "target": "asciidocollab.infrastructure",
+      "label": "builds the adapters of",
+      "points": [
+        [
+          -120,
+          520
+        ],
+        [
+          -120,
+          520
+        ],
+        [
+          -392,
+          520
+        ],
+        [
+          -392,
+          520
+        ]
+      ],
+      "labelBBox": {
+        "x": -326,
+        "y": 492,
+        "width": 149,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1laajdf"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    }
+  ],
+  "_layout": "manual"
+}
