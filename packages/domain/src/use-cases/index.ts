@@ -154,6 +154,17 @@ export { AuthorizeProjectPresenceUseCase } from './content/authorize-project-pre
 export { GetFileNodeContentUseCase } from './content/get-file-node-content';
 export type { FileNodeContent } from './content/get-file-node-content';
 export { SaveDocumentContentUseCase } from './content/save-document-content';
+export {
+  ListLineBreakRecoveriesUseCase,
+  GetLineBreakRecoveryUseCase,
+  RestoreLineBreakTextUseCase,
+  MarkLineBreakRecoveryReviewedUseCase,
+} from './content/line-break-recovery';
+export type {
+  LineBreakRecoveryListing,
+  LineBreakRecoveryRepositories,
+  RestoreLineBreakTextInput,
+} from './content/line-break-recovery';
 export { CreateFileUseCase } from './file-tree/create-file';
 export { CreateFolderUseCase } from './file-tree/create-folder';
 export { MoveFileUseCase } from './file-tree/move-file';

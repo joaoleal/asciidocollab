@@ -66,4 +66,17 @@ describe('ReviewAnchor', () => {
   test('withLineHint accepts null for an unknown position', () => {
     expect(new ReviewAnchor(null, quote, 8, null).withLineHint(null).lineHint).toBeNull();
   });
+
+  test('withPosition moves the anchor and its hint, preserving quote, section and state', () => {
+    const base = new ReviewAnchor(new Uint8Array([1, 2]), quote, 3, 'sec-4', 'section');
+
+    const moved = base.withPosition(new Uint8Array([7, 8, 9]), 12);
+
+    expect([...moved.relPos!]).toEqual([7, 8, 9]);
+    expect(moved.lineHint).toBe(12);
+    expect(moved.quote).toEqual(quote);
+    expect(moved.sectionId).toBe('sec-4');
+    expect(moved.state).toBe('section');
+    expect([...base.relPos!]).toEqual([1, 2]);
+  });
 });

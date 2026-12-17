@@ -106,4 +106,18 @@ export class ReviewAnchor {
   withLineHint(lineHint: number | null): ReviewAnchor {
     return new ReviewAnchor(this._relPos, this._quote, lineHint, this._sectionId, this._state);
   }
+
+  /**
+   * Returns a copy of this anchor attached at another place, keeping the quote, the section and the
+   * resolution state. For an anchor whose relative positions were taken in the wrong place, as by an
+   * editor that counted a Windows line break as one character where the shared text holds two; the
+   * quote was taken from the editor's own text and still says which passage was meant.
+   *
+   * @param relativePos - The encoded relative-position pair of the passage's new place.
+   * @param lineHint - The 1-based line the passage starts on there.
+   * @returns A copy of this anchor at the new place.
+   */
+  withPosition(relativePos: Uint8Array, lineHint: number): ReviewAnchor {
+    return new ReviewAnchor(relativePos, this._quote, lineHint, this._sectionId, this._state);
+  }
 }
