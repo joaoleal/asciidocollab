@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { Email, User, UserId } from '@asciidocollab/domain';
 import { startSession, type SignInEvidence } from '../../src/lib/start-session';
 import { decorateApp } from '../helpers/decorate-app';
+import { stubSession, type SessionStep, type StubbedSession } from '../helpers/session-stub';
 
 const USER_ID = '550e8400-e29b-41d4-a716-446655440001';
 const EVIDENCE: SignInEvidence = { userId: USER_ID, emailVerified: true, isAdmin: true, passwordHash: 'hash' };
@@ -12,18 +13,12 @@ function stored(passwordHash: string | null, isAdmin: boolean): User {
   return new User(UserId.create(USER_ID), Email.create('user@example.com'), 'User', passwordHash, [], samlSubject, null, isAdmin);
 }
 
-/** Signs in with {@link EVIDENCE} in a server whose stored user is `storedUser`. */
-async function signIn(storedUser: User | null, evidence = EVIDENCE, storeError?: Error) {
+/** Signs in with {@link EVIDENCE} in a server whose stored user is `storedUser`, with the given steps failing. */
+async function signIn(
+  storedUser: User | null, evidence = EVIDENCE, failures: Partial<Record<SessionStep, Error>> = {},
+) {
   const steps: string[] = [];
-  const session = {
-    save: async () => {
-      steps.push('save');
-      if (storeError) throw storeError;
-    },
-    destroy: async () => {
-      steps.push('destroy');
-    },
-  };
+  const session: StubbedSession = {};
   const app = Fastify();
   decorateApp(app, 'repos', {
     user: {
@@ -34,7 +29,11 @@ async function signIn(storedUser: User | null, evidence = EVIDENCE, storeError?:
     },
   });
   app.addHook('onRequest', async (request) => {
-    Object.assign(request, { session });
+    stubSession(request, session, (step) => {
+      steps.push(step);
+      const failure = failures[step];
+      if (failure) throw failure;
+    });
   });
   app.post('/sign-in', async (request) => ({ signedIn: await startSession(request, evidence) }));
   const response = await app.inject({ method: 'POST', url: '/sign-in' });
@@ -49,12 +48,12 @@ async function answerWithoutPassword(storedUser: User | null): Promise<unknown> 
 }
 
 describe('startSession', () => {
-  it('stores the session before it reads the user again', async () => {
+  it('stores a new session before it reads the user again, and ends the previous one last', async () => {
     const { response, steps, session } = await signIn(stored('hash', true));
 
     expect(response.json()).toEqual({ signedIn: true });
-    expect(steps).toEqual(['save', 'read user']);
-    expect(session).toMatchObject({ userId: USER_ID, emailVerified: true, isAdmin: true });
+    expect(steps).toEqual(['regenerate', 'save', 'read user', 'end previous']);
+    expect(session).toMatchObject({ userId: USER_ID, emailVerified: true });
   });
 
   it.each([
@@ -65,7 +64,7 @@ describe('startSession', () => {
     const { response, steps } = await signIn(storedUser);
 
     expect(response.json()).toEqual({ signedIn: false });
-    expect(steps).toEqual(['save', 'read user', 'destroy']);
+    expect(steps).toEqual(['regenerate', 'save', 'read user', 'destroy']);
   });
 
   it('holds for an account without a password as well', async () => {
@@ -75,13 +74,13 @@ describe('startSession', () => {
   });
 
   it('is refused, not broken, when the session cannot be stored because the user was removed', async () => {
-    const { response } = await signIn(null, EVIDENCE, new Error('foreign key'));
+    const { response } = await signIn(null, EVIDENCE, { save: new Error('foreign key') });
 
     expect(response.json()).toEqual({ signedIn: false });
   });
 
-  it('reports a store that fails for another reason', async () => {
-    const { response } = await signIn(stored('hash', true), EVIDENCE, new Error('store down'));
+  it.each<SessionStep>(['regenerate', 'save', 'end previous'])('reports a store that fails to %s', async (step) => {
+    const { response } = await signIn(stored('hash', true), EVIDENCE, { [step]: new Error('store down') });
 
     expect(response.statusCode).toBe(500);
   });

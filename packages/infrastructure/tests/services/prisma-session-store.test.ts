@@ -11,7 +11,7 @@ import { randomUUID } from 'crypto';
 const KEY = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
 const DAY_MS = 86_400_000;
 
-type StoredSession = { cookie?: { expires?: Date | null }; userId?: string; loadedFromStore?: boolean };
+type StoredSession = { cookie?: { expires?: Date | null }; userId?: string; loadedOwner?: string | null };
 
 /**
  * Runs `set` and resolves with the arguments the callback received — the array itself, so that a
@@ -148,7 +148,7 @@ describe('PrismaSessionStore', () => {
       await setSession(store, 'sid-loaded', { cookie: { expires: new Date(Date.now() + 60_000) } });
       const expires = new Date(Date.now() + 120_000);
 
-      const callbackArguments = await setSession(store, 'sid-loaded', { cookie: { expires }, userId, loadedFromStore: true });
+      const callbackArguments = await setSession(store, 'sid-loaded', { cookie: { expires }, userId, loadedOwner: null });
 
       expect(callbackArguments).toEqual([]);
       const row = await client.session.findUniqueOrThrow({ where: { sid: 'sid-loaded' } });
@@ -162,7 +162,7 @@ describe('PrismaSessionStore', () => {
       await setSession(store, 'sid-ended', { cookie });
       await destroySession(store, 'sid-ended');
 
-      expect(await setSession(store, 'sid-ended', { cookie, loadedFromStore: true })).toEqual([]);
+      expect(await setSession(store, 'sid-ended', { cookie, loadedOwner: null })).toEqual([]);
 
       expect(await client.session.count()).toBe(0);
     });
@@ -177,6 +177,43 @@ describe('PrismaSessionStore', () => {
       expect(await setSession(store, 'sid-created', session)).toEqual([]);
 
       expect(await client.session.count()).toBe(0);
+    });
+
+    it('does not take a session back that belongs to another user by now', async () => {
+      const firstUser = await saveUser();
+      const secondUser = await saveUser();
+      const cookie = { expires: new Date(Date.now() + 60_000) };
+      await setSession(store, 'sid-taken', { cookie, userId: secondUser });
+
+      const late = { cookie, userId: firstUser, loadedOwner: firstUser };
+      expect(await setSession(store, 'sid-taken', late)).toEqual([]);
+
+      const row = await client.session.findUniqueOrThrow({ where: { sid: 'sid-taken' } });
+      expect(row.userId).toBe(secondUser);
+      expect(store.isStored(late)).toBe(false);
+    });
+
+    it('follows a session whose user changes between two writes of the same request', async () => {
+      const userId = await saveUser();
+      const session: StoredSession = { cookie: { expires: new Date(Date.now() + 60_000) } };
+      await setSession(store, 'sid-signing-in', session);
+      session.userId = userId;
+      await setSession(store, 'sid-signing-in', session);
+      await setSession(store, 'sid-signing-in', session);
+
+      const row = await client.session.findUniqueOrThrow({ where: { sid: 'sid-signing-in' } });
+      expect(row.userId).toBe(userId);
+      expect(store.isStored(session)).toBe(true);
+    });
+
+    it('knows which sessions are stored', async () => {
+      const session = { cookie: { expires: new Date(Date.now() + 60_000) } };
+      expect(store.isStored(session)).toBe(false);
+      await setSession(store, 'sid-known', session);
+      expect(store.isStored(session)).toBe(true);
+      await destroySession(store, 'sid-known');
+      await setSession(store, 'sid-known', session);
+      expect(store.isStored(session)).toBe(false);
     });
 
     it('leaves other sessions alone', async () => {
@@ -206,7 +243,7 @@ describe('PrismaSessionStore', () => {
       const [error, result] = await getSession(store, 'sid-roundtrip');
 
       expect(error).toBeNull();
-      expect(result).toEqual({ cookie: { expires: expires.toISOString() }, userId, loadedFromStore: true });
+      expect(result).toEqual({ cookie: { expires: expires.toISOString() }, userId, loadedOwner: userId });
     });
 
     it('returns the session for the requested sid, not another one', async () => {
@@ -223,7 +260,7 @@ describe('PrismaSessionStore', () => {
 
       const [, result] = await getSession(store, 'sid-wanted');
 
-      expect(result).toEqual({ marker: 'wanted', loadedFromStore: true });
+      expect(result).toEqual({ marker: 'wanted', loadedOwner: null });
     });
 
     it('calls back with a null result when the sid is unknown', async () => {

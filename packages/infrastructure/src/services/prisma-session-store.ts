@@ -11,8 +11,11 @@ interface StorableSession {
   };
   /** The signed-in user, once there is one. */
   userId?: string;
-  /** Set by {@link PrismaSessionStore.get}: this session already had a row. Never stored itself. */
-  loadedFromStore?: boolean;
+  /**
+   * Set by {@link PrismaSessionStore.get}: this session already had a row, and belonged to this user, or to
+   * nobody when null. Never stored itself.
+   */
+  loadedOwner?: string | null;
 }
 
 /**
@@ -24,11 +27,15 @@ interface StorableSession {
  * the session was ended writes it after. A session that came out of the store is therefore only ever
  * updated, never created again, and neither is one this store already created for the same request.
  * Otherwise signing out, removing a user or taking away administrator rights would be undone by any slower
- * request of the same browser.
+ * request of the same browser. The update also requires that the session still belongs to the user it was
+ * read for, so that such a request never turns the session of somebody else back into its own.
  */
 export class PrismaSessionStore implements SessionStore {
-  /** The sessions this store created a row for, for as long as their request holds on to them. */
-  private readonly created = new WeakSet<StorableSession>();
+  /** Whom the row of a session belongs to since this store last wrote it, while a request holds the session. */
+  private readonly owners = new WeakMap<object, string | null>();
+
+  /** The sessions whose last write found no row to update: they were ended. */
+  private readonly ended = new WeakSet<object>();
 
   /**
    * @param prisma - The Prisma client instance.
@@ -48,8 +55,10 @@ export class PrismaSessionStore implements SessionStore {
    */
   async set(sessionId: string, session: StorableSession, callback: (error?: unknown) => void): Promise<void> {
     try {
-      const { loadedFromStore, ...content } = session;
-      const userId = session.userId;
+      const { loadedOwner, ...content } = session;
+      const userId = session.userId || null;
+      const writtenOwner = this.owners.get(session);
+      const owner = writtenOwner === undefined ? loadedOwner : writtenOwner;
       const expiresAt = session.cookie?.expires ?? new Date(Date.now() + 86_400_000);
 
       const rawData = JSON.stringify(content);
@@ -57,22 +66,33 @@ export class PrismaSessionStore implements SessionStore {
 
       const data = {
         sid: sessionId,
-        userId: userId || null,
+        userId,
         data: encryptedData,
         expiresAt,
       };
 
-      const where = { sid: sessionId };
-      if (loadedFromStore || this.created.has(session)) {
-        await this.prisma.session.updateMany({ where, data });
+      if (owner === undefined) {
+        await this.prisma.session.upsert({ where: { sid: sessionId }, create: data, update: data });
+        this.owners.set(session, userId);
       } else {
-        await this.prisma.session.upsert({ where, create: data, update: data });
-        this.created.add(session);
+        const { count } = await this.prisma.session.updateMany({ where: { sid: sessionId, userId: owner }, data });
+        if (count > 0) this.owners.set(session, userId);
+        else this.ended.add(session);
       }
       callback();
     } catch (error) {
       callback(error);
     }
+  }
+
+  /**
+   * Says whether a session that a request holds is stored, as far as that request knows.
+   *
+   * @param session - The session as it was passed to {@link set}.
+   * @returns True when it was written and no write since found it ended.
+   */
+  isStored(session: object): boolean {
+    return this.owners.has(session) && !this.ended.has(session);
   }
 
   /**
@@ -97,7 +117,7 @@ export class PrismaSessionStore implements SessionStore {
       const decryptedData = this.encryption.decrypt(rawData);
       const session: import('fastify').Session = JSON.parse(decryptedData);
       // The session plugin copies this onto the session it later passes to `set`.
-      const loaded: import('fastify').Session & StorableSession = Object.assign(session, { loadedFromStore: true });
+      const loaded: import('fastify').Session & StorableSession = Object.assign(session, { loadedOwner: record.userId });
       callback(null, loaded);
     } catch (error) {
       callback(error, null);

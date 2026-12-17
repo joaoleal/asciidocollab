@@ -2,6 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Email, Timestamps, User, UserId } from '@asciidocollab/domain';
 import { startTestContainer, stopTestContainer } from '@asciidocollab/testing';
 import { buildServer } from '../src/index';
+import { auditLogsRoute } from '../src/routes/admin/audit-logs';
+import { adminSettingsRoute } from '../src/routes/admin/settings';
+import { usersRoute } from '../src/routes/admin/users';
 import { usersAdminStatusRoute } from '../src/routes/admin/users-admin-status';
 import { usersRemoveRoute } from '../src/routes/admin/users-remove';
 import { loginRoute } from '../src/routes/auth/login';
@@ -9,6 +12,9 @@ import { logoutRoute } from '../src/routes/auth/logout';
 import { meRoute } from '../src/routes/auth/me';
 import { passwordChangeRoute } from '../src/routes/auth/password/change';
 import { passwordResetRoute } from '../src/routes/auth/password/reset';
+import { sessionStatusRoute } from '../src/routes/auth/session-status';
+import { collabAuthRoute } from '../src/routes/internal/collab-auth';
+import { requireEmailVerified } from '../src/plugins/require-email-verified';
 import { setupTestEnvironment } from './helpers/test-environment';
 
 const PASSWORD = 'ValidP@ssw0rd123!';
@@ -35,6 +41,12 @@ describe('Ending the sessions of a user', () => {
     await app.register(usersAdminStatusRoute);
     await app.register(passwordChangeRoute);
     await app.register(passwordResetRoute);
+    await app.register(auditLogsRoute);
+    await app.register(adminSettingsRoute);
+    await app.register(usersRoute);
+    await app.register(sessionStatusRoute);
+    await app.register(collabAuthRoute);
+    app.get('/test/verified', { preHandler: requireEmailVerified }, async () => ({ verified: true }));
     app.get('/test/slow', async () => {
       slowStarted.resolve();
       await slowMayFinish.promise;
@@ -53,24 +65,27 @@ describe('Ending the sessions of a user', () => {
     await stopTestContainer(testContext);
   });
 
-  async function createUser(isAdmin: boolean): Promise<User> {
+  async function createUser(isAdmin: boolean, emailVerified = true): Promise<User> {
     const id = UserId.create(randomUUID());
     const passwordHash = await app.services.passwordHasher.hash(PASSWORD);
     const user = new User(
       id, Email.create(`${id.value}@example.com`), 'Test User', passwordHash, [], null, null, isAdmin, new Timestamps(),
-      true, 'SELF_REGISTERED',
+      emailVerified, 'SELF_REGISTERED',
     );
     await app.repos.user.save(user);
     return user;
   }
 
-  async function signIn(user: User, password = PASSWORD): Promise<SignedIn> {
+  /** Signs in from a browser that sends the given headers, so one that may hold a session cookie already. */
+  async function signIn(user: User, password = PASSWORD, browser: Partial<SignedIn> = {}): Promise<SignedIn> {
     const response = await app.inject({
       method: 'POST',
       url: '/auth/login',
+      headers: browser,
       payload: { email: user.email.value, password },
     });
     expect(response.statusCode).toBe(200);
+    expect(response.cookies).toHaveLength(1);
     return { cookie: `${response.cookies[0]?.name}=${response.cookies[0]?.value}` };
   }
 
@@ -113,6 +128,20 @@ describe('Ending the sessions of a user', () => {
       },
     });
     return token;
+  }
+
+  /** Takes the administrator rights of a user away and answers with the status code of that. */
+  async function revokeAdmin(target: User): Promise<number> {
+    const headers = await signIn(await createUser(true));
+    const url = `/admin/users/${target.id.value}/admin`;
+    const response = await app.inject({ method: 'PATCH', url, headers, payload: { isAdmin: false } });
+    return response.statusCode;
+  }
+
+  async function resetPassword(target: User): Promise<number> {
+    const payload = { token: await saveResetToken(target), newPassword: NEW_PASSWORD };
+    const response = await app.inject({ method: 'POST', url: '/auth/password/reset', payload });
+    return response.statusCode;
   }
 
   test('a removed user stays signed out, also when a request of theirs was still running', async () => {
@@ -205,11 +234,7 @@ describe('Ending the sessions of a user', () => {
   describe('while that user is signing in', () => {
     /** Each way an administrator or the user ends every session, as a request that answers 200. */
     const endings: Array<[string, boolean, (target: User) => Promise<number>]> = [
-      ['the password is reset', false, async (target) => {
-        const payload = { token: await saveResetToken(target), newPassword: NEW_PASSWORD };
-        const response = await app.inject({ method: 'POST', url: '/auth/password/reset', payload });
-        return response.statusCode;
-      }],
+      ['the password is reset', false, resetPassword],
       ['the password is changed', false, async (target) => {
         const headers = await signIn(target);
         const payload = { currentPassword: PASSWORD, newPassword: NEW_PASSWORD };
@@ -218,12 +243,7 @@ describe('Ending the sessions of a user', () => {
         await app.inject({ method: 'POST', url: '/auth/logout', headers });
         return response.statusCode;
       }],
-      ['administrator rights are taken away', true, async (target) => {
-        const headers = await signIn(await createUser(true));
-        const url = `/admin/users/${target.id.value}/admin`;
-        const response = await app.inject({ method: 'PATCH', url, headers, payload: { isAdmin: false } });
-        return response.statusCode;
-      }],
+      ['administrator rights are taken away', true, revokeAdmin],
       ['the user is removed', false, async (target) => {
         const headers = await signIn(await createUser(true));
         const response = await app.inject({ method: 'DELETE', url: `/admin/users/${target.id.value}`, headers });
@@ -306,5 +326,171 @@ describe('Ending the sessions of a user', () => {
     hashing.mockRestore();
 
     expect(await app.repos.user.findById(target.id)).toMatchObject({ isAdmin: false });
+  });
+
+  describe('when somebody else signs in with the same browser', () => {
+    test.each([
+      ['the password is reset', false, resetPassword],
+      ['administrator rights are taken away', true, revokeAdmin],
+    ])('a slow request of the first user does not sign them in again after %s', async (_name, isAdmin, end) => {
+      const first = await createUser(isAdmin);
+      const browser = await signIn(first);
+      const second = await createUser(false);
+
+      await duringARequestOf(browser, async () => {
+        await signIn(second, PASSWORD, browser);
+        return end(first);
+      });
+
+      expect(await statusOfMe(browser)).toBe(401);
+      expect(await app.prisma.session.count({ where: { userId: first.id.value } })).toBe(0);
+    });
+
+    test('the session of the first user is over', async () => {
+      const first = await createUser(false);
+      const browser = await signIn(first);
+      const second = await createUser(false);
+
+      const signedIn = await signIn(second, PASSWORD, browser);
+
+      const me = await app.inject({ method: 'GET', url: '/auth/me', headers: signedIn });
+      expect(me.json()).toMatchObject({ userId: second.id.value });
+      expect(await statusOfMe(browser)).toBe(401);
+      expect(await app.prisma.session.count({ where: { userId: first.id.value } })).toBe(0);
+    });
+  });
+
+  describe('the cookie of a browser that signs in again', () => {
+    test('is a new one, so that a cookie planted in the browser beforehand is worth nothing', async () => {
+      const attacker = await createUser(false);
+      const planted = await signIn(attacker);
+
+      const signedIn = await signIn(await createUser(false), PASSWORD, planted);
+
+      expect(signedIn.cookie).not.toBe(planted.cookie);
+      expect(await statusOfMe(signedIn)).toBe(200);
+      expect(await statusOfMe(planted)).toBe(401);
+    });
+
+    test('is not replaced by the answer to a request that started before', async () => {
+      const user = await createUser(false);
+      const before = await signIn(user);
+
+      const slow = app.inject({ method: 'GET', url: '/test/slow', headers: before });
+      await slowStarted.promise;
+      const after = await signIn(user, PASSWORD, before);
+      slowMayFinish.resolve();
+      const answer = await slow;
+
+      expect(answer.statusCode).toBe(200);
+      expect(answer.cookies).toEqual([]);
+      expect(await statusOfMe(after)).toBe(200);
+    });
+
+    test('is not removed by the answer to a request that still carries the old one', async () => {
+      const user = await createUser(false);
+      const before = await signIn(user);
+      await signIn(user, PASSWORD, before);
+
+      const late = await app.inject({ method: 'GET', url: '/auth/me', headers: before });
+
+      expect(late.statusCode).toBe(401);
+      expect(late.cookies).toEqual([]);
+    });
+
+    test('keeps being renewed while the browser is used', async () => {
+      const browser = await signIn(await createUser(false));
+
+      const response = await app.inject({ method: 'GET', url: '/auth/me', headers: browser });
+
+      expect(response.cookies.map(({ name, value }) => `${name}=${value}`)).toEqual([browser.cookie]);
+    });
+
+    test('is accepted whatever the browser held before', async () => {
+      const user = await createUser(false);
+      const ended = await signIn(user);
+      await app.inject({ method: 'POST', url: '/auth/logout', headers: ended });
+
+      for (const browser of [ended, { cookie: 'sessionId=forged.signature' }]) {
+        expect(await statusOfMe(await signIn(user, PASSWORD, browser))).toBe(200);
+      }
+    });
+
+    test('works in two tabs that sign in at the same time', async () => {
+      const user = await createUser(false);
+      const browser = await signIn(user);
+
+      const tabs = await Promise.all([signIn(user, PASSWORD, browser), signIn(user, PASSWORD, browser)]);
+
+      expect(await Promise.all(tabs.map((tab) => statusOfMe(tab)))).toEqual([200, 200]);
+    });
+
+    test('is not touched by a sign-in that fails', async () => {
+      const user = await createUser(false);
+      const browser = await signIn(user);
+
+      const payload = { email: user.email.value, password: 'WrongP@ssw0rd!' };
+      const refused = await app.inject({ method: 'POST', url: '/auth/login', headers: browser, payload });
+
+      expect(refused.statusCode).toBe(401);
+      expect(await statusOfMe(browser)).toBe(200);
+    });
+
+    test('is what the collaboration server has to ask with from then on', async () => {
+      const user = await createUser(false);
+      const before = await signIn(user);
+      const after = await signIn(user, PASSWORD, before);
+      const url = `/internal/collab/auth/presence?projectId=${randomUUID()}`;
+
+      const answers = await Promise.all([before, after].map((headers) => app.inject({ method: 'GET', url, headers })));
+
+      // Known, but not a member of that project.
+      expect(answers.map(({ statusCode }) => statusCode)).toEqual([401, 403]);
+    });
+  });
+
+  describe('what a session allows', () => {
+    const adminOnly = [
+      '/admin/audit-logs/action-types',
+      '/admin/settings',
+      '/admin/users',
+      '/admin/users/550e8400-e29b-41d4-a716-446655440001/removal-preview',
+    ];
+
+    test.each(adminOnly)('%s asks the stored user for the administrator rights', async (url) => {
+      const user = await createUser(true);
+      const headers = await signIn(user);
+      const before = await app.inject({ method: 'GET', url, headers });
+      await app.repos.user.save(user.with({ isAdmin: false }));
+
+      const after = await app.inject({ method: 'GET', url, headers });
+
+      expect([before.statusCode, after.statusCode]).toEqual([200, 403]);
+      const status = await app.inject({ method: 'GET', url: '/auth/session-status', headers });
+      expect(status.json()).toEqual({ authenticated: true, emailVerified: true, isAdmin: false });
+    });
+
+    test('rights given to a signed-in user count at once', async () => {
+      const user = await createUser(false);
+      const headers = await signIn(user);
+      await app.repos.user.save(user.with({ isAdmin: true }));
+
+      const response = await app.inject({ method: 'GET', url: '/admin/settings', headers });
+
+      expect(response.statusCode).toBe(200);
+    });
+
+    test('an email address verified in another browser counts at once', async () => {
+      const user = await createUser(false, false);
+      const headers = await signIn(user);
+      const before = await app.inject({ method: 'GET', url: '/test/verified', headers });
+      await app.repos.user.save(user.with({ emailVerified: true }));
+
+      const status = await app.inject({ method: 'GET', url: '/auth/session-status', headers });
+      const after = await app.inject({ method: 'GET', url: '/test/verified', headers });
+
+      expect([before.statusCode, after.statusCode]).toEqual([403, 200]);
+      expect(status.json()).toEqual({ authenticated: true, emailVerified: true, isAdmin: false });
+    });
   });
 });

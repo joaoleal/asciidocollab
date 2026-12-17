@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { acceptInviteRoute } from '../../../src/routes/auth/accept-invite';
 import { InvalidTokenError, DuplicateEmailError } from '@asciidocollab/domain';
 import { decorateApp } from '../../helpers/decorate-app';
+import { stubSession, type StubbedSession } from '../../helpers/session-stub';
 
 const USER_ID = '550e8400-e29b-41d4-a716-446655440001';
 
@@ -19,14 +20,6 @@ const DEFAULT_CONFIG = {
   },
 };
 
-type Session = {
-  userId?: string;
-  emailVerified?: boolean;
-  isAdmin?: boolean;
-  save: () => Promise<void>;
-  destroy: () => Promise<void>;
-};
-
 type BuildOptions = {
   invitation?: unknown;
   /** The user as stored once the session has been created. */
@@ -38,10 +31,10 @@ function buildTestServer(options: BuildOptions = {}) {
   const app = Fastify();
 
   // Track the session state mutations
-  const sessionState: Session = { save: async () => {}, destroy: async () => {} };
+  const sessionState: StubbedSession = {};
 
   app.addHook('preHandler', async (request) => {
-    (request as unknown as { session: Session }).session = sessionState;
+    stubSession(request, sessionState);
   });
 
   const validInvitation = {
@@ -182,7 +175,7 @@ describe('POST /auth/accept-invite', () => {
     expect(response.statusCode).toBe(401);
   });
 
-  test('sets userId, emailVerified=true, isAdmin=false on the session after success', async () => {
+  test('sets userId and emailVerified=true on the session after success, and no administrator flag', async () => {
     const { app, sessionState } = buildTestServer();
     await app.inject({
       method: 'POST',
@@ -192,7 +185,7 @@ describe('POST /auth/accept-invite', () => {
     });
     expect(sessionState.userId).toBe(USER_ID);
     expect(sessionState.emailVerified).toBe(true);
-    expect(sessionState.isAdmin).toBe(false);
+    expect(sessionState).not.toHaveProperty('isAdmin');
   });
 
   test('returns 400 INVALID_TOKEN when use case returns InvalidTokenError', async () => {

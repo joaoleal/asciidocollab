@@ -14,6 +14,11 @@ anywhere else reopens that race. For the same reason a use case that changes a s
 `UserRepository.saveChanges(loaded, updated)`, never `save`, which is for new users. It makes `updated` with
 `user.with({ … })`, never `new User(…)`, which silently resets every optional field it does not name.
 
+Every sign-in gets a new session id and ends the session the browser came with. A request still running on the
+old one may finish, but neither its write (`PrismaSessionStore.set`) nor the cookie in its answer
+(`settleSessionCookie` in `plugins/auth.ts`) counts. Never keep a right in the session that can be taken away:
+`requireAdmin` and `/auth/session-status` read the stored user.
+
 **Project cloning — membership is the commit point.** `POST /api/projects/:projectId/clone`
 (`apps/api/src/routes/projects/clone.ts`, rate-limited by `project.clone.*`) copies a project any
 member can reach into a new one the caller owns, via `CloneProjectUseCase`.

@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { loginRoute } from '../../../src/routes/auth/login';
 import { decorateApp } from '../../helpers/decorate-app';
+import { stubSession } from '../../helpers/session-stub';
 
 const USER_ID = '550e8400-e29b-41d4-a716-446655440010';
 
@@ -30,7 +31,7 @@ function buildApp(mocks: Partial<Mocks> = {}): { app: FastifyInstance; m: Mocks 
 
   const app = Fastify();
   app.addHook('onRequest', (request, _reply, done) => {
-    (request as unknown as { session: Record<string, unknown> }).session = { save: async () => {}, destroy: async () => {} };
+    stubSession(request, {});
     done();
   });
   decorateApp(app, 'config', {

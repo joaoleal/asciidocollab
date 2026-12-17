@@ -10,8 +10,18 @@ export interface SignInEvidence {
   emailVerified: boolean;
   /** Whether the user had administrator rights. */
   isAdmin: boolean;
-  /** The stored password hash, or null for an account that signs in through an identity provider. */
+  /** The stored password hash, or null for an account without one. */
   passwordHash: string | null;
+}
+
+/** Ends a stored session by its id, leaving the one the request holds alone. */
+function endSession(request: FastifyRequest, sessionId: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    request.sessionStore.destroy(sessionId, (error?: unknown) => {
+      if (error) reject(error);
+      else resolve();
+    });
+  });
 }
 
 /**
@@ -23,16 +33,21 @@ export interface SignInEvidence {
  * the user, and one that runs later finds the session. A stored session that was ended is never stored again
  * when the request finishes.
  *
+ * The session is always a new one, and the one the browser came with ends. Otherwise somebody who knows the
+ * old cookie, for instance because they planted it, would be signed in too, and a request that still runs
+ * for the previous user of the browser would share a session with the new one.
+ *
  * @param request - The request that signs in.
  * @param evidence - What the sign-in was decided on.
  * @returns True when the user is signed in, false when the user changed in the meantime and is not.
  * @throws {Error} When the session cannot be stored although the user is still the same.
  */
 export async function startSession(request: FastifyRequest, evidence: SignInEvidence): Promise<boolean> {
+  const previousSessionId = request.session.sessionId;
+  await request.session.regenerate();
   const { session } = request;
   session.userId = evidence.userId;
   session.emailVerified = evidence.emailVerified;
-  session.isAdmin = evidence.isAdmin;
 
   let storeError: unknown;
   try {
@@ -48,5 +63,6 @@ export async function startSession(request: FastifyRequest, evidence: SignInEvid
     return false;
   }
   if (storeError !== undefined) throw storeError;
+  await endSession(request, previousSessionId);
   return true;
 }
