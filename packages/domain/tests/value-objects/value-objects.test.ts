@@ -135,14 +135,15 @@ describe('Value Objects', () => {
       ['the replacement character', '/a\uFFFDb.adoc'],
       ['a lone surrogate', '/a\uD800b.adoc'],
       ['a name of spaces only', '/docs/   /file.adoc'],
-      ['a name over 255 bytes', `/${'é'.repeat(128)}.adoc`],
     ])('refuses a path with %s', (_label, value) => {
       expect(() => FilePath.create(value)).toThrow(ValidationError);
     });
 
-    test('accepts a name of exactly 255 bytes', () => {
-      const name = `${'a'.repeat(250)}.adoc`;
-      expect(FilePath.create(`/${name}`).value).toBe(`/${name}`);
+    test('accepts a new name of exactly 255 bytes and refuses a longer one', () => {
+      expect(FileName.create(`${'a'.repeat(250)}.adoc`).value).toHaveLength(255);
+      expect(() => FileName.create(`${'é'.repeat(128)}.adoc`)).toThrow(
+        'This name cannot be used: a name can be at most 255 bytes long.',
+      );
     });
 
     test('implements equals()', () => {

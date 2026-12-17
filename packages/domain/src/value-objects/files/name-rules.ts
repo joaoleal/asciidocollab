@@ -5,8 +5,9 @@
  *
  * Letters of any script, spaces, `@`, brackets, `%`, `#`, `?` and the like are ordinary characters. What
  * is refused is what cannot be stored, shown or passed on safely: a separator, a control character, a
- * character that reorders or hides text on screen, a name the file system would refuse for its length,
- * and a name that is no name at all.
+ * character that reorders or hides text on screen, and a name that is no name at all. A name the file
+ * system would refuse for its length never comes out of a checkout; {@link exceedsNameLength} refuses
+ * one typed or uploaded in the app.
  */
 
 /** The longest name, in UTF-8 bytes, that Linux and macOS file systems store. */
@@ -50,6 +51,15 @@ export function unsupportedNameReason(name: string): string | null {
   if (!name.isWellFormed()) return 'the name is not valid text';
   if (hasControlCharacter(name) || LINE_SEPARATORS.test(name)) return 'a name cannot hold control characters or line breaks';
   if (DECEPTIVE_CHARACTERS.test(name)) return 'a name cannot hold characters that reverse text direction or replace unreadable ones';
-  if (new TextEncoder().encode(name).length > MAX_NAME_BYTES) return `a name can be at most ${MAX_NAME_BYTES} bytes long`;
   return null;
+}
+
+/**
+ * Whether `name` is longer than Linux and macOS file systems store, so writing it would fail.
+ *
+ * @param name - One path segment.
+ * @returns True when the name has more than {@link MAX_NAME_BYTES} UTF-8 bytes.
+ */
+export function exceedsNameLength(name: string): boolean {
+  return new TextEncoder().encode(name).length > MAX_NAME_BYTES;
 }

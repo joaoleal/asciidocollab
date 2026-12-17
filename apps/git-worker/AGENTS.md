@@ -138,9 +138,10 @@ Shelved work is pinned under **`refs/adc/undo/<operationId>`** (`src/git/backup-
 pull or switch would stage them and an import would delete them. The per-job scrub (`recoverInterruptedGitState`,
 `working-tree.ts`) only removes stale locks and aborts a crashed merge or stash-pop.
 
-**What an import, pull or switch may bring in:** a name is anything but a separator, a control character, a
-text-direction override or more than 255 bytes (`unsupportedNameReason` in the domain, the one rule for repositories
-and for names typed or uploaded in the app); a file whose name breaks it is left out and reported as drift. Submodules
+**What an import, pull or switch may bring in:** a name is anything but a separator, a control character or a
+text-direction override (`unsupportedNameReason` in the domain, the one rule for repositories and for names typed or
+uploaded in the app, which `FileName` also keeps to 255 bytes); a file whose name breaks it is left out and reported as
+drift. Submodules
 and symbolic links are never files of the project: they stay in git and are reported (`GitSkippedEntry`). A tree
 holding `.git` or `.collab` at any depth, in any spelling, is refused before anything is written
 (`refuseReservedNames`, `RepositoryHasReservedNamesError`). Paths reach git as `:(literal)` pathspecs, after `--`.
