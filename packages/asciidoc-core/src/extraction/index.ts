@@ -35,6 +35,7 @@ export {
   extractOwnAttributes,
   resolveAttributeReferences,
   resolveAttributeScope,
+  resolveAttributeScopesAt,
   type ResolvedAttributeReference,
 } from './attribute-scope';
 export {

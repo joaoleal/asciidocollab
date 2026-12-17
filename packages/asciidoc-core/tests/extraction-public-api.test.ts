@@ -5,6 +5,7 @@ import {
   attributeEntryLineRanges,
   resolveAttributeReferences,
   resolveAttributeScope,
+  resolveAttributeScopesAt,
   extractSymbols,
   definitionSymbols,
   tracePersistedLevelOffset,
@@ -220,5 +221,32 @@ describe('resolveAttributeScope with missing content', () => {
     const scope = resolveAttributeScope({ rootFileId: null, fileId: 'x', readContent: noContent, resolveInclude: noInclude });
     expect(scope.origin).toBe('standalone');
     expect(scope.values.size).toBe(0);
+  });
+});
+
+describe('resolveAttributeScopesAt', () => {
+  const content = ':imagesdir: images\n\nimage::a.png[]\n\n:imagesdir: other\n\nimage::b.png[]\n';
+  const first = content.indexOf('image::a.png');
+  const second = content.indexOf('image::b.png');
+
+  test('gives each position the value defined above it, in the order the positions were asked', () => {
+    const [atSecond, atFirst] = resolveAttributeScopesAt(content, [second, first]);
+    expect(atFirst.get('imagesdir')).toBe('images');
+    expect(atSecond.get('imagesdir')).toBe('other');
+  });
+
+  test('starts from the seed, which a definition in the file replaces', () => {
+    const [atStart, atFirst] = resolveAttributeScopesAt(content, [0, first], new Map([['ImagesDir', 'project']]));
+    expect(atStart.get('imagesdir')).toBe('project');
+    expect(atFirst.get('imagesdir')).toBe('images');
+  });
+
+  test('ignores a definition inside a verbatim block and an unset removes the value', () => {
+    const text = '----\n:imagesdir: hidden\n----\n:imagesdir!:\nimage::a.png[]\n';
+    const [scope] = resolveAttributeScopesAt(text, [text.indexOf('image::')], new Map([['imagesdir', 'seeded']]));
+    expect(scope.has('imagesdir')).toBe(false);
+    const verbatimOnly = '----\n:imagesdir: hidden\n----\nx\n';
+    const [kept] = resolveAttributeScopesAt(verbatimOnly, [verbatimOnly.indexOf('x')], new Map([['imagesdir', 'seeded']]));
+    expect(kept.get('imagesdir')).toBe('seeded');
   });
 });

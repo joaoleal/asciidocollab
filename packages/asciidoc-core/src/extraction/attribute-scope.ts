@@ -183,3 +183,38 @@ export function resolveAttributeScope(arguments_: ProjectScopeArguments): Resolv
   const values = stripReservedAttributes(content === null ? new Map(seed) : applyOwnAttributes(content, seed));
   return { fileId, values, origin };
 }
+
+/**
+ * The attribute scope in effect at each of several positions in one file, in a single document-order
+ * pass. A position sees the `seed` (what the file inherits) plus every definition that starts before
+ * it, so an `:imagesdir:` changed halfway through a file applies only to the macros below the change,
+ * as Asciidoctor applies it.
+ *
+ * @param content - The file's full text.
+ * @param positions - Character offsets into `content`, in any order.
+ * @param seed - Attributes in effect before the file's first line (lowercase name → value).
+ * @returns One attribute map per position, in the order of `positions`.
+ */
+export function resolveAttributeScopesAt(
+  content: string,
+  positions: readonly number[],
+  seed: ReadonlyMap<string, string> = new Map(),
+): Array<ReadonlyMap<string, string>> {
+  const attributes = new Map<string, string>();
+  for (const [name, value] of seed) attributes.set(name.toLowerCase(), value);
+  const events = documentOrderEvents(content).filter(
+    (event): event is Extract<DocumentOrderEvent, { kind: 'attribute' | 'inline-set' }> =>
+      event.kind === 'attribute' || event.kind === 'inline-set',
+  );
+  const order = positions.map((position, index) => ({ position, index })).toSorted((a, b) => a.position - b.position);
+  const scopes: Array<ReadonlyMap<string, string>> = Array.from({ length: positions.length }, () => new Map());
+  let nextEvent = 0;
+  for (const { position, index } of order) {
+    while (nextEvent < events.length && events[nextEvent].pos < position) {
+      applyAttributeEvent(events[nextEvent], attributes);
+      nextEvent += 1;
+    }
+    scopes[index] = stripReservedAttributes(attributes);
+  }
+  return scopes;
+}
