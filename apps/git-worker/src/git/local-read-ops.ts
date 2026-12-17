@@ -1,10 +1,8 @@
-import { execFile as execFileCallback } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { copyFile, lstat, mkdtemp, readFile, readlink, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import {
   isCoEditableTextPath,
   AuthenticationFailedError,
@@ -52,13 +50,8 @@ import {
   parsePorcelainStatus,
   pairWorkingTreeRenames,
 } from './output-parsers.js';
-import { forbidPrompts, runGitCommand, runGitCommandForBytes } from './run-git-command.js';
+import { runGitCommand, runGitCommandForBytes, runNoIndexDiff } from './run-git-command.js';
 import { PROJECT_CONTENT_PATHSPECS, resolveWorkingTreePath } from './working-tree.js';
-
-const execFile = promisify(execFileCallback);
-
-/** Generous ceiling on {@link runNoIndexDiff}'s captured stdout — mirrors `run-git-command`'s own. */
-const NO_INDEX_DIFF_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 /** How many untracked paths one `git add --intent-to-add` names, keeping its argument list bounded. */
 const INTENT_TO_ADD_BATCH = 500;
@@ -121,63 +114,6 @@ async function digestFile(absolute: string): Promise<string | null> {
 /** Whether a file-system failure only says that nothing exists at the path. */
 function isMissingFile(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');
-}
-
-/**
- * Narrows an unknown value to one carrying a numeric child-process exit `code`.
- *
- * @param value - The value to inspect.
- * @returns True when the value carries a numeric `code`.
- */
-function hasNumericExitCode(value: unknown): value is { code: number } {
-  if (typeof value !== 'object' || value === null || !('code' in value)) return false;
-  return typeof value.code === 'number';
-}
-
-/**
- * Narrows an unknown value to one carrying the string `stdout` a failed `execFile` attaches to its rejection.
- *
- * @param value - The value to inspect.
- * @returns True when the value carries a string `stdout`.
- */
-function hasStdoutText(value: unknown): value is { stdout: string } {
-  if (typeof value !== 'object' || value === null || !('stdout' in value)) return false;
-  return typeof value.stdout === 'string';
-}
-
-/**
- * Runs `git diff --no-index <left> <right>` directly via `execFile`, bypassing
- * {@link runGitCommand}'s throw-on-nonzero-exit contract: `--no-index` EXITS 1 when the two files
- * DIFFER — the normal "there is a diff" outcome, never a failure — and the unified diff text IS
- * that invocation's stdout, which `runGitCommand` discards on any nonzero exit. Only a spawn
- * failure, or an exit code of 2 or greater (a genuine `--no-index` failure — for example, a missing
- * input file), is treated as an error here; exit 0 (identical) and exit 1 (a diff) both resolve with
- * the captured stdout.
- *
- * `left`/`right` are always this adapter's own scratch temp-file paths (never a caller-supplied
- * string), so — unlike every other call site in this file — no `--end-of-options` positional guard
- * is required for them; it is still passed for defense in depth, at no cost.
- *
- * @param left - Absolute path to the base file (HEAD's blob content, or empty if absent at HEAD).
- * @param right - Absolute path to the file to compare it against (the live override text).
- * @returns The unified diff text (empty when the two files are identical).
- * @throws {Error} If `git` cannot be spawned, or exits with a code of 2 or greater.
- */
-async function runNoIndexDiff(left: string, right: string): Promise<string> {
-  try {
-    const environment: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', LC_ALL: 'C' };
-    forbidPrompts(environment);
-    const { stdout } = await execFile('git', ['diff', '--no-index', '--end-of-options', left, right], {
-      env: environment,
-      maxBuffer: NO_INDEX_DIFF_MAX_BUFFER_BYTES,
-    });
-    return stdout;
-  } catch (error) {
-    if (hasNumericExitCode(error) && error.code === 1 && hasStdoutText(error)) {
-      return error.stdout;
-    }
-    throw error;
-  }
 }
 
 /**
@@ -633,7 +569,7 @@ export class LocalReadOps {
    * Diffs HEAD's blob of `currentContent.path` against the supplied live text — the live-editor
    * override an open editor's stale working-tree copy must never leak into: HEAD's blob is written
    * to one scratch temp file, the live text to a second, and `git diff --no-index` compares the two
-   * (see {@link runNoIndexDiff} for why that call bypasses `runGitCommand`). `git show
+   * (see {@link runNoIndexDiff}). `git show
    * HEAD:<path>` failing (the path did not exist at HEAD yet) is tolerated — the base is treated as
    * empty, so a brand-new file's live content still diffs cleanly against nothing.
    *

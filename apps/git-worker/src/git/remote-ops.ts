@@ -333,6 +333,48 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
+/** What one {@link listRemoteReferences} call contacts: an admitted remote, its credential and its pin. */
+interface RemoteListing {
+  /** The remote URL, already admitted by the egress guard. */
+  readonly remoteUrl: string;
+  /** The username git presents. */
+  readonly username: string;
+  /** The plaintext token, handed over out-of-band. */
+  readonly token: string;
+  /** The admission's config entries (see {@link RemoteOps.assertRemoteAllowed}). */
+  readonly pin: readonly string[];
+}
+
+/**
+ * Runs `git ls-remote` against a remote URL in an empty scratch directory. Listing a remote needs no
+ * repository, so it never runs in a project's directory, whose files are written by users.
+ *
+ * @param remote - The admitted remote and how to authenticate to it.
+ * @param flags - Static `ls-remote` flags.
+ * @param patterns - The refs to list; every ref when left out.
+ * @returns The command's output.
+ * @throws {GitProcessError} If the remote cannot be listed.
+ */
+async function listRemoteReferences(
+  remote: RemoteListing,
+  flags: readonly string[] = [],
+  patterns: readonly string[] = [],
+): Promise<string> {
+  const scratchDirectory = await mkdtemp(path.join(tmpdir(), 'git-worker-remote-list-'));
+  try {
+    const { stdout } = await runGitCommand(scratchDirectory, {
+      command: 'ls-remote',
+      flags,
+      positionals: [remote.remoteUrl, ...patterns],
+      config: remote.pin,
+      credential: { username: remote.username, token: remote.token },
+    });
+    return stdout;
+  } finally {
+    await rm(scratchDirectory, { recursive: true, force: true });
+  }
+}
+
 /**
  * Network-facing git operations: the clone/fetch/push/initialize/access-check operations that reach
  * a remote. Every method that contacts a remote gates on {@link RemoteOps.assertRemoteAllowed}
@@ -438,19 +480,11 @@ export class RemoteOps {
       return { success: false, error: toEgressRefusal(error) };
     }
 
-    const scratchDirectory = await mkdtemp(path.join(tmpdir(), 'git-worker-remote-check-'));
     try {
-      await runGitCommand(scratchDirectory, {
-        command: 'ls-remote',
-        positionals: [check.remoteUrl],
-        config: pin,
-        credential: { username: check.username, token: check.token },
-      });
+      await listRemoteReferences({ ...check, pin });
       return { success: true, value: undefined };
     } catch (error) {
       return { success: false, error: toRemoteAccessFailure(error) };
-    } finally {
-      await rm(scratchDirectory, { recursive: true, force: true });
     }
   }
 
@@ -474,20 +508,11 @@ export class RemoteOps {
       return { success: false, error: toEgressRefusal(error) };
     }
 
-    const scratchDirectory = await mkdtemp(path.join(tmpdir(), 'git-worker-remote-branches-'));
     try {
-      const { stdout } = await runGitCommand(scratchDirectory, {
-        command: 'ls-remote',
-        flags: ['--symref'],
-        positionals: [check.remoteUrl, 'HEAD', 'refs/heads/*'],
-        config: pin,
-        credential: { username: check.username, token: check.token },
-      });
-      return { success: true, value: parseLsRemoteBranches(stdout) };
+      const listed = await listRemoteReferences({ ...check, pin }, ['--symref'], ['HEAD', 'refs/heads/*']);
+      return { success: true, value: parseLsRemoteBranches(listed) };
     } catch (error) {
       return { success: false, error: toRemoteAccessFailure(error) };
-    } finally {
-      await rm(scratchDirectory, { recursive: true, force: true });
     }
   }
 
@@ -762,13 +787,8 @@ export class RemoteOps {
     }
 
     try {
-      const { stdout } = await runGitCommand(cwd, {
-        command: 'ls-remote',
-        positionals: [input.remoteUrl],
-        config: pin,
-        credential: { username: input.username, token: input.token },
-      });
-      if (stdout.trim().length > 0) {
+      const listed = await listRemoteReferences({ ...input, pin });
+      if (listed.trim().length > 0) {
         return { success: false, error: new RemoteAlreadyInitializedError() };
       }
     } catch (error) {
@@ -877,14 +897,9 @@ export class RemoteOps {
     let branch: string;
     let remoteHasBranch: boolean;
     try {
-      const listed = await runGitCommand(cwd, {
-        command: 'ls-remote',
-        flags: ['--symref'],
-        positionals: [input.remoteUrl, 'HEAD', 'refs/heads/*'],
-        config: pin,
-        credential: { username: input.username, token: input.token },
-      });
-      const listing = parseLsRemoteBranches(listed.stdout);
+      const listing = parseLsRemoteBranches(
+        await listRemoteReferences({ ...input, pin }, ['--symref'], ['HEAD', 'refs/heads/*']),
+      );
       branch = input.branch ?? listing.defaultBranch ?? 'main';
       remoteHasBranch = listing.branches.includes(branch);
     } catch (error) {
@@ -1097,14 +1112,9 @@ export class RemoteOps {
     const remoteReference = `refs/heads/${input.branch}`;
     try {
       const pin = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
-      const listed = await runGitCommand(cwd, {
-        command: 'ls-remote',
-        positionals: [input.remoteUrl, remoteReference],
-        config: pin,
-        credential: { username: input.username, token: input.token },
-      });
+      const listed = await listRemoteReferences({ ...input, pin }, [], [remoteReference]);
       // `ls-remote` patterns match by trailing path components, so decide on an exact name match.
-      const remoteHasBranch = listed.stdout
+      const remoteHasBranch = listed
         .split('\n')
         .some((line) => line.slice(line.indexOf('\t') + 1) === remoteReference);
       if (remoteHasBranch) return fetched;

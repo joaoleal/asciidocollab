@@ -23,7 +23,7 @@ const COMMIT_HOOKS: readonly string[] = ['pre-commit', 'prepare-commit-msg', 'co
 
 /**
  * Whether the repository has an executable hook that can refuse a commit, in the hooks directory git
- * actually uses (`core.hooksPath` included). A failed commit is attributed to a hook only when one
+ * actually uses (`runGitCommand` fixes it to the repository's own `.git/hooks`). A failed commit is attributed to a hook only when one
  * exists, so git's own refusals are never presented as a hook's.
  */
 async function hasCommitHook(cwd: string): Promise<boolean> {

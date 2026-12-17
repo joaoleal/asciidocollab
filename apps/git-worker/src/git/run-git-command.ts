@@ -29,6 +29,14 @@ export const DEFAULT_TIMEOUT_MS = 60_000;
  * TLS certificate verification is pinned ON (`http.sslVerify=true`) above any repository config;
  * there is deliberately no setting that turns it off — a self-hosted server with a private CA is
  * trusted by adding that CA instead (see {@link configureGitCaBundle}).
+ *
+ * A project's working tree is written by its users, so nothing in it may ever be taken for git's own
+ * files. `safe.bareRepository=explicit` stops git from adopting a directory that merely looks like a
+ * bare repository (a `HEAD`, a `config`, `objects/` and `refs/` at the project root) and reading its
+ * `config`, whose settings can name programs to run. The setting counts only on the command
+ * line or in the user's configuration, never in the directory in question. It exists since git 2.38,
+ * the version `git merge-tree --write-tree` needs anyway. The entries after it name the transports and
+ * the one program setting a repository configuration could otherwise switch back on.
  */
 const SECURE_GLOBAL_CONFIG: readonly string[] = [
   '-c', 'http.followRedirects=false',
@@ -40,7 +48,21 @@ const SECURE_GLOBAL_CONFIG: readonly string[] = [
   '-c', 'credential.helper=',
   '-c', 'core.quotePath=false',
   '-c', 'core.symlinks=false',
+  '-c', 'safe.bareRepository=explicit',
+  '-c', 'protocol.ext.allow=never',
+  '-c', 'protocol.git.allow=never',
+  '-c', 'protocol.ssh.allow=never',
+  '-c', 'core.fsmonitor=false',
 ];
+
+/**
+ * Fixes the only place hooks may come from: the repository's own `.git/hooks`, which no project
+ * content can reach. Without it a `core.hooksPath` in the repository's configuration could point git
+ * at a directory of the working tree, whose files users write.
+ */
+function repositoryHooksConfig(cwd: string): readonly string[] {
+  return ['-c', `core.hooksPath=${path.join(path.resolve(cwd), '.git', 'hooks')}`];
+}
 
 /**
  * The LFS endpoint every call that names none of its own gets: a `file://` location that does not
@@ -410,7 +432,7 @@ const REFUSING_ASKPASS = '/bin/false';
  *
  * @param environment - The child's environment, modified in place.
  */
-export function forbidPrompts(environment: NodeJS.ProcessEnv): void {
+function forbidPrompts(environment: NodeJS.ProcessEnv): void {
   environment.GIT_TERMINAL_PROMPT = '0';
   delete environment.SSH_ASKPASS;
   environment.SSH_ASKPASS_REQUIRE = 'never';
@@ -426,18 +448,22 @@ const ASKPASS_SCRIPT = [
   '',
 ].join('\n');
 
+/** One `git` process, ready to start: its argument list and its environment. */
+interface GitInvocation {
+  readonly arguments_: readonly string[];
+  readonly environment: NodeJS.ProcessEnv;
+}
+
 /**
- * Runs a single `git` subcommand against `cwd` via `child_process.execFile` — array arguments,
- * never a shell string — applying the secure defaults every git-worker verb shares (see
- * {@link SECURE_GLOBAL_CONFIG} and {@link GitCommandSpec.positionals}).
+ * Builds the argument list and environment EVERY `git` process of this worker starts with. There is
+ * one builder on purpose: a call that assembled its own would miss the defaults that keep project
+ * content, the host's configuration and inherited variables from steering git.
  *
- * @param cwd - The working tree (or bare repository) to run the command against.
- * @param spec - The subcommand, its static flags, caller-supplied positionals, and an optional
- *   out-of-band credential.
- * @returns The command's captured stdout/stderr.
- * @throws {GitProcessError} If `git` cannot be spawned or exits non-zero.
+ * @param cwd - The directory the invocation runs in.
+ * @param spec - What to run.
+ * @returns The arguments and the environment, without any credential.
  */
-export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<GitCommandResult> {
+async function prepareInvocation(cwd: string, spec: GitCommandSpec): Promise<GitInvocation> {
   // The options terminator guards the caller-supplied positionals from being reparsed as options;
   // it is appended only when there ARE positionals to guard. With none, it is not merely redundant
   // but actively harmful for the subcommands that reject a trailing argument outright (`git merge
@@ -450,6 +476,7 @@ export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<
   const perCallConfig = (spec.config ?? []).flatMap((entry) => ['-c', entry]);
   const arguments_ = [
     ...SECURE_GLOBAL_CONFIG,
+    ...repositoryHooksConfig(cwd),
     ...caBundleConfig(),
     ...offlineLfsConfig(spec.config ?? []),
     ...perCallConfig,
@@ -480,7 +507,23 @@ export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<
     for (const name of PROXY_ENVIRONMENT_VARIABLES) delete environment[name];
   }
   await pinRepositoryDiscovery(cwd, environment);
+  return { arguments_, environment };
+}
 
+/**
+ * Runs a single `git` subcommand against `cwd` via `child_process.execFile` — array arguments,
+ * never a shell string — applying the secure defaults every git-worker verb shares (see
+ * {@link SECURE_GLOBAL_CONFIG} and {@link GitCommandSpec.positionals}).
+ *
+ * @param cwd - The directory to run in: a working tree, or a scratch directory for a command that
+ *   needs no repository. A bare repository is refused (see {@link SECURE_GLOBAL_CONFIG}).
+ * @param spec - The subcommand, its static flags, caller-supplied positionals, and an optional
+ *   out-of-band credential.
+ * @returns The command's captured stdout/stderr.
+ * @throws {GitProcessError} If `git` cannot be spawned or exits non-zero.
+ */
+export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<GitCommandResult> {
+  const { arguments_, environment } = await prepareInvocation(cwd, spec);
   let askpassDirectory: string | undefined;
 
   try {
@@ -548,30 +591,14 @@ export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<
  * than the shared `promisify`-wrapped one) so `encoding: 'buffer'` is unambiguous to the type
  * checker.
  *
- * @param cwd - The working tree (or bare repository) to run the command against.
+ * @param cwd - The directory to run in: a working tree, or a scratch directory for a command that
+ *   needs no repository. A bare repository is refused (see {@link SECURE_GLOBAL_CONFIG}).
  * @param spec - The subcommand, its static flags, and caller-supplied positionals.
  * @returns The command's raw stdout bytes.
  * @throws {GitProcessError} If `git` cannot be spawned or exits non-zero.
  */
 export async function runGitCommandForBytes(cwd: string, spec: GitCommandSpec): Promise<Buffer> {
-  const positionals = spec.positionals ?? [];
-  const arguments_ = [
-    ...SECURE_GLOBAL_CONFIG,
-    ...offlineLfsConfig([]),
-    spec.command,
-    ...(spec.flags ?? []),
-    ...(positionals.length > 0 ? ['--end-of-options', ...positionals] : []),
-  ];
-
-  const environment: NodeJS.ProcessEnv = {
-    ...process.env,
-    GIT_TERMINAL_PROMPT: '0',
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: '/dev/null',
-    LC_ALL: 'C',
-  };
-  forbidPrompts(environment);
-  await pinRepositoryDiscovery(cwd, environment);
+  const { arguments_, environment } = await prepareInvocation(cwd, spec);
 
   return new Promise<Buffer>((resolve, reject) => {
     execFileCallback(
@@ -599,4 +626,35 @@ export async function runGitCommandForBytes(cwd: string, spec: GitCommandSpec): 
       },
     );
   });
+}
+
+/**
+ * Compares two files outside any repository with `git diff --no-index`. It exits 1 when the files
+ * DIFFER — the normal outcome, not a failure — so exit 0 and exit 1 both answer with the unified diff.
+ * It runs in the files' own scratch directory, so no repository or attribute file is ever consulted.
+ *
+ * @param left - Absolute path of the base file; its directory must be the worker's own scratch space.
+ * @param right - Absolute path of the file to compare it with.
+ * @returns The unified diff text, empty when the two files are identical.
+ * @throws {Error} If `git` cannot be spawned, or exits with a code of 2 or greater.
+ */
+export async function runNoIndexDiff(left: string, right: string): Promise<string> {
+  const cwd = path.dirname(left);
+  const { arguments_, environment } = await prepareInvocation(cwd, {
+    command: 'diff',
+    flags: ['--no-index'],
+    positionals: [left, right],
+  });
+  try {
+    const { stdout } = await execFile('git', arguments_, {
+      cwd,
+      env: environment,
+      timeout: DEFAULT_TIMEOUT_MS,
+      maxBuffer: MAX_BUFFER_BYTES,
+    });
+    return stdout;
+  } catch (error) {
+    if (hasNumericExitCode(error) && error.code === 1 && hasStdoutText(error)) return error.stdout;
+    throw error;
+  }
 }
