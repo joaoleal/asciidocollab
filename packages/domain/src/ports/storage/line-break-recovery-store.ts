@@ -55,7 +55,7 @@ export interface LineBreakRecoveryStore {
   /**
    * Lists the copies kept for one project.
    *
-   * @param projectId - The project.
+   * @param projectId - ID of the project whose copies are listed.
    * @returns Each corrected document's state id with its copy, in no particular order.
    * @throws {Error} When the copies cannot be read.
    */
