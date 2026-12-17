@@ -50,6 +50,16 @@ describe('projectAssetUrl', () => {
     );
   });
 
+  it.each([
+    ['50%.png', '50%25.png'],
+    ['a%20b.png', 'a%2520b.png'],
+    ['a#b.png', 'a%23b.png'],
+    ['a?b.png', 'a%3Fb.png'],
+    ['a b.png', 'a%20b.png'],
+  ])('encodes %s once, as %s', (path, encoded) => {
+    expect(projectAssetUrl('p1', path)).toBe(`${API_BASE}/projects/p1/images/${encoded}`);
+  });
+
   it('encodes reserved characters within a segment', () => {
     expect(projectAssetUrl('p1', 'a&b/c d.png')).toBe(`${API_BASE}/projects/p1/images/a%26b/c%20d.png`);
   });

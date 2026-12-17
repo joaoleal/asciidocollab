@@ -19,6 +19,7 @@ import { MimeType } from '../../../src/value-objects/files/mime-type';
 import { PermissionDeniedError } from '../../../src/errors/common/permission-denied';
 import { FileNodeNotFoundError } from '../../../src/errors/file-tree/file-node-not-found';
 import { FileConflictError } from '../../../src/errors/file-tree/file-conflict';
+import { UnsupportedFileNameError } from '../../../src/errors/file-tree/unsupported-file-name';
 
 describe('CreateFileUseCase', () => {
   let projectRepo: InMemoryProjectRepository;
@@ -123,28 +124,56 @@ describe('CreateFileUseCase', () => {
     }
   });
 
-  it('throws ValidationError for a name with path traversal (..)', async () => {
-    await expect(
-      useCase.execute(actorId, projectId, rootFolderId, '../secret.adoc', mimeType, initialContent),
-    ).rejects.toThrow();
+  it('answers UnsupportedFileNameError for a name with path traversal (..), creating nothing', async () => {
+    const existing = await fileNodeRepo.findByProjectId(projectId);
+    const result = await useCase.execute(actorId, projectId, rootFolderId, '../secret.adoc', mimeType, initialContent);
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+    expect(await fileNodeRepo.findByProjectId(projectId)).toHaveLength(existing.length);
   });
 
-  it('throws ValidationError for a name containing a newline', async () => {
-    await expect(
-      useCase.execute(actorId, projectId, rootFolderId, 'bad\nname.adoc', mimeType, initialContent),
-    ).rejects.toThrow();
+  it('answers UnsupportedFileNameError for a name containing a newline, creating nothing', async () => {
+    const existing = await fileNodeRepo.findByProjectId(projectId);
+    const result = await useCase.execute(actorId, projectId, rootFolderId, 'bad\nname.adoc', mimeType, initialContent);
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+    expect(await fileNodeRepo.findByProjectId(projectId)).toHaveLength(existing.length);
   });
 
-  it('throws ValidationError for a name with a forward slash', async () => {
-    await expect(
-      useCase.execute(actorId, projectId, rootFolderId, 'a/b.adoc', mimeType, initialContent),
-    ).rejects.toThrow();
+  it('answers UnsupportedFileNameError for a name with a forward slash, creating nothing', async () => {
+    const existing = await fileNodeRepo.findByProjectId(projectId);
+    const result = await useCase.execute(actorId, projectId, rootFolderId, 'a/b.adoc', mimeType, initialContent);
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+    expect(await fileNodeRepo.findByProjectId(projectId)).toHaveLength(existing.length);
   });
 
-  it('throws ValidationError for an empty name', async () => {
-    await expect(
-      useCase.execute(actorId, projectId, rootFolderId, '', mimeType, initialContent),
-    ).rejects.toThrow();
+  it('answers UnsupportedFileNameError for an empty name, creating nothing', async () => {
+    const existing = await fileNodeRepo.findByProjectId(projectId);
+    const result = await useCase.execute(actorId, projectId, rootFolderId, '', mimeType, initialContent);
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+    expect(await fileNodeRepo.findByProjectId(projectId)).toHaveLength(existing.length);
+  });
+
+  it.each(['Übersicht.adoc', 'logo@2x.png', 'notes (1).adoc', '50%.adoc', 'a#b.adoc', 'a?b.adoc'])(
+    'creates a file named %s, as a repository may also bring in',
+    async (name) => {
+      const result = await useCase.execute(actorId, projectId, rootFolderId, name, mimeType, initialContent);
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.value.path.value).toBe(`/${name}`);
+    },
+  );
+
+  it('answers UnsupportedFileNameError for a name with a text-direction override, creating nothing', async () => {
+    const result = await useCase.execute(actorId, projectId, rootFolderId, 'cod\u202Eexe.adoc', mimeType, initialContent);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+      expect(result.error.message).toBe(
+        'This name cannot be used: a name cannot hold characters that reverse text direction or replace unreadable ones.',
+      );
+    }
   });
 
   it('creates a file with spaces in the name', async () => {

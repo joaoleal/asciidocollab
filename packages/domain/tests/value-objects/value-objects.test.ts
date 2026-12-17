@@ -105,9 +105,44 @@ describe('Value Objects', () => {
       expect(path.value).toBe('/my folder/document.adoc');
     });
 
-    test('rejects path with invalid characters', () => {
-      expect(() => FilePath.create('/docs/file?.adoc')).toThrow(ValidationError);
-      expect(() => FilePath.create('/docs/file#.adoc')).toThrow(ValidationError);
+    test.each([
+      '/docs/Übersicht.adoc',
+      '/logo@2x.png',
+      '/notes (1).adoc',
+      '/[draft] {v2}.adoc',
+      '/50%.png',
+      '/a%20b.png',
+      '/file#1.adoc',
+      '/what?.adoc',
+      "/it's & \"quoted\" <x>.adoc",
+      '/日本語/文書.adoc',
+      '/ trailing space .adoc',
+      '/CON.adoc',
+    ])('accepts the name a repository or upload may carry: %s', (value) => {
+      expect(FilePath.create(value).value).toBe(value);
+    });
+
+    test.each([
+      ['a backslash', String.raw`/docs\file.adoc`],
+      ['a NUL byte', '/a\u0000b.adoc'],
+      ['a tab', '/a\tb.adoc'],
+      ['a newline', '/a\nb.adoc'],
+      ['DEL', '/a\u007Fb.adoc'],
+      ['a C1 control', '/a\u0085b.adoc'],
+      ['a line separator', '/a\u2028b.adoc'],
+      ['a right-to-left override', '/cod\u202Eexe.adoc'],
+      ['an isolate', '/a\u2066b.adoc'],
+      ['the replacement character', '/a\uFFFDb.adoc'],
+      ['a lone surrogate', '/a\uD800b.adoc'],
+      ['a name of spaces only', '/docs/   /file.adoc'],
+      ['a name over 255 bytes', `/${'é'.repeat(128)}.adoc`],
+    ])('refuses a path with %s', (_label, value) => {
+      expect(() => FilePath.create(value)).toThrow(ValidationError);
+    });
+
+    test('accepts a name of exactly 255 bytes', () => {
+      const name = `${'a'.repeat(250)}.adoc`;
+      expect(FilePath.create(`/${name}`).value).toBe(`/${name}`);
     });
 
     test('implements equals()', () => {
@@ -174,6 +209,27 @@ describe('Value Objects', () => {
 
     test('rejects name containing a carriage return', () => {
       expect(() => FileName.create('a\rb')).toThrow(ValidationError);
+    });
+
+    test.each(['Übersicht.adoc', 'logo@2x.png', 'notes (1).adoc', '50%.png', 'a#b.png', 'a?b.png'])(
+      'accepts the same names a repository may bring in: %s',
+      (value) => {
+        expect(FileName.create(value).value).toBe(value);
+      },
+    );
+
+    test.each(['a\u0007b', 'cod\u202Eexe.adoc', 'a\u2028b', 'a\uFFFDb'])(
+      'refuses what no path may hold either: %j',
+      (value) => {
+        expect(() => FileName.create(value)).toThrow(ValidationError);
+        expect(() => FilePath.create(`/${value}`)).toThrow(ValidationError);
+      },
+    );
+
+    test('says why in words a user can act on, without repeating the name', () => {
+      expect(() => FileName.create('a\u0007b')).toThrow(
+        'This name cannot be used: a name cannot hold control characters or line breaks.',
+      );
     });
 
     test('rejects Windows reserved name CON', () => {

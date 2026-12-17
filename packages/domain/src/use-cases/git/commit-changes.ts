@@ -1,6 +1,5 @@
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
-import { FilePath } from '../../value-objects/files/file-path';
 import { hasReservedMetadataSegment } from '../../value-objects/files/repository-path';
 import { FileNode } from '../../entities/file-node';
 import {
@@ -220,8 +219,9 @@ export class CommitChangesUseCase {
     const flush: GitCommitFlushEntry[] = [];
     const toStage: string[] = [];
     for (const change of committable) {
-      // Git paths carry no leading slash; a FilePath requires one.
-      const node = nodesByPath.get(FilePath.create('/' + change.path).value);
+      // Git paths carry no leading slash; the file tree's paths have one. A plain lookup: a path no
+      // node can have simply finds none.
+      const node = nodesByPath.get('/' + change.path);
       if (!node) {
         // A path with no file-tree node is committed from what is on disk. A `removed` change IS the
         // deletion of a node: deleting a file drops its FileNode row along with the working-tree

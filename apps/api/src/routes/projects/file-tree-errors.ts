@@ -5,6 +5,7 @@ import {
   FileConflictError,
   FileNodeNotFoundError,
   CannotDeleteRootFolderError,
+  UnsupportedFileNameError,
 } from '@asciidocollab/domain';
 
 /** Maps a string value to the `'file'` or `'folder'` node type union. */
@@ -40,6 +41,9 @@ export function sendFileTreeError(reply: FastifyReply, error: Error) {
   }
   if (error instanceof FileNodeNotFoundError) {
     return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'File not found' } });
+  }
+  if (error instanceof UnsupportedFileNameError) {
+    return reply.status(400).send({ error: { code: 'UNSUPPORTED_NAME', message: error.message } });
   }
   if (error instanceof CannotDeleteRootFolderError) {
     return reply.status(400).send({ error: { code: 'CANNOT_DELETE_ROOT', message: error.message } });

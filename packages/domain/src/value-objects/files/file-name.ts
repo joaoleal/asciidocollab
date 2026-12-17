@@ -1,21 +1,18 @@
 import { ValidationError } from '../../errors/common/validation-error';
-
-// Characters that are invalid on at least one major OS or that break path parsing:
-//   null byte         — invalid everywhere
-//   \r\n  line terminators — break path parsing
-//   /     path separator   — would create sub-directories
-//   \     Windows path sep — interpreted as directory separator on Windows
-const INVALID_CHARS = /[\r\n/\\]/;
-const NULL_CHAR = String.fromCodePoint(0);
+import { unsupportedNameReason } from './name-rules';
 
 // Names that are reserved on Windows (case-insensitive, with or without extension).
 // Storing these as filenames on a Windows host silently breaks I/O.
 const WINDOWS_RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
 
 /**
- * Represents a validated file or folder name (a single path segment, not a full path).
- * Rejects names with path separators, control characters, path traversal, and Windows
- * reserved device names.
+ * Represents a validated file or folder name (a single path segment, not a full path) that a user
+ * picks in the app: by creating, renaming or uploading.
+ *
+ * It applies the rule every name in a project follows ({@link unsupportedNameReason}), plus two that
+ * only spare a new name trouble later: no leading or trailing whitespace, which is usually a typing
+ * slip and invisible in the file tree, and no Windows device name, which a Windows clone of the
+ * repository could not check out. A repository may still bring such names in.
  */
 export class FileName {
   private constructor(private readonly _value: string) {}
@@ -25,22 +22,18 @@ export class FileName {
    *
    * @param value - The raw file name string to validate.
    * @returns A new FileName instance.
+   * @throws {ValidationError} If the name is not supported; its message says why, in words a user can act on.
    */
   static create(value: string): FileName {
-    if (!value || value.trim() === '') {
-      throw new ValidationError(`Invalid FileName: name must not be empty. Got: ${JSON.stringify(value)}`);
+    const reason = unsupportedNameReason(value);
+    if (reason !== null) {
+      throw new ValidationError(`This name cannot be used: ${reason}.`);
     }
     if (value !== value.trim()) {
-      throw new ValidationError(`Invalid FileName: name must not have leading or trailing whitespace. Got: ${JSON.stringify(value)}`);
-    }
-    if (value === '.' || value === '..') {
-      throw new ValidationError(`Invalid FileName: "." and ".." are not allowed. Got: ${JSON.stringify(value)}`);
-    }
-    if (INVALID_CHARS.test(value) || value.includes(NULL_CHAR)) {
-      throw new ValidationError(String.raw`Invalid FileName: contains invalid characters (/, \, newline, or null). Got: ${JSON.stringify(value)}`);
+      throw new ValidationError('This name cannot be used: a name cannot begin or end with a space.');
     }
     if (WINDOWS_RESERVED.test(value)) {
-      throw new ValidationError(`Invalid FileName: "${value}" is a reserved device name.`);
+      throw new ValidationError('This name cannot be used: Windows reserves it for a device.');
     }
     return new FileName(value);
   }

@@ -209,10 +209,10 @@ describe('describeDrift', () => {
     ['content_dropped_unsupported_name', 'a project can not contain a file with such a name', 'Rename it in the repository, then pull again to recover it.'],
     ['content_not_delivered', 'the server could not write the file', 'Ask your administrator to check the server, then pull again to recover it.'],
   ])('says why and what to do about %s', (kind, reason, advice) => {
-    const summary: GitDriftSummaryDto = { total: 1, droppedCount: 1, anomalies: [{ path: 'images/logo@2x.png', kind, applied: false }] };
+    const summary: GitDriftSummaryDto = { total: 1, droppedCount: 1, anomalies: [{ path: String.raw`images/back\slash.png`, kind, applied: false }] };
     const message = describeDrift(summary, 'Pull applied', 'pull again');
     expect(message).toContain(reason);
-    expect(message).toContain('images/logo@2x.png');
+    expect(message).toContain(String.raw`images/back\slash.png`);
     expect(message).toContain(advice);
   });
 
@@ -222,12 +222,12 @@ describe('describeDrift', () => {
       droppedCount: 2,
       anomalies: [
         { path: 'docs', kind: 'content_dropped_folder_occupies_path', applied: false },
-        { path: 'a+b.adoc', kind: 'content_dropped_unsupported_name', applied: false },
+        { path: String.raw`a\b.adoc`, kind: 'content_dropped_unsupported_name', applied: false },
       ],
     };
     const message = describeDrift(summary, 'Pull applied', 'pull again');
     expect(message).toContain('a folder occupies that path or a project can not contain a file with such a name');
-    expect(message).toContain('docs, a+b.adoc');
+    expect(message).toContain(String.raw`docs, a\b.adoc`);
   });
 
   it('says which submodules and symbolic links were left out, and that the repository keeps them', () => {

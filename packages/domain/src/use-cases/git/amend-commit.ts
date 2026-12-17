@@ -1,6 +1,5 @@
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
-import { FilePath } from '../../value-objects/files/file-path';
 import { FileNode } from '../../entities/file-node';
 import {
   GitCommitFlushEntry,
@@ -182,8 +181,9 @@ export class AmendCommitUseCase {
     // mixed-freshness write happens.
     const flush: GitCommitFlushEntry[] = [];
     for (const change of staged) {
-      // Git paths carry no leading slash; a FilePath requires one.
-      const node = nodesByPath.get(FilePath.create('/' + change.path).value);
+      // Git paths carry no leading slash; the file tree's paths have one. A plain lookup: a path no
+      // node can have simply finds none.
+      const node = nodesByPath.get('/' + change.path);
       if (!node) continue;
 
       const source = await resolveDownloadContentSource(

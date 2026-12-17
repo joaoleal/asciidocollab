@@ -13,13 +13,16 @@ import {
   FileConflictError,
   ValidationError,
   ContentNotFoundError,
+  UnsupportedFileNameError,
+  isReservedMetadataName,
 } from '@asciidocollab/domain';
 import type { FileTreeEventDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { requestLogger } from '../../lib/request-logger';
 import { requireProjectMembership, writeProjectFiles } from '../../lib/git-write-lock';
-import { sanitizeContentDispositionFilename } from '../../lib/sanitize-filename';
+import { buildAttachmentDisposition, sanitizeContentDispositionFilename } from '../../lib/sanitize-filename';
+import { sendHiddenMetadataError } from './file-tree-errors';
 
 interface AssetContent {
   bytes: Buffer;
@@ -48,7 +51,7 @@ function sendAssetContent(
   }
 
   const disposition = options.disposition === 'attachment'
-    ? `attachment; filename="${sanitizeContentDispositionFilename(result.value.filename)}"`
+    ? buildAttachmentDisposition(result.value.filename, sanitizeContentDispositionFilename(result.value.filename) || 'file')
     : 'inline';
   reply.status(200)
     .header('Content-Type', result.value.mimeType.value)
@@ -74,6 +77,11 @@ export async function assetsRoutes(app: FastifyInstance): Promise<void> {
       const data = await request.file();
       if (!data) {
         return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'No file provided' } });
+      }
+
+      // Refused here like a created or renamed node: the file store refuses it too, but only by throwing.
+      if (isReservedMetadataName(data.filename)) {
+        return sendHiddenMetadataError(reply);
       }
 
       const bytes = await data.toBuffer();
@@ -103,6 +111,9 @@ export async function assetsRoutes(app: FastifyInstance): Promise<void> {
         if (!result.success) {
           if (result.error instanceof PermissionDeniedError) {
             return reply.status(403).send({ error: { code: 'FORBIDDEN', message: result.error.message } });
+          }
+          if (result.error instanceof UnsupportedFileNameError) {
+            return reply.status(400).send({ error: { code: 'UNSUPPORTED_NAME', message: result.error.message } });
           }
           if (result.error instanceof ValidationError) {
             if (result.error.message.includes('MIME type')) {
@@ -158,10 +169,9 @@ export async function assetsRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const actorId = UserId.create(getAuthenticatedUserId(request));
       const projectId = ProjectId.create(request.params.projectId);
-      const path = request.params['*']
-        .split('/')
-        .map((segment) => decodeURIComponent(segment))
-        .join('/');
+      // Fastify has already decoded the wildcard once, as it does every parameter. Decoding it again
+      // would turn a file named `a%20b.png` into `a b.png`, and fail on `50%.png` altogether.
+      const path = request.params['*'];
 
       const useCase = new GetAssetContentByPathUseCase(
         request.server.repos.projectMember,

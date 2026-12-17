@@ -284,6 +284,36 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
       );
     });
 
+    test('renames to a name in any script, with spaces, brackets, @, % and #', async () => {
+      const app = buildRenameServer();
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name: 'Übersicht (1) [v2] @2x 50% #3.adoc' },
+      });
+      expect(response.statusCode).toBe(204);
+    });
+
+    test.each([
+      ['a control character', 'a\u0007b.adoc'],
+      ['a text-direction override', 'cod\u202Eexe.adoc'],
+      ['a backslash', String.raw`a\b.adoc`],
+      ['a Windows device name', 'CON.adoc'],
+    ])('answers 400 with the reason, not 500, for a name holding %s', async (_label, name) => {
+      const app = buildRenameServer();
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name },
+      });
+      expect(response.statusCode).toBe(400);
+      const body = JSON.parse(response.body);
+      expect(body.error.code).toBe('UNSUPPORTED_NAME');
+      expect(body.error.message).toMatch(/^This name cannot be used: /);
+    });
+
     test('returns 403 when actor is not a project member', async () => {
       const app = buildRenameServer({ memberResult: null });
       const response = await app.inject({

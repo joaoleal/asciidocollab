@@ -4,6 +4,7 @@ import DOMPurify from 'dompurify';
 import type { HtmlExportPackaging, HtmlExportStyle, HtmlExportTheme } from '@asciidocollab/shared';
 import { spawnRenderWorker } from '@/lib/spawn-render-worker';
 import { projectAssetUrl } from '@/lib/pdf/fetch-project-asset';
+import { projectPathOfImageSource } from '@/lib/asciidoc/image-source';
 import { collectAppFontFaceCss } from '@/lib/html-export/app-fonts';
 import {
   buildStandaloneHtml,
@@ -171,13 +172,17 @@ function requestRender(worker: Worker, request: HtmlExportRequest): Promise<Rend
   });
 }
 
-/** Fetch one project-relative image from the authenticated asset endpoint. */
+/**
+ * Fetch one project-relative image from the authenticated asset endpoint. `source` is the `src`
+ * Asciidoctor wrote, spaces already encoded, so it is read back to the file's path before the address
+ * encodes that path once.
+ */
 async function fetchProjectImage(
   projectId: string,
   source: string,
 ): Promise<{ bytes: Uint8Array; contentType: string } | null> {
   // Past the browser's own cache, which may keep an image for a minute after a pull replaced it.
-  const response = await fetch(projectAssetUrl(projectId, source), { credentials: 'include', cache: 'no-cache' });
+  const response = await fetch(projectAssetUrl(projectId, projectPathOfImageSource(source)), { credentials: 'include', cache: 'no-cache' });
   if (!response.ok) return null;
   const buffer = await response.arrayBuffer();
   // The server's own content type is the authority — the endpoint's paths do not always carry a usable

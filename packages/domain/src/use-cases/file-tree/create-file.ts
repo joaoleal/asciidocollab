@@ -2,7 +2,6 @@ import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
 import { FilePath } from '../../value-objects/files/file-path';
-import { FileName } from '../../value-objects/files/file-name';
 import { MimeType } from '../../value-objects/files/mime-type';
 import { ContentId } from '../../value-objects/ids/content-id';
 import { YjsStateId } from '../../value-objects/ids/yjs-state-id';
@@ -13,7 +12,7 @@ import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { DocumentRepository } from '../../ports/file-tree/document.repository';
 import { ProjectFileStore } from '../../ports/storage/project-file-store';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
-import { buildParentPath } from './file-tree-helpers';
+import { buildParentPath, pathForNewName } from './file-tree-helpers';
 import { FileNodeNotFoundError } from '../../errors/file-tree/file-node-not-found';
 import { DomainError } from '../../errors/domain-error';
 import { Result } from '../../types/result';
@@ -71,9 +70,9 @@ export class CreateFileUseCase {
       return { success: false, error: new FileNodeNotFoundError(parentId.value) };
     }
 
-    FileName.create(name); // throws ValidationError for invalid names
-    const parentPath = buildParentPath(parent.path.value);
-    const newPath = FilePath.create(`${parentPath}${name}`);
+    const named = pathForNewName(buildParentPath(parent.path.value), name);
+    if (!named.success) return named;
+    const newPath = named.value;
 
     const storeResult = await this.fileStore.createExclusive(projectId, newPath, initialContent);
     if (!storeResult.success) {

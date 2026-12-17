@@ -1,11 +1,10 @@
 import { FileNode } from '../../entities/file-node';
 import { Timestamps } from '../../value-objects/common/timestamps';
-import { cascadePathUpdate } from './file-tree-helpers';
+import { cascadePathUpdate, pathForNewName } from './file-tree-helpers';
 import { UserId } from '../../value-objects/ids/user-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FilePath } from '../../value-objects/files/file-path';
-import { FileName } from '../../value-objects/files/file-name';
 import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
@@ -92,12 +91,13 @@ export class RenameFileUseCase {
       return { success: false, error: new FileNodeNotFoundError(fileNodeId.value) };
     }
 
-    FileName.create(newName); // throws ValidationError for invalid names
     const previousName = fileNode.name;
     const pathString = fileNode.path.value;
     const lastSlash = pathString.lastIndexOf('/');
     const parentPath = pathString.slice(0, lastSlash + 1);
-    const newPath = FilePath.create(parentPath + newName);
+    const named = pathForNewName(parentPath, newName);
+    if (!named.success) return named;
+    const newPath = named.value;
 
     // Capture the old → new path map BEFORE the cascade rewrites descendant paths
     // For a file it is a single entry; for a folder, every descendant file.

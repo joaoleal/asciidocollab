@@ -1,5 +1,4 @@
 import { ProjectId } from '../../value-objects/ids/project-id';
-import { FilePath } from '../../value-objects/files/file-path';
 import { toRepositoryRelativePath } from '../../value-objects/files/repository-path';
 import { FileNode } from '../../entities/file-node';
 import { GitDiffResult, GitReadPort } from '../../ports/git/git-command-runner';
@@ -154,8 +153,8 @@ export class GetDiffUseCase {
 
   /** Finds the file node whose path matches the given project-relative (leading-slash-less) path. */
   private async findNodeByPath(projectId: ProjectId, path: string): Promise<FileNode | null> {
-    // Git paths carry no leading slash; a FilePath requires one.
-    const target = FilePath.create('/' + path).value;
+    // Git paths carry no leading slash; the file tree's paths have one.
+    const target = '/' + path;
     for (const node of await this.fileNodeRepo.findByProjectId(projectId)) {
       if (node.path.value === target) return node;
     }

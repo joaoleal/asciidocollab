@@ -1233,8 +1233,8 @@ describe('GitChangeReconciler — a name the project can not represent', () => {
     await seedDocument(h, 'plain.adoc', 'text\n');
 
     const result = await h.reconciler.apply(PROJECT_ID, [
-      { type: 'added', path: 'images/logo@2x.png', content: Buffer.from([1]), mimeType: 'image/png' },
-      renamed('plain.adoc', 'what+else.adoc', 'text\n'),
+      { type: 'added', path: String.raw`images\logo.png`, content: Buffer.from([1]), mimeType: 'image/png' },
+      renamed('plain.adoc', 'what\u202Eelse.adoc', 'text\n'),
       added('after.adoc', 'text\n'),
     ]);
 
@@ -1242,12 +1242,31 @@ describe('GitChangeReconciler — a name the project can not represent', () => {
       success: true,
       value: {
         anomalies: [
-          { path: 'images/logo@2x.png', kind: 'content_dropped_unsupported_name', applied: false },
-          { path: 'what+else.adoc', kind: 'content_dropped_unsupported_name', applied: false },
+          { path: String.raw`images\logo.png`, kind: 'content_dropped_unsupported_name', applied: false },
+          { path: 'what\u202Eelse.adoc', kind: 'content_dropped_unsupported_name', applied: false },
         ],
       },
     });
     const nodes = await h.fileNodeRepo.findByProjectId(PROJECT_ID);
     expect(nodes.filter((node) => node.type.value === 'file').map((node) => node.path.value)).toEqual(['/after.adoc']);
+  });
+
+  it('lands names in any script, with spaces, @, +, brackets, % and #', async () => {
+    const h = await makeHarness();
+    await seedDocument(h, 'plain.adoc', 'text\n');
+
+    const result = await h.reconciler.apply(PROJECT_ID, [
+      { type: 'added', path: 'Bilder/logo@2x.png', content: Buffer.from([1]), mimeType: 'image/png' },
+      renamed('plain.adoc', 'what+else (1).adoc', 'text\n'),
+      added('Übersicht [v2] 50% #3.adoc', 'text\n'),
+    ]);
+
+    expect(result).toMatchObject({ success: true, value: { anomalies: [] } });
+    const nodes = await h.fileNodeRepo.findByProjectId(PROJECT_ID);
+    expect(nodes.filter((node) => node.type.value === 'file').map((node) => node.path.value).toSorted()).toEqual([
+      '/Bilder/logo@2x.png',
+      '/what+else (1).adoc',
+      '/Übersicht [v2] 50% #3.adoc',
+    ]);
   });
 });

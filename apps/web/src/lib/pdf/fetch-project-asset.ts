@@ -1,4 +1,5 @@
 import { API_BASE_URL } from '@/lib/api/base-url';
+import { encodeProjectPath } from '@/lib/asciidoc/image-source';
 /**
  * Fetch a project binary asset's bytes for the in-browser PDF pipeline. The HTML preview loads images
  * over HTTP from the API's per-path image endpoint; the offline PDF engine cannot, so its bytes are
@@ -72,17 +73,16 @@ async function normalizeRasterImage(bytes: Uint8Array, path: string): Promise<Ui
 }
 
 /**
- * Build the API URL that serves a project asset by its project-relative path. Each path segment is
- * percent-encoded independently (preserving the `/` separators) so a path with spaces or other reserved
- * characters — e.g. `New Folder/Screenshot.png` — round-trips through the endpoint's per-segment decode.
+ * Build the API URL that serves a project asset by its project-relative path. Each name is encoded once,
+ * the `/` between them kept, so a path such as `New Folder/50% #2.png` comes back whole from the
+ * endpoint's single decode.
  *
  * @param projectId - The project the asset belongs to.
  * @param path - The project-relative asset path (as the render engine resolves it).
  * @returns The absolute image-endpoint URL for the asset.
  */
 export function projectAssetUrl(projectId: string, path: string): string {
-  const encoded = path.split('/').map((segment) => encodeURIComponent(segment)).join('/');
-  return `${API_BASE_URL}/projects/${projectId}/images/${encoded}`;
+  return `${API_BASE_URL}/projects/${projectId}/images/${encodeProjectPath(path)}`;
 }
 
 /**

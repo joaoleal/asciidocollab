@@ -22,6 +22,7 @@ import { PermissionDeniedError } from '../../../src/errors/common/permission-den
 import { FileNodeNotFoundError } from '../../../src/errors/file-tree/file-node-not-found';
 import { FileConflictError } from '../../../src/errors/file-tree/file-conflict';
 import { ValidationError } from '../../../src/errors/common/validation-error';
+import { UnsupportedFileNameError } from '../../../src/errors/file-tree/unsupported-file-name';
 import { SETTING_MAX_UPLOAD_SIZE_BYTES } from '../../../src/constants';
 
 const DEFAULT_MAX = 20_971_520;
@@ -135,6 +136,26 @@ describe('UploadAssetUseCase', () => {
       expect(result.error).toBeInstanceOf(FileConflictError);
     }
   });
+
+  it.each(['Übersicht.png', 'logo@2x.png', 'diagram (1).png', '50%.png', 'a#b.png', 'a?b.png', 'a%20b.png'])(
+    'uploads a file named %s, as a repository may also bring in',
+    async (name) => {
+      const result = await useCase.execute(actorId, projectId, rootFolderId, name, MimeType.create('image/png'), smallBytes);
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.value.storagePath).toBe(`/${name}`);
+      expect(await fileStore.read(projectId, FilePath.create(`/${name}`))).toEqual(smallBytes);
+    },
+  );
+
+  it.each(['CON.png', 'a\u0007b.png', 'cod\u202Egnp.png', ' padded.png', String.raw`a\b.png`])(
+    'refuses to upload a file named %j, the same as creating one, and stores nothing',
+    async (name) => {
+      const result = await useCase.execute(actorId, projectId, rootFolderId, name, MimeType.create('image/png'), smallBytes);
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+      expect(await fileNodeRepo.findByProjectId(projectId)).toHaveLength(1);
+    },
+  );
 
   it('MIME type is stored as-is without restriction', async () => {
     const result = await useCase.execute(actorId, projectId, rootFolderId, 'data.xyz', MimeType.create('application/octet-stream'), smallBytes);

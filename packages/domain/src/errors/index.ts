@@ -17,6 +17,7 @@ export { CannotRemoveOwnerError } from './members/cannot-remove-owner';
 export { CannotRemoveLastOwnerError } from './members/cannot-remove-last-owner';
 export { CannotAttachDocumentToFolderError } from './file-tree/cannot-attach-document-to-folder';
 export { CannotDeleteRootFolderError } from './file-tree/cannot-delete-root-folder';
+export { UnsupportedFileNameError } from './file-tree/unsupported-file-name';
 export { MemberNotFoundError } from './members/member-not-found';
 export { ValidationError } from './common/validation-error';
 export { InvalidTokenError } from './auth/invalid-token';

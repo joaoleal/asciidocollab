@@ -17,6 +17,7 @@ import { FileNodeType } from '../../../src/value-objects/files/file-node-type';
 import { FilePath } from '../../../src/value-objects/files/file-path';
 import { PermissionDeniedError } from '../../../src/errors/common/permission-denied';
 import { FileNodeNotFoundError } from '../../../src/errors/file-tree/file-node-not-found';
+import { UnsupportedFileNameError } from '../../../src/errors/file-tree/unsupported-file-name';
 
 describe('CreateFolderUseCase', () => {
   let projectRepo: InMemoryProjectRepository;
@@ -106,22 +107,28 @@ describe('CreateFolderUseCase', () => {
     }
   });
 
-  it('throws ValidationError for a folder name with path traversal (..)', async () => {
-    await expect(
-      useCase.execute(actorId, projectId, rootFolderId, '..'),
-    ).rejects.toThrow();
+  it('answers UnsupportedFileNameError for a folder name with path traversal (..), creating nothing', async () => {
+    const existing = await fileNodeRepo.findByProjectId(projectId);
+    const result = await useCase.execute(actorId, projectId, rootFolderId, '..');
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+    expect(await fileNodeRepo.findByProjectId(projectId)).toHaveLength(existing.length);
   });
 
-  it('throws ValidationError for a folder name with a forward slash', async () => {
-    await expect(
-      useCase.execute(actorId, projectId, rootFolderId, 'a/b'),
-    ).rejects.toThrow();
+  it('answers UnsupportedFileNameError for a folder name with a forward slash, creating nothing', async () => {
+    const existing = await fileNodeRepo.findByProjectId(projectId);
+    const result = await useCase.execute(actorId, projectId, rootFolderId, 'a/b');
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+    expect(await fileNodeRepo.findByProjectId(projectId)).toHaveLength(existing.length);
   });
 
-  it('throws ValidationError for an empty folder name', async () => {
-    await expect(
-      useCase.execute(actorId, projectId, rootFolderId, ''),
-    ).rejects.toThrow();
+  it('answers UnsupportedFileNameError for an empty folder name, creating nothing', async () => {
+    const existing = await fileNodeRepo.findByProjectId(projectId);
+    const result = await useCase.execute(actorId, projectId, rootFolderId, '');
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+    expect(await fileNodeRepo.findByProjectId(projectId)).toHaveLength(existing.length);
   });
 
   it('creates a folder with spaces in the name', async () => {

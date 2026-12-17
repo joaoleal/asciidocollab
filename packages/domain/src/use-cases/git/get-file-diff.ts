@@ -1,5 +1,4 @@
 import { ProjectId } from '../../value-objects/ids/project-id';
-import { FilePath } from '../../value-objects/files/file-path';
 import { toRepositoryRelativePath } from '../../value-objects/files/repository-path';
 import { isCommitHash } from '../../value-objects/git/commit-hash';
 import { FileNode } from '../../entities/file-node';
@@ -167,7 +166,7 @@ export class GetFileDiffUseCase {
 
   /** Finds the file node whose path matches the given repository-relative path. */
   private async findNodeByPath(projectId: ProjectId, path: string): Promise<FileNode | null> {
-    const target = FilePath.create('/' + path).value;
+    const target = '/' + path;
     for (const node of await this.fileNodeRepo.findByProjectId(projectId)) {
       if (node.path.value === target) return node;
     }

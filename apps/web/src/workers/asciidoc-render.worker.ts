@@ -6,6 +6,7 @@ import { trimTermIndentation } from '../lib/asciidoc-html/trim-term-indentation'
 import { resolveAttributeScope, effectiveLevelOffset } from '@asciidocollab/asciidoc-core';
 import { RENDER_INTRINSIC_ATTRIBUTES } from '../lib/asciidoc/render-intrinsics';
 import { resolveSandboxedPath } from '../lib/asciidoc/sandbox-path';
+import { encodeProjectPath, projectPathOfImageSource } from '../lib/asciidoc/image-source';
 import { blockStartLine } from '../lib/asciidoc/block-start-line';
 import type { RenderRequest, RenderResult, RenderDocumentDetails, RenderTimings } from './render-protocol';
 import { SYNTHETIC_BLOCK_ID_PREFIX, SYNTHETIC_DIAGRAM_ID_PREFIX } from './render-protocol';
@@ -401,11 +402,15 @@ const OBJECT_DATA_ATTRIBUTE_RE = /(\sdata=")([^"]*)(")/i;
 // a fragment `#` is already fully qualified; only a document-relative target is mapped to the endpoint.
 const ABSOLUTE_SRC_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|\/|#)/i;
 
-/** Prefix a single relative target attribute with the endpoint base; pass absolute targets through. */
+/**
+ * Prefix a single relative target attribute with the endpoint base; pass absolute targets through. The
+ * target is read back to the file it names and encoded once, so `a#b.png` or `50%.png` reach the server
+ * as names, not as a fragment or a broken escape.
+ */
 function prefixTargetAttribute(tag: string, attributePattern: RegExp, endpointBase: string): string {
   return tag.replace(attributePattern, (whole, prefix: string, source: string, suffix: string) => {
     if (source === '' || ABSOLUTE_SRC_RE.test(source)) return whole;
-    return `${prefix}${endpointBase}/${source.replace(/^\.\//, '')}${suffix}`;
+    return `${prefix}${endpointBase}/${encodeProjectPath(projectPathOfImageSource(source))}${suffix}`;
   });
 }
 

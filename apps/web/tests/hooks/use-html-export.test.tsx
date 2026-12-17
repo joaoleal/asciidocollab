@@ -413,6 +413,35 @@ describe('useHtmlExport — the project asset endpoint', () => {
     expect(strFromU8(downloads[0]!.bytes)).toContain('data:application/octet-stream;base64,');
   });
 
+  test('asks for each image by its file name, encoded once', async () => {
+    // What Asciidoctor writes for `image::a b.png[]`, `50%.png`, `a#b.png`, `a?b.png` and `x&y.png`.
+    const requested: string[] = [];
+    globalThis.fetch = jest.fn(async (url: string) => {
+      requested.push(url);
+      return { ok: true, headers: new Headers({ 'content-type': 'image/png' }), arrayBuffer: async () => PNG.buffer };
+    }) as unknown as typeof fetch;
+    const { view } = setupWithRealFetcher();
+    await start(view);
+    await act(async () => {
+      worker().reply({
+        requestId: 1,
+        ok: true,
+        html: '<p><img src="a%20b.png"><img src="50%.png"><img src="pics/a#b.png"><img src="a?b.png"><img src="x&amp;y.png"></p>',
+        error: null,
+      });
+    });
+    await waitFor(() => expect(view.result.current.isExporting).toBe(false));
+    const images = requested.filter((url) => url.includes('/projects/project-1/images/'));
+    expect(images.map((url) => url.slice(url.indexOf('/images/') + '/images/'.length))).toEqual([
+      'a%20b.png',
+      '50%25.png',
+      'pics/a%23b.png',
+      'a%3Fb.png',
+      'x%26y.png',
+    ]);
+    expect(view.result.current.failures).toEqual([]);
+  });
+
   test('a rejected image request is reported as a failure', async () => {
     globalThis.fetch = jest.fn(async () => ({ ok: false, status: 403 })) as unknown as typeof fetch;
     const { view } = setupWithRealFetcher();

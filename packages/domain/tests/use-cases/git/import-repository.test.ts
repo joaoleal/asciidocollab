@@ -233,6 +233,29 @@ describe('ImportRepositoryUseCase', () => {
     expect(entries.some((entry) => entry.action === 'git.operation_succeeded')).toBe(true);
   });
 
+  test('imports files whose names hold any script, spaces, @, brackets, % and #', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingImport(harness, projectId, OWNER_ID);
+    const names = ['Übersicht.adoc', 'images/logo@2x.png', 'notes (1).adoc', 'Kapitel [v2]/50% #3.adoc', '日本語.adoc'];
+    harness.commandRunner.seedClone(REMOTE_URL, {
+      ...CLONED_REPOSITORY,
+      entries: [
+        ...CLONED_REPOSITORY.entries,
+        ...names.map((path) => ({ path, content: Buffer.from('x', 'utf8'), mimeType: path.endsWith('.png') ? 'image/png' : 'text/asciidoc' })),
+      ],
+    });
+
+    const result = await harness.useCase.execute({ actorId: OWNER_ID, projectId, provider: 'github', remoteUrl: REMOTE_URL, token: TOKEN });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.value.leftOut).toEqual([]);
+    const nodes = await harness.fileNodeRepo.findByProjectId(projectId);
+    const paths = nodes.map((node) => node.path.value);
+    expect(paths).toEqual(expect.arrayContaining([...names.map((path) => `/${path}`), '/Kapitel [v2]']));
+  });
+
   test('leaves out what a project can not hold, imports everything else, and names what was left out', async () => {
     const harness = buildHarness();
     const projectId = ProjectId.create(randomUUID());
@@ -241,7 +264,7 @@ describe('ImportRepositoryUseCase', () => {
       ...CLONED_REPOSITORY,
       entries: [
         ...CLONED_REPOSITORY.entries,
-        { path: 'drafts/back\\slash.adoc', content: Buffer.from('x', 'utf8'), mimeType: 'text/asciidoc' },
+        { path: String.raw`drafts/back\slash.adoc`, content: Buffer.from('x', 'utf8'), mimeType: 'text/asciidoc' },
       ],
       skipped: [
         { path: 'vendor/theme', entry: 'submodule' },
@@ -254,11 +277,12 @@ describe('ImportRepositoryUseCase', () => {
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.value.leftOut.map(({ path, kind, applied }) => ({ path, kind, applied }))).toEqual([
-      { path: 'drafts/back\\slash.adoc', kind: 'content_dropped_unsupported_name', applied: false },
+      { path: String.raw`drafts/back\slash.adoc`, kind: 'content_dropped_unsupported_name', applied: false },
       { path: 'vendor/theme', kind: 'entry_skipped_submodule', applied: false },
       { path: 'latest.adoc', kind: 'entry_skipped_symbolic_link', applied: false },
     ]);
-    const paths = (await harness.fileNodeRepo.findByProjectId(projectId)).map((node) => node.path.value);
+    const nodes = await harness.fileNodeRepo.findByProjectId(projectId);
+    const paths = nodes.map((node) => node.path.value);
     expect(paths).toEqual(expect.arrayContaining(['/index.adoc', '/chapters/intro.adoc', '/images/logo.png']));
     expect(paths.some((value) => value.startsWith('/drafts'))).toBe(false);
   });

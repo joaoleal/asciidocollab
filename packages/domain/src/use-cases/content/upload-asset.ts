@@ -1,7 +1,7 @@
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
-import { FilePath } from '../../value-objects/files/file-path';
+import { buildParentPath, pathForNewName } from '../file-tree/file-tree-helpers';
 import { MimeType } from '../../value-objects/files/mime-type';
 import { FileNodeType } from '../../value-objects/files/file-node-type';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
@@ -94,9 +94,10 @@ export class UploadAssetUseCase {
       return { success: false, error: new FileNodeNotFoundError(parentId.value) };
     }
 
-    const parentPath = parent.path.value === '/' ? '/' : `${parent.path.value}/`;
-    const storagePath = `${parentPath}${filename}`;
-    const filePath = FilePath.create(storagePath);
+    const named = pathForNewName(buildParentPath(parent.path.value), filename);
+    if (!named.success) return named;
+    const filePath = named.value;
+    const storagePath = filePath.value;
 
     const storeResult = await this.fileStore.createExclusive(projectId, filePath, bytes);
     if (!storeResult.success) {

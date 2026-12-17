@@ -15,6 +15,7 @@ import { ProjectName } from '../../../src/value-objects/project/project-name';
 import { Role } from '../../../src/value-objects/identity/role';
 import { FileNodeType } from '../../../src/value-objects/files/file-node-type';
 import { FilePath } from '../../../src/value-objects/files/file-path';
+import { UnsupportedFileNameError } from '../../../src/errors/file-tree/unsupported-file-name';
 
 describe('RenameFileUseCase', () => {
   let projectRepo: InMemoryProjectRepository;
@@ -208,6 +209,24 @@ describe('RenameFileUseCase with ProjectFileStore', () => {
     expect(oldContent).toBeNull();
     expect(newContent).toEqual(fileContent);
   });
+
+  test('renames to a name in any script that holds brackets, @, % and #', async () => {
+    const result = await useCase.execute(actorId, fileNodeId, 'Übersicht (1) [v2] @2x 50% #3.txt', projectId);
+    expect(result.success).toBe(true);
+    expect(await fileStore.read(projectId, FilePath.create('/Übersicht (1) [v2] @2x 50% #3.txt'))).toEqual(fileContent);
+  });
+
+  test.each(['a\u0007b.txt', 'cod\u202Eexe.txt', 'NUL.txt', ' padded.txt'])(
+    'answers UnsupportedFileNameError for %j and leaves the file where it was',
+    async (name) => {
+      const result = await useCase.execute(actorId, fileNodeId, name, projectId);
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+      expect(await fileStore.read(projectId, oldPath)).toEqual(fileContent);
+      const node = await fileNodeRepo.findById(fileNodeId);
+      expect(node?.name).toBe('original-name.txt');
+    },
+  );
 
   test('returns FileConflictError when new path occupied', async () => {
     await fileStore.write(projectId, FilePath.create('/new-name.txt'), Buffer.from('existing'));

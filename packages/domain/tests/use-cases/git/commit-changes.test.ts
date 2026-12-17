@@ -531,6 +531,31 @@ describe('CommitChangesUseCase', () => {
     ]);
   });
 
+  test.each([
+    ['a name the file tree can hold', 'images/logo@2x.png'],
+    ['a name it never can', String.raw`back\slash.adoc`],
+  ])('a pending file with %s commits with the rest instead of failing the commit', async (_label, path) => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedStatus(PROJECT_ID, {
+      currentBranch: 'main',
+      changes: [
+        { path: STAGED_LIVE_PATH, changeType: 'modified', state: 'staged' },
+        { path, changeType: 'added', state: 'untracked' },
+      ],
+    });
+    harness.commandRunner.seedCommitResult(PROJECT_ID, {
+      hash: COMMIT_HASH,
+      message: MESSAGE,
+      authoredAt: new Date('2024-06-01T12:00:00.000Z'),
+    });
+
+    const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, message: MESSAGE });
+
+    expect(result.success).toBe(true);
+    expect(harness.commandRunner.stageCalls.map((call) => call.paths)).toEqual([[path]]);
+    expect(harness.commandRunner.commitCalls).toHaveLength(1);
+  });
+
   test('a managed dotfile alone is something to commit, not NothingStaged', async () => {
     const harness = await buildHarness();
     harness.commandRunner.seedStatus(PROJECT_ID, {

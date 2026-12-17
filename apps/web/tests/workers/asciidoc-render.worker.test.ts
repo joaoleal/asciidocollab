@@ -259,6 +259,26 @@ describe('asciidoc-render.worker', () => {
     expect(options.attributes.icons).toBe(SOFT_DEFAULT_SUFFIX);
   });
 
+  it('addresses an image by its file name, encoded once, whatever the name holds', async () => {
+    // What Asciidoctor writes for `a b.png`, `50%.png`, `a#b.png`, `a?b.png`, `x&y.png` and `Übersicht.png`.
+    mockConvert.mockResolvedValueOnce(
+      '<img src="a%20b.png"><img src="50%.png"><img src="./pics/a#b.png"><img src="a?b.png"><img src="x&amp;y.png"><img src="Übersicht.png">',
+    );
+    mockFindBy.mockReturnValueOnce([]);
+    require('@/workers/asciidoc-render.worker');
+    await sendMessage({ requestId: 56, content: '= Doc', imagesDir: 'https://api/projects/p1/images' });
+    const { html } = postMessageMock.mock.calls[0][0];
+    const sources = [...(html as string).matchAll(/src="([^"]*)"/g)].map((match) => match[1]);
+    expect(sources).toEqual([
+      'https://api/projects/p1/images/a%20b.png',
+      'https://api/projects/p1/images/50%25.png',
+      'https://api/projects/p1/images/pics/a%23b.png',
+      'https://api/projects/p1/images/a%3Fb.png',
+      'https://api/projects/p1/images/x%26y.png',
+      'https://api/projects/p1/images/%C3%9Cbersicht.png',
+    ]);
+  });
+
   it('leaves an absolute image URL untouched', async () => {
     mockConvert.mockResolvedValueOnce('<img src="https://cdn.example.com/x.png">');
     mockFindBy.mockReturnValueOnce([]);
