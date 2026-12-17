@@ -18,12 +18,14 @@ export function UploadProgressPanel({ progress, onDismiss }: Properties) {
   const hasError = progress.some((p) => p.status === 'error');
   const allFinished = completedCount === total && total > 0;
   const allSuccess = allFinished && !hasError;
+  // A note about a file no document can refer to stays until it is dismissed, so it can be read.
+  const hasReferenceNote = progress.some((p) => p.referenceNote !== undefined);
 
   useEffect(() => {
-    if (!allSuccess) return;
+    if (!allSuccess || hasReferenceNote) return;
     const timer = setTimeout(onDismiss, 2000);
     return () => clearTimeout(timer);
-  }, [allSuccess, onDismiss]);
+  }, [allSuccess, hasReferenceNote, onDismiss]);
 
   const pct = total > 0 ? Math.round((doneCount / total) * 100) : 0;
 
@@ -31,7 +33,7 @@ export function UploadProgressPanel({ progress, onDismiss }: Properties) {
     <div className="fixed bottom-4 right-4 w-72 rounded-md border bg-background p-3 shadow-lg z-50">
       <div className="flex items-center justify-between mb-2">
         <span className="text-sm font-medium">{doneCount} / {total} files</span>
-        {hasError && (
+        {(hasError || (allFinished && hasReferenceNote)) && (
           <IconButton size="compact" label="Close" icon={<X />} onClick={onDismiss} />
         )}
       </div>
@@ -44,7 +46,7 @@ export function UploadProgressPanel({ progress, onDismiss }: Properties) {
         style={{ overflowY: 'auto', maxHeight: '16rem' }}
       >
         {progress.map((item) => (
-          <li key={item.id} className="flex items-center gap-2 text-sm">
+          <li key={item.id} className="flex flex-wrap items-center gap-2 text-sm">
             {item.status === 'uploading' && (
               <Loader2 className="h-4 w-4 animate-spin text-primary" aria-label="uploading" />
             )}
@@ -60,6 +62,9 @@ export function UploadProgressPanel({ progress, onDismiss }: Properties) {
             <span className="flex-1 truncate">{item.name}</span>
             {item.status === 'error' && item.errorMessage && (
               <span className="max-w-[60%] text-xs text-destructive">{item.errorMessage}</span>
+            )}
+            {item.referenceNote !== undefined && (
+              <p className="w-full text-xs text-muted-foreground">{item.referenceNote}</p>
             )}
           </li>
         ))}

@@ -107,4 +107,18 @@ describe('UploadProgressPanel', () => {
     expect(screen.getByLabelText('pending')).toBeInTheDocument();
     expect(screen.getByText('broken.txt')).toBeInTheDocument();
   });
+
+  it('shows why a document cannot refer to an uploaded file and stays until it is closed', () => {
+    const onDismiss = jest.fn();
+    const note = 'Documents will not be able to refer to it: a reference drops the space at the end of a name.';
+    const progress = [makeProgress({ name: 'notes .png', referenceNote: note }), makeProgress({ name: 'b.png' })];
+    render(<UploadProgressPanel progress={progress} onDismiss={onDismiss} />);
+
+    expect(screen.getByText(note)).toBeInTheDocument();
+    act(() => jest.advanceTimersByTime(5000));
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
 });

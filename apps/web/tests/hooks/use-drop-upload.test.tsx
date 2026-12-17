@@ -399,4 +399,28 @@ describe('useDropUpload', () => {
     const told = expect.objectContaining({ status: 'error', errorMessage: expect.stringContaining('Git is changing') });
     expect(result.current.progress).toEqual([told, told]);
   });
+
+  it('uploads a file no document can refer to and says why, checking the folders it brings too', async () => {
+    const mockCreateFolder = jest.requireMock('@/lib/api/file-tree').createFolder as jest.Mock;
+    mockCreateFolder.mockImplementation((_: string, __: string, name: string) =>
+      Promise.resolve({ fileNodeId: `folder-${name}` }),
+    );
+    mockUploadAsset.mockResolvedValue({ assetId: 'a', filename: 'x.png', storagePath: '/x.png', sizeBytes: 10, mimeType: 'image/png' });
+    const escaped = makeFile('a%20b.png');
+    const plain = makeFile('plain.png');
+    const inEscapedFolder = makeFile('c.png');
+    Object.defineProperty(inEscapedFolder, 'webkitRelativePath', { value: 'shots%41/c.png' });
+
+    const { result } = renderHook(() => useDropUpload(targetFolderId, projectId));
+    await act(async () => { await result.current.onFiles([escaped, plain, inEscapedFolder]); });
+
+    expect(mockUploadAsset).toHaveBeenCalledTimes(3);
+    const [first, second, third] = result.current.progress;
+    expect(first).toEqual(expect.objectContaining({
+      status: 'done',
+      referenceNote: expect.stringMatching(/^Documents will not be able to refer to it: a name holding "%" followed by two hexadecimal digits/),
+    }));
+    expect(second.referenceNote).toBeUndefined();
+    expect(third.referenceNote).toEqual(expect.stringContaining('read as an escaped character'));
+  });
 });
