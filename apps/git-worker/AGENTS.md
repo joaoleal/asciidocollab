@@ -141,9 +141,11 @@ only through `apps/git-worker/src/git/remote-egress-guard.ts`, which re-validate
 resolves once, refuses loopback/link-local/metadata/multicast/reserved and admin deny CIDRs
 (`classifyUserServerAddress` in `egress-allowlist.ts`), probes the unauthenticated
 `/rest/api/1.0/application-properties` (`bitbucket-server-probe.ts`), and pins the vetted address
-(git `http.curloptResolve`; git-lfs, which ignores that, through the loopback CONNECT proxy in
-`pinned-connect-proxy.ts` handed over as `http.proxy`; REST through `pinned-https.ts`). Every git call
-that carries a credential must pass the pin config the guard returns: drop it and DNS rebinding is
-open again. The admin switch is
+(git `http.curloptResolve` plus the loopback CONNECT proxy in `pinned-connect-proxy.ts`; REST through
+`pinned-https.ts`). Every git call that carries a credential must pass the `config` the guard returns:
+drop it and DNS rebinding is open again. A call that moves large files runs through the admission's
+`withLargeFiles`, never with an `lfs.url` of its own: git-lfs contacts whatever address the server's
+batch answer names and never proxies loopback, so for a user-named server it only ever talks to
+`lfs-gateway.ts`, which refuses any address off the admitted server. The admin switch is
 `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS`, and the residual risk is written up in `CONFIGURATION.md`.
 

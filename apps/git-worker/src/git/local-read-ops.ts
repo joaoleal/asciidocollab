@@ -31,7 +31,6 @@ import { type HostAddressResolver } from './egress-allowlist.js';
 import { RemoteEgressGuard } from './remote-egress-guard.js';
 import {
   literalPathspecBatches,
-  lfsEndpointConfig,
   locateIndexFile,
   readRevParseAnswer,
   readUnbornBranch,
@@ -361,10 +360,8 @@ export class LocalReadOps {
 
     let pin: readonly string[];
     try {
-      pin = [
-        ...(await this.egressGuard.admitGitRemote(input.remoteUrl, input.serverUrl)),
-        ...lfsEndpointConfig(input.remoteUrl),
-      ];
+      const admitted = await this.egressGuard.admitGitRemote(input.remoteUrl, input.serverUrl);
+      pin = admitted.config;
     } catch (error) {
       return { success: false, error: toEgressRefusal(error) };
     }

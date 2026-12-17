@@ -52,10 +52,17 @@ contains the connection as follows:
   refused without being listed.
 - **Pinned address.** The vetted address is pinned for the whole operation. git gets
   `-c http.curloptResolve=host:port:address` and `-c http.proxy=` a loopback CONNECT proxy inside
-  the worker that tunnels only to that server, at that address (git-lfs ignores the curl option but
-  honours `http.proxy`); inherited proxy variables are dropped for these calls. The probe and webhook
-  calls connect to that address directly, with SNI and certificate checks on the host name. A DNS
+  the worker that tunnels only to that server, at that address; inherited proxy variables are dropped
+  for these calls. The probe and webhook calls connect to that address directly, with SNI and certificate checks on the host name. A DNS
   answer that changes in between (DNS rebinding) cannot redirect the connection.
+- **Large files stay on the server.** git-lfs contacts whatever address the server's answer names,
+  and it never uses a proxy for a loopback address, so neither setting above contains it. For a
+  user-named server git-lfs therefore talks only to a gateway inside the worker, opened on loopback
+  under an unguessable path for the one git call that moves large files. The gateway makes the
+  outgoing connections itself: to the admitted host and port, at the pinned address, with the
+  certificate verified. A transfer address on any other host or port is refused, loopback included, and
+  a redirect is never followed. A Data Center server that keeps its large files under another host name
+  (an object store, or a base URL that differs from the address users connect with) does not work.
 - **HTTPS only, verified.** No plain HTTP, no redirects, TLS verification always on (a private CA is
   trusted through `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH`).
 - **It must be Bitbucket.** Before git, or any token, is sent to the server, the worker calls the
@@ -79,11 +86,12 @@ there answers HTTPS, and whether it looks like Bitbucket (`remote_address_not_pe
 probe is a fingerprint, not an authentication: a server the user controls on the internal network
 can answer like Bitbucket and then receive git traffic. It only ever receives the token the same
 user typed for it. git, git-lfs, the probe and the webhook calls to a user-named server all connect
-directly (through the worker's own pinning proxy for git and git-lfs) and ignore `HTTPS_PROXY`, so
-the worker needs a direct route to those servers. An LFS object smudged by a later local checkout
-(a pull or branch switch downloading an object the worker did not fetch first) carries neither the
-pin nor a credential. The network layer below therefore
-decides what the worker can reach in the end. If users must not reach some internal range, deny it
+directly (through the worker's own pinning proxy for git and its gateway for git-lfs) and ignore
+`HTTPS_PROXY`, so the worker needs a direct route to those servers. A local checkout, merge or stash
+contacts no server at all: an LFS object the worker did not download beforehand makes it fail. On an
+allowlisted host git-lfs still follows the transfer addresses that host names, as GitHub and others
+use a separate object store, so an allowlisted host is trusted to that extent. The network layer below
+therefore decides what the worker can reach in the end. If users must not reach some internal range, deny it
 there as well as in `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS`.
 
 For the network layer, allow the worker HTTPS to the private ranges your Data Center servers live

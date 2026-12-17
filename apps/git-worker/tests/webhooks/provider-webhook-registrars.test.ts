@@ -383,6 +383,7 @@ function userServerRegistrar(resolveHost: HostAddressResolver) {
       userDataCenterServers: {
         enabled: true,
         denyCidrs: [],
+        trustedCertificates: [],
         probe: {
           async confirm(target) {
             probed.push(target.address);

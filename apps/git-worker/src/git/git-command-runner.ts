@@ -73,7 +73,7 @@ import { MergeConflictOps } from './merge-conflict-ops.js';
 import { RemoteOps } from './remote-ops.js';
 import { StagingOps } from './staging-ops.js';
 
-export { deriveLfsEndpoint } from './git-command-helpers.js';
+export { deriveLfsEndpoint } from './lfs-endpoint.js';
 
 /**
  * Real `GitCommandRunner` adapter: runs the actual `git` CLI, through {@link runGitCommand}'s

@@ -46,6 +46,15 @@ export interface GitHttpServerOptions {
    * nothing is locked.
    */
   readonly lfsObjects?: ReadonlyMap<string, Buffer>;
+  /**
+   * If set, the LFS batch answer names these addresses instead of this server's own: the base of the
+   * transfer addresses (`<base>/lfs-objects/<oid>`), and one to confirm each upload at.
+   */
+  readonly lfsActions?: { readonly transferBase?: string; readonly verifyUrl?: string };
+  /** If set, the LFS batch API answers with a 307 redirect to this URL. */
+  readonly redirectLfsBatchTo?: string;
+  /** If set, an LFS transfer without this `Authorization` header is refused, and the batch answer hands it out. */
+  readonly lfsTransferAuthorization?: string;
 }
 
 /** A running instance of the test git-HTTP server. */
@@ -86,6 +95,15 @@ export async function startGitHttpServer(options: GitHttpServerOptions): Promise
 
   const handler = (request: IncomingMessage, response: ServerResponse): void => {
     requestPathsSeen.push(request.url ?? '');
+    if (
+      options.lfsTransferAuthorization !== undefined &&
+      (request.url ?? '').startsWith(LFS_OBJECT_PATH) &&
+      request.headers.authorization !== options.lfsTransferAuthorization
+    ) {
+      response.writeHead(403);
+      response.end();
+      return;
+    }
     if (options.lfsObjects && serveLfsObject(request, response, options.lfsObjects, lfsObjectsServed)) return;
     if (options.lfsObjects && receiveLfsObject(request, response, lfsObjectsReceived)) return;
     if (options.applicationProperties && (request.url ?? '').startsWith('/rest/api/1.0/application-properties')) {
@@ -125,7 +143,16 @@ export async function startGitHttpServer(options: GitHttpServerOptions): Promise
     }
 
     if (options.lfsObjects && (request.url ?? '').endsWith('/info/lfs/objects/batch')) {
-      answerLfsBatch(request, response, options.lfsObjects, baseUrl);
+      if (options.redirectLfsBatchTo !== undefined) {
+        response.writeHead(307, { Location: options.redirectLfsBatchTo });
+        response.end();
+        return;
+      }
+      answerLfsBatch(request, response, options.lfsObjects, {
+        transferBase: options.lfsActions?.transferBase ?? baseUrl,
+        verifyUrl: options.lfsActions?.verifyUrl,
+        authorization: options.lfsTransferAuthorization,
+      });
       return;
     }
 
@@ -237,16 +264,26 @@ function receiveLfsObject(request: IncomingMessage, response: ServerResponse, re
   return true;
 }
 
+/** What the addresses of a batch answer are built from. */
+interface LfsAnswerAddresses {
+  readonly transferBase: string;
+  readonly verifyUrl: string | undefined;
+  readonly authorization: string | undefined;
+}
+
 /**
- * Answers an LFS batch request: a download gets an href on this server for every known object, an
- * upload gets one for every object this server does not hold yet.
+ * Answers an LFS batch request: a download gets an href for every known object, an upload gets one
+ * for every object this server does not hold yet.
  */
 function answerLfsBatch(
   request: IncomingMessage,
   response: ServerResponse,
   objects: ReadonlyMap<string, Buffer>,
-  baseUrl: string,
+  addresses: LfsAnswerAddresses,
 ): void {
+  const header = addresses.authorization === undefined ? {} : { header: { Authorization: addresses.authorization } };
+  const transferOf = (oid: string) => ({ href: `${addresses.transferBase}${LFS_OBJECT_PATH}${oid}`, ...header });
+  const verification = addresses.verifyUrl === undefined ? {} : { verify: { href: addresses.verifyUrl } };
   const chunks: Buffer[] = [];
   request.on('data', (chunk: Buffer) => chunks.push(chunk));
   request.on('end', () => {
@@ -260,11 +297,11 @@ function answerLfsBatch(
       if (upload) {
         const size = typeof entry === 'object' && entry !== null && 'size' in entry && typeof entry.size === 'number' ? entry.size : 0;
         if (objects.has(oid)) return { oid, size };
-        return { oid, size, actions: { upload: { href: `${baseUrl}${LFS_OBJECT_PATH}${oid}` } } };
+        return { oid, size, actions: { upload: transferOf(oid), ...verification } };
       }
       const content = objects.get(oid);
       if (content === undefined) return { oid, size: 0, error: { code: 404, message: 'Object does not exist' } };
-      return { oid, size: content.length, actions: { download: { href: `${baseUrl}${LFS_OBJECT_PATH}${oid}` } } };
+      return { oid, size: content.length, actions: { download: transferOf(oid) } };
     });
     response.writeHead(200, { 'Content-Type': 'application/vnd.git-lfs+json' });
     response.end(JSON.stringify({ transfer: 'basic', objects: answered }));

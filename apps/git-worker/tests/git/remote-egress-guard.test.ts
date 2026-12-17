@@ -47,6 +47,7 @@ function guardFor(
     enabled: options.enabled ?? true,
     denyCidrs: options.denyCidrs ?? [],
     probe,
+    trustedCertificates: [],
     connectProxy: options.connectProxy ?? recordingProxy(),
   };
   return new RemoteEgressGuard({ allowedHosts: options.allowedHosts ?? [], resolveHost, userDataCenterServers: policy });
@@ -67,7 +68,7 @@ describe('RemoteEgressGuard — a user-named Bitbucket Data Center server', () =
     const probe = recordingProbe();
     const guard = guardFor(async () => [{ address: '10.1.2.3' }, { address: 'fd12::7' }], probe);
 
-    const config = await guard.admitGitRemote(REMOTE, SERVER);
+    const { config } = await guard.admitGitRemote(REMOTE, SERVER);
 
     expect(config).toEqual([
       'http.curloptResolve=bitbucket.corp.example:7990:10.1.2.3,[fd12::7]',
@@ -79,12 +80,12 @@ describe('RemoteEgressGuard — a user-named Bitbucket Data Center server', () =
   it('pins the default HTTPS port when the server URL names none', async () => {
     const guard = guardFor(async () => [{ address: '192.168.4.5' }], recordingProbe());
 
-    const config = await guard.admitGitRemote('https://bb.corp.example/scm/DOCS/r.git', 'https://bb.corp.example');
+    const { config } = await guard.admitGitRemote('https://bb.corp.example/scm/DOCS/r.git', 'https://bb.corp.example');
 
     expect(config).toEqual(['http.curloptResolve=bb.corp.example:443:192.168.4.5', `http.proxy=${PROXY_URL}`]);
   });
 
-  it('routes git-lfs through the pinned proxy, admitting the server only at its vetted addresses', async () => {
+  it('routes git through the pinned proxy, admitting the server only at its vetted addresses', async () => {
     const proxy = recordingProxy();
     const guard = guardFor(async () => [{ address: '10.1.2.3' }, { address: 'fd12::7' }], recordingProbe(), { connectProxy: proxy });
 
@@ -153,7 +154,8 @@ describe('RemoteEgressGuard — a user-named Bitbucket Data Center server', () =
       allowedHosts: ['bitbucket.corp.example'],
     });
 
-    expect(await guard.admitGitRemote(REMOTE, SERVER)).toEqual([]);
+    const { config } = await guard.admitGitRemote(REMOTE, SERVER);
+    expect(config).toEqual([]);
     expect(probe.targets).toEqual([]);
   });
 

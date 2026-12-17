@@ -345,7 +345,7 @@ model {
       egressGuard = module 'remote-egress-guard' {
         #trust-boundary
         summary 'Checks a host against the allowlist and private ranges.'
-        description 'Checks the host against the allowlist and its address against private ranges. Pins the vetted address of a self-hosted server for the whole operation.'
+        description 'Checks the host against the allowlist and its address against private ranges. Pins the vetted address of a self-hosted server for the whole operation, and carries its large files through a gateway of the worker.'
       }
       conflictStageStore = adapter 'FilesystemConflictStageStore' {
         summary 'Conflicting versions and undo snapshots.'

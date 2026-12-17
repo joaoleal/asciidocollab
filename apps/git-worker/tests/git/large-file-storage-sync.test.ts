@@ -108,6 +108,7 @@ async function attachedLfsProject(servers: GitHttpServer[], options: AttachOptio
       probe: createBitbucketServerProbe({
         transport: createPinnedHttpsTransport(await loadTrustedCertificates(dataCenter.authority.caPath)),
       }),
+      trustedCertificates: await loadTrustedCertificates(dataCenter.authority.caPath),
     };
     runner = new RealGitCommandRunner(
       storageRoot, [], dataCenter.resolveHost, undefined, 500, 10_485_760, undefined, [DATACENTER_HOST], policy,

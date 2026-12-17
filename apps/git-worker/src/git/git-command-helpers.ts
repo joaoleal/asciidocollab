@@ -93,46 +93,6 @@ export function escapesWorkingRoot(relativeToRoot: string): boolean {
 }
 
 /**
- * Derives the Large File Storage transfer endpoint from the ALREADY egress-validated origin remote
- * URL, replicating `git-lfs`'s own default for an https/http remote: the repository URL (given a
- * `.git` suffix if it lacks one) plus `/info/lfs`. Pinning this value with a highest-precedence
- * command-line `-c lfs.url=<endpoint>` on every networked `git lfs` call is what stops a cloned
- * repo's attacker-controlled `.lfsconfig` (or an `lfs.url` smuggled into `.git/config`) from
- * redirecting the transfer — and the out-of-band credential — to an internal or otherwise
- * disallowed host. Because it reproduces git-lfs's default endpoint, an honest repository's LFS
- * transfer is unchanged; only a repo trying to override the endpoint is neutralized.
- *
- * @param remoteUrl - The origin remote URL, already checked against the egress allowlist.
- * @returns The LFS endpoint URL to pin, always on the same host as `remoteUrl`.
- */
-export function deriveLfsEndpoint(remoteUrl: string): string {
-  let trailingSlashesEnd = remoteUrl.length;
-  while (trailingSlashesEnd > 0 && remoteUrl[trailingSlashesEnd - 1] === '/') trailingSlashesEnd -= 1;
-  const withoutTrailingSlashes = remoteUrl.slice(0, trailingSlashesEnd);
-  const base = withoutTrailingSlashes.endsWith('.git')
-    ? withoutTrailingSlashes
-    : `${withoutTrailingSlashes}.git`;
-  return `${base}/info/lfs`;
-}
-
-/**
- * The command-line config that fixes where git-lfs may transfer objects for one remote operation:
- * the endpoint derived from the remote (see {@link deriveLfsEndpoint}) for downloads AND uploads
- * (`lfs.pushurl` outranks `lfs.url` for an upload, so both are pinned), with HTTP Basic access on it.
- * Command-line `-c` outranks every other source git-lfs reads, `.lfsconfig` included, and git-lfs
- * consults `lfs.url`/`lfs.pushurl` before any `remote.<name>.lfsurl`/`lfspushurl`, so a repository
- * cannot send a transfer, or the credential that rides with it, anywhere else; pinning the
- * endpoint's `access` keeps a repository from switching its authentication mode either.
- *
- * @param remoteUrl - The remote URL the operation has already been admitted to contact.
- * @returns The `key=value` entries to pass as {@link GitCommandSpec.config}.
- */
-export function lfsEndpointConfig(remoteUrl: string): readonly string[] {
-  const endpoint = deriveLfsEndpoint(remoteUrl);
-  return [`lfs.url=${endpoint}`, `lfs.pushurl=${endpoint}`, `lfs.${endpoint}.access=basic`];
-}
-
-/**
  * Extracts `git rev-parse`'s answer from its stdout, discarding the literal `--end-of-options`
  * line it echoes back verbatim as an unrecognized argument.
  *

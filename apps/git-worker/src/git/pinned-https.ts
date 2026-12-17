@@ -1,4 +1,4 @@
-import https from 'node:https';
+import https, { type RequestOptions } from 'node:https';
 import { readFile } from 'node:fs/promises';
 import { rootCertificates } from 'node:tls';
 import type { LookupAddress } from 'node:dns';
@@ -68,11 +68,45 @@ function familyOf(address: string): 4 | 6 {
 }
 
 /**
- * Builds the transport that sends an HTTPS request to an ALREADY-VETTED address, so the connection
- * cannot be steered elsewhere by a second DNS answer (DNS rebinding): the socket's hostname lookup is
+ * The options of an HTTPS request that connects to an ALREADY-VETTED address, so the connection cannot
+ * be steered elsewhere by a second DNS answer (DNS rebinding): the socket's hostname lookup is
  * replaced by one that only ever returns `address`. TLS is still verified against the URL's own host
- * name, redirects are never followed (Node's `https` does not follow them at all), and the body is
- * capped.
+ * name.
+ *
+ * @param url - The absolute `https:` URL to request.
+ * @param address - The vetted address to connect to.
+ * @param trustedCertificates - The certificates to verify the server against.
+ * @returns The options naming the target and its trust; the caller adds method, headers and timeout.
+ * @throws {Error} If the URL is not HTTPS.
+ */
+export function pinnedHttpsOptions(url: URL, address: string, trustedCertificates: readonly string[]): RequestOptions {
+  if (url.protocol !== 'https:') throw new Error('Pinned requests are HTTPS only');
+  const family = familyOf(address);
+  const pinnedLookup = (
+    _hostname: string,
+    options: { all?: boolean },
+    callback: (error: Error | null, address: string | LookupAddress[], family?: number) => void,
+  ): void => {
+    if (options.all) callback(null, [{ address, family }]);
+    else callback(null, address, family);
+  };
+  return {
+    protocol: 'https:',
+    hostname: url.hostname,
+    port: url.port === '' ? 443 : Number(url.port),
+    path: `${url.pathname}${url.search}`,
+    servername: url.hostname.startsWith('[') ? undefined : url.hostname,
+    ca: [...trustedCertificates],
+    rejectUnauthorized: true,
+    lookup: pinnedLookup,
+    agent: false,
+  };
+}
+
+/**
+ * Builds the transport that sends an HTTPS request to an ALREADY-VETTED address (see
+ * {@link pinnedHttpsOptions}). Redirects are never followed (Node's `https` does not follow them at
+ * all), and the body is capped.
  *
  * @param trustedCertificates - The certificates to verify the server against (see
  *   {@link loadTrustedCertificates}).
@@ -81,33 +115,11 @@ function familyOf(address: string): 4 | 6 {
 export function createPinnedHttpsTransport(trustedCertificates: readonly string[]): PinnedHttpsTransport {
   return (request) =>
     new Promise((resolve, reject) => {
-      const url = new URL(request.url);
-      if (url.protocol !== 'https:') {
-        reject(new Error('Pinned requests are HTTPS only'));
-        return;
-      }
-      const family = familyOf(request.address);
-      const pinnedLookup = (
-        _hostname: string,
-        options: { all?: boolean },
-        callback: (error: Error | null, address: string | LookupAddress[], family?: number) => void,
-      ): void => {
-        if (options.all) callback(null, [{ address: request.address, family }]);
-        else callback(null, request.address, family);
-      };
       const outgoing = https.request(
         {
-          protocol: 'https:',
-          hostname: url.hostname,
-          port: url.port === '' ? 443 : Number(url.port),
-          path: `${url.pathname}${url.search}`,
+          ...pinnedHttpsOptions(new URL(request.url), request.address, trustedCertificates),
           method: request.method,
           headers: request.headers,
-          servername: url.hostname.startsWith('[') ? undefined : url.hostname,
-          ca: [...trustedCertificates],
-          rejectUnauthorized: true,
-          lookup: pinnedLookup,
-          agent: false,
           timeout: request.timeoutMs,
         },
         (response) => {

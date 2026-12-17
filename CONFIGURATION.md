@@ -251,13 +251,14 @@ When enabled, the worker contains each such connection:
   Cloud `100.100.100.200`. Private (RFC 1918, `100.64.0.0/10`, `fc00::/7`) and
   public addresses are allowed.
 - The vetted address is pinned for the operation, so a later DNS answer cannot redirect it: git
-  through `http.curloptResolve`; git and git-lfs alike through a loopback CONNECT proxy inside the
-  worker (`http.proxy`), which tunnels only to the admitted server and only to its vetted address
-  (git-lfs has its own resolver and ignores the curl pin); the probe and webhook calls through a
-  pinned connection. TLS stays end to end through the proxy, and inherited `HTTPS_PROXY`/`NO_PROXY`
-  settings are dropped for these calls so they cannot route around it. An LFS endpoint on another
-  host (an `lfs.url` the repository names) is refused by the proxy; import and connect also pin
-  `lfs.url` to the remote on the command line.
+  through `http.curloptResolve` and a loopback CONNECT proxy inside the worker (`http.proxy`), which
+  tunnels only to the admitted server and only to its vetted address; the probe and webhook calls
+  through a pinned connection. TLS stays end to end through the proxy, and inherited
+  `HTTPS_PROXY`/`NO_PROXY` settings are dropped for these calls so they cannot route around it.
+- Large files go through a gateway inside the worker, which contacts the admitted server on
+  git-lfs's behalf, at the vetted address. A repository's own `lfs.url` is ignored, and a transfer
+  the server sends to any other host or port is refused, as is a redirect. The server must therefore
+  serve its large files itself, under the address it is connected with.
 - HTTPS only, no redirects, certificate verification always on.
 - Before any token is sent, the worker asks the server's unauthenticated
   `/rest/api/1.0/application-properties` and requires a Bitbucket answer. Otherwise the connection
@@ -270,12 +271,9 @@ When enabled, the worker contains each such connection:
 > and whether it looks like Bitbucket. The probe recognises Bitbucket by the shape of its answer; it
 > cannot tell a real server from an impostor that copies it, though an impostor only receives the
 > token its own user typed. A user-named Data Center server is reached through the worker's own
-> pinning proxy, never through a deployment forward proxy (`HTTPS_PROXY` is ignored for it); the
-> network-layer policy must therefore let the worker reach that server directly. An LFS object
-> smudged later by a local checkout (a pull or branch switch downloading an object the worker did
-> not fetch beforehand) carries neither the pin nor a credential; it still verifies the server's
-> certificate, and with no credential a private server refuses it. Only the cloud host-service addresses listed above are refused
-> by exact address; a provider that adds another one inside a private range is reachable until you
+> pinning proxy and gateway, never through a deployment forward proxy (`HTTPS_PROXY` is ignored for it); the
+> network-layer policy must therefore let the worker reach that server directly. Only the
+> cloud host-service addresses listed above are refused by exact address; a provider that adds another one inside a private range is reachable until you
 > add it to the deny list. Keep the network-layer policy
 > ([`docker/git-worker-egress-policy.md`](docker/git-worker-egress-policy.md)) as the outer bound,
 > list sensitive internal ranges in `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS`, or set

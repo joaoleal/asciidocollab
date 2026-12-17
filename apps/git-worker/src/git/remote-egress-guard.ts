@@ -11,6 +11,8 @@ import {
   type HostAddressResolver,
 } from './egress-allowlist.js';
 import type { BitbucketServerProbe } from './bitbucket-server-probe.js';
+import { deriveLfsEndpoint, lfsEndpointConfig } from './lfs-endpoint.js';
+import { openLfsGateway } from './lfs-gateway.js';
 import { sharedPinnedConnectProxy, type PinnedConnectProxy } from './pinned-connect-proxy.js';
 
 /**
@@ -24,9 +26,11 @@ export interface UserDataCenterServerPolicy {
   readonly denyCidrs: readonly CidrBlock[];
   /** Confirms a server is Bitbucket before anything authenticated is sent to it. */
   readonly probe: BitbucketServerProbe;
+  /** The certificates the gateway carrying large files verifies a server against (see `loadTrustedCertificates`). */
+  readonly trustedCertificates: readonly string[];
   /**
-   * The loopback CONNECT proxy that carries git-lfs (which ignores `http.curloptResolve`) to the
-   * vetted addresses only. Defaults to the process-wide proxy; overridden by tests.
+   * The loopback CONNECT proxy that tunnels to the vetted addresses only. Defaults to the
+   * process-wide proxy; overridden by tests.
    */
   readonly connectProxy?: PinnedConnectProxy;
 }
@@ -41,6 +45,41 @@ export interface AdmittedUserServer {
   readonly port: number;
   /** Every vetted address the host resolved to; connections must go to one of these only. */
   readonly addresses: readonly string[];
+}
+
+/** The credential of one remote operation. */
+export interface RemoteCredential {
+  /** The username presented to the remote. */
+  readonly username: string;
+  /** The plaintext token. */
+  readonly token: string;
+}
+
+/** A git remote admitted for one operation: the config its `git` calls must carry. */
+export interface AdmittedGitRemote {
+  /**
+   * The `key=value` git config entries every network `git` call of the operation carries. They name no
+   * LFS endpoint, so git-lfs stays offline (see `runGitCommand`) in a call that uses only these.
+   */
+  readonly config: readonly string[];
+  /**
+   * Runs the one `git` call that moves large files, with config that lets git-lfs do so: straight to
+   * an allowlisted remote's own endpoint, or through a gateway that lives as long as the call for a
+   * user-named server (see `lfs-gateway.ts`).
+   *
+   * @param credential - The operation's credential.
+   * @param run - Makes the call with the config it is given, {@link AdmittedGitRemote.config} included.
+   * @returns What `run` returns.
+   */
+  withLargeFiles<T>(credential: RemoteCredential, run: (config: readonly string[]) => Promise<T>): Promise<T>;
+}
+
+/** Admits a remote whose LFS objects git-lfs fetches itself, from the endpoint derived from the remote. */
+function admitDirectly(remoteUrl: string): AdmittedGitRemote {
+  return {
+    config: [],
+    withLargeFiles: (_credential, run) => run(lfsEndpointConfig(deriveLfsEndpoint(remoteUrl), 'basic')),
+  };
 }
 
 /** Everything a {@link RemoteEgressGuard} needs. */
@@ -75,9 +114,10 @@ function curlResolveEntry(server: AdmittedUserServer): string {
  *   CGNAT, ULA) — loopback, link-local/metadata, unspecified, multicast and administrator deny CIDRs
  *   stay refused; the server must then identify itself as Bitbucket on its unauthenticated
  *   application-properties endpoint, asked at a vetted address. Every connection that follows is
- *   pinned to the vetted addresses: git through `http.curloptResolve`, git and git-lfs alike through a
- *   loopback CONNECT proxy that only tunnels to those addresses, REST calls through a pinned
- *   lookup — so a second DNS answer cannot redirect it (DNS rebinding).
+ *   pinned to the vetted addresses: git through `http.curloptResolve` and a loopback CONNECT proxy
+ *   that only tunnels to those addresses, git-lfs through a gateway that makes its connections for
+ *   it, REST calls through a pinned lookup — so neither a second DNS answer (DNS rebinding) nor an
+ *   address the server itself names can redirect it.
  */
 export class RemoteEgressGuard {
   private readonly resolveHost: HostAddressResolver;
@@ -94,25 +134,40 @@ export class RemoteEgressGuard {
    *
    * @param remoteUrl - The remote the operation is about to contact.
    * @param serverUrl - The Bitbucket Data Center server the connection named, or null/undefined.
-   * @returns The extra `key=value` git config entries every network `git` call of the operation must
-   *   carry — for a user-named server the address pin (`http.curloptResolve`, for git itself) and the
-   *   pinned CONNECT proxy (`http.proxy`, which git-lfs honours too); nothing otherwise.
+   * @returns The admitted remote. For a user-named server its config holds the address pin
+   *   (`http.curloptResolve`) and the pinned CONNECT proxy (`http.proxy`).
    * @throws {RemoteHostNotAllowedError} When the remote is refused; its `reason` says why.
    */
-  async admitGitRemote(remoteUrl: string, serverUrl?: string | null): Promise<readonly string[]> {
+  async admitGitRemote(remoteUrl: string, serverUrl?: string | null): Promise<AdmittedGitRemote> {
     if (serverUrl === null || serverUrl === undefined) {
       await assertRemoteHostAllowed(remoteUrl, this.options.allowedHosts, this.resolveHost, this.loopbackExemptHosts);
-      return [];
+      return admitDirectly(remoteUrl);
     }
     const policy = this.options.userDataCenterServers;
     if (!policy?.enabled) {
       await this.assertAllowlistedOrDisabled(remoteUrl);
-      return [];
+      return admitDirectly(remoteUrl);
     }
     const server = await this.admitUserServer(remoteUrl, serverUrl, policy);
     const proxy = policy.connectProxy ?? sharedPinnedConnectProxy();
     const proxyUrl = await proxy.route({ host: server.host, port: server.port, addresses: server.addresses });
-    return [curlResolveEntry(server), `http.proxy=${proxyUrl}`];
+    const config = [curlResolveEntry(server), `http.proxy=${proxyUrl}`];
+    return {
+      config,
+      async withLargeFiles(credential, run) {
+        const gateway = await openLfsGateway({
+          ...credential,
+          endpoint: deriveLfsEndpoint(remoteUrl),
+          address: server.addresses[0],
+          trustedCertificates: policy.trustedCertificates,
+        });
+        try {
+          return await run([...config, ...lfsEndpointConfig(gateway.endpoint, 'none')]);
+        } finally {
+          await gateway.close();
+        }
+      },
+    };
   }
 
   /**

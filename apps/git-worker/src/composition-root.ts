@@ -224,7 +224,8 @@ export async function compositionRoot() {
   // A Bitbucket Data Center connection names its own server; with the switch on, that one server is
   // reached without an allowlist entry, under the narrow checks `RemoteEgressGuard` documents. The
   // probe and REST calls use a pinned HTTPS transport trusting the same CA bundle git does.
-  const pinnedTransport = createPinnedHttpsTransport(await loadTrustedCertificates(config.get('caBundlePath')));
+  const trustedCertificates = await loadTrustedCertificates(config.get('caBundlePath'));
+  const pinnedTransport = createPinnedHttpsTransport(trustedCertificates);
   const userDataCenterServers: UserDataCenterServerPolicy = {
     enabled: config.get('userDataCenterServers') === 'enabled',
     denyCidrs: config
@@ -232,6 +233,7 @@ export async function compositionRoot() {
       .map(parseCidrBlock)
       .filter((block): block is CidrBlock => block !== null),
     probe: createBitbucketServerProbe({ transport: pinnedTransport }),
+    trustedCertificates,
   };
   logger.info(
     { userDataCenterServers: config.get('userDataCenterServers') },

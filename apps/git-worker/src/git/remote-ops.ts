@@ -33,10 +33,9 @@ import {
   type Result,
 } from '@asciidocollab/domain';
 import { type HostAddressResolver } from './egress-allowlist.js';
-import { RemoteEgressGuard } from './remote-egress-guard.js';
+import { RemoteEgressGuard, type AdmittedGitRemote, type RemoteCredential } from './remote-egress-guard.js';
 import {
   escapesWorkingRoot,
-  lfsEndpointConfig,
   readRevParseAnswer,
   toEgressRefusal,
   toFetchFailure,
@@ -197,29 +196,30 @@ async function treeUsesLfs(cwd: string, commit: string): Promise<boolean> {
  * downloads those objects, so a later checkout of `commit` — an attach's restore of a file, a pull's
  * merge, a branch switch — smudges them from the local store and never leaves pointer text in the
  * working tree. Those checkouts run without a credential and offline for LFS (see `runGitCommand`),
- * so this download, with the operation's credential and its pin (`pin` carries the LFS endpoint and,
- * for a user-named server, the address pin), is the ONLY way an object reaches the working tree.
+ * so this download is the ONLY way an object reaches the working tree.
  *
  * @param cwd - The project's working tree.
  * @param credential - The operation's credential.
- * @param pin - The admitted operation's config (see {@link RemoteOps.assertRemoteAllowed}).
+ * @param admitted - The admitted remote (see {@link RemoteOps.assertRemoteAllowed}).
  * @param commit - The commit whose objects to download.
  */
 async function fetchLfsObjects(
   cwd: string,
-  credential: { readonly username: string; readonly token: string },
-  pin: readonly string[],
+  credential: RemoteCredential,
+  admitted: AdmittedGitRemote,
   commit: string,
 ): Promise<void> {
   await runGitCommand(cwd, { command: 'lfs', flags: ['install', '--local'] });
-  await runGitCommand(cwd, {
-    command: 'lfs',
-    flags: ['fetch'],
-    positionals: ['origin', commit],
-    optionsTerminator: '--',
-    config: pin,
-    credential: { username: credential.username, token: credential.token },
-  });
+  await admitted.withLargeFiles(credential, (config) =>
+    runGitCommand(cwd, {
+      command: 'lfs',
+      flags: ['fetch'],
+      positionals: ['origin', commit],
+      optionsTerminator: '--',
+      config,
+      credential: { username: credential.username, token: credential.token },
+    }),
+  );
 }
 
 /** The failure a pull, switch or attach reports when the objects a commit references cannot be downloaded. */
@@ -333,7 +333,7 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
-/** What one {@link listRemoteReferences} call contacts: an admitted remote, its credential and its pin. */
+/** What one {@link listRemoteReferences} call contacts: an admitted remote and its credential. */
 interface RemoteListing {
   /** The remote URL, already admitted by the egress guard. */
   readonly remoteUrl: string;
@@ -341,8 +341,8 @@ interface RemoteListing {
   readonly username: string;
   /** The plaintext token, handed over out-of-band. */
   readonly token: string;
-  /** The admission's config entries (see {@link RemoteOps.assertRemoteAllowed}). */
-  readonly pin: readonly string[];
+  /** The admission (see {@link RemoteOps.assertRemoteAllowed}). */
+  readonly admitted: AdmittedGitRemote;
 }
 
 /**
@@ -366,7 +366,7 @@ async function listRemoteReferences(
       command: 'ls-remote',
       flags,
       positionals: [remote.remoteUrl, ...patterns],
-      config: remote.pin,
+      config: remote.admitted.config,
       credential: { username: remote.username, token: remote.token },
     });
     return stdout;
@@ -446,18 +446,17 @@ export class RemoteOps {
    * which also proves the server is Bitbucket.
    *
    * On the allowlist path the resolved address is checked, not pinned (the residual DNS-rebinding
-   * window `assertRemoteHostAllowed` documents). On the user-server path the returned config pins
-   * git's own connection to the vetted addresses, closing that window for git itself.
+   * window `assertRemoteHostAllowed` documents). On the user-server path every connection of git and
+   * git-lfs is pinned to the vetted addresses, closing that window.
    *
    * @param remoteUrl - The remote URL the caller is about to contact.
    * @param serverUrl - The Data Center server the connection named, or null/undefined for none.
-   * @returns The `key=value` git config entries every network `git` call of this operation carries:
-   *   the address pin (user-named server only) and the LFS endpoint pin (see `lfsEndpointConfig`).
+   * @returns The admitted remote, holding the git config every network `git` call of this operation
+   *   carries and the way to run a call that moves large files.
    * @throws {RemoteHostNotAllowedError} If the remote is refused.
    */
-  async assertRemoteAllowed(remoteUrl: string, serverUrl?: string | null): Promise<readonly string[]> {
-    const pin = await this.egressGuard.admitGitRemote(remoteUrl, serverUrl);
-    return [...pin, ...lfsEndpointConfig(remoteUrl)];
+  async assertRemoteAllowed(remoteUrl: string, serverUrl?: string | null): Promise<AdmittedGitRemote> {
+    return this.egressGuard.admitGitRemote(remoteUrl, serverUrl);
   }
 
   /**
@@ -473,15 +472,15 @@ export class RemoteOps {
   async checkRemoteAccess(
     check: GitRemoteAccessCheck,
   ): Promise<Result<void, RepositoryUnreachableError | AuthenticationFailedError>> {
-    let pin: readonly string[];
+    let admitted: AdmittedGitRemote;
     try {
-      pin = await this.assertRemoteAllowed(check.remoteUrl, check.serverUrl);
+      admitted = await this.assertRemoteAllowed(check.remoteUrl, check.serverUrl);
     } catch (error) {
       return { success: false, error: toEgressRefusal(error) };
     }
 
     try {
-      await listRemoteReferences({ ...check, pin });
+      await listRemoteReferences({ ...check, admitted });
       return { success: true, value: undefined };
     } catch (error) {
       return { success: false, error: toRemoteAccessFailure(error) };
@@ -501,15 +500,15 @@ export class RemoteOps {
   async listRemoteBranches(
     check: GitRemoteAccessCheck,
   ): Promise<Result<GitRemoteBranchListing, RepositoryUnreachableError | AuthenticationFailedError>> {
-    let pin: readonly string[];
+    let admitted: AdmittedGitRemote;
     try {
-      pin = await this.assertRemoteAllowed(check.remoteUrl, check.serverUrl);
+      admitted = await this.assertRemoteAllowed(check.remoteUrl, check.serverUrl);
     } catch (error) {
       return { success: false, error: toEgressRefusal(error) };
     }
 
     try {
-      const listed = await listRemoteReferences({ ...check, pin }, ['--symref'], ['HEAD', 'refs/heads/*']);
+      const listed = await listRemoteReferences({ ...check, admitted }, ['--symref'], ['HEAD', 'refs/heads/*']);
       return { success: true, value: parseLsRemoteBranches(listed) };
     } catch (error) {
       return { success: false, error: toRemoteAccessFailure(error) };
@@ -529,8 +528,8 @@ export class RemoteOps {
    * ends up checked out); a requested non-default branch is then checked out over it; an LFS pull
    * runs only if the working tree's `.gitattributes` actually declares one (see
    * {@link workingTreeUsesLfs}), so a repository that never uses LFS never requires the `git-lfs`
-   * extension — and that LFS transfer's endpoint is pinned to the validated origin (see
-   * {@link deriveLfsEndpoint}) so a repo-supplied `.lfsconfig` cannot redirect it off-host; and
+   * extension — and that LFS transfer's endpoint is pinned by the admission (see
+   * {@link AdmittedGitRemote.withLargeFiles}) so a repo-supplied `.lfsconfig` cannot redirect it off-host; and
    * finally `headCommit` and the tracked file set are read off whatever ended up checked out.
    *
    * @param input - The remote URL, the plaintext token to authenticate with, and the branch to
@@ -548,9 +547,9 @@ export class RemoteOps {
       RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError | RepositoryTooLargeError
     >
   > {
-    let pin: readonly string[];
+    let admitted: AdmittedGitRemote;
     try {
-      pin = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
+      admitted = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
     } catch (error) {
       return { success: false, error: toEgressRefusal(error) };
     }
@@ -568,7 +567,7 @@ export class RemoteOps {
           command: 'clone',
           flags: ['--quiet'],
           positionals: [input.remoteUrl, workingDirectory],
-          config: pin,
+          config: admitted.config,
           credential: { username: input.username, token: input.token },
         });
       } catch (error) {
@@ -612,16 +611,17 @@ export class RemoteOps {
       if (await workingTreeUsesLfs(workingDirectory)) {
         try {
           await runGitCommand(workingDirectory, { command: 'lfs', flags: ['install', '--local'] });
-          await runGitCommand(workingDirectory, {
-            command: 'lfs',
-            flags: ['pull'],
-            // Pin the transfer endpoint to the already-egress-validated origin, at git's
-            // highest-precedence command-line config level, so a cloned repo's attacker-controlled
-            // `.lfsconfig` (or an `lfs.url` in `.git/config`) can never redirect this transfer — and
-            // the credential below — to an internal or otherwise disallowed host (`pin` carries it).
-            config: pin,
-            credential: { username: input.username, token: input.token },
-          });
+          // The admission pins the transfer endpoint at git's highest-precedence command-line config
+          // level, so a cloned repo's attacker-controlled `.lfsconfig` (or an `lfs.url` in
+          // `.git/config`) can never redirect this transfer, and the credential, to another host.
+          await admitted.withLargeFiles(input, (config) =>
+            runGitCommand(workingDirectory, {
+              command: 'lfs',
+              flags: ['pull'],
+              config,
+              credential: { username: input.username, token: input.token },
+            }),
+          );
         } catch {
           return {
             success: false,
@@ -683,20 +683,23 @@ export class RemoteOps {
   async push(projectId: ProjectId, input: GitPushInput): Promise<Result<GitPushResult, GitPushError>> {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
 
-    let pin: readonly string[];
+    let admitted: AdmittedGitRemote;
     try {
-      pin = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
+      admitted = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
     } catch (error) {
       return { success: false, error: toEgressRefusal(error) };
     }
 
     try {
-      await runGitCommand(cwd, {
-        command: 'push',
-        positionals: [input.remoteUrl, input.branch],
-        config: pin,
-        credential: { username: input.username, token: input.token },
-      });
+      // The `pre-push` hook git-lfs installs uploads the large files the pushed commits reference.
+      await admitted.withLargeFiles(input, (config) =>
+        runGitCommand(cwd, {
+          command: 'push',
+          positionals: [input.remoteUrl, input.branch],
+          config,
+          credential: { username: input.username, token: input.token },
+        }),
+      );
     } catch (error) {
       return { success: false, error: toPushFailure(error) };
     }
@@ -774,9 +777,9 @@ export class RemoteOps {
   ): Promise<Result<GitInitializeOutcome, GitInitializeError>> {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
 
-    let pin: readonly string[];
+    let admitted: AdmittedGitRemote;
     try {
-      pin = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
+      admitted = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
     } catch (error) {
       return { success: false, error: toEgressRefusal(error) };
     }
@@ -787,7 +790,7 @@ export class RemoteOps {
     }
 
     try {
-      const listed = await listRemoteReferences({ ...input, pin });
+      const listed = await listRemoteReferences({ ...input, admitted });
       if (listed.trim().length > 0) {
         return { success: false, error: new RemoteAlreadyInitializedError() };
       }
@@ -819,12 +822,15 @@ export class RemoteOps {
         flags: ['-m', INITIAL_COMMIT_MESSAGE],
         identity: input.author,
       });
-      await runGitCommand(cwd, {
-        command: 'push',
-        positionals: [input.remoteUrl, branch],
-        config: pin,
-        credential: { username: input.username, token: input.token },
-      });
+      // The `pre-push` hook git-lfs installs uploads the large files the pushed commits reference.
+      await admitted.withLargeFiles(input, (config) =>
+        runGitCommand(cwd, {
+          command: 'push',
+          positionals: [input.remoteUrl, branch],
+          config,
+          credential: { username: input.username, token: input.token },
+        }),
+      );
 
       // A successful `git push <url> <branch>` uploads the commit but does not create a
       // remote-tracking ref, so the behind-ahead read (which compares against
@@ -882,9 +888,9 @@ export class RemoteOps {
   async attachToRemote(projectId: ProjectId, input: GitAttachInput): Promise<Result<GitAttachOutcome, GitAttachError>> {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
 
-    let pin: readonly string[];
+    let admitted: AdmittedGitRemote;
     try {
-      pin = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
+      admitted = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
     } catch (error) {
       return { success: false, error: toEgressRefusal(error) };
     }
@@ -898,7 +904,7 @@ export class RemoteOps {
     let remoteHasBranch: boolean;
     try {
       const listing = parseLsRemoteBranches(
-        await listRemoteReferences({ ...input, pin }, ['--symref'], ['HEAD', 'refs/heads/*']),
+        await listRemoteReferences({ ...input, admitted }, ['--symref'], ['HEAD', 'refs/heads/*']),
       );
       branch = input.branch ?? listing.defaultBranch ?? 'main';
       remoteHasBranch = listing.branches.includes(branch);
@@ -923,7 +929,7 @@ export class RemoteOps {
         await runGitCommand(cwd, {
           command: 'fetch',
           positionals: [input.remoteUrl, `+${remoteReference}:${trackingReference}`],
-          config: pin,
+          config: admitted.config,
           credential: { username: input.username, token: input.token },
         });
         const tip = await runGitCommand(cwd, { command: 'rev-parse', positionals: [trackingReference] });
@@ -932,7 +938,7 @@ export class RemoteOps {
         await runGitCommand(cwd, { command: 'update-ref', positionals: [remoteReference, remoteHead] });
         if (await treeUsesLfs(cwd, remoteHead)) {
           lfsObjectsMissing = true;
-          await fetchLfsObjects(cwd, input, pin, remoteHead);
+          await fetchLfsObjects(cwd, input, admitted, remoteHead);
           lfsObjectsMissing = false;
         }
         // Mixed reset to HEAD: the index takes the branch's tree; the working tree is not written.
@@ -965,7 +971,7 @@ export class RemoteOps {
    * allows a non-fast-forward remote history to still update the tracking ref.
    *
    * This is the fetch of a pull, so when the fetched tip tracks files with Large File Storage it
-   * also downloads their objects into the local store with the same credential and pin: the merge
+   * also downloads their objects into the local store with the same credential and admission: the merge
    * that follows runs offline for LFS (see `runGitCommand`) and smudges from that store.
    *
    * @param projectId - The project whose working tree's remote-tracking ref to update.
@@ -1002,14 +1008,14 @@ export class RemoteOps {
     const commit = await this.resolveFirstCommit(cwd, [`refs/heads/${input.branch}`, `refs/remotes/origin/${input.branch}`]);
     if (commit === null || !(await treeUsesLfs(cwd, commit))) return { success: true, value: undefined };
 
-    let pin: readonly string[];
+    let admitted: AdmittedGitRemote;
     try {
-      pin = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
+      admitted = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
     } catch (error) {
       return { success: false, error: toEgressRefusal(error) };
     }
     try {
-      await fetchLfsObjects(cwd, input, pin, commit);
+      await fetchLfsObjects(cwd, input, admitted, commit);
     } catch (error) {
       const failure = toFetchFailure(error);
       return { success: false, error: failure instanceof GitCommandFailedError ? largeFilesUnavailable() : failure };
@@ -1035,7 +1041,7 @@ export class RemoteOps {
   /**
    * The fetch behind {@link RemoteOps.fetch} and {@link RemoteOps.fetchIfPublished}. With
    * `withLargeFiles` (a pull, whose merge follows) it also downloads the LFS objects the fetched tip
-   * references, with the same credential and pin, before returning — the merge runs offline for
+   * references, with the same credential and admission, before returning — the merge runs offline for
    * LFS. A background refresh leaves them for the pull that may never come.
    */
   private async fetchTrackingReference(
@@ -1045,9 +1051,9 @@ export class RemoteOps {
   ): Promise<Result<GitFetchResult, RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError>> {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
 
-    let pin: readonly string[];
+    let admitted: AdmittedGitRemote;
     try {
-      pin = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
+      admitted = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
     } catch (error) {
       return { success: false, error: toEgressRefusal(error) };
     }
@@ -1056,7 +1062,7 @@ export class RemoteOps {
       await runGitCommand(cwd, {
         command: 'fetch',
         positionals: [input.remoteUrl, `+refs/heads/${input.branch}:refs/remotes/origin/${input.branch}`],
-        config: pin,
+        config: admitted.config,
         credential: { username: input.username, token: input.token },
       });
     } catch (error) {
@@ -1071,7 +1077,7 @@ export class RemoteOps {
 
     if (withLargeFiles && (await treeUsesLfs(cwd, remoteHead))) {
       try {
-        await fetchLfsObjects(cwd, input, pin, remoteHead);
+        await fetchLfsObjects(cwd, input, admitted, remoteHead);
       } catch (error) {
         const failure = toFetchFailure(error);
         return { success: false, error: failure instanceof GitCommandFailedError ? largeFilesUnavailable() : failure };
@@ -1111,8 +1117,8 @@ export class RemoteOps {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
     const remoteReference = `refs/heads/${input.branch}`;
     try {
-      const pin = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
-      const listed = await listRemoteReferences({ ...input, pin }, [], [remoteReference]);
+      const admitted = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
+      const listed = await listRemoteReferences({ ...input, admitted }, [], [remoteReference]);
       // `ls-remote` patterns match by trailing path components, so decide on an exact name match.
       const remoteHasBranch = listed
         .split('\n')

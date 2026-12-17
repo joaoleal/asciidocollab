@@ -14,11 +14,11 @@ export interface PinnedProxyTarget {
 
 /**
  * A loopback-only HTTP CONNECT proxy that tunnels ONLY to servers the egress guard admitted, and
- * only to the addresses the guard vetted — never resolving a name itself. It exists for git-lfs:
- * git pins its own connections with `http.curloptResolve`, which git-lfs (a Go program with its own
- * resolver) ignores, so an LFS transfer would otherwise resolve the server's name again and could be
- * steered elsewhere by a second DNS answer (DNS rebinding). Both git and git-lfs honour `http.proxy`,
- * so pointing it here puts every connection of the operation through the pin. TLS stays end to end:
+ * only to the addresses the guard vetted — never resolving a name itself. It is handed to git as `http.proxy`,
+ * the second half of the pin next to `http.curloptResolve`: whatever address or name a connection of
+ * the operation asks for, only the admitted server is reachable through it. It does not contain
+ * git-lfs, a Go program, which never uses a proxy for a loopback address; git-lfs is given a gateway
+ * instead (see `lfs-gateway.ts`). TLS stays end to end:
  * the proxy only ever sees the encrypted stream, and the client still verifies the server's
  * certificate against its name.
  */

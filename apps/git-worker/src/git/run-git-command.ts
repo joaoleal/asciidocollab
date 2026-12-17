@@ -67,10 +67,9 @@ function repositoryHooksConfig(cwd: string): readonly string[] {
 /**
  * The LFS endpoint every call that names none of its own gets: a `file://` location that does not
  * exist, so git-lfs fails at once without touching the network. Only a remote operation — admitted by
- * the egress guard, carrying its credential and pin — names a real endpoint (`lfs.url`, see
- * `lfsEndpointConfig`). Every other call is local: a checkout, merge, stash pop or `read-tree -u`
- * smudges LFS files from the local store, which the pull or switch filled beforehand with the
- * credential and pin; if an object is missing anyway the call fails rather than reaching a server
+ * the egress guard and run through `AdmittedGitRemote.withLargeFiles` — names a real endpoint
+ * (`lfs.url`). Every other call is local: a checkout, merge, stash pop or `read-tree -u`
+ * smudges LFS files from the local store, which the pull or switch filled beforehand; if an object is missing anyway the call fails rather than reaching a server
  * with no credential and an unpinned name.
  */
 const OFFLINE_LFS_ENDPOINT = 'file:///nonexistent/asciidocollab-lfs-offline';

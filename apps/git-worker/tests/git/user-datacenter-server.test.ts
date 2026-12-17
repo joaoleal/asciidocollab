@@ -91,6 +91,7 @@ describe('a user-named Bitbucket Data Center server', () => {
       probe: createBitbucketServerProbe({
         transport: createPinnedHttpsTransport(await loadTrustedCertificates(authority.caPath)),
       }),
+      trustedCertificates: await loadTrustedCertificates(authority.caPath),
     };
     const storageRoot = await createTestTemporaryDirectory('git-worker-test-datacenter-');
     const runner = new RealGitCommandRunner(
@@ -270,6 +271,7 @@ describe('Large File Storage on a user-named Bitbucket Data Center server', () =
       probe: createBitbucketServerProbe({
         transport: createPinnedHttpsTransport(await loadTrustedCertificates(authority.caPath)),
       }),
+      trustedCertificates: await loadTrustedCertificates(authority.caPath),
     };
     const storageRoot = await createTestTemporaryDirectory('git-worker-test-datacenter-lfs-');
     const runner = new RealGitCommandRunner(storageRoot, [], rebinding, undefined, 500, 10_485_760, undefined, [SERVER_HOST], policy);
