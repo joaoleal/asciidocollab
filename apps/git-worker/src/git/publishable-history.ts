@@ -52,9 +52,17 @@ async function isContainedIn(cwd: string, commit: string, descendant: string): P
 
 /** Puts a repository back as it was before {@link commitProjectFiles} and removes the copy kept for that. */
 export interface RepositoryState {
-  /** Restores `HEAD`, the branch and the index. Files of the project are never written. */
+  /**
+   * Restores `HEAD`, the branch and the index. Files of the project are never written.
+   *
+   * @returns Once all of it is back.
+   */
   restore(): Promise<void>;
-  /** Removes the copy of the index. */
+  /**
+   * Removes the copy of the index.
+   *
+   * @returns Once it is gone.
+   */
   release(): Promise<void>;
 }
 

@@ -105,7 +105,7 @@ const claims = new AsyncLocalStorage<readonly Claim[]>();
  * {@link confirmClaim}, directly or through {@link underClaim}.
  *
  * @param claim - The hold the work is done under, on top of any it is already done under.
- * @param work - The work.
+ * @param work - What to do, as long as the hold lasts.
  * @returns Whatever the work returns.
  */
 export function runUnderClaim<T>(claim: Claim, work: () => Promise<T>): Promise<T> {

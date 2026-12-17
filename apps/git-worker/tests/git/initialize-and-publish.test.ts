@@ -113,6 +113,11 @@ describe('RealGitCommandRunner.initializeAndPublish (real git, real served remot
   });
 });
 
+async function git(cwd: string, ...parameters: string[]): Promise<string> {
+  const { stdout } = await execFile('git', parameters, { cwd });
+  return stdout.trim();
+}
+
 describe('RealGitCommandRunner.initializeAndPublish of a project that was connected before', () => {
   const PROJECT_ID = ProjectId.create('550e8400-e29b-41d4-a716-446655440079');
   const UNDO_REFERENCE = 'refs/adc/undo/550e8400-e29b-41d4-a716-446655440179';
@@ -122,11 +127,6 @@ describe('RealGitCommandRunner.initializeAndPublish of a project that was connec
     await server?.close();
     server = null;
   });
-
-  async function git(cwd: string, ...parameters: string[]): Promise<string> {
-    const { stdout } = await execFile('git', parameters, { cwd });
-    return stdout.trim();
-  }
 
   /** A project with two commits, an undo point, a previous remote, one staged and one unstaged change. */
   async function connectedBefore(remote: string) {

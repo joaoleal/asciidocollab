@@ -764,8 +764,8 @@ export class RemoteOps {
    * Publishes a project to a fresh, empty remote, with the history it has or, when it has none, with
    * a first commit of its files. All of it runs in the project's OWN working tree.
    *
-   * 1. {@link RemoteOps.assertRemoteAllowed} gates the call before any network attempt.
-   * 2. `git ls-remote`, authenticated out-of-band, tells whether the remote already has any ref. If it
+   * 1. The call is gated by {@link RemoteOps.assertRemoteAllowed} before any network attempt.
+   * 2. Asking for its refs, authenticated out-of-band, tells whether the remote already has any ref. If it
    *    does, this returns {@link RemoteAlreadyInitializedError} without touching anything: a remote is
    *    never overwritten. The one exception is a remote that holds exactly the branch this project
    *    would push, at the same commit, which is what a worker that stopped right after its push
@@ -773,8 +773,8 @@ export class RemoteOps {
    * 3. A project without a repository gets one. A project that has one — it was connected before, and
    *    disconnecting leaves its history in place — keeps it, and goes to the branch to publish
    *    without a file being written (see {@link adoptBranchForPublishing}).
-   * 4. {@link writeManagedGitignore} writes the internal platform entries (`.collab/`, `*.tmp`) and the
-   *    project's own `gitIgnorePatterns` BEFORE anything is staged, so neither is ever committed.
+   * 4. The internal platform entries (`.collab/`, `*.tmp`) and the project's own `gitIgnorePatterns` are
+   *    written by {@link writeManagedGitignore} BEFORE anything is staged, so neither is ever committed.
    * 5. Whatever the branch does not hold yet is committed under `input.author`.
    * 6. The branch is pushed, authenticated out-of-band exactly like {@link RemoteOps.push}.
    *

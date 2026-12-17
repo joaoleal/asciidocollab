@@ -157,6 +157,39 @@ async function expectNoMaterializedTree(harness: Harness, projectId: ProjectId, 
   }
 }
 
+/** Lets `steps` calls through any adapter wrapped with it, then refuses everything, as a dead process does. */
+function lifeOf(steps: number) {
+  let left = steps;
+  return function mortal<T extends object>(adapter: T): T {
+    return new Proxy(adapter, {
+      get(target, property) {
+        const member: unknown = Reflect.get(target, property, target);
+        if (typeof member !== 'function') return member;
+        return async (...parameters: unknown[]): Promise<unknown> => {
+          if (left === 0) throw new Error('the worker died');
+          left -= 1;
+          return Reflect.apply(member, target, parameters);
+        };
+      },
+    });
+  };
+}
+
+function dyingAfter(harness: Harness, steps: number): ImportRepositoryUseCase {
+  const mortal = lifeOf(steps);
+  return new ImportRepositoryUseCase(
+    mortal(harness.projectRepo),
+    mortal(harness.fileNodeRepo),
+    mortal(harness.documentRepo),
+    mortal(harness.assetRepo),
+    mortal(harness.fileStore),
+    mortal(harness.gitRepositoryRepo),
+    mortal(harness.commandRunner),
+    mortal(harness.memberRepo),
+    mortal(harness.auditRepo),
+  );
+}
+
 describe('ImportRepositoryUseCase', () => {
   beforeEach(() => {
     jest.restoreAllMocks();
@@ -571,39 +604,6 @@ describe('ImportRepositoryUseCase', () => {
   });
 
   describe('run again after the worker died', () => {
-    /** Lets `steps` calls through any adapter wrapped with it, then refuses everything, as a dead process does. */
-    function lifeOf(steps: number) {
-      let left = steps;
-      return function mortal<T extends object>(adapter: T): T {
-        return new Proxy(adapter, {
-          get(target, property) {
-            const member: unknown = Reflect.get(target, property, target);
-            if (typeof member !== 'function') return member;
-            return async (...parameters: unknown[]): Promise<unknown> => {
-              if (left === 0) throw new Error('the worker died');
-              left -= 1;
-              return Reflect.apply(member, target, parameters);
-            };
-          },
-        });
-      };
-    }
-
-    function dyingAfter(harness: Harness, steps: number): ImportRepositoryUseCase {
-      const mortal = lifeOf(steps);
-      return new ImportRepositoryUseCase(
-        mortal(harness.projectRepo),
-        mortal(harness.fileNodeRepo),
-        mortal(harness.documentRepo),
-        mortal(harness.assetRepo),
-        mortal(harness.fileStore),
-        mortal(harness.gitRepositoryRepo),
-        mortal(harness.commandRunner),
-        mortal(harness.memberRepo),
-        mortal(harness.auditRepo),
-      );
-    }
-
     it('ends in one complete project, at whatever moment that was', async () => {
       let died = true;
       for (let steps = 0; died; steps += 1) {

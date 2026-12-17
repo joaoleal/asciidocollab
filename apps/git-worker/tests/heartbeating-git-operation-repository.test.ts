@@ -134,7 +134,7 @@ describe('HeartbeatingGitOperationRepository', () => {
     const refused = await repository.transition(operation.id, 'FAILED');
 
     expect(refused.success).toBe(false);
-    expect((await inner.findById(operation.id))?.state).toBe('RUNNING');
+    expect(await inner.findById(operation.id)).toMatchObject({ state: 'RUNNING' });
     repository.stopAll();
   });
 

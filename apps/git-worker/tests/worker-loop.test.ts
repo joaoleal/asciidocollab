@@ -614,12 +614,12 @@ describe('git-worker run loop with several projects', () => {
     const heartbeat = jest.spyOn(gitOperationRepository, 'heartbeat').mockRejectedValue(new Error('the database is away'));
     await waitUntil(async () => (await gitOperationRepository.claimNextQueued(20)) !== null);
     heartbeat.mockRestore();
-    const successor = (await gitOperationRepository.findById(enqueued.id))?.claimId;
+    const takenOver = await gitOperationRepository.findById(enqueued.id);
     resume();
     await loop.stop();
 
     expect(changed).toEqual(['before']);
-    expect(await gitOperationRepository.findById(enqueued.id)).toMatchObject({ state: 'RUNNING', claimId: successor });
+    expect(await gitOperationRepository.findById(enqueued.id)).toMatchObject({ state: 'RUNNING', claimId: takenOver?.claimId });
     expect(await auditLogRepository.findAll()).toHaveLength(0);
   });
 
@@ -637,9 +637,12 @@ describe('git-worker run loop with several projects', () => {
     });
     const enqueued = await gitOperationRepository.enqueue({ projectId, kind: 'PULL', triggeredByUserId: user });
     loop.start();
-    await waitUntil(async () => (await gitOperationRepository.findById(enqueued.id))?.state === 'RUNNING');
+    await waitUntil(async () => {
+      const operation = await gitOperationRepository.findById(enqueued.id);
+      return operation?.state === 'RUNNING';
+    });
     await loop.stop();
 
-    expect((await gitOperationRepository.findById(enqueued.id))?.state).toBe('RUNNING');
+    expect(await gitOperationRepository.findById(enqueued.id)).toMatchObject({ state: 'RUNNING' });
   });
 });

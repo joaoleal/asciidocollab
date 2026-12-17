@@ -325,7 +325,7 @@ describe('createInitializeHandler', () => {
 
       expect(await harness.handler(operation)).toEqual({ kind: 'succeeded' });
 
-      expect((await harness.gitRepositoryRepository.findByProjectId(projectId))?.syncStatus).toBe('UP_TO_DATE');
+      expect(await harness.gitRepositoryRepository.findByProjectId(projectId)).toMatchObject({ syncStatus: 'UP_TO_DATE' });
       expect(harness.credentialSource.deleteCalls).toHaveLength(0);
       expect(harness.commandRunner.initializeAndPublishCalls).toHaveLength(1);
     });
