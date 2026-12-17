@@ -11,6 +11,7 @@ import { createPushedLfsRepoPair, type PushedLfsRepoPair } from '../helpers/temp
 import { startGitHttpServer, type GitHttpServer, type GitHttpServerOptions } from '../helpers/git-http-server.js';
 import { createTestCertificateAuthority, type TestCertificateAuthority } from '../helpers/test-certificate-authority.js';
 import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
+import { withArgvCapturingGit } from '../helpers/argv-capturing-git.js';
 import { COMMIT_AUTHOR } from '../helpers/commit-author.js';
 
 const PROJECT_ID = ProjectId.create('550e8400-e29b-41d4-a716-446655440077');
@@ -135,6 +136,19 @@ describe('large files on a user-named Data Center server', () => {
 
       expect(imported.success).toBe(false);
       expect(service.requests).toEqual([]);
+    });
+
+    it('keeps the gateway’s secret address off every command line', async () => {
+      const server = await startServer();
+
+      const calls = await withArgvCapturingGit(async (getCalls) => {
+        const imported = await importFrom(server);
+        expect(imported.success).toBe(true);
+        return getCalls();
+      });
+
+      expect(calls.some((call) => call.includes('lfs'))).toBe(true);
+      expect(calls.flat().filter((argument) => /http:\/\/127\.0\.0\.1:\d+\//.test(argument))).toEqual([]);
     });
 
     it('carries the authorization the server handed out for the transfer', async () => {

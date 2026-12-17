@@ -81,6 +81,27 @@ function offlineLfsConfig(config: readonly string[]): readonly string[] {
   return ['-c', `lfs.url=${OFFLINE_LFS_ENDPOINT}`, '-c', `lfs.pushurl=${OFFLINE_LFS_ENDPOINT}`];
 }
 
+/**
+ * Hands a call's own config entries to git through the environment (`GIT_CONFIG_COUNT` and its
+ * numbered keys and values). Git gives them the same rank as `-c`, above every file a repository can
+ * hold, and passes them on to git-lfs. A command line, unlike a process's environment, can be read by
+ * every user of the machine, and an entry may carry a secret: the path of the LFS gateway does.
+ *
+ * @param config - The `key=value` entries.
+ * @param environment - The child's environment, modified in place.
+ * @throws {Error} If an entry has no `=`.
+ */
+function handOverConfig(config: readonly string[], environment: NodeJS.ProcessEnv): void {
+  if (config.length === 0) return;
+  environment.GIT_CONFIG_COUNT = String(config.length);
+  for (const [index, entry] of config.entries()) {
+    const separator = entry.indexOf('=');
+    if (separator <= 0) throw new Error('A git config entry must have the form key=value');
+    environment[`GIT_CONFIG_KEY_${index}`] = entry.slice(0, separator);
+    environment[`GIT_CONFIG_VALUE_${index}`] = entry.slice(separator + 1);
+  }
+}
+
 /** Every environment variable git or git-lfs reads a proxy (or a proxy exemption) from. */
 const PROXY_ENVIRONMENT_VARIABLES: readonly string[] = [
   'NO_PROXY', 'no_proxy', 'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy',
@@ -165,10 +186,9 @@ export interface GitCommandSpec {
    */
   readonly optionsTerminator?: '--end-of-options' | '--';
   /**
-   * Extra `key=value` git config entries for this one invocation, each emitted as a `-c key=value`
-   * pair immediately after {@link SECURE_GLOBAL_CONFIG} and BEFORE the subcommand. Command-line
-   * `-c` is git's highest-precedence config source, so this is how a caller pins a setting above any
-   * value a cloned repo supplies through `.git/config` or a tracked config file — for example
+   * Extra `key=value` git config entries for this one invocation, handed over in the environment
+   * (see {@link handOverConfig}) with the rank of a command-line `-c`, git's highest. This is how a
+   * caller pins a setting above any value a cloned repo supplies through `.git/config` or a tracked config file — for example
    * pinning `lfs.url` to the already-egress-validated origin so a repo-supplied `.lfsconfig` can
    * never redirect a `git lfs` transfer off that host. Code-authored only; never built from
    * untrusted repo content.
@@ -473,13 +493,11 @@ async function prepareInvocation(cwd: string, spec: GitCommandSpec): Promise<Git
   // docs for why an external subcommand like `git lfs <verb>` must override it to `--`).
   const positionals = spec.positionals ?? [];
   const optionsTerminator = spec.optionsTerminator ?? '--end-of-options';
-  const perCallConfig = (spec.config ?? []).flatMap((entry) => ['-c', entry]);
   const arguments_ = [
     ...SECURE_GLOBAL_CONFIG,
     ...repositoryHooksConfig(cwd),
     ...caBundleConfig(),
     ...offlineLfsConfig(spec.config ?? []),
-    ...perCallConfig,
     spec.command,
     ...(spec.flags ?? []),
     ...(positionals.length > 0 ? [optionsTerminator, ...positionals] : []),
@@ -500,6 +518,7 @@ async function prepareInvocation(cwd: string, spec: GitCommandSpec): Promise<Git
   // process regardless of the pinned `http.sslVerify=true`; verification is never optional here.
   delete environment.GIT_SSL_NO_VERIFY;
   forbidPrompts(environment);
+  handOverConfig(spec.config ?? [], environment);
   // A call pinned through the worker's own proxy (`http.proxy`, see `pinned-connect-proxy.ts`) must
   // not let an inherited proxy setting win for any child: git-lfs reads the environment, and a
   // `NO_PROXY` naming the server would send it straight to a fresh DNS answer.

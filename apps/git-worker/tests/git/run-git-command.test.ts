@@ -149,30 +149,47 @@ describe('runGitCommand', () => {
     });
   });
 
-  describe('per-call config (`-c key=value`, pinning above repo-supplied config)', () => {
-    it('emits each config entry as a `-c key=value` pair BEFORE the subcommand', async () => {
+  describe('per-call config (handed over in the environment, pinning above repo-supplied config)', () => {
+    const PIN = 'https://origin.example.com/org/repo.git/info/lfs';
+
+    it('outranks what the repository configures, and leaves the other pinned settings in force', async () => {
+      const workingDirectory = await createTemporaryWorkingTree();
+      await execFile('git', ['config', 'lfs.url', 'https://attacker.example/lfs'], { cwd: workingDirectory });
+      await execFile('git', ['config', 'http.sslVerify', 'false'], { cwd: workingDirectory });
+      const read = async (key: string) => {
+        const { stdout } = await runGitCommand(workingDirectory, {
+          command: 'config',
+          flags: ['--get'],
+          positionals: [key],
+          config: [`lfs.url=${PIN}`, 'user.name=a=b'],
+        });
+        return stdout.trim();
+      };
+
+      expect(await read('lfs.url')).toBe(PIN);
+      expect(await read('http.sslVerify')).toBe('true');
+      // Only the first `=` separates the key from the value.
+      expect(await read('user.name')).toBe('a=b');
+    });
+
+    it('keeps every entry off the command line, which other processes of the machine can read', async () => {
       const workingDirectory = await createTemporaryWorkingTree();
 
       const capture = await withArgvCapturingGit(async (getCalls) => {
-        // `git-lfs` need not be installed: the argv is recorded before the top-level `git` would
-        // dispatch to the external binary, so the pin is asserted either way.
-        await runGitCommand(workingDirectory, {
-          command: 'lfs',
-          flags: ['pull'],
-          config: ['lfs.url=https://origin.example.com/org/repo.git/info/lfs'],
-        }).catch(() => undefined);
+        await runGitCommand(workingDirectory, { command: 'status', config: [`lfs.url=${PIN}`] });
         return getCalls();
       });
 
-      const lastCall = capture.at(-1) ?? [];
-      const pin = 'lfs.url=https://origin.example.com/org/repo.git/info/lfs';
-      const valueIndex = lastCall.indexOf(pin);
-      expect(valueIndex).toBeGreaterThanOrEqual(0);
-      // The value rides argv as its own element (never a shell string, so it can never be
-      // word-split or re-quoted), immediately preceded by its own `-c`, and the whole pair sits
-      // before the subcommand — exactly where git reads `-c` config.
-      expect(lastCall[valueIndex - 1]).toBe('-c');
-      expect(valueIndex).toBeLessThan(lastCall.indexOf('lfs'));
+      expect(capture).toHaveLength(1);
+      expect(capture[0]?.some((argument) => argument.includes(PIN))).toBe(false);
+    });
+
+    it('refuses an entry that is not a key and a value', async () => {
+      const workingDirectory = await createTemporaryWorkingTree();
+
+      await expect(runGitCommand(workingDirectory, { command: 'status', config: ['lfs.url'] })).rejects.toThrow(
+        /key=value/,
+      );
     });
   });
 
