@@ -1,4 +1,4 @@
-import { GenericContainer, StartedTestContainer } from 'testcontainers';
+import { GenericContainer, StartedTestContainer, Wait } from 'testcontainers';
 import { PrismaClient } from '@asciidocollab/db';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { execSync } from 'child_process';
@@ -118,40 +118,13 @@ async function applyRawSqlMigrations(client: PrismaClient, rootDirectory: string
 }
 
 /**
- * Starts a PostgreSQL test container and pushes the Prisma schema.
+ * Gives a running PostgreSQL container the project's schema.
  *
- * The start is retried on transient registry failures. Every one of these suites pulls its image
- * from Docker Hub at test time, so a few seconds of trouble there failed the whole integration job
- * with nothing wrong in the repository — and no amount of test-level retry helps, because the
- * container never came up for the tests to run in. Retrying here covers all of them at once, and
- * covers a local run as well as CI.
- *
- * @returns A TestContainer with the running container and connected Prisma client.
- * @throws {Error} The last error from `.start()` if every attempt failed, or immediately for a
- *   failure that retrying cannot fix.
+ * @param container - The started container.
+ * @returns A Prisma client connected to the prepared database.
+ * @throws {Error} When the schema cannot be applied.
  */
-export async function startTestContainer(): Promise<TestContainer> {
-  const image = new GenericContainer('postgres:16-alpine')
-    .withEnvironment({ POSTGRES_USER: 'test', POSTGRES_PASSWORD: 'test', POSTGRES_DB: 'test' })
-    .withExposedPorts(5432);
-
-  let container: StartedTestContainer | undefined;
-  for (let attempt = 0; container === undefined; attempt += 1) {
-    try {
-      container = await image.start();
-    } catch (error) {
-      const backoffMs = CONTAINER_START_BACKOFF_MS[attempt];
-      if (backoffMs === undefined || !isTransientStartFailure(error)) throw error;
-      // Reported rather than swallowed: a suite that took 17s longer than usual should say why, and
-      // a retry that becomes routine is a signal about the registry worth seeing in the log.
-      console.warn(
-        `[test-container] start failed (${error instanceof Error ? error.message : String(error)}); ` +
-          `retrying in ${backoffMs}ms — attempt ${attempt + 2} of ${CONTAINER_START_BACKOFF_MS.length + 1}`,
-      );
-      await new Promise((resolve) => setTimeout(resolve, backoffMs));
-    }
-  }
-
+async function prepareDatabase(container: StartedTestContainer): Promise<PrismaClient> {
   const port = container.getMappedPort(5432);
   const host = container.getHost();
   const databaseUrl = `postgresql://test:test@${host}:${port}/test`;
@@ -167,7 +140,7 @@ export async function startTestContainer(): Promise<TestContainer> {
       // agent (e.g. CLAUDECODE=1), to stop an agent from wiping a real database
       // unsupervised. `databaseUrl` above is never that: it is built two lines up
       // from `container.getMappedPort(5432)` on a Testcontainers Postgres that
-      // this same function just started and that only this test run can name —
+      // `startTestContainer` just started and that only this test run can name —
       // there is no way for it to resolve to the developer's Postgres (5432) or
       // any deployed database. This is Prisma's own documented escape hatch for
       // exactly that situation (see the guard's error message), scoped to this
@@ -187,9 +160,72 @@ export async function startTestContainer(): Promise<TestContainer> {
   const adapter = new PrismaPg(databaseUrl);
   const client = new PrismaClient({ adapter });
 
-  await applyRawSqlMigrations(client, rootDirectory);
+  try {
+    await applyRawSqlMigrations(client, rootDirectory);
+  } catch (error) {
+    await client.$disconnect();
+    throw error;
+  }
 
-  return { container, client };
+  return client;
+}
+
+/**
+ * Holds a container back until PostgreSQL answers queries.
+ *
+ * An open port is not enough, though it is what testcontainers waits for by default: PostgreSQL opens
+ * it first and refuses connections for a moment after ("the database system is starting up"), which a
+ * busy machine stretches far enough to fail whole suites. The message is awaited twice because the
+ * image starts a private server to create the database, stops it, and only then starts the real one.
+ */
+const POSTGRES_READY = Wait.forAll([
+  Wait.forLogMessage('database system is ready to accept connections', 2),
+  Wait.forListeningPorts(),
+]);
+
+/**
+ * Starts a PostgreSQL test container and pushes the Prisma schema.
+ *
+ * The start is retried on transient registry failures. Every one of these suites pulls its image
+ * from Docker Hub at test time, so a few seconds of trouble there failed the whole integration job
+ * with nothing wrong in the repository — and no amount of test-level retry helps, because the
+ * container never came up for the tests to run in. Retrying here covers all of them at once, and
+ * covers a local run as well as CI.
+ *
+ * @returns A TestContainer with the running container and connected Prisma client.
+ * @throws {Error} The last error from `.start()` if every attempt failed, or immediately for a
+ *   failure that retrying cannot fix.
+ */
+export async function startTestContainer(): Promise<TestContainer> {
+  const image = new GenericContainer('postgres:16-alpine')
+    .withEnvironment({ POSTGRES_USER: 'test', POSTGRES_PASSWORD: 'test', POSTGRES_DB: 'test' })
+    .withExposedPorts(5432)
+    .withWaitStrategy(POSTGRES_READY);
+
+  let container: StartedTestContainer | undefined;
+  for (let attempt = 0; container === undefined; attempt += 1) {
+    try {
+      container = await image.start();
+    } catch (error) {
+      const backoffMs = CONTAINER_START_BACKOFF_MS[attempt];
+      if (backoffMs === undefined || !isTransientStartFailure(error)) throw error;
+      // Reported rather than swallowed: a suite that took 17s longer than usual should say why, and
+      // a retry that becomes routine is a signal about the registry worth seeing in the log.
+      console.warn(
+        `[test-container] start failed (${error instanceof Error ? error.message : String(error)}); ` +
+          `retrying in ${backoffMs}ms — attempt ${attempt + 2} of ${CONTAINER_START_BACKOFF_MS.length + 1}`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, backoffMs));
+    }
+  }
+
+  try {
+    return { container, client: await prepareDatabase(container) };
+  } catch (error) {
+    // The caller never receives this container, so nobody else can stop it.
+    await container.stop();
+    throw error;
+  }
 }
 
 /**
