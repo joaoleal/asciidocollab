@@ -211,10 +211,14 @@ type FileTreeHandlers = {
   onReconnect?: () => void;
   onConnected?: () => void;
 };
-let capturedTreeHandlers: FileTreeHandlers = {};
+/** Every subscriber to the project's events, since a real event reaches all of them. */
+const mockEventSubscribers = new Set<FileTreeHandlers>();
+function deliver(event: (handlers: FileTreeHandlers) => void): void {
+  act(() => { for (const handlers of mockEventSubscribers) event(handlers); });
+}
 jest.mock('@/hooks/use-file-tree-events', () => ({
   useFileTreeEvents: (_projectId: string, handlers: FileTreeHandlers) => {
-    capturedTreeHandlers = handlers;
+    mockEventSubscribers.add(handlers);
   },
 }));
 
@@ -305,7 +309,7 @@ beforeEach(() => {
   mockCheckForUpdates.mockClear();
   mockPdfExport = {};
   mockHtmlExport = {};
-  capturedTreeHandlers = {};
+  mockEventSubscribers.clear();
   mockRefetchTreeStatus.mockClear();
   mockRefetchGitStatus.mockClear();
   mockRefetchBehindAhead.mockClear();
@@ -580,16 +584,16 @@ describe('ProjectEditorLayout — export outcomes', () => {
 describe('ProjectEditorLayout — live project events', () => {
   test('marks the editor non-live while the event stream is down and clears it on reconnect', () => {
     render(<ProjectEditorLayout {...defaultProps} />);
-    act(() => { capturedTreeHandlers.onReconnect?.(); });
+    deliver((handlers) => handlers.onReconnect?.());
     expect(screen.getByTestId('non-live-indicator')).toBeInTheDocument();
-    act(() => { capturedTreeHandlers.onConnected?.(); });
+    deliver((handlers) => handlers.onConnected?.());
     expect(screen.queryByTestId('non-live-indicator')).not.toBeInTheDocument();
   });
 
   test('a collaborator’s content change and main-file change are both absorbed without error', () => {
     render(<ProjectEditorLayout {...defaultProps} />);
-    act(() => { capturedTreeHandlers.onContentChanged?.({ fileNodeId: 'other-file' }); });
-    act(() => { capturedTreeHandlers.onMainFileChanged?.({ mainFileNodeId: 'new-main' }); });
+    deliver((handlers) => handlers.onContentChanged?.({ fileNodeId: 'other-file' }));
+    deliver((handlers) => handlers.onMainFileChanged?.({ mainFileNodeId: 'new-main' }));
     expect(screen.getByTestId('asciidoc-editor')).toBeInTheDocument();
   });
 });

@@ -71,7 +71,7 @@ describe('fetchProjectAsset', () => {
     expect(result).toEqual(bytes);
     expect(globalThis.fetch).toHaveBeenCalledWith(
       `${API_BASE}/projects/p1/images/New%20Folder/x.png`,
-      { credentials: 'include' },
+      { credentials: 'include', cache: 'no-cache' },
     );
   });
 

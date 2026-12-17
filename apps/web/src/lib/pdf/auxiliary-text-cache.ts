@@ -60,6 +60,8 @@ export interface AuxiliaryTextCache {
    * @returns Whether a cached entry was dropped.
    */
   invalidate: (fileNodeId: string) => boolean;
+  /** Does the same for every file, after a change that does not say which files it touched. */
+  invalidateAll: () => void;
 }
 
 /**
@@ -117,6 +119,20 @@ export function createAuxiliaryTextCache(fetchContent: FetchAuxiliaryText): Auxi
     return pending;
   }
 
+  function invalidate(fileNodeId: string): boolean {
+    // Counted BEFORE anything else, so a fetch already in flight sees the change and throws its
+    // (now previous-version) reply away instead of installing it as current.
+    invalidations.set(fileNodeId, invalidationsOf(fileNodeId) + 1);
+    // Dropped so the next sync issues a fresh request rather than joining the superseded one.
+    inFlight.delete(fileNodeId);
+    if (!contentById.has(fileNodeId)) return false;
+    // The held copy is MARKED, not deleted. Deleting it opens a window — between this call and the
+    // refetch landing — in which the file is simply absent, and an export started in that window
+    // renders with no theme at all. One version behind for a moment is the lesser wrong.
+    stale.add(fileNodeId);
+    return true;
+  }
+
   return {
     getFiles(): Record<string, string> {
       const files: Record<string, string> = {};
@@ -169,18 +185,10 @@ export function createAuxiliaryTextCache(fetchContent: FetchAuxiliaryText): Auxi
       return changed;
     },
 
-    invalidate(fileNodeId: string): boolean {
-      // Counted BEFORE anything else, so a fetch already in flight sees the change and throws its
-      // (now previous-version) reply away instead of installing it as current.
-      invalidations.set(fileNodeId, invalidationsOf(fileNodeId) + 1);
-      // Dropped so the next sync issues a fresh request rather than joining the superseded one.
-      inFlight.delete(fileNodeId);
-      if (!contentById.has(fileNodeId)) return false;
-      // The held copy is MARKED, not deleted. Deleting it opens a window — between this call and the
-      // refetch landing — in which the file is simply absent, and an export started in that window
-      // renders with no theme at all. One version behind for a moment is the lesser wrong.
-      stale.add(fileNodeId);
-      return true;
+    invalidate,
+
+    invalidateAll(): void {
+      for (const fileNodeId of new Set([...contentById.keys(), ...inFlight.keys()])) invalidate(fileNodeId);
     },
   };
 }

@@ -12,6 +12,7 @@ import { Button, IconButton } from '@/components/ui/button';
 import { cn } from '@/lib/utilities';
 import { useElementWidth } from '@/hooks/use-element-width';
 import type { PreviewState, ScrollRequest } from '@/hooks/use-asciidoc-preview';
+import type { ImageRevisionOf } from '@/lib/preview/image-revisions';
 import { useAsciidocPreview } from '@/hooks/use-asciidoc-preview';
 import { PdfDiagnostics } from '@/components/pdf-diagnostics';
 import type { RenderDiagnostic, DiagnosticCode } from '@asciidocollab/asciidoc-pdf';
@@ -215,6 +216,10 @@ interface AsciiDocPreviewProperties {
    * @returns Whether all of them have settled.
    */
   assetsSettled?: (paths: readonly string[]) => boolean;
+  /** Answers which revision of a project image is current, so a replaced image is loaded again. */
+  imageRevisionOf?: ImageRevisionOf;
+  /** Bumps whenever an image file may have changed. */
+  imageRevision?: number;
   /**
    * Reveal a diagnostic's source location in the editor.
    *
@@ -279,6 +284,8 @@ export function AsciiDocPreview({
   ensureAssets,
   getAssetBytes,
   assetVersion,
+  imageRevisionOf,
+  imageRevision,
   assetsSettled,
   onSelectDiagnosticLocation,
   showIncludedFiles = false,
@@ -308,6 +315,8 @@ export function AsciiDocPreview({
     contentPending,
     scrollToLine,
     imagesDir: imagesDirectory,
+    imageRevisionOf,
+    imageRevision,
     mainPath,
     getFiles,
     filesVersion,

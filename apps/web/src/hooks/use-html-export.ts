@@ -176,7 +176,8 @@ async function fetchProjectImage(
   projectId: string,
   source: string,
 ): Promise<{ bytes: Uint8Array; contentType: string } | null> {
-  const response = await fetch(projectAssetUrl(projectId, source), { credentials: 'include' });
+  // Past the browser's own cache, which may keep an image for a minute after a pull replaced it.
+  const response = await fetch(projectAssetUrl(projectId, source), { credentials: 'include', cache: 'no-cache' });
   if (!response.ok) return null;
   const buffer = await response.arrayBuffer();
   // The server's own content type is the authority — the endpoint's paths do not always carry a usable

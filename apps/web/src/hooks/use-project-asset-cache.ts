@@ -1,7 +1,9 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SnapshotFile } from '@/lib/pdf/build-project-snapshot';
+import { useProjectFileChanges } from '@/hooks/use-project-file-changes';
 import { fetchProjectAsset } from '@/lib/pdf/fetch-project-asset';
+import type { ImageRevisionOf } from '@/lib/preview/image-revisions';
 
 /**
  * A per-project cache of fetched binary asset bytes for the PDF pipeline, plus the two ways the layout
@@ -14,7 +16,10 @@ import { fetchProjectAsset } from '@/lib/pdf/fetch-project-asset';
  *    fetched before the (final, downloaded) PDF is rendered.
  *
  * Fetches are deduplicated by path: an in-flight or already-cached asset is never re-fetched, so a
- * given image is fetched once per project regardless of how many renders reference it.
+ * given image is fetched once regardless of how many renders reference it, until the project's files
+ * change. Then every asset that may be affected is unsettled again, and {@link ProjectAssetCache.assetVersion}
+ * bumps so that each render asks for what it references. Until the new answer arrives the old bytes stay
+ * readable, so a preview does not lose a font or a picture that turns out not to have changed.
  */
 export interface ProjectAssetCache {
   /**
@@ -70,12 +75,17 @@ export interface ProjectAssetCache {
   assetsSettled: (paths: readonly string[]) => boolean;
   /**
    * Increments whenever a fetch settles — bytes landing, or a fetch coming back empty — so a snapshot
-   * memo rebuilds and the render that was waiting on it is scheduled.
+   * memo rebuilds and the render that was waiting on it is scheduled. It also increments when a change
+   * to the project's files unsettles an asset, so a holder of one asks for it again.
    *
    * A failure has to count. It is the moment an asset stops being "on its way", and a caller holding a
    * render until {@link assetsSettled} would otherwise wait on it for the rest of the session.
    */
   assetVersion: number;
+  /** Which revision of an image the HTML preview, which loads its images itself, has to show. */
+  imageRevisionOf: ImageRevisionOf;
+  /** Increments whenever {@link imageRevisionOf} may answer differently. */
+  imageRevision: number;
 }
 
 /** Wrap cached bytes as a binary snapshot file keyed by its project-relative path. */
@@ -83,81 +93,156 @@ function toBinaryFile(path: string, bytes: Uint8Array): SnapshotFile {
   return { path, kind: 'binary', bytes };
 }
 
+/** Everything known about one project's assets. A project switch replaces it whole. */
+interface AssetStore {
+  /** Bytes by project-relative path. */
+  readonly bytes: Map<string, Uint8Array>;
+  /** Paths whose bytes are still readable but may be out of date, so the next request fetches them. */
+  readonly stale: Set<string>;
+  /**
+   * Paths whose fetch came back with nothing — deleted, never uploaded, or refused.
+   *
+   * Remembered rather than retried on sight, because a render is held until every asset it
+   * references has been answered. Left unrecorded, an unavailable image is re-requested by each
+   * capture, is in flight again the moment anyone asks whether it has settled, and the preview waits
+   * on a fetch that has already failed as often as it is asked to.
+   */
+  readonly missing: Set<string>;
+  /** The fetch under way for each path, so concurrent renders referencing one image share a request. */
+  readonly inFlight: Map<string, Promise<Uint8Array | null>>;
+}
+
+function createAssetStore(): AssetStore {
+  return { bytes: new Map(), stale: new Set(), missing: new Set(), inFlight: new Map() };
+}
+
+/** Whether two files have the same content. */
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((byte, index) => byte === right[index]);
+}
+
+/** Records a fetch's answer. Unchanged bytes keep their array, which is what their users compare. */
+function settle(store: AssetStore, path: string, bytes: Uint8Array | null): void {
+  store.inFlight.delete(path);
+  store.stale.delete(path);
+  if (bytes === null) {
+    store.bytes.delete(path);
+    store.missing.add(path);
+    return;
+  }
+  const held = store.bytes.get(path);
+  if (held === undefined || !sameBytes(held, bytes)) store.bytes.set(path, bytes);
+}
+
 /**
- * Maintain the fetched-asset cache for a project's PDF renders.
+ * Forgets that a path was answered. A fetch under way is abandoned too: it may have read the file
+ * before the change.
+ *
+ * @returns Whether there was anything to forget.
+ */
+function unsettle(store: AssetStore, path: string): boolean {
+  const abandoned = store.inFlight.delete(path);
+  const retried = store.missing.delete(path);
+  if (!store.bytes.has(path)) return abandoned || retried;
+  store.stale.add(path);
+  return true;
+}
+
+/**
+ * Fetches one asset into the store, deduped: current bytes and a known absence are answered at once,
+ * and a request under way is shared.
+ *
+ * @param onSettled - Told when a fetch has been answered.
+ */
+function fetchInto(
+  store: AssetStore,
+  projectId: string,
+  path: string,
+  onSettled: () => void,
+): Promise<Uint8Array | null> {
+  const held = store.bytes.get(path);
+  if (held !== undefined && !store.stale.has(path)) return Promise.resolve(held);
+  // Already asked for, and there was nothing there. Asking again on every render would keep the
+  // asset perpetually in flight and the preview perpetually waiting on it.
+  if (store.missing.has(path)) return Promise.resolve(null);
+  const pending = store.inFlight.get(path);
+  if (pending !== undefined) return pending;
+  const request: Promise<Uint8Array | null> = fetchProjectAsset(projectId, path).then((bytes) => {
+    // The file changed while it was being fetched, so this answer may be the old file's.
+    if (store.inFlight.get(path) !== request) return fetchInto(store, projectId, path, onSettled);
+    settle(store, path, bytes);
+    onSettled();
+    return store.bytes.get(path) ?? null;
+  });
+  store.inFlight.set(path, request);
+  return request;
+}
+
+/**
+ * Maintain the fetched-asset cache for a project's renders.
  *
  * @param projectId - The project whose assets are cached; the cache resets when it changes.
  * @returns The {@link ProjectAssetCache} accessors.
  */
 export function useProjectAssetCache(projectId: string): ProjectAssetCache {
-  // Bytes cached by project-relative path, and the promises for fetches currently in flight (so
-  // concurrent renders referencing the same image share one request). Held in refs so reading them
-  // while building a snapshot never depends on a re-render.
-  const cache = useRef<Map<string, Uint8Array>>(new Map());
-  const inFlight = useRef<Map<string, Promise<Uint8Array | null>>>(new Map());
-  /**
-   * Paths whose fetch came back with nothing — deleted, never uploaded, or refused.
-   *
-   * Remembered rather than retried on sight, because a render is now held until every asset it
-   * references has been answered. Left unrecorded, an unavailable image is re-requested by each
-   * capture, is in flight again the moment anyone asks whether it has settled, and the preview waits
-   * on a fetch that has already failed as often as it is asked to.
-   */
-  const missing = useRef<Set<string>>(new Set());
+  // Held in a ref so reading it while building a snapshot never depends on a re-render.
+  const store = useRef<AssetStore>(createAssetStore());
   const [assetVersion, setAssetVersion] = useState(0);
 
-  // A project switch invalidates every cached asset (paths are project-relative). Clearing the
-  // in-flight map lets any late-arriving fetch from the previous project still populate its own
-  // (now-unread) cache without affecting the new one.
+  // When each image last changed, for the HTML preview. `all` covers every path.
+  const revisions = useRef<{ all?: number; byPath: Map<string, number> }>({ byPath: new Map() });
+  const [imageRevision, setImageRevision] = useState(0);
+
+  // A project switch invalidates every cached asset (paths are project-relative). A fetch that is
+  // still under way lands in the store it was started for, which nothing reads any more.
   useEffect(() => {
-    cache.current = new Map();
-    inFlight.current = new Map();
-    missing.current = new Set();
+    store.current = createAssetStore();
+    revisions.current = { byPath: new Map() };
     setAssetVersion((version) => version + 1);
   }, [projectId]);
 
-  // Fetch one asset, deduped: a cached hit resolves immediately, an in-flight request is shared, and a
-  // fresh fetch caches its bytes and bumps the version so snapshot consumers rebuild to include it.
+  useProjectFileChanges(projectId, {
+    onFileChanged: (path) => {
+      revisions.current.byPath.set(path, Date.now());
+      setImageRevision((revision) => revision + 1);
+      if (unsettle(store.current, path)) setAssetVersion((version) => version + 1);
+    },
+    onAllFilesChanged: () => {
+      revisions.current = { all: Date.now(), byPath: new Map() };
+      setImageRevision((revision) => revision + 1);
+      const { bytes, missing, inFlight } = store.current;
+      const known = new Set([...bytes.keys(), ...missing, ...inFlight.keys()]);
+      for (const path of known) unsettle(store.current, path);
+      if (known.size > 0) setAssetVersion((version) => version + 1);
+    },
+  });
+
+  const imageRevisionOf = useCallback(
+    (path: string): number | undefined => revisions.current.byPath.get(path) ?? revisions.current.all,
+    [],
+  );
+
   const fetchOne = useCallback(
     (path: string): Promise<Uint8Array | null> => {
-      // Capture THIS project's maps: a project switch replaces `cache.current`/`inFlight.current` with
-      // fresh maps, and a fetch started here must land its late-arriving bytes in the map it belongs to
-      // (now discarded) — never in the new project's cache — so switching projects can't cross-pollute.
-      const fetchCache = cache.current;
-      const fetchInFlight = inFlight.current;
-      const fetchMissing = missing.current;
-      const cached = fetchCache.get(path);
-      if (cached !== undefined) return Promise.resolve(cached);
-      // Already asked for, and there was nothing there. Asking again on every render would keep the
-      // asset perpetually in flight and the preview perpetually waiting on it.
-      if (fetchMissing.has(path)) return Promise.resolve(null);
-      const pending = fetchInFlight.get(path);
-      if (pending !== undefined) return pending;
-      const promise = fetchProjectAsset(projectId, path).then((bytes) => {
-        fetchInFlight.delete(path);
-        if (bytes === null) fetchMissing.add(path);
-        else fetchCache.set(path, bytes);
-        // Only signal a rebuild when this fetch's cache is still the active one; a late resolve after a
-        // project switch populates the old (unread) cache without disturbing the current project.
+      const target = store.current;
+      return fetchInto(target, projectId, path, () => {
+        // Only signal a rebuild when this fetch's store is still the active one.
         //
         // An empty answer signals too. It is the moment this asset stops being one the render is
         // waiting for, and a render held until everything has settled would otherwise never be
         // scheduled at all.
-        if (cache.current === fetchCache) setAssetVersion((version) => version + 1);
-        return bytes;
+        if (store.current === target) setAssetVersion((version) => version + 1);
       });
-      fetchInFlight.set(path, promise);
-      return promise;
     },
     [projectId],
   );
 
   const getAssets = useCallback(
-    (): SnapshotFile[] => [...cache.current.entries()].map(([path, bytes]) => toBinaryFile(path, bytes)),
+    (): SnapshotFile[] => [...store.current.bytes.entries()].map(([path, bytes]) => toBinaryFile(path, bytes)),
     [],
   );
 
-  const getAssetBytes = useCallback((path: string): Uint8Array | undefined => cache.current.get(path), []);
+  const getAssetBytes = useCallback((path: string): Uint8Array | undefined => store.current.bytes.get(path), []);
 
   const ensureAssets = useCallback(
     (paths: readonly string[]): void => {
@@ -168,22 +253,25 @@ export function useProjectAssetCache(projectId: string): ProjectAssetCache {
 
   const loadAssets = useCallback(
     async (paths: readonly string[]): Promise<SnapshotFile[]> => {
-      await Promise.all(paths.map((path) => fetchOne(path)));
-      const records: SnapshotFile[] = [];
-      for (const path of paths) {
-        const bytes = cache.current.get(path);
-        if (bytes !== undefined) records.push(toBinaryFile(path, bytes));
-      }
-      return records;
+      const loaded = await Promise.all(paths.map(async (path) => ({ path, bytes: await fetchOne(path) })));
+      return loaded.flatMap(({ path, bytes }) => (bytes === null ? [] : [toBinaryFile(path, bytes)]));
     },
     [fetchOne],
   );
 
-  const assetsSettled = useCallback(
-    (paths: readonly string[]): boolean =>
-      paths.every((path) => cache.current.has(path) || missing.current.has(path)),
-    [],
-  );
+  const assetsSettled = useCallback((paths: readonly string[]): boolean => {
+    const { bytes, stale, missing } = store.current;
+    return paths.every((path) => missing.has(path) || (bytes.has(path) && !stale.has(path)));
+  }, []);
 
-  return { getAssets, getAssetBytes, ensureAssets, loadAssets, assetsSettled, assetVersion };
+  return {
+    getAssets,
+    getAssetBytes,
+    ensureAssets,
+    loadAssets,
+    assetsSettled,
+    assetVersion,
+    imageRevisionOf,
+    imageRevision,
+  };
 }

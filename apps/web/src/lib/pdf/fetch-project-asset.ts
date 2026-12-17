@@ -96,7 +96,9 @@ export function projectAssetUrl(projectId: string, path: string): string {
  */
 export async function fetchProjectAsset(projectId: string, path: string): Promise<Uint8Array | null> {
   try {
-    const response = await fetch(projectAssetUrl(projectId, path), { credentials: 'include' });
+    // Past the browser's own cache, which may keep an image for a minute after a pull replaced it. The
+    // caller decides how long bytes are good for.
+    const response = await fetch(projectAssetUrl(projectId, path), { credentials: 'include', cache: 'no-cache' });
     if (!response.ok) {
       // eslint-disable-next-line no-console -- a skipped asset must surface, never abort the render.
       console.warn(`PDF asset "${path}" could not be fetched (${response.status}); skipping.`);

@@ -1038,6 +1038,36 @@ describe('useAsciidocPreview', () => {
     expect(result.current.diagramsPresent).toBe(false);
   });
 
+  it('loads a replaced image again, on screen at once and in every later render', () => {
+    const directory = 'https://api.test/projects/p1/images';
+    const html = `<p><img src="${directory}/arch.png"></p>`;
+    const { result, rerender } = renderHook(
+      ({ imageRevision }) =>
+        useAsciidocPreview({
+          content: 'image::arch.png[]',
+          isEnabled: true,
+          scrollToLine: null,
+          imagesDir: directory,
+          imageRevisionOf: () => (imageRevision === 0 ? undefined : 5),
+          imageRevision,
+        }),
+      { initialProps: { imageRevision: 0 } },
+    );
+    const output = document.createElement('div');
+    result.current.outputRef.current = output;
+    const worker = MockWorker.instances[0];
+    const render = (requestId: number) => act(() => worker.emit({ requestId, ok: true, html, error: null }));
+    act(() => { jest.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
+    render(1);
+    expect(output.querySelector('img')?.getAttribute('src')).toBe(`${directory}/arch.png`);
+
+    rerender({ imageRevision: 1 });
+    expect(output.querySelector('img')?.getAttribute('src')).toBe(`${directory}/arch.png?revision=5`);
+
+    render(1);
+    expect(output.querySelector('img')?.getAttribute('src')).toBe(`${directory}/arch.png?revision=5`);
+  });
+
   it('forwards imagesDir to the worker as the image base path', () => {
     renderHook(() =>
       useAsciidocPreview({ content: '= Doc', isEnabled: true, scrollToLine: null, imagesDir: 'https://api/projects/p1/images' }),

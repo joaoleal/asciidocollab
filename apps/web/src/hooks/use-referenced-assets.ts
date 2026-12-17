@@ -47,7 +47,9 @@ export function useReferencedAssets(
   useEffect(() => {
     if (!isEnabled || ensureAssets === undefined) return;
     if (pathKey !== '') ensureAssets(pathKey.split('\n'));
-  }, [isEnabled, ensureAssets, pathKey]);
+    // `assetVersion` also says that a held asset may be out of date. Asking for one that is not costs
+    // nothing.
+  }, [isEnabled, ensureAssets, pathKey, assetVersion]);
 
   return useMemo(() => {
     if (!isEnabled || getAssets === undefined || pathKey === '') return NO_ASSETS;

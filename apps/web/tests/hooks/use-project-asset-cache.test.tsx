@@ -5,7 +5,9 @@ import { useProjectAssetCache } from '@/hooks/use-project-asset-cache';
 jest.mock('@/lib/pdf/fetch-project-asset', () => ({
   fetchProjectAsset: jest.fn(),
 }));
+jest.mock('@/hooks/use-file-tree-events', () => ({ useFileTreeEvents: jest.fn() }));
 import { fetchProjectAsset } from '@/lib/pdf/fetch-project-asset';
+import { useFileTreeEvents, type ProjectEventHandlers } from '@/hooks/use-file-tree-events';
 const mockFetch = fetchProjectAsset as jest.Mock;
 
 /** Resolve all pending microtasks so a scheduled fetch settles and its state update flushes. */
@@ -14,6 +16,15 @@ async function flush(): Promise<void> {
     await Promise.resolve();
     await Promise.resolve();
   });
+}
+
+/** The handlers the hook listens to the project's events with. */
+function events(): ProjectEventHandlers {
+  return jest.mocked(useFileTreeEvents).mock.lastCall?.[1] ?? {};
+}
+
+function fileEvent(type: 'created' | 'renamed', path: string): void {
+  events().onFileTreeEvent?.({ type, nodeType: 'file', path, name: 'x', fileNodeId: 'n1', parentId: null });
 }
 
 describe('useProjectAssetCache', () => {
@@ -172,5 +183,116 @@ describe('useProjectAssetCache', () => {
 
     expect(result.current.getAssets()).toEqual([]);
     expect(result.current.assetVersion).toBe(versionAfterSwitch);
+  });
+
+  describe('when the project’s files change', () => {
+    const OLD = new Uint8Array([1]);
+    const NEW = new Uint8Array([2]);
+
+    /** A hook that has fetched `arch.png` and found `later.png` missing. */
+    async function withAnsweredAssets() {
+      mockFetch.mockImplementation(async (_projectId: string, path: string) => (path === 'arch.png' ? OLD : null));
+      const { result } = renderHook(() => useProjectAssetCache('p1'));
+      act(() => result.current.ensureAssets(['arch.png', 'later.png']));
+      await flush();
+      expect(result.current.assetsSettled(['arch.png', 'later.png'])).toBe(true);
+      mockFetch.mockClear();
+      return result;
+    }
+
+    it('exports the new image, and one that was missing before, after a branch switch', async () => {
+      const result = await withAnsweredAssets();
+      mockFetch.mockResolvedValue(NEW);
+
+      act(() => events().onTreeChanged?.({ type: 'tree-changed' }));
+
+      let exported: unknown;
+      await act(async () => {
+        exported = await result.current.loadAssets(['arch.png', 'later.png']);
+      });
+      expect(exported).toEqual([
+        { path: 'arch.png', kind: 'binary', bytes: NEW },
+        { path: 'later.png', kind: 'binary', bytes: NEW },
+      ]);
+    });
+
+    it('holds a preview until the images are answered again, and reports a removed one as missing', async () => {
+      const result = await withAnsweredAssets();
+      const versionBefore = result.current.assetVersion;
+      mockFetch.mockResolvedValue(null);
+
+      act(() => events().onTreeChanged?.({ type: 'tree-changed' }));
+
+      expect(result.current.assetVersion).toBeGreaterThan(versionBefore);
+      expect(result.current.assetsSettled(['arch.png'])).toBe(false);
+      act(() => result.current.ensureAssets(['arch.png']));
+      await flush();
+      expect(result.current.assetsSettled(['arch.png'])).toBe(true);
+      expect(result.current.getAssetBytes('arch.png')).toBeUndefined();
+    });
+
+    it('keeps the bytes of an unchanged file as the same array, readable throughout', async () => {
+      const result = await withAnsweredAssets();
+      mockFetch.mockResolvedValue(new Uint8Array(OLD));
+
+      act(() => events().onTreeChanged?.({ type: 'tree-changed' }));
+      expect(result.current.getAssetBytes('arch.png')).toBe(OLD);
+      act(() => result.current.ensureAssets(['arch.png']));
+      await flush();
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(result.current.getAssetBytes('arch.png')).toBe(OLD);
+    });
+
+    it('asks again only for the one file that was uploaded', async () => {
+      const result = await withAnsweredAssets();
+
+      act(() => fileEvent('created', '/later.png'));
+      act(() => result.current.ensureAssets(['arch.png', 'later.png']));
+      await flush();
+
+      expect(mockFetch.mock.calls).toEqual([['p1', 'later.png']]);
+    });
+
+    it('disturbs nothing when a file nobody asked for is uploaded', async () => {
+      const result = await withAnsweredAssets();
+      const versionBefore = result.current.assetVersion;
+
+      act(() => fileEvent('created', '/notes.adoc'));
+
+      expect(result.current.assetVersion).toBe(versionBefore);
+    });
+
+    it('fetches again what was already on its way when the file changed', async () => {
+      const { promise: oldAnswer, resolve: answerOld } = Promise.withResolvers<Uint8Array>();
+      mockFetch.mockReturnValueOnce(oldAnswer);
+      mockFetch.mockResolvedValue(NEW);
+      const { result } = renderHook(() => useProjectAssetCache('p1'));
+      let exported: unknown;
+      const exporting = act(async () => {
+        exported = await result.current.loadAssets(['arch.png']);
+      });
+
+      act(() => fileEvent('renamed', '/arch.png'));
+      answerOld(OLD);
+      await exporting;
+
+      expect(exported).toEqual([{ path: 'arch.png', kind: 'binary', bytes: NEW }]);
+      expect(result.current.getAssetBytes('arch.png')).toBe(NEW);
+    });
+
+    it('tells the HTML preview which images to load again', async () => {
+      const result = await withAnsweredAssets();
+      expect(result.current.imageRevisionOf('arch.png')).toBeUndefined();
+
+      act(() => fileEvent('created', '/later.png'));
+      expect(result.current.imageRevisionOf('later.png')).toEqual(expect.any(Number));
+      expect(result.current.imageRevisionOf('arch.png')).toBeUndefined();
+
+      const before = result.current.imageRevision;
+      act(() => events().onTreeChanged?.({ type: 'tree-changed' }));
+      expect(result.current.imageRevisionOf('arch.png')).toEqual(expect.any(Number));
+      expect(result.current.imageRevision).toBeGreaterThan(before);
+    });
   });
 });

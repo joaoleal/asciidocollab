@@ -287,10 +287,10 @@ export function useEditorRenderPipeline({
 
   // Per-project cache of fetched binary asset (image / custom-font) bytes. Images and fonts live
   // server-side and are reached over the authenticated image endpoint; their bytes are not in the
-  // editor's text cache. The cache fetches them once each and feeds them into the render snapshot as
+  // editor's text cache. The cache fetches them once each, again when the project's files change, and feeds them into the render snapshot as
   // `kind: 'binary'` files so the engine embeds the picture instead of its not-found placeholder.
   const assetCache = useProjectAssetCache(projectId);
-  const { getAssets, getAssetBytes, ensureAssets, loadAssets, assetsSettled, assetVersion } = assetCache;
+  const { getAssets, getAssetBytes, ensureAssets, loadAssets, assetsSettled, assetVersion, imageRevisionOf, imageRevision } = assetCache;
 
   // The theme and `.bib` contents, which the include-graph cache above can never reach. Without this
   // the snapshot has no theme content, and theme DISCOVERY — which filters the snapshot's own text
@@ -770,6 +770,8 @@ export function useEditorRenderPipeline({
     getAssetBytes,
     assetsSettled,
     assetVersion,
+    imageRevisionOf,
+    imageRevision,
     projectRenderAttributes,
     printTheme,
     renderConfigLoading,

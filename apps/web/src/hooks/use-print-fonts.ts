@@ -215,8 +215,10 @@ export function usePrintFonts(input: PrintFontsInput): PrintFonts {
   // applied to them, and the diagnostics surface said nothing was wrong, until the theme text changed
   // or the style was switched off and on.
   //
-  // A boolean is safe to key the load on where `assetVersion` is not: it moves from false to true once
-  // per plan and never back, so it cannot tear the face set down and build it again per picture.
+  // A boolean is safe to key the load on where `assetVersion` is not: it moves once per plan, and once
+  // more when the project's files change, so it cannot tear the face set down and build it again per
+  // picture. The old bytes stay readable in between, and unchanged ones keep their identity, so a font
+  // that did not change is not registered again either.
   const assetsHaveSettled = useMemo(
     () => plan === null || plan.assetPaths.length === 0 || assetsSettled?.(plan.assetPaths) !== false,
     // `assetVersion` is read by nothing here on purpose: it is what makes this look again.
@@ -241,7 +243,9 @@ export function usePrintFonts(input: PrintFontsInput): PrintFonts {
   useEffect(() => {
     if (plan === null || plan.assetPaths.length === 0) return;
     ensureAssets?.(plan.assetPaths);
-  }, [plan, ensureAssets]);
+    // `assetVersion` also says that a held font may be out of date. Asking for one that is not costs
+    // nothing.
+  }, [plan, ensureAssets, assetVersion]);
 
   useEffect(() => {
     if (plan === null) {

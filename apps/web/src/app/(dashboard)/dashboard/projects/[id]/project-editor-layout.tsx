@@ -427,6 +427,8 @@ export function ProjectEditorLayout({
     getAssetBytes,
     assetsSettled,
     assetVersion,
+    imageRevisionOf,
+    imageRevision,
     projectRenderAttributes,
     printTheme,
     renderConfigLoading,
@@ -710,6 +712,8 @@ export function ProjectEditorLayout({
                     getAssetBytes={getAssetBytes}
                     assetVersion={assetVersion}
                     assetsSettled={assetsSettled}
+                    imageRevisionOf={imageRevisionOf}
+                    imageRevision={imageRevision}
                     onSelectDiagnosticLocation={handleDiagnosticLocation}
                     showIncludedFiles={showIncludedFiles}
                     onOpenInclude={handleNavigateToFile}
