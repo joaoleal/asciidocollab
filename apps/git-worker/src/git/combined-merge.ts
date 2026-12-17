@@ -173,7 +173,7 @@ async function readBinaryPaths(cwd: string, ours: string, theirs: string): Promi
   const { stdout } = await runGitCommand(cwd, {
     command: 'diff',
     flags: ['--numstat', '--no-renames', '-z'],
-    positionals: [ours, theirs],
+    positionals: [ours, theirs, '--'],
   });
   const binary = new Set<string>();
   for (const record of stdout.split('\0')) {

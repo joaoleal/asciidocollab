@@ -66,7 +66,7 @@ export async function computeMergeChanges(
   const { stdout } = await runGitCommand(workingDirectory, {
     command: 'diff',
     flags: ['--name-status', '-M', '-z'],
-    positionals: toCommit === undefined ? [fromCommit] : [fromCommit, toCommit],
+    positionals: toCommit === undefined ? [fromCommit, '--'] : [fromCommit, toCommit, '--'],
   });
   const tokens = stdout.split('\0');
   const changes: GitMergeFileChange[] = [];

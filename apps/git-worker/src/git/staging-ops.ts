@@ -16,7 +16,7 @@ import { literalPathspecBatches, locateIndexFile, readRevParseAnswer, staysInsid
 import { shouldTrackWithLfs } from './lfs-pointer.js';
 import { buildManagedGitattributes, isPathAlreadyLfsTracked, writeManagedGitattributes } from './managed-gitattributes.js';
 import { GitProcessError, runGitCommand } from './run-git-command.js';
-import { resolveWorkingTreePath } from './working-tree.js';
+import { resolveWorkingTreePath, stageFlushedFiles } from './working-tree.js';
 import { confirmClaim } from '../claim.js';
 
 /** Whether every path names project content; a folder may carry the trailing slash git reports it with. */
@@ -106,9 +106,9 @@ export class StagingOps {
    * Ensures every path in `paths` that is at or over {@link StagingOps.lfsThresholdBytes} — and not
    * already declared `filter=lfs` for that exact path — is tracked with Git LFS before
    * {@link StagingOps.stage} runs `git add`: writes the managed `.gitattributes` entry for it
-   * ({@link writeManagedGitattributes}), installs the local `git lfs` filter once per call, and
-   * runs `git lfs track <path>`. A path that does not exist (staging a deletion) or is not a regular
-   * file is left untouched — there is nothing to size-check or track.
+   * ({@link writeManagedGitattributes}) and installs the local `git lfs` filter once per call. A path
+   * that does not exist (staging a deletion) or is not a regular file is left untouched — there is
+   * nothing to size-check or track.
    *
    * Scoped to `stage` only: `unstage` and the commit flush-write path never call this — live
    * documents are text/AsciiDoc, and the binary/asset case always arrives via a stage.
@@ -119,7 +119,6 @@ export class StagingOps {
    */
   private async trackLargeFilesWithLfs(cwd: string, paths: readonly string[]): Promise<boolean> {
     let gitattributesTouched = false;
-    let lfsInstalled = false;
 
     // `.gitattributes` changes only when this loop writes it (via `writeManagedGitattributes`)
     // below, so read it from disk exactly once here and keep the current contents in memory. Every
@@ -142,26 +141,28 @@ export class StagingOps {
       gitattributesContent = buildManagedGitattributes(gitattributesContent, [relativePath]);
       gitattributesTouched = true;
 
-      if (!lfsInstalled) {
-        await runGitCommand(cwd, { command: 'lfs', flags: ['install', '--local'] });
-        lfsInstalled = true;
-      }
-      // `git lfs track` is run by the separate `git-lfs` binary (a Go/Cobra CLI), not `git` itself
-      // — unlike every other call in this file, it does NOT understand `git`'s own
-      // `--end-of-options` disambiguator (it exits nonzero: "unknown flag: --end-of-options").
-      // Cobra DOES understand the conventional `--` terminator, so this overrides
-      // `optionsTerminator` to keep the same injection-safe guarantee (a path starting with `-` can
-      // never be reparsed as a flag) without relying on a `git`-specific convention the external
-      // binary never promised to honor.
-      await runGitCommand(cwd, {
-        command: 'lfs',
-        flags: ['track'],
-        positionals: [relativePath],
-        optionsTerminator: '--',
-      });
     }
 
+    if (gitattributesTouched) await runGitCommand(cwd, { command: 'lfs', flags: ['install', '--local'] });
     return gitattributesTouched;
+  }
+
+  /**
+   * Adds `.gitattributes` to the paths of a partial commit when one of them is kept by Git LFS only
+   * because of a rule the last commit does not have yet. Without the rule, everybody else would get the
+   * small pointer text git stores in place of the file's content.
+   */
+  private async withLargeFileRules(cwd: string, paths: readonly string[]): Promise<readonly string[]> {
+    if (paths.includes('.gitattributes')) return paths;
+    const present = await readFile(path.join(cwd, '.gitattributes'), 'utf8').catch(() => '');
+    const tracked = paths.filter((entry) => isPathAlreadyLfsTracked(present, entry));
+    if (tracked.length === 0) return paths;
+    const committed = await runGitCommand(cwd, { command: 'cat-file', flags: ['blob', 'HEAD:.gitattributes'] })
+      .then((output) => output.stdout)
+      .catch(() => '');
+    if (tracked.every((entry) => isPathAlreadyLfsTracked(committed, entry))) return paths;
+    await runGitCommand(cwd, { command: 'add', flags: ['--force'], positionals: ['.gitattributes'] });
+    return [...paths, '.gitattributes'];
   }
 
   /**
@@ -268,9 +269,9 @@ export class StagingOps {
       for (const entry of input.flush) {
         await confirmClaim();
         await writeFile(path.join(cwd, entry.path), entry.content, 'utf8');
-        // No leading `--` here either — see `stage`'s docs for why a bare `git add` rejects one.
-        await runGitCommand(cwd, { command: 'add', positionals: [entry.path] });
       }
+      await stageFlushedFiles(cwd, input.flush.map((entry) => entry.path));
+      const paths = input.paths === undefined ? undefined : await this.withLargeFileRules(cwd, input.paths);
 
       // `-m` takes its value from the very next argv element regardless of what it contains (no
       // shell is ever involved), so this is safe even though `input.message` is caller-supplied —
@@ -283,8 +284,8 @@ export class StagingOps {
       // named with glob characters (`*`, `?`, `[`) names only itself, never a pattern.
       await runGitCommand(cwd, {
         command: 'commit',
-        flags: input.paths === undefined ? ['-m', input.message] : ['-m', input.message, '--only'],
-        ...(input.paths === undefined ? {} : { positionals: input.paths.map((entry) => `:(literal)${entry}`) }),
+        flags: paths === undefined ? ['-m', input.message] : ['-m', input.message, '--only'],
+        ...(paths === undefined ? {} : { positionals: paths.map((entry) => `:(literal)${entry}`) }),
         identity: { name: input.author.name, email: input.author.email },
         keepFailureOutput: true,
       });
@@ -294,7 +295,7 @@ export class StagingOps {
 
       let authoredAt = new Date();
       try {
-        const dateOutput = await runGitCommand(cwd, { command: 'log', flags: ['-1', '--format=%aI', 'HEAD'] });
+        const dateOutput = await runGitCommand(cwd, { command: 'log', flags: ['-1', '--format=%aI', 'HEAD', '--'] });
         const parsed = new Date(dateOutput.stdout.trim());
         if (!Number.isNaN(parsed.getTime())) authoredAt = parsed;
       } catch {
@@ -316,16 +317,12 @@ export class StagingOps {
    * Touches no network — a purely LOCAL operation.
    *
    * Ordering (all in the project's own working tree):
-   * 1. **Pushed-detection FIRST, before any mutation.** The current branch is read
-   *    (`git rev-parse --abbrev-ref HEAD`), then `git merge-base --is-ancestor HEAD
-   *    refs/remotes/origin/<branch>` is run: a CLEAN exit (0) means `HEAD` is already an ancestor of
-   *    (or equal to) the remote tip — the most-recent commit is already published — and this returns
+   * 1. **Pushed-detection FIRST, before any mutation.** When ANY `refs/remotes/origin/*` contains
+   *    `HEAD`, the most-recent commit is already published, and this returns
    *    {@link CommitAlreadyPushedError} making NO change at all (no flush write, no `git add`, no
-   *    amend). Any throw from that check — exit 1 (`HEAD` is ahead, genuinely unpushed) OR the
-   *    ancestor check erroring outright because `refs/remotes/origin/<branch>` does not exist (the
-   *    branch was never pushed) — is treated identically as "not (yet) pushed": proceed. Only a
-   *    successful (exit-0) ancestor check refuses; every other outcome proceeds, so a project that
-   *    has never been connected to a remote (no tracking ref at all) is never wrongly refused.
+   *    amend). Looking only at the current branch's own remote counterpart would miss a branch that was
+   *    just created from a pushed one. A project never connected to a remote has no such ref, so it is
+   *    never refused.
    * 2. Every `input.flush` entry's path is validated with {@link staysInsideWorkingTree} BEFORE any
    *    write — an unsafe path fails the whole amend closed, with no partial write. (This guard runs
    *    before step 1's network-free but still meaningfully ordered check, so an unsafe path is
@@ -347,7 +344,7 @@ export class StagingOps {
    * @param projectId - The project whose most-recent commit to amend.
    * @param input - The optional replacement message, the author, and the live-content flush list.
    * @returns The amended commit on success; a {@link CommitAlreadyPushedError} (making no change)
-   *   when the current commit is already present on the remote-tracking branch, or a
+   *   when the current commit is already on any branch of the remote, or a
    *   `GitCommandFailedError` when a flush path is unsafe or the underlying git command fails.
    */
   async amendCommit(projectId: ProjectId, input: GitAmendInput): Promise<Result<GitCommitResult, GitAmendError>> {
@@ -363,29 +360,19 @@ export class StagingOps {
     }
 
     try {
-      const branchOutput = await runGitCommand(cwd, { command: 'rev-parse', flags: ['--abbrev-ref', 'HEAD'] });
-      const branch = readRevParseAnswer(branchOutput.stdout);
-
-      // A clean (exit-0) ancestor check is the ONLY refusal signal — any throw (exit 1, meaning HEAD
-      // is ahead and genuinely unpushed, OR the remote-tracking ref not existing at all) means
-      // "proceed", never "refuse".
-      const alreadyPushed = await runGitCommand(cwd, {
-        command: 'merge-base',
-        flags: ['--is-ancestor'],
-        positionals: ['HEAD', `refs/remotes/origin/${branch}`],
-      })
-        .then(() => true)
-        .catch(() => false);
-
-      if (alreadyPushed) {
+      const publishedOn = await runGitCommand(cwd, {
+        command: 'for-each-ref',
+        flags: ['--count=1', '--contains=HEAD', '--format=%(refname)', 'refs/remotes/origin/'],
+      });
+      if (publishedOn.stdout.trim().length > 0) {
         return { success: false, error: new CommitAlreadyPushedError() };
       }
 
       for (const entry of input.flush) {
         await confirmClaim();
         await writeFile(path.join(cwd, entry.path), entry.content, 'utf8');
-        await runGitCommand(cwd, { command: 'add', positionals: [entry.path] });
       }
+      await stageFlushedFiles(cwd, input.flush.map((entry) => entry.path));
 
       // `--reset-author` is required for the amended commit's AUTHOR (not just its committer) to
       // pick up `identity`: `git commit --amend` otherwise keeps the ORIGINAL commit's author
@@ -405,7 +392,7 @@ export class StagingOps {
 
       let authoredAt = new Date();
       try {
-        const dateOutput = await runGitCommand(cwd, { command: 'log', flags: ['-1', '--format=%aI', 'HEAD'] });
+        const dateOutput = await runGitCommand(cwd, { command: 'log', flags: ['-1', '--format=%aI', 'HEAD', '--'] });
         const parsed = new Date(dateOutput.stdout.trim());
         if (!Number.isNaN(parsed.getTime())) authoredAt = parsed;
       } catch {
@@ -414,7 +401,7 @@ export class StagingOps {
 
       let message = input.message;
       if (message === undefined) {
-        const subjectOutput = await runGitCommand(cwd, { command: 'log', flags: ['-1', '--format=%s', 'HEAD'] });
+        const subjectOutput = await runGitCommand(cwd, { command: 'log', flags: ['-1', '--format=%s', 'HEAD', '--'] });
         message = subjectOutput.stdout.trim();
       }
 

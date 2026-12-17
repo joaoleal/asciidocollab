@@ -13,14 +13,19 @@ const LFS_ATTRIBUTES = 'filter=lfs diff=lfs merge=lfs -text';
  * Git reads a `.gitattributes` line as `<pattern> <attrs...>` split on whitespace, so a space inside
  * a path would truncate the pattern to its first word. Git-lfs's own convention is to escape each
  * space as the POSIX class `[[:space:]]` (which git's fnmatch-style matcher matches literally against
- * a space), keeping the pattern a single whitespace-free token. These round-trip the escaping.
+ * a space), keeping the pattern a single whitespace-free token. Every character with a meaning of its
+ * own in a pattern, or at the start of a line, gets a backslash, so that a file named `plan [1].png` is
+ * matched by its own rule. These round-trip the escaping.
  */
 const SPACE_ESCAPE = '[[:space:]]';
 function escapePattern(pattern: string): string {
-  return pattern.replaceAll(' ', SPACE_ESCAPE);
+  return pattern
+    .replaceAll(/[\\*?[\]]/g, String.raw`\$&`)
+    .replace(/^[#!"]/, String.raw`\$&`)
+    .replaceAll(' ', SPACE_ESCAPE);
 }
 function unescapePattern(token: string): string {
-  return token.replaceAll(SPACE_ESCAPE, ' ');
+  return token.replaceAll(SPACE_ESCAPE, ' ').replaceAll(/\\(.)/g, '$1');
 }
 
 /**

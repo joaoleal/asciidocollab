@@ -185,7 +185,7 @@ export class FileDiffReads {
     const tracked = await runGitCommand(cwd, {
       command: 'diff',
       flags: ['-z', '-M', '--name-status'],
-      positionals: ['HEAD'],
+      positionals: ['HEAD', '--'],
     });
     const untracked = await runGitCommand(cwd, {
       command: 'ls-files',
