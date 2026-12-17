@@ -80,6 +80,22 @@ export function ConnectionBanner({ connectionState, refusalNotice, readOnly, col
   return null;
 }
 
+interface DraftBannerProperties {
+  onRestore: () => void;
+  onDiscard: () => void;
+}
+
+/** Offers text that was typed on an earlier visit and never reached the server. Nothing changes until the author chooses. */
+export function DraftBanner({ onRestore, onDiscard }: DraftBannerProperties) {
+  return (
+    <div role="status" className={INFO_CLASS}>
+      <span>An unsaved draft was recovered.</span>
+      <Button size="compact" variant="outline" tooltip="Puts the unsaved draft back into the editor" onClick={onRestore}>Restore</Button>
+      <Button size="compact" variant="outline" tooltip="Deletes the unsaved draft" onClick={onDiscard}>Discard</Button>
+    </div>
+  );
+}
+
 /** Notification strips rendered above the editor canvas. */
 export function EditorBanners({
   externalChange,
@@ -107,13 +123,7 @@ export function EditorBanners({
           <Button size="compact" variant="outline" onClick={onDismissExternalChange}>Dismiss</Button>
         </div>
       )}
-      {draftContent !== null && (
-        <div role="status" className={INFO_CLASS}>
-          <span>An unsaved draft was recovered.</span>
-          <Button size="compact" variant="outline" tooltip="Puts the unsaved draft back into the editor" onClick={onRestoreDraft}>Restore</Button>
-          <Button size="compact" variant="outline" tooltip="Deletes the unsaved draft" onClick={onDiscardDraft}>Discard</Button>
-        </div>
-      )}
+      {draftContent !== null && <DraftBanner onRestore={onRestoreDraft} onDiscard={onDiscardDraft} />}
     </>
   );
 }

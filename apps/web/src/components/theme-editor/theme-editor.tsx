@@ -36,11 +36,12 @@ import type { EnabledExtension } from '@/hooks/use-theme-settings';
 import { usePdfExtensionBundle } from '@/hooks/use-pdf-extension-bundle';
 import type { ProjectAssetCache } from '@/hooks/use-project-asset-cache';
 import { EditorChrome } from '@/components/editor/editor-chrome';
-import { ConnectionBanner } from '@/components/editor/editor-banners';
+import { ConnectionBanner, DraftBanner } from '@/components/editor/editor-banners';
 import { EditorStatusBar } from '@/components/editor/editor-status-bar';
 import type { ConnectionState } from '@/hooks/use-collab-document';
 import { useEditorPreferences } from '@/hooks/use-editor-preferences';
 import { useAutoSave } from '@/hooks/use-auto-save';
+import { OFFLINE_QUEUE_KEY_PREFIX } from '@/lib/editor-config';
 
 /**
  * Live collaboration binding for the theme file, when it has one.
@@ -171,11 +172,15 @@ export function ThemeEditor({
   //
   // Enabled only OFF the collab path, exactly as `AsciiDocEditor` does it: where a binding exists the
   // collaboration server owns persistence, and a second writer would fight it.
+  // Text from an earlier visit that never reached the server: offered, never applied by itself.
+  const [draft, setDraft] = useState<string | null>(null);
+
   const { saveState, save } = useAutoSave({
     projectId: projectId ?? '',
     fileNodeId: fileNodeId ?? '',
     initialEtag: initialEtag ?? undefined,
     enabled: !onCollabPath && projectId !== undefined && fileNodeId !== undefined,
+    onDraftRecovered: setDraft,
   });
 
   // Held in a ref so the mount effect's update listener always calls the CURRENT save function
@@ -338,6 +343,21 @@ export function ThemeEditor({
     });
   }, [canEdit, compartments]);
 
+  const restoreDraft = (): void => {
+    const instance = view.current;
+    if (instance === null || draft === null) return;
+    // An ordinary edit, so it is saved like one and the author can undo it.
+    instance.dispatch({ changes: { from: 0, to: instance.state.doc.length, insert: draft } });
+    setDraft(null);
+  };
+
+  const discardDraft = (): void => {
+    const draftKey = `${OFFLINE_QUEUE_KEY_PREFIX}${fileNodeId ?? ''}`;
+    // A save that failed since then has replaced the stored draft with newer text, which must stay.
+    if (localStorage.getItem(draftKey) === draft) localStorage.removeItem(draftKey);
+    setDraft(null);
+  };
+
   return (
     // The same shell the AsciiDoc editor uses: the font-size CSS variable and the `data-theme`
     // attribute its stylesheet keys off, so a theme file honours the author's editor theme and font
@@ -406,6 +426,10 @@ export function ThemeEditor({
               refusalNotice={refusalNotice}
               collabUnavailable={collabUnavailable}
             />
+
+            {draft !== null && canEdit && !onCollabPath && (
+              <DraftBanner onRestore={restoreDraft} onDiscard={discardDraft} />
+            )}
 
             {preview.error !== undefined && (
               <div role="alert" className="border-b px-3 py-2 text-sm text-destructive bg-destructive/10">
