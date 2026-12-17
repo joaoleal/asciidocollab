@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import type { ReviewItemDto } from '@asciidocollab/shared';
 import { DetachedTray, type DetachedTrayEntry } from '@/components/review/detached-tray';

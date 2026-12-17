@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { InviteMemberForm } from '@/components/invite-member-form';
 import type { ProjectMember, UserSearchResult } from '@/lib/api';

@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { SoleOwnerWarning } from '@/components/sole-owner-warning';
 

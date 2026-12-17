@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { WritingPanelView } from '@/components/editor/writing-panel-view';
 import type { EditorGrammarState } from '@/components/editor/asciidoc-editor';

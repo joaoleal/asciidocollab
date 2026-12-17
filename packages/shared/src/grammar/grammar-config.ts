@@ -34,10 +34,10 @@ function hasWhitespaceOrControl(term: string): boolean {
 export const dictionaryTermSchema = z
   .string()
   .trim()
-  .min(1, { message: 'A dictionary term must not be empty.' })
-  .max(DICTIONARY_TERM_MAX_LEN, { message: `A dictionary term must be at most ${DICTIONARY_TERM_MAX_LEN} characters.` })
+  .min(1, { error: 'A dictionary term must not be empty.' })
+  .max(DICTIONARY_TERM_MAX_LEN, { error: `A dictionary term must be at most ${DICTIONARY_TERM_MAX_LEN} characters.` })
   .refine((term) => !hasWhitespaceOrControl(term), {
-    message: 'A dictionary term must not contain whitespace or control characters.',
+    error: 'A dictionary term must not contain whitespace or control characters.',
   });
 
 /** The English dialects grammar checking can enforce (mirrors the web `GrammarDialect`). */
@@ -54,6 +54,6 @@ export const ignoredLintsBlobSchema = z
   .object({
     ignoredLintsJson: z
       .string()
-      .max(IGNORED_LINTS_BLOB_MAX_LEN, { message: 'The ignored-lints blob is too large.' }),
+      .max(IGNORED_LINTS_BLOB_MAX_LEN, { error: 'The ignored-lints blob is too large.' }),
   })
   .strict();

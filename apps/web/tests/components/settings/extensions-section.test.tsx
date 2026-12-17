@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { ExtensionsSection } from '@/components/settings/extensions-section';
 import { RenderConfigProvider } from '@/components/render-config-settings';

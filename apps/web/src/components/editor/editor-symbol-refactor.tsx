@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SymbolUsage, RenameSymbolKind, RenameSymbolResult } from '@/lib/api/projects';
 import { Replace } from 'lucide-react';
 import { AppDialog } from '@/components/ui/app-dialog';

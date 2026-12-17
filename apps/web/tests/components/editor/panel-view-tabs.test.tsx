@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { PanelViewTabs, type PanelViewTab } from '@/components/editor/panel-view-tabs';
 

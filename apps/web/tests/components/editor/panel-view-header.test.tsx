@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { PanelViewHeader } from '@/components/editor/panel-view-header';
 import { PanelViewTabs } from '@/components/editor/panel-view-tabs';

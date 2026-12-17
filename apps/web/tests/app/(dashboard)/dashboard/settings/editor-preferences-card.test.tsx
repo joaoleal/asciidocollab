@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { EditorPreferencesCard } from '@/app/(dashboard)/dashboard/settings/editor-preferences-card';
 import { chosenOption, pickOption } from '../../../../helpers/select';

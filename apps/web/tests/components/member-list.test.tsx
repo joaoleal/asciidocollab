@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemberList } from '@/components/member-list';
 import type { ProjectMember } from '@/lib/api';

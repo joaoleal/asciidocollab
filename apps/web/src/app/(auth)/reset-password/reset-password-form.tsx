@@ -46,7 +46,7 @@ export function ResetPasswordForm({ token, passwordPolicy }: ResetPasswordFormPr
           confirmPassword: z.string(),
         })
         .refine((data) => data.newPassword === data.confirmPassword, {
-          message: "Passwords do not match",
+          error: "Passwords do not match",
           path: ["confirmPassword"],
         }),
     [passwordPolicy],

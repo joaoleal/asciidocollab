@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { RightPanel } from '@/components/editor/right-panel';
 

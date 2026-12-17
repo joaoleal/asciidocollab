@@ -47,6 +47,9 @@ describe('mermaid diagram shim', () => {
     expect(captured?.securityLevel).toBe('strict');
     // The global htmlLabels flag (mermaid's non-deprecated home for it) forces real <text> labels.
     expect(captured?.htmlLabels).toBe(false);
+    // The deprecated per-diagram flag is read only when the global one is absent, and mermaid logs a
+    // deprecation warning on every render that sets it.
+    expect(captured?.flowchart?.htmlLabels).toBeUndefined();
     // Deterministic ids keep byte output stable across identical renders.
     expect(captured?.deterministicIds).toBe(true);
     expect(captured?.startOnLoad).toBe(false);

@@ -1,6 +1,5 @@
 // LoginForm component tests and LoginPage server component redirect behavior.
 // Requires: @testing-library/react, @testing-library/jest-dom, jest-environment-jsdom
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { LoginForm } from '@/app/(auth)/login/login-form';
 

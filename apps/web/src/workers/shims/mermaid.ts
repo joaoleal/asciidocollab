@@ -3,7 +3,8 @@
  *
  * The diagram source is treated as INERT DATA: mermaid runs in its most restrictive mode
  * (`securityLevel: 'strict'`) and is forced to emit real `<text>` labels instead of
- * `<foreignObject>` HTML (`htmlLabels: false`, plus the legacy per-diagram `flowchart.htmlLabels`),
+ * `<foreignObject>` HTML (the global `htmlLabels: false`, which mermaid 11 reads ahead of the
+ * deprecated per-diagram `flowchart.htmlLabels`; setting that one too only adds a deprecation warning),
  * because the downstream Ruby PDF renderer (prawn-svg) cannot draw `<foreignObject>`.
  *
  * The actual mermaid call sits behind the {@link MermaidRenderer} seam so the contract and the
@@ -49,7 +50,6 @@ function buildMermaidConfig(): MermaidConfig {
     securityLevel: SECURITY_LEVEL,
     deterministicIds: true,
     htmlLabels: false,
-    flowchart: { htmlLabels: false },
     // On a parse error mermaid otherwise draws its "Syntax error" bomb graphic into a throwaway element
     // it appends to the document and leaves behind. Suppress it so a malformed diagram throws cleanly
     // (the shim/caller then fails soft) and no bomb is ever injected or embedded.

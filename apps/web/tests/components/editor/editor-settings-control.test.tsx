@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import {

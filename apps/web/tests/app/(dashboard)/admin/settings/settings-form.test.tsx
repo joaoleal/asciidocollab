@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AdminSettingsForm } from '@/app/(dashboard)/dashboard/admin/settings/settings-form';
 

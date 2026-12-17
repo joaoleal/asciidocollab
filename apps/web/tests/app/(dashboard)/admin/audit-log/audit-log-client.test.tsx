@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { AuditLogClient } from '@/app/(dashboard)/dashboard/admin/audit-log/audit-log-client';
 import { optionNames, pickOption } from '../../../../helpers/select';

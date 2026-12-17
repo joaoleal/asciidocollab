@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import type { RenderDiagnostic, RenderError } from '@asciidocollab/asciidoc-pdf';
 import { PdfPreviewPanel } from '@/components/pdf-preview-panel';

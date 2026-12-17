@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import type { LucideIcon } from "lucide-react";
 import { AppDialog, type AppDialogTone } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";

@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { PreviewModeToggle } from '@/components/preview-mode-toggle';
 

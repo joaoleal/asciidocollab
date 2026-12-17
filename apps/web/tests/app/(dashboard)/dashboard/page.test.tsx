@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react';
 import DashboardPage from '@/app/(dashboard)/dashboard/page';
 import type { CloneFailure } from '@/components/clone-project-dialog';

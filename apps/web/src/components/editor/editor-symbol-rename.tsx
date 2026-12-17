@@ -1,6 +1,5 @@
 'use client';
 
-import React from 'react';
 import { Button } from '@/components/ui/button';
 import type { RenameSymbolResult } from '@/lib/api/projects';
 

@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { EditorStatusBar } from '@/components/editor/editor-status-bar';
 import type { EditorSaveState } from '@/hooks/use-auto-save';

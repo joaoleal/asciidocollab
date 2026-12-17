@@ -1,6 +1,5 @@
 // AcceptInviteForm component tests.
 // Requires: @testing-library/react, @testing-library/jest-dom, jest-environment-jsdom
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AcceptInviteForm } from '@/app/(auth)/accept-invite/accept-invite-form';
 import type { PasswordPolicyDto } from '@asciidocollab/shared';

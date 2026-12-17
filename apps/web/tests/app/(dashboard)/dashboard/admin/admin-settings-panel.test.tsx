@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import { AdminSettingsPanel } from '@/app/(dashboard)/dashboard/admin/admin-settings-panel';
 

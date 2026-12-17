@@ -50,7 +50,7 @@ export const pdfExtensionIdSchema = z
   .min(1)
   .max(ID_MAX_LEN)
   .regex(/^[a-z\d]+(?:-[a-z\d]+)*$/, {
-    message: 'An extension id may contain only lowercase letters, digits and single dashes.',
+    error: 'An extension id may contain only lowercase letters, digits and single dashes.',
   });
 
 /** The kinds of value an extension-contributed theme setting may take. Mirrors `ThemeValueKind`. */

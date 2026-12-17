@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import type { SearchResultDto } from '@asciidocollab/shared';
 import { SearchView } from '@/components/editor/search-view';

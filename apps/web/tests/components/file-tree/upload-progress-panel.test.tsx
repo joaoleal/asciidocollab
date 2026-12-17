@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { UploadProgressPanel } from '@/components/file-tree/upload-progress-panel';
 import type { UploadProgress } from '@/hooks/use-drop-upload';

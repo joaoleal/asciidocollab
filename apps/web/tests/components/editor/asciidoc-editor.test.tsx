@@ -1,5 +1,4 @@
 import { editorPreferences } from '../../helpers/editor-preferences';
-import React from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 
 function extractReadOnly(value: unknown): boolean | undefined {

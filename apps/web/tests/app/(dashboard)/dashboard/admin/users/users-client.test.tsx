@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { UsersClient } from '@/app/(dashboard)/dashboard/admin/users/users-client';
 import { ApiError } from '@/lib/api';

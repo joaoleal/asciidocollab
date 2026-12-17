@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import { FileTree } from '@/components/file-tree/file-tree';
 import type { FileTreeEventDto } from '@asciidocollab/shared';

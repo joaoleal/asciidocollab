@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ProjectSettingsForm } from '@/components/project-settings-form';
 import type { Project } from '@/lib/api';

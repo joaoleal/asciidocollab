@@ -1,4 +1,3 @@
-import React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { MainFileField } from '@/components/settings/main-file-field';
 import { fetchProjectFileTree } from '@/lib/api/file-tree';

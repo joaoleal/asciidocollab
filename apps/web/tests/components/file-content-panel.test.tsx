@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { FileContentPanel } from '@/components/file-content-panel';
 import type { FileContentState } from '@/hooks/use-file-selection';

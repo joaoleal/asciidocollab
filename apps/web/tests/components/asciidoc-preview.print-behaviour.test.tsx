@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { AsciiDocPreview } from '@/components/asciidoc-preview';
 import type { PreviewStyleValue } from '@/components/preview-style-control';

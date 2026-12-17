@@ -37,7 +37,7 @@ const extensionIdSchema = z
   .min(1)
   .max(EXTENSION_ID_MAX_LEN)
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, {
-    message: 'An extension id may contain only lowercase letters, digits and single dashes.',
+    error: 'An extension id may contain only lowercase letters, digits and single dashes.',
   });
 
 /** Asciidoctor-PDF named page sizes exposed in the UI (passed through verbatim as `pdf-page-size`). */
@@ -218,7 +218,7 @@ export const renderConfigSchema = z
         z.string().max(CUSTOM_ATTR_MAX_LEN),
       )
       .refine((map) => Object.keys(map).length <= CUSTOM_ATTR_MAX_COUNT, {
-        message: `At most ${CUSTOM_ATTR_MAX_COUNT} custom attributes are allowed.`,
+        error: `At most ${CUSTOM_ATTR_MAX_COUNT} custom attributes are allowed.`,
       })
       .optional(),
 

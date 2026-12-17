@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { LeftPanelRail } from '@/components/editor/left-panel-rail';
 import { tooltipOf } from '../../helpers/tooltip';

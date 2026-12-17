@@ -11,7 +11,6 @@
  * observation reports itself, so a second measurement follows), and a layout read forced out of an
  * effect running directly after the DOM patch, on every keystroke.
  */
-import React from 'react';
 import { act, render, screen } from '@testing-library/react';
 import { AsciiDocPreview } from '@/components/asciidoc-preview';
 

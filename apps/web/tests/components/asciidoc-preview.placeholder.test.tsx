@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, fireEvent } from '@testing-library/react';
 import DOMPurify from 'dompurify';
 import { AsciiDocPreview } from '@/components/asciidoc-preview';
