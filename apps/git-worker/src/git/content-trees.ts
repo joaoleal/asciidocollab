@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { locateIndexFile, readRevParseAnswer } from './git-command-helpers.js';
 import { GitProcessError, runGitCommand } from './run-git-command.js';
-import { stageAllProjectContent } from './working-tree.js';
+import { stageAllProjectContent, stageIgnoredFilesOf } from './working-tree.js';
 
 /**
  * Runs `git write-tree`, recording an index as a tree object.
@@ -94,7 +94,7 @@ export async function listChangedPaths(cwd: string, from: string, to: string): P
   const { stdout } = await runGitCommand(cwd, {
     command: 'diff',
     flags: ['--name-only', '--no-renames', '-z'],
-    positionals: [from, to],
+    positionals: [from, to, '--'],
   });
   return stdout.split('\0').filter((entry) => entry.length > 0);
 }
@@ -107,12 +107,15 @@ export async function listChangedPaths(cwd: string, from: string, to: string): P
  * would instead report every uncommitted file (an untracked one as "added") as arriving.
  *
  * @param cwd - The project's working tree.
+ * @param earlier - Trees of an earlier moment this one is compared with. A file that one of them holds
+ *   counts although git ignores it by now: it is still there, so it must not read as deleted.
  * @returns The tree's hash.
  * @throws {GitProcessError} If any `git` step fails.
  */
-export async function readProjectContentTree(cwd: string): Promise<string> {
+export async function readProjectContentTree(cwd: string, earlier: readonly string[] = []): Promise<string> {
   return withIndexCopy(cwd, async (indexFile) => {
     await stageAllProjectContent(cwd, indexFile);
+    for (const tree of earlier) await stageIgnoredFilesOf(cwd, tree, { indexFile });
     return writeIndexTree(cwd, indexFile);
   });
 }

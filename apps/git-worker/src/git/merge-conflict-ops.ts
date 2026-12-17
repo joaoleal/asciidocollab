@@ -24,7 +24,7 @@ import {
 import { BACKUP_REF_PREFIX, deleteBackupReferenceAndClearSnapshot, listBackupReferenceOperationIds } from './backup-references.js';
 import { ConflictNotRecordedError } from './combined-merge.js';
 import { readProjectContentTree, resolveTree } from './content-trees.js';
-import { checkOutBranch, readRevParseAnswer, staysInsideWorkingTree } from './git-command-helpers.js';
+import { checkOutBranch, ensureLocalBranch, readCurrentBranch, readRevParseAnswer, staysInsideWorkingTree } from './git-command-helpers.js';
 import { describeChangesSince } from './later-work.js';
 import { computeMergeChanges } from './merge-changes.js';
 import {
@@ -48,7 +48,7 @@ import {
   restoreWorkInProgress,
   type WorkInProgress,
 } from './work-in-progress.js';
-import { hasUnmergedEntries, recoverInterruptedGitState, resolveWorkingTreePath } from './working-tree.js';
+import { hasUnmergedEntries, recoverInterruptedGitState, resolveWorkingTreePath, stageFlushedFiles } from './working-tree.js';
 import { confirmClaim } from '../claim.js';
 
 /** Said when a conflict's sides could not be kept, which leaves nothing to resolve it from. */
@@ -354,7 +354,8 @@ export class MergeConflictOps {
         undoPointEstablished = true;
       }
 
-      const work = await captureWorkInProgress(cwd, preOpHead, input.flush);
+      const remoteReference = `refs/remotes/origin/${input.branch}`;
+      const work = await captureWorkInProgress(cwd, preOpHead, input.flush, remoteReference);
       if (work) {
         // Pinned UNCONDITIONALLY, even with no undo point to attach it to: the reset below discards the
         // tree's copy of the work, and without this ref nothing durable would hold it.
@@ -377,12 +378,11 @@ export class MergeConflictOps {
       shelved = { head: preOpHead, work };
       if (work) await clearShelvedWork(cwd, preOpHead, work);
 
-      const remoteReference = `refs/remotes/origin/${input.branch}`;
       try {
         // A non-fast-forward merge records a merge commit: the pulling user's, like any commit they make.
         await runGitCommand(cwd, {
           command: 'merge',
-          flags: ['--no-edit'],
+          flags: ['--no-edit', '--no-overwrite-ignore'],
           positionals: [remoteReference],
           identity: input.author,
         });
@@ -410,7 +410,7 @@ export class MergeConflictOps {
       }
 
       const contentBefore = work ? work.tree : await resolveTree(cwd, preOpHead);
-      const contentTree = await readProjectContentTree(cwd);
+      const contentTree = await readProjectContentTree(cwd, [contentBefore]);
       const changes = await computeMergeChanges(cwd, contentBefore, contentTree);
 
       // Every fallible step has succeeded: only NOW prune every OTHER project undo point, as the last
@@ -595,6 +595,9 @@ export class MergeConflictOps {
       const resumed = await this.resume(projectId, input.operationId);
       if (resumed) return { success: true, value: { status: 'switched', headCommit: resumed.headCommit, changes: resumed.changes } };
 
+      // A branch only the remote has gets its local counterpart first: everything below works with that.
+      await ensureLocalBranch(cwd, input.branch);
+
       const preSwitchHeadResult = await runGitCommand(cwd, { command: 'rev-parse', flags: ['HEAD'] });
       const preSwitchHead = readRevParseAnswer(preSwitchHeadResult.stdout);
       // The branch `HEAD` is on BEFORE the checkout — the source branch to return to when this switch
@@ -602,14 +605,12 @@ export class MergeConflictOps {
       // recording it now is the only chance to know where to go back to; a switch's conflict leaves
       // `HEAD` sitting on the target, and a plain `reset --hard <preSwitchHead>` there would move the
       // TARGET branch's ref onto the source tip (corrupting it and orphaning the target's own
-      // commits). A detached `HEAD` reports the literal `HEAD` from `--abbrev-ref`, so none is
+      // commits). A detached `HEAD` is on no branch, so none is
       // recorded; the undo then falls back to the in-place reset. That fallback is safe ONLY because a
       // switch never runs from a detached HEAD here (the working tree is always on the domain's
       // current branch) — a genuinely detached source would reintroduce the target-ref corruption
       // above, so this invariant, not the reset itself, is what makes the fallback correct.
-      const sourceBranchResult = await runGitCommand(cwd, { command: 'rev-parse', flags: ['--abbrev-ref', 'HEAD'] });
-      const sourceBranchName = readRevParseAnswer(sourceBranchResult.stdout);
-      const sourceBranch = sourceBranchName.length > 0 && sourceBranchName !== 'HEAD' ? sourceBranchName : undefined;
+      const sourceBranch = (await readCurrentBranch(cwd)) ?? undefined;
       // preSwitchHead IS the pre-operation head (a switch never commits on the source
       // branch — the uncommitted work is are carried across by a stash instead), so it doubles as the
       // undo snapshot's `preOpHead`, recorded on BOTH the clean and conflicted paths below.
@@ -653,7 +654,7 @@ export class MergeConflictOps {
       // carries it across unpinned.
       let work: WorkInProgress | null = null;
       if (input.stashLocal) {
-        work = await captureWorkInProgress(cwd, preSwitchHead, input.flush);
+        work = await captureWorkInProgress(cwd, preSwitchHead, input.flush, `refs/heads/${input.branch}`);
         found = {
           preOpHead: preSwitchHead,
           branch: input.branch,
@@ -681,8 +682,8 @@ export class MergeConflictOps {
         for (const entry of input.flush) {
           await confirmClaim();
           await writeFile(path.join(cwd, entry.path), entry.content, 'utf8');
-          await runGitCommand(cwd, { command: 'add', positionals: [entry.path] });
         }
+        await stageFlushedFiles(cwd, input.flush.map((entry) => entry.path));
       }
       const stashed = work !== null;
 
@@ -775,7 +776,7 @@ export class MergeConflictOps {
       // must not be reported (an untracked file reported as "added" made the reconciler warn that the
       // path was already occupied). Without carried work, the source tip is the "before".
       const contentBefore = work ? work.tree : await resolveTree(cwd, preSwitchHead);
-      const contentTree = await readProjectContentTree(cwd);
+      const contentTree = await readProjectContentTree(cwd, [contentBefore]);
       const changes = await computeMergeChanges(cwd, contentBefore, contentTree);
 
       // The switch landed cleanly and every fallible step above (staging the re-applied edits, the
@@ -989,9 +990,10 @@ export class MergeConflictOps {
     if (result === undefined) return { success: false, error: ChangedSinceOperationError.because('unknown') };
     const restoredBranch = sourceBranch ?? snapshot.branch;
 
-    const branch = await readCurrentBranch(cwd);
+    const branch = (await readCurrentBranch(cwd)) ?? 'HEAD';
     const headCommit = await readHeadCommit(cwd);
-    const contentTree = await readProjectContentTree(cwd);
+    // A recorded tree that can no longer be read still says, by its name, that something is different.
+    const contentTree = await readProjectContentTree(cwd, [result.contentTree]).catch(() => readProjectContentTree(cwd));
     const isUndisturbed =
       snapshot.undoing === true
         ? [snapshot.branch, restoredBranch].includes(branch) && [result.headCommit, preOpHead].includes(headCommit)
@@ -1009,7 +1011,7 @@ export class MergeConflictOps {
     if (recorded && !recorded.success) return recorded;
     try {
       await rollBack(context, snapshot, undoing);
-      const changes = await computeMergeChanges(cwd, result.contentTree, await readProjectContentTree(cwd));
+      const changes = await computeMergeChanges(cwd, result.contentTree, await readProjectContentTree(cwd, [result.contentTree]));
       return { success: true, value: { headCommit: preOpHead, branch: restoredBranch, changes } };
     } catch {
       return { success: false, error: new LandingUnfinishedError() };
@@ -1046,12 +1048,6 @@ export class MergeConflictOps {
     await rollBack(context, snapshot);
     return { success: true, value: { ...restored, changes: [] } };
   }
-}
-
-/** The branch `HEAD` is on, or the literal `HEAD` when it is detached. */
-async function readCurrentBranch(cwd: string): Promise<string> {
-  const { stdout } = await runGitCommand(cwd, { command: 'rev-parse', flags: ['--abbrev-ref', 'HEAD'] });
-  return readRevParseAnswer(stdout);
 }
 
 /** The commit `HEAD` is on. */

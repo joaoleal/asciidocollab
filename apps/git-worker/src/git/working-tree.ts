@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { ProjectId } from '@asciidocollab/domain';
 import { MANAGED_GITIGNORE_ENTRIES } from './managed-gitignore.js';
 import { DEFAULT_TIMEOUT_MS, runGitCommand } from './run-git-command.js';
+import { literalPathspecBatches } from './git-command-helpers.js';
 import { confirmClaim } from '../claim.js';
 
 /**
@@ -18,8 +19,9 @@ export function resolveWorkingTreePath(storageRoot: string, projectId: ProjectId
 
 /**
  * How old a git lock file must be before {@link recoverInterruptedGitState} treats it as abandoned.
- * Every `git` process this worker spawns is killed at {@link DEFAULT_TIMEOUT_MS}, so a lock older
- * than twice that has no living owner; a younger one may belong to a concurrent read-only call (a
+ * A lock is held only while git writes its own files. Commands that only do that are killed at
+ * {@link DEFAULT_TIMEOUT_MS}, and a transfer, which may take much longer, locks refs only to store what it
+ * has already received. So a lock older than twice that limit has no living owner; a younger one may belong to a concurrent read-only call (a
  * `git status` refreshing the index) and is left alone — the job then fails on it and is retryable,
  * which is safer than pulling a lock out from under a live process.
  */
@@ -63,6 +65,76 @@ export const PROJECT_CONTENT_PATHSPECS: readonly string[] = [
  */
 export async function stageAllProjectContent(cwd: string, indexFile?: string): Promise<void> {
   await runGitCommand(cwd, { command: 'add', flags: ['-A'], positionals: PROJECT_CONTENT_PATHSPECS, indexFile });
+}
+
+/** Which of `paths` are ignored and not tracked, so that `git add` refuses them. */
+async function listIgnoredUntracked(cwd: string, paths: readonly string[], indexFile?: string): Promise<Set<string>> {
+  const ignored = new Set<string>();
+  for (const pathspecs of literalPathspecBatches(paths)) {
+    const { stdout } = await runGitCommand(cwd, {
+      command: 'ls-files',
+      flags: ['--others', '--ignored', '--exclude-standard', '-z'],
+      positionals: pathspecs,
+      indexFile,
+    });
+    for (const entry of stdout.split('\0')) if (entry.length > 0) ignored.add(entry);
+  }
+  return ignored;
+}
+
+/**
+ * Stages files that were just written from an open document's live text. A file the repository ignores
+ * stays what it is, written but not tracked: somebody having it open does not make it part of a commit.
+ *
+ * @param cwd - The project's working tree.
+ * @param paths - The files, project-relative.
+ * @param indexFile - The index to stage into; the project's own one when left out.
+ * @throws {GitProcessError} If `git add` fails.
+ */
+export async function stageFlushedFiles(cwd: string, paths: readonly string[], indexFile?: string): Promise<void> {
+  if (paths.length === 0) return;
+  const ignored = await listIgnoredUntracked(cwd, paths, indexFile);
+  for (const pathspecs of literalPathspecBatches(paths.filter((entry) => !ignored.has(entry)))) {
+    await runGitCommand(cwd, { command: 'add', positionals: pathspecs, indexFile });
+  }
+}
+
+/**
+ * Stages the ignored files of the project that `tree` holds as well.
+ *
+ * To git an ignored file is expendable: a merge or checkout would silently replace one that arrives.
+ * Known to the index, it is uncommitted work like any other, so it is shelved, merged with what arrives
+ * and given back by an undo.
+ *
+ * @param cwd - The project's working tree.
+ * @param tree - The commit or tree to look for the project's ignored files in.
+ * @param options - Where and how to stage them.
+ * @param options.indexFile - The index to stage into; the project's own one when left out.
+ * @param options.intentOnly - Whether only to record that they will be added, so that they do not count as staged.
+ * @throws {GitProcessError} If a `git` step fails.
+ */
+export async function stageIgnoredFilesOf(
+  cwd: string,
+  tree: string,
+  options: { readonly indexFile?: string; readonly intentOnly?: boolean } = {},
+): Promise<void> {
+  const { indexFile } = options;
+  // What the index lacks and the tree has.
+  const { stdout } = await runGitCommand(cwd, {
+    command: 'diff',
+    flags: ['--cached', '--name-only', '--no-renames', '--diff-filter=D', '-z'],
+    positionals: [tree, '--'],
+    indexFile,
+  });
+  const present: string[] = [];
+  for (const entry of stdout.split('\0')) {
+    if (entry.length > 0 && (await pathExists(path.join(cwd, entry)))) present.push(entry);
+  }
+  const ignored = present.length === 0 ? [] : [...(await listIgnoredUntracked(cwd, present, indexFile))];
+  const flags = options.intentOnly === true ? ['--force', '--intent-to-add'] : ['--force'];
+  for (const pathspecs of literalPathspecBatches(ignored)) {
+    await runGitCommand(cwd, { command: 'add', flags, positionals: pathspecs, indexFile });
+  }
 }
 
 /**

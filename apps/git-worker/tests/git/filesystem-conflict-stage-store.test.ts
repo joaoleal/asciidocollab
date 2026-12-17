@@ -24,6 +24,19 @@ describe('FilesystemConflictStageStore', () => {
     expect(await store.readSnapshot(OPERATION_A)).toEqual({ success: true, value: snapshot });
   });
 
+  it('forgets a side that a later write of the same file no longer has', async () => {
+    const { store } = await createStore();
+    const base = Buffer.from('base');
+    await store.writeStages(OPERATION_A, 'a.adoc', { base, ours: Buffer.from('mine'), theirs: Buffer.from('theirs'), isBinary: false });
+
+    await store.writeStages(OPERATION_A, 'a.adoc', { base, ours: Buffer.from('mine'), theirs: null, isBinary: false });
+
+    expect(await store.readStages(OPERATION_A, 'a.adoc')).toEqual({
+      success: true,
+      value: { base, ours: Buffer.from('mine'), theirs: null, isBinary: false },
+    });
+  });
+
   it('round-trips a snapshot carrying a wipCommit (the never-lose-work backup handle)', async () => {
     const { store } = await createStore();
     const snapshot = { preOpHead: 'a'.repeat(40), branch: 'main', wipCommit: 'b'.repeat(40) };

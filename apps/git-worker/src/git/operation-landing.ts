@@ -13,7 +13,7 @@ import { BACKUP_REF_PREFIX } from './backup-references.js';
 import { answerConflicts, combineCommits, readTreeEntries, replaceInTree, type TreeEntry } from './combined-merge.js';
 import { holdsOnlyContentOf, landContentTree } from './content-landing.js';
 import { listChangedPaths, readProjectContentTree, resolveTree, resolveTreeOrNull } from './content-trees.js';
-import { SERVICE_COMMIT_IDENTITY, literalPathspecBatches, readRevParseAnswer, staysInsideWorkingTree } from './git-command-helpers.js';
+import { SERVICE_COMMIT_IDENTITY, literalPathspecBatches, readCurrentBranch, readRevParseAnswer, staysInsideWorkingTree } from './git-command-helpers.js';
 import { computeMergeChanges } from './merge-changes.js';
 import { pathExists, recoverInterruptedGitState } from './working-tree.js';
 import { runGitCommand } from './run-git-command.js';
@@ -74,13 +74,6 @@ async function revision(cwd: string, name: string): Promise<string> {
   return readRevParseAnswer(stdout);
 }
 
-/** The branch `HEAD` is on, or null when it is detached. */
-async function checkedOutBranch(cwd: string): Promise<string | null> {
-  const { stdout } = await runGitCommand(cwd, { command: 'rev-parse', flags: ['--abbrev-ref', 'HEAD'] });
-  const name = readRevParseAnswer(stdout);
-  return name.length > 0 && name !== 'HEAD' ? name : null;
-}
-
 async function commitTree(
   cwd: string,
   tree: string,
@@ -138,7 +131,7 @@ async function land(
     await runGitCommand(cwd, { command: 'reset', positionals: [result.contentTree, '--', ...pathspecs] });
   }
 
-  const contentTree = await readProjectContentTree(cwd);
+  const contentTree = await readProjectContentTree(cwd, [before, result.contentTree]);
   if (store && contentTree !== result.contentTree && (await onlyIgnoresMore(cwd, result.contentTree, contentTree))) {
     await store.writeSnapshot(operationId, { ...snapshot, result: { ...result, contentTree } });
   }
@@ -212,7 +205,7 @@ export async function rollBack(
 
 /** What leads from the result of an operation that was taken back to the project's present content. */
 async function changesBackFrom(cwd: string, takenBackTree: string): Promise<readonly GitMergeFileChange[]> {
-  return computeMergeChanges(cwd, takenBackTree, await readProjectContentTree(cwd));
+  return computeMergeChanges(cwd, takenBackTree, await readProjectContentTree(cwd, [takenBackTree]));
 }
 
 /**
@@ -349,8 +342,9 @@ export async function finishOrAsk(
   const { cwd, operationId, store } = context;
   for (let attempt = 1; attempt <= CONTENT_SETTLING_ATTEMPTS; attempt += 1) {
     const head = await revision(cwd, 'HEAD');
-    const sourceBranch = incoming.kind === 'switch' ? await checkedOutBranch(cwd) : null;
-    const work = await captureWorkInProgress(cwd, head, []);
+    const sourceBranch = incoming.kind === 'switch' ? await readCurrentBranch(cwd) : null;
+    const reference = incoming.kind === 'switch' ? `refs/heads/${incoming.branch}` : `refs/remotes/origin/${incoming.branch}`;
+    const work = await captureWorkInProgress(cwd, head, [], reference);
     await runGitCommand(cwd, {
       command: 'update-ref',
       positionals: [`${BACKUP_REF_PREFIX}${operationId.value}`, work?.commit ?? head],
@@ -371,7 +365,8 @@ export async function finishOrAsk(
     }
 
     // Somebody's save since the work was captured would otherwise be missing from the result.
-    if ((await readProjectContentTree(cwd)) !== (work?.tree ?? (await resolveTree(cwd, head)))) continue;
+    const captured = work?.tree ?? (await resolveTree(cwd, head));
+    if ((await readProjectContentTree(cwd, [captured])) !== captured) continue;
     const recorded = await store?.writeSnapshot(operationId, { ...prior, result: combination.result });
     if (recorded && !recorded.success) throw new Error('The result of the operation could not be recorded.');
     try {

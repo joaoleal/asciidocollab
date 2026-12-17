@@ -5,7 +5,7 @@ import { BACKUP_REF_PREFIX } from './backup-references.js';
 import { listChangedPaths, readProjectContentTree, resolveTree, resolveTreeOrNull, withIndexCopy, writeIndexTree } from './content-trees.js';
 import { SERVICE_COMMIT_IDENTITY, literalPathspecBatches, readRevParseAnswer } from './git-command-helpers.js';
 import { runGitCommand } from './run-git-command.js';
-import { hasUnmergedEntries, stageAllProjectContent } from './working-tree.js';
+import { hasUnmergedEntries, stageAllProjectContent, stageFlushedFiles, stageIgnoredFilesOf } from './working-tree.js';
 import { confirmClaim } from '../claim.js';
 
 /** Subject of the index commit a {@link WorkInProgress} records — never on any branch. */
@@ -42,6 +42,8 @@ export interface WorkInProgress {
  * @param cwd - The project's working tree.
  * @param head - The pre-operation `HEAD` the work sits on.
  * @param flush - Live text of the open documents, written over their files first.
+ * @param incoming - What is about to be merged or checked out, so that ignored files it would replace are
+ *   shelved as well.
  * @returns The shelved work, or null when the project held no uncommitted work at all.
  * @throws {GitProcessError} If any `git` step fails.
  */
@@ -49,14 +51,16 @@ export async function captureWorkInProgress(
   cwd: string,
   head: string,
   flush: readonly { readonly path: string; readonly content: string }[],
+  incoming?: string,
 ): Promise<WorkInProgress | null> {
+  if (incoming !== undefined) await stageIgnoredFilesOf(cwd, incoming, { intentOnly: true });
   const indexTree = await writeIndexTree(cwd);
   const tree = await withIndexCopy(cwd, async (indexFile) => {
     for (const entry of flush) {
       await confirmClaim();
       await writeFile(path.join(cwd, entry.path), entry.content, 'utf8');
-      await runGitCommand(cwd, { command: 'add', positionals: [entry.path], indexFile });
     }
+    await stageFlushedFiles(cwd, flush.map((entry) => entry.path), indexFile);
     await stageAllProjectContent(cwd, indexFile);
     return writeIndexTree(cwd, indexFile);
   });
@@ -169,7 +173,7 @@ export async function recoverWorkOfInterruptedAttempt(cwd: string, operationId: 
   const { stdout: subject } = await runGitCommand(cwd, { command: 'log', flags: ['-1', '--format=%s'], positionals: [pinned] });
   if (subject.trim() !== WORK_IN_PROGRESS_MESSAGE) return;
 
-  const content = await readProjectContentTree(cwd);
+  const content = await readProjectContentTree(cwd, [pinned]);
   if (content !== (await resolveTree(cwd, 'HEAD')) || content === (await resolveTree(cwd, pinned))) return;
 
   const { stdout: baseOutput } = await runGitCommand(cwd, {

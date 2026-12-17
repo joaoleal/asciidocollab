@@ -186,14 +186,15 @@ export class FilesystemConflictStageStore implements ConflictStageStore {
       // A null side (base absent = add/add; ours/theirs absent = that side deleted the file in a
       // modify/delete conflict) is persisted by writing NO file for it, exactly as a null base is —
       // so absence (null) round-trips back distinctly from a real empty-ish payload (`''`).
-      if (stages.base !== null) {
-        await writeFile(path.join(directory, BASE_FILE_NAME), stages.base);
-      }
-      if (stages.ours !== null) {
-        await writeFile(path.join(directory, OURS_FILE_NAME), stages.ours);
-      }
-      if (stages.theirs !== null) {
-        await writeFile(path.join(directory, THEIRS_FILE_NAME), stages.theirs);
+      // One left from an earlier recording of the same conflict goes, or it would count as that side.
+      const sides = [
+        [BASE_FILE_NAME, stages.base],
+        [OURS_FILE_NAME, stages.ours],
+        [THEIRS_FILE_NAME, stages.theirs],
+      ] as const;
+      for (const [name, content] of sides) {
+        const file = path.join(directory, name);
+        await (content === null ? rm(file, { force: true }) : writeFile(file, content));
       }
       return { success: true, value: undefined };
     } catch {

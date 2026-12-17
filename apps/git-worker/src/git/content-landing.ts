@@ -35,7 +35,7 @@ async function removeFile(cwd: string, filePath: string): Promise<void> {
  * @throws {GitProcessError} If a `git` step fails.
  */
 export async function landContentTree(cwd: string, known: readonly string[], to: string): Promise<void> {
-  const present = await readProjectContentTree(cwd);
+  const present = await readProjectContentTree(cwd, [...new Set([...known, to])]);
   if (present === to) return;
   const presentEntries = await readTreeEntries(cwd, present);
   const targetEntries = await readTreeEntries(cwd, to);
@@ -65,7 +65,7 @@ export async function landContentTree(cwd: string, known: readonly string[], to:
  * @throws {GitProcessError} If a `git` step fails.
  */
 export async function holdsOnlyContentOf(cwd: string, from: string, to: string): Promise<boolean> {
-  const present = await readTreeEntries(cwd, await readProjectContentTree(cwd));
+  const present = await readTreeEntries(cwd, await readProjectContentTree(cwd, [from, to]));
   const before = await readTreeEntries(cwd, from);
   const after = await readTreeEntries(cwd, to);
   const changed = await listChangedPaths(cwd, from, to);
