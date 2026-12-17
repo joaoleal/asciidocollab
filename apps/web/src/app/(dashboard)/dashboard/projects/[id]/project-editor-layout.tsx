@@ -50,6 +50,7 @@ import { useEditorRenderPipeline } from './use-editor-render-pipeline';
 import { GitToolbar } from './git-toolbar';
 import { GitDialogs } from './git-dialogs';
 import { EditorStatusBanners } from './editor-status-banners';
+import { LineBreakRecoveryNotice } from '@/components/editor/line-break-recovery-notice';
 
 
 interface ProjectEditorLayoutProperties {
@@ -533,6 +534,7 @@ export function ProjectEditorLayout({
       )}
 
       <EditorStatusBanners git={git} pipeline={pipeline} />
+      <LineBreakRecoveryNotice projectId={projectId} canEdit={canModifyFiles} gitConnected={git.gitConnected} />
 
       {/* Body: sidebar + content + preview */}
       <div className="flex flex-1 overflow-hidden">

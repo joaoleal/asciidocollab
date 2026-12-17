@@ -47,6 +47,18 @@ jest.mock('@/hooks/use-pdf-preview', () => ({
 jest.mock('@/components/pdf-preview-panel', () => ({
   PdfPreviewPanel: () => <div data-testid="pdf-preview-panel-mock" />,
 }));
+// The notice of files to check after the line break fault reads its own list from the server; its
+// behaviour is tested on its own. Here it only has to be mounted with the project and the user's rights.
+jest.mock('@/components/editor/line-break-recovery-notice', () => ({
+  LineBreakRecoveryNotice: (properties: { projectId: string; canEdit: boolean; gitConnected: boolean }) => (
+    <div
+      data-testid="line-break-recovery-notice-mock"
+      data-project-id={properties.projectId}
+      data-can-edit={String(properties.canEdit)}
+      data-git-connected={String(properties.gitConnected)}
+    />
+  ),
+}));
 
 // Stub the file tree so it doesn't fetch on its own.
 jest.mock('@/components/file-tree/file-tree', () => ({

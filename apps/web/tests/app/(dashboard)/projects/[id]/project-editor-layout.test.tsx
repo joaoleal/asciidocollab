@@ -46,6 +46,18 @@ jest.mock('@/hooks/use-pdf-preview', () => ({
 jest.mock('@/components/pdf-preview-panel', () => ({
   PdfPreviewPanel: () => <div data-testid="pdf-preview-panel-mock" />,
 }));
+// The notice of files to check after the line break fault reads its own list from the server; its
+// behaviour is tested on its own. Here it only has to be mounted with the project and the user's rights.
+jest.mock('@/components/editor/line-break-recovery-notice', () => ({
+  LineBreakRecoveryNotice: (properties: { projectId: string; canEdit: boolean; gitConnected: boolean }) => (
+    <div
+      data-testid="line-break-recovery-notice-mock"
+      data-project-id={properties.projectId}
+      data-can-edit={String(properties.canEdit)}
+      data-git-connected={String(properties.gitConnected)}
+    />
+  ),
+}));
 
 // Mock the AsciiDocEditor so tests don't depend on CodeMirror/Lezer.
 // jest.fn() wrapper lets tests inspect the props passed to the editor (e.g., onChange).
@@ -202,6 +214,15 @@ describe('ProjectEditorLayout', () => {
     mockClearLastSelection.mockReset();
     mockUseProjectSymbolIndex.mockReturnValue({ index: null, getIndex: () => null });
     pdfPreviewCalls.length = 0;
+  });
+
+  test('asks the user to check files the line break fault may have damaged, with their right to change files', () => {
+    render(<ProjectEditorLayout {...defaultProps} canModifyFiles={false} />);
+
+    const notice = screen.getByTestId('line-break-recovery-notice-mock');
+    expect(notice).toHaveAttribute('data-project-id', 'p1');
+    expect(notice).toHaveAttribute('data-can-edit', 'false');
+    expect(notice).toHaveAttribute('data-git-connected', 'false');
   });
 
   describe('the document preview only renders documents', () => {
