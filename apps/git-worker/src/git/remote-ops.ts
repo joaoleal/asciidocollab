@@ -46,17 +46,19 @@ import { parseLsRemoteBranches } from './output-parsers.js';
 import { BACKUP_REF_PREFIX } from './backup-references.js';
 import { declaresLfsFilter } from './lfs-pointer.js';
 import { writeManagedGitignore } from './managed-gitignore.js';
+import {
+  adoptBranchForPublishing,
+  commitProjectFiles,
+  isAlreadyPublished,
+  readCurrentBranch,
+  rememberRepositoryState,
+  type RepositoryState,
+} from './publishable-history.js';
 import { measureWorkingTreeSizeBytes, repoSizeExceedsLimit } from './repo-size.js';
 import { GitProcessError, runGitCommand } from './run-git-command.js';
 import { resolveWorkingTreePath } from './working-tree.js';
 
-/**
- * The commit message recorded for {@link RealGitCommandRunner.initializeAndPublish}'s initial
- * commit — the first commit an existing, previously non-git project ever gets.
- */
-const INITIAL_COMMIT_MESSAGE = 'Initial commit';
-
-/** The branch {@link RealGitCommandRunner.initializeAndPublish} publishes under when `input.branch` is omitted. */
+/** The branch {@link RealGitCommandRunner.initializeAndPublish} publishes a project without history under when `input.branch` is omitted. */
 const DEFAULT_INITIALIZE_BRANCH = 'main';
 
 /**
@@ -382,6 +384,28 @@ async function listRemoteReferences(
   } finally {
     await rm(scratchDirectory, { recursive: true, force: true });
   }
+}
+
+/**
+ * Notes locally what a publish just put on the remote: `origin` names it, with none of a previous
+ * remote's branches left, and `origin/<branch>` is at the published commit, so the project reads as up
+ * to date at once instead of only after the next background fetch. The publish itself is done, so a
+ * failure to note it is not one: the next fetch corrects the refs.
+ */
+async function recordPublishedBranch(
+  cwd: string,
+  branch: string,
+  remoteUrl: string,
+): Promise<{ success: true; value: GitInitializeOutcome }> {
+  const { stdout } = await runGitCommand(cwd, { command: 'rev-parse', positionals: [`refs/heads/${branch}`] });
+  const headCommit = readRevParseAnswer(stdout);
+  await runGitCommand(cwd, { command: 'remote', flags: ['remove', 'origin'] }).catch(() => undefined);
+  await runGitCommand(cwd, { command: 'remote', flags: ['add', 'origin'], positionals: [remoteUrl] }).catch(() => undefined);
+  await runGitCommand(cwd, {
+    command: 'update-ref',
+    positionals: [`refs/remotes/origin/${branch}`, headCommit],
+  }).catch(() => undefined);
+  return { success: true, value: { headCommit, defaultBranch: branch } };
 }
 
 /**
@@ -735,50 +759,34 @@ export class RemoteOps {
   }
 
   /**
-   * Initializes git on an existing, previously non-git project's real working tree and publishes
-   * it to a fresh, empty remote. This is the atomic init → remote-add → initial-commit → push
-   * sequence this port's JSDoc documents.
+   * Publishes a project to a fresh, empty remote, with the history it has or, when it has none, with
+   * a first commit of its files. All of it runs in the project's OWN working tree.
    *
-   * Ordering (all against `resolveWorkingTreePath(this.storageRoot, projectId)` — the project's
-   * OWN working tree, never a scratch directory: its files already exist, having never been
-   * git-managed before this call):
-   * 1. {@link RemoteOps.assertRemoteAllowed} Gates the whole call before any network attempt.
-   * 2. `git ls-remote <input.remoteUrl>`, authenticated out-of-band exactly like
-   *    {@link RemoteOps.clone}, checks whether the remote already has any ref/commit. Any output at
-   *    all means the remote is non-empty: this returns {@link RemoteAlreadyInitializedError}
-   *    immediately, WITHOUT running `git init` or touching the working tree in any way — a non-empty
-   *    remote is never overwritten.
-   * 3. `git init -b <branch>` (`input.branch`, defaulting to `'main'`) creates the local repository
-   *    with the published branch already checked out, so the branch this call returns as
-   *    `defaultBranch` is exactly the one `git init` created — no separate rename/symbolic-ref step
-   *    is needed.
-   * 4. `git remote add origin <input.remoteUrl>` wires the remote — the URL as a positional after
-   *    `--end-of-options`, with NO credential in this step (mirrors the port's documented contract).
-   * 5. {@link writeManagedGitignore} Writes the working tree's managed `.gitignore` — the internal
-   *    platform entries (`.collab/`, `*.tmp`) PLUS the project's own persisted `gitIgnorePatterns`,
-   *    read through {@link RemoteOps.readProjectIgnorePatterns} — so everything that must not be
-   *    tracked is excluded BEFORE anything is staged: this call is the only thing that provisions
-   *    that file, since nothing else runs before it on a previously non-git project.
-   * 6. `git add -A` stages every file currently in the working tree. `git add -A` never stages an
-   *    ignored path, so the `.gitignore` just written is what keeps `.collab/` and `*.tmp` out of
-   *    the initial commit, with no additional pathspec exclusion needed here.
-   * 7. `git commit` records the initial commit under `input.author`: the user who published
-   *    the project.
-   * 8. `git push` publishes that commit to `origin`/`input.branch`, authenticated out-of-band
-   *    exactly like {@link RemoteOps.push}.
+   * 1. {@link RemoteOps.assertRemoteAllowed} gates the call before any network attempt.
+   * 2. `git ls-remote`, authenticated out-of-band, tells whether the remote already has any ref. If it
+   *    does, this returns {@link RemoteAlreadyInitializedError} without touching anything: a remote is
+   *    never overwritten. The one exception is a remote that holds exactly the branch this project
+   *    would push, at the same commit, which is what a worker that stopped right after its push
+   *    leaves behind: that publish is completed instead.
+   * 3. A project without a repository gets one. A project that has one — it was connected before, and
+   *    disconnecting leaves its history in place — keeps it, and goes to the branch to publish
+   *    without a file being written (see {@link adoptBranchForPublishing}).
+   * 4. {@link writeManagedGitignore} writes the internal platform entries (`.collab/`, `*.tmp`) and the
+   *    project's own `gitIgnorePatterns` BEFORE anything is staged, so neither is ever committed.
+   * 5. Whatever the branch does not hold yet is committed under `input.author`.
+   * 6. The branch is pushed, authenticated out-of-band exactly like {@link RemoteOps.push}.
    *
-   * All-or-nothing: any failure from step 3 onward removes the working tree's `.git` directory
-   * (never its actual files) before returning, so a failed publish leaves the project exactly as
-   * non-git as it was before this call, ready for a clean retry. A failure in step 2 needs no such
-   * cleanup — nothing was created yet.
+   * A failure in steps 3 to 6 puts the repository back as it was: one this call created is removed, one
+   * that was there before gets its branch, `HEAD` and index back. Nothing else may ever remove `.git`:
+   * it holds commits, undo points and large files that exist nowhere else.
    *
-   * @param projectId - The project whose working tree to initialize and publish.
+   * @param projectId - The project to publish.
    * @param input - The remote URL, the plaintext token to authenticate with, the branch to publish
-   *   under (defaults to `'main'`), and the initial commit's author.
-   * @returns The initial commit's hash and the branch it was published under; a
-   *   {@link RemoteAlreadyInitializedError} when the remote already has commits, a
-   *   {@link RepositoryUnreachableError}/{@link AuthenticationFailedError} on the same terms as
-   *   {@link RemoteOps.checkRemoteAccess}, or a {@link GitCommandFailedError} for any other failure.
+   *   under (defaults to the branch the project is on, or `'main'`), and the author of the commit.
+   * @returns The published commit and its branch; a {@link RemoteAlreadyInitializedError} when the
+   *   remote already has commits, a {@link RepositoryUnreachableError}/{@link AuthenticationFailedError}
+   *   on the same terms as {@link RemoteOps.checkRemoteAccess}, or a {@link GitCommandFailedError} for
+   *   any other failure.
    */
   async initializeAndPublish(
     projectId: ProjectId,
@@ -798,39 +806,37 @@ export class RemoteOps {
       return { success: false, error: new GitCommandFailedError('The project could not be initialized and published.') };
     }
 
+    const hadRepository = await pathExists(path.join(cwd, '.git'));
+    const branch =
+      input.branch ?? (hadRepository ? await readCurrentBranch(cwd) : null) ?? DEFAULT_INITIALIZE_BRANCH;
+
     try {
       const listed = await listRemoteReferences({ ...input, admitted });
       if (listed.trim().length > 0) {
-        return { success: false, error: new RemoteAlreadyInitializedError() };
+        if (!hadRepository || !(await isAlreadyPublished(cwd, branch, listed))) {
+          return { success: false, error: new RemoteAlreadyInitializedError() };
+        }
+        return await recordPublishedBranch(cwd, branch, input.remoteUrl);
       }
     } catch (error) {
       return { success: false, error: toRemoteAccessFailure(error) };
     }
 
-    const branch = input.branch ?? DEFAULT_INITIALIZE_BRANCH;
-
+    let previous: RepositoryState | null = null;
     try {
-      await runGitCommand(cwd, { command: 'init', flags: ['-b', branch] });
-      await runGitCommand(cwd, {
-        command: 'remote',
-        flags: ['add', 'origin'],
-        positionals: [input.remoteUrl],
-      });
-      // The security-critical job here is excluding the internal `.collab/`/`*.tmp` entries before
-      // the very first `git add -A` ever runs on this tree — but the owner's OWN patterns matter just
-      // as much: `PUT /api/projects/:id/git-ignore-patterns` persists them precisely so the worker
-      // merges them into this file, and publishing without them would commit and push the very paths
-      // the owner excluded. This port's `input` carries none (it is domain-owned and describes the
-      // remote), so they are read from the project row itself — the same route every other project
-      // field reaches the worker by. An UNKNOWN read (no repository injected) yields `undefined`,
-      // which preserves any user block already in the file rather than rewriting it empty.
+      // On a repository that exists this only adds what is missing from it.
+      await runGitCommand(cwd, { command: 'init', flags: ['-q', '-b', branch] });
+      if (hadRepository) {
+        previous = await rememberRepositoryState(cwd, branch);
+        await adoptBranchForPublishing(cwd, branch);
+      }
+      // The internal `.collab/`/`*.tmp` entries must be excluded before the first `git add -A` ever runs
+      // on this tree, and so must the owner's OWN patterns, or publishing would push the very paths the
+      // owner excluded. `input` describes the remote only, so they are read from the project row. An
+      // UNKNOWN read (no repository injected) yields `undefined`, which preserves any user block already
+      // in the file rather than rewriting it empty.
       await writeManagedGitignore(cwd, await this.readProjectIgnorePatterns(projectId));
-      await runGitCommand(cwd, { command: 'add', flags: ['-A'] });
-      await runGitCommand(cwd, {
-        command: 'commit',
-        flags: ['-m', INITIAL_COMMIT_MESSAGE],
-        identity: input.author,
-      });
+      await commitProjectFiles(cwd, input.author);
       // The `pre-push` hook git-lfs installs uploads the large files the pushed commits reference.
       await admitted.withLargeFiles(input, (config) =>
         runGitCommand(cwd, {
@@ -840,35 +846,14 @@ export class RemoteOps {
           credential: { username: input.username, token: input.token },
         }),
       );
-
-      // A successful `git push <url> <branch>` uploads the commit but does not create a
-      // remote-tracking ref, so the behind-ahead read (which compares against
-      // refs/remotes/origin/<branch>) has nothing to resolve until the periodic background
-      // fetch first runs. Create it now — right after publish, origin/<branch> is exactly
-      // HEAD — so the ahead/behind count (and the Push affordance keyed on it) is correct
-      // from the moment the repository is connected, with no extra network round-trip. This
-      // is kept OUTSIDE the try block that maps a failure to a `.git` teardown below, and its
-      // own failure is deliberately swallowed: the push itself already succeeded, so a
-      // failure to create a purely local convenience ref must never brick an already-published
-      // repository — the next background fetch will reconcile the ref regardless.
-      try {
-        await runGitCommand(cwd, {
-          command: 'update-ref',
-          positionals: [`refs/remotes/origin/${branch}`, 'HEAD'],
-        });
-      } catch {
-        // Intentionally ignored — see the note above; the push is already durably successful.
-      }
-
-      const headCommitOutput = await runGitCommand(cwd, { command: 'rev-parse', flags: ['HEAD'] });
-      return {
-        success: true,
-        value: { headCommit: readRevParseAnswer(headCommitOutput.stdout), defaultBranch: branch },
-      };
     } catch (error) {
-      await rm(path.join(cwd, '.git'), { recursive: true, force: true });
+      if (!hadRepository) await rm(path.join(cwd, '.git'), { recursive: true, force: true });
+      await previous?.restore().catch(() => undefined);
       return { success: false, error: toInitializeFailure(error) };
+    } finally {
+      await previous?.release();
     }
+    return recordPublishedBranch(cwd, branch, input.remoteUrl);
   }
 
   /**

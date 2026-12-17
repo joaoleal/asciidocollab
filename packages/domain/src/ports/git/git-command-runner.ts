@@ -691,23 +691,23 @@ export interface GitRemotePort {
    *    `git init`, no working-tree mutation — and return {@link RemoteAlreadyInitializedError}. A
    *    non-empty remote must never be overwritten; the caller is expected to guide the user to
    *    import/pull that remote's existing history instead.
-   * 2. Otherwise: `git init` the project's own working tree (not a scratch directory — this project
-   *    was never git-managed before this call).
-   * 3. `git remote add origin <input.remoteUrl>` (no credential in this step — the URL alone).
-   * 4. Stage and commit every file currently in the working tree as the project's initial commit,
-   *    authored by `input.author`.
-   * 5. `git push` that commit to `input.branch` (defaulting to the project's current branch, or
-   *    `'main'` when that too is unset), authenticating out-of-band with `input.token` — never via
-   *    argv, config, or logs, the same convention {@link clone} and {@link push} follow.
+   *    The one exception is a remote holding exactly what this call would publish, left by a run that
+   *    stopped right after its push: that run is completed.
+   * 2. Otherwise: `git init` the project's own working tree when it has no repository. One that is
+   *    there already (disconnecting a project leaves its history in place) is kept and published.
+   * 3. Commit every file the branch does not hold yet, authored by `input.author`.
+   * 4. `git push` the branch `input.branch` (defaulting to the project's current branch, or `'main'`
+   *    when it has none), authenticating out-of-band with `input.token` — never via argv, config, or
+   *    logs, the same convention {@link clone} and {@link push} follow.
+   * 5. Point `origin` at `input.remoteUrl` (the URL alone, never a credential).
    *
-   * On ANY failure at step 2 or later, the adapter leaves nothing half-published (no lingering
-   * `origin` remote pointed at a repository this call did not finish publishing to); this is the
-   * adapter's own responsibility, not something the caller can undo from the outside.
+   * On ANY failure from step 2 on, the adapter puts the repository back as it found it: it removes one
+   * it created, and NEVER one that was there before, whose commits may exist nowhere else.
    *
    * @param projectId - The project whose working tree to initialize and publish.
    * @param input - The remote URL, the plaintext token to authenticate with, the branch to publish
-   *   under, and the initial commit's author.
-   * @returns The initial commit's hash and the branch it was published under; a
+   *   under, and the commit's author.
+   * @returns The published commit's hash and the branch it was published under; a
    *   {@link RemoteAlreadyInitializedError} when the remote already has commits, a
    *   {@link RepositoryUnreachableError}/{@link AuthenticationFailedError} on the same terms as
    *   {@link checkRemoteAccess}, or a {@link GitCommandFailedError} for any other failure.

@@ -1,11 +1,17 @@
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
-import { writeFile } from 'node:fs/promises';
+import { access, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ProjectId } from '@asciidocollab/domain';
 import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
 import { type HostAddressResolver } from '../../src/git/egress-allowlist.js';
-import { createTemporaryBareRemote, createTemporaryStorageRootWithUninitializedProject } from '../helpers/temporary-git-repo.js';
+import {
+  commitAll,
+  createTemporaryBareRemote,
+  createTemporaryReadOnlyBareRemote,
+  createTemporaryStorageRootWithProject,
+  createTemporaryStorageRootWithUninitializedProject,
+} from '../helpers/temporary-git-repo.js';
 import { startGitHttpServer, type GitHttpServer } from '../helpers/git-http-server.js';
 import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
 import { COMMIT_AUTHOR } from '../helpers/commit-author.js';
@@ -104,5 +110,134 @@ describe('RealGitCommandRunner.initializeAndPublish (real git, real served remot
     // after publish the pushed HEAD is exactly origin/main, so the truthful count is 0/0.
     const behindAhead = await runner.getBehindAhead(projectId, 'main');
     expect(behindAhead).toEqual({ success: true, value: { behind: 0, ahead: 0, published: true } });
+  });
+});
+
+describe('RealGitCommandRunner.initializeAndPublish of a project that was connected before', () => {
+  const PROJECT_ID = ProjectId.create('550e8400-e29b-41d4-a716-446655440079');
+  const UNDO_REFERENCE = 'refs/adc/undo/550e8400-e29b-41d4-a716-446655440179';
+  let server: GitHttpServer | null = null;
+
+  afterEach(async () => {
+    await server?.close();
+    server = null;
+  });
+
+  async function git(cwd: string, ...parameters: string[]): Promise<string> {
+    const { stdout } = await execFile('git', parameters, { cwd });
+    return stdout.trim();
+  }
+
+  /** A project with two commits, an undo point, a previous remote, one staged and one unstaged change. */
+  async function connectedBefore(remote: string) {
+    const storageRoot = await createTemporaryStorageRootWithProject(PROJECT_ID.value);
+    const cwd = path.join(storageRoot, PROJECT_ID.value);
+    await writeFile(path.join(cwd, 'document.adoc'), '= One\n');
+    await commitAll(cwd, 'first');
+    await git(cwd, 'update-ref', UNDO_REFERENCE, 'HEAD');
+    await writeFile(path.join(cwd, 'document.adoc'), '= Two\n');
+    await commitAll(cwd, 'second');
+    await git(cwd, 'remote', 'add', 'origin', 'https://old.example.com/handbook.git');
+    await git(cwd, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await git(cwd, 'update-ref', 'refs/remotes/origin/old-topic', 'HEAD');
+    await writeFile(path.join(cwd, 'document.adoc'), '= Three\n');
+    await git(cwd, 'add', 'document.adoc');
+    await writeFile(path.join(cwd, 'notes.adoc'), 'not committed\n');
+
+    server = await startGitHttpServer({
+      projectRoot: path.join(remote, '..'),
+      requireAuth: { username: USERNAME, password: TOKEN },
+    });
+    const runner = new RealGitCommandRunner(storageRoot, [LOOPBACK_HOST], resolveToPublicAddress);
+    const remoteUrl = `${server.url}/repo.git`;
+    const publish = (branch?: string) =>
+      runner.initializeAndPublish(PROJECT_ID, { author: COMMIT_AUTHOR, remoteUrl, token: TOKEN, username: USERNAME, branch });
+    return { cwd, publish, remoteUrl, secondCommit: await git(cwd, 'rev-parse', 'HEAD') };
+  }
+
+  it('keeps the whole history when the push fails', async () => {
+    const { cwd, publish, secondCommit } = await connectedBefore(await createTemporaryReadOnlyBareRemote());
+    const referencesBefore = await git(cwd, 'for-each-ref');
+    const statusBefore = await git(cwd, 'status', '--porcelain', '--', 'document.adoc', 'notes.adoc');
+
+    const result = await publish('published');
+
+    expect(result.success).toBe(false);
+    await expect(access(path.join(cwd, '.git'))).resolves.toBeUndefined();
+    expect(await git(cwd, 'for-each-ref')).toBe(referencesBefore);
+    expect(await git(cwd, 'symbolic-ref', 'HEAD')).toBe('refs/heads/main');
+    expect(await git(cwd, 'rev-parse', 'HEAD')).toBe(secondCommit);
+    expect(await git(cwd, 'status', '--porcelain', '--', 'document.adoc', 'notes.adoc')).toBe(statusBefore);
+    expect(await git(cwd, 'remote', 'get-url', 'origin')).toBe('https://old.example.com/handbook.git');
+    expect(await readFile(path.join(cwd, 'document.adoc'), 'utf8')).toBe('= Three\n');
+  });
+
+  it('publishes the history it has, with the files not committed yet on top, and forgets the old remote', async () => {
+    const remote = await createTemporaryBareRemote();
+    const { cwd, publish, remoteUrl, secondCommit } = await connectedBefore(remote);
+
+    const result = await publish('main');
+
+    expect(result).toEqual({
+      success: true,
+      value: { defaultBranch: 'main', headCommit: await git(remote, 'rev-parse', 'main') },
+    });
+    expect(await git(remote, 'rev-parse', 'main~1')).toBe(secondCommit);
+    expect(await git(remote, 'show', 'main:document.adoc')).toBe('= Three');
+    expect(await git(remote, 'show', 'main:notes.adoc')).toBe('not committed');
+    expect(await git(cwd, 'for-each-ref', '--format=%(refname)')).toBe(
+      [UNDO_REFERENCE, 'refs/heads/main', 'refs/remotes/origin/main'].join('\n'),
+    );
+    expect(await git(cwd, 'remote', 'get-url', 'origin')).toBe(remoteUrl);
+    expect(await git(cwd, 'status', '--porcelain')).toBe('');
+  });
+
+  it('publishes under the branch the project is on when none was asked for', async () => {
+    const remote = await createTemporaryBareRemote();
+    const { cwd, publish } = await connectedBefore(remote);
+    await git(cwd, 'symbolic-ref', 'HEAD', 'refs/heads/chapter');
+    await git(cwd, 'update-ref', 'refs/heads/chapter', 'main');
+
+    const result = await publish();
+
+    expect(result).toMatchObject({ success: true, value: { defaultBranch: 'chapter' } });
+    expect(await git(remote, 'for-each-ref', '--format=%(refname)')).toBe('refs/heads/chapter');
+  });
+
+  it('keeps the commits of a branch that went its own way when it is the one published', async () => {
+    const remote = await createTemporaryBareRemote();
+    const { cwd, publish, secondCommit } = await connectedBefore(remote);
+    const ownWork = await git(cwd, '-c', 'user.name=A', '-c', 'user.email=a@example.com', 'commit-tree', 'HEAD~1^{tree}', '-p', 'HEAD~1', '-m', 'own work');
+    await git(cwd, 'update-ref', 'refs/heads/chapter', ownWork);
+
+    const result = await publish('chapter');
+
+    expect(result.success).toBe(true);
+    expect(await git(remote, 'rev-parse', 'chapter~1')).toBe(ownWork);
+    expect(await git(remote, 'show', 'chapter:document.adoc')).toBe('= Three');
+    expect(await git(cwd, 'rev-parse', 'main')).toBe(secondCommit);
+  });
+
+  it('completes a publish whose worker stopped right after the push', async () => {
+    const remote = await createTemporaryBareRemote();
+    const { cwd, publish } = await connectedBefore(remote);
+    const first = await publish('main');
+    await git(cwd, 'update-ref', '-d', 'refs/remotes/origin/main');
+
+    expect(await publish('main')).toEqual(first);
+    expect(await git(cwd, 'rev-parse', 'refs/remotes/origin/main')).toBe(await git(remote, 'rev-parse', 'main'));
+  });
+
+  it('refuses a remote that holds anything else', async () => {
+    const remote = await createTemporaryBareRemote();
+    const { cwd, publish } = await connectedBefore(remote);
+    await publish('main');
+    await git(remote, 'update-ref', 'refs/heads/other', 'main');
+
+    const result = await publish('main');
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error.name).toBe('RemoteAlreadyInitializedError');
+    await expect(access(path.join(cwd, '.git'))).resolves.toBeUndefined();
   });
 });

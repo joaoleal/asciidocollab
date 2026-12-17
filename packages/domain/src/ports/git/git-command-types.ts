@@ -304,7 +304,7 @@ export interface GitInitializeInput {
 
 /** What a completed {@link GitCommandRunner.initializeAndPublish} call produced. */
 export interface GitInitializeOutcome {
-  /** The hash of the initial commit now at the tip of the pushed branch. */
+  /** The hash of the commit now at the tip of the pushed branch. */
   readonly headCommit: string;
   /** The branch the project was published under. */
   readonly defaultBranch: string;
