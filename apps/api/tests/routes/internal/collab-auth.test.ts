@@ -121,6 +121,10 @@ describe('GET /internal/collab/auth/document', () => {
       expect.objectContaining({ actor: USER_ID, resource: `document:${PROJECT_ID}/${YJS_STATE_ID}`, reason: expect.any(String) }),
       expect.any(String),
     );
+    // The browser asks again: the audit log has the denial already.
+    await app.inject({ method: 'GET', url: DOCUMENT_URL });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(recordingLogger.debug).toHaveBeenCalledWith(...warn.mock.calls[0]);
     expect(JSON.stringify(warn.mock.calls)).not.toContain('Cookie');
   });
 

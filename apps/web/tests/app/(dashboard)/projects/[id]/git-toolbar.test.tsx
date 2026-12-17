@@ -23,7 +23,7 @@ jest.mock('@/hooks/use-git-tree-status', () => ({
 jest.mock('@/hooks/use-behind-ahead', () => ({
   useBehindAhead: () => ({ behindAhead: null, loading: false, error: null, refetch: jest.fn().mockResolvedValue(undefined) }),
 }));
-jest.mock('@/hooks/use-git-auto-refresh', () => ({ useGitAutoRefresh: () => undefined }));
+jest.mock('@/hooks/use-git-auto-refresh', () => ({ useGitAutoRefresh: () => false }));
 jest.mock('@/hooks/use-remote-refresh', () => ({
   useRemoteRefresh: () => ({ pending: false, message: null, start: jest.fn(), clear: jest.fn() }),
 }));

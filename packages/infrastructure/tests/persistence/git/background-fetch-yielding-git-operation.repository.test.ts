@@ -8,11 +8,13 @@ import {
   UserId,
   type EnqueueGitOperationInput,
   type GitOperationKind,
-  type GitOperationRepository,
   type GitOperationState,
   type Result,
 } from '@asciidocollab/domain';
-import { BackgroundFetchYieldingGitOperationRepository } from '../../../src/persistence/git/background-fetch-yielding-git-operation.repository';
+import {
+  BackgroundFetchYieldingGitOperationRepository,
+  type WithdrawableFetchRepository,
+} from '../../../src/persistence/git/background-fetch-yielding-git-operation.repository';
 
 const PROJECT = ProjectId.create('550e8400-e29b-41d4-a716-446655440301');
 const USER = UserId.create('550e8400-e29b-41d4-a716-446655440302');
@@ -28,7 +30,7 @@ function operation(kind: GitOperationKind, state: GitOperationState = 'RUNNING')
  * finishes after a number of reads to model a background `FETCH` completing while the caller waits.
  * Every delegated call is recorded so pass-through can be asserted.
  */
-class SingleSlotRepository implements GitOperationRepository {
+class SingleSlotRepository implements WithdrawableFetchRepository {
   active: GitOperation | null = null;
   /** After this many `findActiveOperation` reads the active operation finishes (Infinity: never). */
   finishAfterReads = Number.POSITIVE_INFINITY;
@@ -41,6 +43,8 @@ class SingleSlotRepository implements GitOperationRepository {
   fetchInsertInFlight = false;
   /** How many more guard/enqueue attempts the lease refuses with no row ever appearing (another short guard). */
   leaseHeldAttempts = 0;
+  /** A worker claims the queued refresh in the instant before it can be withdrawn. */
+  startedBeforeWithdrawal = false;
   readonly calls: string[] = [];
   private reads = 0;
 
@@ -75,6 +79,14 @@ class SingleSlotRepository implements GitOperationRepository {
     }
     if (this.reads > this.finishAfterReads) this.active = null;
     return this.active;
+  }
+
+  async withdrawQueuedFetch(): Promise<boolean> {
+    this.calls.push('withdrawQueuedFetch');
+    if (this.startedBeforeWithdrawal && this.active !== null) this.active = operation('FETCH', 'RUNNING');
+    if (this.active?.kind !== 'FETCH' || this.active.state !== 'QUEUED') return false;
+    this.active = null;
+    return true;
   }
 
   async claimNextQueued(): Promise<GitOperation | null> {
@@ -222,6 +234,39 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
       const result = await repository.withGuard(PROJECT, async () => 'committed');
 
       expect(result).toEqual({ success: true, value: 'committed' });
+    });
+
+    it("withdraws a refresh no worker gets round to, instead of waiting behind another project's import", async () => {
+      const inner = new SingleSlotRepository();
+      inner.active = operation('FETCH', 'QUEUED');
+      const { repository, sleeps } = yielding(inner, 15_000);
+
+      const result = await repository.withGuard(PROJECT, async () => 'committed');
+
+      expect(result).toEqual({ success: true, value: 'committed' });
+      expect(sleeps.reduce((total, ms) => total + ms, 0)).toBe(2000);
+      expect(inner.calls.filter((call) => call === 'withdrawQueuedFetch')).toHaveLength(1);
+    });
+
+    it('keeps waiting for a refresh that a worker started just before it could be withdrawn', async () => {
+      const inner = new SingleSlotRepository();
+      inner.active = operation('FETCH', 'QUEUED');
+      inner.startedBeforeWithdrawal = true;
+      inner.finishAfterReads = 25;
+      const { repository } = yielding(inner, 15_000);
+
+      expect(await repository.withGuard(PROJECT, async () => 'committed')).toEqual({ success: true, value: 'committed' });
+      expect(inner.calls.filter((call) => call === 'withdrawQueuedFetch')).toHaveLength(1);
+    });
+
+    it('never withdraws a refresh that is already running', async () => {
+      const inner = new SingleSlotRepository();
+      inner.active = operation('FETCH', 'RUNNING');
+      const { repository } = yielding(inner, 5000);
+
+      const result = await repository.withGuard(PROJECT, async () => 'committed');
+      expect(result.success).toBe(false);
+      expect(inner.calls).not.toContain('withdrawQueuedFetch');
     });
 
     it('refuses at once when a conflict is awaiting resolution', async () => {

@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import * as Dialog from '@radix-ui/react-dialog';
-import { GitBranch } from 'lucide-react';
+import { FolderInput } from 'lucide-react';
+import { AppDialog } from '@/components/ui/app-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -20,10 +20,9 @@ import {
   remoteUrlProblem,
 } from '@/lib/git/git-provider-descriptors';
 import type { GitOperationState, GitOperationStatusDto } from '@asciidocollab/shared';
-import { GitDialogError } from './git-dialog-error';
 import { GitProviderPicker, TokenTypeField } from './provider-picker';
 import { RemoteBranchField } from './remote-branch-field';
-import { describeOperationFailure, describeRemoteLookupFailure } from './repository-error-messages';
+import { describeBlockedSubmit, describeOperationFailure, describeRemoteLookupFailure } from './repository-error-messages';
 import { TokenDocLink } from './token-doc-link';
 
 /** How often the operation status is re-read while an import is queued or running. */
@@ -166,7 +165,7 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
       if (!onScreen.current) return;
       // Everything typed — the token included — stays in this form's memory while the import runs,
       // so a failure lands back on a ready-to-resubmit form. It is dropped with the form when the
-      // dialog closes (Radix unmounts it), which also happens on success.
+      // dialog closes (which unmounts it), which also happens on success.
       setPhase({
         kind: 'polling',
         projectId: result.projectId,
@@ -242,17 +241,33 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
   }, [phase, onOpenChange, router]);
 
   return (
-    <>
-      <Dialog.Title className="flex items-center gap-2 text-lg font-semibold">
-        <GitBranch className="h-5 w-5 text-primary" aria-hidden="true" />
-        Import a repository
-      </Dialog.Title>
-      <Dialog.Description className="mt-2 text-sm text-muted-foreground">
-        Clones a remote repository into a new project you own.
-      </Dialog.Description>
-
+    <AppDialog
+      open
+      onOpenChange={onOpenChange}
+      icon={FolderInput}
+      title="Import a repository"
+      description="Clones a remote repository into a new project you own."
+      error={phase.kind === 'form' ? (failure ?? lookupFailure) : null}
+      onSubmit={phase.kind === 'form' ? handleSubmit : undefined}
+      footer={
+        <>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            {pending || phase.kind !== 'form' ? 'Close' : 'Cancel'}
+          </Button>
+          {phase.kind === 'form' && (
+            <Button
+              type="submit"
+              busy={pending}
+              disabledReason={describeBlockedSubmit(remoteUrl.trim(), token, remoteLookupBlocksSubmit(lookup))}
+            >
+              {pending ? 'Starting…' : 'Start import'}
+            </Button>
+          )}
+        </>
+      }
+    >
       {phase.kind === 'form' && (
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+        <>
           <GitProviderPicker
             id={PROVIDER_FIELD_ID}
             value={provider}
@@ -321,22 +336,11 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
             onChange={setBranch}
             disabled={pending}
           />
-
-          <GitDialogError message={failure ?? lookupFailure} />
-
-          <div className="flex justify-end gap-3 pt-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              {pending ? 'Close' : 'Cancel'}
-            </Button>
-            <Button type="submit" disabled={!canSubmit}>
-              {pending ? 'Starting…' : 'Start import'}
-            </Button>
-          </div>
-        </form>
+        </>
       )}
 
       {phase.kind === 'polling' && (
-        <div className="mt-4 space-y-3">
+        <>
           <div role="status" className="space-y-2">
             <Progress value={phase.status.progress} aria-label="Import progress" />
             <p className="text-sm text-muted-foreground">
@@ -344,21 +348,13 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
             </p>
           </div>
           <p className="text-xs text-muted-foreground">The import will finish on its own. Closing this leaves it running.</p>
-          <div className="flex justify-end pt-2">
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
-              Close
-            </Button>
-          </div>
-        </div>
+        </>
       )}
 
       {phase.kind === 'succeeded' && (
-        <div className="mt-4 space-y-3">
-          <p className="text-sm text-muted-foreground">Import succeeded — opening your project…</p>
-        </div>
+        <p className="text-sm text-muted-foreground">Import succeeded — opening your project…</p>
       )}
-
-    </>
+    </AppDialog>
   );
 }
 
@@ -380,18 +376,6 @@ export interface ImportRepositoryDialogProperties {
  * already in flight can't be called back, only the explicit Cancel/Close button leaves.
  */
 export function ImportRepositoryDialog({ open, onOpenChange }: ImportRepositoryDialogProperties) {
-  return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-        <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-md rounded-lg bg-background p-6 shadow-lg"
-          onPointerDownOutside={(event) => event.preventDefault()}
-          onEscapeKeyDown={(event) => event.preventDefault()}
-        >
-          <ImportRepositoryForm onOpenChange={onOpenChange} />
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
+  if (!open) return null;
+  return <ImportRepositoryForm onOpenChange={onOpenChange} />;
 }

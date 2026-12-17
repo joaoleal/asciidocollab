@@ -37,12 +37,25 @@ describe('FileList layout', () => {
     expect(within(tree()).getByTitle('Deleted')).toBeInTheDocument();
   });
 
-  test('lists every entry at one level in the flat list, its folder beside its name', () => {
+  test('lists every entry at one level in the flat list, by name alone', () => {
     render(<SelectableList view="list" />);
 
     expect(rows()).toHaveLength(3);
     expect(within(rows()[0]).getByText('intro.adoc')).toBeInTheDocument();
-    expect(within(rows()[0]).getByText('book/ch1')).toBeInTheDocument();
+    expect(within(rows()[0]).queryByText('book/ch1')).not.toBeInTheDocument();
+    expect(rows()[0]).toHaveAttribute('title', 'book/ch1/intro.adoc');
+  });
+
+  test('tells files of the same name apart in the flat list by the folder where they differ', () => {
+    const entries: FileListEntry[] = [{ path: 'book/ch1/intro.adoc' }, { path: 'book/ch2/intro.adoc' }, { path: 'book/ch2/other.adoc' }];
+    render(<FileList entries={entries} view="list" label="Changes" />);
+
+    expect(rows().map((row) => row.textContent)).toEqual(['intro.adocch1', 'intro.adocch2', 'other.adoc']);
+  });
+
+  test('always draws its scrollbar while its rows overflow', () => {
+    render(<SelectableList view="list" />);
+    expect(tree()).toHaveClass('scroll-area', 'overflow-y-auto');
   });
 
   test('draws a whole-folder entry as one folder row that cannot be expanded', () => {
@@ -55,22 +68,32 @@ describe('FileList layout', () => {
   });
 });
 
+/** Gives every element the height a pane of `height` px would give the list. */
+function inPaneOf(height: number): void {
+  jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(height);
+}
+
+afterEach(() => jest.restoreAllMocks());
+
 describe('FileList at scale', () => {
-  test('mounts only a window of 10,000 rows and caps its own height', () => {
+  test('mounts only a window of 10,000 rows, exactly as tall as the pane it is in', () => {
+    inPaneOf(300);
     const many: ChangeEntry[] = Array.from({ length: 10_000 }, (_, index) => ({
       path: `src/file-${String(index).padStart(5, '0')}.adoc`,
       kind: 'modified',
     }));
-    render(<FileList entries={many} view="list" label="Changes" maxHeight={300} />);
+    render(<FileList entries={many} view="list" label="Changes" />);
 
     expect(tree().style.height).toBe('300px');
     expect(rows().length).toBeLessThan(40);
   });
 
-  test('shrinks to its content when there are only a few rows', () => {
+  test('has no border of its own, which would make a list that just fits scroll', () => {
+    inPaneOf(3 * FILE_ROW_HEIGHT);
     render(<FileList entries={ENTRIES} view="list" label="Changes" />);
 
     expect(tree().style.height).toBe(`${3 * FILE_ROW_HEIGHT}px`);
+    expect(tree().className).not.toMatch(/\bborder\b/);
   });
 });
 
@@ -138,11 +161,12 @@ describe('FileList keyboard', () => {
   });
 
   test('moving past the visible rows scrolls the list to keep the focused row in view', () => {
+    inPaneOf(260);
     const many: ChangeEntry[] = Array.from({ length: 500 }, (_, index) => ({
       path: `f-${String(index).padStart(3, '0')}.adoc`,
       kind: 'modified',
     }));
-    render(<FileList entries={many} view="list" label="Changes" maxHeight={260} />);
+    render(<FileList entries={many} view="list" label="Changes" />);
     act(() => tree().focus());
 
     fireEvent.keyDown(tree(), { key: 'End' });
@@ -175,11 +199,12 @@ describe('FileList mouse', () => {
   });
 
   test('keeps the current row in view, however far down the list it is', () => {
+    inPaneOf(260);
     const many: ChangeEntry[] = Array.from({ length: 500 }, (_, index) => ({
       path: `f-${String(index).padStart(3, '0')}.adoc`,
       kind: 'modified',
     }));
-    render(<FileList entries={many} view="list" label="Changes" maxHeight={260} activePath="f-300.adoc" />);
+    render(<FileList entries={many} view="list" label="Changes" activePath="f-300.adoc" />);
 
     expect(screen.getByText('f-300.adoc')).toBeInTheDocument();
     expect(tree().scrollTop).toBeGreaterThan(0);

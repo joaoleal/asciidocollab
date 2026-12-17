@@ -18,6 +18,7 @@ import type {
   GitChangedFile,
   GitDiffResult,
   GitFileVersions,
+  GitContentState,
   GitDiscardInput,
   GitFetchInput,
   GitFetchResult,
@@ -44,6 +45,9 @@ import type {
   GitResolveMergeOutcome,
   GitRestoreOutcome,
   GitRestoreToSnapshotInput,
+  GitResolveSwitchInput,
+  GitOperationId,
+  GitFinishedOperation,
   GitWorkingTreeStatus,
   ProjectId,
   RepositoryTooLargeError,
@@ -94,6 +98,8 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   private readonly restoreToSnapshotResults = new Map<string, GitRestoreOutcome>();
   private readonly restoreToSnapshotFailures = new Map<string, GitCommandFailedError>();
   private readonly discardChangesResults = new Map<string, GitMergeFileChange[]>();
+  private readonly workingFiles = new Map<string, Map<string, string | null>>();
+  private readonly headCommits = new Map<string, string | null>();
   private readonly discardChangesFailures = new Map<string, GitCommandFailedError>();
   private readonly amendCommitResults = new Map<string, GitCommitResult>();
   private readonly amendCommitFailures = new Map<string, GitAmendError>();
@@ -282,6 +288,33 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     this.restoreToSnapshotFailures.set(projectId.value, error);
   }
 
+  /** Configures the content `readContentState` digests for a path; an unseeded path is absent. */
+  seedWorkingFile(projectId: ProjectId, path: string, content: string | null): void {
+    const files = this.workingFiles.get(projectId.value) ?? new Map<string, string | null>();
+    files.set(path, content);
+    this.workingFiles.set(projectId.value, files);
+  }
+
+  /** Configures the checked-out commit `readContentState` reports for a project. */
+  seedHeadCommit(projectId: ProjectId, headCommit: string | null): void {
+    this.headCommits.set(projectId.value, headCommit);
+  }
+
+  /** Reports the seeded head commit and, as each path's digest, its seeded content. */
+  async readContentState(
+    projectId: ProjectId,
+    paths: readonly string[],
+  ): Promise<Result<GitContentState, GitCommandFailedError>> {
+    const files = this.workingFiles.get(projectId.value);
+    return {
+      success: true,
+      value: {
+        headCommit: this.headCommits.get(projectId.value) ?? null,
+        digests: new Map(paths.map((path) => [path, files?.get(path) ?? null])),
+      },
+    };
+  }
+
   /** Configures `discardChanges` to return `changes` for a project. */
   seedDiscardChanges(projectId: ProjectId, changes: GitMergeFileChange[]): void {
     this.discardChangesResults.set(projectId.value, changes);
@@ -452,6 +485,49 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     }
 
     return { success: true, value: result };
+  }
+
+  /** Every operation `finishInterrupted` was asked about, in call order. */
+  readonly finishInterruptedCalls: { projectId: ProjectId; operationId: GitOperationId }[] = [];
+
+  private readonly interruptedOutcomes = new Map<string, Result<GitFinishedOperation | null, GitCommandFailedError>>();
+
+  /** Configures what an earlier, interrupted run of a project's operation turns out to have left. */
+  seedInterrupted(projectId: ProjectId, outcome: Result<GitFinishedOperation | null, GitCommandFailedError>): void {
+    this.interruptedOutcomes.set(projectId.value, outcome);
+  }
+
+  /** Records the call and answers as seeded, or that nothing was interrupted. */
+  async finishInterrupted(
+    projectId: ProjectId,
+    operationId: GitOperationId,
+  ): Promise<Result<GitFinishedOperation | null, GitCommandFailedError>> {
+    this.finishInterruptedCalls.push({ projectId, operationId });
+    return this.interruptedOutcomes.get(projectId.value) ?? { success: true, value: null };
+  }
+
+  /** Every call made to `resolveSwitch`, in call order. */
+  readonly resolveSwitchCalls: { projectId: ProjectId; input: GitResolveSwitchInput }[] = [];
+
+  private readonly resolveSwitchOutcomes = new Map<string, Result<GitResolveMergeOutcome, GitCommandFailedError>>();
+
+  /** Configures what `resolveSwitch` answers for a project, success or failure. */
+  seedResolveSwitch(projectId: ProjectId, outcome: Result<GitResolveMergeOutcome, GitCommandFailedError>): void {
+    this.resolveSwitchOutcomes.set(projectId.value, outcome);
+  }
+
+  /** Records the call and answers as seeded, or resolves onto `main` with no changes. */
+  async resolveSwitch(
+    projectId: ProjectId,
+    input: GitResolveSwitchInput,
+  ): Promise<Result<GitResolveMergeOutcome, GitCommandFailedError>> {
+    this.resolveSwitchCalls.push({ projectId, input });
+    return (
+      this.resolveSwitchOutcomes.get(projectId.value) ?? {
+        success: true,
+        value: { status: 'resolved', headCommit: '0'.repeat(40), branch: 'main', changes: [] },
+      }
+    );
   }
 
   /**

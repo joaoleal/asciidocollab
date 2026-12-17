@@ -2,7 +2,6 @@
 import { useEffect, useRef, useState } from 'react';
 
 import {
-  MoreHorizontal,
   Search,
   FilePlus,
   FolderPlus,
@@ -17,8 +16,8 @@ import {
   Download,
   Archive,
 } from 'lucide-react';
-import * as Dialog from '@radix-ui/react-dialog';
-import { Button } from '@/components/ui/button';
+import { AppDialog } from '@/components/ui/app-dialog';
+import { Button, IconButton } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   DropdownMenu,
@@ -36,6 +35,13 @@ import { saveDocumentContent } from '@/lib/api/file-content';
 import { themeSeedContent } from '@/lib/pdf/theme-seed';
 import { API_BASE_URL } from '@/lib/api/base-url';
 import type { NodeActionKind } from './types';
+
+/** How each dialog that asks for a name introduces itself, and what its button does. */
+const INPUT_DIALOGS = {
+  rename: { icon: Pencil, title: 'Rename', action: 'Rename', description: 'References to it in other files are updated.' },
+  'create-file': { icon: FilePlus, title: 'New File', action: 'Create', description: 'Enter a name for the file.' },
+  'create-folder': { icon: FolderPlus, title: 'New Folder', action: 'Create', description: 'Enter a name for the folder.' },
+} as const;
 
 type DialogKind =
   | { type: 'rename'; currentName: string }
@@ -77,6 +83,15 @@ interface Properties {
    * user actually presses the key again.
    */
   actionRequest?: { action: NodeActionKind; nonce: number };
+  /** Whether this node is being deleted right now: no further action can be started on it. */
+  deleting?: boolean;
+  /**
+   * Called when deleting this node starts and, only if it failed, when it stops — after a success the
+   * node is gone from the tree.
+   *
+   * @param deleting - Whether a deletion is running.
+   */
+  onDeletingChange?: (deleting: boolean) => void;
 }
 
 /**
@@ -108,6 +123,7 @@ export function FileTreeActions({
   projectId, fileNodeId, nodeType, nodeName, nodePath, hasChildren,
   onUpdate, onError, isRoot = false, canCreate = false,
   onFind, onCollapseAll, onExpandAll, onRevealInTree, hasSelection = false, actionRequest,
+  deleting = false, onDeletingChange,
 }: Properties) {
   // Path copied/used in macros is project-root-relative (no leading slash), matching include::/image:: targets.
   const relativePath = (nodePath ?? '').replace(/^\//, '');
@@ -183,13 +199,14 @@ export function FileTreeActions({
     if (actionRequest === undefined) return;
     if (lastActionRequestReference.current === actionRequest.nonce) return;
     lastActionRequestReference.current = actionRequest.nonce;
+    if (deleting) return;
     const { action } = actionRequest;
     if (isRoot && (action === 'rename' || action === 'delete')) return;
     if ((action === 'create-file' || action === 'create-folder') && !(canCreate && nodeType === 'folder')) return;
     const kind: NonNullable<DialogKind> = action === 'rename' ? { type: 'rename', currentName: nodeName } : { type: action };
     setInputValue(initialInputValue(kind));
     setDialog(kind);
-  }, [actionRequest, nodeName, isRoot, canCreate, nodeType]);
+  }, [actionRequest, nodeName, isRoot, canCreate, nodeType, deleting]);
 
   const handleConfirm = async () => {
     if (!dialog) return;
@@ -238,6 +255,7 @@ export function FileTreeActions({
   };
 
   const isInputDialog = dialog?.type === 'rename' || dialog?.type === 'create-file' || dialog?.type === 'create-folder';
+  const inputDialog = INPUT_DIALOGS[isInputDialog ? dialog.type : 'rename'];
   const isDeleteDialog = dialog?.type === 'delete';
 
   const hasNavActions = !!(onFind || onCollapseAll || onExpandAll || onRevealInTree);
@@ -247,16 +265,14 @@ export function FileTreeActions({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="sm" aria-label="actions" className="h-6 w-6 p-0">
-            <MoreHorizontal className="h-4 w-4" />
-          </Button>
+          <IconButton size="compact" label="actions" tooltip="File actions" opens="menu" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           {/* Navigation actions */}
           {onFind && (
             <DropdownMenuItem onSelect={onFind}>
               <Search className="h-4 w-4 mr-2 shrink-0" />
-              Find File…
+              Find File
             </DropdownMenuItem>
           )}
           {onCollapseAll && (
@@ -283,13 +299,13 @@ export function FileTreeActions({
 
           {/* File / folder creation */}
           {canCreate && nodeType === 'folder' && (
-            <DropdownMenuItem onSelect={() => openDialog({ type: 'create-file' })}>
+            <DropdownMenuItem opens="dialog" onSelect={() => openDialog({ type: 'create-file' })}>
               <FilePlus className="h-4 w-4 mr-2 shrink-0" />
               New File
             </DropdownMenuItem>
           )}
           {canCreate && nodeType === 'folder' && (
-            <DropdownMenuItem onSelect={() => openDialog({ type: 'create-folder' })}>
+            <DropdownMenuItem opens="dialog" onSelect={() => openDialog({ type: 'create-folder' })}>
               <FolderPlus className="h-4 w-4 mr-2 shrink-0" />
               New Folder
             </DropdownMenuItem>
@@ -298,15 +314,15 @@ export function FileTreeActions({
           {/* Upload from the OS file picker — synchronous .click() keeps the user gesture so the
               browser allows the file dialog to open. */}
           {canUpload && (
-            <DropdownMenuItem onSelect={() => fileInputReference.current?.click()}>
+            <DropdownMenuItem opens="dialog" onSelect={() => fileInputReference.current?.click()}>
               <Upload className="h-4 w-4 mr-2 shrink-0" />
-              Upload Files…
+              Upload Files
             </DropdownMenuItem>
           )}
           {canUpload && (
-            <DropdownMenuItem onSelect={() => folderInputReference.current?.click()}>
+            <DropdownMenuItem opens="dialog" onSelect={() => folderInputReference.current?.click()}>
               <FolderUp className="h-4 w-4 mr-2 shrink-0" />
-              Upload Folder…
+              Upload Folder
             </DropdownMenuItem>
           )}
 
@@ -332,7 +348,7 @@ export function FileTreeActions({
             </DropdownMenuItem>
           )}
           {!isRoot && (
-            <DropdownMenuItem onSelect={() => openDialog({ type: 'rename', currentName: nodeName })}>
+            <DropdownMenuItem opens="dialog" onSelect={() => openDialog({ type: 'rename', currentName: nodeName })}>
               <Pencil className="h-4 w-4 mr-2 shrink-0" />
               Rename
             </DropdownMenuItem>
@@ -351,6 +367,7 @@ export function FileTreeActions({
           )}
           {!isRoot && (
             <DropdownMenuItem
+              opens="dialog"
               className="text-destructive"
               onSelect={() => openDialog({ type: 'delete' })}
             >
@@ -384,44 +401,57 @@ export function FileTreeActions({
       )}
 
       {/* Rename / Create dialog */}
-      <Dialog.Root open={isInputDialog} onOpenChange={(open) => { if (!open) closeDialog(); }}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-          <Dialog.Content aria-describedby={undefined} className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-md rounded-lg bg-background p-6 shadow-lg">
-            <Dialog.Title className="text-lg font-semibold mb-4">
-              {dialog?.type === 'rename' && 'Rename'}
-              {dialog?.type === 'create-file' && 'New File'}
-              {dialog?.type === 'create-folder' && 'New Folder'}
-            </Dialog.Title>
-            <Input
-              value={inputValue}
-              onChange={(event_) => setInputValue(event_.target.value)}
-              onKeyDown={(event_) => { if (event_.key === 'Enter') handleConfirm(); }}
-              autoFocus
-            />
-            <div className="mt-4 flex justify-end gap-3">
+      {isInputDialog && (
+        <AppDialog
+          open
+          onOpenChange={(open) => { if (!open) closeDialog(); }}
+          dismissal="escape-or-outside"
+          icon={inputDialog.icon}
+          title={inputDialog.title}
+          description={inputDialog.description}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleConfirm();
+          }}
+          footer={
+            <>
               <Button variant="outline" onClick={closeDialog}>Cancel</Button>
-              <Button onClick={handleConfirm}>Confirm</Button>
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+              <Button type="submit">{inputDialog.action}</Button>
+            </>
+          }
+        >
+          <Input
+            aria-label="Name"
+            value={inputValue}
+            onChange={(event_) => setInputValue(event_.target.value)}
+            autoFocus
+          />
+        </AppDialog>
+      )}
 
       {/* Delete confirmation */}
       <ConfirmationDialog
         open={isDeleteDialog}
         onOpenChange={(open) => { if (!open) closeDialog(); }}
-        title={`Delete ${nodeName}?`}
-        description={
+        icon={Trash2}
+        tone="destructive"
+        risk={
           nodeType === 'folder' && hasChildren
             ? 'This will also delete all files inside.'
-            : `Are you sure you want to delete "${nodeName}"?`
+            : 'It is deleted for everyone in this project.'
         }
+        title={`Delete ${nodeName}?`}
+        description={`Are you sure you want to delete "${nodeName}"?`}
         confirmLabel="Delete"
-        variant="destructive"
         onConfirm={async () => {
+          // A large folder takes a moment: the tree shows it on the node itself, and with the dialog
+          // gone it cannot be confirmed twice. A failure brings the question back for another try.
+          closeDialog();
+          onDeletingChange?.(true);
           const ok = await handleAction(() => deleteFileNode(projectId, fileNodeId));
-          if (ok) closeDialog();
+          if (ok) return;
+          onDeletingChange?.(false);
+          openDialog({ type: 'delete' });
         }}
       />
 

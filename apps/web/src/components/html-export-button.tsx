@@ -1,8 +1,7 @@
 "use client";
 
-import { FileCode2, Loader2 } from "lucide-react";
+import { FileCode2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utilities";
 import type { HtmlExportPhase } from "@/hooks/use-html-export";
 
 /** Human-readable progress copy for each export phase, in pipeline order. */
@@ -27,10 +26,8 @@ export interface HtmlExportButtonProperties {
   isExporting: boolean;
   /** The most recent export phase, when known, driving the progress copy. */
   phase?: HtmlExportPhase;
-  /** Disables the trigger while idle (e.g. No root file selected). */
-  disabled?: boolean;
-  /** Extra design-token classes merged onto the button's root element. */
-  className?: string;
+  /** Why nothing can be exported right now; disables the button and shows as its tooltip. */
+  disabledReason?: string;
   /**
    * Header mode: below the `2xl` breakpoint the idle label collapses to the icon (named and
    * tooltipped "Export to HTML" at every width), and progress text is truncated with the full phase in its
@@ -44,35 +41,28 @@ export function HtmlExportButton({
   onExport,
   isExporting,
   phase,
-  disabled = false,
-  className,
+  disabledReason,
   compact = false,
 }: HtmlExportButtonProperties) {
   const progressLabel = phase ? PHASE_LABELS[phase] : COLD_START_LABEL;
 
   return (
     <Button
-      type="button"
       variant="outline"
+      size={compact ? "toolbar" : "form"}
+      icon={<FileCode2 />}
+      collapsible={compact && !isExporting}
+      busy={isExporting}
+      disabledReason={disabledReason}
+      tooltip={isExporting ? progressLabel : undefined}
       onClick={onExport}
-      disabled={disabled || isExporting}
-      aria-busy={isExporting}
-      aria-label={compact && !isExporting ? IDLE_LABEL : undefined}
-      title={compact ? (isExporting ? progressLabel : IDLE_LABEL) : undefined}
-      className={cn("gap-2", compact && "px-2 2xl:px-4", className)}
     >
       {isExporting ? (
-        <>
-          <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
-          <span role="status" className={cn("text-muted-foreground", compact && "max-w-[9rem] truncate")}>
-            {progressLabel}
-          </span>
-        </>
+        <span role="status" className={compact ? "block max-w-[9rem] truncate" : undefined}>
+          {progressLabel}
+        </span>
       ) : (
-        <>
-          <FileCode2 className="h-4 w-4" aria-hidden="true" />
-          <span className={compact ? "hidden 2xl:inline" : undefined}>{IDLE_LABEL}</span>
-        </>
+        IDLE_LABEL
       )}
     </Button>
   );

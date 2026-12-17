@@ -61,7 +61,7 @@ export interface UsePull {
 
 /**
  * @param projectId - The project a pull applies to.
- * @param onSucceeded - Called once a pull operation reaches `SUCCEEDED` — the caller refetches git
+ * @param onSucceeded - Called with the operation's id once a pull operation reaches `SUCCEEDED` — the caller refetches git
  * status/behind-ahead (and tree-status, if it tracks one) from here rather than this hook reaching
  * into those directly.
  * @param onPaused - Called once a pull operation halts in `AWAITING_CONFLICT` instead of succeeding.
@@ -70,7 +70,7 @@ export interface UsePull {
  * has stopped, and `onSucceeded` never fires for a paused pull) and the conflict-resolution entry
  * point that status gates would stay hidden while the paused message claims otherwise.
  */
-export function usePull(projectId: string, onSucceeded: () => void, onPaused?: () => void): UsePull {
+export function usePull(projectId: string, onSucceeded: (operationId: string) => void, onPaused?: () => void): UsePull {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [operationId, setOperationId] = useState<string | null>(null);
@@ -131,7 +131,7 @@ export function usePull(projectId: string, onSucceeded: () => void, onPaused?: (
           setOperationId(null);
           setPending(false);
           if (status.state === 'SUCCEEDED') {
-            onSucceeded();
+            onSucceeded(currentOperationId);
             // A clean pull can still have dropped or auto-repaired a change under tree drift; this is
             // the user's only window into that, since the detail lives only in the admin audit log.
             const driftMessage = describeDrift(status.driftSummary, 'Pull applied', 'pull again');

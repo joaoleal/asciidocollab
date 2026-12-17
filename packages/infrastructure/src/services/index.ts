@@ -17,6 +17,7 @@ export {
   COLLAB_APPLY_EDITS_PATH,
 } from './http-collaborative-content-editor';
 export { createMtlsFetch } from './mtls-fetch';
+export { RepeatedDenials, type RepeatedDenialsOptions } from './repeated-denials';
 export { Re2RegexEngine } from './re2-regex-engine';
 export {
   HttpStructuredCollaborativeEditor,
@@ -60,6 +61,7 @@ export {
   type GitWorkerBlameInput,
   type GitWorkerChangedFilesInput,
   type GitWorkerFileDiffInput,
+  type GitWorkerDiscardPreviewInput,
   type GitWorkerPreviewInput,
   type GitWorkerStatusData,
   type GitWorkerStatusInput,
@@ -81,6 +83,7 @@ export {
   type GitWorkerResolveConflictData,
   type GitWorkerCompleteMergeData,
   type GitWorkerUndoPullData,
+  type GitWorkerUndoPullInput,
   type GitWorkerHistoryCommit,
   type GitWorkerHistoryData,
   type GitWorkerDiffData,
@@ -89,6 +92,8 @@ export {
   type GitWorkerChangedFile,
   type GitWorkerChangedFilesData,
   type GitWorkerFileDiffData,
+  type GitWorkerDiscardableChange,
+  type GitWorkerDiscardPreviewData,
   type GitWorkerPreviewCommit,
   type GitWorkerPreviewPullData,
   type GitWorkerPreviewPushData,

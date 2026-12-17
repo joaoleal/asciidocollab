@@ -213,6 +213,7 @@ describe('GetGitStatusUseCase', () => {
 
       expect(result.success).toBe(true);
       expect(flusher.flushedProjects).toEqual([PROJECT_ID]);
+      expect(flusher.forRunningGitAction).toEqual([false]);
       expect(statusReadsBeforeFlush).toBe(0);
       expect(commandRunner.statusCalls).toEqual([PROJECT_ID]);
     });

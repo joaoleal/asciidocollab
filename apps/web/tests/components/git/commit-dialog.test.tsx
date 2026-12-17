@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CommitDialog } from '@/components/git/commit-dialog';
 import { ApiError } from '@/lib/api/transport';
+import { nestedScrollers } from '../../helpers/scrolling';
 
 /** Placeholder for a deferred handle before its promise executor assigns the real one. */
 const noop = () => undefined;
@@ -638,15 +639,12 @@ describe('CommitDialog ignored files', () => {
     localStorage.clear();
   });
 
-  test('says there are none when nothing is ignored', async () => {
+  test('leaves the section out when nothing is ignored', async () => {
     answerIgnoredWith({ paths: [], truncated: false, totalCount: 0 });
     renderDialog();
     await screen.findByText('chapter-1.adoc');
-    await waitFor(() => expect(ignoredToggle()).toHaveTextContent('(0)'));
 
-    fireEvent.click(ignoredToggle());
-
-    expect(screen.getByText('No ignored files.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('button', { name: /ignored files/i })).not.toBeInTheDocument());
   });
 
   test('reports a refused read without staying on loading, and retries on the next opening', async () => {
@@ -705,9 +703,21 @@ describe('CommitDialog size', () => {
     await screen.findByText('chapter-1.adoc');
 
     expect(screen.getByRole('dialog').className).toMatch(/max-h-\[calc\(100dvh-2rem\)\]/);
-    const body = screen.getByTestId('commit-dialog-body');
-    expect(body.className).toMatch(/overflow-y-auto/);
-    expect(within(body).getByRole('tree', { name: 'Changes to commit' })).toBeInTheDocument();
-    expect(within(body).queryByLabelText(/commit message/i)).not.toBeInTheDocument();
+    const list = screen.getByRole('tree', { name: 'Changes to commit' });
+    expect(list).toHaveClass('overflow-y-auto');
+    expect(list).not.toContainElement(screen.getByLabelText(/commit message/i));
+  });
+
+  test('never puts the changes or the ignored files inside a second scrolling box', async () => {
+    mockGetGitStatus.mockResolvedValue({
+      ...STATUS_WITH_STAGED,
+      ignored: { paths: ['late.log'], truncated: false, totalCount: 1 },
+    });
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+    fireEvent.click(ignoredToggle());
+    expect(await screen.findByRole('tree', { name: 'Ignored files' })).toBeInTheDocument();
+
+    expect(nestedScrollers(screen.getByRole('dialog'))).toEqual([]);
   });
 });

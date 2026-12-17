@@ -17,6 +17,7 @@ import type {
   GitWorkerChangedFilesInput,
   GitWorkerFileDiffInput,
   GitWorkerDiscardInput,
+  GitWorkerDiscardPreviewInput,
   GitWorkerAmendInput,
   GitWorkerPreviewInput,
   GitWorkerStatusData,
@@ -36,12 +37,14 @@ import type {
   GitWorkerResolveConflictData,
   GitWorkerCompleteMergeData,
   GitWorkerUndoPullData,
+  GitWorkerUndoPullInput,
   GitWorkerHistoryData,
   GitWorkerDiffData,
   GitWorkerBlameData,
   GitWorkerChangedFilesData,
   GitWorkerFileDiffData,
   GitWorkerDiscardData,
+  GitWorkerDiscardPreviewData,
   GitWorkerPreviewPullData,
   GitWorkerPreviewPushData,
 } from './git-worker-wire-types';
@@ -74,6 +77,7 @@ export type {
   GitWorkerResolveConflictData,
   GitWorkerCompleteMergeData,
   GitWorkerUndoPullData,
+  GitWorkerUndoPullInput,
   GitWorkerHistoryCommit,
   GitWorkerHistoryData,
   GitWorkerDiffData,
@@ -83,6 +87,8 @@ export type {
   GitWorkerChangedFilesData,
   GitWorkerFileDiffData,
   GitWorkerDiscardData,
+  GitWorkerDiscardableChange,
+  GitWorkerDiscardPreviewData,
   GitWorkerPreviewCommit,
   GitWorkerPreviewPullData,
   GitWorkerPreviewPushData,
@@ -102,6 +108,7 @@ export type {
   GitWorkerChangedFilesInput,
   GitWorkerFileDiffInput,
   GitWorkerDiscardInput,
+  GitWorkerDiscardPreviewInput,
   GitWorkerAmendInput,
   GitWorkerPreviewInput,
 } from './git-worker-wire-types';
@@ -209,6 +216,9 @@ export const GIT_WORKER_CHANGED_FILES_PATH = '/internal/git/changes';
 
 /** Path of the internal endpoint that reads both full sides of one changed file. Byte-matches the git-worker's own `GIT_FILE_DIFF_PATH`. */
 export const GIT_WORKER_FILE_DIFF_PATH = '/internal/git/file-diff';
+
+/** Path of the internal endpoint that lists what a discard would throw away. Byte-matches the git-worker's own `GIT_DISCARD_PREVIEW_PATH`. */
+export const GIT_WORKER_DISCARD_PREVIEW_PATH = '/internal/git/discard-preview';
 
 /** Path of the internal endpoint that discards uncommitted changes, or restores a file from a commit. Byte-matches the git-worker's own `GIT_DISCARD_PATH`. */
 export const GIT_WORKER_DISCARD_PATH = '/internal/git/discard';
@@ -373,12 +383,12 @@ export interface GitWorkerClient {
    */
   completePull(input: GitWorkerRequestInput): Promise<GitWorkerResult<GitWorkerCompleteMergeData>>;
   /**
-   * Undoes a project's most recent pull.
+   * Undoes a project's most recent pull or branch switch.
    *
-   * @param input - The project/actor to undo the pull for.
+   * @param input - The project/actor to undo it for, and optionally which operation is meant.
    * @returns The worker's result envelope, carrying the undo outcome on success.
    */
-  undoPull(input: GitWorkerRequestInput): Promise<GitWorkerResult<GitWorkerUndoPullData>>;
+  undoPull(input: GitWorkerUndoPullInput): Promise<GitWorkerResult<GitWorkerUndoPullData>>;
   /**
    * Reads a project's (or a single file's) commit history.
    *
@@ -416,6 +426,13 @@ export interface GitWorkerClient {
    * @returns The worker's result envelope, carrying both texts and their flags on success.
    */
   getFileDiff(input: GitWorkerFileDiffInput): Promise<GitWorkerResult<GitWorkerFileDiffData>>;
+  /**
+   * Lists what a discard or restore would throw away, with the fingerprint it must be confirmed with.
+   *
+   * @param input - The project, the acting user, and the file and commit when restoring one file.
+   * @returns The worker's result envelope, carrying the complete list on success.
+   */
+  previewDiscard(input: GitWorkerDiscardPreviewInput): Promise<GitWorkerResult<GitWorkerDiscardPreviewData>>;
   /**
    * Discards a file's uncommitted working-tree changes, or restores it to a chosen commit.
    *
@@ -623,6 +640,7 @@ export class HttpGitWorkerClient implements GitWorkerClient {
       path: input.path,
       resolution: input.resolution,
       ...(input.mergedContent === undefined ? {} : { mergedContent: input.mergedContent }),
+      ...(input.stagesVersion === undefined ? {} : { stagesVersion: input.stagesVersion }),
     });
   }
 
@@ -633,10 +651,11 @@ export class HttpGitWorkerClient implements GitWorkerClient {
     });
   }
 
-  async undoPull(input: GitWorkerRequestInput): Promise<GitWorkerResult<GitWorkerUndoPullData>> {
+  async undoPull(input: GitWorkerUndoPullInput): Promise<GitWorkerResult<GitWorkerUndoPullData>> {
     return this.post<GitWorkerUndoPullData>(GIT_WORKER_UNDO_PULL_PATH, {
       projectId: input.projectId,
       actorId: input.actorId,
+      ...(input.operationId === undefined ? {} : { operationId: input.operationId }),
     });
   }
 
@@ -689,11 +708,22 @@ export class HttpGitWorkerClient implements GitWorkerClient {
     });
   }
 
+  async previewDiscard(input: GitWorkerDiscardPreviewInput): Promise<GitWorkerResult<GitWorkerDiscardPreviewData>> {
+    return this.post<GitWorkerDiscardPreviewData>(GIT_WORKER_DISCARD_PREVIEW_PATH, {
+      projectId: input.projectId,
+      actorId: input.actorId,
+      ...(input.restore === undefined
+        ? {}
+        : { restorePath: input.restore.path, fromCommit: input.restore.fromCommit }),
+    });
+  }
+
   async discardChanges(input: GitWorkerDiscardInput): Promise<GitWorkerResult<GitWorkerDiscardData>> {
     return this.post<GitWorkerDiscardData>(GIT_WORKER_DISCARD_PATH, {
       projectId: input.projectId,
       actorId: input.actorId,
       paths: input.paths,
+      fingerprint: input.fingerprint,
       ...(input.fromCommit === undefined ? {} : { fromCommit: input.fromCommit }),
     });
   }

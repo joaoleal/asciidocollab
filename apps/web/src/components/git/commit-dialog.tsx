@@ -1,15 +1,15 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import { GitCommitHorizontal } from 'lucide-react';
+import { AppDialog } from '@/components/ui/app-dialog';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { commitChanges, getGitStatus } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
-import { GitDialogError } from './git-dialog-error';
 import { IgnoredFilesSection } from './ignored-files-section';
-import { CHANGES_VIEW_STORAGE_KEY, FileList, FileListViewToggle, useRememberedFileListView } from './file-list';
+import { CHANGES_VIEW_STORAGE_KEY, FileListViewToggle, useRememberedFileListView } from './file-list';
+import { FileListPane } from './file-list-pane';
 import { toChangeEntries, type ChangeEntry } from './pending-changes-model';
 
 const MESSAGE_FIELD_ID = 'commit-dialog-message';
@@ -60,6 +60,14 @@ function describeCommitFailure(caught: unknown): string {
       return GENERIC_COMMIT_FAILURE;
     }
   }
+}
+
+/** What still keeps the commit button disabled, or null when nothing does. */
+function describeBlockedCommit(loading: boolean, pendingCount: number, selectedCount: number, message: string): string | null {
+  if (loading) return 'Still loading the changes';
+  if (pendingCount === 0) return 'Nothing to commit';
+  if (selectedCount === 0) return 'Select at least one file to commit';
+  return message.length === 0 ? 'Enter a commit message first' : null;
 }
 
 interface CommitFormProperties {
@@ -120,6 +128,7 @@ function CommitForm({ projectId, open, onOpenChange, onCommitted }: CommitFormPr
 
   const trimmedMessage = message.trim();
   const canSubmit = trimmedMessage.length > 0 && selected.size > 0 && !pending;
+  const blockedBy = describeBlockedCommit(loadingStatus, committable.length, selected.size, trimmedMessage);
   const allSelected = selected.size === committable.length;
 
   const handleSubmit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
@@ -145,73 +154,68 @@ function CommitForm({ projectId, open, onOpenChange, onCommitted }: CommitFormPr
   };
 
   return (
-    <>
-      <Dialog.Title className="flex items-center gap-2 text-lg font-semibold">
-        <GitCommitHorizontal className="h-5 w-5 text-primary" aria-hidden="true" />
-        Commit changes
-      </Dialog.Title>
-      <Dialog.Description className="mt-2 text-sm text-muted-foreground">
-        Enter a message to commit your changes.
-      </Dialog.Description>
-
-      <form onSubmit={handleSubmit} className="mt-4 flex min-h-0 flex-1 flex-col gap-4">
-        {/* Only the lists scroll: the title, the message and the buttons stay put, and the dialog never
-            grows past the viewport, whatever the number of changes or ignored entries. */}
-        <div data-testid="commit-dialog-body" className="min-h-0 flex-1 overflow-y-auto px-0.5">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-medium">Changes to commit</span>
-              {!loadingStatus && committable.length > 0 && (
-                <span className="flex items-center gap-2">
-                  <span className="text-xs text-muted-foreground">
-                    {selected.size} of {committable.length} selected
-                  </span>
-                  <FileListViewToggle view={view} onChange={changeView} />
-                </span>
-              )}
-            </div>
-            {loadingStatus && <p className="text-sm text-muted-foreground">Loading changes…</p>}
-            {!loadingStatus && committable.length === 0 && (
-              <p className="text-sm text-muted-foreground">Nothing to commit.</p>
-            )}
-            {!loadingStatus && committable.length > 0 && (
-              <FileList
-                entries={committable}
-                view={view}
-                label="Changes to commit"
-                selection={{ selected, onChange: setSelected, disabled: pending }}
-                testId="pending-changes-list"
-              />
-            )}
-            {!loadingStatus && <IgnoredFilesSection projectId={projectId} view={view} />}
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor={MESSAGE_FIELD_ID}>Commit message</Label>
-          <textarea
-            id={MESSAGE_FIELD_ID}
-            value={message}
-            onChange={(event) => setMessage(event.target.value)}
-            placeholder="Describe your changes"
-            rows={3}
-            disabled={pending}
-            className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-          />
-        </div>
-
-        <GitDialogError message={error} />
-
-        <div className="flex shrink-0 justify-end gap-3">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      icon={GitCommitHorizontal}
+      title="Commit changes"
+      description="Enter a message to commit your changes."
+      size="lg"
+      body="fill"
+      error={error}
+      onSubmit={handleSubmit}
+      footer={
+        <>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabledReason={pending && 'Committing…'}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!canSubmit}>
+          <Button type="submit" busy={pending} disabledReason={blockedBy}>
             {pending ? 'Committing…' : 'Commit'}
           </Button>
-        </div>
-      </form>
-    </>
+        </>
+      }
+    >
+      {/* Only the lists scroll, each on its own: the title, the message and the buttons stay put,
+          whatever the number of changes or ignored entries. */}
+      <div className="-mb-2 flex shrink-0 items-center justify-between gap-2">
+        <span className="text-sm font-medium">Changes to commit</span>
+        {!loadingStatus && committable.length > 0 && (
+          <span className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground">
+              {selected.size} of {committable.length} selected
+            </span>
+            <FileListViewToggle view={view} onChange={changeView} />
+          </span>
+        )}
+      </div>
+      {loadingStatus && <p className="text-sm text-muted-foreground">Loading changes…</p>}
+      {!loadingStatus && committable.length === 0 && (
+        <p className="text-sm text-muted-foreground">Nothing to commit.</p>
+      )}
+      {!loadingStatus && committable.length > 0 && (
+        <FileListPane
+          entries={committable}
+          view={view}
+          label="Changes to commit"
+          selection={{ selected, onChange: setSelected, disabled: pending }}
+          testId="pending-changes-list"
+        />
+      )}
+      {!loadingStatus && <IgnoredFilesSection projectId={projectId} view={view} />}
+
+      <div className="shrink-0 space-y-2">
+        <Label htmlFor={MESSAGE_FIELD_ID}>Commit message</Label>
+        <textarea
+          id={MESSAGE_FIELD_ID}
+          value={message}
+          onChange={(event) => setMessage(event.target.value)}
+          placeholder="Describe your changes"
+          rows={3}
+          disabled={pending}
+          className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-50"
+        />
+      </div>
+    </AppDialog>
   );
 }
 
@@ -237,18 +241,6 @@ export interface CommitDialogProperties {
  * a stray click; only the explicit Cancel button (or a successful commit) closes it.
  */
 export function CommitDialog({ projectId, open, onOpenChange, onCommitted }: CommitDialogProperties) {
-  return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-        <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-background p-6 shadow-lg"
-          onPointerDownOutside={(event) => event.preventDefault()}
-          onEscapeKeyDown={(event) => event.preventDefault()}
-        >
-          <CommitForm projectId={projectId} open={open} onOpenChange={onOpenChange} onCommitted={onCommitted} />
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
+  if (!open) return null;
+  return <CommitForm projectId={projectId} open={open} onOpenChange={onOpenChange} onCommitted={onCommitted} />;
 }

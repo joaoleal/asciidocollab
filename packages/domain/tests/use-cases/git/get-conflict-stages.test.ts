@@ -1,4 +1,4 @@
-import { GetConflictStagesUseCase } from '../../../src/use-cases/git/get-conflict-stages';
+import { conflictStagesVersion, GetConflictStagesUseCase } from '../../../src/use-cases/git/get-conflict-stages';
 import { NoConflictInProgressError } from '../../../src/errors/git/no-conflict-in-progress';
 import { GitConflictNotFoundError } from '../../../src/errors/git/git-conflict-not-found';
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
@@ -46,7 +46,7 @@ describe('GetConflictStagesUseCase', () => {
 
     expect(result).toEqual({
       success: true,
-      value: { base: 'base text', ours: 'our text', theirs: 'their text', isBinary: false },
+      value: { base: 'base text', ours: 'our text', theirs: 'their text', isBinary: false, version: expect.any(String) },
     });
   });
 
@@ -84,7 +84,7 @@ describe('GetConflictStagesUseCase', () => {
 
     expect(result).toEqual({
       success: true,
-      value: { base: 'base text', ours: null, theirs: 'their text', isBinary: false },
+      value: { base: 'base text', ours: null, theirs: 'their text', isBinary: false, version: expect.any(String) },
     });
   });
 
@@ -104,7 +104,7 @@ describe('GetConflictStagesUseCase', () => {
 
     expect(result).toEqual({
       success: true,
-      value: { base: null, ours: '', theirs: '', isBinary: true },
+      value: { base: null, ours: '', theirs: '', isBinary: true, version: expect.any(String) },
     });
   });
 
@@ -147,7 +147,7 @@ describe('GetConflictStagesUseCase', () => {
 
     expect(result).toEqual({
       success: true,
-      value: { base: 'base text', ours: 'our text', theirs: null, isBinary: false },
+      value: { base: 'base text', ours: 'our text', theirs: null, isBinary: false, version: expect.any(String) },
     });
   });
 
@@ -164,5 +164,24 @@ describe('GetConflictStagesUseCase', () => {
       expect(result.error).toBeInstanceOf(GitCommandFailedError);
       expect(result.error).not.toBeInstanceOf(GitConflictNotFoundError);
     }
+  });
+});
+
+describe('conflictStagesVersion', () => {
+  const stages: ConflictStages = { base: Buffer.from('b'), ours: Buffer.from('o'), theirs: Buffer.from('t'), isBinary: false };
+
+  test('is the same for the same sides', () => {
+    expect(conflictStagesVersion({ ...stages, ours: Buffer.from('o') })).toBe(conflictStagesVersion(stages));
+  });
+
+  test.each<[string, Partial<ConflictStages>]>([
+    ['one side was edited', { ours: Buffer.from('o2') }],
+    ['one side was deleted, which an empty file is not', { ours: null }],
+    ['one side is empty', { ours: Buffer.alloc(0) }],
+    ['text moved from one side to the next', { base: Buffer.from('bo'), ours: Buffer.alloc(0) }],
+  ])('differs when %s', (_what, change) => {
+    const versions = new Set([stages, { ...stages, ours: null }, { ...stages, ours: Buffer.alloc(0) }].map((each) => conflictStagesVersion(each)));
+    expect(versions.size).toBe(3);
+    expect(conflictStagesVersion({ ...stages, ...change })).not.toBe(conflictStagesVersion(stages));
   });
 });

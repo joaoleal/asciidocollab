@@ -67,4 +67,13 @@ export { NoConflictInProgressError } from './git/no-conflict-in-progress';
 export { InvalidResolutionError } from './git/invalid-resolution';
 export { UnresolvedConflictsError } from './git/unresolved-conflicts';
 export { NothingToUndoError } from './git/nothing-to-undo';
+export { ChangesOutdatedError } from './git/changes-outdated';
+export { ChangedSinceOperationError } from './git/changed-since-operation';
+export type {
+  ChangedSinceOperationReason,
+  ChangesSinceOperation,
+  CommitSinceOperation,
+} from './git/changed-since-operation';
+export { ChangesNotSettledError } from './git/changes-not-settled';
+export { ConflictsReopenedError } from './git/conflicts-reopened';
 export { WebhookDeliveryRejectedError } from './git/webhook-delivery-rejected';

@@ -1,7 +1,8 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { MainFileField } from '@/components/settings/main-file-field';
 import { fetchProjectFileTree } from '@/lib/api/file-tree';
+import { chosenOption, optionNames, pickOption } from '../../helpers/select';
 
 jest.mock('@/lib/api/file-tree', () => ({ fetchProjectFileTree: jest.fn() }));
 
@@ -59,38 +60,34 @@ beforeEach(() => {
 describe('MainFileField', () => {
   test('lists only the AsciiDoc files, with an option that clears the setting', async () => {
     render(<MainFileField projectId="p1" value={null} disabled={false} onChange={() => {}} />);
-    await screen.findByRole('option', { name: 'docs/guide.adoc' });
-
-    const select = screen.getByLabelText('Main file');
-    const values = [...select.querySelectorAll('option')].map((option) => option.value);
-    expect(values).toContain('guide');
-    expect(values).toContain('readme');
-    expect(values).not.toContain('img'); // image.png is not an AsciiDoc file
-    expect(values).not.toContain('docs'); // folders cannot be the main file
-    expect(values).toContain(''); // the "not set" option
+    // No image.png, which is not an AsciiDoc file, and no docs, as a folder cannot be the main file.
+    await waitFor(() =>
+      expect(optionNames(screen.getByLabelText('Main file'))).toEqual([
+        'Not set — resolve each file on its own',
+        'docs/guide.adoc',
+        'readme.adoc',
+      ]),
+    );
   });
 
   test('shows the staged selection', async () => {
     render(<MainFileField projectId="p1" value="readme" disabled={false} onChange={() => {}} />);
-    await screen.findByRole('option', { name: 'readme.adoc' });
-    expect(screen.getByLabelText('Main file')).toHaveValue('readme');
+    await waitFor(() => expect(chosenOption(screen.getByLabelText('Main file'))).toBe('readme.adoc'));
   });
 
   test('reports a chosen file to the enclosing form instead of storing it', async () => {
     const onChange = jest.fn();
     render(<MainFileField projectId="p1" value={null} disabled={false} onChange={onChange} />);
-    await screen.findByRole('option', { name: 'docs/guide.adoc' });
-
-    fireEvent.change(screen.getByLabelText('Main file'), { target: { value: 'guide' } });
+    await waitFor(() => pickOption(screen.getByLabelText('Main file'), 'docs/guide.adoc'));
     expect(onChange).toHaveBeenCalledWith('guide');
   });
 
   test('reports clearing the main file as null', async () => {
     const onChange = jest.fn();
     render(<MainFileField projectId="p1" value="guide" disabled={false} onChange={onChange} />);
-    await screen.findByRole('option', { name: 'docs/guide.adoc' });
+    await waitFor(() => expect(chosenOption(screen.getByLabelText('Main file'))).toBe('docs/guide.adoc'));
 
-    fireEvent.change(screen.getByLabelText('Main file'), { target: { value: '' } });
+    pickOption(screen.getByLabelText('Main file'), 'Not set — resolve each file on its own');
     expect(onChange).toHaveBeenCalledWith(null);
   });
 
@@ -99,13 +96,15 @@ describe('MainFileField', () => {
     // file — and a save made from that state would clear one the project actually has.
     mockFetchTree.mockRejectedValue(new Error('tree unavailable'));
     render(<MainFileField projectId="p1" value="node-9" disabled={false} onChange={() => {}} />);
-    expect(await screen.findByRole('option', { name: /current main file/i })).toBeInTheDocument();
-    expect(screen.getByLabelText('Main file')).toHaveValue('node-9');
+    await act(async () => {});
+    expect(chosenOption(screen.getByLabelText('Main file'))).toBe('Current main file');
+    expect(optionNames(screen.getByLabelText('Main file'))).toEqual(['Not set — resolve each file on its own', 'Current main file']);
   });
 
   test('refuses edits when the field is disabled', async () => {
     render(<MainFileField projectId="p1" value={null} disabled onChange={() => {}} />);
-    await screen.findByRole('option', { name: 'docs/guide.adoc' });
+    await act(async () => {});
+    expect(mockFetchTree).toHaveBeenCalled();
     expect(screen.getByLabelText('Main file')).toBeDisabled();
   });
 });

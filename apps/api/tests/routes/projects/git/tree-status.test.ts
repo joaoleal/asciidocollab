@@ -61,6 +61,11 @@ describe('deriveFileGitStatus (pure helper)', () => {
     expect(deriveFileGitStatus({ path: 'a', changeType: 'removed', state: 'unstaged' })).toBe('removed');
   });
 
+  test('a rename maps to renamed, staged or not', () => {
+    expect(deriveFileGitStatus({ path: 'a', changeType: 'renamed', state: 'staged' })).toBe('renamed');
+    expect(deriveFileGitStatus({ path: 'a', changeType: 'renamed', state: 'unstaged' })).toBe('renamed');
+  });
+
   test('staged (non-removed) maps to staged', () => {
     expect(deriveFileGitStatus({ path: 'a', changeType: 'modified', state: 'staged' })).toBe('staged');
   });
@@ -100,6 +105,44 @@ describe('buildTreeStatus (pure helper)', () => {
     expect(result.statusByFileNodeId).toEqual({ [FILE_NODE_ID]: 'conflicted', [otherId]: 'untracked' });
   });
 });
+
+describe('buildTreeStatus with ignored paths', () => {
+  const IDS = [1, 2, 3, 4].map((index) => `550e8400-e29b-41d4-a716-44665544002${index}`);
+
+  test('marks an ignored file, and an ignored folder with everything in it', () => {
+    const nodes = ['/drafts', '/drafts/old/ideas.adoc', '/out.pdf', '/drafts-2025.adoc'].map((path, index) =>
+      buildFileNode(path, IDS[index]),
+    );
+    const result = buildTreeStatus([], nodes, ['drafts/', 'out.pdf']);
+    expect(result.statusByFileNodeId).toEqual({ [IDS[0]]: 'ignored', [IDS[1]]: 'ignored', [IDS[2]]: 'ignored' });
+  });
+
+  test('a change to a file git tracks wins over an ignore rule that matches its folder', () => {
+    const result = buildTreeStatus(
+      [{ path: 'drafts/kept.adoc', changeType: 'modified', state: 'unstaged' }],
+      [buildFileNode('/drafts/kept.adoc', IDS[0])],
+      ['drafts/'],
+    );
+    expect(result.statusByFileNodeId).toEqual({ [IDS[0]]: 'modified' });
+  });
+});
+
+const oneSettledOneOpen: GitWorkerClient['listConflicts'] = async () => ({
+  ok: true,
+  data: {
+    operationId: '550e8400-e29b-41d4-a716-446655440030',
+    operationKind: 'PULL',
+    targetBranch: null,
+    files: [
+      { path: 'guide.adoc', isBinary: false, resolved: false },
+      { path: 'intro.adoc', isBinary: false, resolved: true },
+    ],
+  },
+});
+const alreadySettled: GitWorkerClient['listConflicts'] = async () => ({ ok: false, error: 'NoConflictInProgressError' });
+const workerGone: GitWorkerClient['listConflicts'] = async () => {
+  throw new GitWorkerTransportError('connection refused');
+};
 
 /** Builds a `getStatus` fake resolving with a fixed result. */
 function mockGetStatus(result: GitWorkerResult<GitWorkerStatusData>) {
@@ -142,25 +185,58 @@ function getTreeStatus(app: FastifyInstance, projectId: string) {
 describe('GET /projects/:projectId/git/tree-status', () => {
   test('returns 200 with the FileNodeId -> FileGitStatus map', async () => {
     const nodes = [buildFileNode('/docs/intro.adoc', FILE_NODE_ID)];
-    const instance = await register(
-      buildServer({
-        role: 'viewer',
-        nodes,
-        client: {
-          getStatus: mockGetStatus({
-            ok: true,
-            data: statusData([{ path: 'docs/intro.adoc', changeType: 'modified', state: 'staged' }]),
-          }),
-        },
-      }),
-    );
+    const getStatus = mockGetStatus({
+      ok: true,
+      data: statusData([{ path: 'docs/intro.adoc', changeType: 'modified', state: 'staged' }]),
+    });
+    const instance = await register(buildServer({ role: 'viewer', nodes, client: { getStatus } }));
 
     const response = await getTreeStatus(instance, PROJECT_ID);
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ statusByFileNodeId: { [FILE_NODE_ID]: 'staged' } });
+    // Without this the worker leaves the ignored files out, and the tree could not grey them.
+    expect(getStatus).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID, includeIgnored: true });
 
     await instance.close();
+  });
+
+  describe('while a pull waits on conflicts, which the working tree shows no trace of', () => {
+    const SETTLED_ID = '550e8400-e29b-41d4-a716-446655440012';
+    const nodes = [buildFileNode('/guide.adoc', FILE_NODE_ID), buildFileNode('/intro.adoc', SETTLED_ID)];
+    const getStatus = mockGetStatus({ ok: true, data: { ...statusData([]), syncStatus: 'CONFLICTED' } });
+
+    test('marks the files still to decide, and not the settled ones', async () => {
+      const instance = await register(buildServer({ nodes, client: { getStatus, listConflicts: oneSettledOneOpen } }));
+
+      const response = await getTreeStatus(instance, PROJECT_ID);
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ statusByFileNodeId: { [FILE_NODE_ID]: 'conflicted' } });
+
+      await instance.close();
+    });
+
+    test('still answers when the conflict was settled between the two worker calls', async () => {
+      const instance = await register(buildServer({ nodes, client: { getStatus, listConflicts: alreadySettled } }));
+
+      const response = await getTreeStatus(instance, PROJECT_ID);
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ statusByFileNodeId: {} });
+
+      await instance.close();
+    });
+
+    test('reports the worker unavailable when it goes away before the conflict list', async () => {
+      const instance = await register(buildServer({ nodes, client: { getStatus, listConflicts: workerGone } }));
+
+      const response = await getTreeStatus(instance, PROJECT_ID);
+
+      expect(response.statusCode).toBe(502);
+
+      await instance.close();
+    });
   });
 
   test('gates BEFORE calling the worker: a non-member gets 403', async () => {

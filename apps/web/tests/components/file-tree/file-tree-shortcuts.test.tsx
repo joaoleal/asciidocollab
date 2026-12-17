@@ -140,7 +140,7 @@ describe('acting on a file tree node from the keyboard', () => {
 
     const input = await screen.findByRole('textbox');
     fireEvent.change(input, { target: { value: 'overview.adoc' } });
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
 
     await waitFor(() =>
       expect(renameFileNode).toHaveBeenCalledWith(projectId, 'file-1', 'overview.adoc'),
@@ -200,7 +200,7 @@ describe('acting on a file tree node from the keyboard', () => {
     const input = await screen.findByRole('textbox');
     expect(input).toHaveValue('new-document.adoc');
 
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() =>
       expect(createFileNode).toHaveBeenCalledWith(projectId, 'folder-1', 'new-document.adoc'),
@@ -215,7 +215,7 @@ describe('acting on a file tree node from the keyboard', () => {
     const input = await screen.findByRole('textbox');
     expect(input).toHaveValue('New Folder');
 
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => expect(createFolder).toHaveBeenCalledWith(projectId, 'folder-1', 'New Folder'));
   });
@@ -225,7 +225,7 @@ describe('acting on a file tree node from the keyboard', () => {
 
     pressShortcut({ key: 'n', ctrlKey: true });
 
-    fireEvent.click(await screen.findByRole('button', { name: /confirm/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Create' }));
 
     // A file directly under the root resolves to the root's own menu, which carries the same two
     // create items — so the shortcut works everywhere in the tree rather than only inside folders.

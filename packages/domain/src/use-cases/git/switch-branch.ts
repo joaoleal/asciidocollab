@@ -5,6 +5,7 @@ import { GitRepository } from '../../entities/git-repository';
 import {
   GitCommitFlushEntry,
   GitMutationPort,
+  GitCheckoutOutcome,
 } from '../../ports/git/git-command-runner';
 import { GitOperationRepository } from '../../ports/git/git-operation-repository';
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
@@ -155,19 +156,15 @@ export class SwitchBranchUseCase {
 
     // Already on the target branch: nothing to switch, nothing to land, and no drift to report.
     if (input.targetBranch === gitRepository.currentBranch) {
+      await this.gitOperationRepo.clearConflicts(input.operationId);
       return { success: true, value: { status: 'switched', branch: input.targetBranch, changedPaths: [], anomalies: [] } };
     }
 
-    const flush = await this.buildFlush(input.projectId);
-    if (!flush.success) return flush;
-
-    const checkout = await this.commandRunner.checkout(input.projectId, {
-      branch: input.targetBranch,
-      flush: flush.value,
-      stashLocal: input.stashLocal,
-      operationId: input.operationId,
-    });
+    const checkout = await this.checkOut(input);
     if (!checkout.success) return checkout;
+
+    // Any recorded by a run that was cut short describe a state that no longer exists.
+    await this.gitOperationRepo.clearConflicts(input.operationId);
 
     if (checkout.value.status === 'conflicted') {
       for (const conflict of checkout.value.conflicts) {
@@ -177,7 +174,8 @@ export class SwitchBranchUseCase {
           isBinary: conflict.isBinary,
         });
       }
-      await this.refreshRow(gitRepository, input.targetBranch, 'CONFLICTED');
+      // The project stays on the branch it came from until the conflicts are resolved.
+      await this.refreshRow(gitRepository, gitRepository.currentBranch, gitRepository.lastKnownRemoteHead, 'CONFLICTED');
       // A conflict is not terminal — the worker loop records the AWAITING_CONFLICT transition, so
       // nothing is audited here. Nothing is landed either: the resolved tree is delivered later by
       // the conflict-completion flow.
@@ -193,7 +191,7 @@ export class SwitchBranchUseCase {
     const landed = await this.reconciler.apply(input.projectId, checkout.value.changes, 'branch-switch');
     if (!landed.success) return landed;
 
-    await this.refreshRow(gitRepository, input.targetBranch, 'UP_TO_DATE');
+    await this.refreshRow(gitRepository, input.targetBranch, null, 'UP_TO_DATE');
 
     // The terminal SUCCEEDED transition is still audited by the git-worker run loop, not here. But like
     // a pull, if the reconciler hit drift the worker discards that detail with the payload, so it is
@@ -224,6 +222,23 @@ export class SwitchBranchUseCase {
         anomalies: landed.value.anomalies,
       },
     };
+  }
+
+  /** Switches in git, unless an earlier run of this operation that was cut short already had. */
+  private async checkOut(input: SwitchBranchInput): Promise<Result<GitCheckoutOutcome, DomainError>> {
+    const interrupted = await this.commandRunner.finishInterrupted(input.projectId, input.operationId);
+    if (!interrupted.success) return interrupted;
+    if (interrupted.value !== null) return { success: true, value: { status: 'switched', ...interrupted.value } };
+
+    const flush = await this.buildFlush(input.projectId);
+    if (!flush.success) return flush;
+
+    return this.commandRunner.checkout(input.projectId, {
+      branch: input.targetBranch,
+      flush: flush.value,
+      stashLocal: input.stashLocal,
+      operationId: input.operationId,
+    });
   }
 
   /**
@@ -271,13 +286,14 @@ export class SwitchBranchUseCase {
 
   /**
    * Rewrites the loaded repository link immutably after the switch, completing only the fields the
-   * switch observed: the now-current branch, the new sync status, and a cleared remote head (there
-   * is no valid remote head for the new branch until a fetch). `lastSyncAt` is left UNCHANGED — a
+   * switch observed: the now-current branch, the new sync status, and the remote head (null once on a
+   * new branch, as there is no valid one for it until a fetch). `lastSyncAt` is left UNCHANGED — a
    * local switch is not a remote sync — and every other field is carried over from the loaded row.
    */
   private async refreshRow(
     loaded: GitRepository,
     currentBranch: string,
+    remoteHead: string | null,
     syncStatus: 'UP_TO_DATE' | 'CONFLICTED',
   ): Promise<void> {
     const updated = new GitRepository(
@@ -289,7 +305,7 @@ export class SwitchBranchUseCase {
       currentBranch,
       syncStatus,
       loaded.defaultBranch,
-      null,
+      remoteHead,
       loaded.lastSyncAt,
       loaded.createdAt,
       loaded.connectedByUserId,

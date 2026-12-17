@@ -10,8 +10,8 @@
  * separate `BranchSwitchDialog`, mounted independently — see `useBranches`.
  */
 import { useEffect, useRef, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
-import { Check, GitBranch, Loader2, Plus } from 'lucide-react';
+import { Check, GitBranch, GitBranchPlus, Plus } from 'lucide-react';
+import { AppDialog } from '@/components/ui/app-dialog';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import {
@@ -116,58 +116,51 @@ function CreateBranchForm({ open, onOpenChange, onCreate, onSwitch }: CreateBran
   };
 
   return (
-    <>
-      <Dialog.Title className="flex items-center gap-2 text-lg font-semibold">
-        <GitBranch className="h-5 w-5 text-primary" aria-hidden="true" />
-        New branch
-      </Dialog.Title>
-      <Dialog.Description className="mt-2 text-sm text-muted-foreground">
-        Create a new branch from the current branch tip.
-      </Dialog.Description>
-
-      <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-        {error && (
-          <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-            {error}
-          </div>
-        )}
-
-        <div className="space-y-2">
-          <Label htmlFor={NAME_FIELD_ID}>Branch name</Label>
-          <input
-            id={NAME_FIELD_ID}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="feature/my-change"
-            disabled={pending}
-            className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-          />
-        </div>
-
-        <div className="flex items-center gap-2">
-          <input
-            id={SWITCH_FIELD_ID}
-            type="checkbox"
-            checked={switchAfterCreate}
-            onChange={(event) => setSwitchAfterCreate(event.target.checked)}
-            disabled={pending}
-            className="h-4 w-4 rounded border-input"
-          />
-          <Label htmlFor={SWITCH_FIELD_ID} className="font-normal">
-            Switch to the new branch
-          </Label>
-        </div>
-
-        <div className="flex justify-end gap-3 pt-2">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      icon={GitBranchPlus}
+      title="New branch"
+      description="Create a new branch from the current branch tip."
+      error={error}
+      onSubmit={handleSubmit}
+      footer={
+        <>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabledReason={pending && 'Creating…'}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!canSubmit}>
+          <Button type="submit" busy={pending} disabledReason={trimmedName.length === 0 && 'Enter a branch name first'}>
             {pending ? 'Creating…' : 'Create branch'}
           </Button>
-        </div>
-      </form>
-    </>
+        </>
+      }
+    >
+      <div className="space-y-2">
+        <Label htmlFor={NAME_FIELD_ID}>Branch name</Label>
+        <input
+          id={NAME_FIELD_ID}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="feature/my-change"
+          disabled={pending}
+          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+        />
+      </div>
+
+      <div className="flex items-center gap-2">
+        <input
+          id={SWITCH_FIELD_ID}
+          type="checkbox"
+          checked={switchAfterCreate}
+          onChange={(event) => setSwitchAfterCreate(event.target.checked)}
+          disabled={pending}
+          className="h-4 w-4 rounded border-input"
+        />
+        <Label htmlFor={SWITCH_FIELD_ID} className="font-normal">
+          Switch to the new branch
+        </Label>
+      </div>
+    </AppDialog>
   );
 }
 
@@ -216,15 +209,16 @@ export function BranchSwitcher({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm" disabled={switchPending} aria-label="Switch branch" className="shrink-0">
-            {switchPending ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <GitBranch className="mr-2 h-4 w-4" aria-hidden="true" />
-            )}
-            <span className="max-w-[8rem] truncate" title={current ?? undefined}>
-              {current ?? (loading ? 'Loading…' : 'Branch')}
-            </span>
+          <Button
+            variant="outline"
+            size="toolbar"
+            icon={<GitBranch />}
+            opens="menu"
+            busy={switchPending}
+            aria-label="Switch branch"
+            tooltip={current === null ? 'Switch branch' : `Switch branch (now on ${current})`}
+          >
+            <span className="block max-w-[8rem] truncate">{current ?? (loading ? 'Loading…' : 'Branch')}</span>
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
@@ -247,30 +241,16 @@ export function BranchSwitcher({
             </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => setCreateOpen(true)} className="flex items-center gap-2">
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            New branch…
+          <DropdownMenuItem opens="dialog" onSelect={() => setCreateOpen(true)}>
+            <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
+            New branch
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Dialog.Root open={createOpen} onOpenChange={setCreateOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-          <Dialog.Content
-            className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-md rounded-lg bg-background p-6 shadow-lg"
-            onPointerDownOutside={(event) => event.preventDefault()}
-            onEscapeKeyDown={(event) => event.preventDefault()}
-          >
-            <CreateBranchForm
-              open={createOpen}
-              onOpenChange={setCreateOpen}
-              onCreate={onCreate}
-              onSwitch={onSwitch}
-            />
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      {createOpen && (
+        <CreateBranchForm open={createOpen} onOpenChange={setCreateOpen} onCreate={onCreate} onSwitch={onSwitch} />
+      )}
     </>
   );
 }

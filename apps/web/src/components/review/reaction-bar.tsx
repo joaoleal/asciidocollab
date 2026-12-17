@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import { SmilePlus } from 'lucide-react';
 import { REACTION_EMOJI_ALLOWLIST, type ReactionSummaryDto } from '@asciidocollab/shared';
 import { reactToItem } from '@/lib/api/review';
-import { cn } from '@/lib/utilities';
+import { Button, IconButton } from '@/components/ui/button';
+import { Pressable } from '@/components/ui/pressable';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -65,54 +66,40 @@ export function ReactionBar({ projectId, itemId, reactions, readOnly = false, on
   return (
     <div className="flex flex-wrap items-center gap-1" data-testid="reaction-bar">
       {active.map((summary) => (
-        <button
+        <Button
           key={summary.emoji}
-          type="button"
-          disabled={readOnly || pending}
+          size="compact"
+          variant="outline"
+          pressed={summary.reactedByMe}
+          disabledReason={readOnly && 'You can read reactions here, not add them'}
+          busy={pending}
+          tooltip={summary.reactedByMe ? 'Remove your reaction' : 'React with this too'}
           onClick={() => void toggle(summary.emoji)}
-          aria-pressed={summary.reactedByMe}
           aria-label={`${summary.emoji} ${summary.count}`}
           data-testid={`review-reaction-${summary.emoji}`}
-          className={cn(
-            'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs leading-none transition-colors',
-            summary.reactedByMe
-              ? 'border-primary/40 bg-primary/10 text-foreground'
-              : 'border-border bg-muted/40 text-muted-foreground hover:bg-muted',
-            !readOnly && 'cursor-pointer',
-            readOnly && 'cursor-default',
-          )}
         >
           <span aria-hidden="true">{summary.emoji}</span>
           <span className="tabular-nums">{summary.count}</span>
-        </button>
+        </Button>
       ))}
 
       {!readOnly && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label="Add reaction"
-              disabled={pending}
-              data-testid="review-add-reaction"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              <SmilePlus className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+            <IconButton size="compact" label="Add reaction" icon={<SmilePlus />} opens="menu" busy={pending} data-testid="review-add-reaction" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-auto">
             <div className="grid grid-cols-6 gap-0.5 p-0.5">
               {REACTION_EMOJI_ALLOWLIST.map((emoji) => (
-                <button
+                <Pressable
                   key={emoji}
-                  type="button"
                   aria-label={`React with ${emoji}`}
                   data-testid={`review-react-${emoji}`}
                   onClick={() => void toggle(emoji)}
                   className="flex h-7 w-7 items-center justify-center rounded-sm text-base transition-colors hover:bg-accent"
                 >
                   <span aria-hidden="true">{emoji}</span>
-                </button>
+                </Pressable>
               ))}
             </div>
           </DropdownMenuContent>

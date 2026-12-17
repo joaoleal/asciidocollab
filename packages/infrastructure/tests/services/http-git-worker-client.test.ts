@@ -23,6 +23,7 @@ import {
   GIT_WORKER_CHANGED_FILES_PATH,
   GIT_WORKER_FILE_DIFF_PATH,
   GIT_WORKER_DISCARD_PATH,
+  GIT_WORKER_DISCARD_PREVIEW_PATH,
   GIT_WORKER_AMEND_PATH,
   GIT_WORKER_PREVIEW_PULL_PATH,
   GIT_WORKER_PREVIEW_PUSH_PATH,
@@ -501,6 +502,8 @@ describe('HttpGitWorkerClient', () => {
   it('POSTs listConflicts to the conflicts endpoint and returns the conflict list', async () => {
     const conflictListData = {
       operationId: '990e8400-e29b-41d4-a716-446655440010',
+      operationKind: 'BRANCH_SWITCH',
+      targetBranch: 'feature',
       files: [{ path: 'docs/a.adoc', isBinary: false, resolved: false }],
     };
     const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true, data: conflictListData }, { status: 200 }));
@@ -521,7 +524,7 @@ describe('HttpGitWorkerClient', () => {
   });
 
   it('POSTs getConflictStages to the conflict-stages endpoint with the path and returns the stages', async () => {
-    const stagesData = { base: 'base text', ours: 'ours text', theirs: 'theirs text', isBinary: false };
+    const stagesData = { base: 'base text', ours: 'ours text', theirs: 'theirs text', isBinary: false, version: 'v1' };
     const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true, data: stagesData }, { status: 200 }));
     const client = new HttpGitWorkerClient({
       baseUrl: 'http://127.0.0.1:4010',
@@ -549,6 +552,7 @@ describe('HttpGitWorkerClient', () => {
       path: 'docs/a.adoc',
       resolution: 'merged',
       mergedContent: 'the merged text',
+      stagesVersion: 'v1',
     });
 
     expect(result).toEqual({ ok: true, data: { resolved: true } });
@@ -560,6 +564,7 @@ describe('HttpGitWorkerClient', () => {
       path: 'docs/a.adoc',
       resolution: 'merged',
       mergedContent: 'the merged text',
+      stagesVersion: 'v1',
     });
   });
 
@@ -621,6 +626,17 @@ describe('HttpGitWorkerClient', () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe(`http://127.0.0.1:4010${GIT_WORKER_UNDO_PULL_PATH}`);
     expect(JSON.parse(init.body)).toEqual({ projectId, actorId });
+  });
+
+  it('names the operation meant, and hands back what an undo would lose', async () => {
+    const since = { reason: 'files', commits: [], commitCount: 0, paths: ['a.adoc'], pathCount: 1 };
+    const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: false, error: 'ChangedSinceOperationError', since }));
+    const client = new HttpGitWorkerClient({ baseUrl: 'http://127.0.0.1:4010', fetch: fetchMock });
+
+    const result = await client.undoPull({ projectId, actorId, operationId: 'op' });
+
+    expect(result).toEqual({ ok: false, error: 'ChangedSinceOperationError', since });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ projectId, actorId, operationId: 'op' });
   });
 
   it('surfaces NothingToUndoError from undoPull as ok:false, without throwing', async () => {
@@ -1022,6 +1038,28 @@ describe('HttpGitWorkerClient', () => {
     expect(JSON.stringify(caught)).not.toContain(secret);
   });
 
+  it('POSTs previewDiscard, naming the file and commit only for a restore, and returns the list with its fingerprint', async () => {
+    const data = { changes: [{ path: 'docs/a.adoc', changeType: 'modified', untracked: false }], fingerprint: 'f1' };
+    const fetchMock = jest.fn().mockImplementation(async () => Response.json({ ok: true, data }, { status: 200 }));
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    const result = await client.previewDiscard({ projectId, actorId });
+    await client.previewDiscard({ projectId, actorId, restore: { path: 'docs/a.adoc', fromCommit: 'abc1234' } });
+
+    expect(result).toEqual({ ok: true, data });
+    expect(fetchMock.mock.calls[0][0]).toBe(`http://127.0.0.1:4010${GIT_WORKER_DISCARD_PREVIEW_PATH}`);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ projectId, actorId });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+      projectId,
+      actorId,
+      restorePath: 'docs/a.adoc',
+      fromCommit: 'abc1234',
+    });
+  });
+
   it('POSTs discardChanges to the discard endpoint with paths and fromCommit, and returns the restored paths', async () => {
     const discardData = { restoredPaths: ['docs/a.adoc'] };
     const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true, data: discardData }, { status: 200 }));
@@ -1031,14 +1069,14 @@ describe('HttpGitWorkerClient', () => {
       fetch: fetchMock as unknown as typeof globalThis.fetch,
     });
 
-    const result = await client.discardChanges({ projectId, actorId, paths: ['docs/a.adoc'], fromCommit: 'abc123' });
+    const result = await client.discardChanges({ projectId, actorId, paths: ['docs/a.adoc'], fingerprint: 'f1', fromCommit: 'abc123' });
 
     expect(result).toEqual({ ok: true, data: discardData });
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe(`http://127.0.0.1:4010${GIT_WORKER_DISCARD_PATH}`);
     expect(init.method).toBe('POST');
     expect(init.headers['x-git-worker-internal-secret']).toBe('w0rkersecret');
-    expect(JSON.parse(init.body)).toEqual({ projectId, actorId, paths: ['docs/a.adoc'], fromCommit: 'abc123' });
+    expect(JSON.parse(init.body)).toEqual({ projectId, actorId, paths: ['docs/a.adoc'], fingerprint: 'f1', fromCommit: 'abc123' });
   });
 
   it('POSTs discardChanges omitting fromCommit when not given', async () => {
@@ -1050,11 +1088,11 @@ describe('HttpGitWorkerClient', () => {
       fetch: fetchMock as unknown as typeof globalThis.fetch,
     });
 
-    await client.discardChanges({ projectId, actorId, paths: ['docs/a.adoc'] });
+    await client.discardChanges({ projectId, actorId, paths: ['docs/a.adoc'], fingerprint: 'f1' });
 
     const [, init] = fetchMock.mock.calls[0];
     const body = JSON.parse(init.body);
-    expect(body).toEqual({ projectId, actorId, paths: ['docs/a.adoc'] });
+    expect(body).toEqual({ projectId, actorId, paths: ['docs/a.adoc'], fingerprint: 'f1' });
     expect(Object.prototype.hasOwnProperty.call(body, 'fromCommit')).toBe(false);
   });
 
@@ -1067,7 +1105,7 @@ describe('HttpGitWorkerClient', () => {
       fetch: fetchMock as unknown as typeof globalThis.fetch,
     });
 
-    const result = await client.discardChanges({ projectId, actorId, paths: ['docs/a.adoc'] });
+    const result = await client.discardChanges({ projectId, actorId, paths: ['docs/a.adoc'], fingerprint: 'f1' });
     expect(result).toEqual({ ok: false, error: 'RepositoryNotConnectedError' });
   });
 
@@ -1078,7 +1116,7 @@ describe('HttpGitWorkerClient', () => {
       fetch: fetchMock as unknown as typeof globalThis.fetch,
     });
 
-    await expect(client.discardChanges({ projectId, actorId, paths: ['docs/a.adoc'] })).rejects.toBeInstanceOf(
+    await expect(client.discardChanges({ projectId, actorId, paths: ['docs/a.adoc'], fingerprint: 'f1' })).rejects.toBeInstanceOf(
       GitWorkerTransportError,
     );
   });

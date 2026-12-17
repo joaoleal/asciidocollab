@@ -1,14 +1,19 @@
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
-import { GitMutationPort } from '../../ports/git/git-command-runner';
+import { isCommitHash } from '../../value-objects/git/commit-hash';
+import { GitMutationPort, GitReadPort } from '../../ports/git/git-command-runner';
 import { GitOperationRepository } from '../../ports/git/git-operation-repository';
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
+import { CollaborativeWritebackFlusher } from '../../ports/storage/collaborative-writeback-flusher';
 import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { RepositoryNotConnectedError } from '../../errors/git/repository-not-connected';
+import { ChangesOutdatedError } from '../../errors/git/changes-outdated';
+import { ValidationError } from '../../errors/common/validation-error';
 import { requireGitRole } from './git-role-guard';
+import { DiscardPlan, pathsToRestore, readDiscardPlan } from './discard-plan';
 import { FileChangeReconciler } from './pull-changes';
 import { anomalyAuditMetadata } from './git-change-reconciler';
 import { Result } from '../../types/result';
@@ -22,8 +27,17 @@ export interface DiscardChangesInput {
   readonly actorId: UserId;
   /** The project whose working tree to restore. */
   readonly projectId: ProjectId;
-  /** Project-relative paths (no leading slash) of the files to restore. */
+  /**
+   * Project-relative paths (no leading slash) of the changes to discard, each one the user was shown
+   * in the preview. A renamed file is named by its NEW path; the path it came from is restored along
+   * with it. With `fromCommit`, exactly the one file to restore.
+   */
   readonly paths: readonly string[];
+  /**
+   * The fingerprint `PreviewDiscardUseCase` returned with the list the user reviewed. There is no way
+   * to discard without one.
+   */
+  readonly fingerprint: string;
   /** When given, restores each path to its content at this commit instead of dropping back to HEAD. */
   readonly fromCommit?: string;
   /** Request origin, captured into audit metadata for a denial. */
@@ -37,12 +51,32 @@ export interface DiscardChangesResult {
 }
 
 /**
+ * Resolves the selected changes against the reviewed list, refusing a path that is not on it — a
+ * file that is not a pending change must never be deleted or overwritten by a discard.
+ */
+function pathsForSelection(plan: DiscardPlan, selected: readonly string[]): Result<readonly string[], DomainError> {
+  const byPath = new Map(plan.changes.map((change) => [change.path, change]));
+  const paths = new Set<string>();
+  for (const path of selected) {
+    const change = byPath.get(path);
+    if (change === undefined) return { success: false, error: new ChangesOutdatedError() };
+    for (const restored of pathsToRestore(change)) paths.add(restored);
+  }
+  return { success: true, value: [...paths] };
+}
+
+/**
  * Discards a file's uncommitted working-tree changes, or restores it to a chosen commit — a
  * whole-project mutating git action (the authorization matrix lists discard under EDITOR): it
  * self-gates role and takes the project's single-flight guard.
  *
  * Unlike commit/pull, this deliberately does NOT capture or preserve any open document's live
- * text — the whole point of a discard is to throw that live text away. The restored (committed)
+ * text — the whole point of a discard is to throw that live text away.
+ * What it does insist on is that the user knew: under the guard, the complete list of changes is read
+ * again (the open documents' pending edits included) and compared with the fingerprint of the list
+ * the user reviewed. Anything edited, added, deleted or committed since refuses the whole action with
+ * a {@link ChangesOutdatedError} before a single file is touched.
+ * The restored (committed)
  * content the runner produces is landed back into the project, INCLUDING into any currently open
  * collaborative editor, via the injected {@link FileChangeReconciler}: for a file whose document
  * has an open room, the reconciler routes the restored content through the collaborative source of
@@ -55,8 +89,10 @@ export class DiscardChangesUseCase {
    * @param auditLogRepo - Records the authorization denial.
    * @param gitRepositoryRepo - Confirms the project has a connected repository.
    * @param gitOperationRepo - Single-flight guard so this cannot race another git action.
-   * @param commandRunner - Restores the given paths in the working tree and produces the change-set.
+   * @param commandRunner - Re-reads the changes at stake, then restores the given paths in the working
+   *   tree and produces the change-set.
    * @param reconciler - Lands the restored change-set into the project, including any open editor.
+   * @param writebackFlusher - Lands the open documents' pending edits before the list is compared.
    * @param logger - Optional sink for best-effort audit-write failures.
    */
   constructor(
@@ -64,8 +100,9 @@ export class DiscardChangesUseCase {
     private readonly auditLogRepo: AuditLogRepository,
     private readonly gitRepositoryRepo: GitRepositoryRepository,
     private readonly gitOperationRepo: GitOperationRepository,
-    private readonly commandRunner: GitMutationPort,
+    private readonly commandRunner: GitReadPort & GitMutationPort,
     private readonly reconciler: FileChangeReconciler,
+    private readonly writebackFlusher: CollaborativeWritebackFlusher,
     private readonly logger?: Logger,
   ) {}
 
@@ -73,12 +110,14 @@ export class DiscardChangesUseCase {
    * Restores `input.paths` in the project's working tree — to HEAD, or, with `input.fromCommit`, to
    * their content at that commit — and lands the result into the project.
    *
-   * @param input - The acting user, the project, the paths to restore, and the optional commit to
-   *   restore them from.
+   * @param input - The acting user, the project, the paths to restore, the fingerprint of the list the
+   *   user reviewed, and the optional commit to restore them from.
    * @returns The restored paths on success; a typed refusal otherwise —
    *   {@link InsufficientRoleError} when the actor is not at least an EDITOR,
-   *   {@link RepositoryNotConnectedError} when the project has no connected repository, the
-   *   {@link GitCommandFailedError} the underlying git command fails with, or a
+   *   {@link RepositoryNotConnectedError} when the project has no connected repository, a
+   *   {@link ChangesOutdatedError} when the changes are not the ones the user reviewed, a
+   *   {@link ChangesNotSettledError} when that could not be established, a {@link ValidationError}
+   *   when a restore does not name one file and a commit hash, the {@link GitCommandFailedError} the underlying git command fails with, or a
    *   {@link GitOperationInProgressError} when another git action is already in flight for this
    *   project.
    */
@@ -96,6 +135,10 @@ export class DiscardChangesUseCase {
     );
     if (!roleCheck.success) return roleCheck;
 
+    if (input.fromCommit !== undefined && (input.paths.length !== 1 || !isCommitHash(input.fromCommit))) {
+      return { success: false, error: new ValidationError('A restore names one file and a commit hash.') };
+    }
+
     const repository = await this.gitRepositoryRepo.findByProjectId(input.projectId);
     if (repository === null) {
       return { success: false, error: new RepositoryNotConnectedError() };
@@ -111,14 +154,39 @@ export class DiscardChangesUseCase {
   }
 
   /**
+   * Reads the changes again and checks they are still the reviewed ones; then every path to restore,
+   * taken from that fresh reading rather than from the request, so nothing the user was not shown can
+   * be named.
+   */
+  private async reviewedPaths(input: DiscardChangesInput): Promise<Result<readonly string[], DomainError>> {
+    const [restoredPath] = input.paths;
+    const restore =
+      input.fromCommit === undefined || restoredPath === undefined
+        ? undefined
+        : { path: restoredPath, fromCommit: input.fromCommit };
+    const plan = await readDiscardPlan(
+      { commandRunner: this.commandRunner, writebackFlusher: this.writebackFlusher, holdsProject: true, logger: this.logger },
+      input.projectId,
+      { restore },
+    );
+    if (!plan.success) return plan;
+    if (plan.value.fingerprint !== input.fingerprint) return { success: false, error: new ChangesOutdatedError() };
+    if (restore !== undefined) return { success: true, value: [restore.path] };
+    return pathsForSelection(plan.value, input.paths);
+  }
+
+  /**
    * Restores the given paths and lands the resulting change-set — the part of the flow held under
    * the project's single-flight guard.
    */
   private async discardWhileGuarded(
     input: DiscardChangesInput,
   ): Promise<Result<DiscardChangesResult, DomainError>> {
+    const reviewed = await this.reviewedPaths(input);
+    if (!reviewed.success) return reviewed;
+
     const changeSet = await this.commandRunner.discardChanges(input.projectId, {
-      paths: input.paths,
+      paths: reviewed.value,
       fromCommit: input.fromCommit,
     });
     if (!changeSet.success) return changeSet;

@@ -18,6 +18,7 @@ import type {
   ConflictListDto,
   ConflictResolution,
   ConflictStagesDto,
+  DiscardPreviewDto,
   FileDiffDto,
   FileGitStatus,
   GitOperationStatusDto,
@@ -358,6 +359,8 @@ export interface ResolveConflictInput {
   resolution: ConflictResolution;
   /** The final merged text. Required (and only sent) when `resolution` is `'merged'`. */
   mergedContent?: string;
+  /** The version of the sides the merge was made from, so that the server refuses it once they changed. */
+  stagesVersion?: string;
 }
 
 /**
@@ -372,7 +375,7 @@ export async function resolveConflict(
   input: ResolveConflictInput,
 ): Promise<{ resolved: true }> {
   const body: ResolveConflictInput =
-    input.resolution === 'merged' ? { resolution: input.resolution, mergedContent: input.mergedContent } : { resolution: input.resolution };
+    input.resolution === 'merged' ? { resolution: input.resolution, mergedContent: input.mergedContent, stagesVersion: input.stagesVersion } : { resolution: input.resolution };
   return apiRequest(`/api/projects/${projectId}/git/conflicts/${encodeURIComponent(path)}`, {
     method: 'POST',
     body: JSON.stringify(body),
@@ -398,22 +401,26 @@ export async function completePull(projectId: string): Promise<CompletePullResul
   });
 }
 
-/** What undoing a paused pull hands back: the operation to poll. */
+/** What undoing hands back: the operation that was undone. */
 export interface UndoPullResult {
-  /** Identifier of the newly queued undo operation. */
+  /** Identifier of the undone operation. */
   operationId: string;
 }
 
 /**
- * Abandons a pull that paused on conflicts, reverting the working tree to its state before the pull
- * started. Resolves as soon as the server has queued the undo (`202`) — the returned identifier is
- * for polling {@link getGitOperation}, not a sign the undo itself has finished. Refused with
- * `409 nothing_to_undo` when there is no paused pull to undo.
+ * Abandons a pull or branch switch that paused on conflicts, or takes back the last one that
+ * completed. Refused with `409 nothing_to_undo` when there is neither, and with
+ * `409 changed_since_operation` — nothing undone, the work at stake in the error's `details` — when
+ * undoing would lose something done since, or `operationId` is no longer the latest operation.
+ *
+ * @param projectId - The project to change.
+ * @param operationId - The pull or switch the user means, when known, so that nobody else's is undone.
+ * @returns The undone operation.
  */
-export async function undoPull(projectId: string): Promise<UndoPullResult> {
+export async function undoPull(projectId: string, operationId?: string): Promise<UndoPullResult> {
   return apiRequest(`/api/projects/${projectId}/git/undo-pull`, {
     method: 'POST',
-    body: JSON.stringify({}),
+    body: JSON.stringify(operationId === undefined ? {} : { operationId }),
   });
 }
 
@@ -746,24 +753,42 @@ export async function getBlame(projectId: string, path: string, options?: GetBla
   return apiRequest(`/api/projects/${projectId}/git/blame${query}`);
 }
 
-/**
- * Discards or restores files, depending on which shape of `input` is given: `{ paths }` discards
- * uncommitted changes to those paths back to HEAD; `{ path, commit }` restores that one file's
- * content from the given commit. The two shapes are mutually exclusive — pass exactly one — and
- * are forwarded to the server as-is; the server validates and normalizes the body.
- */
-export interface DiscardChangesInput {
-  /** Paths to discard uncommitted changes for. Mutually exclusive with `path`/`commit`. */
-  paths?: string[];
-  /** The single file to restore from `commit`. Mutually exclusive with `paths`. */
-  path?: string;
-  /** The commit to restore `path`'s content from. Required together with `path`. */
-  commit?: string;
+/** The single-file restore a preview or discard is about, instead of the whole working tree. */
+export interface RestoreTarget {
+  /** The file to restore. */
+  path: string;
+  /** The commit its content comes from. */
+  commit: string;
 }
 
 /**
- * Discards uncommitted changes to a set of paths, or restores one file from a commit — see
- * {@link DiscardChangesInput} for the two mutually exclusive shapes `input` may take.
+ * Lists everything a discard would throw away right now, with the fingerprint {@link discardChanges}
+ * must send back. The server lands recent edits first, so the list is complete — or refuses with
+ * `409 changes_not_settled` while changes are still being written. With `restore`, lists only the
+ * uncommitted changes that restoring that one file would overwrite.
+ *
+ * @param projectId - The project to read.
+ * @param restore - The single-file restore being considered, if any.
+ * @returns The changes at stake and their fingerprint.
+ */
+export async function previewDiscard(projectId: string, restore?: RestoreTarget): Promise<DiscardPreviewDto> {
+  const query = toQueryString({ path: restore?.path, commit: restore?.commit });
+  return apiRequest(`/api/projects/${projectId}/git/discard-preview${query}`);
+}
+
+/** What {@link discardChanges} throws away: the reviewed changes, or one file's in favour of a commit's version. */
+export type DiscardChangesInput = {
+  /** The fingerprint of the preview the user reviewed; a mismatch discards nothing. */
+  fingerprint: string;
+} & ({ paths: string[] } | RestoreTarget);
+
+/**
+ * Discards uncommitted changes to a set of paths, or restores one file from a commit. Refused with
+ * `409 changes_outdated`, discarding nothing, when the project no longer matches the fingerprint.
+ *
+ * @param projectId - The project to change.
+ * @param input - What was reviewed, and its fingerprint.
+ * @returns An acknowledgement once the changes are gone.
  */
 export async function discardChanges(projectId: string, input: DiscardChangesInput): Promise<{ ok: true }> {
   return apiRequest(`/api/projects/${projectId}/git/discard`, {

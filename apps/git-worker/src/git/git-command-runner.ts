@@ -23,6 +23,7 @@ import {
   type GitFileVersions,
   type GitListChangedFilesInput,
   type GitReadFileVersionsInput,
+  type GitContentState,
   type GitDiscardInput,
   type GitFetchInput,
   type GitFetchResult,
@@ -51,6 +52,10 @@ import {
   type GitResolveMergeOutcome,
   type GitRestoreOutcome,
   type GitRestoreToSnapshotInput,
+  type GitResolveSwitchInput,
+  type GitFinishedOperation,
+  type GitOperationId,
+  type ChangedSinceOperationError,
   type GitStatusOptions,
   type GitWorkingTreeStatus,
   type ProjectId,
@@ -512,18 +517,50 @@ export class RealGitCommandRunner implements GitCommandRunner {
   }
 
   /**
+   * Finishes or takes back what an earlier run of the operation left half-done. Delegates to
+   * {@link MergeConflictOps.finishInterrupted}.
+   *
+   * @param projectId - The project the operation belongs to.
+   * @param operationId - The operation about to run.
+   * @returns The finished operation, or null when it has to run; a `GitCommandFailedError` when the
+   *   project could not be brought into either state.
+   */
+  async finishInterrupted(
+    projectId: ProjectId,
+    operationId: GitOperationId,
+  ): Promise<Result<GitFinishedOperation | null, GitCommandFailedError>> {
+    return this.mergeConflictOps.finishInterrupted(projectId, operationId);
+  }
+
+  /**
+   * Completes a conflicted branch switch with the choices made for its files. Delegates to
+   * {@link MergeConflictOps.resolveSwitch}.
+   *
+   * @param projectId - The project whose switch to complete.
+   * @param input - The operation and every conflict's chosen resolution.
+   * @returns A `GitResolveMergeOutcome`; a `GitCommandFailedError` when a git command fails.
+   */
+  async resolveSwitch(
+    projectId: ProjectId,
+    input: GitResolveSwitchInput,
+  ): Promise<Result<GitResolveMergeOutcome, GitCommandFailedError>> {
+    return this.mergeConflictOps.resolveSwitch(projectId, input);
+  }
+
+  /**
    * Restores the working tree to an operation's pre-operation undo snapshot. Delegates to
    * {@link MergeConflictOps.restoreToSnapshot}.
    *
    * @param projectId - The project whose working tree to restore.
    * @param input - The operation whose snapshot to restore to.
-   * @returns A `GitRestoreOutcome`; a `GitCommandFailedError` when no store/snapshot is available,
+   * @returns A `GitRestoreOutcome`; a `ChangedSinceOperationError` when work done since would be lost;
+   *   a `GitCommandFailedError` when no store/snapshot is available,
    *   the recorded commit is unresolvable, or the underlying git command fails.
    */
   async restoreToSnapshot(
     projectId: ProjectId,
     input: GitRestoreToSnapshotInput,
-  ): Promise<Result<GitRestoreOutcome, GitCommandFailedError>> {
+  ): Promise<Result<GitRestoreOutcome, GitCommandFailedError | ChangedSinceOperationError>> {
     return this.mergeConflictOps.restoreToSnapshot(projectId, input);
   }
 
@@ -598,6 +635,21 @@ export class RealGitCommandRunner implements GitCommandRunner {
     input: { readonly path: string; readonly ref?: string },
   ): Promise<Result<GitBlameLine[], GitCommandFailedError>> {
     return this.localReadOps.blame(projectId, input);
+  }
+
+  /**
+   * Reads the checked-out commit and a digest of each given file. Delegates to
+   * {@link LocalReadOps.readContentState}.
+   *
+   * @param projectId - The project whose working tree to read.
+   * @param paths - The files to digest, project-relative.
+   * @returns The state; a `GitCommandFailedError` when a path is unsafe or cannot be read.
+   */
+  async readContentState(
+    projectId: ProjectId,
+    paths: readonly string[],
+  ): Promise<Result<GitContentState, GitCommandFailedError>> {
+    return this.localReadOps.readContentState(projectId, paths);
   }
 
   /**

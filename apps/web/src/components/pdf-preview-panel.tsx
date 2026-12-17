@@ -17,7 +17,7 @@ import type {
   RenderPhase,
   RenderStats,
 } from "@asciidocollab/asciidoc-pdf";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/button";
 import { PdfDiagnostics } from "@/components/pdf-diagnostics";
 import { RenderStatsOverlay, type RenderStatRow } from "@/components/preview/render-stats-overlay";
 import { PreviewModeToggle, type PreviewMode } from "@/components/preview-mode-toggle";
@@ -1063,16 +1063,16 @@ export function PdfPreviewPanel({
     >
       {/* Header mirrors the HTML preview's: the HTML/PDF switch is the left anchor and the collapse
           button the right anchor, so the two modes share one stable header layout. */}
-      <div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-1.5">
+      <div data-testid="preview-header" className="shrink-0 border-b border-border px-1.5 py-1.5 flex flex-wrap items-center justify-between gap-x-1 gap-y-1">
         {onPreviewModeChange ? (
           <PreviewModeToggle mode={previewMode} onModeChange={onPreviewModeChange} />
         ) : (
           <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Preview</span>
         )}
-        <div className="flex items-center gap-1">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
           {pageCount > 0 && (
             // Page group: the live "current / total" indicator plus a go-to-page field.
-            <div className="mr-1 flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
+            <div className="mr-1 flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground">
               {/* Fixed-width, digit-reserving cells so the indicator never jitters as page/total grow. */}
               <span data-testid="pdf-page-current" className="inline-block min-w-[1.75rem] text-right">
                 {currentPage}
@@ -1104,31 +1104,18 @@ export function PdfPreviewPanel({
           )}
           <PreviewZoomControl zoom={zoomModel} testIdPrefix="pdf" />
           {onToggleScrollSync && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={onToggleScrollSync}
-              className={cn("h-6 w-6 text-muted-foreground", scrollSyncEnabled && "bg-accent text-foreground")}
-              aria-label={scrollSyncEnabled ? "disable scroll sync" : "enable scroll sync"}
-              aria-pressed={scrollSyncEnabled}
-              title="Scroll preview with editor"
+            <IconButton
+              size="compact"
+              label={scrollSyncEnabled ? "disable scroll sync" : "enable scroll sync"}
+              tooltip="Scroll preview with editor"
+              icon={<ArrowUpDown />}
+              pressed={scrollSyncEnabled}
               data-testid="pdf-scroll-sync-toggle"
-            >
-              <ArrowUpDown className="h-4 w-4" />
-            </Button>
+              onClick={onToggleScrollSync}
+            />
           )}
           {onCollapse && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="h-6 w-6"
-              aria-label="collapse preview"
-              onClick={onCollapse}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
+            <IconButton size="compact" label="collapse preview" tooltip="Hide the preview" icon={<ChevronRight />} onClick={onCollapse} />
           )}
         </div>
       </div>

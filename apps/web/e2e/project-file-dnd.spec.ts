@@ -80,7 +80,7 @@ async function nativeDragOntoFolder(
 async function confirmMoveAndAssert(page: Page, projectId: string, folderId: string, name: string) {
   const dialog = page.locator('[role="dialog"]');
   await expect(dialog, 'a move confirmation dialog must appear on drop').toBeVisible({ timeout: 5000 });
-  await dialog.getByRole('button', { name: /^confirm$/i }).click();
+  await dialog.getByRole('button', { name: 'Move', exact: true }).click();
   await expect(dialog).not.toBeVisible({ timeout: 5000 });
 
   // UI: the moved node is still rendered (under the auto-expanded target folder).
@@ -187,7 +187,7 @@ test.describe('File tree drag-and-drop move (native)', () => {
 
     const dialog = page.locator('[role="dialog"]');
     await expect(dialog, 'a move dialog must appear when dropping on the root').toBeVisible({ timeout: 5000 });
-    await dialog.getByRole('button', { name: /^confirm$/i }).click();
+    await dialog.getByRole('button', { name: 'Move', exact: true }).click();
     await expect(dialog).not.toBeVisible({ timeout: 5000 });
 
     // escape.adoc is now at the root and no longer under docs.

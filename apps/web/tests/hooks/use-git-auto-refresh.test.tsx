@@ -4,6 +4,7 @@ import {
   GIT_REFRESH_MAX_WAIT_MS,
   GIT_REFRESH_MIN_FOCUS_INTERVAL_MS,
   GIT_REFRESH_SETTLE_MS,
+  GIT_REFRESH_TREE_SETTLE_MS,
   useGitAutoRefresh,
 } from '@/hooks/use-git-auto-refresh';
 import type { ProjectEventHandlers } from '@/hooks/use-file-tree-events';
@@ -172,6 +173,77 @@ describe('useGitAutoRefresh — content changes', () => {
     });
 
     expect(onRefresh).not.toHaveBeenCalled();
+  });
+});
+
+describe('useGitAutoRefresh — file-tree changes', () => {
+  test('are read soon after they are announced, a run of them as one', () => {
+    const onRefresh = jest.fn();
+    renderHook(() => useGitAutoRefresh({ projectId: 'proj1', enabled: true, onRefresh }));
+
+    act(() => {
+      capturedHandlers?.onFileTreeEvent?.(TREE_EVENT);
+      capturedHandlers?.onFileTreeEvent?.(TREE_EVENT);
+      jest.advanceTimersByTime(GIT_REFRESH_TREE_SETTLE_MS);
+    });
+
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  test('do not cut short the wait for a live edit that is still to be written', () => {
+    const onRefresh = jest.fn();
+    renderHook(() => useGitAutoRefresh({ projectId: 'proj1', enabled: true, onRefresh }));
+
+    act(() => {
+      contentChanged();
+      capturedHandlers?.onFileTreeEvent?.(TREE_EVENT);
+      jest.advanceTimersByTime(GIT_REFRESH_TREE_SETTLE_MS);
+    });
+    expect(onRefresh).not.toHaveBeenCalled();
+
+    act(() => jest.advanceTimersByTime(GIT_REFRESH_SETTLE_MS));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('useGitAutoRefresh — reporting that a refresh is due', () => {
+  test('from the first change until the refresh it caused has been read', async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const { result } = renderHook(() =>
+      useGitAutoRefresh({ projectId: 'proj1', enabled: true, onRefresh: () => promise }),
+    );
+    expect(result.current).toBe(false);
+
+    act(() => contentChanged());
+    expect(result.current).toBe(true);
+    act(() => jest.advanceTimersByTime(GIT_REFRESH_SETTLE_MS));
+    expect(result.current).toBe(true);
+
+    await act(async () => resolve());
+    expect(result.current).toBe(false);
+  });
+
+  test('stays on when another change arrives while the refresh is being read', async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const { result } = renderHook(() =>
+      useGitAutoRefresh({ projectId: 'proj1', enabled: true, onRefresh: () => promise }),
+    );
+    act(() => capturedHandlers?.onTreeChanged?.({ type: 'tree-changed' }));
+    act(() => contentChanged());
+
+    await act(async () => resolve());
+    expect(result.current).toBe(true);
+
+    await act(async () => jest.advanceTimersByTime(GIT_REFRESH_SETTLE_MS));
+    expect(result.current).toBe(false);
+  });
+
+  test('ends when the refresh fails', async () => {
+    const { result } = renderHook(() =>
+      useGitAutoRefresh({ projectId: 'proj1', enabled: true, onRefresh: () => Promise.reject(new Error('offline')) }),
+    );
+    await act(async () => capturedHandlers?.onTreeChanged?.({ type: 'tree-changed' }));
+    expect(result.current).toBe(false);
   });
 });
 

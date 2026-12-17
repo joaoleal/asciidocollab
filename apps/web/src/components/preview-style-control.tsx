@@ -2,7 +2,8 @@
 
 import { PREVIEW_STYLE_VALUES } from '@asciidocollab/primitives';
 import type { PreviewStyleValue } from '@asciidocollab/primitives';
-import { cn } from '@/lib/utilities';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { Select } from '@/components/ui/select';
 
 // Re-exported so existing call sites keep importing the guard from the control they render.
 export { isPreviewStyleValue } from '@asciidocollab/primitives';
@@ -41,51 +42,51 @@ interface PreviewStyleControlProperties {
   onChange: (value: PreviewStyleValue) => void;
   /** Renders a denser variant for the preview header row. */
   compact?: boolean;
+  /** Draws a drop-down with the same choices instead, for a place without room for all of them side by side. */
+  narrow?: boolean;
   /** Optional id-friendly label for the surrounding group (accessibility). */
   ariaLabel?: string;
 }
 
-/** Segmented control for choosing the preview rendering style. */
+/** The choice of preview rendering style, side by side or, where that does not fit, as a drop-down. */
 export function PreviewStyleControl({
   value,
   onChange,
   compact = false,
+  narrow = false,
   ariaLabel = 'Preview style',
 }: PreviewStyleControlProperties) {
+  const size = compact ? 'compact' : 'form';
+  if (narrow) {
+    return (
+      <Select
+        aria-label={ariaLabel}
+        size={size}
+        layout="hug"
+        tooltip={PREVIEW_STYLE_DESCRIPTIONS[value]}
+        options={PREVIEW_STYLE_VALUES.map((option) => ({
+          value: option,
+          label: PREVIEW_STYLE_LABELS[option],
+          description: PREVIEW_STYLE_DESCRIPTIONS[option],
+        }))}
+        value={value}
+        onChange={onChange}
+        data-testid="preview-style"
+      />
+    );
+  }
   return (
-    <div
-      role="group"
-      aria-label={ariaLabel}
-      className={cn('inline-flex rounded-md border border-border', compact ? 'h-6' : 'h-9')}
-    >
-      {PREVIEW_STYLE_VALUES.map((option, index) => {
-        const isActive = value === option;
-        return (
-          <button
-            key={option}
-            type="button"
-            aria-pressed={isActive}
-            onClick={() => onChange(option)}
-            data-testid={`preview-style-${option}`}
-            title={PREVIEW_STYLE_DESCRIPTIONS[option]}
-            aria-description={PREVIEW_STYLE_DESCRIPTIONS[option]}
-            className={cn(
-              'transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-              compact ? 'px-2 text-xs' : 'px-3 text-sm',
-              // Rounded on the ends only. Keyed off position rather than a two-option assumption, so
-              // a middle option is square on both sides instead of inheriting the last one's corner.
-              index === 0 && 'rounded-l-[5px]',
-              index === PREVIEW_STYLE_VALUES.length - 1 && 'rounded-r-[5px]',
-              index > 0 && 'border-l border-border',
-              isActive
-                ? 'bg-accent font-medium text-foreground'
-                : 'text-muted-foreground hover:bg-accent/50',
-            )}
-          >
-            {PREVIEW_STYLE_LABELS[option]}
-          </button>
-        );
-      })}
-    </div>
+    <SegmentedControl
+      label={ariaLabel}
+      size={size}
+      options={PREVIEW_STYLE_VALUES.map((option) => ({
+        value: option,
+        label: PREVIEW_STYLE_LABELS[option],
+        tooltip: PREVIEW_STYLE_DESCRIPTIONS[option],
+        testId: `preview-style-${option}`,
+      }))}
+      value={value}
+      onChange={onChange}
+    />
   );
 }

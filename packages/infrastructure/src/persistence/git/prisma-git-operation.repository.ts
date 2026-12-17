@@ -20,7 +20,6 @@ import type {
   ConflictResolution,
   CreateGitConflictInput,
   EnqueueGitOperationInput,
-  GitOperationRepository,
   GitOperationTransitionInput,
   GitOperationTransitionTarget,
   GitDriftSummary,
@@ -29,6 +28,7 @@ import type {
 } from '@asciidocollab/domain';
 import { PrismaGitProjectLock } from './prisma-git-project-lock';
 import { isForeignKeyViolation } from './prisma-constraint-errors';
+import type { WithdrawableFetchRepository } from './background-fetch-yielding-git-operation.repository';
 
 /**
  * Tuning for the per-project guard lease `withGuard` holds while a synchronous action runs (and
@@ -135,7 +135,7 @@ type GitConflictRow = {
  * altogether (a bug, not a supported path) would still fail at the DB with a unique-violation
  * rather than silently creating a second active operation.
  */
-export class PrismaGitOperationRepository implements GitOperationRepository {
+export class PrismaGitOperationRepository implements WithdrawableFetchRepository {
   private readonly guardLock: PrismaGitProjectLock;
 
   /**
@@ -229,6 +229,21 @@ export class PrismaGitOperationRepository implements GitOperationRepository {
       where: { id: operationId.value },
       data: { heartbeatAt: new Date() },
     });
+  }
+
+  /**
+   * Ends the project's `FETCH` as `ABORTED` if it is still queued. One conditional update, so a worker
+   * claiming it at the same moment either gets it or finds it gone, never both.
+   *
+   * @param projectId - The project whose waiting refresh to withdraw.
+   * @returns Whether there was one to withdraw.
+   */
+  async withdrawQueuedFetch(projectId: ProjectId): Promise<boolean> {
+    const withdrawn = await this.prisma.gitOperation.updateMany({
+      where: { projectId: projectId.value, kind: 'FETCH', state: 'QUEUED' },
+      data: { state: 'ABORTED', finishedAt: new Date() },
+    });
+    return withdrawn.count > 0;
   }
 
   /**
@@ -364,8 +379,19 @@ export class PrismaGitOperationRepository implements GitOperationRepository {
     return records.map(toDomainGitOperation);
   }
 
-  /** Records a new, unresolved conflict for an operation. */
+  /** Records an unresolved conflict, or re-opens the one the operation already has for the path. */
   async createConflict(input: CreateGitConflictInput): Promise<GitConflict> {
+    const recorded = await this.prisma.gitConflict.findFirst({
+      where: { operationId: input.operationId.value, path: input.path },
+      select: { id: true },
+    });
+    if (recorded) {
+      const reopened = await this.prisma.gitConflict.update({
+        where: { id: recorded.id },
+        data: { isBinary: input.isBinary ?? false, resolved: false, resolution: null },
+      });
+      return toDomainGitConflict(reopened);
+    }
     const record = await this.prisma.gitConflict.create({
       data: {
         operationId: input.operationId.value,

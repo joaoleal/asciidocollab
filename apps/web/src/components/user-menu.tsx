@@ -1,11 +1,17 @@
 'use client';
 
-import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { User, Settings, ShieldCheck, ScrollText, LogOut } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { Avatar } from '@/components/avatar';
-import { authApi } from '@/lib/api';
+import { useSignOut } from '@/hooks/use-sign-out';
 
 interface UserProfile {
   userId: string;
@@ -32,80 +38,75 @@ function GithubIcon() {
 
 /** Dropdown menu in the sidebar header exposing account, theme, and sign-out actions. */
 export function UserMenu({ profile }: UserMenuProperties) {
-  const router = useRouter();
-
-  async function handleLogOut() {
-    try {
-      await authApi.logout();
-    } catch {
-      // best-effort
-    }
-    router.push('/login');
-  }
+  const { requestSignOut, question } = useSignOut();
 
   return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
-        <button className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-accent">
-          <Avatar avatarKey={profile.avatarKey} displayName={profile.displayName} size={28} />
-          <span className="text-sm font-medium">{profile.displayName}</span>
-        </button>
-      </DropdownMenu.Trigger>
-
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content className="min-w-[200px] rounded-md border bg-popover p-1 text-popover-foreground shadow-md" align="end">
-          <DropdownMenu.Item asChild>
-            <Link href="/dashboard/account" className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground">
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            icon={<Avatar avatarKey={profile.avatarKey} displayName={profile.displayName} size={28} />}
+            opens="menu"
+            tooltip="Your account"
+          >
+            {profile.displayName}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent className="min-w-[200px]" align="end">
+          <DropdownMenuItem asChild>
+            <Link href="/dashboard/account" className="cursor-pointer gap-2">
               <User className="h-4 w-4 shrink-0" />
               Account
             </Link>
-          </DropdownMenu.Item>
-          <DropdownMenu.Item asChild>
-            <Link href="/dashboard/settings" className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground">
+          </DropdownMenuItem>
+          <DropdownMenuItem asChild>
+            <Link href="/dashboard/settings" className="cursor-pointer gap-2">
               <Settings className="h-4 w-4 shrink-0" />
               Settings
             </Link>
-          </DropdownMenu.Item>
+          </DropdownMenuItem>
 
           {profile.isAdmin && (
             <>
-              <DropdownMenu.Separator className="my-1 border-t" />
-              <DropdownMenu.Item asChild>
-                <Link href="/dashboard/admin" className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground">
+              <DropdownMenuSeparator />
+              <DropdownMenuItem asChild>
+                <Link href="/dashboard/admin" className="cursor-pointer gap-2">
                   <ShieldCheck className="h-4 w-4 shrink-0" />
                   Administrator Settings
                 </Link>
-              </DropdownMenu.Item>
-              <DropdownMenu.Item asChild>
-                <Link href="/dashboard/admin/audit-log" className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground">
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href="/dashboard/admin/audit-log" className="cursor-pointer gap-2">
                   <ScrollText className="h-4 w-4 shrink-0" />
                   Audit Log
                 </Link>
-              </DropdownMenu.Item>
+              </DropdownMenuItem>
             </>
           )}
 
-          <DropdownMenu.Separator className="my-1 border-t" />
-          <DropdownMenu.Item asChild>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem asChild>
             <a
               href="https://github.com/joaoleal/asciidocollab"
               target="_blank"
               rel="noopener noreferrer"
-              className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
+              className="cursor-pointer gap-2"
             >
               <GithubIcon />
               GitHub
             </a>
-          </DropdownMenu.Item>
-          <DropdownMenu.Item
-            className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
-            onSelect={handleLogOut}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            className="cursor-pointer gap-2"
+            onSelect={requestSignOut}
           >
             <LogOut className="h-4 w-4 shrink-0" />
             Log Out
-          </DropdownMenu.Item>
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {question}
+    </>
   );
 }

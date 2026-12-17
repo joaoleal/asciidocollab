@@ -58,6 +58,7 @@ async function makeHarness(): Promise<Harness> {
     fileStore,
     sessionRepo,
     writer,
+    writer,
     logger,
   );
 
@@ -460,6 +461,18 @@ describe('GitChangeReconciler', () => {
       // The renamed document keeps its Yjs state id, so its persisted state follows it to the new path
       // and must be reconciled to the landed content like any other dormant landing.
       expect(h.writer.contentFor(PROJECT_ID, document.yjsStateId)).toBe('= Intro\n');
+    });
+
+    it('follows a rename git has already carried out in the project files, which are the working tree itself', async () => {
+      const h = await makeHarness();
+      const { node } = await seedDocument(h, 'intro.adoc', '= Intro\n');
+      await h.fileStore.move(PROJECT_ID, FilePath.create('/intro.adoc'), FilePath.create('/preface.adoc'));
+
+      const result = await h.reconciler.apply(PROJECT_ID, [renamed('intro.adoc', 'preface.adoc', '= Preface\n')]);
+
+      expect(result).toMatchObject({ success: true, value: { changedPaths: ['preface.adoc'], anomalies: [] } });
+      expect((await h.fileNodeRepo.findById(node.id))!.path.value).toBe('/preface.adoc');
+      expect((await h.fileStore.read(PROJECT_ID, FilePath.create('/preface.adoc')))!.toString('utf8')).toBe('= Preface\n');
     });
 
     it('lands changed content into a dormant doc that a rename also moved', async () => {
@@ -1052,6 +1065,68 @@ describe('GitChangeReconciler', () => {
 
       expect(result.success).toBe(false);
       expect(h.logger.warn).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('text typed into a document while git was at work', () => {
+    const typed = 'typed meanwhile';
+
+    it.each([
+      ['a change', { type: 'modified', path: 'intro.adoc', content: Buffer.from('new\n'), mimeType: 'text/asciidoc', base: Buffer.from('old\n') }, '/intro.adoc'],
+      ['a rename', { type: 'renamed', fromPath: 'intro.adoc', toPath: 'start.adoc', content: Buffer.from('new\n'), mimeType: 'text/asciidoc', base: Buffer.from('old\n') }, '/start.adoc'],
+    ] satisfies [string, GitMergeFileChange, string][])('is kept when %s lands', async (_what, change, path) => {
+      const h = await makeHarness();
+      const { document, node } = await seedDocument(h, 'intro.adoc', 'old\n');
+      h.writer.typeAtEnd(PROJECT_ID, document.yjsStateId, 'old\n', typed);
+
+      const result = await h.reconciler.apply(PROJECT_ID, [change]);
+
+      expect(result.success).toBe(true);
+      expect(h.writer.contentFor(PROJECT_ID, document.yjsStateId)).toBe(`new\n${typed}`);
+      const kept = await h.fileNodeRepo.findById(node.id);
+      expect(kept?.path.value).toBe(path);
+    });
+
+    it('keeps the file, with that text, when it was to be removed, and says so', async () => {
+      const h = await makeHarness();
+      const { document, node } = await seedDocument(h, 'intro.adoc', 'old\n');
+      h.writer.typeAtEnd(PROJECT_ID, document.yjsStateId, 'old\n', typed);
+      await h.fileStore.remove(PROJECT_ID, node.path); // git has deleted it already
+
+      const result = await h.reconciler.apply(PROJECT_ID, [{ type: 'removed', path: 'intro.adoc', base: Buffer.from('old\n') }], 'discard');
+
+      expect(result).toEqual({
+        success: true,
+        value: {
+          changedPaths: [],
+          anomalies: [expect.objectContaining({ path: 'intro.adoc', kind: 'removal_skipped_edited_since', applied: true })],
+        },
+      });
+      expect(await h.documentRepo.findById(document.id)).not.toBeNull();
+      const onDisk = await h.fileStore.read(PROJECT_ID, node.path);
+      expect(onDisk?.toString('utf8')).toBe(`old\n${typed}`);
+    });
+
+    it('removes a document that still holds what git worked from', async () => {
+      const h = await makeHarness();
+      const { document, node } = await seedDocument(h, 'intro.adoc', 'old\n');
+      h.writer.typeAtEnd(PROJECT_ID, document.yjsStateId, 'old\n', '');
+
+      const result = await h.reconciler.apply(PROJECT_ID, [{ type: 'removed', path: 'intro.adoc', base: Buffer.from('old\n') }]);
+
+      expect(result).toEqual({ success: true, value: { changedPaths: ['intro.adoc'], anomalies: [] } });
+      expect(await h.fileNodeRepo.findById(node.id)).toBeNull();
+    });
+
+    it('removes nothing when it can not be seen whether there is any', async () => {
+      const h = await makeHarness();
+      const { node } = await seedDocument(h, 'intro.adoc', 'old\n');
+      h.writer.failNextRead(new Error('collaboration server unreachable'));
+
+      const result = await h.reconciler.apply(PROJECT_ID, [{ type: 'removed', path: 'intro.adoc', base: Buffer.from('old\n') }]);
+
+      expect(result.success).toBe(false);
+      expect(await h.fileNodeRepo.findById(node.id)).not.toBeNull();
     });
   });
 });

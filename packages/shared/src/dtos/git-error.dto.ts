@@ -28,7 +28,11 @@ export type GitErrorCode =
   | 'remote_address_not_permitted'
   | 'datacenter_servers_disabled'
   | 'not_bitbucket_datacenter_server'
-  | 'needs_reattach';
+  | 'needs_reattach'
+  | 'changes_outdated'
+  | 'changes_not_settled'
+  | 'changed_since_operation'
+  | 'conflicts_reopened';
 
 /** The exhaustive, stable set of typed git-sync error codes. */
 export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
@@ -54,6 +58,10 @@ export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
   'datacenter_servers_disabled',
   'not_bitbucket_datacenter_server',
   'needs_reattach',
+  'changes_outdated',
+  'changes_not_settled',
+  'changed_since_operation',
+  'conflicts_reopened',
 ];
 
 /** Narrows an arbitrary string to a {@link GitErrorCode}. */
@@ -68,4 +76,58 @@ export interface GitErrorDto {
   code: GitErrorCode;
   /** A human-readable message safe to show to the client. */
   message: string;
+}
+
+/** Why undoing a pull or branch switch was refused; the closed set behind {@link ChangesSinceOperationDto.reason}. */
+const CHANGED_SINCE_REASONS = ['commits', 'files', 'branch', 'newer_operation', 'unknown'] as const;
+
+/** One of the kinds of change that makes undoing an operation cost somebody their work. */
+export type ChangedSinceReason = (typeof CHANGED_SINCE_REASONS)[number];
+
+/**
+ * What happened in a project after a pull or branch switch, carried as the `details` of a
+ * `changed_since_operation` refusal. The lists hold the first few entries; the counts cover them all.
+ */
+export interface ChangesSinceOperationDto {
+  /** The weightiest kind of change found. */
+  reason: ChangedSinceReason;
+  /** The newest commits made since, newest first. */
+  commits: { hash: string; authorName: string; subject: string }[];
+  /** How many commits were made since in total. */
+  commitCount: number;
+  /** Project-relative paths whose content changed since. */
+  paths: string[];
+  /** How many paths changed since in total. */
+  pathCount: number;
+}
+
+function isKeyed(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+/**
+ * Reads a {@link ChangesSinceOperationDto} out of an unvalidated payload.
+ *
+ * @param value - What arrived over the wire.
+ * @returns The validated details, or null when the payload has another shape.
+ */
+export function parseChangesSinceOperation(value: unknown): ChangesSinceOperationDto | null {
+  if (!isKeyed(value)) return null;
+  const { commitCount, pathCount } = value;
+  const reason = CHANGED_SINCE_REASONS.find((known) => known === value.reason);
+  if (reason === undefined || typeof commitCount !== 'number' || typeof pathCount !== 'number') return null;
+  if (!Array.isArray(value.commits) || !Array.isArray(value.paths)) return null;
+  const commits: ChangesSinceOperationDto['commits'] = [];
+  for (const commit of value.commits) {
+    if (!isKeyed(commit)) return null;
+    const { hash, authorName, subject } = commit;
+    if (typeof hash !== 'string' || typeof authorName !== 'string' || typeof subject !== 'string') return null;
+    commits.push({ hash, authorName, subject });
+  }
+  const paths: string[] = [];
+  for (const path of value.paths) {
+    if (typeof path !== 'string') return null;
+    paths.push(path);
+  }
+  return { reason, commits, commitCount, paths, pathCount };
 }

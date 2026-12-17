@@ -193,6 +193,8 @@ export interface GitWorkerConflictListData {
   readonly operationId: string;
   /** Which operation paused (`PULL` or `BRANCH_SWITCH`). */
   readonly operationKind: GitOperationKind;
+  /** The branch a paused switch is going to; null for a pull. */
+  readonly targetBranch: string | null;
   /** Every conflicting file, in recorded order. */
   readonly files: readonly GitWorkerConflictSummaryData[];
 }
@@ -207,6 +209,8 @@ export interface GitWorkerConflictStagesData {
   readonly theirs: string | null;
   /** Whether the file is binary (no textual three-way view). */
   readonly isBinary: boolean;
+  /** Identifies exactly these sides; sent back with a resolution made from them. */
+  readonly version: string;
 }
 
 /** Wire shape of the conflict-resolve endpoint's `data` field. */
@@ -221,8 +225,14 @@ export interface GitWorkerCompleteMergeData {
   readonly status: 'resolved';
   /** The completed operation. */
   readonly operationId: string;
-  /** The resolving merge commit's hash for a completed `PULL`; empty string for a `BRANCH_SWITCH`. */
+  /** The commit the project ends on: the resolving merge commit of a `PULL`, the target branch's own for a `BRANCH_SWITCH`. */
   readonly headCommit: string;
+}
+
+/** Input for {@link GitWorkerClient.undoPull}. */
+export interface GitWorkerUndoPullInput extends GitWorkerRequestInput {
+  /** The operation meant to be undone, refused when it is no longer the latest; absent means whichever is. */
+  readonly operationId?: string;
 }
 
 /** Wire shape of the undo-pull endpoint's `data` field. */
@@ -317,6 +327,26 @@ export interface GitWorkerFileDiffData {
 export interface GitWorkerBlameData {
   /** Every line's authorship, in file order. */
   readonly lines: readonly GitWorkerBlameLine[];
+}
+
+/** One change the discard-preview endpoint lists. */
+export interface GitWorkerDiscardableChange {
+  /** Project-relative path of the file as it stands now. */
+  readonly path: string;
+  /** The path it was renamed or copied from, when it was. */
+  readonly previousPath?: string;
+  /** What the change is relative to the last commit. */
+  readonly changeType: GitWorkerChangeType;
+  /** True for a file git has never recorded. */
+  readonly untracked: boolean;
+}
+
+/** Wire shape of the discard-preview endpoint's `data` field. */
+export interface GitWorkerDiscardPreviewData {
+  /** Every change at stake, in path order. */
+  readonly changes: readonly GitWorkerDiscardableChange[];
+  /** The fingerprint a discard of these changes must be confirmed with. */
+  readonly fingerprint: string;
 }
 
 /** Wire shape of the discard endpoint's `data` field. */
@@ -444,6 +474,8 @@ export interface GitWorkerResolveConflictInput extends GitWorkerConflictPathInpu
   readonly resolution: 'ours' | 'theirs' | 'merged';
   /** The user-edited merged content; required when {@link resolution} is `'merged'`. */
   readonly mergedContent?: string;
+  /** The {@link GitWorkerConflictStagesData.version} the decision was made from, when known. */
+  readonly stagesVersion?: string;
 }
 
 /** Input for {@link GitWorkerClient.getHistory}. */
@@ -494,10 +526,18 @@ export interface GitWorkerBlameInput extends GitWorkerRequestInput {
   readonly ref?: string;
 }
 
+/** Input for {@link GitWorkerClient.previewDiscard}. */
+export interface GitWorkerDiscardPreviewInput extends GitWorkerRequestInput {
+  /** The file to restore and the commit to restore it from. Omitted for a plain discard. */
+  readonly restore?: { readonly path: string; readonly fromCommit: string };
+}
+
 /** Input for {@link GitWorkerClient.discardChanges}. */
 export interface GitWorkerDiscardInput extends GitWorkerRequestInput {
   /** Project-relative paths of the files to restore. */
   readonly paths: readonly string[];
+  /** The fingerprint of the list of changes the user reviewed. */
+  readonly fingerprint: string;
   /** When given, restores each path to its content at this commit instead of dropping back to HEAD. */
   readonly fromCommit?: string;
 }

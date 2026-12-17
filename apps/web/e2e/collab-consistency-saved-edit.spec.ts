@@ -40,7 +40,11 @@ test.describe('Collab consistency — a saved edit to a related file refreshes t
     await expect(previewA).toContainText('Product is Acme.', { timeout: 15_000 });
 
     // A collaborator saves an edit to the parent via the REST content endpoint (no live session).
-    await writeFileContent(page, projectId, mainId, ':productName: Globex\n\ninclude::child.adoc[]\n');
+    // The project opened on its main file, so A's editor held a session on it for a moment; a save is
+    // refused until the server has closed that session, which it does right after A moved on.
+    await expect(async () => {
+      await writeFileContent(page, projectId, mainId, ':productName: Globex\n\ninclude::child.adoc[]\n');
+    }).toPass({ timeout: 10_000 });
 
     // A refreshes to the saved value with no reconnect, structural event, or manual refresh.
     await expect(previewA).toContainText('Product is Globex.', { timeout: 20_000 });

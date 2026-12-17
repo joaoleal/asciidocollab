@@ -58,8 +58,6 @@ export interface GitOAuthConfig {
 
 /** Git repository sync configuration (import/connect/commit/push/pull/branch/etc). */
 export interface GitConfig {
-  /** Number of warm git-worker sandboxes in the pool that runs git operations. Sized to load, not to project count. */
-  workerPoolSize: number;
   /** Network egress controls enforced for git-worker containers. */
   egress: {
     /** Hostnames git-worker containers are permitted to reach at the network layer; a connection's remote host must be one of these. */
@@ -227,12 +225,6 @@ function gitOAuthProviderSchema(defaults: GitOAuthProviderDefaults): convict.Sch
 
 /** Convict schema fragment for the git repository sync domain. */
 export const gitSchema: convict.Schema<GitConfig> = {
-  workerPoolSize: {
-    doc: 'Number of warm git-worker sandboxes in the pool that runs git operations. Sized to load, not to project count.',
-    format: 'positive-int',
-    default: 4,
-    env: 'ASCIIDOCOLLAB_GIT_WORKER_POOL_SIZE',
-  },
   egress: {
     allowedHosts: {
       doc: 'Comma-separated hostnames git-worker containers are permitted to reach at the network layer. Defaults cover the hosted providers (GitHub, GitLab.com, Bitbucket Cloud); add the host of a self-hosted remote such as Bitbucket Data Center.',

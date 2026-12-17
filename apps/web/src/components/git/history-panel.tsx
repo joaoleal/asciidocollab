@@ -14,9 +14,11 @@
  * row that has just been unmounted.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import { GitCommitHorizontal, History, Search } from 'lucide-react';
+import { AppDialog } from '@/components/ui/app-dialog';
 import { Button } from '@/components/ui/button';
+import { SCROLL_AREA_CLASS } from '@/components/ui/scroll-area';
+import { Select, type SelectOption } from '@/components/ui/select';
 import { useGitHistory } from '@/hooks/use-git-history';
 import { useScrollOffset } from '@/hooks/use-windowed-rows';
 import { membersApi } from '@/lib/api/members';
@@ -40,6 +42,11 @@ const FILTER_DEBOUNCE_MS = 300;
 
 /** Which commit field the filter box narrows by. */
 type FilterField = 'message' | 'author';
+
+const FILTER_FIELDS: readonly SelectOption<FilterField>[] = [
+  { value: 'message', label: 'Message' },
+  { value: 'author', label: 'Author' },
+];
 
 /** The subset of a project member this panel needs to resolve a commit's author. */
 interface AuthorLookup {
@@ -294,121 +301,102 @@ export function HistoryPanel({ projectId, open, onOpenChange, path, limit, onSel
   const filtering = appliedFilter.length > 0;
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-        <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-full max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-background p-6 shadow-lg"
-          onPointerDownOutside={(event) => event.preventDefault()}
-          onEscapeKeyDown={(event) => event.preventDefault()}
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      icon={History}
+      title="Commit history"
+      description={path ? `Commits touching ${path}, most recent first.` : "The repository's commits, most recent first."}
+      size="lg"
+      body="fill"
+      error={loading ? null : error}
+      footer={
+        <Button variant="outline" onClick={() => onOpenChange(false)}>
+          Close
+        </Button>
+      }
+    >
+      <div className="flex shrink-0 items-center gap-2">
+        <Select
+          aria-label="Filter by"
+          layout="hug"
+          options={FILTER_FIELDS}
+          value={filterField}
+          onChange={setFilterField}
+        />
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Filter commits"
+            placeholder={filterField === 'message' ? 'Filter by message…' : 'Filter by author name or email…'}
+            value={filterText}
+            maxLength={200}
+            onChange={(event) => setFilterText(event.target.value)}
+            className="h-9 w-full rounded-md border border-input bg-background pl-8 pr-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        </div>
+      </div>
+
+      {loading && <p className="text-sm text-muted-foreground">Loading commit history…</p>}
+
+      {!loading && !error && connected && commits.length === 0 && (
+        <p className="text-sm text-muted-foreground">{filtering ? 'No commits match this filter.' : 'No commits yet.'}</p>
+      )}
+
+      {!loading && !error && !connected && (
+        <p className="text-sm text-muted-foreground">This project has no connected repository.</p>
+      )}
+
+      {showList && (
+        <div
+          ref={viewportReference}
+          data-testid="commit-history-viewport"
+          onScroll={onScroll}
+          className={`${SCROLL_AREA_CLASS} max-h-[60vh] min-h-0 overflow-y-auto rounded-md border`}
         >
-          <Dialog.Title className="flex items-center gap-2 text-lg font-semibold">
-            <History className="h-5 w-5 text-primary" aria-hidden="true" />
-            Commit history
-          </Dialog.Title>
-          <Dialog.Description className="mt-2 text-sm text-muted-foreground">
-            {path ? `Commits touching ${path}, most recent first.` : "The repository's commits, most recent first."}
-          </Dialog.Description>
-
-          <div className="mt-4 flex items-center gap-2">
-            <select
-              aria-label="Filter by"
-              value={filterField}
-              onChange={(event) => setFilterField(event.target.value === 'author' ? 'author' : 'message')}
-              className="h-9 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="message">Message</option>
-              <option value="author">Author</option>
-            </select>
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-              <input
-                type="search"
-                aria-label="Filter commits"
-                placeholder={filterField === 'message' ? 'Filter by message…' : 'Filter by author name or email…'}
-                value={filterText}
-                maxLength={200}
-                onChange={(event) => setFilterText(event.target.value)}
-                className="h-9 w-full rounded-md border border-input bg-background pl-8 pr-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              />
-            </div>
+          <div
+            id={listId}
+            role="listbox"
+            aria-label="Commits"
+            tabIndex={0}
+            aria-activedescendant={rowId(listId, activeIndex)}
+            onKeyDown={handleListKeyDown}
+            className="relative focus-visible:outline-none"
+            style={{ height: commits.length * COMMIT_ROW_HEIGHT }}
+          >
+            {commits.slice(start, end).map((commit, offset) => {
+              const index = start + offset;
+              return (
+                <CommitRow
+                  key={commit.hash}
+                  id={rowId(listId, index)}
+                  index={index}
+                  setSize={hasMore ? -1 : commits.length}
+                  commit={commit}
+                  active={index === activeIndex}
+                  selected={commit.hash === selectedHash}
+                  membersByUserId={membersByUserId}
+                  onActivate={activate}
+                />
+              );
+            })}
           </div>
-
-          <div className="mt-4 flex min-h-0 flex-1 flex-col gap-4">
-            {loading && <p className="text-sm text-muted-foreground">Loading commit history…</p>}
-
-            {!loading && error && (
-              <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-                {error}
-              </div>
-            )}
-
-            {!loading && !error && connected && commits.length === 0 && (
-              <p className="text-sm text-muted-foreground">{filtering ? 'No commits match this filter.' : 'No commits yet.'}</p>
-            )}
-
-            {!loading && !error && !connected && (
-              <p className="text-sm text-muted-foreground">This project has no connected repository.</p>
-            )}
-
-            {showList && (
-              <div
-                ref={viewportReference}
-                data-testid="commit-history-viewport"
-                onScroll={onScroll}
-                className="h-[60vh] min-h-0 overflow-y-auto rounded-md border"
-              >
-                <div
-                  id={listId}
-                  role="listbox"
-                  aria-label="Commits"
-                  tabIndex={0}
-                  aria-activedescendant={rowId(listId, activeIndex)}
-                  onKeyDown={handleListKeyDown}
-                  className="relative focus-visible:outline-none"
-                  style={{ height: commits.length * COMMIT_ROW_HEIGHT }}
-                >
-                  {commits.slice(start, end).map((commit, offset) => {
-                    const index = start + offset;
-                    return (
-                      <CommitRow
-                        key={commit.hash}
-                        id={rowId(listId, index)}
-                        index={index}
-                        setSize={hasMore ? -1 : commits.length}
-                        commit={commit}
-                        active={index === activeIndex}
-                        selected={commit.hash === selectedHash}
-                        membersByUserId={membersByUserId}
-                        onActivate={activate}
-                      />
-                    );
-                  })}
-                </div>
-                {loadingMore && (
-                  <p role="status" className="flex h-12 items-center justify-center text-sm text-muted-foreground">
-                    Loading more commits…
-                  </p>
-                )}
-                {loadMoreError && (
-                  <div role="alert" className="flex h-12 items-center justify-center gap-3 text-sm text-destructive">
-                    {loadMoreError}
-                    <Button type="button" size="sm" variant="outline" onClick={() => void loadMore()}>
-                      Retry
-                    </Button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="flex justify-end pt-2">
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-                Close
+          {loadingMore && (
+            <p role="status" className="flex h-12 items-center justify-center text-sm text-muted-foreground">
+              Loading more commits…
+            </p>
+          )}
+          {loadMoreError && (
+            <div role="alert" className="flex h-12 items-center justify-center gap-3 text-sm text-destructive">
+              {loadMoreError}
+              <Button size="toolbar" variant="outline" onClick={() => void loadMore()}>
+                Retry
               </Button>
             </div>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+          )}
+        </div>
+      )}
+    </AppDialog>
   );
 }

@@ -1,6 +1,7 @@
 'use client';
-import { Check, GitBranch } from 'lucide-react';
+import { Check, GitBranch, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Tooltip } from '@/components/ui/tooltip';
 import { GitConnectionStatusBar } from '@/components/git/git-connection-status-bar';
 import { GitActivityIndicator } from '@/components/git/git-activity-indicator';
 import { BranchSwitcher } from '@/components/git/branch-switcher';
@@ -52,15 +53,14 @@ export function GitToolbar({ git, canEdit }: GitToolbarProperties) {
           // A read-only viewer (no BranchSwitcher, since it can't switch) still needs to see which
           // branch a connected repo is on — otherwise a connected repo shows no branch name at all.
           git.gitConnected && (
-            <span
-              className="flex min-w-0 shrink items-center gap-2 whitespace-nowrap text-sm text-muted-foreground"
-              title={git.branches.current ?? undefined}
-            >
-              <GitBranch className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="max-w-[8rem] truncate">
-                {git.branches.current ?? (git.branches.loading ? 'Loading…' : 'Branch')}
+            <Tooltip content={git.branches.current}>
+              <span className="flex h-8 min-w-0 shrink items-center gap-1.5 whitespace-nowrap text-sm text-muted-foreground">
+                <GitBranch className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="max-w-[8rem] truncate">
+                  {git.branches.current ?? (git.branches.loading ? 'Loading…' : 'Branch')}
+                </span>
               </span>
-            </span>
+            </Tooltip>
           )
         )}
         <GitConnectionStatusBar
@@ -78,37 +78,36 @@ export function GitToolbar({ git, canEdit }: GitToolbarProperties) {
           pushPending={git.push.pending}
           onCheckForUpdates={git.remoteRefresh.start}
           checkingForUpdates={git.remoteRefresh.pending}
+          refreshing={git.gitRefreshing}
           onHistoryClick={() => git.setHistoryPanelOpen(true)}
           onDiscardClick={
-            canEdit && git.discardablePaths.length > 0 ? () => git.setDiscardDialogOpen(true) : undefined
+            canEdit && git.canDiscard ? () => git.setDiscardDialogOpen(true) : undefined
           }
           onResolveConflictsClick={conflicted ? () => git.setConflictPanelOpen(true) : undefined}
         />
       </div>
       {canEdit && git.undoable && (
         <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-sm">
-          <span
-            role="status"
-            aria-live="polite"
-            className="flex min-w-0 items-center gap-1 text-[hsl(var(--success))]"
-            title={git.undoable.label}
-          >
-            <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="max-w-[10rem] truncate">{git.undoable.label}</span>
-          </span>
-          <span className="text-muted-foreground" aria-hidden="true">
-            —
-          </span>
+          <Tooltip content={git.undoable.label}>
+            <span
+              role="status"
+              aria-live="polite"
+              className="flex min-w-0 items-center gap-1.5 text-[hsl(var(--success))]"
+            >
+              <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="max-w-[10rem] truncate">{git.undoable.label}</span>
+            </span>
+          </Tooltip>
           <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className="h-auto shrink-0 p-0 text-sm"
+            size="toolbar"
+            variant="outline"
+            icon={<Undo2 />}
+            busy={git.undoPending}
             onClick={git.undoLast}
-            disabled={git.undoPending}
             aria-label={`Undo the last ${git.undoable.kind === 'pull' ? 'pull' : 'branch switch'}`}
+            tooltip={`Undo the last ${git.undoable.kind === 'pull' ? 'pull' : 'branch switch'}: puts everything back as it was before`}
           >
-            {git.undoPending ? 'Undoing…' : 'Undo'}
+            Undo
           </Button>
         </span>
       )}

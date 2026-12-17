@@ -4,6 +4,7 @@ import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject } from './helpers/test-project';
 import { createAdocFile, openProject, openFile, editorContent, expandPreview } from './helpers/editor';
 import { resetEditorPreferences } from './helpers/editor-preferences';
+import { selectPreviewStyle } from './helpers/preview';
 
 // How long an author waits between stopping typing and seeing the preview catch up.
 //
@@ -275,8 +276,7 @@ function report(line: string): void {
  * @param page - The page with the preview open.
  */
 async function selectPrintStyle(page: Page): Promise<void> {
-  await page.getByTestId('preview-style-print').click();
-  await expect(page.getByTestId('asciidoc-output')).toHaveAttribute('data-preview-style', 'print');
+  await selectPreviewStyle(page, 'print');
   await expect(page.getByTestId('print-page-viewport')).toBeVisible();
 }
 

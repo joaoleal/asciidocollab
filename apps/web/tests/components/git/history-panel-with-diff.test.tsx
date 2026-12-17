@@ -28,7 +28,7 @@ const COMMIT: CommitDto = {
 };
 
 function commitView(): HTMLElement | null {
-  return screen.queryByTestId('commit-diff-header');
+  return screen.queryByTestId('commit-diff-facts');
 }
 
 beforeEach(() => {
@@ -52,7 +52,7 @@ test("selecting a commit opens that whole commit's changes", async () => {
   fireEvent.click(await screen.findByText('Fix the thing'));
 
   await waitFor(() => expect(mockListChangedFiles).toHaveBeenCalledWith('proj1', { commit: COMMIT.hash }));
-  const header = await screen.findByTestId('commit-diff-header');
+  const header = await screen.findByTestId('commit-diff-facts');
   expect(within(header).getByText('deadbee')).toBeInTheDocument();
   await waitFor(() =>
     expect(mockGetFileDiff).toHaveBeenCalledWith('proj1', { path: 'doc.adoc', commit: COMMIT.hash }),
@@ -64,7 +64,7 @@ test("the opened commit's header names an author who is no member by the name gi
 
   fireEvent.click(await screen.findByText('Fix the thing'));
 
-  const header = await screen.findByTestId('commit-diff-header');
+  const header = await screen.findByTestId('commit-diff-facts');
   expect(within(header).getByText('Test Author')).toBeInTheDocument();
   expect(within(header).queryByText('Unknown author')).not.toBeInTheDocument();
 });
@@ -93,16 +93,21 @@ test('a file-scoped history opens the commit on that file', async () => {
   );
 });
 
+/** The dialog on top: the history panel under it is hidden from assistive technology meanwhile. */
+function commitDialog(): HTMLElement {
+  return screen.getByRole('dialog');
+}
+
 test('closing the commit view leaves the history panel in place and reopens on the next selection', async () => {
   render(<HistoryPanelWithDiff projectId="proj1" open onOpenChange={jest.fn()} />);
 
   fireEvent.click(await screen.findByText('Fix the thing'));
-  const header = await screen.findByTestId('commit-diff-header');
+  await screen.findByTestId('commit-diff-facts');
 
-  fireEvent.click(within(header).getByRole('button', { name: 'Close' }));
+  fireEvent.click(within(commitDialog()).getByRole('button', { name: 'Close' }));
   await waitFor(() => expect(commitView()).toBeNull());
   expect(screen.getByText('Fix the thing')).toBeInTheDocument();
 
   fireEvent.click(screen.getByText('Fix the thing'));
-  expect(await screen.findByTestId('commit-diff-header')).toBeInTheDocument();
+  expect(await screen.findByTestId('commit-diff-facts')).toBeInTheDocument();
 });

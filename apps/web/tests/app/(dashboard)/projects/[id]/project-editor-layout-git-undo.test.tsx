@@ -73,9 +73,9 @@ jest.mock('@/hooks/use-git-activity', () => ({
 // ── mutation hooks: each captures the `onSucceeded` callback `use-project-git.ts` passes in, so a
 // test can invoke it directly — exactly what the real hook does once its polled operation reaches
 // `SUCCEEDED` — without driving the (separately tested) polling loop itself. ─────────────────────
-let capturedPullSucceeded: (() => void) | null = null;
+let capturedPullSucceeded: ((operationId: string) => void) | null = null;
 jest.mock('@/hooks/use-pull', () => ({
-  usePull: (_projectId: string, onSucceeded: () => void) => {
+  usePull: (_projectId: string, onSucceeded: (operationId: string) => void) => {
     capturedPullSucceeded = onSucceeded;
     return {
       confirmOpen: false, closeConfirm: jest.fn(), handleConfirmed: jest.fn(),
@@ -94,7 +94,7 @@ jest.mock('@/hooks/use-push', () => ({
 }));
 
 jest.mock('@/hooks/use-branches', () => ({
-  useBranches: (_projectId: string, onSucceeded: () => void) => ({
+  useBranches: (_projectId: string, onSucceeded: (operationId: string) => void) => ({
     current: 'main', branches: [], loading: false, error: null, refetch: jest.fn(),
     createBranch: jest.fn(), switchBranch: jest.fn(), switchPending: false,
     switchMessage: null, confirmOpen: false, confirmBranchName: null, confirmCodes: [],
@@ -245,7 +245,7 @@ describe('ProjectEditorLayout — undo-last-pull affordance', () => {
     render(<ProjectEditorLayout {...defaultProps} />);
     expect(capturedPullSucceeded).not.toBeNull();
 
-    act(() => { capturedPullSucceeded?.(); });
+    act(() => { capturedPullSucceeded?.('op-landed'); });
 
     expect(screen.getByText('Pulled')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /undo the last pull/i })).toBeInTheDocument();
@@ -272,7 +272,7 @@ describe('ProjectEditorLayout — undo-last-pull affordance', () => {
 
   test('a landed push clears an affordance a prior clean pull had set', () => {
     render(<ProjectEditorLayout {...defaultProps} />);
-    act(() => { capturedPullSucceeded?.(); });
+    act(() => { capturedPullSucceeded?.('op-landed'); });
     expect(screen.getByRole('button', { name: /undo the last pull/i })).toBeInTheDocument();
 
     act(() => { capturedPushSucceeded?.(); });
@@ -283,7 +283,7 @@ describe('ProjectEditorLayout — undo-last-pull affordance', () => {
 
   test('a landed commit clears an affordance a prior clean pull had set', () => {
     render(<ProjectEditorLayout {...defaultProps} />);
-    act(() => { capturedPullSucceeded?.(); });
+    act(() => { capturedPullSucceeded?.('op-landed'); });
     expect(screen.getByRole('button', { name: /undo the last pull/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /open commit/i }));
@@ -296,13 +296,13 @@ describe('ProjectEditorLayout — undo-last-pull affordance', () => {
   test('clicking Undo calls the undo-pull route and clears the affordance on success', async () => {
     mockUndoPull.mockResolvedValue({ operationId: 'op-undo-1' });
     render(<ProjectEditorLayout {...defaultProps} />);
-    act(() => { capturedPullSucceeded?.(); });
+    act(() => { capturedPullSucceeded?.('op-landed'); });
     expect(screen.getByRole('button', { name: /undo the last pull/i })).toBeInTheDocument();
     mockRefetchGitStatus.mockClear();
 
     fireEvent.click(screen.getByRole('button', { name: /undo the last pull/i }));
 
-    expect(mockUndoPull).toHaveBeenCalledWith('p1');
+    expect(mockUndoPull).toHaveBeenCalledWith('p1', 'op-landed');
     await waitFor(() => expect(screen.queryByText('Pulled')).not.toBeInTheDocument());
     expect(screen.queryByRole('button', { name: /undo the last/i })).not.toBeInTheDocument();
     // Undoing refetches the same read models a pull does.
@@ -312,7 +312,7 @@ describe('ProjectEditorLayout — undo-last-pull affordance', () => {
   test('a nothing_to_undo refusal clears the affordance without an error banner', async () => {
     mockUndoPull.mockRejectedValue(new ApiError(409, 'nothing_to_undo', 'nothing to undo'));
     render(<ProjectEditorLayout {...defaultProps} />);
-    act(() => { capturedPullSucceeded?.(); });
+    act(() => { capturedPullSucceeded?.('op-landed'); });
 
     fireEvent.click(screen.getByRole('button', { name: /undo the last pull/i }));
 
@@ -323,7 +323,7 @@ describe('ProjectEditorLayout — undo-last-pull affordance', () => {
   test('any other undo refusal surfaces as an alert and leaves the affordance in place', async () => {
     mockUndoPull.mockRejectedValue(new ApiError(403, 'insufficient_role', 'nope'));
     render(<ProjectEditorLayout {...defaultProps} />);
-    act(() => { capturedPullSucceeded?.(); });
+    act(() => { capturedPullSucceeded?.('op-landed'); });
 
     fireEvent.click(screen.getByRole('button', { name: /undo the last pull/i }));
 

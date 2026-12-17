@@ -6,6 +6,7 @@ import {
   cleanupProject,
   archiveProject,
 } from './helpers/test-project';
+import { expectChosen, pickOption } from './helpers/select';
 
 test.describe('Project settings page', () => {
   test.beforeAll(async () => {
@@ -129,17 +130,17 @@ test.describe('Project settings page', () => {
     // `PUT /render-config` is a full replace, so this is the regression that catches a section
     // sending only its own fields and wiping its siblings.
     await page.goto(`/dashboard/projects/${projectId}/settings?section=rendering`);
-    await page.getByLabel('Document type').selectOption('book');
+    await pickOption(page.getByLabel('Document type'), 'Book');
 
     await page.getByRole('link', { name: 'PDF Layout & Theme' }).click();
-    await page.getByLabel('Page size').selectOption('A4');
+    await pickOption(page.getByLabel('Page size'), 'A4');
     await page.getByRole('button', { name: 'Save render options' }).click();
     await expect(page.getByText('Render options saved.')).toBeVisible();
 
     await page.reload();
-    await expect(page.getByLabel('Page size')).toHaveValue('A4');
+    await expectChosen(page.getByLabel('Page size'), 'A4');
     await page.getByRole('link', { name: 'AsciiDoc', exact: true }).click();
-    await expect(page.getByLabel('Document type')).toHaveValue('book');
+    await expectChosen(page.getByLabel('Document type'), 'Book');
   });
 
   test('grammar checking follows the language chosen in the General form', async ({ page }) => {
@@ -148,10 +149,10 @@ test.describe('Project settings page', () => {
     await page.goto(`/dashboard/projects/${projectId}/settings`);
 
     const grammarToggle = page.getByRole('checkbox', { name: 'Enable grammar checking' });
-    await page.getByLabel('Language').selectOption('en');
+    await pickOption(page.getByLabel('Language'), 'English');
     await expect(grammarToggle).toBeEnabled();
 
-    await page.getByLabel('Language').selectOption('fr');
+    await pickOption(page.getByLabel('Language'), 'French');
     await expect(grammarToggle).toBeDisabled();
     await expect(page.getByText(/set the project language to english/i)).toBeVisible();
   });
@@ -160,18 +161,18 @@ test.describe('Project settings page', () => {
     // General now writes the SAME full-replace render-config document as the other sections, so this
     // is the regression that catches its save dropping their fields — or theirs dropping its.
     await page.goto(`/dashboard/projects/${projectId}/settings?section=rendering`);
-    await page.getByLabel('Document type').selectOption('book');
+    await pickOption(page.getByLabel('Document type'), 'Book');
 
     await page.getByRole('link', { name: 'General' }).click();
-    await page.getByLabel('Language').selectOption('en');
-    await page.getByLabel('English dialect').selectOption('en-US');
+    await pickOption(page.getByLabel('Language'), 'English');
+    await pickOption(page.getByLabel('English dialect'), 'American English');
     await page.getByRole('button', { name: /save changes/i }).click();
     await expect(page.getByText(/project settings updated successfully/i)).toBeVisible();
 
     await page.reload();
-    await expect(page.getByLabel('English dialect')).toHaveValue('en-US');
+    await expectChosen(page.getByLabel('English dialect'), 'American English');
     await page.getByRole('link', { name: 'AsciiDoc', exact: true }).click();
-    await expect(page.getByLabel('Document type')).toHaveValue('book');
+    await expectChosen(page.getByLabel('Document type'), 'Book');
   });
 
   test('the PDF section names the theme file the project renders with', async ({ page }) => {

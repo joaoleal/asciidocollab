@@ -1,6 +1,7 @@
 'use client';
 
 import { Button } from '@/components/ui/button';
+import { Pressable } from '@/components/ui/pressable';
 import { cn } from '@/lib/utilities';
 import { suggestionLabel } from '@/lib/codemirror/harper/apply-suggestion';
 import { GRAMMAR_CATEGORY_DOT_CLASS } from '@/lib/codemirror/harper/category-colors';
@@ -90,14 +91,13 @@ export function SuggestionPopover({
           a child of it: nested, its text joined the accessible name ("…may be misspelled SpellCheck"),
           which misreports what activating the button does. */}
       {onSelect ? (
-        <button
-          type="button"
-          className="flex items-start gap-2 rounded px-2 py-1 text-left hover:bg-accent"
+        <Pressable
+          className="flex items-start gap-2 rounded px-2 py-1 hover:bg-accent"
           onClick={onSelect}
         >
           <span className="mt-1">{dot}</span>
           <span className="min-w-0 flex-1">{diagnostic.message}</span>
-        </button>
+        </Pressable>
       ) : (
         <p className="flex items-start gap-2">
           <span className="mt-1">{dot}</span>
@@ -112,15 +112,12 @@ export function SuggestionPopover({
           {diagnostic.grammarSuggestions.map((suggestion, index) => (
             <Button
               key={`${suggestion.kind}:${suggestion.text}:${index}`}
-              type="button"
-              size="sm"
+              size="compact"
               variant="secondary"
-              className="h-6 px-2 text-xs"
               // Disabled rather than hidden for a reader who may not edit, so the proposed correction
-              // is still legible; the click path is guarded too, because `disabled` is a rendering
+              // is still legible; the click path is guarded too, because being disabled is a rendering
               // decision and this component is not where the document is owned.
-              disabled={readOnly}
-              {...(readOnly ? { title: 'You do not have permission to edit this file.' } : {})}
+              disabledReason={readOnly && 'You do not have permission to edit this file.'}
               onClick={() => {
                 if (readOnly) return;
                 onApply(suggestion);
@@ -130,12 +127,12 @@ export function SuggestionPopover({
             </Button>
           ))}
           {onAddToDictionary && (
-            <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={onAddToDictionary}>
+            <Button size="compact" variant="ghost" onClick={onAddToDictionary}>
               Add to dictionary
             </Button>
           )}
           {onIgnore && (
-            <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={onIgnore}>
+            <Button size="compact" variant="ghost" onClick={onIgnore}>
               Ignore
             </Button>
           )}

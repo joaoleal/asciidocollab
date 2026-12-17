@@ -70,7 +70,7 @@ test.describe('File tree keyboard shortcuts', () => {
     const dialog = page.locator('[role="dialog"]');
     await expect(dialog).toBeVisible({ timeout: 5000 });
     await dialog.getByRole('textbox').fill('overview.adoc');
-    await dialog.getByRole('button', { name: /confirm/i }).click();
+    await dialog.getByRole('button', { name: 'Rename', exact: true }).click();
 
     await expect(page.getByTestId('tree-node-overview.adoc')).toBeVisible({ timeout: 8000 });
     await expect(page.getByTestId('tree-node-intro.adoc')).not.toBeVisible();

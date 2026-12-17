@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
+import { Pressable } from "@/components/ui/pressable";
 import { useId, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utilities";
@@ -161,12 +163,11 @@ export function PdfDiagnostics({
       aria-label={ariaLabel}
       className="rounded-md border border-border bg-card text-sm"
     >
-      <button
-        type="button"
+      <Pressable
         onClick={() => setCollapsed((value) => !value)}
         aria-expanded={!collapsed}
         aria-controls={bodyId}
-        className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex w-full items-center gap-2 rounded-md px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <ChevronIcon
           className="h-4 w-4 shrink-0 text-muted-foreground"
@@ -176,7 +177,7 @@ export function PdfDiagnostics({
         <span className="text-xs text-muted-foreground">
           {summarize(diagnostics)}
         </span>
-      </button>
+      </Pressable>
       {collapsed ? null : (
         <div id={bodyId}>
           <p className="px-3 text-muted-foreground">{intro}</p>
@@ -209,13 +210,9 @@ export function PdfDiagnostics({
                   <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <span className="font-mono">{diagnostic.resource}</span>
                     {location !== undefined && onSelectLocation !== undefined ? (
-                      <button
-                        type="button"
-                        onClick={() => onSelectLocation(location)}
-                        className="rounded-sm text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                      >
+                      <Button size="compact" variant="outline" onClick={() => onSelectLocation(location)}>
                         {`Go to ${locationSummary(location)}`}
-                      </button>
+                      </Button>
                     ) : null}
                   </div>
                 </li>

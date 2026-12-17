@@ -4,7 +4,6 @@ import {
   ArrowUpToLine, ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine,
   ArrowLeft, ArrowRight, FoldVertical, FoldHorizontal, AlignJustify,
 } from 'lucide-react';
-import * as Tooltip from '@radix-ui/react-tooltip';
 import type { EditorView } from '@codemirror/view';
 import { tableContextField } from '@/lib/codemirror/asciidoc-table-context';
 import type { TableContext } from '@/lib/codemirror/asciidoc-table-context';
@@ -135,23 +134,21 @@ export function EditorTableContextToolbar({ view, context, tableText, tableFrom 
   ];
 
   return (
-    <Tooltip.Provider>
-      <div
-        role="toolbar"
-        aria-label="Table context toolbar"
-        className="flex items-center flex-wrap gap-0 px-2 py-0.5 border-b bg-muted/30"
-      >
-        {actions.map((action) => (
-          <EditorToolbarButton
-            key={action.label}
-            icon={<action.icon className="h-4 w-4" />}
-            label={action.label}
-            shortcut={action.disabledReason ?? ''}
-            onClick={action.action}
-            disabled={action.disabled}
-          />
-        ))}
-      </div>
-    </Tooltip.Provider>
+    <div
+      role="toolbar"
+      aria-label="Table context toolbar"
+      className="flex items-center flex-wrap gap-0 px-2 py-0.5 border-b bg-muted/30"
+    >
+      {actions.map((action) => (
+        <EditorToolbarButton
+          key={action.label}
+          icon={<action.icon />}
+          label={action.label}
+          shortcut=""
+          onClick={action.action}
+          disabledReason={action.disabled && (action.disabledReason ?? 'A spanning cell is in the way')}
+        />
+      ))}
+    </div>
   );
 }

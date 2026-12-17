@@ -115,6 +115,8 @@ describe('RotateCredentialDialog submission', () => {
 
     expect(tokenField()).toBeInTheDocument();
     fireEvent.change(tokenField(), { target: { value: 'ghp_corrected' } });
+    // The refusal was about the old token, so it must not stay beside the new one.
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
 
     await waitFor(() => expect(mockRotateGitCredential).toHaveBeenLastCalledWith(PROJECT_ID, { token: 'ghp_corrected' }));

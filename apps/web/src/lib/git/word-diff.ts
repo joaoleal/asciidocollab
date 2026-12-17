@@ -1,11 +1,13 @@
 /**
- * Word-level diff of two short texts, for highlighting what changed INSIDE a merge region rather
- * than only which lines it covers. A text is split into word, whitespace and punctuation tokens and
+ * Word-level diff, for highlighting what changed INSIDE a changed region rather than only which lines
+ * it covers. Every diff on screen — a commit, the discard confirmation, the conflict resolver — marks
+ * words with this one diff, so the same edit is never marked differently in two places. A text is split into word, whitespace and punctuation tokens and
  * the token lists are diffed with the same token diff the three-way merge uses for lines
  * (`diffLineUnits`, which treats each list item as one indivisible unit), so a change is always a
  * run of whole tokens. Pure: no editor, no React.
  */
-import { diffLineUnits, type TextRange } from '@/lib/git/three-way-merge';
+import { Change } from '@codemirror/merge';
+import { diffLineUnits, splitLineUnits, type TextRange } from '@/lib/git/three-way-merge';
 
 /**
  * Longest combined length, in characters, of two texts diffed word by word. Above it a region is
@@ -15,10 +17,10 @@ import { diffLineUnits, type TextRange } from '@/lib/git/three-way-merge';
 export const WORD_DIFF_MAX_LENGTH = 20_000;
 
 /**
- * Whether a marked run of tokens exists only on this side (`added` — the other side has nothing
- * there) or replaces something on the other side (`changed`).
+ * What a marked run means, reading from the first text to the second: `removed` text is only in the
+ * first, `added` text only in the second. Replaced words are both, one in each text.
  */
-export type WordChangeKind = 'added' | 'changed';
+export type WordChangeKind = 'removed' | 'added';
 
 /** One marked run of tokens in one text. */
 export interface WordRange extends TextRange {
@@ -28,9 +30,9 @@ export interface WordRange extends TextRange {
 
 /** The marked runs in each of the two diffed texts, in order and non-overlapping. */
 export interface WordDiff {
-  /** Runs in the first text. */
+  /** Removed runs, in the first text. */
   a: WordRange[];
-  /** Runs in the second text. */
+  /** Added runs, in the second text. */
   b: WordRange[];
 }
 
@@ -75,39 +77,86 @@ export function diffWords(a: string, b: string): WordDiff {
   const inA: WordRange[] = [];
   const inB: WordRange[] = [];
   for (const change of diffLineUnits(tokensA, tokensB)) {
-    const emptyA = change.fromA === change.toA;
-    const emptyB = change.fromB === change.toB;
-    if (!emptyA) {
-      inA.push({ from: offsetsA[change.fromA], to: offsetsA[change.toA], kind: emptyB ? 'added' : 'changed' });
+    if (change.fromA < change.toA) {
+      inA.push({ from: offsetsA[change.fromA], to: offsetsA[change.toA], kind: 'removed' });
     }
-    if (!emptyB) {
-      inB.push({ from: offsetsB[change.fromB], to: offsetsB[change.toB], kind: emptyA ? 'added' : 'changed' });
+    if (change.fromB < change.toB) {
+      inB.push({ from: offsetsB[change.fromB], to: offsetsB[change.toB], kind: 'added' });
     }
   }
   return { a: inA, b: inB };
 }
 
 /**
- * Merges several sets of runs over the same text into one ordered, non-overlapping set — how the
- * result pane shows what differs from EITHER side. Overlapping or touching runs become one; the
- * merged run is `added` only when every run in it was.
+ * Diffs two whole documents: line by line, then word by word inside each changed stretch. In the form
+ * `@codemirror/merge` takes as its diff, so its views mark exactly the words {@link diffWords} does. A
+ * stretch over {@link WORD_DIFF_MAX_LENGTH} counts as changed throughout.
+ *
+ * @param a - The document before.
+ * @param b - The document after.
+ * @returns The changed ranges, in order.
+ */
+export function diffDocuments(a: string, b: string): Change[] {
+  const linesA = splitLineUnits(a);
+  const linesB = splitLineUnits(b);
+  const offsetsA = tokenOffsets(linesA);
+  const offsetsB = tokenOffsets(linesB);
+  return diffLineUnits(linesA, linesB).flatMap((lines) => {
+    const [fromA, toA] = [offsetsA[lines.fromA], offsetsA[lines.toA]];
+    const [fromB, toB] = [offsetsB[lines.fromB], offsetsB[lines.toB]];
+    if (toA - fromA + (toB - fromB) > WORD_DIFF_MAX_LENGTH) return [new Change(fromA, toA, fromB, toB)];
+    const wordsA = splitWordTokens(a.slice(fromA, toA));
+    const wordsB = splitWordTokens(b.slice(fromB, toB));
+    const wordOffsetsA = tokenOffsets(wordsA);
+    const wordOffsetsB = tokenOffsets(wordsB);
+    return diffLineUnits(wordsA, wordsB).map(
+      (words) =>
+        new Change(
+          fromA + wordOffsetsA[words.fromA],
+          fromA + wordOffsetsA[words.toA],
+          fromB + wordOffsetsB[words.fromB],
+          fromB + wordOffsetsB[words.toB],
+        ),
+    );
+  });
+}
+
+/**
+ * Merges several sets of runs of one kind over the same text into one ordered, non-overlapping set.
  *
  * @param sets - Runs over one text, each set ordered.
- * @returns The merged runs, in order.
+ * @returns The merged runs, in order; overlapping or touching ones become one.
  */
 export function unionWordRanges(sets: ReadonlyArray<readonly WordRange[]>): WordRange[] {
   const all = sets.flat().toSorted((left, right) => left.from - right.from || left.to - right.to);
   const merged: WordRange[] = [];
   for (const range of all) {
     const last = merged.at(-1);
-    if (last && range.from <= last.to) {
-      last.to = Math.max(last.to, range.to);
-      if (range.kind === 'changed') last.kind = 'changed';
-    } else {
-      merged.push({ ...range });
-    }
+    if (last && range.from <= last.to) last.to = Math.max(last.to, range.to);
+    else merged.push({ ...range });
   }
   return merged;
+}
+
+/**
+ * What is left of some runs once other runs are taken out of them.
+ *
+ * @param ranges - The runs to cut from, ordered.
+ * @param without - The runs to cut out, ordered and non-overlapping.
+ * @returns The remaining pieces, in order.
+ */
+export function subtractWordRanges(ranges: readonly WordRange[], without: readonly WordRange[]): WordRange[] {
+  return ranges.flatMap((range) => {
+    const pieces: WordRange[] = [];
+    let from = range.from;
+    for (const cut of without) {
+      if (cut.to <= from || cut.from >= range.to) continue;
+      if (cut.from > from) pieces.push({ ...range, from, to: cut.from });
+      from = cut.to;
+    }
+    if (from < range.to) pieces.push({ ...range, from });
+    return pieces;
+  });
 }
 
 /** Remembers each slot's last word diff, so only a region whose text changed is diffed again. */

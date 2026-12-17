@@ -106,12 +106,10 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
           This project is not connected to a remote git repository.
         </p>
         <div className="flex gap-3">
-          <Button variant="outline" onClick={() => setOpenDialog('connect')}>
-            <Link2 className="mr-2 h-4 w-4" aria-hidden="true" />
+          <Button variant="outline" icon={<Link2 />} opens="dialog" onClick={() => setOpenDialog('connect')}>
             Connect to a remote
           </Button>
-          <Button variant="outline" onClick={() => setOpenDialog('initialize')}>
-            <GitBranch className="mr-2 h-4 w-4" aria-hidden="true" />
+          <Button variant="outline" icon={<GitBranch />} opens="dialog" onClick={() => setOpenDialog('initialize')}>
             Initialize & publish
           </Button>
         </div>
@@ -160,16 +158,16 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
       <div className="flex gap-3">
         <Button
           variant="outline"
+          icon={<KeyRound />}
+          opens="dialog"
           onClick={() => {
             setRotatedHint(undefined);
             setOpenDialog('rotate');
           }}
         >
-          <KeyRound className="mr-2 h-4 w-4" aria-hidden="true" />
           Rotate credential
         </Button>
-        <Button variant="destructive" onClick={() => setOpenDialog('disconnect')}>
-          <Unplug className="mr-2 h-4 w-4" aria-hidden="true" />
+        <Button variant="destructive" icon={<Unplug />} opens="dialog" onClick={() => setOpenDialog('disconnect')}>
           Disconnect
         </Button>
       </div>

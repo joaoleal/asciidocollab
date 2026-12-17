@@ -1,8 +1,9 @@
 "use client";
 
+import { IconButton } from "@/components/ui/button";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Folder, FileText, Users, Clock, Copy, MoreVertical, Settings } from "lucide-react";
+import { Folder, FileText, Users, Clock, Copy, Settings } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -98,15 +99,13 @@ export function ProjectCard({
             */}
             <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
               <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
+                <IconButton
+                  size="compact"
                   ref={optionsButtonReference}
-                  aria-label="Project options"
+                  label="Project options"
+                  opens="menu"
                   onClick={(event) => event.stopPropagation()}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  <MoreVertical className="h-4 w-4" aria-hidden="true" />
-                </button>
+                />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 {isOwner && (

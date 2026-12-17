@@ -13,7 +13,6 @@
  * to disagree about what a font size means. One component, two hosts.
  */
 import { useState } from 'react';
-import * as Tooltip from '@radix-ui/react-tooltip';
 import { Settings } from 'lucide-react';
 import { EditorSettingsPanel } from './editor-settings-panel';
 import { EditorToolbarButton } from './editor-toolbar-button';
@@ -80,7 +79,7 @@ export function EditorSettingsButton({
 }): React.JSX.Element {
   return (
     <EditorToolbarButton
-      icon={<Settings className="h-4 w-4" />}
+      icon={<Settings />}
       label="Editor settings"
       shortcut=""
       active={open}
@@ -110,14 +109,12 @@ export function EditorSettingsControl({
 }: StandaloneProperties): React.JSX.Element {
   const [open, setOpen] = useState(false);
   return (
-    // The button carries a tooltip, and Radix requires a provider in scope. `EditorToolbar` supplies
-    // one around its whole row; this standalone host has no such row, so it brings its own.
-    <Tooltip.Provider>
+    <>
       <div className="flex min-w-0 items-center justify-between gap-2 border-b px-2 py-1">
         <span className="min-w-0 truncate">{leading}</span>
         <EditorSettingsButton open={open} onToggle={() => setOpen((previous) => !previous)} />
       </div>
       {open && <EditorSettingsSurface {...properties} />}
-    </Tooltip.Provider>
+    </>
   );
 }

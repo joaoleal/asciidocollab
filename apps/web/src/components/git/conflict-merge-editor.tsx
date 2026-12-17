@@ -25,17 +25,24 @@ import { EditorView, keymap, lineNumbers, highlightActiveLine } from '@codemirro
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import {
   ArrowLeft,
-  ArrowLeftRight,
   ArrowRight,
-  ArrowRightLeft,
   Check,
   ChevronDown,
   ChevronUp,
+  Combine,
+  Loader2,
   RotateCcw,
   Save,
   type LucideIcon,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, IconButton } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { SCROLL_AREA_CLASS } from '@/components/ui/scroll-area';
 import { GitDialogError } from '@/components/git/git-dialog-error';
 import {
   drawConnectorGutter,
@@ -86,8 +93,9 @@ export interface ConflictMergeEditorProperties {
    * unresolved, confirmed).
    *
    * @param mergedContent - The final merged text.
+   * @param stagesVersion - The version of the two sides it was made from.
    */
-  onSave: (mergedContent: string) => void | Promise<void>;
+  onSave: (mergedContent: string, stagesVersion: string) => void | Promise<void>;
   /** Called when the editor is dismissed without saving. */
   onCancel: () => void;
 }
@@ -149,82 +157,48 @@ function paneExtensions(path: string, language: Compartment, ariaLabel: string):
 
 const READ_ONLY: Extension = [EditorState.readOnly.of(true), EditorView.editable.of(false)];
 
-/** Which toolbar labels collapse to their icon first as the toolbar narrows. */
-type ToolbarLabelPriority = 'primary' | 'secondary';
-
-/**
- * Container-query classes (on the toolbar's own width, not the viewport's) that hide a label but keep
- * it as the button's accessible name, and drop the icon's gap once it stands alone. Below the wider
- * breakpoint the secondary actions show only their icon; below the narrower one, every action does.
- * The tooltip still says what each one does. Full class strings, so Tailwind's scanner finds them.
- */
-const TOOLBAR_LABEL_CLASSES: Readonly<Record<ToolbarLabelPriority, { label: string; icon: string }>> = {
-  secondary: { label: '@max-[68rem]:sr-only', icon: 'mr-1 h-3.5 w-3.5 @max-[68rem]:mr-0' },
-  primary: { label: '@max-[50rem]:sr-only', icon: 'mr-1 h-3.5 w-3.5 @max-[50rem]:mr-0' },
-};
-
 /** One toolbar action: what it does, its icon, and its label and tooltip for the given side names. */
 interface ToolbarAction {
   action: ResolverAction;
   icon: LucideIcon;
-  /** Secondary labels give way to their icon first when the toolbar is narrow; primary ones last. */
-  priority: ToolbarLabelPriority;
   label: (labels: ConflictSideLabels) => string;
   title: (labels: ConflictSideLabels) => string;
 }
 
 /**
- * The toolbar's per-conflict actions, in display order. Side actions say which pane they take from
- * by its own short name, and the tooltip names the pane in full with where it sits; the arrow points
- * from that pane into the result, like the gutter arrows.
+ * The per-conflict actions shown as buttons, in display order, each with an icon of its own. Side
+ * actions say which pane they take from by its own short name, and the tooltip names the pane in full
+ * with where it sits; the arrow points from that pane into the result, like the gutter arrows.
  */
 const TOOLBAR_ACTIONS: readonly ToolbarAction[] = [
   {
     action: 'ours',
-    priority: 'primary',
     icon: ArrowRight,
     label: (labels) => `Use ${labels.oursShort}`,
     title: (labels) => `Replace the conflict with ${labels.ours} (left pane)`,
   },
   {
     action: 'theirs',
-    priority: 'primary',
     icon: ArrowLeft,
     label: (labels) => `Use ${labels.theirsShort}`,
     title: (labels) => `Replace the conflict with ${labels.theirs} (right pane)`,
   },
   {
-    action: 'ours-then-theirs',
-    priority: 'secondary',
-    icon: ArrowRightLeft,
-    label: (labels) => `Both, ${labels.oursShort} first`,
-    title: (labels) => `Keep both versions: ${labels.ours} (left pane), then ${labels.theirs} (right pane)`,
-  },
-  {
-    action: 'theirs-then-ours',
-    priority: 'secondary',
-    icon: ArrowLeftRight,
-    label: (labels) => `Both, ${labels.theirsShort} first`,
-    title: (labels) => `Keep both versions: ${labels.theirs} (right pane), then ${labels.ours} (left pane)`,
-  },
-  {
-    action: 'reset',
-    priority: 'secondary',
-    icon: RotateCcw,
-    label: () => 'Reset',
-    title: () => 'Put back the text the conflict started with and mark it unresolved again',
-  },
-  {
     action: 'mark-resolved',
-    priority: 'primary',
     icon: Check,
     label: () => 'Mark resolved',
     title: () => "Keep the result's text for the conflict as it is (edit it first if you like) and mark it resolved",
   },
 ];
 
-/** Compact sizing shared by the toolbar's buttons, so the whole row fits beside the file list. */
-const TOOLBAR_BUTTON = 'h-8 px-2 text-xs';
+/**
+ * The two ways to keep both sides, spelled out in one "Keep both" menu: as buttons of their own they
+ * would differ only in the order of the same two arrows.
+ */
+const KEEP_BOTH_ACTIONS: ReadonlyArray<{ action: ResolverAction; label: (labels: ConflictSideLabels) => string }> = [
+  { action: 'ours-then-theirs', label: (labels) => `Both, ${labels.oursShort} first` },
+  { action: 'theirs-then-ours', label: (labels) => `Both, ${labels.theirsShort} first` },
+];
 
 /** The regions the gutters draw, read from the result pane's state. */
 function readConnectors(state: EditorState): ConnectorHunk[] {
@@ -373,6 +347,7 @@ function ThreePaneResolver({ path, merge, ours, theirs, labels, onDirtyChange, o
       { view: theirsView, segments: () => alignmentSegments(resultView.state, theirsView.state.doc, 'theirs') },
     ]);
     const views = [oursView, resultView, theirsView];
+    for (const view of views) view.scrollDOM.classList.add(SCROLL_AREA_CLASS);
     const redraw = () => scheduler.schedule();
     for (const view of views) view.scrollDOM.addEventListener('scroll', redraw, { passive: true });
     const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(redraw) : null;
@@ -453,110 +428,119 @@ function ThreePaneResolver({ path, merge, ours, theirs, labels, onDirtyChange, o
     void save();
   };
 
-  const actionsDisabled = saving || !status.hasActive;
+  const noAction = saving ? 'The merge is being saved' : (status.hasActive ? null : 'There is no conflict to act on');
+  const noNavigation = status.unresolved === 0 && 'No conflict is left to decide';
   // Resolving the last conflict (by hand or from a button) makes the warning moot.
   const showUnresolvedWarning = confirmingUnresolved && status.unresolved > 0;
 
   return (
     // Fills whatever height the panel gives it; only the panes scroll, inside themselves.
     <div className="flex min-h-0 flex-1 flex-col gap-2">
-      {/* The toolbar's labels collapse on its own width, which is what the panel's layout decides. */}
-      <div className="@container">
-        <div
-          role="toolbar"
-          aria-label="Conflict resolution"
-          className="flex flex-wrap items-center gap-1 rounded-md border bg-muted/40 p-1 text-sm"
-        >
-          <span className="px-1 text-xs font-medium" aria-live="polite">
-            {remainingText(status)}
-          </span>
-          <span className="mx-0.5 h-5 w-px bg-border" aria-hidden="true" />
-          {/* The counter between the arrows labels them, the way a find bar's "3 of 12" does. */}
+      <div
+        role="toolbar"
+        aria-label="Conflict resolution"
+        className="flex shrink-0 flex-wrap items-center gap-1 rounded-md border bg-muted/40 p-1 text-sm"
+      >
+        {/* Opens the row by saying what every button in it acts on. */}
+        <span className="min-w-[6.5rem] px-1 font-medium tabular-nums">
+          {status.activeConflictNumber === null
+            ? `${plural(status.conflictTotal, 'conflict')}`
+            : `Conflict ${status.activeConflictNumber} of ${status.conflictTotal}`}
+        </span>
+        <IconButton
+          size="toolbar"
+          variant="outline"
+          label="Previous conflict"
+          tooltip="Previous unresolved conflict"
+          icon={<ChevronUp />}
+          disabledReason={noNavigation}
+          onClick={() => navigate(-1)}
+        />
+        <IconButton
+          size="toolbar"
+          variant="outline"
+          label="Next conflict"
+          tooltip="Next unresolved conflict"
+          icon={<ChevronDown />}
+          disabledReason={noNavigation}
+          onClick={() => navigate(1)}
+        />
+        <span className="mx-0.5 h-5 w-px bg-border" aria-hidden="true" />
+        {TOOLBAR_ACTIONS.map(({ action, icon: Icon, label, title }) => (
           <Button
-            type="button"
+            key={action}
+            size="toolbar"
             variant="outline"
-            size="sm"
-            className="h-8 w-8 px-0"
-            aria-label="Previous conflict"
-            title="Previous unresolved conflict"
-            disabled={status.unresolved === 0}
-            onClick={() => navigate(-1)}
+            icon={<Icon />}
+            tooltip={title(labels)}
+            disabledReason={noAction}
+            onClick={() => runAction(action)}
           >
-            <ChevronUp className="h-4 w-4" aria-hidden="true" />
+            {label(labels)}
           </Button>
-          <span className="min-w-[6.5rem] text-center text-xs tabular-nums text-muted-foreground">
-            {status.activeConflictNumber === null
-              ? `${plural(status.conflictTotal, 'conflict')}`
-              : `Conflict ${status.activeConflictNumber} of ${status.conflictTotal}`}
-          </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 w-8 px-0"
-            aria-label="Next conflict"
-            title="Next unresolved conflict"
-            disabled={status.unresolved === 0}
-            onClick={() => navigate(1)}
-          >
-            <ChevronDown className="h-4 w-4" aria-hidden="true" />
-          </Button>
-          <span className="mx-0.5 h-5 w-px bg-border" aria-hidden="true" />
-          {TOOLBAR_ACTIONS.map(({ action, icon: Icon, priority, label, title }) => (
+        ))}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
             <Button
-              key={action}
-              type="button"
+              size="toolbar"
               variant="outline"
-              size="sm"
-              className={TOOLBAR_BUTTON}
-              aria-label={label(labels)}
-              title={title(labels)}
-              disabled={actionsDisabled}
-              onClick={() => runAction(action)}
+              icon={<Combine />}
+              opens="menu"
+              tooltip="Keep both versions of the conflict, one after the other"
+              disabledReason={noAction}
             >
-              <Icon className={TOOLBAR_LABEL_CLASSES[priority].icon} aria-hidden="true" />
-              <span data-toolbar-label={priority} className={TOOLBAR_LABEL_CLASSES[priority].label}>
-                {label(labels)}
-              </span>
+              Keep both
             </Button>
-          ))}
-        </div>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            {KEEP_BOTH_ACTIONS.map(({ action, label }) => (
+              <DropdownMenuItem key={action} onSelect={() => runAction(action)}>
+                {label(labels)}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <IconButton
+          size="toolbar"
+          variant="outline"
+          label="Reset"
+          tooltip="Put back the text the conflict started with and mark it unresolved again"
+          icon={<RotateCcw />}
+          disabledReason={noAction}
+          onClick={() => runAction('reset')}
+        />
       </div>
 
       <div
         ref={gridReference}
-        className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_28px_minmax(0,1fr)_28px_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-y-1"
+        className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-y-1"
       >
-        <h3 className="truncate text-xs font-semibold text-foreground" title={labels.ours}>
-          {labels.ours} <span className="font-normal text-muted-foreground">· left · read-only</span>
+        <h3 className="text-xs font-semibold text-foreground">
+          {labels.ours} <span className="font-normal text-muted-foreground">· read-only</span>
         </h3>
         <span aria-hidden="true" />
-        <h3 className="truncate text-xs font-semibold text-foreground">
-          Result <span className="font-normal text-muted-foreground">· editable — saved as the merged file</span>
+        <h3 className="text-xs font-semibold text-foreground">
+          Result <span className="font-normal text-muted-foreground">· editable, saved as the file</span>
         </h3>
         <span aria-hidden="true" />
-        <h3 className="truncate text-xs font-semibold text-foreground" title={labels.theirs}>
-          {labels.theirs} <span className="font-normal text-muted-foreground">· right · read-only</span>
+        <h3 className="text-xs font-semibold text-foreground">
+          {labels.theirs} <span className="font-normal text-muted-foreground">· read-only</span>
         </h3>
         <div ref={oursReference} className="min-h-40 min-w-0 overflow-hidden rounded-md border" />
         <MergeConnectorGutter
           side="left"
           hunks={connectors}
-          sideName={labels.oursShort}
-          sideHeading={labels.ours}
+          take={{ sideName: labels.oursShort, sideHeading: labels.ours, onTake: (index) => runAction('ours', index) }}
           containerRef={leftGutterReference}
           onActivate={activate}
-          onTake={(index) => runAction('ours', index)}
         />
         <div ref={resultReference} className="min-h-40 min-w-0 overflow-hidden rounded-md border border-primary/60" />
         <MergeConnectorGutter
           side="right"
           hunks={connectors}
-          sideName={labels.theirsShort}
-          sideHeading={labels.theirs}
+          take={{ sideName: labels.theirsShort, sideHeading: labels.theirs, onTake: (index) => runAction('theirs', index) }}
           containerRef={rightGutterReference}
           onActivate={activate}
-          onTake={(index) => runAction('theirs', index)}
         />
         <div ref={theirsReference} className="min-h-40 min-w-0 overflow-hidden rounded-md border" />
       </div>
@@ -568,26 +552,41 @@ function ThreePaneResolver({ path, merge, ours, theirs, labels, onDirtyChange, o
             keeps exactly what the result pane shows for {status.unresolved === 1 ? 'it' : 'them'} — the base text,
             unless you edited it.
           </span>
-          <Button type="button" variant="outline" size="sm" onClick={() => setConfirmingUnresolved(false)}>
+          <Button size="toolbar" variant="outline" onClick={() => setConfirmingUnresolved(false)}>
             Keep resolving
           </Button>
-          <Button type="button" size="sm" onClick={() => void save()}>
+          <Button size="toolbar" onClick={() => void save()}>
             Save anyway
           </Button>
         </div>
       )}
 
       <div className="flex items-center justify-end gap-2">
-        {status.unresolved > 0 && !showUnresolvedWarning && (
-          <span className="mr-auto text-xs text-muted-foreground">
-            Saving with unresolved conflicts asks for confirmation first.
+        <p className="mr-auto text-xs text-muted-foreground">
+          <span className="font-medium text-foreground" aria-live="polite">
+            {remainingText(status)}
           </span>
-        )}
-        <Button type="button" variant="outline" size="sm" onClick={onCancel} disabled={saving}>
+          {status.unresolved > 0 && !showUnresolvedWarning && (
+            <> · Saving with unresolved conflicts asks for confirmation first.</>
+          )}
+        </p>
+        <Button
+          size="toolbar"
+          variant="outline"
+          tooltip="Close the merge editor without saving"
+          disabledReason={saving && 'The merge is being saved'}
+          onClick={onCancel}
+        >
           Cancel
         </Button>
-        <Button type="button" size="sm" onClick={handleSave} disabled={saving || showUnresolvedWarning}>
-          <Save className="mr-1.5 h-4 w-4" aria-hidden="true" />
+        <Button
+          size="toolbar"
+          icon={<Save />}
+          tooltip="Save the result pane as this file's merged version"
+          busy={saving}
+          disabledReason={showUnresolvedWarning && 'Answer the question above first'}
+          onClick={handleSave}
+        >
           {saving ? 'Saving…' : 'Save merge'}
         </Button>
       </div>
@@ -640,7 +639,12 @@ export function ConflictMergeEditor({
   }, [stages]);
 
   if (loading) {
-    return <p className="text-sm text-muted-foreground">Loading merge editor…</p>;
+    return (
+      <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+        Loading merge editor…
+      </p>
+    );
   }
 
   if (error) {
@@ -675,7 +679,7 @@ export function ConflictMergeEditor({
       theirs={stages.theirs}
       labels={sideLabels}
       onDirtyChange={onDirtyChange}
-      onSave={onSave}
+      onSave={(mergedContent) => onSave(mergedContent, stages.version)}
       onCancel={onCancel}
     />
   );

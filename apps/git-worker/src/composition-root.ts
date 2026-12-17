@@ -21,10 +21,12 @@ import {
   ListChangedFilesUseCase,
   GetFileDiffUseCase,
   DiscardChangesUseCase,
+  PreviewDiscardUseCase,
   AmendCommitUseCase,
   EnsureRepositoryWebhookUseCase,
   DeregisterRepositoryWebhookUseCase,
   SweepPendingWebhookDeregistrationsUseCase,
+  GitOperationId,
   ProjectId,
   UserId,
   type Logger,
@@ -41,6 +43,7 @@ import {
   type ResolveConflictsResult,
   type ConflictResolution,
   type DiscardChangesResult,
+  type DiscardPlan,
   type FileDiff,
   type AmendCommitResult,
   type DomainError,
@@ -322,13 +325,14 @@ export async function compositionRoot() {
   // construction the IMPORT flow uses (id minting, path normalization, AsciiDoc/theme-versus-asset
   // classification), so a file that arrives through a pull is indistinguishable from one that
   // arrived through the original import. `HttpCollaborativeContentEditor` implements the writer
-  // port too, so the same `collaborativeContentReader` instance is passed as the writer.
+  // port too, so the same `collaborativeContentReader` instance is passed as writer and reader.
   const gitChangeReconciler = new GitChangeReconciler(
     fileNodeRepository,
     documentRepository,
     assetRepository,
     fileStore,
     collaborationSessionRepository,
+    collaborativeContentReader,
     collaborativeContentReader,
     useCaseLogger,
   );
@@ -572,10 +576,10 @@ export async function compositionRoot() {
       gitRepositoryRepository,
       operations,
       gitCommandRunner,
-      conflictStageStore,
       gitChangeReconciler,
       userRepository,
       editorPreferencesRepository,
+      collaborativeContentReader,
       useCaseLogger,
     );
   const buildUndoPullUseCase = (operations: HeartbeatingGitOperationRepository): UndoPullUseCase =>
@@ -587,6 +591,7 @@ export async function compositionRoot() {
       gitCommandRunner,
       conflictStageStore,
       gitChangeReconciler,
+      collaborativeContentReader,
       useCaseLogger,
     );
   // The three conflict read/resolve ops likewise run SYNC over this same internal RPC seam,
@@ -670,6 +675,17 @@ export async function compositionRoot() {
     gitOperationRepository,
     gitCommandRunner,
     gitChangeReconciler,
+    collaborativeContentReader,
+    useCaseLogger,
+  );
+  // What the user reviews before a discard: the same reading the discard itself repeats under its
+  // guard and compares against, so both go through the one flusher and runner.
+  const previewDiscardUseCase = new PreviewDiscardUseCase(
+    projectMemberRepository,
+    auditLogRepository,
+    gitRepositoryRepository,
+    gitCommandRunner,
+    collaborativeContentReader,
     useCaseLogger,
   );
   const amendCommitUseCase = new AmendCommitUseCase(
@@ -756,12 +772,13 @@ export async function compositionRoot() {
     return result.success ? { success: true, value: mapOperationId(result.value) } : result;
   };
   const undoPull = async (
-    input: { projectId: string; actorId: string },
+    input: { projectId: string; actorId: string; operationId?: string },
   ): Promise<Result<UndoPullWireResult, DomainError>> => {
     const result = await withOperationHeartbeat((operations) =>
       buildUndoPullUseCase(operations).execute({
         projectId: ProjectId.create(input.projectId),
         actorId: UserId.create(input.actorId),
+        ...(input.operationId === undefined ? {} : { operationId: GitOperationId.create(input.operationId) }),
       }),
     );
     return result.success ? { success: true, value: mapOperationId(result.value) } : result;
@@ -783,6 +800,7 @@ export async function compositionRoot() {
       path: string;
       resolution: ConflictResolution;
       mergedContent?: string;
+      stagesVersion?: string;
     },
   ): Promise<Result<ResolveConflictsResult, DomainError>> =>
     resolveConflictsUseCase.execute({
@@ -791,6 +809,7 @@ export async function compositionRoot() {
       path: input.path,
       resolution: input.resolution,
       ...(input.mergedContent === undefined ? {} : { mergedContent: input.mergedContent }),
+      ...(input.stagesVersion === undefined ? {} : { stagesVersion: input.stagesVersion }),
     });
   const getHistory = async (
     input: HistoryRequest,
@@ -848,13 +867,22 @@ export async function compositionRoot() {
       ...(input.oldPath === undefined ? {} : { oldPath: input.oldPath }),
       ...(input.commit === undefined ? {} : { commit: input.commit }),
     });
+  const previewDiscard = (
+    input: { projectId: string; actorId: string; restore?: { path: string; fromCommit: string } },
+  ): Promise<Result<DiscardPlan, DomainError>> =>
+    previewDiscardUseCase.execute({
+      projectId: ProjectId.create(input.projectId),
+      actorId: UserId.create(input.actorId),
+      ...(input.restore === undefined ? {} : { restore: input.restore }),
+    });
   const discard = (
-    input: { projectId: string; actorId: string; paths: readonly string[]; fromCommit?: string },
+    input: { projectId: string; actorId: string; paths: readonly string[]; fingerprint: string; fromCommit?: string },
   ): Promise<Result<DiscardChangesResult, DomainError>> =>
     discardChangesUseCase.execute({
       projectId: ProjectId.create(input.projectId),
       actorId: UserId.create(input.actorId),
       paths: input.paths,
+      fingerprint: input.fingerprint,
       ...(input.fromCommit === undefined ? {} : { fromCommit: input.fromCommit }),
     });
   const amend = (
@@ -876,6 +904,7 @@ export async function compositionRoot() {
     pollIntervalMs: config.get('pollIntervalMs'),
     heartbeatIntervalMs: config.get('heartbeatIntervalMs'),
     staleHeartbeatAfterMs: config.get('staleHeartbeatAfterMs'),
+    maxConcurrentOperations: config.get('maxConcurrentOperations'),
   });
 
   // Periodically enqueues a FETCH GitOperation for every connected repository so a "behind by N —
@@ -959,6 +988,7 @@ export async function compositionRoot() {
     getBlame,
     listChangedFiles,
     getFileDiff,
+    previewDiscard,
     discard,
     amend,
     previewPull,

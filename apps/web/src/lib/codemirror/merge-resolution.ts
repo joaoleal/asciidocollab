@@ -3,8 +3,10 @@
  * merge hunk's region as the author edits (mapped through each change, so a region keeps pointing at
  * its own text), records which conflicts are settled, and draws the regions; the two read-only SIDE
  * panes ("ours" left, "theirs" right) only draw the regions they are handed. Every conflict has its
- * own colour (a theme token, the same in all three panes and on the connectors between them), and
- * inside each region the words that differ are marked, not just the lines. All merge rules live in
+ * own number and colour (a theme token, the same in all three panes and on the connectors between
+ * them), and inside each region the words are marked as in every other diff (`diffTheme`), read against
+ * the text both sides started from: green words are ones a side added, red struck-through words are
+ * ones a side took out. All merge rules live in
  * `@/lib/git/three-way-merge`; this module only adapts them to editor state, decorations and
  * transactions. The per-conflict actions live outside the editor (the resolver's toolbar and the
  * connector gutters), so they can carry the app's icons.
@@ -20,7 +22,14 @@ import {
 } from '@codemirror/state';
 import { invertedEffects } from '@codemirror/commands';
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
-import { createWordDiffMemo, unionWordRanges, type WordDiffMemo, type WordRange } from '@/lib/git/word-diff';
+import { DIFF_WORD_MARKS, diffTheme } from '@/lib/codemirror/diff-theme';
+import {
+  createWordDiffMemo,
+  subtractWordRanges,
+  unionWordRanges,
+  type WordDiffMemo,
+  type WordRange,
+} from '@/lib/git/word-diff';
 import {
   hunkReplacement,
   initialResultText,
@@ -43,6 +52,8 @@ export interface TrackedHunk {
   ours: TextRange;
   /** The region in the "theirs" document (fixed). */
   theirs: TextRange;
+  /** The text both sides started from; empty when neither had the region. */
+  baseText: string;
   /** Our text for the region. */
   oursText: string;
   /** Their text for the region. */
@@ -61,10 +72,10 @@ export interface TrackedHunk {
 
 /**
  * The theme tokens conflicts are coloured with, in turn: conflict 1 takes the first, conflict 2 the
- * second, and so on, wrapping. Hues the merge does not otherwise use for meaning — never the
- * destructive red or success green that mark a region unresolved or resolved.
+ * second, and so on, wrapping. Blue, purple and amber only: red and green (and hues near them) always
+ * mean removed and added.
  */
-export const MERGE_TONES: readonly string[] = ['--syntax-link', '--syntax-keyword', '--syntax-attr', '--syntax-callout'];
+export const MERGE_TONES: readonly string[] = ['--syntax-link', '--syntax-keyword', '--syntax-attr'];
 
 /**
  * @param conflictNumber - A conflict's 1-based number, or null for a change that is not a conflict.
@@ -140,16 +151,23 @@ const invertResolved = invertedEffects.of((transaction) => {
     });
 });
 
-/** Line classes for every line a region covers; an empty region marks the line it sits before. */
-function regionLineDecorations(document: Text, range: TextRange, className: string): Range<Decoration>[] {
+/**
+ * Line classes for every line a region covers; an empty region marks the line it sits before. The
+ * region's first line also carries its label, which the theme draws at the line's end.
+ */
+function regionLineDecorations(document: Text, range: TextRange, className: string, label: string | null): Range<Decoration>[] {
   const span = rangeToLineSpan(document, range);
-  if (span.to === span.from) {
-    const line = document.lineAt(range.from);
-    return [Decoration.line({ class: `${className} cm-merge-chunk-empty` }).range(line.from)];
-  }
+  const empty = span.to === span.from;
+  const last = empty ? span.from + 1 : Math.min(span.to, document.lines);
   const ranges: Range<Decoration>[] = [];
-  for (let line = span.from; line < span.to && line < document.lines; line++) {
-    ranges.push(Decoration.line({ class: className }).range(document.line(line + 1).from));
+  for (let line = span.from; line < last; line++) {
+    const labelled = line === span.from && label !== null;
+    ranges.push(
+      Decoration.line({
+        class: `${className}${empty ? ' cm-merge-chunk-empty' : ''}`,
+        ...(labelled ? { attributes: { 'data-conflict-label': label } } : {}),
+      }).range(document.line(line + 1).from),
+    );
   }
   return ranges;
 }
@@ -163,17 +181,29 @@ function toneClass(tone: number | null): string {
 function wordDecorations(words: readonly WordRange[], base = 0): Range<Decoration>[] {
   return words
     .filter((word) => word.to > word.from)
-    .map((word) =>
-      Decoration.mark({ class: `cm-merge-word cm-merge-word-${word.kind}` }).range(base + word.from, base + word.to),
-    );
+    .map((word) => DIFF_WORD_MARKS[word.kind].range(base + word.from, base + word.to));
 }
 
-/** The words of a result region that differ from either side's text for it. */
+/**
+ * The marked words of a result region: those added to the text both sides started from and, while the
+ * conflict is undecided, those of it that either side took out. Once decided nothing is struck through:
+ * what the region shows is what will be saved.
+ */
 function resultWords(memo: WordDiffMemo, index: number, hunk: TrackedHunk, resultText: string): WordRange[] {
-  return unionWordRanges([
-    memo.diff(`${index}:ours`, hunk.oursText, resultText).b,
-    memo.diff(`${index}:theirs`, hunk.theirsText, resultText).b,
+  const added = memo.diff(`${index}:base`, hunk.baseText, resultText).b;
+  if (hunk.resolved) return added;
+  const removed = unionWordRanges([
+    memo.diff(`${index}:ours`, resultText, hunk.oursText).a,
+    memo.diff(`${index}:theirs`, resultText, hunk.theirsText).a,
   ]);
+  return [...added, ...subtractWordRanges(removed, added)];
+}
+
+/** What a region's label says: the conflict's number and, where it is decided, where it stands. */
+function conflictLabel(conflictNumber: number | null, resolved?: boolean): string | null {
+  if (conflictNumber === null) return null;
+  if (resolved === undefined) return `Conflict ${conflictNumber}`;
+  return `Conflict ${conflictNumber}${resolved ? ' ✓ resolved' : ' · undecided'}`;
 }
 
 function buildResultDecorations(state: EditorState, memo: WordDiffMemo): DecorationSet {
@@ -184,7 +214,7 @@ function buildResultDecorations(state: EditorState, memo: WordDiffMemo): Decorat
     const className = `cm-merge-chunk cm-merge-chunk-${status}${toneClass(mergeTone(hunk.conflictNumber))}${
       index === active ? ' cm-merge-chunk-active' : ''
     }`;
-    ranges.push(...regionLineDecorations(state.doc, hunk, className));
+    ranges.push(...regionLineDecorations(state.doc, hunk, className, conflictLabel(hunk.conflictNumber, hunk.resolved)));
     if (hunk.to > hunk.from) {
       ranges.push(...wordDecorations(resultWords(memo, index, hunk, state.doc.sliceString(hunk.from, hunk.to)), hunk.from));
     }
@@ -198,42 +228,48 @@ const toneVariables = Object.fromEntries(
 );
 
 /**
- * Colours from the app's design tokens, so the resolver follows light/dark like the editor. A
- * region's background is its conflict's tone (`--merge-tone`; the info colour for a change that merged
- * on its own) and its left edge says where it stands: red while undecided, green once resolved.
- * Marked words take a stronger wash of the same tone; added words are also underlined.
+ * Colours from the app's design tokens, so the resolver follows light/dark like the editor. A region
+ * is told apart by its conflict's tone (`--merge-tone`; the info colour for a change that merged on its
+ * own), as a light wash and a bar on its left edge: solid while undecided, faint once decided. Red and
+ * green are left to the words (see `diffTheme`).
  */
-const mergeTheme = EditorView.baseTheme({
-  '.cm-merge-chunk, [class*="cm-merge-side-"]': { '--merge-tone': 'var(--info)' },
-  ...toneVariables,
-  '.cm-merge-chunk-merged, .cm-merge-side-same, .cm-merge-side-differs': {
-    backgroundColor: 'hsl(var(--merge-tone) / 0.10)',
-  },
-  '.cm-merge-chunk-unresolved, .cm-merge-side-conflict': {
-    backgroundColor: 'hsl(var(--merge-tone) / 0.16)',
-    boxShadow: 'inset 3px 0 0 hsl(var(--destructive))',
-  },
-  '.cm-merge-chunk-resolved': {
-    backgroundColor: 'hsl(var(--merge-tone) / 0.10)',
-    boxShadow: 'inset 3px 0 0 hsl(var(--success))',
-  },
-  '.cm-merge-chunk-empty': { backgroundColor: 'transparent', boxShadow: 'inset 0 2px 0 hsl(var(--merge-tone))' },
-  '.cm-merge-chunk-unresolved.cm-merge-chunk-empty, .cm-merge-side-conflict.cm-merge-chunk-empty': {
-    boxShadow: 'inset 0 2px 0 hsl(var(--destructive))',
-  },
-  '.cm-merge-chunk-active': {
-    backgroundColor: 'hsl(var(--merge-tone) / 0.26)',
-    outline: '1px solid hsl(var(--merge-tone))',
-    outlineOffset: '-1px',
-  },
-  '.cm-merge-word': { borderRadius: '2px' },
-  '.cm-merge-word-changed': { backgroundColor: 'hsl(var(--merge-tone) / 0.38)' },
-  '.cm-merge-word-added': {
-    backgroundColor: 'hsl(var(--merge-tone) / 0.30)',
-    textDecoration: 'underline 2px hsl(var(--merge-tone))',
-    textUnderlineOffset: '3px',
-  },
-});
+const mergeTheme: Extension = [
+  diffTheme,
+  EditorView.baseTheme({
+    '.cm-merge-chunk, [class*="cm-merge-side-"]': { '--merge-tone': 'var(--info)' },
+    ...toneVariables,
+    '.cm-merge-chunk-merged, .cm-merge-side-same, .cm-merge-side-differs, .cm-merge-chunk-resolved': {
+      backgroundColor: 'hsl(var(--merge-tone) / 0.06)',
+      boxShadow: 'inset 3px 0 0 hsl(var(--merge-tone) / 0.35)',
+    },
+    '.cm-merge-chunk-unresolved, .cm-merge-side-conflict': {
+      backgroundColor: 'hsl(var(--merge-tone) / 0.09)',
+      boxShadow: 'inset 3px 0 0 hsl(var(--merge-tone))',
+    },
+    '.cm-merge-chunk-empty': { backgroundColor: 'transparent', boxShadow: 'inset 0 2px 0 hsl(var(--merge-tone))' },
+    '.cm-merge-chunk-active': {
+      backgroundColor: 'hsl(var(--merge-tone) / 0.16)',
+      outline: '1px solid hsl(var(--merge-tone))',
+      outlineOffset: '-1px',
+    },
+    // Floated, so that only the line's first row makes room for it, however narrow the pane.
+    '.cm-line[data-conflict-label]::before': {
+      content: 'attr(data-conflict-label)',
+      float: 'right',
+      margin: '1px 4px 0 8px',
+      padding: '0 6px',
+      borderRadius: '9999px',
+      border: '1px solid hsl(var(--merge-tone))',
+      backgroundColor: 'hsl(var(--background))',
+      color: 'hsl(var(--merge-tone))',
+      fontFamily: 'ui-sans-serif, system-ui, sans-serif',
+      fontSize: '10px',
+      fontWeight: '600',
+      lineHeight: '16px',
+      pointerEvents: 'none',
+    },
+  }),
+];
 
 /**
  * The result pane's tracking state, decorations and action buttons, seeded from a computed merge.
@@ -251,6 +287,7 @@ export function mergeResultExtension(hunks: readonly MergeHunk[], memo: WordDiff
     conflictNumber: hunk.kind === 'conflict' ? ++conflicts : null,
     ours: hunk.ours,
     theirs: hunk.theirs,
+    baseText: hunk.baseText,
     oursText: hunk.oursText,
     theirsText: hunk.theirsText,
     from: hunk.result.from,
@@ -324,9 +361,9 @@ export interface SideHunk {
   status: SideHunkStatus;
   /** Whether this is the active hunk. */
   active: boolean;
-  /** The conflict's colour (see {@link mergeTone}), or null for a change that is not a conflict. */
-  tone: number | null;
-  /** The words of the side's text that differ from the result's text there, in side offsets. */
+  /** 1-based number of the conflict, or null for a change that is not one; decides label and colour. */
+  conflictNumber: number | null;
+  /** The words this side added to the text both sides started from, in side offsets. */
   words: WordRange[];
 }
 
@@ -339,8 +376,8 @@ export type MergeSide = 'ours' | 'theirs';
  *
  * @param state - The result pane's state.
  * @param side - Which side pane.
- * @param memo - Remembers each region's word diff between calls, so only the regions whose result text
- *   changed are diffed again; pass the same one for every call that feeds one side pane.
+ * @param memo - Remembers each region's word diff between calls: a side's text never changes, so each
+ *   region is diffed once; pass the same one for every call that feeds one side pane.
  * @returns The regions for {@link setSideHunksEffect}.
  */
 export function sideHunksFor(
@@ -358,10 +395,10 @@ export function sideHunksFor(
       to: range.to,
       status: sideHunkStatus(hunk, sideText, resultText),
       active: index === active,
-      tone: mergeTone(hunk.conflictNumber),
+      conflictNumber: hunk.conflictNumber,
       words: memo
-        .diff(String(index), sideText, resultText)
-        .a.map((word) => ({ ...word, from: word.from + range.from, to: word.to + range.from })),
+        .diff(String(index), hunk.baseText, sideText)
+        .b.map((word) => ({ ...word, from: word.from + range.from, to: word.to + range.from })),
     };
   });
 }
@@ -383,7 +420,8 @@ function buildSideDecorations(state: EditorState): DecorationSet {
     ...regionLineDecorations(
       state.doc,
       hunk,
-      `cm-merge-side-${hunk.status}${toneClass(hunk.tone)}${hunk.active ? ' cm-merge-chunk-active' : ''}`,
+      `cm-merge-side-${hunk.status}${toneClass(mergeTone(hunk.conflictNumber))}${hunk.active ? ' cm-merge-chunk-active' : ''}`,
+      conflictLabel(hunk.conflictNumber),
     ),
     ...wordDecorations(hunk.words.filter((word) => word.to <= state.doc.length)),
   ]);

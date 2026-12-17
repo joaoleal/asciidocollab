@@ -1,5 +1,6 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { GrammarSettingsSection } from '@/components/settings/grammar-settings-section';
+import { pickOption } from '../../helpers/select';
 
 describe('GrammarSettingsSection', () => {
   test('toggles enabled and changes dialect for an English project', () => {
@@ -18,7 +19,7 @@ describe('GrammarSettingsSection', () => {
     fireEvent.click(screen.getByRole('checkbox'));
     expect(onEnabledChange).toHaveBeenCalledWith(false);
 
-    fireEvent.change(screen.getByLabelText('English dialect'), { target: { value: 'en-US' } });
+    pickOption(screen.getByLabelText('English dialect'), 'American English');
     expect(onDialectChange).toHaveBeenCalledWith('en-US');
   });
 
@@ -141,7 +142,7 @@ describe('GrammarSettingsSection', () => {
     toggle.removeAttribute('disabled');
     dialect.removeAttribute('disabled');
     fireEvent.click(toggle);
-    fireEvent.change(dialect, { target: { value: 'en-US' } });
+    fireEvent.keyDown(dialect, { key: 'End' });
     expect(onEnabledChange).not.toHaveBeenCalled();
     expect(onDialectChange).not.toHaveBeenCalled();
   });

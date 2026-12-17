@@ -6,6 +6,7 @@ import {
   GitCommitFlushEntry,
   GitMergeFileChange,
   GitMutationPort,
+  GitMergeOutcome,
   GitRemotePort,
 } from '../../ports/git/git-command-runner';
 import { GitOperationRepository } from '../../ports/git/git-operation-repository';
@@ -198,50 +199,34 @@ export class PullChangesUseCase {
       return { success: false, error: new RepositoryNotConnectedError() };
     }
 
-    const flush = await this.buildFlush(input.projectId);
-    if (!flush.success) return flush;
+    const pulled = await this.fetchAndMerge(input, gitRepository);
+    if (!pulled.success) return pulled;
+    const { outcome, remoteHead } = pulled.value;
 
-    const author = await resolveCommitAuthor(this.userRepo, this.editorPreferencesRepo, input.actorId);
-    if (!author.success) return author;
+    // Any recorded by a run that was cut short describe a state that no longer exists.
+    await this.gitOperationRepo.clearConflicts(input.operationId);
 
-    const fetchResult = await this.commandRunner.fetch(input.projectId, {
-      remoteUrl: gitRepository.remoteUrl,
-      token: input.token,
-      username: gitRepository.provider.credentialUsername(input.accountUsername),
-      ...serverUrlField(input.serverUrl),
-      branch: gitRepository.currentBranch,
-    });
-    if (!fetchResult.success) return fetchResult;
-
-    const merge = await this.commandRunner.merge(input.projectId, {
-      branch: gitRepository.currentBranch,
-      flush: flush.value,
-      operationId: input.operationId,
-      author: author.value,
-    });
-    if (!merge.success) return merge;
-
-    if (merge.value.status === 'conflicted') {
-      for (const conflict of merge.value.conflicts) {
+    if (outcome.status === 'conflicted') {
+      for (const conflict of outcome.conflicts) {
         await this.gitOperationRepo.createConflict({
           operationId: input.operationId,
           path: conflict.path,
           isBinary: conflict.isBinary,
         });
       }
-      await this.refreshRow(gitRepository, 'CONFLICTED', fetchResult.value.remoteHead);
+      await this.refreshRow(gitRepository, 'CONFLICTED', remoteHead);
       // A conflict is not terminal — the worker loop records the AWAITING_CONFLICT transition, so
       // nothing is audited here.
       return {
         success: true,
         value: {
           status: 'awaiting_conflict',
-          conflictPaths: merge.value.conflicts.map((conflict) => conflict.path),
+          conflictPaths: outcome.conflicts.map((conflict) => conflict.path),
         },
       };
     }
 
-    const landed = await this.reconciler.apply(input.projectId, merge.value.changes, 'pull');
+    const landed = await this.reconciler.apply(input.projectId, outcome.changes, 'pull');
     if (!landed.success) return landed;
 
     // A clean merge folds the fetched remote-tracking ref into the local branch, so afterwards the
@@ -252,8 +237,8 @@ export class PullChangesUseCase {
     // Deriving the status from the two head positions — rather than hardcoding UP_TO_DATE — keeps
     // those commits visible as "ahead, needs pushing" instead of hiding them until a later
     // remote-status refresh recomputes AHEAD.
-    const ahead = merge.value.headCommit === fetchResult.value.remoteHead ? 0 : 1;
-    await this.refreshRow(gitRepository, deriveSyncStatus(0, ahead), fetchResult.value.remoteHead);
+    const ahead = outcome.headCommit === remoteHead ? 0 : 1;
+    await this.refreshRow(gitRepository, deriveSyncStatus(0, ahead), remoteHead);
 
     // The terminal SUCCEEDED transition is still audited by the git-worker run loop, not here. But a
     // reconciler that hit drift is the ONE success-path exception: the worker discards the pull payload,
@@ -268,11 +253,54 @@ export class PullChangesUseCase {
       success: true,
       value: {
         status: 'merged',
-        headCommit: merge.value.headCommit,
+        headCommit: outcome.headCommit,
         changedPaths: landed.value.changedPaths,
         anomalies: landed.value.anomalies,
       },
     };
+  }
+
+  /**
+   * Brings the remote's commits in, unless an earlier run of this operation that was cut short already
+   * had: that one is finished without asking the remote again, which might not answer now.
+   */
+  private async fetchAndMerge(
+    input: PullChangesInput,
+    gitRepository: GitRepository,
+  ): Promise<Result<{ outcome: GitMergeOutcome; remoteHead: string | null }, DomainError>> {
+    const interrupted = await this.commandRunner.finishInterrupted(input.projectId, input.operationId);
+    if (!interrupted.success) return interrupted;
+    if (interrupted.value !== null) {
+      return {
+        success: true,
+        value: { outcome: { status: 'merged', ...interrupted.value }, remoteHead: gitRepository.lastKnownRemoteHead },
+      };
+    }
+
+    const flush = await this.buildFlush(input.projectId);
+    if (!flush.success) return flush;
+
+    const author = await resolveCommitAuthor(this.userRepo, this.editorPreferencesRepo, input.actorId);
+    if (!author.success) return author;
+
+    const fetched = await this.commandRunner.fetch(input.projectId, {
+      remoteUrl: gitRepository.remoteUrl,
+      token: input.token,
+      username: gitRepository.provider.credentialUsername(input.accountUsername),
+      ...serverUrlField(input.serverUrl),
+      branch: gitRepository.currentBranch,
+    });
+    if (!fetched.success) return fetched;
+
+    const merge = await this.commandRunner.merge(input.projectId, {
+      branch: gitRepository.currentBranch,
+      flush: flush.value,
+      operationId: input.operationId,
+      author: author.value,
+    });
+    return merge.success
+      ? { success: true, value: { outcome: merge.value, remoteHead: fetched.value.remoteHead } }
+      : merge;
   }
 
   /**
@@ -352,7 +380,7 @@ export class PullChangesUseCase {
   private async refreshRow(
     loaded: GitRepository,
     syncStatus: GitSyncStatus,
-    remoteHead: string,
+    remoteHead: string | null,
   ): Promise<void> {
     const updated = new GitRepository(
       loaded.id,

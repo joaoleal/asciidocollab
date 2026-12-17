@@ -360,11 +360,10 @@ toolbar and the repository settings show "Repository needs to be re-attached" wi
 button (editors and owners). Re-attaching uses the stored credential, tracks the branch the project
 was on, and leaves every project file as it is.
 
-### Worker pool and the internal RPC channel
+### The internal RPC channel to the git worker
 
 | Variable                             | Purpose                                                                                          |
 |----------------------------------------|-------------------------------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_GIT_WORKER_POOL_SIZE` | Number of warm git-worker sandboxes in the pool (default 4) — sized to load, not to project count |
 | `ASCIIDOCOLLAB_GIT_WORKER_URL`       | Base URL of `apps/git-worker`'s internal RPC endpoint (default `http://127.0.0.1:4010`)          |
 | `ASCIIDOCOLLAB_GIT_WORKER_SECRET`    | Shared secret sent on that channel; must match the worker's `ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_SECRET` |
 | `ASCIIDOCOLLAB_GIT_WORKER_TLS_CERT` / `_KEY` / `_CA` | Client mTLS material for that channel; all empty disables mTLS (loopback HTTP)   |
@@ -374,6 +373,20 @@ unstage, commit, connect, branches, history, diff, blame, conflict resolution, p
 It is authenticated with the shared secret above and never logged; secure it the same way as the
 api↔collab internal channel once the two run on separate hosts — see
 [`apps/git-worker/README.md`](apps/git-worker/README.md).
+
+### Concurrent operations
+
+Imports, pulls, pushes, branch switches and background fetches are queued, and the git worker runs
+several of them side by side, so one project's large import does not hold up everybody else's pull.
+A single project never has more than one active operation, whatever this is set to.
+
+| Variable                                             | Purpose                                                                           |
+|------------------------------------------------------|-----------------------------------------------------------------------------------|
+| `ASCIIDOCOLLAB_GIT_WORKER_MAX_CONCURRENT_OPERATIONS` | How many queued operations one worker process runs at the same time (default 4)   |
+
+Raise it when many projects wait for each other and the worker has CPU, disk and network to spare;
+lower it on a small host. On shutdown the worker claims nothing more and waits for the operations it is
+running.
 
 ### Background remote refresh
 

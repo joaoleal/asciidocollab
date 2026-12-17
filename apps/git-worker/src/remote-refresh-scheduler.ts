@@ -327,11 +327,14 @@ export function createRemoteRefreshScheduler(deps: RemoteRefreshSchedulerDeps): 
     const active = await deps.gitOperationRepository.findActiveOperation(repository.projectId);
     if (active !== null) return;
 
-    const recent = await deps.gitOperationRepository.findRecentByKinds(
+    const history = await deps.gitOperationRepository.findRecentByKinds(
       repository.projectId,
       FAILURE_STREAK_KINDS,
       FAILURE_STREAK_LOOKBACK,
     );
+    // A member's own action withdraws a refresh still waiting in the queue. It fetched nothing, so it
+    // neither counts as the last refresh nor answers a push notification nor ends a failure streak.
+    const recent = history.filter((operation) => operation.kind !== 'FETCH' || operation.state !== 'ABORTED');
     if (isBackingOff(recent)) return;
     const webhook = (await deps.webhookRepository?.findByProjectId(repository.projectId)) ?? null;
     if (!isDue(repository, recent, webhook)) return;

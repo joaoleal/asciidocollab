@@ -8,12 +8,15 @@ import { GitMutationPort, GitReadPort } from '../../ports/git/git-command-runner
 import { GitOperationRepository } from '../../ports/git/git-operation-repository';
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
+import { CollaborativeWritebackFlusher } from '../../ports/storage/collaborative-writeback-flusher';
 import { ConflictStageStore } from '../../ports/git/conflict-stage-store';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { Logger } from '../../ports/observability/logger';
 import { GitSyncStatus } from '../../types/git-sync-status';
 import { DomainError } from '../../errors/domain-error';
 import { RepositoryNotConnectedError } from '../../errors/git/repository-not-connected';
+import { ChangedSinceOperationError } from '../../errors/git/changed-since-operation';
+import { ChangesNotSettledError } from '../../errors/git/changes-not-settled';
 import { NothingToUndoError } from '../../errors/git/nothing-to-undo';
 import { requireGitRole } from './git-role-guard';
 import { deriveSyncStatus } from './derive-sync-status';
@@ -30,6 +33,12 @@ export interface UndoPullInput {
   readonly actorId: UserId;
   /** The project whose most recent pull to undo. */
   readonly projectId: ProjectId;
+  /**
+   * The operation the user means to undo, when the caller knows it. Anyone can start the next pull or
+   * switch, so without it an undo offered for one operation could take back somebody else's; with it,
+   * that is refused. Absent, the most recent undoable operation is meant.
+   */
+  readonly operationId?: GitOperationId;
   /** Request origin, captured into audit metadata for a denial. */
   readonly context?: RequestContext;
 }
@@ -77,6 +86,14 @@ const UNDO_LOOKBACK = 10;
  *   terminal); only the project's working tree/docs (and, for a switch, the link's `currentBranch`)
  *   and the audit trail record the undo. No new operation row is created for this.
  *
+ * Neither may cost anybody work done since. A succeeded operation is undone only while the project is
+ * exactly as the operation left it: every pending edit of an open document is landed first (or the undo
+ * is refused, since what cannot be seen cannot be ruled out), and the runner then compares the branch,
+ * the commit and all content, refusing with {@link ChangedSinceOperationError} on any difference. There
+ * is deliberately no way to override that: the work at stake may be a colleague's, and everything the
+ * operation brought in can be taken back with ordinary edits and commits instead. Abandoning a conflict
+ * always works, because what was edited while it was open is carried over.
+ *
  * Runs SYNC (over the internal git RPC), not through the worker's poll/claim queue — the same
  * seam `CompleteMergeUseCase` uses. All-or-nothing: the working-tree reset is atomic and
  * runs first, so any later failure (reconciling, refreshing the row) still leaves the tree at the
@@ -92,6 +109,7 @@ export class UndoPullUseCase {
    * @param commandRunner - Restores the working tree to the pull's pre-operation snapshot.
    * @param conflictStageStore - Reads whether a snapshot is still retained, and clears it once undone.
    * @param reconciler - Reverts the restored change-set into the project's docs/live editors.
+   * @param writebackFlusher - Lands the open documents' pending edits, so they are seen as work done since.
    * @param logger - Optional sink for best-effort audit-write failures.
    */
   constructor(
@@ -102,6 +120,7 @@ export class UndoPullUseCase {
     private readonly commandRunner: GitReadPort & GitMutationPort,
     private readonly conflictStageStore: ConflictStageStore,
     private readonly reconciler: FileChangeReconciler,
+    private readonly writebackFlusher: CollaborativeWritebackFlusher,
     private readonly logger?: Logger,
   ) {}
 
@@ -117,7 +136,9 @@ export class UndoPullUseCase {
    *   {@link NothingToUndoError} when no pull/switch is `AWAITING_CONFLICT` and no prior pull's
    *   pre-operation snapshot is still retained,
    *   `GitOperationInProgressError` when another operation is active and is not the
-   *   `AWAITING_CONFLICT` pull/switch this undoes, or a {@link GitCommandFailedError} when restoring
+   *   `AWAITING_CONFLICT` pull/switch this undoes, {@link ChangedSinceOperationError} when work done since
+   *   would be lost or the named operation is no longer the latest, {@link ChangesNotSettledError} when
+   *   pending edits could not be landed first, or a {@link GitCommandFailedError} when restoring
    *   the snapshot or reverting the change-set fails.
    */
   async execute(input: UndoPullInput): Promise<Result<UndoPullResult, DomainError>> {
@@ -140,6 +161,9 @@ export class UndoPullUseCase {
       activeOperation.state === 'AWAITING_CONFLICT' &&
       UNDOABLE_AWAITING_CONFLICT_KINDS.includes(activeOperation.kind)
     ) {
+      if (meansAnotherOperation(input, activeOperation.id)) {
+        return { success: false, error: ChangedSinceOperationError.because('newer_operation') };
+      }
       return this.undoAwaitingConflict(input, activeOperation.id, activeOperation.kind);
     }
 
@@ -175,8 +199,16 @@ export class UndoPullUseCase {
     const transitioned = await this.gitOperationRepo.transition(operationId, 'RUNNING');
     if (!transitioned.success) return transitioned;
 
-    // Nothing of a conflicted operation was ever landed into the project, so the restore measures its
-    // reversal from the pre-operation content the snapshot pins, not from the tree it finds.
+    // The runner carries over whatever was edited while the conflict was open. Pending edits are landed
+    // first so it sees them; one that can not be is not lost either way — the document still holds it and
+    // writes it later, into the restored tree — so a failed flush does not keep the user in the conflict.
+    const flushed = await this.writebackFlusher.flushPendingWritebacks(input.projectId, { forRunningGitAction: true });
+    if (!flushed.success) {
+      this.logger?.warn('could not land pending edits before abandoning a conflict', {
+        projectId: input.projectId.value,
+        error: flushed.error,
+      });
+    }
     const restored = await this.commandRunner.restoreToSnapshot(input.projectId, { operationId, landed: false });
     if (!restored.success) {
       await this.gitOperationRepo.transition(operationId, 'AWAITING_CONFLICT');
@@ -249,6 +281,12 @@ export class UndoPullUseCase {
     if (operation === null) {
       return { success: false, error: new NothingToUndoError() };
     }
+    if (meansAnotherOperation(input, operation.id)) {
+      return { success: false, error: ChangedSinceOperationError.because('newer_operation') };
+    }
+
+    const flushed = await this.writebackFlusher.flushPendingWritebacks(input.projectId, { forRunningGitAction: true });
+    if (!flushed.success) return { success: false, error: new ChangesNotSettledError() };
 
     const restored = await this.commandRunner.restoreToSnapshot(input.projectId, {
       operationId: operation.id,
@@ -352,4 +390,9 @@ export class UndoPullUseCase {
     );
     await this.gitRepositoryRepo.save(updated);
   }
+}
+
+/** Whether the request names an operation, and it is not the one an undo would take back now. */
+function meansAnotherOperation(input: UndoPullInput, operationId: GitOperationId): boolean {
+  return input.operationId !== undefined && !input.operationId.equals(operationId);
 }

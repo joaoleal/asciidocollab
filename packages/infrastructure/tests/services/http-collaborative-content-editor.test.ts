@@ -194,6 +194,15 @@ describe('HttpCollaborativeContentEditor', () => {
       });
     });
 
+    it('sends the content git worked from along, so that what was typed since can be kept', async () => {
+      const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true }, { status: 200 }));
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: fetchMock });
+
+      await editor.replaceContent(projectId, yjsStateId, targetContent, '');
+
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ content: targetContent, base: '' });
+    });
+
     it('omits the secret header when none is configured', async () => {
       const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true }, { status: 200 }));
       const editor = new HttpCollaborativeContentEditor({
@@ -256,6 +265,15 @@ describe('HttpCollaborativeContentEditor', () => {
       expect(init.method).toBe('POST');
       expect(init.headers['x-collab-internal-secret']).toBe('s3cret');
       expect(JSON.parse(init.body)).toEqual({ projectId: projectId.value });
+    });
+
+    it('says when the caller is the git action that holds the project', async () => {
+      const fetchMock = jest.fn().mockResolvedValue(Response.json({ flushed: 1 }, { status: 200 }));
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: fetchMock });
+
+      await editor.flushPendingWritebacks(projectId, { forRunningGitAction: true });
+
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ projectId: projectId.value, forRunningGitAction: true });
     });
 
     // Git status waits on this flush on every poll, so it must give up well before the adapter's

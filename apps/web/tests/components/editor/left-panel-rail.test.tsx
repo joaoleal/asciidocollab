@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { LeftPanelRail } from '@/components/editor/left-panel-rail';
+import { tooltipOf } from '../../helpers/tooltip';
 
 describe('LeftPanelRail', () => {
   test('renders a vertical tablist with a tab per view', () => {
@@ -19,11 +20,11 @@ describe('LeftPanelRail', () => {
     expect(outline).toHaveAttribute('aria-controls', 'left-panel-body');
   });
 
-  test('each tab has an aria-label and a native title tooltip', () => {
+  test('each tab has an aria-label and a tooltip', () => {
     render(<LeftPanelRail activeTab="files" onTabChange={jest.fn()} />);
     const files = screen.getByRole('tab', { name: /files/i });
     expect(files).toHaveAttribute('aria-label', 'Files');
-    expect(files).toHaveAttribute('title', 'Files');
+    expect(tooltipOf(files)).toBe('Files');
   });
 
   test('clicking a tab calls onTabChange with its id', () => {

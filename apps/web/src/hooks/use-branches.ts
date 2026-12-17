@@ -93,7 +93,7 @@ const NOT_CONNECTED_STATUSES: ReadonlySet<number> = new Set([404]);
 
 /**
  * @param projectId - The project whose branches are being managed.
- * @param onSucceeded - Called once a branch-switch operation reaches `SUCCEEDED`, in addition to
+ * @param onSucceeded - Called with the operation's id once a branch-switch operation reaches `SUCCEEDED`, in addition to
  * this hook's own list refetch — the caller refetches the same cross-cutting git read models a
  * pull does (tree status, git status, behind-ahead), since a branch switch changes the working
  * tree exactly like a pull does.
@@ -104,7 +104,7 @@ const NOT_CONNECTED_STATUSES: ReadonlySet<number> = new Set([404]);
  * resolution entry point that status gates would stay hidden while the paused message claims
  * otherwise. Mirrors `usePull`'s callback of the same name.
  */
-export function useBranches(projectId: string, onSucceeded: () => void, onPaused?: () => void): UseBranches {
+export function useBranches(projectId: string, onSucceeded: (operationId: string) => void, onPaused?: () => void): UseBranches {
   const [current, setCurrent] = useState<string | null>(null);
   const [branches, setBranches] = useState<BranchDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -241,7 +241,7 @@ export function useBranches(projectId: string, onSucceeded: () => void, onPaused
           setSwitchPending(false);
           if (status.state === 'SUCCEEDED') {
             void refetch();
-            onSucceeded();
+            onSucceeded(currentOperationId);
             // A clean switch can still have dropped a change under tree drift; this is the user's
             // only window into that, since the detail lives only in the admin audit log.
             const driftMessage = describeDrift(

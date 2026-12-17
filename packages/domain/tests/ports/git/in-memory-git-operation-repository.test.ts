@@ -488,6 +488,25 @@ describe('InMemoryGitOperationRepository', () => {
       expect(await repo.listConflicts(operation.id)).toEqual([created]);
     });
 
+    it('re-opens the conflict already recorded for a path instead of adding another', async () => {
+      const repo = new InMemoryGitOperationRepository();
+      const operation = await repo.enqueue({ projectId: projectA, kind: 'PULL', triggeredByUserId: user });
+      const created = await repo.createConflict({ operationId: operation.id, path: 'docs/intro.adoc' });
+      await repo.createConflict({ operationId: operation.id, path: 'docs/outro.adoc' });
+      await repo.resolveConflict(operation.id, 'docs/intro.adoc', 'ours');
+      await repo.resolveConflict(operation.id, 'docs/outro.adoc', 'theirs');
+
+      const reopened = await repo.createConflict({ operationId: operation.id, path: 'docs/intro.adoc', isBinary: true });
+
+      expect(reopened.id).toEqual(created.id);
+      expect(reopened).toMatchObject({ resolved: false, resolution: null, isBinary: true });
+      const listed = await repo.listConflicts(operation.id);
+      expect(listed.map(({ path, resolution }) => ({ path, resolution }))).toEqual([
+        { path: 'docs/intro.adoc', resolution: null },
+        { path: 'docs/outro.adoc', resolution: 'theirs' },
+      ]);
+    });
+
     it('lists only the conflicts belonging to the requested operation', async () => {
       const repo = new InMemoryGitOperationRepository();
       const operationOne = await repo.enqueue({ projectId: projectA, kind: 'PULL', triggeredByUserId: user });

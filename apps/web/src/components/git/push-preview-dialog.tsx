@@ -7,13 +7,12 @@
  * Close button does. There is no push action here — see {@link PushPreviewDialog}'s doc comment.
  */
 import { useEffect, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
-import { GitPullRequestArrow } from 'lucide-react';
+import { Upload } from 'lucide-react';
+import { AppDialog } from '@/components/ui/app-dialog';
 import { Button } from '@/components/ui/button';
 import { CommitPreviewList } from '@/components/git/commit-preview-list';
 import { getPushPreview } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
-import { GitDialogError } from './git-dialog-error';
 import type { PushPreviewDto } from '@asciidocollab/shared';
 
 /** Said when the preview fetch fails for a reason with no more specific wording of its own. */
@@ -86,48 +85,35 @@ export function PushPreviewDialog({ projectId, open, onOpenChange }: PushPreview
   }, [open, projectId]);
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-        <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-md rounded-lg bg-background p-6 shadow-lg"
-          onPointerDownOutside={(event) => event.preventDefault()}
-          onEscapeKeyDown={(event) => event.preventDefault()}
-        >
-          <Dialog.Title className="flex items-center gap-2 text-lg font-semibold">
-            <GitPullRequestArrow className="h-5 w-5 text-primary" aria-hidden="true" />
-            Push preview
-          </Dialog.Title>
-          <Dialog.Description className="mt-2 text-sm text-muted-foreground">
-            The commits and changed paths that would go to the remote if you pushed now.
-          </Dialog.Description>
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      icon={Upload}
+      title="Push preview"
+      description="The commits and changed paths that would go to the remote if you pushed now."
+      size="lg"
+      body="fill"
+      error={loading ? null : error}
+      footer={
+        <Button variant="outline" onClick={() => onOpenChange(false)}>
+          Close
+        </Button>
+      }
+    >
+      {loading && <p className="text-sm text-muted-foreground">Loading push preview…</p>}
 
-          <div className="mt-4 space-y-4">
-            {loading && <p className="text-sm text-muted-foreground">Loading push preview…</p>}
+      {!loading && !error && preview && preview.outgoingCommits.length === 0 && (
+        <p className="text-sm text-muted-foreground">Nothing to push.</p>
+      )}
 
-            {!loading && !error && preview && preview.outgoingCommits.length === 0 && (
-              <p className="text-sm text-muted-foreground">Nothing to push.</p>
-            )}
-
-            {!loading && !error && preview && preview.outgoingCommits.length > 0 && (
-              <CommitPreviewList
-                projectId={projectId}
-                enabled={open}
-                commits={preview.outgoingCommits}
-                changedPaths={preview.changedPaths}
-              />
-            )}
-
-            <GitDialogError message={loading ? null : error} />
-
-            <div className="flex justify-end pt-2">
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-                Close
-              </Button>
-            </div>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+      {!loading && !error && preview && preview.outgoingCommits.length > 0 && (
+        <CommitPreviewList
+          projectId={projectId}
+          enabled={open}
+          commits={preview.outgoingCommits}
+          changedPaths={preview.changedPaths}
+        />
+      )}
+    </AppDialog>
   );
 }

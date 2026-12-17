@@ -126,6 +126,21 @@ describe('POST /projects/:projectId/git/pull/complete', () => {
     await app.close();
   });
 
+  it.each([
+    ['ConflictsReopenedError', 'conflicts_reopened'],
+    ['ChangesNotSettledError', 'changes_not_settled'],
+  ])('maps %s to 409 %s', async (error, code) => {
+    const { build } = buildHarness({ clientResult: { ok: false, error } });
+    const app = await build();
+
+    const response = await postComplete(app, PROJECT_ID);
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error.code).toBe(code);
+
+    await app.close();
+  });
+
   it('answers 502 when the worker is unreachable', async () => {
     const { build } = buildHarness({ clientError: new GitWorkerTransportError('boom') });
     const app = await build();

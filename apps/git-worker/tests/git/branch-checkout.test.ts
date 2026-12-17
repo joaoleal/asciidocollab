@@ -137,7 +137,12 @@ describe('RealGitCommandRunner.checkout', () => {
 
     expect(await conflictStageStore.readSnapshot(OPERATION_ID)).toEqual({
       success: true,
-      value: { preOpHead: preSwitchHead, branch: 'feature', sourceBranch: 'main' },
+      value: {
+        preOpHead: preSwitchHead,
+        branch: 'feature',
+        sourceBranch: 'main',
+        result: { headCommit: result.value.headCommit, contentTree: await readReference(cwd, 'HEAD^{tree}') },
+      },
     });
     expect(await conflictStageStore.readStages(OPERATION_ID, 'base.adoc')).toEqual({ success: true, value: null });
   });
@@ -163,7 +168,7 @@ describe('RealGitCommandRunner.checkout', () => {
     expect(await currentBranch(cwd)).toBe('feature');
     expect(result.value.changes).toEqual(
       expect.arrayContaining([
-        { type: 'modified', path: 'base.adoc', content: Buffer.from('base v2\n'), mimeType: 'text/asciidoc' },
+        { type: 'modified', path: 'base.adoc', content: Buffer.from('base v2\n'), mimeType: 'text/asciidoc', base: Buffer.from('base\n') },
         { type: 'added', path: 'feature.adoc', content: Buffer.from('feature only\n'), mimeType: 'text/asciidoc' },
       ]),
     );
@@ -205,7 +210,7 @@ describe('RealGitCommandRunner.checkout', () => {
     expect(status).toBe('?? live.adoc\n');
   });
 
-  it('reports a conflict when a carried edit collides with the target, leaving a clean tree', async () => {
+  it('reports a conflict when a carried edit collides with the target, leaving the project as it was', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440094');
     const { storageRoot, cwd } = await setupProjectOnMain(projectId.value, async (tree) => {
       await writeFile(path.join(tree, 'base.adoc'), 'base\n');
@@ -229,16 +234,15 @@ describe('RealGitCommandRunner.checkout', () => {
     if (result.value.status !== 'conflicted') throw new Error('expected conflicted');
     expect(result.value.conflicts).toEqual([{ path: 'base.adoc', isBinary: false }]);
 
-    // The switch landed on the target branch and the tree is clean. The shelved edit is NOT lost:
-    // it was pinned under the backup ref BEFORE the now-redundant stash stack entry was dropped.
-    expect(await currentBranch(cwd)).toBe('feature');
+    // While the conflict waits the project stays on its source branch with the edit in place, so that
+    // nobody works on a half-switched project.
+    expect(await currentBranch(cwd)).toBe('main');
     const { stdout: status } = await execFile('git', ['status', '--porcelain'], { cwd });
-    expect(status.trim()).toBe('');
-    expect(await readFile(path.join(cwd, 'base.adoc'), 'utf8')).toBe('feature version\n');
+    expect(status).toBe(' M base.adoc\n');
+    expect(await readFile(path.join(cwd, 'base.adoc'), 'utf8')).toBe('local version\n');
 
-    // The three-way stages were captured BEFORE the reset/pin/drop. A stash-pop conflict is modeled
-    // by git as a merge of the stash INTO the already-checked-out target branch, so "ours" is the
-    // target branch's content and "theirs" is the stashed (carried) local edit.
+    // "ours" is the target branch's content and "theirs" is the carried local edit, as when git
+    // re-applies a stash on the target branch.
     expect(await conflictStageStore.readStages(OPERATION_ID, 'base.adoc')).toEqual({
       success: true,
       value: {
@@ -310,7 +314,13 @@ describe('RealGitCommandRunner.checkout', () => {
     // return to on undo.
     expect(await conflictStageStore.readSnapshot(OPERATION_ID)).toEqual({
       success: true,
-      value: { preOpHead: preSwitchHead, branch: 'feature', wipCommit, sourceBranch: 'main' },
+      value: {
+        preOpHead: preSwitchHead,
+        branch: 'feature',
+        wipCommit,
+        sourceBranch: 'main',
+        result: { headCommit: result.value.headCommit, contentTree: expect.stringMatching(/^[0-9a-f]{40}$/) },
+      },
     });
   });
 
@@ -365,9 +375,9 @@ describe('RealGitCommandRunner.checkout', () => {
     await expect(stat(path.join(cwd, 'live.adoc'))).rejects.toThrow();
   });
 
-  it('fails a conflicted switch when the captured stages cannot be recorded, leaving a clean tree', async () => {
+  it('fails a conflicted switch when the captured stages cannot be recorded, leaving the project as it was', async () => {
     // A conflict whose stages were not captured can never be resolved, so it must surface as a
-    // failure — after the reset/drop have already restored a clean checkout of the target branch.
+    // failure — with the project back on its source branch and the edit still in it.
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-44665544009a');
     const { storageRoot, cwd } = await setupProjectOnMain(projectId.value, async (tree) => {
       await writeFile(path.join(tree, 'base.adoc'), 'base\n');
@@ -388,10 +398,10 @@ describe('RealGitCommandRunner.checkout', () => {
     expect(result.success).toBe(false);
     if (result.success) throw new Error('expected failure');
     expect(result.error.message).toBe('The conflict could not be recorded.');
-    expect(await currentBranch(cwd)).toBe('feature');
+    expect(await currentBranch(cwd)).toBe('main');
     const { stdout: status } = await execFile('git', ['status', '--porcelain'], { cwd });
-    expect(status.trim()).toBe('');
-    expect(await readFile(path.join(cwd, 'base.adoc'), 'utf8')).toBe('feature version\n');
+    expect(status).toBe(' M base.adoc\n');
+    expect(await readFile(path.join(cwd, 'base.adoc'), 'utf8')).toBe('local version\n');
   });
 
   it('returns GitCommandFailedError for a non-existent target branch', async () => {
@@ -412,10 +422,9 @@ describe('RealGitCommandRunner.checkout', () => {
 
 describe('RealGitCommandRunner.restoreToSnapshot', () => {
   it('reverts a conflicted branch switch by returning to the source branch WITHOUT moving the target branch ref', async () => {
-    // The critical anti-corruption case: a conflicted switch leaves HEAD on the TARGET branch, so a
-    // naive `reset --hard <sourceTip>` would move the TARGET branch's ref onto the source commit —
-    // corrupting it and orphaning the target branch's own commit. The restore must instead check the
-    // SOURCE branch back out, leaving every other ref untouched.
+    // The critical anti-corruption case: the switch tried the TARGET branch before it found the
+    // conflict. Neither pausing nor abandoning may move that branch's ref onto the source commit, which
+    // would orphan the target branch's own commit, and the project must stay on the SOURCE branch.
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-4466554400a0');
     const { storageRoot, cwd } = await setupProjectOnMain(projectId.value, async (tree) => {
       await writeFile(path.join(tree, 'base.adoc'), 'base\n');
@@ -440,14 +449,14 @@ describe('RealGitCommandRunner.restoreToSnapshot', () => {
     expect(switched.success).toBe(true);
     if (!switched.success) throw new Error('expected success');
     if (switched.value.status !== 'conflicted') throw new Error('expected conflicted');
-    // The conflicted switch left HEAD on the target branch and recorded the source branch to return to.
-    expect(await currentBranch(cwd)).toBe('feature');
+    // The conflicted switch left HEAD on the source branch and recorded both branches.
+    expect(await currentBranch(cwd)).toBe('main');
     expect(await conflictStageStore.readSnapshot(OPERATION_ID)).toEqual({
       success: true,
       value: { preOpHead: sourceTip, branch: 'feature', wipCommit: expect.any(String), sourceBranch: 'main' },
     });
 
-    const restored = await runner.restoreToSnapshot(projectId, { operationId: OPERATION_ID });
+    const restored = await runner.restoreToSnapshot(projectId, { operationId: OPERATION_ID, landed: false });
 
     expect(restored.success).toBe(true);
     if (!restored.success) throw new Error('expected success');
@@ -486,7 +495,11 @@ describe('RealGitCommandRunner.restoreToSnapshot', () => {
 
     const conflictStageStore = await createTemporaryConflictStageStore();
     // A pull-shaped snapshot: preOpHead + branch, and deliberately NO sourceBranch.
-    await conflictStageStore.writeSnapshot(OPERATION_ID, { preOpHead, branch: 'main' });
+    await conflictStageStore.writeSnapshot(OPERATION_ID, {
+      preOpHead,
+      branch: 'main',
+      result: { headCommit: advancedTip, contentTree: await readReference(cwd, 'HEAD^{tree}') },
+    });
 
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, conflictStageStore);
     const restored = await runner.restoreToSnapshot(projectId, { operationId: OPERATION_ID });

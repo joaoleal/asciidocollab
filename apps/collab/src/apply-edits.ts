@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import * as Y from 'yjs';
 import type { Hocuspocus } from '@hocuspocus/server';
 import {
@@ -12,6 +13,7 @@ import {
   type SearchQuery,
   type ReplaceSelection,
 } from '@asciidocollab/domain';
+import { carryOver, holdsChange } from './carry-over.js';
 
 /** The Y.Text name the CodeMirror binding (and persistence) uses for document content. */
 const CODEMIRROR_TEXT = 'codemirror';
@@ -42,6 +44,30 @@ export interface ApplyFullContentRequest {
   yjsStateId: string;
   /** The content the document should end up containing. */
   content: string;
+  /**
+   * The content `content` was made from. What the document holds beyond it was typed since and stays.
+   * Left out, the document becomes `content` whatever it holds.
+   */
+  base?: string;
+}
+
+/** Writes of plain-text files that wait because git is at work in them. */
+export interface HeldWritebacks {
+  /**
+   * Whether a room's text waits to be written.
+   *
+   * @param documentName - The room.
+   * @returns True when the file lags behind the document because of git.
+   */
+  isHeld(documentName: string): boolean;
+  /**
+   * Writes the files that wait now, on behalf of the git action itself.
+   *
+   * @param projectId - The project they belong to.
+   * @param documentName - The one room to write; every room of the project when left out.
+   * @returns Once the files hold the last saved text.
+   */
+  writeHeld(projectId: string, documentName?: string): Promise<void>;
 }
 
 /** A request to read the live text of one collaborative document. */
@@ -146,30 +172,58 @@ export function replaceTextMinimalDiff(ytext: Y.Text, target: string): void {
   if (insertText.length > 0) ytext.insert(prefix, insertText);
 }
 
+/** The change last landed in each room, per server, to recognise one that is delivered a second time. */
+const landedChanges = new WeakMap<object, Map<string, string>>();
+
 /**
- * Replaces the entire content of the live collaborative document identified by the request with
- * `request.content`, via a server-side direct connection — the server side of a "pull remote
- * changes" landing. Mirrors {@link applyEditsToDocument}'s lifecycle exactly: `openDirectConnection`
- * attaches to an already-open room or loads a dormant one from its authoritative Yjs state; the
- * reconciliation runs inside a single transaction via {@link replaceTextMinimalDiff}; `disconnect()`
- * forces the normal writeback (Yjs state + plain text) and unloads the room if idle.
+ * Lands new content in the live collaborative document identified by the request, via a server-side
+ * direct connection — the server side of a "pull remote changes" landing. Mirrors
+ * {@link applyEditsToDocument}'s lifecycle exactly: `openDirectConnection` attaches to an already-open
+ * room or loads a dormant one from its authoritative Yjs state; the document is changed inside a single
+ * transaction; `disconnect()` forces the normal writeback (Yjs state + plain text) and unloads the room
+ * if idle.
+ *
+ * Git takes its time, and people go on typing. With `request.base` only the difference between it and
+ * `request.content` is applied (see {@link carryOver}), so that what was typed since git read the
+ * document stays. Landing the same change again, as a retried operation does, changes nothing more.
  *
  * @param hocuspocus - The Hocuspocus instance owning the live documents.
- * @param request - The document identity and the target content.
+ * @param request - The document identity, the target content, and what it was made from.
+ * @param heldWritebacks - The file writes that wait for git; the landed document's is made at once.
  */
 export async function replaceDocumentContent(
-  hocuspocus: Pick<Hocuspocus, 'openDirectConnection'>,
+  hocuspocus: Pick<Hocuspocus, 'openDirectConnection' | 'documents'>,
   request: ApplyFullContentRequest,
+  heldWritebacks?: HeldWritebacks,
 ): Promise<void> {
+  const { base, content } = request;
   const roomName = `${request.projectId}/${request.yjsStateId}`;
+  // Nobody has typed into a room that is closed and has nothing waiting for git. If it differs from the
+  // base all the same, its stored state is older than the file, and that is not an edit to keep.
+  const mayHoldEdits = hocuspocus.documents.has(roomName) || heldWritebacks?.isHeld(roomName) === true;
+  const landed = landedChanges.get(hocuspocus) ?? new Map<string, string>();
+  landedChanges.set(hocuspocus, landed);
+  const change = createHash('sha256').update(JSON.stringify([base, content])).digest('hex');
+
   const connection = await hocuspocus.openDirectConnection(roomName);
   try {
     await connection.transact((document) => {
-      replaceTextMinimalDiff(document.getText(CODEMIRROR_TEXT), request.content);
+      const text = document.getText(CODEMIRROR_TEXT);
+      const live = text.toString();
+      if (base === undefined || !mayHoldEdits) {
+        replaceTextMinimalDiff(text, content);
+      } else if (landed.get(roomName) !== change || !holdsChange(base, content, live)) {
+        for (const { from, to, insert } of carryOver(base, content, live)) {
+          if (to > from) text.delete(from, to - from);
+          if (insert !== '') text.insert(from, insert);
+        }
+      }
     });
+    landed.set(roomName, change);
   } finally {
     await connection.disconnect();
   }
+  await heldWritebacks?.writeHeld(request.projectId, roomName);
 }
 
 /** A request to apply a selection- and regex-aware replacement to one collaborative document. */

@@ -251,7 +251,7 @@ describe('undoing a clean pull or branch switch restores the exact prior state',
     expect(await observableState(cwd)).toEqual(before);
     expect(restored.value).toMatchObject({ headCommit: before.head, branch: 'main' });
     // The reconciler is told exactly what moved: the remote's file goes away again.
-    expect(restored.value.changes).toEqual([{ type: 'removed', path: 'remote.adoc' }]);
+    expect(restored.value.changes).toEqual([{ type: 'removed', path: 'remote.adoc', base: Buffer.from('remote\n') }]);
   });
 
   it('gives the uncommitted work back after a clean switch, on the source branch, without false additions', async () => {
@@ -279,7 +279,7 @@ describe('undoing a clean pull or branch switch restores the exact prior state',
     if (!restored.success) throw new Error('expected the undo to succeed');
     expect(await observableState(cwd)).toEqual(before);
     expect(restored.value).toMatchObject({ headCommit: before.head, branch: 'main' });
-    expect(restored.value.changes).toEqual([{ type: 'removed', path: 'feature.adoc' }]);
+    expect(restored.value.changes).toEqual([{ type: 'removed', path: 'feature.adoc', base: Buffer.from('feature\n') }]);
   });
 
   it('lands the carried edit merged with the branch’s change when both touched the same file', async () => {

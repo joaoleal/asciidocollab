@@ -20,6 +20,7 @@ export {
   BackgroundFetchYieldingGitOperationRepository,
   type BackgroundFetchYieldingOptions,
 } from './persistence/git/background-fetch-yielding-git-operation.repository';
+export { PrismaGitContentChangeMonitor } from './persistence/git/prisma-git-content-change-monitor';
 export { PrismaGitCredentialStore, type DecryptedGitCredential } from './persistence/git/prisma-git-credential-store';
 export {
   PrismaRepositoryWebhookRepository,

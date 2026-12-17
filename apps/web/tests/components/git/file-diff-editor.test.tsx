@@ -42,6 +42,40 @@ describe('FileDiffEditor', () => {
     expect(changedLine?.querySelector('.cm-changedText')?.textContent).toBe('new');
   });
 
+  test('joins each change to its counterpart with a ribbon between the two panes', async () => {
+    const { container } = render(
+      <FileDiffEditor
+        diff={fileDiff({ oldContent: 'one\ntwo\nthree\nfour\nfive\n', newContent: 'ONE\ntwo\nfour\nfive\nsix\n' })}
+        mode="split"
+      />,
+    );
+
+    const gutter = await screen.findByTestId('merge-connectors-left');
+    const panes = container.querySelectorAll('.cm-mergeViewEditor');
+    expect(panes[0].compareDocumentPosition(gutter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(panes[1].compareDocumentPosition(gutter) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    const tones = [...gutter.querySelectorAll('path[data-hunk]')].map((path) => path.getAttribute('class')?.trim());
+    expect(tones).toEqual([
+      'merge-connector merge-connector-tone-changed',
+      'merge-connector merge-connector-tone-removed',
+      'merge-connector merge-connector-tone-added',
+    ]);
+  });
+
+  test.each(['split', 'unified'] as const)('marks whole words, and wraps long lines (%s)', async (mode) => {
+    const { container } = render(
+      <FileDiffEditor
+        diff={fileDiff({ oldContent: 'Pick the colour today.\n', newContent: 'Pick the colours today.\n' })}
+        mode={mode}
+      />,
+    );
+
+    await waitFor(() => expect(container.querySelector('.cm-changedText')).not.toBeNull());
+    const added = [...container.querySelectorAll('.cm-merge-b .cm-changedText')].map((element) => element.textContent);
+    expect(added).toEqual(['colours']);
+    for (const content of container.querySelectorAll('.cm-content')) expect(content).toHaveClass('cm-lineWrapping');
+  });
+
   test('is read-only on both sides', async () => {
     const { container } = render(<FileDiffEditor diff={fileDiff()} mode="split" />);
 

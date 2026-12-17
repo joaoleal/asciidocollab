@@ -1,5 +1,6 @@
 'use client';
 
+import { Pressable } from '@/components/ui/pressable';
 import { useSyncExternalStore } from 'react';
 import { cn } from '@/lib/utilities';
 import {
@@ -103,9 +104,8 @@ function OtherFilesSection({
                beside it: a long rule name cannot shrink, so on the same row it took a third of a narrow
                panel and wrapped the message every few words. */
             <li key={`${issue.path}:${issue.line}:${index}`} className="flex flex-col">
-              <button
-                type="button"
-                className="rounded px-2 py-1 text-left hover:bg-accent"
+              <Pressable
+                className="rounded px-2 py-1 hover:bg-accent"
                 onClick={() => scope.reveal?.(issue)}
               >
                 <span
@@ -114,7 +114,7 @@ function OtherFilesSection({
                 />
                 {issue.message}
                 <span className="block text-[11px] text-muted-foreground">{`${issue.path}:${issue.line}`}</span>
-              </button>
+              </Pressable>
               <RuleChip
                 rule={issue.rule}
                 className="ml-auto mr-2"

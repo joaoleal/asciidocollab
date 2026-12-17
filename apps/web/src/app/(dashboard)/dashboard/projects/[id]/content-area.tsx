@@ -89,6 +89,10 @@ interface ContentAreaProperties {
   collabPending?: boolean;
   /** Collaboration connection state, for the editor's status banner. */
   connectionState?: ConnectionState;
+  /** What the editor's banner says while `connectionState` is `refused`. */
+  refusalNotice?: React.ReactNode;
+  /** Set when the text of a file that cannot be edited right now could not be read either. */
+  contentError?: string | null;
   /** Content to render instead of contentState.content (offline read-only fallback). */
   contentOverride?: string | null;
   /** True when the file is editable text with no collaborative document — read-only, no autosave. */
@@ -158,6 +162,8 @@ export function ContentArea({
   collab,
   collabPending,
   connectionState,
+  refusalNotice,
+  contentError,
   contentOverride,
   collabUnavailable,
   getProjectIndex,
@@ -199,8 +205,9 @@ export function ContentArea({
     }
     return <p className="text-muted-foreground text-sm p-4">Preview not available for binary files.</p>;
   }
-  if (contentState.error) {
-    return <p className="text-destructive text-sm p-4">{contentState.error}</p>;
+  const loadError = contentState.error ?? contentError;
+  if (loadError) {
+    return <p className="text-destructive text-sm p-4">{loadError}</p>;
   }
   // A theme is YAML, and opened on the AsciiDoc path it got AsciiDoc highlighting, AsciiDoc
   // completions and AsciiDoc diagnostics — the last of which reported a valid theme as broken
@@ -222,6 +229,7 @@ export function ContentArea({
         initialEtag={contentState.etag}
         collab={collab ? { doc: collab.doc, awareness: collab.awareness } : null}
         connectionState={connectionState}
+        refusalNotice={refusalNotice}
         collabUnavailable={collabUnavailable}
         onChange={onChange}
       />
@@ -259,6 +267,7 @@ export function ContentArea({
       onOutlineChange={onOutlineChange}
       collab={collab}
       connectionState={connectionState}
+      refusalNotice={refusalNotice}
       collabUnavailable={collabUnavailable}
       getProjectIndex={getProjectIndex}
       onGoToSymbol={onGoToSymbol}

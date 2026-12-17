@@ -49,6 +49,7 @@ async function main() {
     getBlame: app.getBlame,
     listChangedFiles: app.listChangedFiles,
     getFileDiff: app.getFileDiff,
+    previewDiscard: app.previewDiscard,
     discard: app.discard,
     amend: app.amend,
     previewPull: app.previewPull,

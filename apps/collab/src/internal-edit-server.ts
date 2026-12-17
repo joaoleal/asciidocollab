@@ -12,6 +12,7 @@ import {
   replaceDocumentContent,
   type ApplyEditsRequest,
   type ApplyFullContentRequest,
+  type HeldWritebacks,
   type ReadContentRequest,
   type StructuredApplyRequest,
 } from './apply-edits.js';
@@ -40,6 +41,9 @@ const SECRET_HEADER = 'x-collab-internal-secret';
 
 /** Hard cap on the request body, large enough for a project's worth of reference rewrites. */
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
+
+/** The cap where a document travels together with its earlier version: twice as much, for the same document. */
+const MAX_FULL_CONTENT_BODY_BYTES = 2 * MAX_BODY_BYTES;
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -170,11 +174,12 @@ export function parseApplyFullContentBody(raw: string): ApplyFullContentRequest 
     return null;
   }
   if (!isRecord(json)) return null;
-  const { projectId, yjsStateId, content } = json;
+  const { projectId, yjsStateId, content, base } = json;
   if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
   if (typeof yjsStateId !== 'string' || !UUID_REGEX.test(yjsStateId)) return null;
   if (typeof content !== 'string') return null;
-  return { projectId, yjsStateId, content };
+  if (base !== undefined && typeof base !== 'string') return null;
+  return { projectId, yjsStateId, content, ...(base === undefined ? {} : { base }) };
 }
 
 /**
@@ -192,18 +197,18 @@ export function parseFlushWritebacksBody(raw: string): FlushWritebacksRequest | 
     return null;
   }
   if (!isRecord(json)) return null;
-  const { projectId } = json;
+  const { projectId, forRunningGitAction } = json;
   if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
-  return { projectId };
+  return { projectId, ...(forRunningGitAction === true ? { forRunningGitAction } : {}) };
 }
 
-function readBody(request: IncomingMessage): Promise<string> {
+function readBody(request: IncomingMessage, maxBytes: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     request.on('data', (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > maxBytes) {
         // Stop buffering (memory cap) and reject, but do NOT destroy the socket here: the handler
         // still needs to write a clean 413 on the shared response. Pausing the unread request lets
         // Node close the connection after that response (the body is never fully consumed).
@@ -294,7 +299,7 @@ export function createApplyEditsRequestHandler(
 
     let raw: string;
     try {
-      raw = await readBody(request);
+      raw = await readBody(request, path === APPLY_FULL_CONTENT_PATH ? MAX_FULL_CONTENT_BODY_BYTES : MAX_BODY_BYTES);
     } catch {
       // Body exceeded the cap (or a read error). The socket is still open (readBody no longer
       // destroys it), so guard against a double-write and respond 413. `connection: close` makes
@@ -393,6 +398,8 @@ export interface InternalEditServerOptions {
   hocuspocus: Pick<Hocuspocus, 'openDirectConnection' | 'documents' | 'debouncer'>;
   /** Store used by the read endpoint to decode a dormant room's persisted Yjs state without loading it. */
   yjsStateStore: YjsStateStore;
+  /** The file writes that wait while git is at work, which a landing and git's own flush make at once. */
+  heldWritebacks?: HeldWritebacks;
   /** Linear-time (RE2) engine used by the structured-apply endpoint to re-match a regex query. */
   regexEngine: RegexEngine;
   /** Interface to bind to — defaults to loopback for safety. */
@@ -420,9 +427,9 @@ export function startInternalEditServer(options: InternalEditServerOptions): Pro
     applyEdits: (request) => applyEditsToDocument(options.hocuspocus, request),
     applyStructuredReplacement: (request) =>
       applyStructuredReplacementToDocument(options.hocuspocus, options.regexEngine, request),
-    applyFullContent: (request) => replaceDocumentContent(options.hocuspocus, request),
+    applyFullContent: (request) => replaceDocumentContent(options.hocuspocus, request, options.heldWritebacks),
     readContent: (request) => readDocumentContent(options.hocuspocus, options.yjsStateStore, request),
-    flushWritebacks: (request) => flushProjectWritebacks(options.hocuspocus, request),
+    flushWritebacks: (request) => flushProjectWritebacks(options.hocuspocus, request, options.heldWritebacks),
     ...(options.secret ? { secret: options.secret } : {}),
     logger: options.logger,
   });

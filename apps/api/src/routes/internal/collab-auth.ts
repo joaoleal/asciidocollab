@@ -6,6 +6,7 @@ import {
   type CollabDocumentAuthResponse,
   type CollabPresenceAuthResponse,
 } from '@asciidocollab/shared';
+import { RepeatedDenials } from '@asciidocollab/infrastructure';
 import { logAuthorizationDenial } from '../audit-log-denial';
 import { sendGitOperationInProgressError } from '../../lib/git-write-lock';
 
@@ -20,12 +21,6 @@ function requireSessionUserId(request: FastifyRequest, reply: FastifyReply): str
   return request.session.userId;
 }
 
-/** Logs an authorization denial (actor, resource, reason — never the cookie) and sends 403. */
-function denyForbidden(request: FastifyRequest, reply: FastifyReply, actor: string, resource: string, reason: string): void {
-  logAuthorizationDenial(request.log, { actor, resource, reason });
-  reply.status(403).send({ error: 'Forbidden' });
-}
-
 /**
  * Registers the internal collaboration auth endpoints, split by resource so each has a single
  * responsibility and a typed response. Document rooms authorize by membership, document ownership,
@@ -38,6 +33,12 @@ function denyForbidden(request: FastifyRequest, reply: FastifyReply, actor: stri
  * bounds established connections rather than the rate of these auth calls.
  */
 export async function collabAuthRoute(app: FastifyInstance): Promise<void> {
+  // A refused browser asks again every few seconds; only the first denial is worth a warning.
+  const denials = new RepeatedDenials();
+  const logDenial = (request: FastifyRequest, actor: string, resource: string, reason: string): void => {
+    logAuthorizationDenial(request.log, { actor, resource, reason }, denials.isRepeat(`${actor}|${resource}`, reason));
+  };
+
   // Document room → { role, userId }
   app.get<{ Querystring: { projectId: string; yjsStateId: string } }>(
     COLLAB_AUTH_DOCUMENT_PATH,
@@ -62,17 +63,13 @@ export async function collabAuthRoute(app: FastifyInstance): Promise<void> {
         request.server.repos.gitOperation,
       );
       const result = await useCase.execute(UserId.create(userId), ProjectId.create(projectId), YjsStateId.create(yjsStateId));
+      const resource = `document:${projectId}/${yjsStateId}`;
       if (!result.success) {
-        if (result.error.reason === 'git_operation_in_progress') {
-          logAuthorizationDenial(request.log, {
-            actor: userId,
-            resource: `document:${projectId}/${yjsStateId}`,
-            reason: result.error.reason,
-          });
-          return sendGitOperationInProgressError(reply);
-        }
-        return denyForbidden(request, reply, userId, `document:${projectId}/${yjsStateId}`, result.error.reason);
+        logDenial(request, userId, resource, result.error.reason);
+        if (result.error.reason === 'git_operation_in_progress') return sendGitOperationInProgressError(reply);
+        return reply.status(403).send({ error: 'Forbidden' });
       }
+      denials.granted(`${userId}|${resource}`);
       return reply.status(200).send({ role: result.value.role, userId } satisfies CollabDocumentAuthResponse);
     },
   );
@@ -96,9 +93,12 @@ export async function collabAuthRoute(app: FastifyInstance): Promise<void> {
       const { projectId } = request.query;
       const useCase = new AuthorizeProjectPresenceUseCase(request.server.repos.projectMember);
       const result = await useCase.execute(UserId.create(userId), ProjectId.create(projectId));
+      const resource = `presence:${projectId}`;
       if (!result.success) {
-        return denyForbidden(request, reply, userId, `presence:${projectId}`, result.error.reason);
+        logDenial(request, userId, resource, result.error.reason);
+        return reply.status(403).send({ error: 'Forbidden' });
       }
+      denials.granted(`${userId}|${resource}`);
       return reply.status(200).send({ userId } satisfies CollabPresenceAuthResponse);
     },
   );

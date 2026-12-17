@@ -1,4 +1,4 @@
-import { Avatar as DiceBearAvatar } from '@dicebear/core';
+import { Avatar as DiceBearAvatar, Style } from '@dicebear/core';
 import { DICEBEAR_STYLES, DEFAULT_AVATAR_STYLE } from '@/lib/avatars';
 
 /** Small deterministic hash (djb2) used to namespace SVG element ids. */
@@ -47,7 +47,7 @@ export function buildAvatarSvg(avatarKey: string | null, displayName: string, un
     const variant = entry.variants?.find((candidate) => candidate.id === variantValue);
     if (variant) Object.assign(options, variant.options);
   }
-  const rawSvg = new DiceBearAvatar(entry.style, options).toString();
+  const rawSvg = new DiceBearAvatar(new Style(entry.style), options).toString();
   // Override SVG dimensions so the outer element controls the rendered size regardless
   // of the natural dimensions each DiceBear style produces.
   const resized = rawSvg

@@ -9,6 +9,7 @@ import {
   PrismaDocumentRepository,
   PrismaFileNodeRepository,
   PrismaReviewCommentRepository,
+  PrismaGitContentChangeMonitor,
   Re2RegexEngine,
 } from '@asciidocollab/infrastructure';
 import { OpenCollaborationSessionUseCase, CloseCollaborationSessionUseCase } from '@asciidocollab/domain';
@@ -82,6 +83,7 @@ export async function compositionRoot() {
     projectFileStore,
     documentRepository,
     fileNodeRepository,
+    new PrismaGitContentChangeMonitor(prisma),
   );
 
   // Re-measures each review anchor's stored line hint on write-back, so the cross-file comments &
@@ -119,6 +121,7 @@ export async function compositionRoot() {
         openCollaborationSessionUseCase.execute(projectId, documentId, collaborationSessionRepo),
       onRoomClose: (projectId, documentId) =>
         closeCollaborationSessionUseCase.execute(projectId, documentId, collaborationSessionRepo),
+      onConnectionRejected: (socketId) => connectionLimitExtension.release(socketId),
     },
     documentRepository,
   );
@@ -130,6 +133,8 @@ export async function compositionRoot() {
     documentRepository,
     // Exposed so the internal edit server's read endpoint can decode a dormant room's persisted state.
     yjsStateStore,
+    // Exposed so landing a git result also writes the file that waited for git.
+    persistenceExtension,
     // Exposed so the internal structured-apply endpoint re-matches with the same engine as search.
     regexEngine,
     openCollaborationSessionUseCase,

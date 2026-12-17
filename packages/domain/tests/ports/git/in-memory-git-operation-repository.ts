@@ -200,10 +200,13 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
     return this.operations.get(operationId.value) ?? null;
   }
 
-  /** Records a new, unresolved conflict for an operation. */
+  /** Records an unresolved conflict, or re-opens the one already recorded for the path. */
   async createConflict(input: CreateGitConflictInput): Promise<GitConflict> {
+    const recorded = [...this.conflicts.values()].find(
+      (other) => other.operationId.equals(input.operationId) && other.path === input.path,
+    );
     const conflict = new GitConflict(
-      GitConflictId.create(randomUUID()),
+      recorded?.id ?? GitConflictId.create(randomUUID()),
       input.operationId,
       input.path,
       input.isBinary ?? false,

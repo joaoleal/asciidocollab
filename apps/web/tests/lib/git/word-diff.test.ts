@@ -1,7 +1,9 @@
 import {
   createWordDiffMemo,
+  diffDocuments,
   diffWords,
   splitWordTokens,
+  subtractWordRanges,
   unionWordRanges,
   WORD_DIFF_MAX_LENGTH,
 } from '@/lib/git/word-diff';
@@ -29,8 +31,8 @@ describe('diffWords', () => {
     const a = 'The quick brown fox jumps.\n';
     const b = 'The quick red fox leaps.\n';
     const { a: inA, b: inB } = diffWords(a, b);
-    expect(covered(a, inA)).toEqual(['changed:brown', 'changed:jumps']);
-    expect(covered(b, inB)).toEqual(['changed:red', 'changed:leaps']);
+    expect(covered(a, inA)).toEqual(['removed:brown', 'removed:jumps']);
+    expect(covered(b, inB)).toEqual(['added:red', 'added:leaps']);
   });
 
   it('marks words one side added as added, with nothing to mark on the other side', () => {
@@ -45,8 +47,8 @@ describe('diffWords', () => {
     const a = 'one two\nthree four\n';
     const b = 'one 2\nthree four five\n';
     const { a: inA, b: inB } = diffWords(a, b);
-    expect(covered(a, inA)).toEqual(['changed:two']);
-    expect(covered(b, inB)).toEqual(['changed:2', 'added: five']);
+    expect(covered(a, inA)).toEqual(['removed:two']);
+    expect(covered(b, inB)).toEqual(['added:2', 'added: five']);
   });
 
   it('marks nothing when the texts are equal', () => {
@@ -59,25 +61,51 @@ describe('diffWords', () => {
   });
 });
 
-describe('unionWordRanges', () => {
-  it('merges overlapping and touching ranges, keeping "added" only where every source said added', () => {
-    expect(
-      unionWordRanges([
-        [
-          { from: 0, to: 3, kind: 'changed' },
-          { from: 10, to: 12, kind: 'added' },
-        ],
-        [
-          { from: 2, to: 5, kind: 'added' },
-          { from: 12, to: 14, kind: 'added' },
-          { from: 20, to: 21, kind: 'added' },
-        ],
-      ]),
-    ).toEqual([
-      { from: 0, to: 5, kind: 'changed' },
-      { from: 10, to: 14, kind: 'added' },
-      { from: 20, to: 21, kind: 'added' },
+/** The pieces of both texts each change covers. */
+function pieces(a: string, b: string): Array<[string, string]> {
+  return diffDocuments(a, b).map((change) => [a.slice(change.fromA, change.toA), b.slice(change.fromB, change.toB)]);
+}
+
+describe('diffDocuments', () => {
+  it('marks the same words in a whole document as the word diff marks in one region', () => {
+    expect(pieces('same\nThe quick brown fox.\nend\n', 'same\nThe quick red fox.\nend\nmore\n')).toEqual([
+      ['brown', 'red'],
+      ['', 'more\n'],
     ]);
+  });
+
+  it('finds nothing between equal documents', () => {
+    expect(diffDocuments('same\n', 'same\n')).toEqual([]);
+  });
+
+  it('counts a rewritten stretch too large for a word diff as changed throughout', () => {
+    const before = 'old words\n'.repeat(WORD_DIFF_MAX_LENGTH / 10);
+    const after = 'new words\n'.repeat(WORD_DIFF_MAX_LENGTH / 10);
+    expect(pieces(before, after)).toEqual([[before, after]]);
+  });
+});
+
+const removed = (from: number, to: number) => ({ from, to, kind: 'removed' as const });
+const added = (from: number, to: number) => ({ from, to, kind: 'added' as const });
+
+describe('unionWordRanges', () => {
+  it('merges overlapping and touching ranges', () => {
+    expect(unionWordRanges([[removed(0, 3), removed(10, 12)], [removed(2, 5), removed(12, 14), removed(20, 21)]])).toEqual([
+      removed(0, 5),
+      removed(10, 14),
+      removed(20, 21),
+    ]);
+  });
+});
+
+describe('subtractWordRanges', () => {
+  it('keeps only the pieces no other range covers', () => {
+    expect(subtractWordRanges([removed(0, 10), removed(20, 25)], [added(2, 4), added(8, 22), added(30, 40)])).toEqual([
+      removed(0, 2),
+      removed(4, 8),
+      removed(22, 25),
+    ]);
+    expect(subtractWordRanges([removed(3, 5)], [added(0, 9)])).toEqual([]);
   });
 });
 

@@ -73,6 +73,18 @@ describe('useRemoteRefresh', () => {
     expect(mockStartRemoteRefresh).toHaveBeenCalledTimes(1);
   });
 
+  test("a check that another member's git action went before is not reported as a failure", async () => {
+    const { result } = renderHook(() => useRemoteRefresh('proj1', jest.fn()));
+    await startAndSettle(result);
+    mockGetGitOperation.mockResolvedValue(operation('ABORTED'));
+    await act(async () => {
+      jest.advanceTimersByTime(1500);
+    });
+
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(result.current.message).toEqual({ tone: 'neutral', text: expect.stringMatching(/checked again automatically/) });
+  });
+
   test('a failed fetch still refreshes the read models and explains the failure', async () => {
     const onSettled = jest.fn();
     const { result } = renderHook(() => useRemoteRefresh('proj1', onSettled));

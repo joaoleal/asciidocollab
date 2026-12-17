@@ -1,5 +1,7 @@
 import { UndoPullUseCase } from '../../../src/use-cases/git/undo-pull';
 import { InsufficientRoleError } from '../../../src/errors/git/insufficient-role';
+import { ChangedSinceOperationError } from '../../../src/errors/git/changed-since-operation';
+import { ChangesNotSettledError } from '../../../src/errors/git/changes-not-settled';
 import { NothingToUndoError } from '../../../src/errors/git/nothing-to-undo';
 import { GitCommandFailedError } from '../../../src/errors/git/git-command-failed';
 import { GitOperationInProgressError } from '../../../src/errors/git/git-operation-in-progress';
@@ -20,6 +22,7 @@ import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-lo
 import { InMemoryGitRepositoryRepository } from '../../ports/project/in-memory-git-repository.repository';
 import { InMemoryGitCommandRunner } from '../../ports/git/in-memory-git-command-runner';
 import { InMemoryGitOperationRepository } from '../../ports/git/in-memory-git-operation-repository';
+import { InMemoryCollaborativeWritebackFlusher } from '../../ports/storage/in-memory-collaborative-writeback-flusher';
 import { InMemoryConflictStageStore } from '../../ports/git/in-memory-conflict-stage-store';
 import type { ConflictUndoSnapshot } from '../../../src/ports/git/conflict-stage-store';
 import type { GitOperation } from '../../../src/entities/git-operation';
@@ -72,6 +75,7 @@ interface Harness {
   conflictStageStore: InMemoryConflictStageStore;
   auditRepo: InMemoryAuditLogRepository;
   reconciler: FileChangeReconciler & { apply: jest.Mock };
+  writebackFlusher: InMemoryCollaborativeWritebackFlusher;
 }
 
 interface HarnessOptions {
@@ -105,6 +109,7 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
   const gitRepositoryRepo = new InMemoryGitRepositoryRepository();
   const commandRunner = new InMemoryGitCommandRunner();
   const reconciler = makeReconciler();
+  const writebackFlusher = new InMemoryCollaborativeWritebackFlusher();
 
   if (connected) {
     await gitRepositoryRepo.save(
@@ -135,9 +140,10 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
     commandRunner,
     conflictStageStore,
     reconciler,
+    writebackFlusher,
   );
 
-  return { useCase, gitOperationRepo, gitRepositoryRepo, commandRunner, conflictStageStore, auditRepo, reconciler };
+  return { useCase, gitOperationRepo, gitRepositoryRepo, commandRunner, conflictStageStore, auditRepo, reconciler, writebackFlusher };
 }
 
 /** Enqueues a PULL operation, claims it, transitions to AWAITING_CONFLICT, and seeds its snapshot. */
@@ -579,5 +585,89 @@ describe('UndoPullUseCase', () => {
     expect(result.success).toBe(true);
     const saved = await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID);
     expect(saved?.syncStatus).toBe('BEHIND');
+  });
+
+  describe('work done since the operation', () => {
+    const SINCE = new ChangedSinceOperationError({
+      reason: 'commits',
+      commits: [{ hash: 'a'.repeat(40), authorName: 'Rita', subject: 'Later work' }],
+      commitCount: 1,
+      paths: [],
+      pathCount: 0,
+    });
+
+    test('a refused undo lands nothing, keeps the undo point and is not recorded as an undo', async () => {
+      const harness = await buildHarness();
+      await seedSucceededPull(harness);
+      harness.commandRunner.seedRestoreToSnapshotFailure(PROJECT_ID, SINCE);
+
+      expect(await harness.useCase.execute(undoInput())).toEqual({ success: false, error: SINCE });
+
+      expect(harness.reconciler.apply).not.toHaveBeenCalled();
+      expect(harness.conflictStageStore.clearedOperationIds).toHaveLength(0);
+      const audits = await harness.auditRepo.findByProjectId(PROJECT_ID);
+      expect(audits.some((entry) => entry.action === AUDIT_GIT_PULL_UNDONE)).toBe(false);
+    });
+
+    test('pending edits of open documents are landed before the project is compared', async () => {
+      const harness = await buildHarness();
+      await seedSucceededPull(harness);
+      const restoredBeforeFlush: number[] = [];
+      harness.writebackFlusher.flushPendingWritebacks = async () => {
+        restoredBeforeFlush.push(harness.commandRunner.restoreToSnapshotCalls.length);
+        return { success: true, value: undefined };
+      };
+
+      expect(await harness.useCase.execute(undoInput())).toMatchObject({ success: true });
+      expect(restoredBeforeFlush).toEqual([0]);
+    });
+
+    test('an undo is refused while pending edits can not be landed, because they may be at stake', async () => {
+      const harness = await buildHarness();
+      await seedSucceededPull(harness);
+      harness.writebackFlusher.failNext(new Error('collaboration server unreachable'));
+
+      const result = await harness.useCase.execute(undoInput());
+
+      expect(!result.success && result.error).toBeInstanceOf(ChangesNotSettledError);
+      expect(harness.commandRunner.restoreToSnapshotCalls).toHaveLength(0);
+    });
+
+    test('abandoning a conflict lands pending edits first, and goes ahead when that fails', async () => {
+      const harness = await buildHarness();
+      await seedAwaitingConflictPull(harness);
+      harness.writebackFlusher.failNext(new Error('collaboration server unreachable'));
+
+      expect(await harness.useCase.execute(undoInput())).toMatchObject({ success: true });
+      expect(harness.writebackFlusher.flushedProjects).toEqual([PROJECT_ID]);
+      expect(harness.writebackFlusher.forRunningGitAction).toEqual([true]);
+    });
+
+    test('a conflict whose committed resolution has work on top stays open when abandoning is refused', async () => {
+      const harness = await buildHarness();
+      const operationId = await seedAwaitingConflictPull(harness);
+      harness.commandRunner.seedRestoreToSnapshotFailure(PROJECT_ID, SINCE);
+
+      expect(await harness.useCase.execute(undoInput())).toEqual({ success: false, error: SINCE });
+      const operation = await harness.gitOperationRepo.findById(operationId);
+      expect(operation?.state).toBe('AWAITING_CONFLICT');
+    });
+
+    test("an undo offered for one operation never takes back a newer one, nor abandons somebody's open conflict", async () => {
+      const harness = await buildHarness();
+      const mine = await seedSucceededPull(harness);
+      await waitPastAMillisecond();
+      await seedSucceededSwitch(harness);
+
+      const stale = await harness.useCase.execute({ ...undoInput(), operationId: mine });
+      expect(!stale.success && stale.error).toMatchObject({ since: { reason: 'newer_operation' } });
+
+      const conflicted = await seedAwaitingConflictPull(harness);
+      const other = await harness.useCase.execute({ ...undoInput(), operationId: mine });
+      expect(!other.success && other.error).toMatchObject({ since: { reason: 'newer_operation' } });
+      expect(harness.commandRunner.restoreToSnapshotCalls).toHaveLength(0);
+
+      expect(await harness.useCase.execute({ ...undoInput(), operationId: conflicted })).toMatchObject({ success: true });
+    });
   });
 });

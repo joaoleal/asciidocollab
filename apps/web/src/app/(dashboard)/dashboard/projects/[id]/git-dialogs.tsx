@@ -74,8 +74,6 @@ export function GitDialogs({ git, projectId, presenceByFile, ownOpenFile }: GitD
         projectId={projectId}
         open={git.discardDialogOpen}
         onOpenChange={git.setDiscardDialogOpen}
-        paths={git.discardablePaths}
-        entries={git.discardableEntries}
         onDone={() => {
           git.handlePullSucceeded();
           // A discard is a new git action superseding whatever pull/switch the affordance offered to

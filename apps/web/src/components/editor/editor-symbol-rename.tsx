@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { Button } from '@/components/ui/button';
 import type { RenameSymbolResult } from '@/lib/api/projects';
 
 /** Props for {@link EditorSymbolRename}. */
@@ -17,8 +18,6 @@ interface EditorSymbolRenameProperties {
   onNewNameChange: (newName: string) => void;
   // Submits the rename.
   onRename: () => void;
-  // Closes the dialog (Escape from the new-name input).
-  onClose: () => void;
 }
 
 /** Builds the human-readable summary of a completed rename. */
@@ -27,6 +26,13 @@ function summarize(result: RenameSymbolResult): string {
   const occurrences = `${result.updatedReferences} occurrence${result.updatedReferences === 1 ? '' : 's'}`;
   const warnings = result.warnings.length > 0 ? ` ${result.warnings.length} warning(s).` : '';
   return `Renamed across ${files} (${occurrences}).${warnings}`;
+}
+
+/** What still keeps the rename from running, or null when nothing does. */
+function describeBlockedRename(name: string, newName: string): string | null {
+  if (name === '') return 'Enter the symbol to rename first';
+  if (newName === '') return 'Enter the new name first';
+  return name === newName ? 'The new name is the same as the current one' : null;
 }
 
 /**
@@ -41,12 +47,11 @@ export function EditorSymbolRename({
   result,
   onNewNameChange,
   onRename,
-  onClose,
 }: EditorSymbolRenameProperties) {
-  const disabled = loading || name.trim() === '' || newName.trim() === '' || newName.trim() === name.trim();
+  const blockedBy = describeBlockedRename(name.trim(), newName.trim());
   return (
     <>
-      <div className="flex items-center gap-2 border-t px-4 py-3">
+      <div className="flex shrink-0 items-center gap-2">
         <input
           type="text"
           aria-label="New name"
@@ -55,21 +60,15 @@ export function EditorSymbolRename({
           onChange={(event) => onNewNameChange(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter') onRename();
-            if (event.key === 'Escape') onClose();
           }}
-          className="flex-1 rounded border bg-transparent px-2 py-1 text-sm outline-none"
+          className="min-w-0 flex-1 h-9 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
-        <button
-          type="button"
-          onClick={onRename}
-          disabled={disabled}
-          className="rounded bg-primary px-3 py-1 text-sm text-primary-foreground disabled:opacity-50"
-        >
+        <Button onClick={onRename} busy={loading} disabledReason={blockedBy}>
           Rename
-        </button>
+        </Button>
       </div>
 
-      {result && <p className="border-t px-4 py-2 text-sm text-muted-foreground">{summarize(result)}</p>}
+      {result && <p className="text-sm text-muted-foreground">{summarize(result)}</p>}
     </>
   );
 }

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { ChevronLeft, Settings, Users } from 'lucide-react';
 import type { CreateAnchorInput, ReviewItemDto } from '@asciidocollab/shared';
 import { PanelGroup, Panel, PanelResizeHandle } from 'react-resizable-panels';
-import { Button } from '@/components/ui/button';
+import { Button, IconButton } from '@/components/ui/button';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { BackButton } from '@/components/back-button';
 import { LogoMark } from '@/components/logo';
@@ -36,6 +36,8 @@ import { EditorSymbolRefactor } from '@/components/editor/editor-symbol-refactor
 import { findSymbolUsages, renameSymbol } from '@/lib/api/projects';
 import { useProjectEditorState } from '@/app/(dashboard)/dashboard/projects/[id]/use-project-editor-state';
 import { useManagedCollab } from '@/app/(dashboard)/dashboard/projects/[id]/use-managed-collab';
+import { COLLAB_YTEXT_KEY } from '@/lib/editor-config';
+import { SessionRefusedNotice } from '@/components/editor/session-refused-notice';
 import { useEditorNavigation } from '@/app/(dashboard)/dashboard/projects/[id]/use-editor-navigation';
 import { useEditorRestoration } from '@/app/(dashboard)/dashboard/projects/[id]/use-editor-restoration';
 import { readLastSelection } from '@/hooks/use-last-selection';
@@ -77,6 +79,15 @@ interface ProjectEditorLayoutProperties {
   /** Authenticated user id — scopes the persisted last-selection so accounts stay isolated. */
   userId: string;
 }
+
+/** Why the open document cannot be exported yet, or undefined when it can. */
+function exportUnavailable(openPath: string | null, configurationReady: boolean): string | undefined {
+  if (openPath === null) return 'Open an AsciiDoc file to export it';
+  return configurationReady ? undefined : 'Still loading the export settings';
+}
+
+/** How much of the width beside the file tree the Comments and Writing panel starts with, in percent. */
+const RIGHT_PANEL_SIZE = 30;
 
 /** Three-panel editor layout: collapsible file tree, CM6 editor, AsciiDoc preview. */
 export function ProjectEditorLayout({
@@ -163,6 +174,11 @@ export function ProjectEditorLayout({
   const [cmOutlineEntries, setOutlineEntries] = useState<SectionOutlineEntry[]>([]);
   const [currentLine, setCurrentLine] = useState<number | null>(null);
 
+  // All git-sync wiring: read-model subscriptions, mutation hooks and dialog state.
+  const git = useProjectGit({ projectId, canEdit });
+  const { statusByFileNodeId } = git;
+  const gitOperation = git.activeGitOperation;
+
   // Collaboration orchestration for the open file: the Yjs binding, mid-session role enforcement,
   // offline read-only fallback, presence (feature 024), and the derived editor
   // props (research D6 / EditorMode).
@@ -173,12 +189,20 @@ export function ProjectEditorLayout({
     editorCanEdit,
     editorContentOverride,
     editorConnectionState,
+    editorRefusal,
+    editorKeepsTyping,
+    editorContentError,
     editorPending,
-  } = useManagedCollab({ projectId, selectedFile, contentState, canEdit, cursorLine: currentLine });
-
-  // All git-sync wiring: read-model subscriptions, mutation hooks and dialog state.
-  const git = useProjectGit({ projectId, canEdit });
-  const { statusByFileNodeId } = git;
+  } = useManagedCollab({
+    projectId,
+    selectedFile,
+    contentState,
+    canEdit,
+    cursorLine: currentLine,
+    gitProgress: gitOperation ? `${gitOperation.id}:${gitOperation.state}` : null,
+    savedRevision: changedFileNodeId === selectedFile?.nodeId ? renameRefreshNonce : 0,
+  });
+  const openConflicts = useCallback(() => git.setConflictPanelOpen(true), [git.setConflictPanelOpen]);
 
   // ── Review comments & tasks (feature 038) ──────────────────────────────────────────────────
   // Comments are available only for a collaborative .adoc (a live Y.Doc + document id). The review
@@ -288,6 +312,8 @@ export function ProjectEditorLayout({
     refactorOpen, setRefactorOpen, refactorInitial, openRefactor,
     handleNavigateToUsage, handleSymbolRenamed,
   } = useEditorNavigation({ projectIndex, getProjectIndex, refreshProjectIndex });
+  // Stable, like `openRefactor`: the memoized editor toolbar takes both.
+  const openGoToSymbol = useCallback(() => setGoToSymbolOpen(true), [setGoToSymbolOpen]);
 
   // Last-selection restoration, cursor-line persistence, and the stale-memory
   // cleanup for a missing restored file.
@@ -436,6 +462,11 @@ export function ProjectEditorLayout({
     handleSearchResultNavigate,
   } = pipeline;
 
+  // The default sizes of the panels on screen have to add up to 100, or the panel library rescales them.
+  const previewShown = showPreview && previewOpen;
+  const rightPanelShown = rightPanelAvailable && commentsPanelOpen;
+  const sharedSize = rightPanelShown ? 100 - RIGHT_PANEL_SIZE : 100;
+
   return (
     // The editor is full-bleed: it cancels the dashboard <main>'s `p-6` with a negative margin and adds
     // that padding back to its height so the rail, editor, and preview reach every edge of the viewport.
@@ -464,7 +495,7 @@ export function ProjectEditorLayout({
               onExport={handleExportPdf}
               isExporting={isExportingPdf}
               phase={exportPhase}
-              disabled={exportOpenPath === null || !exportConfigurationReady}
+              disabledReason={exportUnavailable(exportOpenPath, exportConfigurationReady)}
             />
             {/* The HTML export needs the render config (its packaging/style/theme live there) but not the
                 PDF extension bundle, which only the PDF engine runs — so it unlocks a beat earlier. */}
@@ -473,22 +504,16 @@ export function ProjectEditorLayout({
               onExport={handleExportHtml}
               isExporting={isExportingHtml}
               phase={htmlExportPhase}
-              disabled={exportOpenPath === null || renderConfigLoading}
+              disabledReason={exportUnavailable(exportOpenPath, !renderConfigLoading)}
             />
           </div>
           {canManage && (
             <div className="flex items-center gap-1 shrink-0 border-l pl-2">
-              <Button asChild variant="ghost" size="sm" className="px-2 2xl:px-3">
-                <Link href={`/dashboard/projects/${projectId}/settings`} aria-label="Settings" title="Settings">
-                  <Settings className="h-4 w-4 2xl:mr-2" aria-hidden="true" />
-                  <span className="hidden 2xl:inline">Settings</span>
-                </Link>
+              <Button asChild variant="outline" size="toolbar" icon={<Settings />} collapsible aria-label="Settings">
+                <Link href={`/dashboard/projects/${projectId}/settings`}>Settings</Link>
               </Button>
-              <Button asChild variant="ghost" size="sm" className="px-2 2xl:px-3">
-                <Link href={`/dashboard/projects/${projectId}/members`} aria-label="Members" title="Members">
-                  <Users className="h-4 w-4 2xl:mr-2" aria-hidden="true" />
-                  <span className="hidden 2xl:inline">Members</span>
-                </Link>
+              <Button asChild variant="outline" size="toolbar" icon={<Users />} collapsible aria-label="Members">
+                <Link href={`/dashboard/projects/${projectId}/members`}>Members</Link>
               </Button>
             </div>
           )}
@@ -499,13 +524,9 @@ export function ProjectEditorLayout({
       {reattachItemId && (
         <div className="flex items-center gap-3 border-b bg-primary/10 px-3 py-1.5 text-xs text-foreground shrink-0" role="status">
           <span>Select the new passage in the editor, then choose <strong>Comment</strong> to reattach.</span>
-          <button
-            type="button"
-            className="ml-auto rounded px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-            onClick={() => setReattachItemId(null)}
-          >
+          <Button size="toolbar" variant="outline" layout="end" onClick={() => setReattachItemId(null)}>
             Cancel
-          </button>
+          </Button>
         </div>
       )}
 
@@ -575,7 +596,7 @@ export function ProjectEditorLayout({
           <Panel
             id="editor-content"
             order={1}
-            defaultSize={showPreview && previewOpen ? 50 : 100}
+            defaultSize={previewShown ? sharedSize / 2 : sharedSize}
             minSize={20}
             className="overflow-hidden flex flex-col"
             data-testid="content-panel"
@@ -615,9 +636,25 @@ export function ProjectEditorLayout({
               collabPending={editorPending}
               connectionState={editorConnectionState}
               contentOverride={editorContentOverride}
+              contentError={editorContentError}
+              refusalNotice={
+                editorRefusal && (
+                  <SessionRefusedNotice
+                    refusal={editorRefusal}
+                    operationKind={gitOperation?.kind ?? null}
+                    awaitsDecision={
+                      gitOperation ? gitOperation.state === 'AWAITING_CONFLICT' : git.gitStatus?.syncStatus === 'CONFLICTED'
+                    }
+                    keepsTyping={editorKeepsTyping}
+                    getText={editorCollab ? () => editorCollab.doc.getText(COLLAB_YTEXT_KEY).toString() : undefined}
+                    // The same people who may pull, switch and resolve.
+                    onOpenConflicts={canEdit ? openConflicts : undefined}
+                  />
+                )
+              }
               collabUnavailable={collabUnavailable}
               getProjectIndex={getProjectIndex}
-              onGoToSymbol={() => setGoToSymbolOpen(true)}
+              onGoToSymbol={openGoToSymbol}
               onRefactor={openRefactor}
               reviewRanges={commentsAvailable ? reviewItems.ranges : undefined}
               // Hovering a rail card transiently emphasizes its passage; a click-selected thread keeps
@@ -630,12 +667,12 @@ export function ProjectEditorLayout({
               onCreateCommentFromSelection={commentsAvailable ? handleCreateCommentFromSelection : undefined}
             />
           </Panel>
-          {showPreview && previewOpen && (
+          {previewShown && (
             <>
-              <PanelResizeHandle className="group relative z-10 -mx-[3px] flex w-[7px] shrink-0 cursor-col-resize items-stretch justify-center outline-none">
+              <PanelResizeHandle data-testid="preview-resize-handle" className="group relative z-10 -mx-[3px] flex w-[7px] shrink-0 cursor-col-resize items-stretch justify-center outline-none">
                 <span className="w-px bg-border transition-colors group-hover:bg-primary/60 group-data-[resize-handle-state=drag]:bg-primary" />
               </PanelResizeHandle>
-              <Panel id="editor-preview" order={2} defaultSize={50} minSize={20} className="overflow-hidden" data-testid="preview-panel">
+              <Panel id="editor-preview" order={2} defaultSize={sharedSize / 2} minSize={20} className="overflow-hidden" data-testid="preview-panel">
                 {previewMode === 'html' ? (
                   // Deliberately NOT keyed on the open file. A key here remounted the whole panel on
                   // every file switch, which threw away its render engine and reset it to a state that
@@ -717,18 +754,18 @@ export function ProjectEditorLayout({
               the group for that reason: the right panel is a member of this group, so anything
               placed after the group would sit beyond its rail instead of before it. */}
           {showPreview && !previewOpen && (
-            <Button
-              data-testid="preview-panel"
-              variant="ghost"
-              size="icon"
-              aria-label="expand preview"
-              className="w-6 h-full shrink-0 border-l rounded-none"
-              onClick={togglePreview}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
+            <div className="flex shrink-0 flex-col items-center border-l px-0.5 py-2">
+              <IconButton
+                data-testid="preview-panel"
+                size="compact"
+                label="expand preview"
+                tooltip="Show preview"
+                icon={<ChevronLeft />}
+                onClick={togglePreview}
+              />
+            </div>
           )}
-          {rightPanelAvailable && commentsPanelOpen && (
+          {rightPanelShown && (
             <>
               <PanelResizeHandle className="group relative z-10 -mx-[3px] flex w-[7px] shrink-0 cursor-col-resize items-stretch justify-center outline-none">
                 <span className="w-px bg-border transition-colors group-hover:bg-primary/60 group-data-[resize-handle-state=drag]:bg-primary" />
@@ -739,7 +776,7 @@ export function ProjectEditorLayout({
                 // Wider than the pre-rail panel was: the view rail now takes a fixed ~46px out of
                 // the panel, and at the old default the control row's tab labels wrapped onto two
                 // lines. The min is raised for the same reason.
-                defaultSize={30}
+                defaultSize={RIGHT_PANEL_SIZE}
                 minSize={22}
                 maxSize={40}
                 collapsible

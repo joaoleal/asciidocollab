@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { EditorBanners } from '@/components/editor/editor-banners';
+import { SessionRefusedNotice } from '@/components/editor/session-refused-notice';
 
 const noop = () => {};
 const baseProperties = {
@@ -58,5 +59,66 @@ describe('EditorBanners connection-state strips', () => {
   test('renders no connection banner on the legacy path (no connectionState)', () => {
     const { container } = render(<EditorBanners {...baseProperties} />);
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe('EditorBanners — a refused editing session', () => {
+  test('shows the notice it is given', () => {
+    render(<EditorBanners {...baseProperties} connectionState="refused" refusalNotice={<p>Because.</p>} />);
+    expect(screen.getByTestId('collab-banner-refused')).toHaveTextContent('Because.');
+  });
+
+  test('says that the file is read-only when it is given none', () => {
+    render(<EditorBanners {...baseProperties} connectionState="refused" />);
+    expect(screen.getByTestId('collab-banner-refused')).toHaveTextContent(/read-only/);
+  });
+});
+
+const shown = () => document.body.textContent ?? '';
+
+describe('SessionRefusedNotice', () => {
+  test.each([
+    ['PULL', 'A pull is running'],
+    ['BRANCH_SWITCH', 'A branch switch is running'],
+    ['IMPORT', 'An import is running'],
+    [null, 'A git operation is running'],
+  ] as const)('names a running %s and says when editing returns', (kind, sentence) => {
+    render(<SessionRefusedNotice refusal="git-operation" operationKind={kind} awaitsDecision={false} keepsTyping={false} />);
+    expect(shown()).toContain(sentence);
+    expect(shown()).toMatch(/read-only until it finishes, then editing returns by itself/);
+  });
+
+  test('a paused operation waits for a decision, which can be made from here', () => {
+    const open = jest.fn();
+    render(<SessionRefusedNotice refusal="git-operation" operationKind="PULL" awaitsDecision keepsTyping={false} onOpenConflicts={open} />);
+    expect(shown()).toMatch(/A pull is waiting for a decision about its conflicts/);
+    fireEvent.click(screen.getByRole('button', { name: 'Open conflicts' }));
+    expect(open).toHaveBeenCalled();
+  });
+
+  test('tells somebody who cannot decide who can', () => {
+    render(<SessionRefusedNotice refusal="git-operation" operationKind="PULL" awaitsDecision keepsTyping={false} />);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(shown()).toMatch(/An editor of the project has to make it/);
+  });
+
+  test('offers to copy typing that the server does not take', () => {
+    render(<SessionRefusedNotice refusal="not-accepted" operationKind={null} awaitsDecision={false} keepsTyping getText={() => 'typed'} />);
+    expect(shown()).toMatch(/keep this page open/);
+    expect(screen.getByRole('button', { name: 'Copy text' })).toBeInTheDocument();
+  });
+
+  test('a deleted file promises nothing, and lets its text be copied', () => {
+    render(<SessionRefusedNotice refusal="file-deleted" operationKind={null} awaitsDecision={false} keepsTyping getText={() => 'typed'} />);
+    expect(shown()).toMatch(/This file was deleted\. What you typed last was not saved/);
+    expect(shown()).not.toMatch(/keep this page open/);
+    expect(screen.getByRole('button', { name: 'Copy text' })).toBeInTheDocument();
+  });
+
+  test('any other refusal says that it keeps trying', () => {
+    render(<SessionRefusedNotice refusal="not-accepted" operationKind={null} awaitsDecision={false} keepsTyping={false} />);
+    expect(shown()).toMatch(/not accepting/);
+    expect(shown()).toMatch(/keeps trying/);
+    expect(shown()).not.toMatch(/keep this page open/);
   });
 });

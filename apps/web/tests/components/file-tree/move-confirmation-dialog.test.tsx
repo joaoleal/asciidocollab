@@ -23,16 +23,16 @@ describe('MoveConfirmationDialog — non-conflict variant', () => {
     expect(screen.getByText(/folder-b/)).toBeInTheDocument();
   });
 
-  test('shows Cancel and Confirm buttons (no rename option)', () => {
+  test('shows Cancel and Move buttons (no rename option)', () => {
     render(<MoveConfirmationDialog {...defaultProps} />);
-    expect(screen.getByRole('button', { name: /confirm/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Move' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /cancel/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /rename/i })).not.toBeInTheDocument();
   });
 
-  test('Confirm button calls onConfirm', () => {
+  test('Move button calls onConfirm', () => {
     render(<MoveConfirmationDialog {...defaultProps} />);
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
     expect(defaultProps.onConfirm).toHaveBeenCalledTimes(1);
   });
 

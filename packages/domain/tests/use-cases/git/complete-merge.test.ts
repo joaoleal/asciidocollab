@@ -3,6 +3,8 @@ import { InsufficientRoleError } from '../../../src/errors/git/insufficient-role
 import { NoConflictInProgressError } from '../../../src/errors/git/no-conflict-in-progress';
 import { UnresolvedConflictsError } from '../../../src/errors/git/unresolved-conflicts';
 import { GitCommandFailedError } from '../../../src/errors/git/git-command-failed';
+import { ConflictsReopenedError } from '../../../src/errors/git/conflicts-reopened';
+import { ChangesNotSettledError } from '../../../src/errors/git/changes-not-settled';
 import { RepositoryNotConnectedError } from '../../../src/errors/git/repository-not-connected';
 import { ProjectMember } from '../../../src/entities/project-member';
 import { GitRepository } from '../../../src/entities/git-repository';
@@ -21,28 +23,13 @@ import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-lo
 import { InMemoryGitRepositoryRepository } from '../../ports/project/in-memory-git-repository.repository';
 import { InMemoryGitCommandRunner } from '../../ports/git/in-memory-git-command-runner';
 import { InMemoryGitOperationRepository } from '../../ports/git/in-memory-git-operation-repository';
+import { InMemoryCollaborativeWritebackFlusher } from '../../ports/storage/in-memory-collaborative-writeback-flusher';
 import { InMemoryConflictStageStore } from '../../ports/git/in-memory-conflict-stage-store';
-import type { ConflictStages } from '../../../src/ports/git/conflict-stage-store';
-import type { ConflictResolution } from '../../../src/types/conflict-resolution';
 import type { GitOperation } from '../../../src/entities/git-operation';
 import type { GitOperationTransitionTarget } from '../../../src/ports/git/git-operation-repository';
 import { IllegalGitOperationTransitionError } from '../../../src/errors/git/illegal-git-operation-transition';
 import type { Result } from '../../../src/types/result';
 import { COMMIT_AUTHOR, seedCommitAuthor } from './commit-author-fixture';
-
-/** Stage store whose captured-stage reads always fail, standing in for an unreadable blob store. */
-class UnreadableStagesStore extends InMemoryConflictStageStore {
-  async readStages(): Promise<Result<ConflictStages | null, GitCommandFailedError>> {
-    return { success: false, error: new GitCommandFailedError('the captured stages could not be read') };
-  }
-}
-
-/** Stage store whose merged-bytes reads always fail, standing in for an unreadable blob store. */
-class UnreadableMergedStore extends InMemoryConflictStageStore {
-  async readMerged(): Promise<Result<Buffer | null, GitCommandFailedError>> {
-    return { success: false, error: new GitCommandFailedError('the merged content could not be read') };
-  }
-}
 
 /** Operation repository that refuses to claim the awaiting operation back into RUNNING. */
 class UnclaimableGitOperationRepository extends InMemoryGitOperationRepository {
@@ -72,6 +59,7 @@ const RESOLVED_CHANGES: readonly GitMergeFileChange[] = [
 const RESOLVED_OUTCOME: GitResolveMergeOutcome = {
   status: 'resolved',
   headCommit: RESOLVED_HEAD,
+  branch: CURRENT_BRANCH,
   changes: RESOLVED_CHANGES,
 };
 
@@ -89,6 +77,7 @@ interface Harness {
   conflictStageStore: InMemoryConflictStageStore;
   auditRepo: InMemoryAuditLogRepository;
   reconciler: FileChangeReconciler & { apply: jest.Mock };
+  flusher: InMemoryCollaborativeWritebackFlusher;
   operationId: GitOperationId;
 }
 
@@ -103,18 +92,10 @@ interface HarnessOptions {
   allResolved?: boolean;
   /** The remote head preserved on the CONFLICTED row; null when none was recorded at detection. */
   remoteHead?: string | null;
-  /** Substitute stage store, for exercising a failing blob read. */
-  conflictStageStore?: InMemoryConflictStageStore;
   /** Substitute operation repository, for exercising a refused transition. */
   gitOperationRepo?: InMemoryGitOperationRepository;
-  /** Marks both conflicting files binary. */
-  binaryConflicts?: boolean;
-  /** Recorded for BOTH conflicts; by default one takes `ours` and the other `theirs`. */
-  resolution?: ConflictResolution;
-  /** When false, no captured stages are written for either conflicting path. */
-  withStages?: boolean;
-  /** When true, the captured "ours" side is a deletion (a modify/delete conflict). */
-  oursDeleted?: boolean;
+  // Observes the moment pending edits are landed.
+  onFlush?: (commandRunner: InMemoryGitCommandRunner) => void;
 }
 
 async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
@@ -126,12 +107,8 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
     awaitingConflict = true,
     allResolved = true,
     remoteHead = 'previous-head-commit-hash',
-    conflictStageStore = new InMemoryConflictStageStore(),
     gitOperationRepo = new InMemoryGitOperationRepository(),
-    binaryConflicts = false,
-    resolution,
-    withStages = true,
-    oursDeleted = false,
+    onFlush,
   } = options;
 
   const memberRepo = new InMemoryProjectMemberRepository();
@@ -141,7 +118,9 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
   const auditRepo = new InMemoryAuditLogRepository();
   const gitRepositoryRepo = new InMemoryGitRepositoryRepository();
   const commandRunner = new InMemoryGitCommandRunner();
+  const conflictStageStore = new InMemoryConflictStageStore();
   const reconciler = makeReconciler();
+  const flusher = new InMemoryCollaborativeWritebackFlusher(onFlush ? () => onFlush(commandRunner) : undefined);
 
   if (connected) {
     await gitRepositoryRepo.save(
@@ -168,27 +147,11 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
     operationId = enqueued.id;
     await gitOperationRepo.claimNextQueued(30_000);
     await gitOperationRepo.transition(operationId, 'AWAITING_CONFLICT');
-    await gitOperationRepo.createConflict({ operationId, path: CONFLICT_PATH, isBinary: binaryConflicts });
-    await gitOperationRepo.createConflict({ operationId, path: OTHER_PATH, isBinary: binaryConflicts });
-    await gitOperationRepo.resolveConflict(operationId, CONFLICT_PATH, resolution ?? 'ours');
+    await gitOperationRepo.createConflict({ operationId, path: CONFLICT_PATH });
+    await gitOperationRepo.createConflict({ operationId, path: OTHER_PATH });
+    await gitOperationRepo.resolveConflict(operationId, CONFLICT_PATH, 'ours');
     if (allResolved) {
-      await gitOperationRepo.resolveConflict(operationId, OTHER_PATH, resolution ?? 'theirs');
-    }
-
-    // Stages backing a BRANCH_SWITCH completion's stage-store reads.
-    if (withStages) {
-      await conflictStageStore.writeStages(operationId, CONFLICT_PATH, {
-        base: Buffer.from('base'),
-        ours: oursDeleted ? null : Buffer.from('ours text'),
-        theirs: Buffer.from('theirs text'),
-        isBinary: binaryConflicts,
-      });
-      await conflictStageStore.writeStages(operationId, OTHER_PATH, {
-        base: Buffer.from('base'),
-        ours: oursDeleted ? null : Buffer.from('ours other'),
-        theirs: Buffer.from('theirs other'),
-        isBinary: binaryConflicts,
-      });
+      await gitOperationRepo.resolveConflict(operationId, OTHER_PATH, 'theirs');
     }
   }
 
@@ -200,10 +163,10 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
     gitRepositoryRepo,
     gitOperationRepo,
     commandRunner,
-    conflictStageStore,
     reconciler,
     userRepo,
     editorPreferencesRepo,
+    flusher,
   );
 
   return {
@@ -214,6 +177,7 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
     conflictStageStore,
     auditRepo,
     reconciler,
+    flusher,
     operationId,
   };
 }
@@ -348,23 +312,58 @@ describe('CompleteMergeUseCase', () => {
     expect(await harness.gitOperationRepo.listConflicts(harness.operationId)).toHaveLength(2);
   });
 
-  test('a stillConflicted re-merge reverts to AWAITING_CONFLICT and lands nothing', async () => {
-    const harness = await buildHarness();
-    harness.commandRunner.seedResolveMerge(PROJECT_ID, {
-      status: 'stillConflicted',
-      conflicts: [{ path: CONFLICT_PATH, isBinary: false }],
+  test.each(['PULL', 'BRANCH_SWITCH'] as const)(
+    'a %s whose files changed since they were resolved asks about them again and lands nothing',
+    async (kind) => {
+      const harness = await buildHarness({ kind });
+      const reopened: GitResolveMergeOutcome = {
+        status: 'stillConflicted',
+        conflicts: [
+          { path: CONFLICT_PATH, isBinary: false },
+          { path: 'new.png', isBinary: true },
+        ],
+      };
+      harness.commandRunner.seedResolveMerge(PROJECT_ID, reopened);
+      harness.commandRunner.seedResolveSwitch(PROJECT_ID, { success: true, value: reopened });
+
+      const result = await harness.useCase.execute(completeInput());
+
+      expect(!result.success && result.error).toBeInstanceOf(ConflictsReopenedError);
+      expect(harness.reconciler.apply).not.toHaveBeenCalled();
+      const operation = await harness.gitOperationRepo.findById(harness.operationId);
+      expect(operation?.state).toBe('AWAITING_CONFLICT');
+      const conflicts = await harness.gitOperationRepo.listConflicts(harness.operationId);
+      // The changed file lost its answer, the untouched one kept it, and the new collision is listed too.
+      expect(conflicts.map(({ path, resolved, resolution, isBinary }) => ({ path, resolved, resolution, isBinary }))).toEqual([
+        { path: CONFLICT_PATH, resolved: false, resolution: null, isBinary: false },
+        { path: OTHER_PATH, resolved: true, resolution: 'theirs', isBinary: false },
+        { path: 'new.png', resolved: false, resolution: null, isBinary: true },
+      ]);
+    },
+  );
+
+  test('lands pending edits before anything is completed', async () => {
+    const harness = await buildHarness({
+      onFlush: (commandRunner) => expect(commandRunner.resolveMergeCalls).toHaveLength(0),
     });
+
+    expect(await harness.useCase.execute(completeInput())).toMatchObject({ success: true });
+
+    expect(harness.flusher.flushedProjects).toEqual([PROJECT_ID]);
+    expect(harness.flusher.forRunningGitAction).toEqual([true]);
+    expect(harness.commandRunner.resolveMergeCalls).toHaveLength(1);
+  });
+
+  test('refuses, staying open, when pending edits can not be landed first', async () => {
+    const harness = await buildHarness();
+    harness.flusher.failNext(new Error('unreachable'));
 
     const result = await harness.useCase.execute(completeInput());
 
-    expect(result.success).toBe(false);
-    if (!result.success) expect(result.error).toBeInstanceOf(GitCommandFailedError);
-
-    expect(harness.reconciler.apply).not.toHaveBeenCalled();
+    expect(!result.success && result.error).toBeInstanceOf(ChangesNotSettledError);
+    expect(harness.commandRunner.resolveMergeCalls).toHaveLength(0);
     const operation = await harness.gitOperationRepo.findById(harness.operationId);
     expect(operation?.state).toBe('AWAITING_CONFLICT');
-    // Nothing is cleared on a failed completion.
-    expect(await harness.gitOperationRepo.listConflicts(harness.operationId)).toHaveLength(2);
   });
 
   test('a resolveMerge command failure reverts to AWAITING_CONFLICT and lands nothing', async () => {
@@ -398,38 +397,36 @@ describe('CompleteMergeUseCase', () => {
     expect(saved?.syncStatus).toBe('CONFLICTED');
   });
 
-  test('a BRANCH_SWITCH-kind operation builds changes from the stage store and reconciles without a resolving commit', async () => {
+  test('a completed switch lands everything that changed and moves the project to the target branch', async () => {
     const harness = await buildHarness({ kind: 'BRANCH_SWITCH' });
+    const changes: readonly GitMergeFileChange[] = [
+      ...RESOLVED_CHANGES,
+      { type: 'removed', path: 'not-in-conflict.adoc' },
+    ];
+    harness.commandRunner.seedResolveSwitch(PROJECT_ID, {
+      success: true,
+      value: { status: 'resolved', headCommit: RESOLVED_HEAD, branch: 'feature', changes },
+    });
 
     const result = await harness.useCase.execute(completeInput());
 
-    expect(result.success).toBe(true);
-    if (!result.success) return;
-    expect(result.value.headCommit).toBe('');
-
-    // No merge is re-run for a switch completion.
+    expect(result).toMatchObject({ success: true, value: { headCommit: RESOLVED_HEAD } });
     expect(harness.commandRunner.resolveMergeCalls).toHaveLength(0);
-
-    expect(harness.reconciler.apply).toHaveBeenCalledTimes(1);
-    const [, changes] = harness.reconciler.apply.mock.calls[0] as [ProjectId, GitMergeFileChange[]];
-    const byPath = new Map(
-      changes.map((change) => [change.type === 'renamed' ? change.toPath : change.path, change]),
-    );
-    expect(byPath.get(CONFLICT_PATH)).toEqual({
-      type: 'modified',
-      path: CONFLICT_PATH,
-      content: Buffer.from('ours text'),
-      mimeType: 'text/plain',
-    });
-    expect(byPath.get(OTHER_PATH)).toEqual({
-      type: 'modified',
-      path: OTHER_PATH,
-      content: Buffer.from('theirs other'),
-      mimeType: 'text/plain',
-    });
-
+    expect(harness.commandRunner.resolveSwitchCalls.map((call) => call.input)).toEqual([
+      {
+        operationId: harness.operationId,
+        resolutions: [
+          { path: CONFLICT_PATH, resolution: 'ours' },
+          { path: OTHER_PATH, resolution: 'theirs' },
+        ],
+      },
+    ]);
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, changes, 'conflict-resolution');
     const operation = await harness.gitOperationRepo.findById(harness.operationId);
     expect(operation?.state).toBe('SUCCEEDED');
+    const saved = await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID);
+    // As after a clean switch: the remote head recorded belonged to the branch that was left.
+    expect(saved).toMatchObject({ currentBranch: 'feature', syncStatus: 'UP_TO_DATE', lastKnownRemoteHead: null });
   });
 
   test('a project with no connected repository refuses with RepositoryNotConnectedError', async () => {
@@ -491,114 +488,6 @@ describe('CompleteMergeUseCase', () => {
     expect(operation?.state).toBe('AWAITING_CONFLICT');
   });
 
-  test('a completed switch lands the recorded merged bytes for a "merged" resolution', async () => {
-    const harness = await buildHarness({ kind: 'BRANCH_SWITCH', resolution: 'merged' });
-    harness.conflictStageStore.seedMerged(harness.operationId, CONFLICT_PATH, Buffer.from('merged intro'));
-    harness.conflictStageStore.seedMerged(harness.operationId, OTHER_PATH, Buffer.from('merged outro'));
-
-    const result = await harness.useCase.execute(completeInput());
-
-    expect(result.success).toBe(true);
-    const changes: GitMergeFileChange[] = harness.reconciler.apply.mock.calls[0][1];
-    const byPath = new Map(changes.map((change) => [change.type === 'renamed' ? change.toPath : change.path, change]));
-    expect(byPath.get(CONFLICT_PATH)).toEqual({
-      type: 'modified',
-      path: CONFLICT_PATH,
-      content: Buffer.from('merged intro'),
-      mimeType: 'text/plain',
-    });
-    expect(byPath.get(OTHER_PATH)).toEqual({
-      type: 'modified',
-      path: OTHER_PATH,
-      content: Buffer.from('merged outro'),
-      mimeType: 'text/plain',
-    });
-  });
-
-  test('a "merged" resolution with no recorded bytes reverts to AWAITING_CONFLICT and lands nothing', async () => {
-    const harness = await buildHarness({ kind: 'BRANCH_SWITCH', resolution: 'merged' });
-
-    const result = await harness.useCase.execute(completeInput());
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error).toBeInstanceOf(GitCommandFailedError);
-      expect(result.error.message).toContain(CONFLICT_PATH);
-    }
-    expect(harness.reconciler.apply).not.toHaveBeenCalled();
-    const operation = await harness.gitOperationRepo.findById(harness.operationId);
-    expect(operation?.state).toBe('AWAITING_CONFLICT');
-  });
-
-  test('a failed merged-bytes read reverts to AWAITING_CONFLICT and lands nothing', async () => {
-    const harness = await buildHarness({
-      kind: 'BRANCH_SWITCH',
-      resolution: 'merged',
-      conflictStageStore: new UnreadableMergedStore(),
-    });
-
-    const result = await harness.useCase.execute(completeInput());
-
-    expect(result.success).toBe(false);
-    if (!result.success) expect(result.error).toBeInstanceOf(GitCommandFailedError);
-    expect(harness.reconciler.apply).not.toHaveBeenCalled();
-    const operation = await harness.gitOperationRepo.findById(harness.operationId);
-    expect(operation?.state).toBe('AWAITING_CONFLICT');
-  });
-
-  test('a failed captured-stage read reverts to AWAITING_CONFLICT and lands nothing', async () => {
-    const harness = await buildHarness({ kind: 'BRANCH_SWITCH', conflictStageStore: new UnreadableStagesStore() });
-
-    const result = await harness.useCase.execute(completeInput());
-
-    expect(result.success).toBe(false);
-    if (!result.success) expect(result.error).toBeInstanceOf(GitCommandFailedError);
-    expect(harness.reconciler.apply).not.toHaveBeenCalled();
-    const operation = await harness.gitOperationRepo.findById(harness.operationId);
-    expect(operation?.state).toBe('AWAITING_CONFLICT');
-  });
-
-  test('a conflict with no captured stages reverts to AWAITING_CONFLICT and names the path', async () => {
-    const harness = await buildHarness({ kind: 'BRANCH_SWITCH', withStages: false });
-
-    const result = await harness.useCase.execute(completeInput());
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error).toBeInstanceOf(GitCommandFailedError);
-      expect(result.error.message).toContain(CONFLICT_PATH);
-    }
-    const operation = await harness.gitOperationRepo.findById(harness.operationId);
-    expect(operation?.state).toBe('AWAITING_CONFLICT');
-  });
-
-  test('accepting a side that deleted the file lands a removal rather than any bytes', async () => {
-    const harness = await buildHarness({ kind: 'BRANCH_SWITCH', resolution: 'ours', oursDeleted: true });
-
-    const result = await harness.useCase.execute(completeInput());
-
-    expect(result.success).toBe(true);
-    const changes: GitMergeFileChange[] = harness.reconciler.apply.mock.calls[0][1];
-    expect(changes).toHaveLength(2);
-    const removedPaths = changes
-      .filter((change) => change.type === 'removed')
-      .map((change) => change.path)
-      .toSorted();
-    expect(removedPaths).toEqual([CONFLICT_PATH, OTHER_PATH].toSorted());
-  });
-
-  test('a resolved binary conflict lands with a binary fallback mime type', async () => {
-    const harness = await buildHarness({ kind: 'BRANCH_SWITCH', binaryConflicts: true, resolution: 'ours' });
-
-    const result = await harness.useCase.execute(completeInput());
-
-    expect(result.success).toBe(true);
-    const changes: GitMergeFileChange[] = harness.reconciler.apply.mock.calls[0][1];
-    for (const change of changes) {
-      expect(change.type === 'modified' && change.mimeType).toBe('application/octet-stream');
-    }
-  });
-
   test('keeps the conflict open for another try when the completing user cannot be found', async () => {
     const harness = await buildHarness({ author: { known: false } });
 
@@ -606,6 +495,20 @@ describe('CompleteMergeUseCase', () => {
 
     expect(!result.success && result.error).toBeInstanceOf(GitCommandFailedError);
     expect(harness.commandRunner.resolveMergeCalls).toHaveLength(0);
+    const operation = await harness.gitOperationRepo.findById(harness.operationId);
+    expect(operation?.state).toBe('AWAITING_CONFLICT');
+  });
+
+  test('a switch that can not be completed in git stays open and lands nothing', async () => {
+    const harness = await buildHarness({ kind: 'BRANCH_SWITCH' });
+    harness.commandRunner.seedResolveSwitch(PROJECT_ID, {
+      success: false,
+      error: new GitCommandFailedError('disk full'),
+    });
+
+    expect(await harness.useCase.execute(completeInput())).toMatchObject({ success: false });
+
+    expect(harness.reconciler.apply).not.toHaveBeenCalled();
     const operation = await harness.gitOperationRepo.findById(harness.operationId);
     expect(operation?.state).toBe('AWAITING_CONFLICT');
   });

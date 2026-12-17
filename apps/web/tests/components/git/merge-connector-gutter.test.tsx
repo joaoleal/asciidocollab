@@ -29,11 +29,9 @@ function renderGutter(side: 'left' | 'right' = 'left') {
     <MergeConnectorGutter
       side={side}
       hunks={HUNKS}
-      sideName="yours"
-      sideHeading="Yours — main"
+      take={{ sideName: 'yours', sideHeading: 'Yours — main', onTake }}
       containerRef={null}
       onActivate={onActivate}
-      onTake={onTake}
     />,
   );
   const element = screen.getByTestId(`merge-connectors-${side}`);
@@ -42,17 +40,17 @@ function renderGutter(side: 'left' | 'right' = 'left') {
 }
 
 describe('MergeConnectorGutter', () => {
-  it('offers an arrow only for conflicts still undecided, named after the side it takes', () => {
+  it('offers an arrow only for conflicts still undecided, named after the side it takes', async () => {
     const { onTake } = renderGutter();
     expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
       'Use yours for conflict 1',
       'Use yours for conflict 2',
     ]);
-    expect(screen.getByRole('button', { name: 'Use yours for conflict 2' })).toHaveAttribute(
-      'title',
-      'Use Yours — main (left pane) for conflict 2',
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Use yours for conflict 2' }));
+    const second = screen.getByRole('button', { name: 'Use yours for conflict 2' });
+    fireEvent.keyDown(second, { key: 'Tab' });
+    fireEvent.focus(second);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Use Yours — main (left pane) for conflict 2');
+    fireEvent.click(second);
     expect(onTake).toHaveBeenCalledWith(1);
   });
 
@@ -62,6 +60,37 @@ describe('MergeConnectorGutter', () => {
     expect(paths[0].getAttribute('style')).toContain('var(--syntax-link)');
     expect(paths[1].getAttribute('style')).toContain('var(--syntax-keyword)');
     expect(paths[2].getAttribute('style')).toContain('var(--info)');
+  });
+});
+
+describe('MergeConnectorGutter between two versions of a file', () => {
+  it('joins removed red to added green, with nothing to take', () => {
+    const plain = { conflictNumber: null, active: false, unresolved: false };
+    render(
+      <MergeConnectorGutter
+        side="left"
+        hunks={[
+          { index: 0, tone: 'changed', ...plain },
+          { index: 1, tone: 'removed', ...plain },
+          { index: 2, tone: 'added', ...plain },
+        ]}
+        containerRef={null}
+      />,
+    );
+
+    const element = screen.getByTestId('merge-connectors-left');
+    const [changed, removed, added] = element.querySelectorAll('path[data-hunk]');
+    const stops = [...element.querySelectorAll('linearGradient')].map((fade) =>
+      [...fade.querySelectorAll('stop')].map((stop) => stop.getAttribute('style')),
+    );
+    for (const [from, to] of stops) {
+      expect(from).toContain('--diff-removed');
+      expect(to).toContain('--diff-added');
+    }
+    expect(changed.getAttribute('style')).toContain('url(#');
+    expect(removed.getAttribute('style')).toContain('var(--diff-removed)');
+    expect(added.getAttribute('style')).toContain('var(--diff-added)');
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 });
 
@@ -85,7 +114,7 @@ describe('drawConnectorGutter', () => {
     expect(paths[1].getAttribute('d')).toBe('');
     expect(paths[2].getAttribute('d')).toMatch(/^M0 /);
 
-    const [first, second] = screen.getAllByRole('button', { hidden: true });
+    const [first, second] = element.querySelectorAll<HTMLElement>('[data-hunk-action]');
     expect(first.style.transform).toBe('translateY(1px)');
     expect(first.style.visibility).toBe('visible');
     expect(second.style.visibility).toBe('hidden');

@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { SettingsClient } from '@/app/(dashboard)/dashboard/projects/[id]/settings/settings-client';
+import { chosenOption, pickOption } from '../../../../../../helpers/select';
 
 const mockRouter = {
   refresh: jest.fn(),
@@ -390,7 +391,7 @@ describe('SettingsClient — grammar checking sits with Language', () => {
     renderClient();
     expect(screen.getByRole('checkbox', { name: /enable grammar checking/i })).not.toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'fr' } });
+    pickOption(screen.getByLabelText('Language'), 'French');
     expect(screen.getByRole('checkbox', { name: /enable grammar checking/i })).toBeDisabled();
     // The whole group goes inert, not only the inputs, so it does not read as an active setting.
     expect(screen.getByRole('group', { name: 'Grammar checking' })).toBeDisabled();
@@ -401,7 +402,7 @@ describe('SettingsClient — grammar checking sits with Language', () => {
     renderConfigDraft.draft = { grammarCheckEnabled: false, grammarDialect: 'en-US' };
     renderClient();
     expect(screen.getByRole('checkbox', { name: /enable grammar checking/i })).not.toBeChecked();
-    expect(screen.getByLabelText('English dialect')).toHaveValue('en-US');
+    expect(chosenOption(screen.getByLabelText('English dialect'))).toBe('American English');
   });
 
   test('writes changes to the shared draft rather than the project form', () => {
@@ -409,7 +410,7 @@ describe('SettingsClient — grammar checking sits with Language', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /enable grammar checking/i }));
     expect(renderConfigDraft.set).toHaveBeenCalledWith('grammarCheckEnabled', false);
 
-    fireEvent.change(screen.getByLabelText('English dialect'), { target: { value: 'en-US' } });
+    pickOption(screen.getByLabelText('English dialect'), 'American English');
     expect(renderConfigDraft.set).toHaveBeenCalledWith('grammarDialect', 'en-US');
   });
 

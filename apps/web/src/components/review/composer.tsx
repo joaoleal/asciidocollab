@@ -10,7 +10,8 @@ import {
 } from '@asciidocollab/shared';
 import { createReviewItem, replyToThread, editReviewItem } from '@/lib/api/review';
 import { cn } from '@/lib/utilities';
-import { Button } from '@/components/ui/button';
+import { Button, IconButton } from '@/components/ui/button';
+import { Pressable } from '@/components/ui/pressable';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -181,26 +182,19 @@ export function CommentComposer(props: CommentComposerProperties) {
       <div className="flex items-center gap-1">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label="Insert emoji"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              <SmilePlus className="h-4 w-4" aria-hidden="true" />
-            </button>
+            <IconButton size="compact" label="Insert emoji" icon={<SmilePlus />} opens="menu" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-auto">
             <div className="grid grid-cols-6 gap-0.5 p-0.5">
               {REACTION_EMOJI_ALLOWLIST.map((emoji) => (
-                <button
+                <Pressable
                   key={emoji}
-                  type="button"
                   aria-label={`Insert ${emoji}`}
                   onClick={() => insertEmoji(emoji)}
-                  className="flex h-7 w-7 items-center justify-center rounded-sm text-base transition-colors hover:bg-accent"
+                  className="rounded-sm px-1.5 py-0.5 text-base hover:bg-accent"
                 >
                   <span aria-hidden="true">{emoji}</span>
-                </button>
+                </Pressable>
               ))}
             </div>
           </DropdownMenuContent>
@@ -217,20 +211,16 @@ export function CommentComposer(props: CommentComposerProperties) {
 
         {onCancel && (
           <Button
-            type="button"
+            size="compact"
             variant="ghost"
-            size="sm"
-            className="h-7 px-2 text-xs"
             onClick={onCancel}
           >
             Cancel
           </Button>
         )}
         <Button
-          type="button"
-          size="sm"
-          className="h-7 px-3 text-xs"
-          disabled={!canSubmit}
+          size="compact"
+          disabledReason={!canSubmit && 'Write something first'}
           data-testid="review-composer-submit"
           onClick={() => void submit()}
         >

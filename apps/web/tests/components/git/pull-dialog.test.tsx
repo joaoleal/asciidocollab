@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describePullFailure, PullDialog } from '@/components/git/pull-dialog';
 import { ApiError } from '@/lib/api/transport';
 import type { CommitDto } from '@asciidocollab/shared';
+import { nestedScrollers } from '../../helpers/scrolling';
 
 /** Placeholder for a deferred handle before its promise executor assigns the real one. */
 const noop = () => undefined;
@@ -48,7 +49,7 @@ function deferred(): { promise: Promise<unknown>; resolve: (value: unknown) => v
   return { promise, resolve, reject };
 }
 
-const confirmButton = () => screen.getByRole('button', { name: /^(Pull anyway|Pulling…)$/ });
+const confirmButton = () => screen.getByRole('button', { name: /^(Pull|Pulling…)$/ });
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -58,6 +59,13 @@ beforeEach(() => {
 });
 
 describe('PullDialog structure', () => {
+  test('gives the notes, the commits and the files no second scrolling box around them', async () => {
+    mockGetPullPreview.mockResolvedValue({ incomingCommits: COMMITS, changedPaths: ['a.adoc'], affectsOpenFiles: true });
+    renderDialog();
+    expect(await screen.findByRole('tree', { name: 'Changed paths' })).toBeInTheDocument();
+    expect(nestedScrollers(screen.getByRole('dialog'))).toEqual([]);
+  });
+
   test('renders a real Dialog.Description', () => {
     renderDialog();
     const dialog = screen.getByRole('dialog');
@@ -66,7 +74,7 @@ describe('PullDialog structure', () => {
     expect(document.querySelector(`#${describedById}`)).toHaveTextContent(/incoming commits/i);
   });
 
-  test('shows Cancel and Pull anyway actions', () => {
+  test('shows Cancel and Pull actions', () => {
     renderDialog();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
     expect(confirmButton()).toBeInTheDocument();
@@ -214,7 +222,7 @@ describe('PullDialog preview', () => {
 });
 
 describe('PullDialog confirmation', () => {
-  test('"Pull anyway" retries the pull with confirmAffectsOpenFiles: true', async () => {
+  test('"Pull" retries the pull with confirmAffectsOpenFiles: true', async () => {
     renderDialog();
     fireEvent.click(confirmButton());
     await waitFor(() =>

@@ -20,7 +20,7 @@ function makePayload(overrides: { context?: Record<string, unknown> } = {}): onC
   } as unknown as onConnectPayload;
 }
 
-const mockLogger = { warn: jest.fn(), error: jest.fn() };
+const mockLogger = { warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
 
 /** Builds a hook wired to the shared logger mock and the given fetch stub. */
 function makeAuthHook(mockFetch: jest.Mock): AuthHookExtension {
@@ -39,6 +39,9 @@ function payloadFor(documentName: string): onConnectPayload {
 
 /** A 200 body that WOULD be accepted, used to prove a denial came from the status/room check. */
 const OK_DOCUMENT_BODY = { role: 'editor', userId: 'u-1' };
+
+const refusedFor = (status: number) => ({ status, json: async () => ({}) });
+const payloadOf = (cookie: string) => ({ ...makePayload(), requestHeaders: new Headers({ cookie }) });
 
 describe('AuthHookExtension', () => {
   beforeEach(() => {
@@ -122,6 +125,46 @@ describe('AuthHookExtension', () => {
     });
 
     await expect(extension.onConnect(makePayload())).rejects.toMatchObject({ code: 1008 });
+  });
+
+  it('409: says that git is changing the project, so the browser knows editing will return', async () => {
+    const hook = makeAuthHook(jest.fn().mockResolvedValue({ status: 409, json: async () => ({}) }));
+    await expect(hook.onConnect(makePayload())).rejects.toEqual({ code: 1008, reason: 'git_operation_in_progress' });
+  });
+
+  it.each([401, 403, 500])('%s: gives no reason beyond the policy violation', async (status) => {
+    const hook = makeAuthHook(jest.fn().mockResolvedValue({ status, json: async () => ({}) }));
+    await expect(hook.onConnect(makePayload())).rejects.toEqual({ code: 1008, reason: 'Policy Violation' });
+  });
+
+  describe('a client that keeps asking', () => {
+    it('logs the first refusal per user and document at warn and the repeats at debug', async () => {
+      const hook = makeAuthHook(jest.fn().mockResolvedValue(refusedFor(409)));
+      for (let attempt = 0; attempt < 3; attempt += 1) await expect(hook.onConnect(makePayload())).rejects.toBeDefined();
+      expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+      expect(mockLogger.debug).toHaveBeenCalledTimes(2);
+      expect(mockLogger.debug.mock.calls[0]).toEqual(mockLogger.warn.mock.calls[0]);
+
+      await expect(hook.onConnect(payloadOf('sessionId=somebody-else'))).rejects.toBeDefined();
+      expect(mockLogger.warn).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify([mockLogger.warn.mock.calls, mockLogger.debug.mock.calls])).not.toMatch(/abc123|somebody-else/);
+    });
+
+    it('warns again when the user was let in meanwhile', async () => {
+      const answers = [refusedFor(409), { status: 200, json: async () => ({ role: 'editor', userId: 'u-1' }) }, refusedFor(409)];
+      const hook = makeAuthHook(jest.fn(async () => answers.shift()));
+      await expect(hook.onConnect(makePayload())).rejects.toBeDefined();
+      await hook.onConnect(makePayload());
+      await expect(hook.onConnect(makePayload())).rejects.toBeDefined();
+      expect(mockLogger.warn).toHaveBeenCalledTimes(2);
+    });
+
+    it('treats an unreachable API the same way', async () => {
+      const hook = makeAuthHook(jest.fn().mockRejectedValue(new Error('ECONNREFUSED')));
+      for (let attempt = 0; attempt < 2; attempt += 1) await expect(hook.onConnect(makePayload())).rejects.toBeDefined();
+      expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+      expect(mockLogger.debug).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('timeout: throws with code 1008 and logs warn with room name (no cookie)', async () => {

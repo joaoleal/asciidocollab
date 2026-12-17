@@ -22,7 +22,7 @@ jest.mock('@/lib/api', () => ({
 
 jest.mock('@/components/avatar', () => ({
   Avatar: ({ displayName }: { displayName: string }) => <span data-testid="avatar">{displayName}</span>,
-}), { virtual: true });
+}));
 
 const adminProfile = {
   userId: 'u1',

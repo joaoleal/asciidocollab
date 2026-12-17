@@ -1,13 +1,12 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
-import { AlertTriangle } from 'lucide-react';
+import { GitPullRequestArrow } from 'lucide-react';
+import { AppDialog } from '@/components/ui/app-dialog';
 import { Button } from '@/components/ui/button';
 import { CommitPreviewList } from '@/components/git/commit-preview-list';
 import { OpenDocumentsNotice } from '@/components/git/open-documents-notice';
 import { ConsequencePoints, type ConsequencePoint } from '@/components/git/consequence-points';
-import { GitDialogError } from '@/components/git/git-dialog-error';
 import type { UseOpenDocuments } from '@/hooks/use-open-documents';
 import { getPullPreview, startPull, type StartPullResult } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
@@ -93,7 +92,7 @@ const NO_OPEN_DOCUMENTS: UseOpenDocuments = { documents: [], loading: false };
 /**
  * Fetches and renders the dry-run pull preview shown above the confirm form: the incoming commits
  * and changed paths (via {@link CommitPreviewList}), an "already up to date" empty state, and an
- * additional caution when the preview reports `affectsOpenFiles` — saying what concretely happens to
+ * additional note when the preview reports `affectsOpenFiles` — saying what concretely happens to
  * the open documents and their uncommitted edits, who has them open, and how to take it back. Purely
  * additive context — it never blocks or changes the confirm form's own action below it. A preview
  * that could not load is reported through `onFailure`, so the dialog says so in its one error region.
@@ -147,7 +146,19 @@ function PullPreviewSection({
   if (error || !preview) return null;
 
   return (
-    <div className="space-y-3">
+    <>
+      {/* Before the lists: what happens to open documents must be seen without scrolling. It takes the
+          room it needs, and scrolls only if a great many documents are open. */}
+      {preview.affectsOpenFiles && (
+        <div
+          role="note"
+          aria-label="What pulling does to open documents"
+          className="scroll-area max-h-[40dvh] shrink-0 space-y-2 overflow-y-auto rounded-md border bg-muted/40 p-3 text-sm"
+        >
+          <ConsequencePoints label="What happens when you pull" points={PULL_CONSEQUENCES} />
+          <OpenDocumentsNotice documents={openDocuments.documents} loading={openDocuments.loading} />
+        </div>
+      )}
       {preview.incomingCommits.length === 0 ? (
         <p className="text-sm text-muted-foreground">Already up to date.</p>
       ) : (
@@ -158,20 +169,7 @@ function PullPreviewSection({
           changedPaths={preview.changedPaths}
         />
       )}
-      {preview.affectsOpenFiles && (
-        <div
-          role="note"
-          aria-label="What pulling does to open documents"
-          className="flex items-start gap-2 rounded-md border border-[hsl(var(--warning-border))] bg-[hsl(var(--warning-bg))] p-2 text-sm text-[hsl(var(--warning))]"
-        >
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <div className="min-w-0 space-y-2">
-            <ConsequencePoints label="What happens when you pull" points={PULL_CONSEQUENCES} />
-            <OpenDocumentsNotice documents={openDocuments.documents} loading={openDocuments.loading} />
-          </div>
-        </div>
-      )}
-    </div>
+    </>
   );
 }
 
@@ -226,28 +224,28 @@ function PullConfirmForm({ projectId, open, openDocuments, onOpenChange, onConfi
   };
 
   return (
-    <>
-      <Dialog.Title className="text-lg font-semibold">Pull from remote</Dialog.Title>
-      <Dialog.Description className="mt-2 text-sm text-muted-foreground">
-        Review the incoming commits — including whether they'd touch files currently open for live
-        editing — before pulling.
-      </Dialog.Description>
-
-      <div className="mt-4 space-y-4">
-        <PullPreviewSection projectId={projectId} open={open} openDocuments={openDocuments} onFailure={setPreviewFailure} />
-
-        <GitDialogError message={error ?? previewFailure} />
-
-        <div className="flex justify-end gap-3 pt-2">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      icon={GitPullRequestArrow}
+      title="Pull from remote"
+      description="The incoming commits, and the files a pull changes in this project."
+      size="lg"
+      body="fill"
+      error={error ?? previewFailure}
+      footer={
+        <>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabledReason={pending && 'Pulling…'}>
             Cancel
           </Button>
-          <Button type="button" onClick={() => void handleConfirm()} disabled={pending}>
-            {pending ? 'Pulling…' : 'Pull anyway'}
+          <Button onClick={() => void handleConfirm()} busy={pending}>
+            {pending ? 'Pulling…' : 'Pull'}
           </Button>
-        </div>
-      </div>
-    </>
+        </>
+      }
+    >
+      <PullPreviewSection projectId={projectId} open={open} openDocuments={openDocuments} onFailure={setPreviewFailure} />
+    </AppDialog>
   );
 }
 
@@ -264,7 +262,7 @@ export interface PullDialogProperties {
    */
   onOpenChange: (open: boolean) => void;
   /**
-   * Called once "Pull anyway" successfully queues a confirmed pull, with the operation to poll.
+   * Called once "Pull" successfully queues a confirmed pull, with the operation to poll.
    *
    * @param result - The queued pull operation.
    */
@@ -280,7 +278,7 @@ export interface PullDialogProperties {
  * Shows a dry-run preview of what pulling would bring in — incoming commits, changed paths, and a
  * caution when that would affect files open in live editing sessions — before confirming the pull.
  * Opened both from the status bar's normal pull entry and from the `409 open_files_need_confirm`
- * refusal path; either way "Pull anyway" retries with `confirmAffectsOpenFiles: true`. Escape and
+ * refusal path; either way "Pull" retries with `confirmAffectsOpenFiles: true`. Escape and
  * outside clicks never dismiss it — same as the commit/import dialogs — so it is never lost to a
  * stray click; only Cancel or a confirmed pull closes it.
  */
@@ -291,24 +289,14 @@ export function PullDialog({
   onConfirmed,
   openDocuments = NO_OPEN_DOCUMENTS,
 }: PullDialogProperties) {
+  if (!open) return null;
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-        <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-md rounded-lg bg-background p-6 shadow-lg"
-          onPointerDownOutside={(event) => event.preventDefault()}
-          onEscapeKeyDown={(event) => event.preventDefault()}
-        >
-          <PullConfirmForm
-            projectId={projectId}
-            open={open}
-            openDocuments={openDocuments}
-            onOpenChange={onOpenChange}
-            onConfirmed={onConfirmed}
-          />
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <PullConfirmForm
+      projectId={projectId}
+      open={open}
+      openDocuments={openDocuments}
+      onOpenChange={onOpenChange}
+      onConfirmed={onConfirmed}
+    />
   );
 }

@@ -12,7 +12,7 @@ import { useGitAutoRefresh } from '@/hooks/use-git-auto-refresh';
 import { useRemoteRefresh } from '@/hooks/use-remote-refresh';
 import { undoPull, type StartPullResult } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
-import { toChangeEntries } from '@/components/git/pending-changes-model';
+import { describeChangedSince } from '@/lib/git/changed-since';
 
 interface UseProjectGitOptions {
   projectId: string;
@@ -30,6 +30,8 @@ export interface UndoableGitAction {
   kind: 'pull' | 'branch-switch';
   /** The status-bar label, e.g. `'Pulled'` or `'Switched to main'`. */
   label: string;
+  /** The operation it was, so that undoing it can never take back a newer one. */
+  operationId: string;
 }
 
 /** An undo attempt's settled outcome to show the user — shaped like `PullMessage`/`PushMessage`. */
@@ -70,6 +72,9 @@ function describeUndoFailure(caught: unknown): string {
     }
     case 'repository_not_connected': {
       return 'This project has no connected repository.';
+    }
+    case 'changes_not_settled': {
+      return 'Recent changes are still being saved, so nothing was undone. Try again in a moment.';
     }
     case 'git_operation_in_progress': {
       // `undoLast` keeps the affordance on screen after a refusal, so the retry is the same button.
@@ -120,7 +125,10 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   const [undoable, setUndoable] = useState<UndoableGitAction | null>(null);
   const [undoPending, setUndoPending] = useState(false);
   const [undoMessage, setUndoMessage] = useState<UndoMessage | null>(null);
-  const clearUndoable = useCallback(() => setUndoable(null), []);
+  const clearUndoable = useCallback(() => {
+    setUndoable(null);
+    setUndoMessage(null);
+  }, []);
 
   const [commitDialogOpenState, setCommitDialogOpenState] = useState(false);
   // Opening the commit dialog counts as initiating a new git action, same reasoning as pull/push/
@@ -157,11 +165,11 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   // action, so an edit would leave "Up to date", no tree marker and no "Discard changes" until a
   // reload. Re-read them once edits settle and when the viewer returns to the tab — see the hook for
   // how the request rate stays bounded. A project with no repository never refreshes.
-  const refreshWorkingTree = useCallback(() => {
-    void refetchGitTreeStatus();
-    void refetchGitStatus();
-  }, [refetchGitTreeStatus, refetchGitStatus]);
-  useGitAutoRefresh({ projectId, enabled: gitConnected, onRefresh: refreshWorkingTree });
+  const refreshWorkingTree = useCallback(
+    () => Promise.all([refetchGitTreeStatus(), refetchGitStatus()]),
+    [refetchGitTreeStatus, refetchGitStatus],
+  );
+  const gitRefreshing = useGitAutoRefresh({ projectId, enabled: gitConnected, onRefresh: refreshWorkingTree });
 
   // "Check for updates": fetches the remote now instead of waiting for the git worker's background
   // refresh, then re-reads what a fetch can change — the stored sync status (including a rejected
@@ -210,10 +218,10 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
     void refetchBehindAhead();
   }, [refetchGitTreeStatus, refetchGitStatus, refetchBehindAhead]);
 
-  const handlePullSucceededWithUndo = useCallback(() => {
+  const handlePullSucceededWithUndo = useCallback((operationId: string) => {
     handlePullSucceeded();
     setUndoMessage(null);
-    setUndoable({ kind: 'pull', label: 'Pulled' });
+    setUndoable({ kind: 'pull', label: 'Pulled', operationId });
   }, [handlePullSucceeded]);
   const pullInternal = usePull(projectId, handlePullSucceededWithUndo, handleOperationPaused);
   // Wraps the two entry points that actually START a pull — `start()`, and the confirm dialog's
@@ -278,11 +286,11 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   // which stays valid even across a confirm-dialog retry, since the target branch never changes
   // between the first attempt and its confirmed retry.
   const switchBranchTargetReference = useRef<string | null>(null);
-  const handleBranchSwitchSucceeded = useCallback(() => {
+  const handleBranchSwitchSucceeded = useCallback((operationId: string) => {
     handlePullSucceeded();
     const target = switchBranchTargetReference.current;
     setUndoMessage(null);
-    setUndoable({ kind: 'branch-switch', label: target ? `Switched to ${target}` : 'Switched branch' });
+    setUndoable({ kind: 'branch-switch', label: target ? `Switched to ${target}` : 'Switched branch', operationId });
   }, [handlePullSucceeded]);
   const branchesInternal = useBranches(projectId, handleBranchSwitchSucceeded, handleOperationPaused);
   // Clears the affordance the MOMENT a switch is attempted — before the two possible synchronous
@@ -319,7 +327,13 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   // as the status bar's CONFLICTED sync status). Completing or undoing changes the working tree the
   // same way a pull does, so it reuses the same refresh callback — and additionally closes the panel,
   // since there is nothing left to resolve once it succeeds.
-  const [conflictPanelOpen, setConflictPanelOpen] = useState(false);
+  const [conflictPanelOpen, setConflictPanelOpenState] = useState(false);
+  // Closing the panel to decide the rest later re-reads the badges: files settled in it are no longer
+  // marked as conflicting in the file tree.
+  const setConflictPanelOpen = useCallback((open: boolean) => {
+    setConflictPanelOpenState(open);
+    if (!open) void refetchGitTreeStatus();
+  }, [refetchGitTreeStatus]);
   // Collaboration-facing "git activity" signal: lets a member notice that ANOTHER member's (or the
   // system's) whole-project git operation is running, purely from polling the same `GitOperation`
   // row the progress read uses — no separate awareness channel. Its kind words the conflict panel
@@ -331,7 +345,7 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   const clearSwitchMessage = branchesInternal.clearSwitchMessage;
   const handleConflictsResolved = useCallback(() => {
     handlePullSucceeded();
-    setConflictPanelOpen(false);
+    setConflictPanelOpenState(false);
     // A completed (or undone) conflict resolution clears its own pre-operation snapshot server-side,
     // so offering "Undo" for it — or for whatever it superseded — would only fail. See `undoLast`.
     setUndoable(null);
@@ -366,11 +380,13 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   // the affordance quietly rather than surfacing an error, since there is nothing actionable left to
   // tell the user; any other refusal surfaces as a minimal message via the undo-specific
   // {@link describeUndoFailure} and KEEPS the affordance so the still-un-reverted op can be retried.
+  // The one exception is a refusal because work was done since: that stays true, so it explains what is
+  // at stake and withdraws the affordance.
   const undoLast = useCallback(() => {
     if (!undoable) return;
     setUndoPending(true);
     setUndoMessage(null);
-    undoPull(projectId)
+    undoPull(projectId, undoable.operationId)
       .then(() => {
         // The revert already ran and landed server-side (a 2xx means it is applied): refresh the same
         // read models a pull does and clear the affordance. The returned op's `driftSummary` is the
@@ -385,7 +401,10 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
           setUndoable(null);
           return;
         }
-        setUndoMessage({ tone: 'error', text: describeUndoFailure(caughtError) });
+        const changedSince = describeChangedSince(caughtError, undoable.kind === 'pull' ? 'pull' : 'branch switch');
+        // The work done since stays, so pressing Undo again could only be refused again.
+        if (changedSince !== null) setUndoable(null);
+        setUndoMessage({ tone: 'error', text: changedSince ?? describeUndoFailure(caughtError) });
       });
   }, [undoable, projectId, handlePullSucceeded]);
 
@@ -394,8 +413,9 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   // unconditionally never fires a request until the viewer actually opens it.
   const [historyPanelOpen, setHistoryPanelOpen] = useState(false);
 
-  // Discard dialog: every unstaged/untracked path is discardable in one action. Reuses the same
-  // `gitStatus` this header already reads, rather than a separate fetch.
+  // Discard dialog: reads its own, complete list when it opens — never the status shown here, which
+  // trails the latest edits. This status only decides whether the action is offered at all; while it is
+  // being read again the answer may be about to change, so the action is offered then too.
   const [discardDialogOpenState, setDiscardDialogOpenState] = useState(false);
   // Opening the discard dialog counts as initiating a new git action, same reasoning as commit above.
   const setDiscardDialogOpen = useCallback(
@@ -405,22 +425,8 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
     },
     [clearUndoable],
   );
-  // A file moved in the tree but not yet committed is one change with two paths: discarding it
-  // must bring the old file back as well as remove the new one. A copy's source is not part of it.
-  const discardablePaths = useMemo(
-    () =>
-      [...(gitStatus?.unstaged ?? []), ...(gitStatus?.untracked ?? [])].flatMap((change) =>
-        change.changeType === 'renamed' && change.previousPath !== undefined
-          ? [change.path, change.previousPath]
-          : [change.path],
-      ),
-    [gitStatus],
-  );
-  // The same changes as the discard dialog lists them: one entry per change, with its kind.
-  const discardableEntries = useMemo(
-    () => (gitStatus ? toChangeEntries({ ...gitStatus, staged: [], conflicted: [] }) : []),
-    [gitStatus],
-  );
+  const canDiscard =
+    gitRefreshing || (gitStatus?.unstaged.length ?? 0) > 0 || (gitStatus?.untracked.length ?? 0) > 0;
 
   // Re-attaching gives the project a working tree again: every git read model changes with it.
   const refetchBranches = branches.refetch;
@@ -437,6 +443,7 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
     refetchGitTreeStatus,
     gitStatus,
     gitConnected,
+    gitRefreshing,
     gitNeedsReattach,
     handleReattached,
     refetchGitStatus,
@@ -467,8 +474,7 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
     setHistoryPanelOpen,
     discardDialogOpen: discardDialogOpenState,
     setDiscardDialogOpen,
-    discardablePaths,
-    discardableEntries,
+    canDiscard,
     activeGitOperation,
     conflictLabels,
   };

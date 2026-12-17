@@ -72,4 +72,9 @@ export class InMemoryFileNodeRepository implements FileNodeRepository {
   async delete(id: FileNodeId): Promise<void> {
     this.storage.delete(id.value);
   }
+
+  /** Removes every one of the given ids from memory. */
+  async deleteMany(ids: readonly FileNodeId[]): Promise<void> {
+    for (const id of ids) this.storage.delete(id.value);
+  }
 }

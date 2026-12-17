@@ -57,13 +57,20 @@ export const PROJECT_CONTENT_PATHSPECS: readonly string[] = [
  * is captured into the shelved-work commit that the operation pins under its backup ref.
  *
  * @param cwd - The project's working tree.
+ * @param indexFile - The index to stage into; the project's own one when left out.
  * @throws {GitProcessError} If `git add` fails.
  */
-export async function stageAllProjectContent(cwd: string): Promise<void> {
-  await runGitCommand(cwd, { command: 'add', flags: ['-A'], positionals: PROJECT_CONTENT_PATHSPECS });
+export async function stageAllProjectContent(cwd: string, indexFile?: string): Promise<void> {
+  await runGitCommand(cwd, { command: 'add', flags: ['-A'], positionals: PROJECT_CONTENT_PATHSPECS, indexFile });
 }
 
-async function pathExists(target: string): Promise<boolean> {
+/**
+ * Whether anything exists at a path.
+ *
+ * @param target - The path to look at.
+ * @returns False when nothing is there or it can not be read.
+ */
+export async function pathExists(target: string): Promise<boolean> {
   return stat(target)
     .then(() => true)
     .catch(() => false);
@@ -101,8 +108,14 @@ async function removeStaleLockFiles(gitDirectory: string, now: number): Promise<
   }
 }
 
-/** Reports whether the index still holds unmerged (conflict-stage) entries. */
-async function hasUnmergedEntries(cwd: string): Promise<boolean> {
+/**
+ * Reports whether the index holds unmerged (conflict-stage) entries.
+ *
+ * @param cwd - The project's working tree.
+ * @returns True while at least one path is unmerged.
+ * @throws {GitProcessError} If the index can not be read.
+ */
+export async function hasUnmergedEntries(cwd: string): Promise<boolean> {
   const { stdout } = await runGitCommand(cwd, { command: 'ls-files', flags: ['--unmerged'] });
   return stdout.trim().length > 0;
 }

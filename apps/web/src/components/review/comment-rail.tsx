@@ -1,12 +1,13 @@
 'use client';
 
+import { IconButton } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useCallback, useEffect, useState } from 'react';
 import type * as Y from 'yjs';
-import { MessagesSquare, MoreHorizontal } from 'lucide-react';
+import { MessagesSquare } from 'lucide-react';
 import type { CollabAuthRole, CreateAnchorInput, ThreadDto } from '@asciidocollab/shared';
 import { useReviewItems } from '@/hooks/use-review-items';
 import { sortThreadsByDocumentOrder } from '@/lib/review/order';
-import { cn } from '@/lib/utilities';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -175,28 +176,15 @@ export function CommentRail({
       {/* Toolbar: filters, the live count and the document-scope ⋯ menu on ONE row. The list carries
           no title of its own — the Comments view's panel header names it once, above this rail. */}
       <div className="flex items-center gap-1 border-b px-2 py-1">
-        <div
-          role="tablist"
-          aria-label="Filter comments"
-          className="flex min-w-0 flex-1 items-center gap-0.5 rounded-md bg-muted p-0.5"
-        >
-          {FILTERS.map((filter) => (
-            <button
-              key={filter.mode}
-              type="button"
-              role="tab"
-              aria-selected={mode === filter.mode}
-              onClick={() => setMode(filter.mode)}
-              className={cn(
-                'flex-1 rounded-sm px-2 py-0.5 text-xs font-medium transition-colors',
-                mode === filter.mode
-                  ? 'bg-background text-foreground shadow-sm'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {filter.label}
-            </button>
-          ))}
+        <div className="min-w-0 flex-1">
+          <SegmentedControl
+            kind="tabs"
+            label="Filter comments"
+            layout="fill"
+            options={FILTERS.map((filter) => ({ value: filter.mode, label: filter.label }))}
+            value={mode}
+            onChange={setMode}
+          />
         </div>
         <span
           className="shrink-0 text-[11px] tabular-nums text-muted-foreground"
@@ -206,13 +194,7 @@ export function CommentRail({
         </span>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label="Comment options"
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-            </button>
+            <IconButton size="compact" label="Comment options" opens="menu" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {readOnly ? (

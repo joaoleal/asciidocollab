@@ -72,8 +72,8 @@ export ASCIIDOCOLLAB_STORAGE_PATH="${ASCIIDOCOLLAB_STORAGE_PATH:-$ROOT/.dev-stor
 info "Shared file storage: $ASCIIDOCOLLAB_STORAGE_PATH"
 
 # The git worker's conflict/undo store defaults to a CWD-relative path too, and it
-# MUST be a sibling of the project working trees, never inside one: a pull's
-# cleanup runs `git clean -fdx` in the working tree and would delete it.
+# MUST be a sibling of the project working trees, never inside one: a pull or switch
+# would stage it as project content, and an import would delete it.
 export ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT="${ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT:-$ROOT/.dev-storage-git-conflicts}"
 
 # Local git remote (scripts/dev-git-remote.mjs) so git sync works without a provider

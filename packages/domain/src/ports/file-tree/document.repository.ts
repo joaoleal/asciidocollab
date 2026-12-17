@@ -49,6 +49,14 @@ export interface DocumentRepository {
   delete(id: DocumentId): Promise<void>;
 
   /**
+   * Removes many documents at once, all or none of them. An id without a document is ignored.
+   *
+   * @param ids - The documents to delete; keep the list to a size one database statement can carry.
+   * @returns A promise that resolves when they are gone.
+   */
+  deleteMany(ids: readonly DocumentId[]): Promise<void>;
+
+  /**
    * Finds the document whose Yjs state file is identified by the given yjsStateId.
    *
    * @param yjsStateId - The Yjs state identifier to look up.

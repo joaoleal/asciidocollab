@@ -64,6 +64,13 @@ export class PrismaDocumentRepository implements DocumentRepository {
   }
 
   /**
+   * @param ids - The documents to delete, in one statement.
+   */
+  async deleteMany(ids: readonly DocumentId[]): Promise<void> {
+    await this.prisma.document.deleteMany({ where: { id: { in: ids.map((id) => id.value) } } });
+  }
+
+  /**
    * @param yjsStateId - The Yjs state identifier to look up.
    * @returns The matching document, or null if not found.
    */

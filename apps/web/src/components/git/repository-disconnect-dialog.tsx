@@ -6,11 +6,10 @@
  * form and its dialog wrapper live on their own.
  */
 import { useEffect, useRef, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import { Unplug } from 'lucide-react';
+import { AppDialog } from '@/components/ui/app-dialog';
 import { Button } from '@/components/ui/button';
 import { disconnectRepository } from '@/lib/api/git';
-import { GitDialogError } from './git-dialog-error';
 import { describeDisconnectFailure } from './repository-error-messages';
 
 interface DisconnectConfirmFormProperties {
@@ -54,30 +53,26 @@ function DisconnectConfirmForm({ projectId, open, onOpenChange, onDisconnected }
   };
 
   return (
-    <>
-      <Dialog.Title className="flex items-center gap-2 text-lg font-semibold">
-        <Unplug className="h-5 w-5 text-destructive" aria-hidden="true" />
-        Disconnect this repository?
-      </Dialog.Title>
-      <Dialog.Description className="mt-2 text-sm text-muted-foreground">
-        Deletes the stored access credential and unlinks the remote from this project. Your files stay
-        exactly as they are; you can reconnect or initialize again afterward, but this project's git
-        history and any un-pushed local state stop being tracked against the remote.
-      </Dialog.Description>
-
-      <div className="mt-4 space-y-4">
-        <GitDialogError message={error} />
-
-        <div className="flex justify-end gap-3 pt-2">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      icon={Unplug}
+      tone="destructive"
+      risk="The stored access credential is deleted, and commits you have not pushed are no longer tracked against the remote."
+      title="Disconnect this repository?"
+      description="Unlinks the remote from this project. Your files stay exactly as they are, and you can connect or initialize again afterwards."
+      error={error}
+      footer={
+        <>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabledReason={pending && 'Disconnecting…'}>
             Cancel
           </Button>
-          <Button type="button" variant="destructive" onClick={() => void handleConfirm()} disabled={pending}>
+          <Button variant="destructive" onClick={() => void handleConfirm()} busy={pending}>
             {pending ? 'Disconnecting…' : 'Disconnect'}
           </Button>
-        </div>
-      </div>
-    </>
+        </>
+      }
+    />
   );
 }
 
@@ -94,18 +89,8 @@ interface DisconnectDialogProperties {
  * Disconnect button closes it.
  */
 export function DisconnectDialog({ projectId, open, onOpenChange, onDisconnected }: DisconnectDialogProperties) {
+  if (!open) return null;
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-        <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-md rounded-lg bg-background p-6 shadow-lg"
-          onPointerDownOutside={(event) => event.preventDefault()}
-          onEscapeKeyDown={(event) => event.preventDefault()}
-        >
-          <DisconnectConfirmForm projectId={projectId} open={open} onOpenChange={onOpenChange} onDisconnected={onDisconnected} />
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <DisconnectConfirmForm projectId={projectId} open={open} onOpenChange={onOpenChange} onDisconnected={onDisconnected} />
   );
 }

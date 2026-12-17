@@ -212,9 +212,11 @@ describe('file git status', () => {
       'unchanged',
       'modified',
       'staged',
+      'renamed',
       'untracked',
       'removed',
       'conflicted',
+      'ignored',
     ]);
   });
 
@@ -250,6 +252,7 @@ describe('ConflictSummaryDto / ConflictListDto', () => {
     const list: ConflictListDto = {
       operationId: 'op-1',
       operationKind: 'BRANCH_SWITCH',
+      targetBranch: 'feature',
       files: [
         { path: 'docs/intro.adoc', isBinary: false, resolved: false },
         { path: 'assets/logo.png', isBinary: true, resolved: true },
@@ -313,6 +316,7 @@ describe('ConflictStagesDto', () => {
       ours: 'our edit',
       theirs: 'their edit',
       isBinary: false,
+      version: 'v1',
     };
     expect(stages.base).toBe('original text');
     expect(stages.isBinary).toBe(false);
@@ -324,6 +328,7 @@ describe('ConflictStagesDto', () => {
       ours: '',
       theirs: '',
       isBinary: true,
+      version: 'v1',
     };
     expect(stages.base).toBeNull();
     expect(stages.ours).toBe('');

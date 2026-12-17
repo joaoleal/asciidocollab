@@ -6,8 +6,8 @@
  * dialog wrapper live on their own.
  */
 import { useEffect, useRef, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import { KeyRound } from 'lucide-react';
+import { AppDialog } from '@/components/ui/app-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -19,7 +19,6 @@ import {
   normalizedAccountUsername,
 } from '@/lib/git/git-provider-descriptors';
 import type { GitProvider } from '@asciidocollab/shared';
-import { GitDialogError } from './git-dialog-error';
 import { TokenTypeField } from './provider-picker';
 import { describeRotateFailure } from './repository-error-messages';
 
@@ -40,7 +39,7 @@ interface RotateCredentialFormProperties {
  * repository before saving it. A verified token closes the dialog and hands the server-returned hint
  * (never the token) to the page, which confirms the change without blocking; a refused token leaves
  * the dialog open with everything still typed and the reason in its error region, so it can be
- * corrected and resubmitted. The form remounts on every open (Radix unmounts the portal on close), so
+ * corrected and resubmitted. The form remounts on every open (the dialog unmounts it on close), so
  * nothing typed lingers into the next one.
  */
 function RotateCredentialForm({ projectId, provider, onOpenChange, onRotated }: RotateCredentialFormProperties) {
@@ -59,6 +58,12 @@ function RotateCredentialForm({ projectId, provider, onOpenChange, onRotated }: 
   }, []);
 
   const tokenPlaceholder = provider === null ? UNKNOWN_PROVIDER_TOKEN_PLACEHOLDER : GIT_PROVIDER_DESCRIPTORS[provider].tokenPlaceholder;
+  /** Takes an edit, and drops the refusal of what was typed before it. */
+  const edit = (apply: (value: string) => void) => (value: string) => {
+    setError(null);
+    apply(value);
+  };
+  const editToken = edit(setToken);
   const canSubmit = token.length > 0 && !pending;
 
   const handleSubmit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
@@ -84,54 +89,50 @@ function RotateCredentialForm({ projectId, provider, onOpenChange, onRotated }: 
   };
 
   return (
-    <>
-      <Dialog.Title className="flex items-center gap-2 text-lg font-semibold">
-        <KeyRound className="h-5 w-5 text-primary" aria-hidden="true" />
-        Rotate access credential
-      </Dialog.Title>
-      <Dialog.Description className="mt-2 text-sm text-muted-foreground">
-        Replaces the access token stored for this repository&apos;s connection. The new token is checked against the
-        repository first; the current one stays in place unless it works.
-      </Dialog.Description>
-
-      <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor={ROTATE_TOKEN_FIELD_ID}>New access token</Label>
-          <Input
-            id={ROTATE_TOKEN_FIELD_ID}
-            type="password"
-            value={token}
-            onChange={(event) => setToken(event.target.value)}
-            placeholder={tokenPlaceholder}
-            autoComplete="off"
-            disabled={pending}
-          />
-        </div>
-
-        {provider !== null && (
-          <TokenTypeField
-            idBase="repository-rotate"
-            provider={provider}
-            tokenKind={tokenKind}
-            onTokenKindChange={setTokenKind}
-            accountUsername={accountUsername}
-            onAccountUsernameChange={setAccountUsername}
-            disabled={pending}
-          />
-        )}
-
-        <GitDialogError message={error} />
-
-        <div className="flex justify-end gap-3 pt-2">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+    <AppDialog
+      open
+      onOpenChange={onOpenChange}
+      icon={KeyRound}
+      title="Rotate access credential"
+      description="Replaces the access token stored for this repository's connection. The new token is checked against the repository first; the current one stays in place unless it works."
+      error={error}
+      onSubmit={handleSubmit}
+      footer={
+        <>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
             Close
           </Button>
-          <Button type="submit" disabled={!canSubmit}>
+          <Button type="submit" busy={pending} disabledReason={token.length === 0 && 'Enter the new access token first'}>
             {pending ? 'Checking token…' : 'Rotate credential'}
           </Button>
-        </div>
-      </form>
-    </>
+        </>
+      }
+    >
+      <div className="space-y-2">
+        <Label htmlFor={ROTATE_TOKEN_FIELD_ID}>New access token</Label>
+        <Input
+          id={ROTATE_TOKEN_FIELD_ID}
+          type="password"
+          value={token}
+          onChange={(event) => editToken(event.target.value)}
+          placeholder={tokenPlaceholder}
+          autoComplete="off"
+          disabled={pending}
+        />
+      </div>
+
+      {provider !== null && (
+        <TokenTypeField
+          idBase="repository-rotate"
+          provider={provider}
+          tokenKind={tokenKind}
+          onTokenKindChange={edit(setTokenKind)}
+          accountUsername={accountUsername}
+          onAccountUsernameChange={edit(setAccountUsername)}
+          disabled={pending}
+        />
+      )}
+    </AppDialog>
   );
 }
 
@@ -157,18 +158,6 @@ interface RotateCredentialDialogProperties {
  * dismiss it, same as the other dialogs here, so a half-typed token is never lost to a stray click.
  */
 export function RotateCredentialDialog({ projectId, provider, open, onOpenChange, onRotated }: RotateCredentialDialogProperties) {
-  return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-        <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-md rounded-lg bg-background p-6 shadow-lg"
-          onPointerDownOutside={(event) => event.preventDefault()}
-          onEscapeKeyDown={(event) => event.preventDefault()}
-        >
-          <RotateCredentialForm projectId={projectId} provider={provider} onOpenChange={onOpenChange} onRotated={onRotated} />
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
+  if (!open) return null;
+  return <RotateCredentialForm projectId={projectId} provider={provider} onOpenChange={onOpenChange} onRotated={onRotated} />;
 }

@@ -350,6 +350,21 @@ describe('ThemeEditor — content survives the collab lifecycle', () => {
     expect(container.querySelector('.cm-content')?.textContent ?? '').toContain('layout');
   });
 
+  it.each(['offline', 'refused'] as const)('shows the saved text and why it is read-only while the session is %s', (connectionState) => {
+    const saved = 'page:\n  layout: landscape';
+    const { container, rerender } = render(
+      <ThemeEditor content={saved} canEdit={false} path="t-theme.yml" collab={null} connectionState={connectionState} />,
+    );
+    const shown = () => container.querySelector('.cm-content')?.textContent ?? '';
+    expect(shown()).toContain('landscape');
+    expect(screen.getByTestId(`collab-banner-${connectionState}`)).toBeInTheDocument();
+
+    rerender(
+      <ThemeEditor content={saved.replace('landscape', 'portrait')} canEdit={false} path="t-theme.yml" collab={null} connectionState={connectionState} />,
+    );
+    expect(shown()).toContain('portrait');
+  });
+
   it('treats a document with no collaborative backing as the non-collab path', () => {
     const { container } = render(
       <ThemeEditor

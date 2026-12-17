@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { ZoomIn, ZoomOut } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
 import { clamp } from '@/lib/utilities';
 
 /**
@@ -35,12 +36,12 @@ export const MAX_ZOOM = 4;
 /** Multiplicative step each zoom-in/zoom-out press applies to the current scale. */
 export const ZOOM_STEP = 1.25;
 
-/** Sentinel `<select>` value the preset control uses for fit-to-width mode. */
+/** The value the preset control uses for fit-to-width mode. */
 export const FIT_PRESET_VALUE = 'fit';
 
 /**
- * The zoom presets the selector offers, in display order. The `<option>` value is the stringified
- * factor so the selected preset round-trips through the native control without a lookup table.
+ * The zoom presets the selector offers, in display order. The option's value is the stringified
+ * factor, so the selected preset round-trips through the control without a lookup table.
  */
 export const ZOOM_PRESETS: readonly { value: string; label: string; scale: number }[] = [
   { value: '0.75', label: '75%', scale: 0.75 },
@@ -54,7 +55,7 @@ export const ZOOM_PRESETS: readonly { value: string; label: string; scale: numbe
 export interface PreviewZoom {
   /** The scale the user is currently asking for, whether by fitting or by an explicit factor. */
   readonly targetScale: number;
-  /** The `<select>` value that reflects the current state. */
+  /** The control's value that reflects the current state. */
   readonly presetValue: string;
   /** The current scale as a percentage, for the readout. */
   readonly livePercentLabel: string;
@@ -71,7 +72,7 @@ export interface PreviewZoom {
   /**
    * Apply a preset selection.
    *
-   * @param value - The selected `<option>` value.
+   * @param value - The selected option's value.
    */
   readonly selectPreset: (value: string) => void;
 }
@@ -93,7 +94,7 @@ export function usePreviewZoom(fitScale: number | undefined, fallbackScale: numb
 
   // The Fit option shows the resulting live percentage once measured, e.g. "Fit (92%)". A custom
   // scale that matches a preset selects it; any other custom scale (from the +/- steps) surfaces as a
-  // transient option so the native control always reflects the real state.
+  // transient option so the control always reflects the real state.
   const fitOptionLabel = isFit && fitScale !== undefined ? `Fit (${livePercentLabel})` : 'Fit';
   const matchedPreset =
     zoom.mode === 'custom'
@@ -131,54 +132,41 @@ interface PreviewZoomControlProperties {
 /** Zoom stepper, preset selector and stepper, in the order both preview panes present them. */
 export function PreviewZoomControl({ zoom, testIdPrefix }: PreviewZoomControlProperties) {
   return (
-    <>
+    // One unit, so the steppers stay beside the box when a header continues on a second line.
+    <div className="flex flex-wrap items-center justify-end gap-1">
       {/* A preset selector is the primary affordance; +/- fine-tune around it. */}
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
+      <IconButton
+        size="compact"
+        label="zoom out"
+        tooltip="Zoom out"
+        icon={<ZoomOut />}
         onClick={zoom.zoomOut}
-        disabled={!zoom.canZoomOut}
-        className="h-6 w-6 text-muted-foreground"
-        aria-label="zoom out"
-        title="Zoom out"
+        disabledReason={!zoom.canZoomOut && 'Already at the smallest zoom'}
         data-testid={`${testIdPrefix}-zoom-out`}
-      >
-        <ZoomOut className="h-4 w-4" />
-      </Button>
-      <select
-        value={zoom.presetValue}
-        onChange={(event) => zoom.selectPreset(event.target.value)}
+      />
+      <Select
+        size="compact"
+        layout="hug"
         aria-label="zoom level"
-        title="Zoom level"
+        tooltip="Zoom level"
+        options={[
+          { value: FIT_PRESET_VALUE, label: zoom.fitOptionLabel },
+          ...ZOOM_PRESETS,
+          ...(zoom.presetValue === 'custom' ? [{ value: 'custom', label: zoom.livePercentLabel }] : []),
+        ]}
+        value={zoom.presetValue}
+        onChange={zoom.selectPreset}
         data-testid={`${testIdPrefix}-zoom-preset`}
-        // Snug fixed width sized for the widest label ("Fit (100%)"), right-aligned, so the control
-        // stays compact next to the steppers and never shifts as the selection/percentage changes.
-        className="h-6 min-w-[5.5rem] whitespace-nowrap rounded-md border border-border bg-transparent px-1 text-right text-xs tabular-nums text-muted-foreground"
-      >
-        <option value={FIT_PRESET_VALUE} data-testid={`${testIdPrefix}-zoom-fit`}>
-          {zoom.fitOptionLabel}
-        </option>
-        {ZOOM_PRESETS.map((preset) => (
-          <option key={preset.value} value={preset.value}>
-            {preset.label}
-          </option>
-        ))}
-        {zoom.presetValue === 'custom' && <option value="custom">{zoom.livePercentLabel}</option>}
-      </select>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
+      />
+      <IconButton
+        size="compact"
+        label="zoom in"
+        tooltip="Zoom in"
+        icon={<ZoomIn />}
         onClick={zoom.zoomIn}
-        disabled={!zoom.canZoomIn}
-        className="h-6 w-6 text-muted-foreground"
-        aria-label="zoom in"
-        title="Zoom in"
+        disabledReason={!zoom.canZoomIn && 'Already at the largest zoom'}
         data-testid={`${testIdPrefix}-zoom-in`}
-      >
-        <ZoomIn className="h-4 w-4" />
-      </Button>
-    </>
+      />
+    </div>
   );
 }

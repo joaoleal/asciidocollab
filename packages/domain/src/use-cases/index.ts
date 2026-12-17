@@ -115,6 +115,9 @@ export { PreviewPushUseCase } from './git/preview-push';
 export type { PreviewPushInput, PreviewPushResult } from './git/preview-push';
 export { DiscardChangesUseCase } from './git/discard-changes';
 export type { DiscardChangesInput, DiscardChangesResult } from './git/discard-changes';
+export { PreviewDiscardUseCase } from './git/preview-discard';
+export type { PreviewDiscardInput } from './git/preview-discard';
+export type { DiscardPlan, DiscardScope, DiscardableChange } from './git/discard-plan';
 export { AmendCommitUseCase } from './git/amend-commit';
 export type { AmendCommitInput, AmendCommitResult } from './git/amend-commit';
 export { CheckSystemSetupUseCase } from './settings/check-system-setup';
@@ -176,6 +179,7 @@ export type {
   ReplaceProjectContentInput,
 } from './content/replace-project-content';
 export { isAsciiDocumentFileName } from '../value-objects/files/asciidoc-file-name';
+export { isCoEditableTextPath } from '../value-objects/files/co-editable-text';
 export { UploadAssetUseCase } from './content/upload-asset';
 export { GetAssetContentUseCase } from './content/get-asset-content';
 export { GetAssetContentByPathUseCase } from './content/get-asset-content-by-path';

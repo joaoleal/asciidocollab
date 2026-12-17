@@ -7,8 +7,8 @@
  * OAuth branch, and the initialize poll — lives on its own.
  */
 import { useEffect, useRef, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import { GitBranch, Link2 } from 'lucide-react';
+import { AppDialog } from '@/components/ui/app-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -33,11 +33,11 @@ import {
   remoteUrlProblem,
 } from '@/lib/git/git-provider-descriptors';
 import type { GitOperationState, GitOperationStatusDto, GitProvider } from '@asciidocollab/shared';
-import { GitDialogError } from './git-dialog-error';
 import { GitProviderPicker, TokenTypeField } from './provider-picker';
 import { RemoteBranchField } from './remote-branch-field';
 import { TokenDocLink } from './token-doc-link';
 import {
+  describeBlockedSubmit,
   describeConnectFailure,
   describeInitializeStartFailure,
   describeOAuthStartFailure,
@@ -238,7 +238,7 @@ interface ConnectOrInitializeFormProperties {
 
 /**
  * The connect/initialize dialog's interactive body. Lives in its own component so a fresh mount
- * (Radix unmounts the portal on close) always starts clean: no leftover field values, in-flight
+ * (the form unmounts on close) always starts clean: no leftover field values, in-flight
  * request, or poll timer from a previous attempt.
  */
 function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }: ConnectOrInitializeFormProperties) {
@@ -265,7 +265,7 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
 
   // Only the connect dialog offers guided OAuth (initialize has no existing remote to authorize
   // against yet). Fetched once per mount — a fresh mount is guaranteed on every dialog open, since
-  // Radix unmounts the portal on close.
+  // the form unmounts on close.
   useEffect(() => {
     if (mode !== 'connect') return;
     let active = true;
@@ -314,6 +314,7 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
   // not held.
   const canSubmit =
     trimmedRemoteUrl.length > 0 && form.token.length > 0 && !pending && !remoteLookupBlocksSubmit(lookup);
+  const submitBlockedBy = describeBlockedSubmit(trimmedRemoteUrl, form.token, remoteLookupBlocksSubmit(lookup));
   const lookupFailure = lookup.status === 'failed' ? describeRemoteLookupFailure(lookup.error, trimmedRemoteUrl) : null;
   const canStartOAuth = mode === 'connect' && trimmedRemoteUrl.length > 0 && !pending;
   const oauthAvailableForProvider = mode === 'connect' && (oauthProviders?.includes(form.provider) ?? false);
@@ -354,7 +355,7 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
         if (!onScreen.current) return;
         // Everything typed — the token included — stays in this form's memory while the initialize
         // runs, so a failure lands back on a ready-to-resubmit form. It is dropped with the form when
-        // the dialog closes (Radix unmounts it), which also happens on success.
+        // the dialog closes (which unmounts it), which also happens on success.
         setPhase({
           kind: 'polling',
           operationId: result.operationId,
@@ -456,16 +457,36 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
       ? 'Links this project to a branch of an existing remote repository. The project’s files stay as they are: whatever differs from the branch shows as changes you can commit and push.'
       : 'Publishes this project as the initial commit of a brand-new, currently empty remote repository.';
 
-  return (
-    <>
-      <Dialog.Title className="flex items-center gap-2 text-lg font-semibold">
-        {mode === 'connect' ? <Link2 className="h-5 w-5 text-primary" aria-hidden="true" /> : <GitBranch className="h-5 w-5 text-primary" aria-hidden="true" />}
-        {title}
-      </Dialog.Title>
-      <Dialog.Description className="mt-2 text-sm text-muted-foreground">{description}</Dialog.Description>
+  const closeButton = (
+    <Button variant="outline" onClick={() => onOpenChange(false)}>
+      {pending || phase.kind !== 'form' ? 'Close' : 'Cancel'}
+    </Button>
+  );
+  const submitLabel = mode === 'connect' ? 'Connect' : 'Initialize & publish';
+  const pendingLabel = mode === 'connect' ? 'Connecting…' : 'Starting…';
 
+  return (
+    <AppDialog
+      open
+      onOpenChange={onOpenChange}
+      icon={mode === 'connect' ? Link2 : GitBranch}
+      title={title}
+      description={description}
+      error={phase.kind === 'form' ? (failure ?? lookupFailure) : null}
+      onSubmit={phase.kind === 'form' ? handleSubmit : undefined}
+      footer={
+        <>
+          {closeButton}
+          {phase.kind === 'form' && (
+            <Button type="submit" busy={pending} disabledReason={submitBlockedBy}>
+              {pending ? pendingLabel : submitLabel}
+            </Button>
+          )}
+        </>
+      }
+    >
       {phase.kind === 'form' && (
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+        <>
           <RepositoryConnectionFields
             mode={mode}
             form={form}
@@ -478,37 +499,20 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
 
           {oauthAvailableForProvider && (
             <Button
-              type="button"
               variant="outline"
-              className="w-full"
-              disabled={!canStartOAuth}
+              layout="fill"
+              disabledReason={!canStartOAuth && (pending ? pendingLabel : 'Enter the remote URL first')}
               onClick={() => void handleOAuthConnect()}
+              tooltip={`Opens ${GIT_PROVIDER_DESCRIPTORS[form.provider].label} to sign in, then brings you back here`}
             >
               {pending ? 'Connecting…' : `Connect with ${GIT_PROVIDER_DESCRIPTORS[form.provider].label}`}
             </Button>
           )}
-
-          <GitDialogError message={failure ?? lookupFailure} />
-
-          <div className="flex justify-end gap-3 pt-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              {pending ? 'Close' : 'Cancel'}
-            </Button>
-            <Button type="submit" disabled={!canSubmit}>
-              {pending
-                ? (mode === 'connect'
-                  ? 'Connecting…'
-                  : 'Starting…')
-                : (mode === 'connect'
-                  ? 'Connect'
-                  : 'Initialize & publish')}
-            </Button>
-          </div>
-        </form>
+        </>
       )}
 
       {phase.kind === 'polling' && (
-        <div className="mt-4 space-y-3">
+        <>
           <div role="status" className="space-y-2">
             <Progress value={phase.status.progress} aria-label="Initialize progress" />
             <p className="text-sm text-muted-foreground">
@@ -518,23 +522,15 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
           <p className="text-xs text-muted-foreground">
             The initialize will finish on its own. Closing this leaves it running.
           </p>
-          <div className="flex justify-end pt-2">
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
-              Close
-            </Button>
-          </div>
-        </div>
+        </>
       )}
 
       {phase.kind === 'succeeded' && (
-        <div className="mt-4 space-y-3">
-          <p className="text-sm text-muted-foreground">
-            {mode === 'connect' ? 'Repository connected.' : 'Repository initialized and published.'}
-          </p>
-        </div>
+        <p className="text-sm text-muted-foreground">
+          {mode === 'connect' ? 'Repository connected.' : 'Repository initialized and published.'}
+        </p>
       )}
-
-    </>
+    </AppDialog>
   );
 }
 
@@ -553,18 +549,6 @@ interface ConnectOrInitializeDialogProperties {
  * (or a successful completion) closes it.
  */
 export function ConnectOrInitializeDialog({ projectId, mode, open, onOpenChange, onSucceeded }: ConnectOrInitializeDialogProperties) {
-  return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-        <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-md rounded-lg bg-background p-6 shadow-lg"
-          onPointerDownOutside={(event) => event.preventDefault()}
-          onEscapeKeyDown={(event) => event.preventDefault()}
-        >
-          <ConnectOrInitializeForm projectId={projectId} mode={mode} onOpenChange={onOpenChange} onSucceeded={onSucceeded} />
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
+  if (!open) return null;
+  return <ConnectOrInitializeForm projectId={projectId} mode={mode} onOpenChange={onOpenChange} onSucceeded={onSucceeded} />;
 }

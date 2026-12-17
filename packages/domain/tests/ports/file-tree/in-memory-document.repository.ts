@@ -41,6 +41,11 @@ export class InMemoryDocumentRepository implements DocumentRepository {
     this.storage.delete(id.value);
   }
 
+  /** Removes every one of the given ids from memory. */
+  async deleteMany(ids: readonly DocumentId[]): Promise<void> {
+    for (const id of ids) this.storage.delete(id.value);
+  }
+
   /** Returns the document whose yjsStateId matches, or null if not found. */
   async findByYjsStateId(yjsStateId: YjsStateId): Promise<Document | null> {
     for (const document of this.storage.values()) {

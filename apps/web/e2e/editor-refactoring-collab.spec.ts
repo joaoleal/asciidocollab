@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject } from './helpers/test-project';
 import { createAdocFile, setMainFile, openProject, openFile, editorContent, typeAtEnd } from './helpers/editor';
+import { pickOption } from './helpers/select';
 
 // Collab-safety: a symbol rename (attribute / anchor) must treat the Yjs document
 // as the SOURCE OF TRUTH for any file currently open for collaborative editing. Writing the
@@ -67,7 +68,7 @@ test.describe('Collab-safe symbol rename', () => {
     const dialog = page.getByRole('dialog', { name: /refactor symbol/i });
     await expect(dialog).toBeVisible({ timeout: 10_000 });
 
-    await dialog.getByLabel('Symbol kind').selectOption('attribute');
+    await pickOption(dialog.getByLabel('Symbol kind'), 'attribute');
     await dialog.getByLabel('Symbol name').fill('product');
     await dialog.getByRole('button', { name: /find usages/i }).click();
     await expect(dialog.getByRole('list', { name: /usages/i }).getByText('main.adoc').first()).toBeVisible({ timeout: 15_000 });
@@ -123,7 +124,7 @@ test.describe('Collab-safe symbol rename', () => {
     await page.getByRole('button', { name: /refactor/i }).click();
     const dialog = page.getByRole('dialog', { name: /refactor symbol/i });
     await expect(dialog).toBeVisible({ timeout: 10_000 });
-    await dialog.getByLabel('Symbol kind').selectOption('attribute');
+    await pickOption(dialog.getByLabel('Symbol kind'), 'attribute');
     await dialog.getByLabel('Symbol name').fill('freshattr');
     await dialog.getByRole('button', { name: /find usages/i }).click();
     // The definition (and reference) live in main.adoc — proof the live scan saw the unsaved symbol.

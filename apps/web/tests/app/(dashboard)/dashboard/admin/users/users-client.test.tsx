@@ -249,7 +249,7 @@ describe('UsersClient — remove user', () => {
     const aliceRow = screen.getByText('Alice').closest('tr');
     fireEvent.click(within(aliceRow!).getByRole('button', { name: /^remove$/i }));
     await waitFor(() => expect(screen.getByRole('heading', { name: /remove alice\?/i })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(mockRemoveUser).toHaveBeenCalledWith('uid-alice'));
     await waitFor(() => expect(screen.queryByText('Alice')).not.toBeInTheDocument());
   });
@@ -262,7 +262,7 @@ describe('UsersClient — remove user', () => {
     const aliceRow = screen.getByText('Alice').closest('tr');
     fireEvent.click(within(aliceRow!).getByRole('button', { name: /^remove$/i }));
     await waitFor(() => expect(screen.getByRole('heading', { name: /remove alice\?/i })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('still here'));
     expect(screen.getByText('Alice')).toBeInTheDocument();
     alertSpy.mockRestore();
@@ -276,7 +276,7 @@ describe('UsersClient — remove user', () => {
     const aliceRow = screen.getByText('Alice').closest('tr');
     fireEvent.click(within(aliceRow!).getByRole('button', { name: /^remove$/i }));
     await waitFor(() => expect(screen.getByRole('heading', { name: /remove alice\?/i })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Failed to remove user'));
     alertSpy.mockRestore();
   });

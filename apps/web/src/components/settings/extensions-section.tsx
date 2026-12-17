@@ -90,14 +90,14 @@ export function ExtensionsSection(): React.JSX.Element {
               <li key={id} className="flex items-center gap-2">
                 <code>{id}</code>
                 {canEdit && (
-                  <button
-                    type="button"
-                    className="underline underline-offset-2 disabled:no-underline disabled:opacity-60"
-                    disabled={saving}
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    disabledReason={saving && 'Saving the last change…'}
                     onClick={() => toggle(id, false)}
                   >
                     Remove
-                  </button>
+                  </Button>
                 )}
               </li>
             ))}
@@ -188,7 +188,7 @@ export function ExtensionsSection(): React.JSX.Element {
 
       {canEdit && (
         <div className="flex justify-end">
-          <Button type="button" onClick={() => void save()} disabled={saving}>
+          <Button type="button" onClick={() => void save()} busy={saving}>
             {saving ? 'Saving…' : 'Save extensions'}
           </Button>
         </div>

@@ -17,6 +17,14 @@ export interface ConflictStages {
   readonly isBinary: boolean;
 }
 
+/** How a pull or branch switch left the project, so that a later undo can tell whether anything happened since. */
+export interface GitOperationOutcomeState {
+  /** The commit `HEAD` ended on. */
+  readonly headCommit: string;
+  /** The tree of ALL the project's content the operation left, uncommitted work included. */
+  readonly contentTree: string;
+}
+
 /** The pre-operation snapshot a later undo restores a project to. */
 export interface ConflictUndoSnapshot {
   /** The local `HEAD` captured before the pull/switch began, before any of its work was shelved. */
@@ -38,7 +46,7 @@ export interface ConflictUndoSnapshot {
    * The branch `HEAD` was on when a BRANCH_SWITCH began — the source branch to return to when the
    * switch is reverted. Its presence is what makes an undo revert a switch by checking the source
    * branch back out (leaving the target branch's ref untouched) rather than resetting the CURRENT
-   * (target) branch's ref, which a switch's conflict leaves `HEAD` sitting on.
+   * (target) branch's ref.
    *
    * OPTIONAL, and set ONLY by a switch that ran from a named branch: a pull stays on one branch and
    * never records it (so its undo keeps the reset path), a switch from a detached `HEAD` records
@@ -46,6 +54,19 @@ export interface ConflictUndoSnapshot {
    * before this field existed deserialize with it undefined, unchanged.
    */
   readonly sourceBranch?: string;
+  /**
+   * The state the operation left the project in, recorded as it finished — never read back later, so
+   * an edit made right after can not slip into it. An undo is refused unless the project is still in
+   * exactly this state. Absent while the operation awaits conflict resolution, and on snapshots
+   * recorded before this field existed (which an undo refuses: nothing can vouch for them). Completing a
+   * conflict records it before touching the tree, so a completion that was cut short can be finished.
+   */
+  readonly result?: GitOperationOutcomeState;
+  /**
+   * True while the operation is rearranging the working tree. Found by the operation's next run, it says
+   * the previous one was cut short and the tree has to be put back first.
+   */
+  readonly inProgress?: boolean;
 }
 
 /**

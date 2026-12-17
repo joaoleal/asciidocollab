@@ -24,6 +24,7 @@ import { randomUUID } from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaGitOperationRepository } from '../../../src/persistence/git/prisma-git-operation.repository';
+import { PrismaGitContentChangeMonitor } from '../../../src/persistence/git/prisma-git-content-change-monitor';
 import { PrismaGitCredentialStore } from '../../../src/persistence/git/prisma-git-credential-store';
 import { PrismaGitRepositoryRepository } from '../../../src/persistence/project/prisma-git-repository.repository';
 import { PrismaProjectMemberRepository } from '../../../src/persistence/project/prisma-project-member.repository';
@@ -89,7 +90,7 @@ async function leaveLeaseBehind(client: PrismaClient, projectId: string, expires
 describe('PrismaGitOperationRepository', () => {
   let container: TestContainer;
   let client: PrismaClient;
-  let repo: GitOperationRepository;
+  let repo: PrismaGitOperationRepository;
   let gitRepositoryRepo: PrismaGitRepositoryRepository;
   let userRepo: UserRepository;
   let projectRepo: ProjectRepository;
@@ -309,6 +310,37 @@ describe('PrismaGitOperationRepository', () => {
     });
   });
 
+  describe('withdrawQueuedFetch', () => {
+    it('ends a refresh still waiting in the queue, freeing the project at once', async () => {
+      const { project, owner } = await setupProjectAndUser();
+      const fetch = await repo.enqueue({ projectId: project.id, kind: 'FETCH', triggeredByUserId: owner.id });
+
+      expect(await repo.withdrawQueuedFetch(project.id)).toBe(true);
+
+      expect(await repo.findActiveOperation(project.id)).toBeNull();
+      const ended = await repo.findById(fetch.id);
+      expect(ended?.state).toBe('ABORTED');
+      expect(ended?.finishedAt).not.toBeNull();
+      expect(await repo.claimNextQueued(30_000)).toBeNull();
+    });
+
+    it('leaves a running refresh, every other kind of operation and other projects alone', async () => {
+      const { project, owner } = await setupProjectAndUser();
+      const other = createTestProject();
+      await projectRepo.save(other);
+      await repo.enqueue({ projectId: project.id, kind: 'FETCH', triggeredByUserId: owner.id });
+      await repo.claimNextQueued(30_000);
+      await repo.enqueue({ projectId: other.id, kind: 'PULL', triggeredByUserId: owner.id });
+
+      expect(await repo.withdrawQueuedFetch(project.id)).toBe(false);
+      expect(await repo.withdrawQueuedFetch(other.id)).toBe(false);
+
+      const running = await repo.findActiveOperation(project.id);
+      const queued = await repo.findActiveOperation(other.id);
+      expect([running?.state, queued?.state]).toEqual(['RUNNING', 'QUEUED']);
+    });
+  });
+
   describe('heartbeat', () => {
     it('refreshes heartbeatAt on the underlying row', async () => {
       const { project, owner } = await setupProjectAndUser();
@@ -393,6 +425,49 @@ describe('PrismaGitOperationRepository', () => {
 
       expect(result.success).toBe(false);
       expect(!result.success && result.error.fromState).toBeNull();
+    });
+  });
+
+  describe('whether git is at work in the files of a project', () => {
+    it('is so exactly while a content-changing operation runs, not while one waits in the queue or for a decision', async () => {
+      const monitor = new PrismaGitContentChangeMonitor(client);
+      const { project, owner } = await setupProjectAndUser();
+      const other = createTestProject();
+      await projectRepo.save(other);
+      expect(await monitor.isChangingContent(project.id)).toBe(false);
+
+      const pull = await repo.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id });
+      expect(await monitor.isChangingContent(project.id)).toBe(false);
+      await repo.claimNextQueued(30_000);
+      expect(await monitor.isChangingContent(project.id)).toBe(true);
+      expect(await monitor.isChangingContent(other.id)).toBe(false);
+      await repo.transition(pull.id, 'AWAITING_CONFLICT');
+      expect(await monitor.isChangingContent(project.id)).toBe(false);
+      await repo.transition(pull.id, 'RUNNING');
+      expect(await monitor.isChangingContent(project.id)).toBe(true);
+      await repo.transition(pull.id, 'SUCCEEDED');
+      expect(await monitor.isChangingContent(project.id)).toBe(false);
+    });
+
+    it('is not so for an operation that only sends or reads', async () => {
+      const { project, owner } = await setupProjectAndUser();
+      await repo.enqueue({ projectId: project.id, kind: 'PUSH', triggeredByUserId: owner.id });
+      await repo.claimNextQueued(30_000);
+
+      expect(await new PrismaGitContentChangeMonitor(client).isChangingContent(project.id)).toBe(false);
+    });
+
+    it('is so while a guarded action such as a discard holds the project, but not once its lease ran out', async () => {
+      const monitor = new PrismaGitContentChangeMonitor(client);
+      const { project } = await setupConnectedProject();
+
+      await repo.withGuard(project.id, async () => {
+        expect(await monitor.isChangingContent(project.id)).toBe(true);
+        await client.gitProjectLock.updateMany({ data: { expiresAt: new Date(Date.now() - 1000) } });
+        expect(await monitor.isChangingContent(project.id)).toBe(false);
+      });
+
+      expect(await monitor.isChangingContent(project.id)).toBe(false);
     });
   });
 
@@ -888,6 +963,25 @@ describe('PrismaGitOperationRepository', () => {
       expect(created.isBinary).toBe(false);
       expect(await repo.getConflict(created.id)).toEqual(created);
       expect(await repo.listConflicts(operation.id)).toEqual([created]);
+    });
+
+    it('re-opens the conflict already recorded for a path instead of adding another', async () => {
+      const { project, owner } = await setupProjectAndUser();
+      const operation = await repo.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id });
+      const created = await repo.createConflict({ operationId: operation.id, path: 'docs/intro.adoc' });
+      await repo.createConflict({ operationId: operation.id, path: 'docs/outro.adoc' });
+      await repo.resolveConflict(operation.id, 'docs/intro.adoc', 'ours');
+      await repo.resolveConflict(operation.id, 'docs/outro.adoc', 'theirs');
+
+      const reopened = await repo.createConflict({ operationId: operation.id, path: 'docs/intro.adoc', isBinary: true });
+
+      expect(reopened.id).toEqual(created.id);
+      expect(reopened).toMatchObject({ resolved: false, resolution: null, isBinary: true });
+      const listed = await repo.listConflicts(operation.id);
+      expect(listed.map(({ path, resolution }) => ({ path, resolution }))).toEqual([
+        { path: 'docs/intro.adoc', resolution: null },
+        { path: 'docs/outro.adoc', resolution: 'theirs' },
+      ]);
     });
 
     it('lists only the conflicts belonging to the requested operation', async () => {

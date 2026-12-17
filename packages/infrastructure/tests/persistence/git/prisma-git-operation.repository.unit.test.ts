@@ -51,7 +51,7 @@ type FakeGitPrismaClient = {
     findUnique: jest.Mock;
     findUniqueOrThrow: jest.Mock;
   };
-  gitConflict: { create: jest.Mock; findMany: jest.Mock; findUnique: jest.Mock; deleteMany: jest.Mock };
+  gitConflict: { create: jest.Mock; findFirst: jest.Mock; update: jest.Mock; findMany: jest.Mock; findUnique: jest.Mock; deleteMany: jest.Mock };
   gitRepository: { findUnique: jest.Mock; update: jest.Mock };
   gitProjectLock: { create: jest.Mock; updateMany: jest.Mock; deleteMany: jest.Mock };
   $queryRaw: jest.Mock;
@@ -148,6 +148,17 @@ function fakePrismaClient() {
       }),
     },
     gitConflict: {
+      findFirst: jest.fn(
+        async ({ where }: { where: { operationId: string; path: string } }) =>
+          [...conflicts.values()].find((row) => row.operationId === where.operationId && row.path === where.path) ?? null,
+      ),
+      update: jest.fn(async ({ where, data }: { where: { id: string }; data: Partial<ConflictRow> }) => {
+        const row = conflicts.get(where.id);
+        if (!row) throw new Error('gitConflict row not found in fake');
+        const updated = { ...row, ...data };
+        conflicts.set(row.id, updated);
+        return updated;
+      }),
       create: jest.fn(
         async ({ data }: { data: { operationId: string; path: string; isBinary: boolean } }) => {
           const row: ConflictRow = {

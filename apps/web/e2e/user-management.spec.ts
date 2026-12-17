@@ -134,7 +134,7 @@ test.describe('Admin user management', () => {
       await userRow.getByRole('button', { name: /remove/i }).click();
 
       // Confirm the removal dialog
-      await page.getByRole('button', { name: /confirm/i }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
 
       // Positive anchor — the admin user's own row must still be visible, proving
       // the list re-rendered after removal rather than silently erroring out.

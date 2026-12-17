@@ -131,4 +131,24 @@ describe('usePdfExtensions', () => {
     expect(result.current.error).toBeNull();
     expect(result.current.loading).toBe(true);
   });
+
+  it('asks the server once for all the components on a page', async () => {
+    mockGet.mockResolvedValue({ data: CATALOGUE });
+    const { result } = renderHook(() => [usePdfExtensions('p1'), usePdfExtensions('p1'), usePdfExtensions('p1')], { reactStrictMode: true });
+    await waitFor(() => expect(result.current.every(({ loading }) => !loading)).toBe(true));
+    const later = renderHook(() => usePdfExtensions('p1'));
+    expect(later.result.current.loading).toBe(false);
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again when the page is opened again', async () => {
+    mockGet.mockResolvedValue({ data: CATALOGUE });
+    const first = renderHook(() => usePdfExtensions('p1'));
+    await waitFor(() => expect(first.result.current.loading).toBe(false));
+    first.unmount();
+    const second = renderHook(() => usePdfExtensions('p1'));
+    expect(second.result.current.loading).toBe(true);
+    await waitFor(() => expect(second.result.current.loading).toBe(false));
+    expect(mockGet).toHaveBeenCalledTimes(2);
+  });
 });

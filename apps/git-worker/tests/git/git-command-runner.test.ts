@@ -336,14 +336,15 @@ describe('RealGitCommandRunner.merge', () => {
     expect(result.value.changes).toEqual(
       expect.arrayContaining([
         { type: 'added', path: 'added.adoc', content: Buffer.from('brand new\n'), mimeType: 'text/asciidoc' },
-        { type: 'modified', path: 'to-modify.adoc', content: Buffer.from('v2\n'), mimeType: 'text/asciidoc' },
-        { type: 'removed', path: 'to-remove.adoc' },
+        { type: 'modified', path: 'to-modify.adoc', content: Buffer.from('v2\n'), mimeType: 'text/asciidoc', base: Buffer.from('v1\n') },
+        { type: 'removed', path: 'to-remove.adoc', base: Buffer.from('bye\n') },
         {
           type: 'renamed',
           fromPath: 'old-name.adoc',
           toPath: 'new-name.adoc',
           content: Buffer.from('one\ntwo\nthree\nfour\nfive\n'),
           mimeType: 'text/asciidoc',
+          base: Buffer.from('one\ntwo\nthree\nfour\nfive\n'),
         },
       ]),
     );
@@ -570,13 +571,17 @@ describe('RealGitCommandRunner.merge', () => {
 
     expect(await conflictStageStore.readSnapshot(OPERATION_ID)).toEqual({
       success: true,
-      value: { preOpHead, branch: 'main' },
+      value: {
+        preOpHead,
+        branch: 'main',
+        result: { headCommit: result.value.headCommit, contentTree: await readReference(cwd, 'HEAD^{tree}') },
+      },
     });
     // No conflict occurred: nothing was captured for any path.
     expect(await conflictStageStore.readStages(OPERATION_ID, 'base.adoc')).toEqual({ success: true, value: null });
   });
 
-  it('hard-fails when a present "ours" (:2:) stage cannot be read, rather than misrecording it as a deletion', async () => {
+  it('hard-fails when a present "ours" side cannot be read, rather than misrecording it as a deletion', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440088');
     const { cwd, remotePath } = await setupProjectWithTracking(projectId.value, async (tree) => {
       await writeFile(path.join(tree, 'doc.adoc'), 'base line\n');
@@ -589,20 +594,21 @@ describe('RealGitCommandRunner.merge', () => {
     const conflictStageStore = await createTemporaryConflictStageStore();
     const runner = new RealGitCommandRunner(path.dirname(cwd), [], undefined, conflictStageStore);
 
-    // A shim that forces `git show :2:doc.adoc` (the "ours" stage) to exit non-zero, delegating every
-    // other invocation to the real `git`. This is a real modify/modify conflict — `git ls-files -u`
-    // (not shimmed) still reports that stage 2 EXISTS — so the failed read is a genuine error, NOT a
-    // deletion. Capture must surface it as a failure, never silently record "ours" as deleted (which
-    // a later resolution would honor by dropping the file the user meant to keep). Absence of a stage
-    // is decided by ls-files, never by a swallowed read failure. (A true modify/delete, where the
-    // stage really is absent, is covered in merge-conflict-stage.test.ts.)
+    // A shim that forces reading the blob of the "ours" side to exit non-zero, delegating every other
+    // invocation to the real `git`. This is a real modify/modify conflict — the merge (not shimmed)
+    // still reports that the side EXISTS — so the failed read is a genuine error, NOT a deletion.
+    // Capture must surface it as a failure, never silently record "ours" as deleted (which a later
+    // resolution would honor by dropping the file the user meant to keep). (A true modify/delete, where
+    // the side really is absent, is covered in merge-conflict-stage.test.ts.)
+    await writeFile(path.join(cwd, 'doc.adoc'), 'local line\n');
+    const { stdout: oursBlob } = await execFile('git', ['hash-object', 'doc.adoc'], { cwd });
     const { stdout: realGitPath } = await execFile('sh', ['-c', 'command -v git']);
     const shimDirectory = await createTestTemporaryDirectory('git-worker-test-show-failure-shim-');
     const shimPath = path.join(shimDirectory, 'git');
     const shimScript = [
       '#!/bin/sh',
       'case "$*" in',
-      '  *":2:doc.adoc"*) exit 17 ;;',
+      `  *cat-file*${oursBlob.trim()}*) exit 17 ;;`,
       'esac',
       `exec "${realGitPath.trim()}" "$@"`,
       '',
@@ -749,8 +755,8 @@ describe('RealGitCommandRunner.resolveMerge', () => {
     const byPath = new Map(
       resolved.value.changes.map((change) => [change.type === 'renamed' ? change.toPath : change.path, change]),
     );
-    expect(byPath.get('doc.adoc')).toEqual({ type: 'modified', path: 'doc.adoc', content: Buffer.from('remote line\n'), mimeType: 'text/asciidoc' });
-    expect(byPath.get('mix.adoc')).toEqual({ type: 'modified', path: 'mix.adoc', content: Buffer.from('merged mix\n'), mimeType: 'text/asciidoc' });
+    expect(byPath.get('doc.adoc')).toEqual({ type: 'modified', path: 'doc.adoc', content: Buffer.from('remote line\n'), mimeType: 'text/asciidoc', base: Buffer.from('local line\n') });
+    expect(byPath.get('mix.adoc')).toEqual({ type: 'modified', path: 'mix.adoc', content: Buffer.from('merged mix\n'), mimeType: 'text/asciidoc', base: Buffer.from('local mix\n') });
     expect(byPath.get('remote-only.adoc')).toEqual({ type: 'added', path: 'remote-only.adoc', content: Buffer.from('from remote\n'), mimeType: 'text/asciidoc' });
     expect(byPath.has('keep.adoc')).toBe(false);
 
@@ -832,7 +838,11 @@ describe('RealGitCommandRunner.restoreToSnapshot', () => {
     await commitAll(cwd, 'landed pull');
 
     const conflictStageStore = await createTemporaryConflictStageStore();
-    await conflictStageStore.writeSnapshot(OPERATION_ID, { preOpHead, branch: 'main' });
+    await conflictStageStore.writeSnapshot(OPERATION_ID, {
+      preOpHead,
+      branch: 'main',
+      result: { headCommit: await readReference(cwd, 'HEAD'), contentTree: await readReference(cwd, 'HEAD^{tree}') },
+    });
     const runner = new RealGitCommandRunner(path.dirname(cwd), [], undefined, conflictStageStore);
 
     const result = await runner.restoreToSnapshot(projectId, { operationId: OPERATION_ID });
@@ -847,8 +857,8 @@ describe('RealGitCommandRunner.restoreToSnapshot', () => {
     // The reversal set: the tree after the reset compared against the tree right before it.
     expect(result.value.changes).toEqual(
       expect.arrayContaining([
-        { type: 'modified', path: 'a.adoc', content: Buffer.from('original\n'), mimeType: 'text/asciidoc' },
-        { type: 'removed', path: 'b.adoc' },
+        { type: 'modified', path: 'a.adoc', content: Buffer.from('original\n'), mimeType: 'text/asciidoc', base: Buffer.from('pulled\n') },
+        { type: 'removed', path: 'b.adoc', base: Buffer.from('added by the pull\n') },
       ]),
     );
   });
@@ -879,6 +889,7 @@ describe('RealGitCommandRunner.restoreToSnapshot', () => {
     await conflictStageStore.writeSnapshot(OPERATION_ID, {
       preOpHead: '0123456789abcdef0123456789abcdef01234567',
       branch: 'main',
+      result: { headCommit: await readReference(cwd, 'HEAD'), contentTree: await readReference(cwd, 'HEAD^{tree}') },
     });
     const runner = new RealGitCommandRunner(path.dirname(cwd), [], undefined, conflictStageStore);
 
@@ -2598,7 +2609,7 @@ describe('RealGitCommandRunner.discardChanges', () => {
     if (!result.success) throw new Error('expected success');
     expect(await readFile(path.join(cwd, 'tracked.adoc'), 'utf8')).toBe('head content\n');
     expect(result.value).toEqual([
-      { type: 'modified', path: 'tracked.adoc', content: Buffer.from('head content\n'), mimeType: 'text/asciidoc' },
+      { type: 'modified', path: 'tracked.adoc', content: Buffer.from('head content\n'), mimeType: 'text/asciidoc', base: Buffer.from('edited content\n') },
     ]);
   });
 
@@ -2613,7 +2624,7 @@ describe('RealGitCommandRunner.discardChanges', () => {
     const runner = new RealGitCommandRunner(storageRoot);
     const result = await runner.discardChanges(projectId, { paths: ['new-untracked.adoc'] });
 
-    expect(result).toEqual({ success: true, value: [{ type: 'removed', path: 'new-untracked.adoc' }] });
+    expect(result).toEqual({ success: true, value: [{ type: 'removed', path: 'new-untracked.adoc', base: Buffer.from('brand new\n') }] });
     await expect(stat(path.join(cwd, 'new-untracked.adoc'))).rejects.toThrow();
     // The tracked sibling, not requested, is untouched.
     expect(await readFile(path.join(cwd, 'tracked.adoc'), 'utf8')).toBe('kept\n');
@@ -2636,7 +2647,7 @@ describe('RealGitCommandRunner.discardChanges', () => {
     if (!result.success) throw new Error('expected success');
     expect(await readFile(path.join(cwd, 'a.adoc'), 'utf8')).toBe('v1\n');
     expect(result.value).toEqual([
-      { type: 'modified', path: 'a.adoc', content: Buffer.from('v1\n'), mimeType: 'text/asciidoc' },
+      { type: 'modified', path: 'a.adoc', content: Buffer.from('v1\n'), mimeType: 'text/asciidoc', base: Buffer.from('v2\n') },
     ]);
   });
 
@@ -3476,6 +3487,9 @@ describe('RealGitCommandRunner.resolveMerge failures', () => {
     const store = await createTemporaryConflictStageStore();
 
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, store);
+    const paused = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
+    expect(paused).toMatchObject({ success: true, value: { status: 'conflicted' } });
+
     const result = await runner.resolveMerge(projectId, {
       author: COMMIT_AUTHOR,
       branch: 'main',
@@ -3695,7 +3709,7 @@ describe('RealGitCommandRunner against unexpected git behavior', () => {
     const runner = new RealGitCommandRunner(storageRoot);
 
     const result = await withScriptedGit(
-      [{ match: 'diff --numstat -z', stdout: 'unusable-record\0-\t-\tbase.adoc\0' }],
+      [{ match: 'diff --numstat --no-renames -z', stdout: 'unusable-record\0-\t-\tbase.adoc\0' }],
       async () => runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID }),
     );
 

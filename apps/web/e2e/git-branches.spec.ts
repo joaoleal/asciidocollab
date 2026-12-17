@@ -71,7 +71,7 @@ test.describe('Git branches — a comment degrades across a checkout that drops 
     await expect(card).toBeVisible({ timeout: 10_000 });
 
     // Switch to the sibling branch — the doc stays open throughout, so its live editing session is
-    // what the checkout's "open_files_need_confirm" refusal (and BranchSwitchDialog's "Switch anyway")
+    // what the checkout's "open_files_need_confirm" refusal (and BranchSwitchDialog's "Switch")
     // reacts to, and what lets the client re-resolve the comment's anchor once the content changes.
     await switchBranchViaUi(page, siblingBranch);
     await expect(page.locator('.cm-editor .cm-content')).not.toContainText(PASSAGE, { timeout: 30_000 });

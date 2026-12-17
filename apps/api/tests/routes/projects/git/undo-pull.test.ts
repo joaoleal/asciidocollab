@@ -17,10 +17,13 @@ interface HarnessOptions {
   role?: string | null;
   clientResult?: unknown;
   clientError?: Error;
+  /** Whether the project's other writes land in time. */
+  writesSettle?: boolean;
 }
 
 function buildHarness(options: HarnessOptions = {}) {
-  const { role = 'editor', clientResult = { ok: true, data: { operationId: 'op-1', headCommit: 'abc123' } }, clientError } = options;
+  const { role = 'editor', clientResult = { ok: true, data: { operationId: 'op-1', headCommit: 'abc123' } }, clientError, writesSettle = true } = options;
+  const settledWrites = jest.fn(async () => writesSettle);
 
   const undoPull = jest.fn(async () => {
     if (clientError) throw clientError;
@@ -41,6 +44,7 @@ function buildHarness(options: HarnessOptions = {}) {
       },
       auditLog: { save: auditSave },
     } as never);
+    app.decorate('contentWrites', { settled: settledWrites });
     app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { undoPull } } as never);
     await app.register(gitUndoPullRoutes);
@@ -51,8 +55,8 @@ function buildHarness(options: HarnessOptions = {}) {
   return { build, undoPull, auditSave, emit };
 }
 
-function postUndo(app: FastifyInstance, projectId: string) {
-  return app.inject({ method: 'POST', url: `/api/projects/${projectId}/git/undo-pull`, payload: {} });
+function postUndo(app: FastifyInstance, projectId: string, payload: Record<string, unknown> = {}) {
+  return app.inject({ method: 'POST', url: `/api/projects/${projectId}/git/undo-pull`, payload });
 }
 
 describe('POST /projects/:projectId/git/undo-pull', () => {
@@ -144,6 +148,7 @@ describe('POST /projects/:projectId/git/undo-pull', () => {
       projectMember: { findByCompositeKey: jest.fn(async () => ({ role: { value: 'editor' } })) },
       auditLog: { save: auditSave },
     } as never);
+    app.decorate('contentWrites', { settled: async () => true });
     app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { undoPull } } as never);
     await app.register(gitUndoPullRoutes);
@@ -167,6 +172,70 @@ describe('POST /projects/:projectId/git/undo-pull', () => {
     expect(response.statusCode).toBe(500);
     expect(response.json().error.code).toBe('INTERNAL_ERROR');
 
+    await app.close();
+  });
+
+  it('answers 409 with the commits and files at stake when work was done since', async () => {
+    const since = {
+      reason: 'commits',
+      commits: [{ hash: 'abc', authorName: 'Rita', subject: 'Later work' }],
+      commitCount: 1,
+      paths: ['a.adoc'],
+      pathCount: 1,
+    };
+    const { build, emit } = buildHarness({ clientResult: { ok: false, error: 'ChangedSinceOperationError', since } });
+    const app = await build();
+
+    const response = await postUndo(app, PROJECT_ID);
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({
+      error: { code: 'changed_since_operation', message: expect.any(String), details: since },
+    });
+    expect(emit).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('answers the same refusal without details when the worker named none', async () => {
+    const { build } = buildHarness({ clientResult: { ok: false, error: 'ChangedSinceOperationError' } });
+    const app = await build();
+    const response = await postUndo(app, PROJECT_ID);
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error).not.toHaveProperty('details');
+    await app.close();
+  });
+
+  it('passes on which operation the user means, and rejects one that is no id', async () => {
+    const { build, undoPull } = buildHarness();
+    const app = await build();
+    const operationId = '550e8400-e29b-41d4-a716-446655440003';
+
+    const named = await postUndo(app, PROJECT_ID, { operationId });
+    const malformed = await postUndo(app, PROJECT_ID, { operationId: 'latest' });
+
+    expect(named.statusCode).toBe(202);
+    expect(malformed.statusCode).toBe(400);
+    expect(undoPull.mock.calls).toEqual([[{ projectId: PROJECT_ID, actorId: ACTOR_ID, operationId }]]);
+    await app.close();
+  });
+
+  it('answers 409 without undoing anything while files are still being written', async () => {
+    const { build, undoPull } = buildHarness({ writesSettle: false });
+    const app = await build();
+
+    const response = await postUndo(app, PROJECT_ID);
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error.code).toBe('changes_not_settled');
+    expect(undoPull).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('answers 404 for a project with no repository', async () => {
+    const { build } = buildHarness({ clientResult: { ok: false, error: 'RepositoryNotConnectedError' } });
+    const app = await build();
+    const response = await postUndo(app, PROJECT_ID);
+    expect(response.statusCode).toBe(404);
     await app.close();
   });
 });

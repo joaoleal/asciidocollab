@@ -1,5 +1,7 @@
 'use client';
 
+import type { ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
 import type { ConnectionState } from '@/hooks/use-collab-document';
 
 interface EditorBannersProperties {
@@ -10,6 +12,8 @@ interface EditorBannersProperties {
   onDiscardDraft: () => void;
   /** Collaboration connection state, when on the collab path; drives the status banner. */
   connectionState?: ConnectionState;
+  /** What the banner of a `refused` connection says: why, and when editing returns. */
+  refusalNotice?: ReactNode;
   /** True when the editor is read-only because the user is an observer. */
   readOnly?: boolean;
   /** True when this text document has no collaborative backing and is therefore read-only. */
@@ -23,8 +27,13 @@ const INFO_CLASS =
 const WARNING_CLASS =
   'px-3 py-1 text-xs border-b flex items-center gap-2 bg-[hsl(var(--warning-bg))] border-[hsl(var(--warning-border))] text-[hsl(var(--warning))]';
 
+type ConnectionBannerProperties = Pick<
+  EditorBannersProperties,
+  'connectionState' | 'refusalNotice' | 'readOnly' | 'collabUnavailable'
+>;
+
 /** The collaboration connection/read-only status strip, or null when nothing to show. */
-function ConnectionBanner({ connectionState, readOnly, collabUnavailable }: { connectionState?: ConnectionState; readOnly?: boolean; collabUnavailable?: boolean }) {
+export function ConnectionBanner({ connectionState, refusalNotice, readOnly, collabUnavailable }: ConnectionBannerProperties) {
   if (collabUnavailable) {
     return (
       <div role="status" data-testid="collab-banner-unavailable" className={WARNING_CLASS}>
@@ -32,10 +41,17 @@ function ConnectionBanner({ connectionState, readOnly, collabUnavailable }: { co
       </div>
     );
   }
+  if (connectionState === 'refused') {
+    return (
+      <div role="status" data-testid="collab-banner-refused" className={WARNING_CLASS}>
+        {refusalNotice ?? <span>This file is read-only for now. Editing returns by itself.</span>}
+      </div>
+    );
+  }
   if (connectionState === 'offline') {
     return (
       <div role="status" data-testid="collab-banner-offline" className={WARNING_CLASS}>
-        <span>Editing is unavailable — the collaboration server can’t be reached. This file is read-only; no changes will be lost.</span>
+        <span>Editing is unavailable — the collaboration server can’t be reached. This file is read-only; the page keeps trying, and editing returns by itself.</span>
       </div>
     );
   }
@@ -72,13 +88,14 @@ export function EditorBanners({
   onRestoreDraft,
   onDiscardDraft,
   connectionState,
+  refusalNotice,
   readOnly,
   collabUnavailable,
   blameError,
 }: EditorBannersProperties) {
   return (
     <>
-      <ConnectionBanner connectionState={connectionState} readOnly={readOnly} collabUnavailable={collabUnavailable} />
+      <ConnectionBanner connectionState={connectionState} refusalNotice={refusalNotice} readOnly={readOnly} collabUnavailable={collabUnavailable} />
       {blameError && (
         <div role="status" data-testid="blame-error-banner" className={WARNING_CLASS}>
           <span>{blameError}</span>
@@ -87,14 +104,14 @@ export function EditorBanners({
       {externalChange && (
         <div role="status" className={WARNING_CLASS}>
           <span>This file was updated externally.</span>
-          <button type="button" className="underline" onClick={onDismissExternalChange}>Dismiss</button>
+          <Button size="compact" variant="outline" onClick={onDismissExternalChange}>Dismiss</Button>
         </div>
       )}
       {draftContent !== null && (
         <div role="status" className={INFO_CLASS}>
           <span>An unsaved draft was recovered.</span>
-          <button type="button" className="underline" onClick={onRestoreDraft}>Restore</button>
-          <button type="button" className="underline" onClick={onDiscardDraft}>Discard</button>
+          <Button size="compact" variant="outline" tooltip="Puts the unsaved draft back into the editor" onClick={onRestoreDraft}>Restore</Button>
+          <Button size="compact" variant="outline" tooltip="Deletes the unsaved draft" onClick={onDiscardDraft}>Discard</Button>
         </div>
       )}
     </>

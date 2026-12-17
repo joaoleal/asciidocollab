@@ -195,7 +195,7 @@ async function recordFinishedOperations(
   gitOperationRepository: InMemoryGitOperationRepository,
   projectId: ProjectId,
   kind: 'FETCH' | 'PUSH',
-  finalState: 'SUCCEEDED' | 'FAILED',
+  finalState: 'SUCCEEDED' | 'FAILED' | 'ABORTED',
   count: number,
 ): Promise<void> {
   for (let attempt = 0; attempt < count; attempt += 1) {
@@ -618,6 +618,21 @@ describe('remote-refresh scheduler', () => {
       // … but never two FETCHes closer together than the interval (less the clock-skew allowance).
       const gaps = createdAt.slice(1).map((time, index) => time - createdAt[index]);
       expect(Math.min(...gaps)).toBeGreaterThanOrEqual(intervalMs * 0.9);
+    });
+
+    it('does not count a refresh that was withdrawn from the queue, so the next sweep asks again', async () => {
+      const harness = buildScheduler({ intervalMs: 1000 });
+      const repo = makeRepo();
+      await harness.connect(repo);
+      // A member's commit took the waiting refresh out of the queue a moment ago.
+      await recordFinishedOperations(harness.gitOperationRepository, repo.projectId, 'FETCH', 'ABORTED', 1);
+
+      harness.scheduler.start();
+      try {
+        await waitUntil(async () => (await activeKind(harness.gitOperationRepository, repo.projectId)) === 'FETCH');
+      } finally {
+        await harness.scheduler.stop();
+      }
     });
 
     it('lets a FETCH a member just asked for stand in for the next background one', async () => {

@@ -31,6 +31,8 @@ export interface ListConflictsResult {
    * actions for it from the first answer instead of waiting on a separate activity read.
    */
   readonly operationKind: GitOperationKind;
+  /** The branch a paused switch is going to (the project stays on its own meanwhile); null for a pull. */
+  readonly targetBranch: string | null;
   /** Every conflicting file, in the order they were recorded. */
   readonly files: readonly ConflictSummary[];
 }
@@ -64,6 +66,7 @@ export class ListConflictsUseCase {
       value: {
         operationId: operation.id,
         operationKind: operation.kind,
+        targetBranch: operation.kind === 'BRANCH_SWITCH' ? operation.branch : null,
         files: conflicts.map((conflict) => ({
           path: conflict.path,
           isBinary: conflict.isBinary,

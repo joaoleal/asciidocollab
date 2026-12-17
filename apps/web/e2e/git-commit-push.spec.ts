@@ -72,9 +72,10 @@ test.describe('Git commit and push — staged changes land on the remote and the
     // Immediately after initialize the working tree is clean — nothing new to commit yet, so the
     // header's Commit (the primary action of a clean, in-sync repository) cannot even be clicked, and
     // its tooltip says why. The dialog is never reached.
-    const commitButton = page.getByRole('button', { name: 'Commit…', exact: true });
+    const commitButton = page.getByRole('button', { name: 'Commit', exact: true });
     await expect(commitButton).toBeDisabled({ timeout: 15_000 });
-    await expect(page.locator('span[title^="Nothing to commit"]').filter({ has: commitButton })).toBeVisible();
+    await commitButton.hover();
+    await expect(page.getByRole('tooltip')).toHaveText(/^Nothing to commit/);
     await expect(page.getByRole('dialog').filter({ has: page.getByText('Commit changes') })).toHaveCount(0);
   });
 });

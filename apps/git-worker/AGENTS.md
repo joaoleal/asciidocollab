@@ -1,0 +1,141 @@
+# Git repository sync: architecture notes
+
+Loaded when an agent reads files under `apps/git-worker/`. The git routes in `apps/api`, the git
+use cases in `packages/domain`, the git persistence in `packages/infrastructure` and the git
+components in `apps/web` point here, so this is the single place these decisions live.
+
+**Git repository sync (`apps/git-worker`):** A dedicated delivery app is the **only** process that ever shells out to
+`git`/`git-lfs`, and — with the deployer's network-layer egress allowlist around it — the only one that talks to a
+remote. It works two ways at once: it **polls the `GitOperation` work queue** for the long, content-touching
+operations (import, initialize, pull, push, branch switch), running at most one per project with a heartbeat so a
+crashed worker's op is reclaimed rather than stuck; and it **serves an internal RPC endpoint** (
+`src/internal-git-server.ts`) that `apps/api` calls for the short synchronous ops (status, stage/unstage, commit,
+connect, list branches, history, diff, blame, conflict resolution, pull/push previews). Credentials are decrypted only
+inside this process, at job time, and handed to `git` out-of-band via `GIT_ASKPASS` — never a CLI argument, a remote
+URL, `.git/config`, or a log line. Every invocation goes through `src/git/run-git-command.ts`, which pins a secure
+global `-c` config (no cross-host HTTP redirects, a closed protocol allowlist, cleared credential helpers,
+`core.symlinks=false`). Git sync is **not** in `docker/docker-compose.prod.yml` — self-hosters add the service
+themselves (`docker/git-worker-egress-policy.md`).
+
+**Live remote updates = provider webhooks, polling as fallback:** the worker registers a push
+webhook per connected repository (only it may call a provider API: `src/webhooks/provider-api-client.ts`
+applies the remote allowlist, the SSRF check on the API host, no redirects, a timeout). Per-provider
+behaviour is one `ProviderWebhookApi` description each (`src/webhooks/provider-webhook-apis.ts`) on
+the worker side and one `WebhookProviderAdapter` (verifier + parser) each in
+`packages/infrastructure/src/services/git-webhooks/`. Add a provider there, not with a switch.
+Registration is reconciled on every scheduler sweep (`EnsureRepositoryWebhookUseCase`); the id and
+encrypted secret are saved **before** the provider call so an immediate ping verifies. It runs under
+a claim on the webhook row (single-flight across workers) and adopts an existing hook with our
+callback URL before creating one. Deleting a project records a `GitWebhookDeregistration` tombstone
+first; the worker's sweep deletes the provider hook later, so deletion never waits on a provider.
+`ACTIVE` hooks are re-checked with a provider GET (`hook_missing` re-registers). The public
+`POST /api/git/webhooks/:provider/:webhookId` verifies the raw body (never re-serialize it: the HMAC
+covers the exact bytes), answers one uniform `401` for every refusal, and only **records**
+`refreshRequestedAt`; the scheduler turns that into one coalesced FETCH on its next sweep. Do not
+enqueue from the API, because the request would be lost while the project is busy. An `ACTIVE`
+webhook moves the repository to the safety-net interval. Webhooks stay off until the worker's
+`ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` is set. Provider calls use Node `fetch`, which ignores
+`HTTPS_PROXY` without `NODE_USE_ENV_PROXY=1` (`docker/git-worker-egress-policy.md`). Guided OAuth
+asks for the webhook-management scope by default so OAuth connections get webhooks too; the
+per-provider defaults (git scopes and webhook scopes listed apart) are `GIT_OAUTH_PROVIDER_DEFAULTS`
+in `apps/api/src/config/schema-git.ts` — GitHub's `repo` already covers hooks, GitLab adds `api`,
+Bitbucket Cloud adds `webhook`.
+
+**Git single-flight = project write-lock:** At most one *active* `GitOperation` may exist per project. Enforced by a
+partial `UNIQUE` index on `projectId` scoped to the non-terminal states (`QUEUED`/`RUNNING`/`AWAITING_CONFLICT`) —
+hand-authored raw SQL because Prisma 7's DSL cannot express a partial unique index, and invisible to the migration-drift
+gate by design (see `packages/infrastructure/src/persistence/git/git-operation-active-op-unique-index.sql`; do not "fix"
+it into the schema DSL). `PrismaGitOperationRepository#withGuard` backstops synchronous callers (which hold no
+`GitOperation` row) with a per-project **lease row** in `GitProjectLock` (`PrismaGitProjectLock`, PK `projectId`) held
+for the whole guarded action; `enqueue` takes the same lease around its insert, so neither a second guard nor a queued op
+can start meanwhile, from any process. The lease is typed Prisma only (insert = acquire, PK conflict = busy, conditional
+`updateMany` = renew / take over an expired lease, conditional `deleteMany` = release) and holds **no DB transaction**
+while the action does git/network work; a crashed holder blocks its project for one lease lifetime (30 s default),
+renewed every 5 s while the action runs. Never guard by locking a ROW the action may write (the old `SERIALIZABLE`
+`GitRepository` "self-touch" did, and every action that wrote that row — disconnect, undo — deadlocked on its own guard
+until Prisma's 30 s P2028), and don't bring back the advisory lock that replaced it: it needed raw SQL the architecture
+constitution only allows for `claimNextQueued`, and it held a transaction open for the whole action. A "guard"
+`GitOperation` row was evaluated and rejected: it needs a kind and a `triggeredByUserId` the guard has no value for, and
+it would surface through `findActiveOperation` (the web's git-activity read) and the stale-`RUNNING` reclaim in
+`claimNextQueued`. The state machine (single source of truth: `GIT_OPERATION_LEGAL_TRANSITIONS` in the domain port) is
+`QUEUED → RUNNING → {SUCCEEDED, FAILED, ABORTED, AWAITING_CONFLICT}`, and `AWAITING_CONFLICT → RUNNING`;
+`QUEUED → RUNNING` is `claimNextQueued`'s job, not `transition`'s, and a queued `FETCH` can go straight to `ABORTED`
+through `withdrawQueuedFetch`.
+
+**Always-revertible, never-lossy sync (the feature's core invariant):** Only **pull** and **branch switch** replay
+other changes over the user's work, so only they can conflict. The working tree is the live content store: **nothing
+may reset or clean it**, and no git action may destroy work its user has not been shown.
+
+- **While a conflict waits, the project is untouched.** An `AWAITING_CONFLICT` operation leaves the source branch,
+  files, staging and open documents exactly as they were, and only captures the conflicting versions. The operation
+  stays active, so the project stays write-locked until it is completed or aborted. That lock is a product decision;
+  do not lift it.
+- **The result is known before any file changes.** Completing merges in git's object database
+  (`src/git/combined-merge.ts`), records the finished result in the snapshot, and only then lands it
+  (`operation-landing.ts`, `content-landing.ts`). Landing replaces only files that still hold a known version;
+  anything else is someone's later edit and stays.
+- **Crash recovery runs first.** `PullChangesUseCase` and `SwitchBranchUseCase` call `finishInterrupted` before
+  anything that can fail: a recorded result is finished, anything else is taken back.
+- **The user's index is never scratch space.** Stage into a throwaway copy (`withIndexCopy`, `content-trees.ts`), so
+  what was staged and what was not survives.
+- **An answer applies only to the conflict it was given for.** If a file changed since, completing is refused with
+  `409 conflicts_reopened` and the new conflicts are shown.
+- **Undo is refused after any later work.** A clean pull or switch records the state it left; `UndoPullUseCase` names
+  the operation it undoes and answers `409 changed_since_operation`, listing what changed (`later-work.ts`). There is
+  no "undo anyway".
+- **Discard destroys only what was shown.** `GET .../git/discard-preview` returns the complete list and a fingerprint;
+  the discard request carries that fingerprint, and a mismatch is `409 changes_outdated`. The check runs under the
+  project guard, never only in the browser. The UI half of this rule is in `apps/web/src/components/AGENTS.md`.
+
+- **Typing while git works survives.** With each changed file the worker sends the text git started from (`base`), and
+  collab applies only the difference to the live document (`apps/collab/src/carry-over.ts`). A file git would remove is
+  kept if someone typed in it.
+
+Shelved work is pinned under **`refs/adc/undo/<operationId>`** (`src/git/backup-references.ts`), so it survives
+`git gc`. One undo point is kept per project: `MergeConflictOps` prunes the others as it pins a new one, and
+`UndoReferenceSweeper` reclaims what a crash left behind. Conflict blobs and snapshots live under
+`ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT`, which **must be a sibling of the project working trees, never inside one**: a
+pull or switch would stage them and an import would delete them. The per-job scrub (`recoverInterruptedGitState`,
+`working-tree.ts`) only removes stale locks and aborts a crashed merge or stash-pop.
+
+**The queue:** one worker runs up to `ASCIIDOCOLLAB_GIT_WORKER_MAX_CONCURRENT_OPERATIONS` operations at once, each for
+a different project and each with its own heartbeat. A member's action does not wait for a background refresh that has
+not started: the queued `FETCH` is withdrawn (`BackgroundFetchYieldingGitOperationRepository`) and the scheduler queues
+the next one.
+
+**Git never prompts:** every child process gets `forbidPrompts()` (`run-git-command.ts`), or git-lfs opens a password
+dialog on the machine's desktop. Switch downloads the target's large files first, because a checkout runs without a
+credential.
+
+**Live updates:** the worker writes file nodes in its own process, so the API never hears about them. The API's
+`src/plugins/git-operation-watcher.ts` reads the rows of queued pulls and switches, and sends `tree-changed` and
+`git-state-changed` on the project's event stream; routes that change git state synchronously send them directly. The
+watcher and the bus are per API process.
+
+**Git providers are strategies, not switches:** everything provider-specific sits behind one per-provider object
+— the domain's `GitProviderStrategy` (`value-objects/project/git-provider-strategies.ts`: display name, the
+username git sends, whether an account username is accepted) and the web's presentation descriptor
+(`apps/web/src/lib/git/git-provider-descriptors.ts`: label, icon, URL placeholder, token guide, token kinds —
+the "Token type" choice and which kind needs the owner's username — remote-URL shape check, URL auto-detection). `bitbucket` is Bitbucket Cloud (kept for existing rows); `bitbucket-datacenter` is
+self-hosted Data Center, whose personal HTTP access tokens need the owner's username
+(`GitCredential.accountUsername`) — every other token authenticates with a fixed username. Add a provider (or a
+per-provider capability such as webhooks) there, never as a new `switch` on the provider name. Every git
+dialog shows request-level errors in ONE place, `components/git/git-dialog-error.tsx`, directly above its
+action buttons (the rule is written there); a field's own problem stays beside the field. Prisma's enum
+spelling is mapped explicitly in `persistence/git/git-provider-column.ts`.
+
+**Data Center server per connection:** a `bitbucket-datacenter` connection's server is DERIVED from
+its remote URL — everything before `/scm/PROJECT/repo` (`serverUrlFor(remoteUrl)` →
+`dataCenterServerUrlFromRemoteUrl`); no request carries a server URL. It is stored as
+`GitCredential.serverUrl`. The API reads `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS` too, for
+`GET /api/git/providers`, so the web offers Data Center as unavailable before anything is typed. The worker reaches it without the egress allowlist
+only through `apps/git-worker/src/git/remote-egress-guard.ts`, which re-validates the stored value,
+resolves once, refuses loopback/link-local/metadata/multicast/reserved and admin deny CIDRs
+(`classifyUserServerAddress` in `egress-allowlist.ts`), probes the unauthenticated
+`/rest/api/1.0/application-properties` (`bitbucket-server-probe.ts`), and pins the vetted address
+(git `http.curloptResolve`; git-lfs, which ignores that, through the loopback CONNECT proxy in
+`pinned-connect-proxy.ts` handed over as `http.proxy`; REST through `pinned-https.ts`). Every git call
+that carries a credential must pass the pin config the guard returns: drop it and DNS rebinding is
+open again. The admin switch is
+`ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS`, and the residual risk is written up in `CONFIGURATION.md`.
+

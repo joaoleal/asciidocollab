@@ -20,6 +20,8 @@ interface HeaderFit {
   headerOverflow: number;
   pageOverflow: number;
   clipped: string[];
+  // Every height a header button has; one button that differs shows up as a second entry.
+  heights: number[];
 }
 
 /** Measures the header: its own overflow, the page's, and every control not wholly inside it. */
@@ -29,9 +31,11 @@ async function measureHeader(page: Page): Promise<HeaderFit> {
   return header.evaluate((element) => {
     const box = element.getBoundingClientRect();
     const clipped: string[] = [];
+    const heights = new Set<number>();
     for (const control of element.querySelectorAll('button, a, [role="button"]')) {
       const rect = control.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) continue;
+      heights.add(Math.round(rect.height * 10) / 10);
       if (rect.left < box.left - 1 || rect.right > box.right + 1 || rect.right > window.innerWidth + 1) {
         clipped.push(control.getAttribute('aria-label') ?? control.textContent?.trim() ?? control.tagName);
       }
@@ -40,6 +44,7 @@ async function measureHeader(page: Page): Promise<HeaderFit> {
       headerOverflow: element.scrollWidth - element.clientWidth,
       pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
       clipped,
+      heights: [...heights],
     };
   });
 }
@@ -50,6 +55,7 @@ async function expectHeaderFits(page: Page): Promise<void> {
     // Let layout settle after the resize before measuring.
     await expect(async () => {
       const fit = await measureHeader(page);
+      expect(fit.heights, `heights of the header's buttons at ${width}px`).toHaveLength(1);
       expect(fit.clipped, `controls outside the header at ${width}px`).toEqual([]);
       expect(fit.headerOverflow, `header overflow at ${width}px`).toBeLessThanOrEqual(0);
       expect(fit.pageOverflow, `page overflow at ${width}px`).toBeLessThanOrEqual(0);
@@ -97,5 +103,20 @@ test.describe('Editor header fits at 1280 and 1440 px', () => {
     await expect(page.getByRole('group', { name: 'Git' })).toBeVisible({ timeout: 20_000 });
 
     await expectHeaderFits(page);
+
+    // A conflicted repository: its one required action keeps its words, however narrow the window.
+    await page.route(/\/git\/status(\?|$)/, async (route) => {
+      const response = await route.fetch();
+      const answer = await response.json();
+      Object.assign(answer.data ?? answer, { syncStatus: 'CONFLICTED' });
+      await route.fulfill({ response, json: answer });
+    });
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Resolve conflicts' })).toBeVisible({ timeout: 20_000 });
+    await expectHeaderFits(page);
+    for (const width of WIDTHS) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(page.getByText('Resolve conflicts')).toBeVisible();
+    }
   });
 });

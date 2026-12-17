@@ -7,7 +7,7 @@ import { DragDropZone } from './drag-drop-zone';
 import { FindPanel } from './find-panel';
 import { MoveConfirmationDialog } from './move-confirmation-dialog';
 import { moveFileNode, renameFileNode } from '@/lib/api/file-tree';
-import { Button } from '@/components/ui/button';
+import { Button, IconButton } from '@/components/ui/button';
 import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
 import { useKeyBindings } from '@/hooks/use-key-bindings';
 import { useFileTreeKeyHandler } from '@/hooks/use-file-tree-key-handler';
@@ -528,17 +528,15 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
             </span>
           )}
           {onCollapse && (
-            <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="collapse sidebar" onClick={onCollapse}>
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
+            <IconButton size="compact" label="collapse sidebar" tooltip="Hide the file tree" icon={<ChevronLeft />} onClick={onCollapse} />
           )}
         </div>
       </div>
 
       {fetchError && (
         <div className="p-4 text-sm text-muted-foreground">
-          <p>Failed to load files.</p>
-          <button onClick={fetchTree} className="underline" aria-label="retry">Retry</button>
+          <p className="mb-2">Failed to load files.</p>
+          <Button size="compact" variant="outline" onClick={() => void fetchTree()} aria-label="retry">Retry</Button>
         </div>
       )}
 
@@ -572,7 +570,7 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
           {operationError && (
             <div role="alert" className="flex items-center justify-between px-2 py-1 text-xs text-destructive border-b bg-destructive/10">
               <span>{operationError}</span>
-              <button onClick={() => setOperationError(null)} aria-label="dismiss error" className="ml-2 underline">Dismiss</button>
+              <Button size="compact" variant="outline" onClick={() => setOperationError(null)} aria-label="dismiss error">Dismiss</Button>
             </div>
           )}
           <DragDropZone targetFolderId={tree.id} projectId={projectId} onComplete={fetchTree} onNodeMove={handleRootDrop} className="min-h-[200px]" data-testid="file-tree-drop-zone">

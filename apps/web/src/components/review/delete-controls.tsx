@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { BulkDeleteResultDto } from '@asciidocollab/shared';
 import { bulkDeleteDocument, bulkDeleteProject, deleteReviewItem } from '@/lib/api/review';
-import { cn } from '@/lib/utilities';
+import { Button } from '@/components/ui/button';
+import { Pressable } from '@/components/ui/pressable';
 
 /**
  * A tiny two-step destructive control: a primary trigger that, once clicked, reveals an explicit
@@ -18,7 +19,6 @@ function ConfirmDelete({
   disabled,
   onConfirm,
   testId,
-  triggerClassName,
 }: {
   /** The label on the initial (arming) trigger. */
   triggerLabel: string;
@@ -32,8 +32,6 @@ function ConfirmDelete({
   onConfirm: () => Promise<void>;
   /** Stable test id for the arming trigger. */
   testId?: string;
-  /** Extra classes for the arming trigger. */
-  triggerClassName?: string;
 }) {
   const [armed, setArmed] = useState(false);
   const [pending, setPending] = useState(false);
@@ -51,22 +49,18 @@ function ConfirmDelete({
 
   if (!armed) {
     return (
-      <button
-        type="button"
+      <Pressable
         disabled={disabled}
         data-testid={testId}
         onClick={(event) => {
           event.stopPropagation();
           setArmed(true);
         }}
-        className={cn(
-          'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
-          triggerClassName,
-        )}
+        className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
       >
         <Trash2 className="h-4 w-4" aria-hidden="true" />
         {triggerLabel}
-      </button>
+      </Pressable>
     );
   }
 
@@ -74,23 +68,18 @@ function ConfirmDelete({
     <div className="flex flex-col gap-1.5 px-2 py-1.5" onClick={(event) => event.stopPropagation()}>
       <p className="text-xs text-muted-foreground">{confirmPrompt}</p>
       <div className="flex items-center gap-1">
-        <button
-          type="button"
-          disabled={pending}
+        <Button
+          size="compact"
+          variant="destructive"
+          busy={pending}
           data-testid={testId ? `${testId}-confirm` : undefined}
           onClick={() => void confirm()}
-          className="inline-flex h-7 items-center rounded-md bg-destructive px-2.5 text-xs font-medium text-destructive-foreground transition-colors hover:bg-destructive/90 disabled:opacity-50"
         >
           {confirmLabel}
-        </button>
-        <button
-          type="button"
-          disabled={pending}
-          onClick={() => setArmed(false)}
-          className="inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
+        </Button>
+        <Button size="compact" variant="ghost" disabledReason={pending && 'Deleting…'} onClick={() => setArmed(false)}>
           Cancel
-        </button>
+        </Button>
       </div>
     </div>
   );

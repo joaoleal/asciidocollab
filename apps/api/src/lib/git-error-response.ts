@@ -1,4 +1,5 @@
 import type { FastifyReply } from 'fastify';
+import type { ChangesSinceOperationDto } from '@asciidocollab/shared';
 
 /**
  * Shared response envelope a git route sends for a domain refusal: the repo-standard
@@ -82,6 +83,30 @@ const GIT_ERROR_TABLE: Readonly<Record<string, GitErrorTableEntry>> = {
     status: 409,
     code: 'unresolved_conflicts',
     message: 'This operation still has unresolved conflicts',
+  },
+  // A discard or restore confirmed on a list that no longer matches the project. Nothing was touched.
+  ChangesOutdatedError: {
+    status: 409,
+    code: 'changes_outdated',
+    message: 'The changes were updated since they were reviewed, so nothing was discarded',
+  },
+  // Recent edits have not reached the working tree yet, so the list would be incomplete. Retryable.
+  ChangesNotSettledError: {
+    status: 409,
+    code: 'changes_not_settled',
+    message: 'Recent changes are still being saved; try again in a moment',
+  },
+  // Files changed after they were resolved, so completing would have overwritten them. Nothing was touched.
+  ConflictsReopenedError: {
+    status: 409,
+    code: 'conflicts_reopened',
+    message: 'Files changed while the conflict was open, so some of them need to be resolved again',
+  },
+  // The project is no longer as the pull or switch left it, so undoing would lose work. Nothing was touched.
+  ChangedSinceOperationError: {
+    status: 409,
+    code: 'changed_since_operation',
+    message: 'The project changed since, so nothing was undone',
   },
   NothingToUndoError: {
     status: 409,
@@ -206,6 +231,20 @@ export function gitErrorResponse(errorName: string, path?: string, hookMessage?:
   }
 
   return { status: 500, body: { error: { code: 'internal_error', message: 'An unexpected error occurred' } } };
+}
+
+/**
+ * Sends the refusal of an undo that would lose work done since, with what that work is.
+ *
+ * @param reply - Fastify reply the refusal is sent on.
+ * @param since - The commits and files at stake, when the worker named them.
+ * @returns The reply, sent.
+ */
+export function sendChangedSinceOperationResponse(reply: FastifyReply, since: ChangesSinceOperationDto | undefined) {
+  const { status, body } = gitErrorResponse('ChangedSinceOperationError');
+  return reply
+    .status(status)
+    .send(since === undefined ? body : { error: { ...body.error, details: since } });
 }
 
 /** Sends {@link gitErrorResponse}'s mapped status/body for the given domain error name (+ optional path or hook message). */

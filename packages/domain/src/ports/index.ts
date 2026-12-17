@@ -19,8 +19,9 @@ export type { ProjectRenderConfigRepository } from './project/project-render-con
 export type { ActiveCloneRegistry } from './project/active-clone-registry';
 
 // git/
+export type { GitContentChangeMonitor } from './git/git-content-change-monitor';
 export type { GitCredentialStore, GitCredentialRecord, GitCredentialSaveInput } from './git/git-credential-store';
-export type { ConflictStageStore, ConflictStages, ConflictUndoSnapshot } from './git/conflict-stage-store';
+export type { ConflictStageStore, ConflictStages, ConflictUndoSnapshot, GitOperationOutcomeState } from './git/conflict-stage-store';
 export type {
   GitOperationRepository,
   EnqueueGitOperationInput,
@@ -76,6 +77,8 @@ export type {
   GitResolveMergeInput,
   GitResolveMergeOutcome,
   GitRestoreToSnapshotInput,
+  GitResolveSwitchInput,
+  GitFinishedOperation,
   GitRestoreOutcome,
   GitLogEntry,
   GitLogOptions,
@@ -92,6 +95,7 @@ export type {
   GitPreviewPushInput,
   GitPreviewPushResult,
   GitBlameLine,
+  GitContentState,
   GitDiscardInput,
   GitAmendInput,
   GitAmendError,
@@ -136,7 +140,7 @@ export type { YjsStateStore } from './storage/yjs-state-store';
 export type { CollaborativeContentEditor, ContentReplacement } from './storage/collaborative-content-editor';
 export type { CollaborativeContentReader } from './storage/collaborative-content-reader';
 export type { CollaborativeContentWriter } from './storage/collaborative-content-writer';
-export type { CollaborativeWritebackFlusher } from './storage/collaborative-writeback-flusher';
+export type { CollaborativeWritebackFlusher, FlushWritebacksOptions } from './storage/collaborative-writeback-flusher';
 export type { StructuredCollaborativeEditor, StructuredReplacementSpec } from './storage/structured-collaborative-editor';
 
 // text/

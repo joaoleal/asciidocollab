@@ -22,6 +22,7 @@ describe('toConflictListDto (pure helper)', () => {
     const dto = toConflictListDto({
       operationId: 'op-1',
       operationKind: 'BRANCH_SWITCH',
+      targetBranch: 'feature',
       files: [
         { path: 'docs/a.adoc', isBinary: false, resolved: true },
         { path: 'assets/logo.png', isBinary: true, resolved: false },
@@ -30,6 +31,7 @@ describe('toConflictListDto (pure helper)', () => {
     expect(dto).toEqual({
       operationId: 'op-1',
       operationKind: 'BRANCH_SWITCH',
+      targetBranch: 'feature',
       files: [
         { path: 'docs/a.adoc', isBinary: false, resolved: true },
         { path: 'assets/logo.png', isBinary: true, resolved: false },
@@ -40,16 +42,17 @@ describe('toConflictListDto (pure helper)', () => {
 
 describe('toConflictStagesDto (pure helper)', () => {
   it('maps the sync-RPC stages payload straight to the wire shape', () => {
-    expect(toConflictStagesDto({ base: 'b', ours: 'o', theirs: 't', isBinary: false })).toEqual({
+    expect(toConflictStagesDto({ base: 'b', ours: 'o', theirs: 't', isBinary: false, version: 'v1' })).toEqual({
       base: 'b',
       ours: 'o',
       theirs: 't',
       isBinary: false,
+      version: 'v1',
     });
   });
 
   it('preserves a null base (add/add conflict)', () => {
-    expect(toConflictStagesDto({ base: null, ours: 'o', theirs: 't', isBinary: false }).base).toBeNull();
+    expect(toConflictStagesDto({ base: null, ours: 'o', theirs: 't', isBinary: false, version: 'v1' }).base).toBeNull();
   });
 });
 
@@ -103,10 +106,10 @@ function buildHarness(options: HarnessOptions = {}) {
 
   const listConflicts =
     client.listConflicts ??
-    jest.fn(async () => ({ ok: true, data: { operationId: 'op-1', operationKind: 'BRANCH_SWITCH', files: [{ path: 'docs/a.adoc', isBinary: false, resolved: false }] } }));
+    jest.fn(async () => ({ ok: true, data: { operationId: 'op-1', operationKind: 'BRANCH_SWITCH', targetBranch: 'feature', files: [{ path: 'docs/a.adoc', isBinary: false, resolved: false }] } }));
   const getConflictStages =
     client.getConflictStages ??
-    jest.fn(async () => ({ ok: true, data: { base: 'b', ours: 'o', theirs: 't', isBinary: false } }));
+    jest.fn(async () => ({ ok: true, data: { base: 'b', ours: 'o', theirs: 't', isBinary: false, version: 'v1' } }));
   const resolveConflict = client.resolveConflict ?? jest.fn(async () => ({ ok: true, data: { resolved: true } }));
 
   const app = Fastify();
@@ -154,6 +157,7 @@ describe('GET /projects/:projectId/git/conflicts', () => {
     expect(response.json()).toEqual({
       operationId: 'op-1',
       operationKind: 'BRANCH_SWITCH',
+      targetBranch: 'feature',
       files: [{ path: 'docs/a.adoc', isBinary: false, resolved: false }],
     });
     expect(listConflicts).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID });
@@ -216,7 +220,7 @@ describe('GET /projects/:projectId/git/conflicts/:path', () => {
     const response = await getConflictStagesAt(app, PROJECT_ID, encodeURIComponent('docs/a b.adoc'));
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ base: 'b', ours: 'o', theirs: 't', isBinary: false });
+    expect(response.json()).toEqual({ base: 'b', ours: 'o', theirs: 't', isBinary: false, version: 'v1' });
     expect(getConflictStages).toHaveBeenCalledWith({
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
@@ -328,6 +332,7 @@ describe('POST /projects/:projectId/git/conflicts/:path', () => {
     const response = await postResolve(app, PROJECT_ID, encodeURIComponent('docs/a.adoc'), {
       resolution: 'merged',
       mergedContent: 'the merged text',
+      stagesVersion: 'v1',
     });
 
     expect(response.statusCode).toBe(200);
@@ -337,8 +342,25 @@ describe('POST /projects/:projectId/git/conflicts/:path', () => {
       path: 'docs/a.adoc',
       resolution: 'merged',
       mergedContent: 'the merged text',
+      stagesVersion: 'v1',
     });
 
+    await app.close();
+  });
+
+  it('answers 409 conflicts_reopened when the merge was made from sides that changed since', async () => {
+    const resolveConflict = jest.fn(async () => ({ ok: false, error: 'ConflictsReopenedError' }));
+    const { build } = buildHarness({ role: 'editor', client: { resolveConflict } });
+    const app = await build();
+
+    const response = await postResolve(app, PROJECT_ID, encodeURIComponent('docs/a.adoc'), {
+      resolution: 'merged',
+      mergedContent: 'the merged text',
+      stagesVersion: 'stale',
+    });
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error.code).toBe('conflicts_reopened');
     await app.close();
   });
 

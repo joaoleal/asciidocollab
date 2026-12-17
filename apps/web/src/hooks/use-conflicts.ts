@@ -17,6 +17,7 @@ import {
   resolveConflict,
   undoPull,
 } from '@/lib/api/git';
+import { describeChangedSince } from '@/lib/git/changed-since';
 import { ApiError } from '@/lib/api/transport';
 import { describeDrift } from '@/lib/git/describe-drift';
 import { conflictSideLabels, type ConflictSideLabels } from '@/lib/git/conflict-side-labels';
@@ -36,6 +37,14 @@ export interface ConflictsMessage {
   text: string;
 }
 
+/** A file merged by hand. */
+export interface MergedByHand {
+  /** The final text. */
+  content: string;
+  /** The version of the two sides it was made from. */
+  stagesVersion: string;
+}
+
 /** Options gating when the conflict list is actually fetched. */
 export interface UseConflictsOptions {
   /**
@@ -51,7 +60,7 @@ export interface UseConflictsOptions {
    * the conflict list arrives — the list names the operation itself, and that wins.
    */
   operationKind?: GitOperationKind | null;
-  /** The checked-out branch, for the side headings. */
+  /** The checked-out branch, for a paused pull's side headings. */
   branch?: string | null;
 }
 
@@ -83,9 +92,9 @@ export interface UseConflicts {
    *
    * @param path - The conflicting file's project-relative path.
    * @param resolution - How to resolve it.
-   * @param mergedContent - The final merged text; only meaningful (and only sent) for `'merged'`.
+   * @param merged - The merge made by hand; only meaningful (and only sent) for `'merged'`.
    */
-  resolve: (path: string, resolution: ConflictResolution, mergedContent?: string) => Promise<void>;
+  resolve: (path: string, resolution: ConflictResolution, merged?: MergedByHand) => Promise<void>;
   /** Completes the paused pull or switch, once every file is resolved; polls the queued operation to terminal. */
   complete: () => void;
   /** Abandons the paused pull or switch, reverting the working tree; polls the queued operation to terminal. */
@@ -114,6 +123,7 @@ export function useConflicts(
 ): UseConflicts {
   const [operationId, setOperationId] = useState<string | null>(null);
   const [operationKind, setOperationKind] = useState<GitOperationKind | null>(null);
+  const [targetBranch, setTargetBranch] = useState<string | null>(null);
   const [files, setFiles] = useState<ConflictSummaryDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -134,10 +144,10 @@ export function useConflicts(
   const enabled = options?.enabled ?? true;
   const fallbackKind = options?.operationKind ?? null;
   const branch = options?.branch ?? null;
-  const labels = useMemo(
-    () => conflictSideLabels(operationKind ?? fallbackKind, branch),
-    [operationKind, fallbackKind, branch],
-  );
+  const kind = operationKind ?? fallbackKind;
+  // A paused switch has not left the checked-out branch; only the list knows where it is going.
+  const labelBranch = kind === 'BRANCH_SWITCH' ? targetBranch : branch;
+  const labels = useMemo(() => conflictSideLabels(kind, labelBranch), [kind, labelBranch]);
 
   // Guards the conflict-list loader against an older `load`/`refetch` call's response resolving
   // after a newer one's — only the latest-started call is allowed to write state.
@@ -163,11 +173,13 @@ export function useConflicts(
         // rather than crashing the panel's render — same convention as `useBranches`.
         setOperationId(typeof result.operationId === 'string' ? result.operationId : null);
         setOperationKind(typeof result.operationKind === 'string' && isGitOperationKind(result.operationKind) ? result.operationKind : null);
+        setTargetBranch(typeof result.targetBranch === 'string' ? result.targetBranch : null);
         setFiles(Array.isArray(result.files) ? result.files : []);
       } catch (error_) {
         if (!isCurrent()) return;
         setOperationId(null);
         setOperationKind(null);
+        setTargetBranch(null);
         setFiles([]);
         if (error_ instanceof ApiError && NOT_CONNECTED_STATUSES.has(error_.status)) {
           // No conflicts awaiting resolution: not an error — the panel simply has nothing to show.
@@ -194,8 +206,14 @@ export function useConflicts(
   const refetch = useCallback(() => load(() => true), [load]);
 
   const resolve = useCallback(
-    async (path: string, resolution: ConflictResolution, mergedContent?: string) => {
-      await resolveConflict(projectId, path, { resolution, mergedContent });
+    async (path: string, resolution: ConflictResolution, merged?: MergedByHand) => {
+      await resolveConflict(projectId, path, {
+        resolution,
+        mergedContent: merged?.content,
+        stagesVersion: merged?.stagesVersion,
+      });
+      // Whatever an earlier attempt to complete was refused for, the user is dealing with it.
+      setMessage(null);
       await refetch();
     },
     [projectId, refetch],
@@ -214,22 +232,27 @@ export function useConflicts(
       .catch((caughtError: unknown) => {
         setCompleting(false);
         setMessage({ tone: 'error', text: describeCompleteFailure(caughtError, labels) });
+        // Some files lost their resolution, and the list says which.
+        if (caughtError instanceof ApiError && caughtError.code === 'conflicts_reopened') void refetch();
       });
-  }, [projectId, labels]);
+  }, [projectId, labels, refetch]);
 
   const undo = useCallback(() => {
     setMessage(null);
     setCompleting(true);
     setPendingAction('undo');
-    undoPull(projectId)
+    undoPull(projectId, operationId ?? undefined)
       .then((result) => {
         setPollOperationId(result.operationId);
       })
       .catch((caughtError: unknown) => {
         setCompleting(false);
-        setMessage({ tone: 'error', text: describeCompleteFailure(caughtError, labels) });
+        setMessage({
+          tone: 'error',
+          text: describeChangedSince(caughtError, labels.operation) ?? describeCompleteFailure(caughtError, labels),
+        });
       });
-  }, [projectId, labels]);
+  }, [projectId, operationId, labels]);
 
   // Guards the complete/undo operation poll against an older tick's response resolving after a
   // newer tick's, which can happen when a poll takes longer than `POLL_INTERVAL_MS` to settle.

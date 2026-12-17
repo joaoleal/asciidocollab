@@ -1,5 +1,4 @@
 import { randomUUID } from 'crypto';
-import { isThemeFilePath } from '@asciidocollab/asciidoc-core';
 import { FileNode } from '../../entities/file-node';
 import { Document } from '../../entities/document';
 import { Asset } from '../../entities/asset';
@@ -11,12 +10,13 @@ import { ProjectId } from '../../value-objects/ids/project-id';
 import { MimeType } from '../../value-objects/files/mime-type';
 import { FileNodeType } from '../../value-objects/files/file-node-type';
 import { FilePath } from '../../value-objects/files/file-path';
-import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
+import { isCoEditableTextPath } from '../../value-objects/files/co-editable-text';
 import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { DocumentRepository } from '../../ports/file-tree/document.repository';
 import { AssetRepository } from '../../ports/file-tree/asset.repository';
 import { ProjectFileStore } from '../../ports/storage/project-file-store';
 import { CollaborationSessionRepository } from '../../ports/project/collaboration-session.repository';
+import { CollaborativeContentReader } from '../../ports/storage/collaborative-content-reader';
 import { CollaborativeContentWriter } from '../../ports/storage/collaborative-content-writer';
 import { Logger } from '../../ports/observability/logger';
 import { GitMergeFileChange } from '../../ports/git/git-command-runner';
@@ -41,12 +41,15 @@ import { Result } from '../../types/result';
  * the local folder and its contents are preserved intact; the upstream removal simply could not be
  * propagated. Because it is `applied: true`, `buildGitDriftSummary` leaves `droppedCount` at 0 and
  * surfaces no user-facing "dropped/recover" warning for an otherwise-lossless pull.
+ * `removal_skipped_edited_since` is lossless in the same way: somebody typed into the document after git
+ * set to work, so the file stays, holding what they see, as an uncommitted change.
  */
 export type GitReconcileAnomalyKind =
   | 'added_path_occupied'
   | 'modified_missing_node'
   | 'removed_missing_node'
   | 'removed_path_occupied_by_folder'
+  | 'removal_skipped_edited_since'
   | 'renamed_source_missing_dest_exists'
   | 'renamed_source_missing'
   | 'content_dropped_folder_occupies_path'
@@ -174,6 +177,12 @@ class LandingDrift {
   }
 }
 
+/** The content a change puts in a file, with what the file held when git set to work, if known. */
+interface LandedContent {
+  readonly content: Buffer;
+  readonly base?: Buffer;
+}
+
 /** What a successful reconcile hands back: every workspace-relative path it touched, and any drift anomalies. */
 export interface GitChangeReconcileResult {
   /** Workspace-relative POSIX paths (no leading slash) of every file this run created, changed, moved, or removed. */
@@ -229,6 +238,7 @@ export class GitChangeReconciler {
    * @param fileStore - Holds the projected bytes every change writes, moves, or removes.
    * @param collaborationSessionRepo - Read once to learn which documents currently have an open room.
    * @param collaborativeContentWriter - Routes merged content into a document's Yjs source of truth, open room or not.
+   * @param collaborativeContentReader - Tells whether a document about to be removed was typed into.
    * @param logger - Optional sink for drift anomalies that must stay visible without failing the batch.
    */
   constructor(
@@ -238,6 +248,7 @@ export class GitChangeReconciler {
     private readonly fileStore: ProjectFileStore,
     private readonly collaborationSessionRepo: CollaborationSessionRepository,
     private readonly collaborativeContentWriter: CollaborativeContentWriter,
+    private readonly collaborativeContentReader: CollaborativeContentReader,
     private readonly logger?: Logger,
   ) {}
 
@@ -296,7 +307,7 @@ export class GitChangeReconciler {
             // the optimistic "updated in place" `added_path_occupied` anomaly ONLY when the content was
             // actually applied; pushing it up front would double-count a dropped change and
             // pair it with a second, contradictory `applied` flag while the bytes never landed.
-            const landed = await this.landContent(projectId, existing, change.content, activeDocumentIds, drift);
+            const landed = await this.landContent(projectId, existing, change, activeDocumentIds, drift);
             if (!landed.success) return landed;
             if (landed.value) {
               drift.push({
@@ -316,7 +327,7 @@ export class GitChangeReconciler {
         case 'modified': {
           const node = nodesByPath.get(toAbsolute(change.path));
           if (node) {
-            const landed = await this.landContent(projectId, node, change.content, activeDocumentIds, drift);
+            const landed = await this.landContent(projectId, node, change, activeDocumentIds, drift);
             if (!landed.success) return landed;
             if (landed.value) changedPaths.push(change.path);
           } else {
@@ -348,8 +359,9 @@ export class GitChangeReconciler {
             });
             break;
           }
-          const removed = await this.removeFile(projectId, node, nodesByPath, drift);
-          if (removed) changedPaths.push(change.path);
+          const removed = await this.removeFile(projectId, node, change.base, nodesByPath, drift);
+          if (!removed.success) return removed;
+          if (removed.value) changedPaths.push(change.path);
           break;
         }
         case 'renamed': {
@@ -374,7 +386,7 @@ export class GitChangeReconciler {
               // anomaly ONLY when the content was actually applied; pushing it up front would
               // double-count a dropped change and pair it with a second, contradictory
               // `applied` flag while the bytes never landed.
-              const landed = await this.landContent(projectId, existingAtDestination, change.content, activeDocumentIds, drift);
+              const landed = await this.landContent(projectId, existingAtDestination, change, activeDocumentIds, drift);
               if (!landed.success) return landed;
               if (landed.value) {
                 drift.push({
@@ -444,7 +456,7 @@ export class GitChangeReconciler {
     // A pulled AsciiDoc or theme file becomes a co-editable Document; everything else an opaque Asset
     // (Asset.id == FileNode.id, a 1:1 FK relationship) — the same classification the import flow
     // applies to a cloned file.
-    await (isAsciiDocumentFileName(fileName) || isThemeFilePath(path)
+    await (isCoEditableTextPath(path)
       ? this.documentRepo.save(
           new Document(DocumentId.create(randomUUID()), fileNodeId, ContentId.create(randomUUID()), YjsStateId.create(randomUUID()), mime),
         )
@@ -463,6 +475,9 @@ export class GitChangeReconciler {
    * there is no mechanism that re-applies them once the room closes — so writing them would be a
    * pointless, misleading no-op. The change is dropped instead, with an actionable anomaly.
    *
+   * What an open document holds beyond the content git worked from was typed while it was at work; the
+   * collaborative source of truth keeps that, and writes it to the file again along with the change.
+   *
    * @returns `true` when the content was landed; `false` when it was dropped — a folder occupies the
    *   path, or binary content targets a path an open document holds. The caller uses this to keep a
    *   dropped path out of `changedPaths`, which must list only files that actually changed.
@@ -470,10 +485,11 @@ export class GitChangeReconciler {
   private async landContent(
     projectId: ProjectId,
     node: FileNode,
-    content: Buffer,
+    change: LandedContent,
     activeDocumentIds: Set<string>,
     drift: LandingDrift,
   ): Promise<Result<boolean, DomainError>> {
+    const { content, base } = change;
     const gitPath = node.path.value.replace(/^\/+/, '');
     if (node.type.value !== 'file') {
       // Drift: a folder occupies the path a content change targets. Writing file bytes onto a folder
@@ -495,7 +511,7 @@ export class GitChangeReconciler {
     // redundant read this single fetch exists to avoid.
     const document = await this.documentRepo.findByFileNodeId(node.id);
 
-    if (this.wouldDropBinaryIntoOpenDocument(node.name, gitPath, document, activeDocumentIds)) {
+    if (this.wouldDropBinaryIntoOpenDocument(gitPath, document, activeDocumentIds)) {
       // Binary content cannot land in a path held by an OPEN live document: the room owns that file and
       // its next writeback would clobber any bytes written here, and nothing re-applies them once the
       // room closes. DROP the change — write nothing — and tell the user how to recover it.
@@ -514,11 +530,12 @@ export class GitChangeReconciler {
     // mid-landing: the server owns the single in-memory copy, so the replacement either loads the
     // dormant state itself or applies to the room that just opened — never one racing the other.
     // Binary content is never decoded into the text (an open document's binary case returned above).
-    if (document && isCoEditableText(node.name, gitPath)) {
+    if (document && isCoEditableTextPath(gitPath)) {
       const written = await this.collaborativeContentWriter.replaceContent(
         projectId,
         document.yjsStateId,
         content.toString('utf8'),
+        base?.toString('utf8'),
       );
       if (!written.success) {
         return { success: false, error: new GitCommandFailedError(written.error.message) };
@@ -529,11 +546,10 @@ export class GitChangeReconciler {
   }
 
   /**
-   * Whether landing content at the file classified by the given `fileName` and workspace-relative
-   * `gitPath` would be DROPPED as `content_dropped_binary_open_document`: `document` (the file's
+   * Whether landing content in the file at the workspace-relative `gitPath` would be DROPPED as `content_dropped_binary_open_document`: `document` (the file's
    * Document row, already looked up by the caller — `null` when it has none) is in an OPEN
    * collaboration room AND the content is not co-editable text by the reconciler's name-based rule
-   * (`isAsciiDocumentFileName || isThemeFilePath`). The single source of truth for that outcome, so
+   * ({@link isCoEditableTextPath}). The single source of truth for that outcome, so
    * {@link landContent} and the `renamed` branch decide it identically.
    *
    * Takes the already-fetched `document` rather than a `fileNodeId` to look up itself: the caller reads
@@ -545,7 +561,6 @@ export class GitChangeReconciler {
    * not assume a Document already exists there under a different id.
    */
   private wouldDropBinaryIntoOpenDocument(
-    fileName: string,
     gitPath: string,
     document: Document | null,
     activeDocumentIds: Set<string>,
@@ -555,7 +570,7 @@ export class GitChangeReconciler {
     // reconcileRowClassification), so without this guard binary bytes would be decoded as UTF-8 and
     // written into every connected editor — mojibake. Classify text-vs-binary the SAME way the
     // reconciler tells a Document from an Asset: by name.
-    if (isCoEditableText(fileName, gitPath)) return false;
+    if (isCoEditableTextPath(gitPath)) return false;
     return document !== null && activeDocumentIds.has(document.id.value);
   }
 
@@ -597,7 +612,7 @@ export class GitChangeReconciler {
     // its live Document row at the destination. If it would drop, skip the rename entirely so the
     // persisted tree and the reported result cannot disagree.
     const sourceDocument = await this.documentRepo.findByFileNodeId(node.id);
-    if (this.wouldDropBinaryIntoOpenDocument(newName, change.toPath, sourceDocument, activeDocumentIds)) {
+    if (this.wouldDropBinaryIntoOpenDocument(change.toPath, sourceDocument, activeDocumentIds)) {
       this.recordBinaryOpenDocumentDrop(drift, change.toPath);
       return { success: true, value: false };
     }
@@ -613,16 +628,19 @@ export class GitChangeReconciler {
     nodesByPath.delete(node.path.value);
     nodesByPath.set(newPath.value, movedNode);
 
-    const moved = await this.fileStore.move(projectId, node.path, newPath);
-    if (!moved.success) return moved;
+    // Where the working tree is also the project's file store, git has renamed the file already.
+    if ((await this.fileStore.read(projectId, node.path)) !== null) {
+      const moved = await this.fileStore.move(projectId, node.path, newPath);
+      if (!moved.success) return moved;
+    }
 
     // A rename can change the classifying name (notes.txt → notes.adoc, or the reverse), which flips
     // whether the file is a co-editable Document or an opaque Asset. The node keeps its id but its row
     // type must follow the new name — otherwise a pulled .adoc stays a non-editable Asset (or a .png
     // keeps a stale Document), unlike the same file arriving through import/materialize.
-    await this.reconcileRowClassification(newName, change.toPath, node.id, change.content, change.mimeType, activeDocumentIds, drift);
+    await this.reconcileRowClassification(change.toPath, node.id, change.content, change.mimeType, activeDocumentIds, drift);
 
-    return this.landContent(projectId, movedNode, change.content, activeDocumentIds, drift);
+    return this.landContent(projectId, movedNode, change, activeDocumentIds, drift);
   }
 
   /**
@@ -640,7 +658,6 @@ export class GitChangeReconciler {
    * posture {@link landContent} takes with active documents.
    */
   private async reconcileRowClassification(
-    fileName: string,
     gitPath: string,
     fileNodeId: FileNodeId,
     content: Buffer,
@@ -648,7 +665,7 @@ export class GitChangeReconciler {
     activeDocumentIds: Set<string>,
     drift: LandingDrift,
   ): Promise<void> {
-    const shouldBeDocument = isAsciiDocumentFileName(fileName) || isThemeFilePath(gitPath);
+    const shouldBeDocument = isCoEditableTextPath(gitPath);
     const existingDocument = await this.documentRepo.findByFileNodeId(fileNodeId);
     if (shouldBeDocument === (existingDocument !== null)) return;
 
@@ -682,34 +699,53 @@ export class GitChangeReconciler {
    * removal is skipped, one benign `removed_path_occupied_by_folder` anomaly is recorded, and nothing
    * on disk changes.
    *
-   * @returns `true` when the file was removed; `false` when the removal was skipped because a folder
-   *   occupies the path (anomaly already recorded), so the caller keeps the path out of `changedPaths`.
+   * A document somebody typed into after git set to work stays as well: what they typed exists nowhere
+   * else. Git has deleted the file by now, so it is written again with what the document holds.
+   *
+   * @returns `true` when the file was removed; `false` when the removal was skipped (anomaly already
+   *   recorded), so the caller keeps the path out of `changedPaths`; a `GitCommandFailedError` when it
+   *   could not be established whether the document was typed into.
    */
   private async removeFile(
     projectId: ProjectId,
     node: FileNode,
+    base: Buffer | undefined,
     nodesByPath: Map<string, FileNode>,
     drift: LandingDrift,
-  ): Promise<boolean> {
+  ): Promise<Result<boolean, DomainError>> {
+    const gitPath = node.path.value.replace(/^\/+/, '');
     if (node.type.value !== 'file') {
-      const gitPath = node.path.value.replace(/^\/+/, '');
       drift.push({
         path: gitPath,
         kind: 'removed_path_occupied_by_folder',
         applied: true,
         message: `${drift.words.verb} a removal of "${gitPath}", but a folder occupies that path locally; the removal was skipped to avoid deleting the folder and its contents.`,
       });
-      return false;
+      return { success: true, value: false };
     }
 
     const document = await this.documentRepo.findByFileNodeId(node.id);
+    if (document && base !== undefined) {
+      const live = await this.collaborativeContentReader.readContent(projectId, document.yjsStateId);
+      if (!live.success) return { success: false, error: new GitCommandFailedError(live.error.message) };
+      if (live.value !== null && live.value !== base.toString('utf8')) {
+        await this.fileStore.write(projectId, node.path, Buffer.from(live.value, 'utf8'));
+        drift.push({
+          path: gitPath,
+          kind: 'removal_skipped_edited_since',
+          applied: true,
+          message: `${drift.words.verb} a removal of "${gitPath}", but somebody edited it at the same moment; the file was kept with those edits.`,
+        });
+        return { success: true, value: false };
+      }
+    }
     if (document) await this.documentRepo.delete(document.id);
     // Safe when the node was never an asset — a delete of a missing row is a no-op.
     await this.assetRepo.delete(node.id);
     await this.fileNodeRepo.delete(node.id);
     await this.fileStore.remove(projectId, node.path);
     nodesByPath.delete(node.path.value);
-    return true;
+    return { success: true, value: true };
   }
 
   /**
@@ -780,13 +816,4 @@ export class GitChangeReconciler {
 /** Turns a workspace-relative git path (no leading slash) into the leading-slash key the tree uses. */
 function toAbsolute(path: string): string {
   return `/${path}`;
-}
-
-/**
- * Whether a file is co-editable text by the reconciler's name-based rule (an AsciiDoc or theme file) —
- * the same rule that decides a `Document` versus an `Asset`, and so the only content ever pushed into a
- * collaborative text.
- */
-function isCoEditableText(fileName: string, gitPath: string): boolean {
-  return isAsciiDocumentFileName(fileName) || isThemeFilePath(gitPath);
 }

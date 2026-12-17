@@ -39,6 +39,12 @@ export interface GitStatusRequest {
   readonly actorId: string;
 }
 
+/** The raw (still-string) input for the undo endpoint, as parsed from the request body. */
+export interface UndoPullRequest extends GitStatusRequest {
+  /** The operation to undo; absent means the most recent undoable one. */
+  readonly operationId?: string;
+}
+
 /** The raw (still-string) input for the stage/unstage endpoints, as parsed from the request body. */
 export interface StageChangesRequest {
   /** The project whose working tree to act on, as a raw UUID string. */
@@ -145,6 +151,8 @@ export interface ResolveConflictRequest {
   readonly resolution: ConflictResolution;
   /** The user-edited merged content; present iff {@link resolution} is `'merged'`. */
   readonly mergedContent?: string;
+  /** Which version of the file's sides the decision was made from; absent when the caller does not say. */
+  readonly stagesVersion?: string;
 }
 
 /** The raw (still-string) input for the history endpoint, as parsed from the request body. */
@@ -215,6 +223,16 @@ export interface FileDiffRequest {
   readonly commit?: string;
 }
 
+/** The raw (still-string) input for the discard-preview endpoint, as parsed from the request body. */
+export interface DiscardPreviewRequest {
+  /** The project whose uncommitted changes to list, as a raw UUID string. */
+  readonly projectId: string;
+  /** The API's authenticated principal, as a raw UUID string. */
+  readonly actorId: string;
+  /** The file to restore and the commit to restore it from. Omitted for a plain discard. */
+  readonly restore?: { readonly path: string; readonly fromCommit: string };
+}
+
 /** The raw (still-string) input for the discard endpoint, as parsed from the request body. */
 export interface DiscardRequest {
   /** The project whose working tree to restore, as a raw UUID string. */
@@ -223,6 +241,8 @@ export interface DiscardRequest {
   readonly actorId: string;
   /** Project-relative paths of the files to restore. */
   readonly paths: readonly string[];
+  /** The fingerprint of the list of changes the user reviewed. */
+  readonly fingerprint: string;
   /** When given, restores each path to its content at this commit instead of dropping back to HEAD. */
   readonly fromCommit?: string;
 }
@@ -262,6 +282,24 @@ export function parseGitStatusBody(raw: string): GitStatusRequest | null {
     if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
     if (typeof actorId !== 'string' || !UUID_REGEX.test(actorId)) return null;
     return { projectId, actorId };
+  });
+}
+
+/**
+ * Validates and normalises an undo request body: the status shape plus the operation the caller means.
+ * Returns null on any malformed input — an `operationId` that is present but no UUID is rejected, never
+ * ignored, since ignoring it would undo whatever happens to be the latest operation.
+ *
+ * @param raw - The raw JSON request body.
+ * @returns The parsed request, or null if invalid.
+ */
+export function parseUndoPullBody(raw: string): UndoPullRequest | null {
+  return parseBody(raw, ({ projectId, actorId, operationId }) => {
+    if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
+    if (typeof actorId !== 'string' || !UUID_REGEX.test(actorId)) return null;
+    if (operationId === undefined) return { projectId, actorId };
+    if (typeof operationId !== 'string' || !UUID_REGEX.test(operationId)) return null;
+    return { projectId, actorId, operationId };
   });
 }
 
@@ -442,7 +480,7 @@ export function parseConflictPathBody(raw: string): ConflictPathRequest | null {
 /**
  * Validates and normalises a conflict-resolve request body. Returns null on any malformed input —
  * non-UUID ids, a non-string path, a `resolution` outside `'ours' | 'theirs' | 'merged'`, or a
- * `mergedContent` that is present but not a string. `mergedContent` is legitimately absent (not
+ * `mergedContent` or `stagesVersion` that is present but not a string. `mergedContent` is legitimately absent (not
  * merely `undefined`) for a non-`'merged'` resolution — the client omits it from the JSON body
  * entirely — so this only rejects it when present with the wrong type.
  *
@@ -450,18 +488,20 @@ export function parseConflictPathBody(raw: string): ConflictPathRequest | null {
  * @returns The parsed request, or null if invalid.
  */
 export function parseResolveConflictBody(raw: string): ResolveConflictRequest | null {
-  return parseBody(raw, ({ projectId, actorId, path, resolution, mergedContent }) => {
+  return parseBody(raw, ({ projectId, actorId, path, resolution, mergedContent, stagesVersion }) => {
     if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
     if (typeof actorId !== 'string' || !UUID_REGEX.test(actorId)) return null;
     if (typeof path !== 'string') return null;
     if (typeof resolution !== 'string' || !isConflictResolution(resolution)) return null;
     if (mergedContent !== undefined && typeof mergedContent !== 'string') return null;
+    if (stagesVersion !== undefined && typeof stagesVersion !== 'string') return null;
     return {
       projectId,
       actorId,
       path,
       resolution,
       ...(mergedContent === undefined ? {} : { mergedContent }),
+      ...(stagesVersion === undefined ? {} : { stagesVersion }),
     };
   });
 }
@@ -581,17 +621,36 @@ export function parseFileDiffBody(raw: string): FileDiffRequest | null {
 }
 
 /**
+ * Validates and normalises a discard-preview request body. Returns null on any malformed input —
+ * non-UUID ids, or a `restorePath`/`fromCommit` that is empty, not a string, or given without the other.
+ *
+ * @param raw - The raw JSON request body.
+ * @returns The parsed request, or null if invalid.
+ */
+export function parseDiscardPreviewBody(raw: string): DiscardPreviewRequest | null {
+  return parseBody(raw, ({ projectId, actorId, restorePath, fromCommit }) => {
+    if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
+    if (typeof actorId !== 'string' || !UUID_REGEX.test(actorId)) return null;
+    if (restorePath === undefined && fromCommit === undefined) return { projectId, actorId };
+    if (typeof restorePath !== 'string' || restorePath.length === 0) return null;
+    if (typeof fromCommit !== 'string' || fromCommit.length === 0) return null;
+    return { projectId, actorId, restore: { path: restorePath, fromCommit } };
+  });
+}
+
+/**
  * Validates and normalises a discard request body. Returns null on any malformed input — non-UUID
  * ids, a non-array `paths` or a non-string entry within it, or a non-string `fromCommit` when
  * present. An empty `paths` array is accepted here (mirroring `parseStageChangesBody`): rejecting
  * an empty restore set is the route boundary's own dual-body validation, not a transport-level
- * shape problem.
+ * shape problem. The `fingerprint` is different: a discard without one is malformed here too, so no
+ * caller can throw work away without naming the list it was reviewed on.
  *
  * @param raw - The raw JSON request body.
  * @returns The parsed request, or null if invalid.
  */
 export function parseDiscardBody(raw: string): DiscardRequest | null {
-  return parseBody(raw, ({ projectId, actorId, paths, fromCommit }) => {
+  return parseBody(raw, ({ projectId, actorId, paths, fingerprint, fromCommit }) => {
     if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
     if (typeof actorId !== 'string' || !UUID_REGEX.test(actorId)) return null;
     if (!Array.isArray(paths)) return null;
@@ -600,8 +659,9 @@ export function parseDiscardBody(raw: string): DiscardRequest | null {
       if (typeof entry !== 'string') return null;
       cleanPaths.push(entry);
     }
+    if (typeof fingerprint !== 'string' || fingerprint.length === 0) return null;
     if (fromCommit !== undefined && typeof fromCommit !== 'string') return null;
-    return { projectId, actorId, paths: cleanPaths, ...(fromCommit === undefined ? {} : { fromCommit }) };
+    return { projectId, actorId, paths: cleanPaths, fingerprint, ...(fromCommit === undefined ? {} : { fromCommit }) };
   });
 }
 

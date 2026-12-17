@@ -26,6 +26,7 @@ const STAGES: ConflictStagesDto = {
   ours: file('= Title', 'ours line', 'middle'),
   theirs: file('= Title', 'theirs line', 'middle', 'theirs appended'),
   isBinary: false,
+  version: 'v1',
 };
 
 beforeEach(() => {
@@ -95,7 +96,7 @@ describe('ConflictMergeEditor loading', () => {
   });
 
   it('shows binary guidance with no editor for a binary conflict', async () => {
-    mockGetConflictStages.mockResolvedValue({ base: null, ours: '', theirs: '', isBinary: true });
+    mockGetConflictStages.mockResolvedValue({ base: null, ours: '', theirs: '', isBinary: true, version: 'v1' });
     renderEditor({ path: 'logo.png' });
 
     await waitFor(() => expect(screen.getByText(/binary file/i)).toBeInTheDocument());
@@ -103,7 +104,7 @@ describe('ConflictMergeEditor loading', () => {
   });
 
   it('shows modify/delete guidance with no editor when "ours" deleted the file', async () => {
-    mockGetConflictStages.mockResolvedValue({ base: 'base text', ours: null, theirs: 'theirs text', isBinary: false });
+    mockGetConflictStages.mockResolvedValue({ base: 'base text', ours: null, theirs: 'theirs text', isBinary: false, version: 'v1' });
     renderEditor({ path: 'gone.adoc' });
 
     await waitFor(() => expect(screen.getByText(/modified on one side and deleted on the other/i)).toBeInTheDocument());
@@ -111,7 +112,7 @@ describe('ConflictMergeEditor loading', () => {
   });
 
   it('shows modify/delete guidance with no editor when "theirs" deleted the file', async () => {
-    mockGetConflictStages.mockResolvedValue({ base: 'base text', ours: 'ours text', theirs: null, isBinary: false });
+    mockGetConflictStages.mockResolvedValue({ base: 'base text', ours: 'ours text', theirs: null, isBinary: false, version: 'v1' });
     renderEditor({ path: 'gone.adoc' });
 
     await waitFor(() => expect(screen.getByText(/modified on one side and deleted on the other/i)).toBeInTheDocument());
@@ -157,6 +158,11 @@ describe('ConflictMergeEditor loading', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
+
+/** What a pane writes beside its first conflict. */
+function conflictLabel(name: RegExp): string | undefined {
+  return pane(name).dom.querySelector<HTMLElement>('[data-conflict-label]')?.dataset.conflictLabel;
+}
 
 describe('ConflictMergeEditor three-way layout', () => {
   it('starts the result from the base with the non-conflicting change already applied', async () => {
@@ -212,9 +218,20 @@ describe('ConflictMergeEditor three-way layout', () => {
     renderEditor();
     await loaded();
 
-    expect(pane(/ours/i).dom.querySelector('.cm-merge-word')).toHaveTextContent(/^ours$/);
-    expect(pane(/result/i).dom.querySelector('.cm-merge-word')).toHaveTextContent(/^base$/);
-    expect(pane(/theirs/i).dom.querySelector('.cm-merge-word')).toHaveTextContent(/^theirs$/);
+    expect(pane(/ours/i).dom.querySelector('.cm-diff-added')).toHaveTextContent(/^ours$/);
+    expect(pane(/result/i).dom.querySelector('.cm-diff-removed')).toHaveTextContent(/^base$/);
+    expect(pane(/theirs/i).dom.querySelector('.cm-diff-added')).toHaveTextContent(/^theirs$/);
+  });
+
+  it('numbers the conflict in all three panes, and says in the result where it stands', async () => {
+    mockGetConflictStages.mockResolvedValue(STAGES);
+    renderEditor();
+    await loaded();
+
+    expect([conflictLabel(/ours/i), conflictLabel(/result/i), conflictLabel(/theirs/i)]).toEqual(['Conflict 1', 'Conflict 1 · undecided', 'Conflict 1']);
+
+    fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: /^mark resolved$/i }));
+    expect(conflictLabel(/result/i)).toBe('Conflict 1 ✓ resolved');
   });
 
   it('gives the conflict one colour in all three panes', async () => {
@@ -254,8 +271,6 @@ describe('ConflictMergeEditor conflict actions', () => {
   it.each([
     [/^use ours$/i, 'ours line\n'],
     [/^use theirs$/i, 'theirs line\n'],
-    [/^both, ours first$/i, 'ours line\ntheirs line\n'],
-    [/^both, theirs first$/i, 'theirs line\nours line\n'],
   ])('applies %s from the toolbar to the active conflict', async (name, expected) => {
     mockGetConflictStages.mockResolvedValue(STAGES);
     renderEditor();
@@ -267,70 +282,59 @@ describe('ConflictMergeEditor conflict actions', () => {
     expect(screen.getByText('All conflicts resolved')).toBeInTheDocument();
   });
 
+  it.each([
+    [/^both, ours first$/i, 'ours line\ntheirs line\n'],
+    [/^both, theirs first$/i, 'theirs line\nours line\n'],
+  ])('applies %s from the "Keep both" menu to the active conflict', async (name, expected) => {
+    mockGetConflictStages.mockResolvedValue(STAGES);
+    renderEditor();
+    await loaded();
+
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Keep both' }), { key: 'Enter' });
+    fireEvent.click(screen.getByRole('menuitem', { name }));
+
+    expect(pane(/result/i).state.doc.toString()).toBe(`= Title\n${expected}middle\ntheirs appended\n`);
+    expect(screen.getByText('All conflicts resolved')).toBeInTheDocument();
+  });
+
   it('names the side actions after the pane they take from', async () => {
     mockGetConflictStages.mockResolvedValue(STAGES);
     renderEditor({ sideLabels: PULL_LABELS });
     await loaded();
 
     const toolbar = within(screen.getByRole('toolbar'));
-    expect(toolbar.getByRole('button', { name: /^use yours$/i })).toHaveAttribute(
-      'title',
-      expect.stringContaining('Yours — main (left pane)'),
-    );
-    expect(toolbar.getByRole('button', { name: /^use incoming$/i })).toHaveAttribute(
-      'title',
-      expect.stringContaining('Incoming — main on the remote (right pane)'),
-    );
-    expect(toolbar.getByRole('button', { name: /^both, yours first$/i })).toBeInTheDocument();
-    expect(toolbar.getByRole('button', { name: /^both, incoming first$/i })).toBeInTheDocument();
+    expect(toolbar.getByRole('button', { name: 'Use incoming' })).toBeInTheDocument();
+    const yours = toolbar.getByRole('button', { name: 'Use yours' });
+    fireEvent.keyDown(yours, { key: 'Tab' });
+    fireEvent.focus(yours);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Yours — main (left pane)');
+
+    fireEvent.keyDown(toolbar.getByRole('button', { name: 'Keep both' }), { key: 'Enter' });
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Both, yours first',
+      'Both, incoming first',
+    ]);
   });
 
-  it('gives every resolver action an icon beside its label', async () => {
+  it('gives every resolver action an icon of its own, so no two can be mistaken for each other', async () => {
     mockGetConflictStages.mockResolvedValue(STAGES);
     renderEditor();
     await loaded();
 
     const buttons = within(screen.getByRole('toolbar')).getAllByRole('button');
-    // The arrows are labelled by name and tooltip, and visibly by the "Conflict 1 of 1" counter between them.
     expect(buttons.map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual([
       'Previous conflict',
       'Next conflict',
       'Use ours',
       'Use theirs',
-      'Both, ours first',
-      'Both, theirs first',
-      'Reset',
       'Mark resolved',
+      'Keep both',
+      'Reset',
     ]);
-    for (const button of buttons) expect(button.querySelector('svg')).not.toBeNull();
+    const shapes = buttons.map((button) => button.querySelector('svg')?.innerHTML);
+    expect(shapes).not.toContain(undefined);
+    expect(new Set(shapes).size).toBe(shapes.length);
     expect(screen.getByRole('button', { name: /save merge/i }).querySelector('svg')).not.toBeNull();
-  });
-
-  it('keeps the toolbar on one row in a narrow editor by collapsing labels to icons, never losing a name', async () => {
-    mockGetConflictStages.mockResolvedValue(STAGES);
-    renderEditor({ sideLabels: PULL_LABELS });
-    await loaded();
-
-    const toolbar = screen.getByRole('toolbar');
-    // The breakpoints are on the toolbar's own width (a container query), not the viewport's.
-    expect(toolbar.parentElement?.className).toMatch(/(^|\s)@container(\s|$)/);
-    const actions = within(toolbar)
-      .getAllByRole('button')
-      .filter((button) => !['Previous conflict', 'Next conflict'].includes(button.getAttribute('aria-label') ?? ''));
-    const collapsesAt = (name: string) => {
-      const button = actions.find((candidate) => candidate.getAttribute('aria-label') === name);
-      const label = button?.querySelector<HTMLElement>('[data-toolbar-label]');
-      expect(label).toHaveTextContent(name);
-      return label?.dataset.toolbarLabel;
-    };
-    // Secondary actions go icon-only first; the side and finish actions keep their words longest.
-    expect(collapsesAt('Both, yours first')).toBe('secondary');
-    expect(collapsesAt('Both, incoming first')).toBe('secondary');
-    expect(collapsesAt('Reset')).toBe('secondary');
-    expect(collapsesAt('Use yours')).toBe('primary');
-    expect(collapsesAt('Use incoming')).toBe('primary');
-    expect(collapsesAt('Mark resolved')).toBe('primary');
-    expect(actions).toHaveLength(6);
   });
 
   it('marks a conflict resolved, keeping the result text and counting it resolved', async () => {
@@ -364,6 +368,7 @@ describe('ConflictMergeEditor conflict actions', () => {
       ours: file('A1', 'b', 'c', 'd', 'E1'),
       theirs: file('A2', 'b', 'c', 'd', 'E2'),
       isBinary: false,
+      version: 'v1',
     });
     renderEditor();
     await loaded();
@@ -382,7 +387,7 @@ describe('ConflictMergeEditor conflict actions', () => {
   });
 
   it('disables navigation and the conflict actions once nothing is left to resolve', async () => {
-    mockGetConflictStages.mockResolvedValue({ base: file('a'), ours: file('a', 'b'), theirs: file('a'), isBinary: false });
+    mockGetConflictStages.mockResolvedValue({ base: file('a'), ours: file('a', 'b'), theirs: file('a'), isBinary: false, version: 'v1' });
     renderEditor();
     await loaded();
 
@@ -412,6 +417,7 @@ describe('ConflictMergeEditor connectors', () => {
     ours: file('A1', 'b', 'c', 'd', 'E1'),
     theirs: file('A2', 'b', 'c', 'd', 'E2'),
     isBinary: false,
+    version: 'v1',
   };
 
   it('draws one ribbon per region in each gutter, coloured by its conflict and marking the active one', async () => {
@@ -477,7 +483,7 @@ describe('ConflictMergeEditor save', () => {
     fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: /^mark resolved$/i }));
     fireEvent.click(screen.getByRole('button', { name: /save merge/i }));
 
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith('the final merged text'));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('the final merged text', 'v1'));
   });
 
   it('warns before saving with unresolved conflicts, and saves only once confirmed', async () => {
@@ -496,7 +502,7 @@ describe('ConflictMergeEditor save', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /save merge/i }));
     fireEvent.click(screen.getByRole('button', { name: /save anyway/i }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith(pane(/result/i).state.doc.toString()));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(pane(/result/i).state.doc.toString(), 'v1'));
   });
 
   it('keeps the Save button disabled while the resolve promise is pending, re-enabling once it settles', async () => {

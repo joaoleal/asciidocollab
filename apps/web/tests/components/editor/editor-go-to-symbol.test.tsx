@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { EditorGoToSymbol } from '@/components/editor/editor-go-to-symbol';
 import type { ProjectSymbol } from '@asciidocollab/shared';
 
@@ -128,11 +128,13 @@ describe('EditorGoToSymbol', () => {
     expect(onSelect).toHaveBeenCalledWith(SYMBOLS[2]);
   });
 
-  test('a click on the backdrop closes the palette, one inside it does not', () => {
+  test('a click on the backdrop closes the palette, one inside it does not', async () => {
     const { onClose } = renderPalette();
-    fireEvent.mouseDown(screen.getByRole('dialog'));
+    // Radix listens for presses outside from the next tick on.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    fireEvent.pointerDown(screen.getByRole('dialog'));
     expect(onClose).not.toHaveBeenCalled();
-    fireEvent.mouseDown(screen.getByRole('dialog').parentElement as HTMLElement);
+    fireEvent.pointerDown(document.body);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

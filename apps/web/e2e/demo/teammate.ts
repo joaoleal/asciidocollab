@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -49,24 +49,27 @@ function git(cwd: string, gitArguments: readonly string[]): string {
   }).toString();
 }
 
+/** Reads and writes the files of the working copy a push is made from. */
+interface WorkingCopy {
+  read: (file: string) => string;
+  write: (file: string, content: string) => void;
+  remove: (file: string) => void;
+  move: (from: string, to: string) => void;
+}
+
 /**
- * Clones `repo` on `branch`, lets `edit` change files in the working copy, then commits and pushes
- * as the teammate.
+ * Clones the repository at `remoteUrl` on `branch`, lets `edit` change files in the working copy, then
+ * commits and pushes as the teammate.
  *
- * @param repo - Repository name on the local remote.
+ * @param remoteUrl - The repository's URL, with the credentials in it.
  * @param branch - Branch to change.
  * @param message - Commit message.
- * @param edit - Receives the working-copy root; reads/writes files there.
+ * @param edit - Receives the working copy; reads/writes files there.
  */
-export function teammatePushes(
-  repo: string,
-  branch: string,
-  message: string,
-  edit: (files: { read: (file: string) => string; write: (file: string, content: string) => void }) => void,
-): void {
+export function pushChangesTo(remoteUrl: string, branch: string, message: string, edit: (files: WorkingCopy) => void): void {
   const work = mkdtempSync(path.join(tmpdir(), 'adc-teammate-'));
   try {
-    git(work, ['clone', '--quiet', '--branch', branch, authedUrl(repo), 'repo']);
+    git(work, ['clone', '--quiet', '--branch', branch, remoteUrl, 'repo']);
     const root = path.join(work, 'repo');
     edit({
       read: (file) => readFileSync(path.join(root, file), 'utf8'),
@@ -74,6 +77,8 @@ export function teammatePushes(
         mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
         writeFileSync(path.join(root, file), content);
       },
+      remove: (file) => rmSync(path.join(root, file)),
+      move: (from, to) => renameSync(path.join(root, from), path.join(root, to)),
     });
     git(root, ['add', '-A']);
     git(root, ['commit', '--quiet', '-m', message]);
@@ -84,17 +89,29 @@ export function teammatePushes(
 }
 
 /**
- * Creates (or extends) branches on `repo`, each starting at `from`'s tip, as the teammate. A branch
- * that already exists is left alone, so re-running a demo never fails on it.
+ * {@link pushChangesTo}, for a repository on the local remote.
  *
  * @param repo - Repository name on the local remote.
+ * @param branch - Branch to change.
+ * @param message - Commit message.
+ * @param edit - Receives the working copy; reads/writes files there.
+ */
+export function teammatePushes(repo: string, branch: string, message: string, edit: (files: WorkingCopy) => void): void {
+  pushChangesTo(authedUrl(repo), branch, message, edit);
+}
+
+/**
+ * Creates branches on the repository at `remoteUrl`, each starting at `from`'s tip, as the teammate. A
+ * branch that already exists is left alone, so re-running a demo never fails on it.
+ *
+ * @param remoteUrl - The repository's URL, with the credentials in it.
  * @param from - The existing branch the new ones start from.
  * @param names - Branch names to create.
  */
-export function teammateCreatesBranches(repo: string, from: string, names: readonly string[]): void {
+export function createBranchesOn(remoteUrl: string, from: string, names: readonly string[]): void {
   const work = mkdtempSync(path.join(tmpdir(), 'adc-teammate-'));
   try {
-    git(work, ['clone', '--quiet', '--branch', from, authedUrl(repo), 'repo']);
+    git(work, ['clone', '--quiet', '--branch', from, remoteUrl, 'repo']);
     const root = path.join(work, 'repo');
     const existing = git(root, ['ls-remote', '--heads', 'origin']);
     for (const name of names) {
@@ -104,6 +121,17 @@ export function teammateCreatesBranches(repo: string, from: string, names: reado
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+/**
+ * {@link createBranchesOn}, for a repository on the local remote.
+ *
+ * @param repo - Repository name on the local remote.
+ * @param from - The existing branch the new ones start from.
+ * @param names - Branch names to create.
+ */
+export function teammateCreatesBranches(repo: string, from: string, names: readonly string[]): void {
+  createBranchesOn(authedUrl(repo), from, names);
 }
 
 const HISTORY_AUTHORS: ReadonlyArray<readonly [string, string]> = [
@@ -160,6 +188,16 @@ export function publishLongHistory(repo: string, count: number): void {
  * @param files - Project-relative path → file content.
  */
 export function publishFiles(repo: string, files: Readonly<Record<string, string>>): void {
+  publishFilesTo(authedUrl(repo), files);
+}
+
+/**
+ * Pushes one commit holding `files` to the `main` branch of an empty repository anywhere.
+ *
+ * @param remoteUrl - The repository's URL, with the credentials in it.
+ * @param files - Every file, by path.
+ */
+export function publishFilesTo(remoteUrl: string, files: Readonly<Record<string, string>>): void {
   const work = mkdtempSync(path.join(tmpdir(), 'adc-files-'));
   try {
     git(work, ['init', '--quiet', '--initial-branch=main', 'repo']);
@@ -170,7 +208,7 @@ export function publishFiles(repo: string, files: Readonly<Record<string, string
     }
     git(root, ['add', '-A']);
     git(root, ['commit', '--quiet', '-m', 'Initial structure']);
-    git(root, ['push', '--quiet', authedUrl(repo), 'main']);
+    git(root, ['push', '--quiet', remoteUrl, 'main']);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

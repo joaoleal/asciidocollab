@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, useRef, useState } from 'react';
+import { AnchoredPopup } from '@/components/ui/anchored-popup';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utilities';
 
@@ -54,6 +55,7 @@ export function BranchCombobox({
   placeholder,
   describedBy,
 }: BranchComboboxProperties) {
+  const field = useRef<HTMLDivElement>(null);
   const listId = useId();
   const [open, setOpen] = useState(false);
   // What is being typed to filter the list; null while showing the chosen value unfiltered.
@@ -133,7 +135,7 @@ export function BranchCombobox({
   const optionId = (index: number) => `${listId}-option-${index}`;
 
   return (
-    <div className="relative">
+    <div ref={field}>
       <Input
         id={id}
         role="combobox"
@@ -174,11 +176,7 @@ export function BranchCombobox({
         }}
       />
       {shown && (
-        <ul
-          id={listId}
-          role="listbox"
-          className="absolute z-10 mt-1 max-h-48 w-full overflow-auto rounded-md border border-input bg-background py-1 text-sm shadow-md"
-        >
+        <AnchoredPopup anchor={field} id={listId} role="listbox">
           {visible.length === 0 ? (
             <li className="px-3 py-1.5 text-muted-foreground">No branch matches</li>
           ) : (
@@ -206,7 +204,7 @@ export function BranchCombobox({
               </li>
             ))
           )}
-        </ul>
+        </AnchoredPopup>
       )}
     </div>
   );

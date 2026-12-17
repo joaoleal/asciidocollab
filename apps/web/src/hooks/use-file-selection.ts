@@ -3,6 +3,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import type { CollabAuthRole } from '@asciidocollab/shared';
 import { fileContentUrl } from '@/lib/api/file-content';
 import { getCollabDocumentInfo } from '@/lib/api/collab';
+import { findSessionFile } from '@/lib/collab/document-sessions';
 
 /** Collaboration room info for the selected file, present only on the collab path. */
 export interface SelectedFileCollab {
@@ -106,6 +107,12 @@ export function useFileSelection(projectId: string) {
         }
       } catch (error_) {
         if (controller.signal.aborted) return;
+        // Text typed here that the server does not have yet stays within reach, whatever the server says.
+        const held = findSessionFile(projectId, nodeId);
+        if (held) {
+          setContentState({ ...initialContentState, collab: held.collab });
+          return;
+        }
         setContentState({
           content: null,
           etag: null,

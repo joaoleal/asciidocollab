@@ -7,22 +7,27 @@
  * status badge, optionally a checkbox (with tri-state folder checkboxes) or a current row.
  *
  * Built to scale: rows are windowed (only the ones near the viewport are mounted), the tree is built
- * once per entry set in linear time, the list never grows past a fixed height (or the pane it fills),
+ * once per entry set in linear time, the list is as tall as the pane it fills and scrolls inside it,
  * and a whole folder listed as one entry (`node_modules/`) stays one row. The list is one tab stop:
  * arrow keys move through the rows, Left/Right collapse and expand folders, Space toggles a row's
  * checkbox and Enter opens it — so thousands of rows are never thousands of tab stops.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FolderTree, List, type LucideIcon } from 'lucide-react';
+import { FolderTree, List } from 'lucide-react';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SCROLL_AREA_CLASS } from '@/components/ui/scroll-area';
+import { Pressable } from '@/components/ui/pressable';
 import { cn } from '@/lib/utilities';
 import { FolderChevron, NodeIcon } from '@/components/file-tree/node-glyph';
 import { useWindowedRows } from '@/hooks/use-windowed-rows';
 import {
   buildChangeTree,
+  distinguishingFolders,
   FILE_STATUS_STYLES,
   pathsUnder,
   selectedCountsByFolder,
   selectionFromCount,
+  splitPath,
   visibleRows,
   type ChangeFolderNode,
   type ChangeTreeRow,
@@ -32,8 +37,8 @@ import {
 
 /** Every row's height, in px — fixed, so the list can be windowed without measuring layout. */
 export const FILE_ROW_HEIGHT = 26;
-/** The tallest a list grows before it scrolls, in px, unless the caller asks otherwise. */
-export const FILE_LIST_MAX_HEIGHT = 288;
+/** The height assumed, in px, until the pane the list fills has been measured. */
+const UNMEASURED_HEIGHT = 288;
 /** Indentation per tree level, in px — the project tree's own step. */
 const INDENT_STEP = 12;
 
@@ -92,11 +97,9 @@ function TriStateCheckbox({
   );
 }
 
-/** Splits a path (a whole-folder entry keeps its `/` off the name) into its name and the folder it sits in. */
-function splitPath(path: string): { name: string; directory: string } {
-  const trimmed = path.endsWith('/') ? path.slice(0, -1) : path;
-  const slash = trimmed.lastIndexOf('/');
-  return slash === -1 ? { name: trimmed, directory: '' } : { name: trimmed.slice(slash + 1), directory: trimmed.slice(0, slash) };
+/** What hovering a row says: the whole path, and both of them for a rename. */
+function rowTooltip(entry: FileListEntry): string {
+  return entry.previousPath === undefined ? entry.path : `${entry.previousPath} → ${entry.path}`;
 }
 
 /** The checkboxes a list shows, and what toggling them does. */
@@ -131,10 +134,6 @@ export interface FileListProperties<Entry extends FileListEntry> {
    * @param entry - The entry on the opened row.
    */
   onActivate?: (entry: Entry) => void;
-  /** The tallest the list grows before it scrolls, in px. Defaults to {@link FILE_LIST_MAX_HEIGHT}. */
-  maxHeight?: number;
-  /** Fill the parent's height instead (a side pane), measured as it resizes. */
-  fillHeight?: boolean;
   /** `data-testid` of the scroll container. */
   testId?: string;
 }
@@ -144,15 +143,15 @@ function rowId(listId: string, index: number): string {
   return `${listId}-row-${index}`;
 }
 
-/** Tracks an element's height as it resizes, for a list that fills its pane. */
-function useMeasuredHeight(enabled: boolean): [React.RefCallback<HTMLDivElement>, number | null] {
+/** Tracks an element's height as it resizes. */
+function useMeasuredHeight(): [React.RefCallback<HTMLDivElement>, number | null] {
   const [height, setHeight] = useState<number | null>(null);
   const observer = useRef<ResizeObserver | null>(null);
   const reference = useCallback(
     (element: HTMLDivElement | null) => {
       observer.current?.disconnect();
       observer.current = null;
-      if (!enabled || element === null) return;
+      if (element === null) return;
       const measured = element.clientHeight;
       if (measured > 0) setHeight(measured);
       if (typeof ResizeObserver === 'undefined') return;
@@ -162,7 +161,7 @@ function useMeasuredHeight(enabled: boolean): [React.RefCallback<HTMLDivElement>
       });
       observer.current.observe(element);
     },
-    [enabled],
+    [],
   );
   return [reference, height];
 }
@@ -172,7 +171,7 @@ function useMeasuredHeight(enabled: boolean): [React.RefCallback<HTMLDivElement>
  * height-bounded, and keyboard-navigable as a single tab stop. See the module docs for the scope.
  *
  * @param props - The entries, the layout, and the optional selection / current-row behaviour.
- * @returns The scrollable tree of rows, wrapped in a measured box when it fills its pane.
+ * @returns The scrollable tree of rows, in a box as tall as its parent.
  */
 export function FileList<Entry extends FileListEntry>({
   entries,
@@ -181,8 +180,6 @@ export function FileList<Entry extends FileListEntry>({
   selection,
   activePath = null,
   onActivate,
-  maxHeight = FILE_LIST_MAX_HEIGHT,
-  fillHeight = false,
   testId,
 }: FileListProperties<Entry>) {
   const listId = useId();
@@ -198,7 +195,7 @@ export function FileList<Entry extends FileListEntry>({
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
   const [hasFocus, setHasFocus] = useState(false);
   const scroller = useRef<HTMLDivElement | null>(null);
-  const [measure, measuredHeight] = useMeasuredHeight(fillHeight);
+  const [measure, measuredHeight] = useMeasuredHeight();
 
   const rows = useMemo<readonly ChangeTreeRow<Entry>[]>(() => {
     if (view === 'tree') return visibleRows(tree, collapsed);
@@ -208,14 +205,19 @@ export function FileList<Entry extends FileListEntry>({
     }));
   }, [view, tree, collapsed, entries]);
 
+  // The tree already shows where a file sits; the flat list says it only for names that repeat.
+  const folderHints = useMemo(
+    () => (view === 'list' ? distinguishingFolders(entries) : new Map<string, string>()),
+    [view, entries],
+  );
+
   const selected = selection?.selected;
   const folderCounts = useMemo(
     () => (view === 'tree' && selected !== undefined ? selectedCountsByFolder(tree, selected) : new Map<string, number>()),
     [view, tree, selected],
   );
 
-  const contentHeight = Math.max(rows.length, 1) * FILE_ROW_HEIGHT;
-  const viewportHeight = fillHeight ? (measuredHeight ?? maxHeight) : Math.min(maxHeight, contentHeight);
+  const viewportHeight = measuredHeight ?? UNMEASURED_HEIGHT;
   const { start, end, offsetTop, totalHeight, onScroll, scrollTop, setScrollTop } = useWindowedRows({
     count: rows.length,
     rowHeight: FILE_ROW_HEIGHT,
@@ -381,8 +383,8 @@ export function FileList<Entry extends FileListEntry>({
       onBlur={() => setHasFocus(false)}
       style={{ height: viewportHeight }}
       className={cn(
+        SCROLL_AREA_CLASS,
         'overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        !fillHeight && 'rounded-md border border-input',
       )}
     >
       <div style={{ height: totalHeight, position: 'relative' }}>
@@ -415,8 +417,7 @@ export function FileList<Entry extends FileListEntry>({
                     toggleCollapsed(node.path);
                   }}
                 >
-                  <button
-                    type="button"
+                  <Pressable
                     tabIndex={-1}
                     aria-label={`${expanded ? 'Collapse' : 'Expand'} ${node.path}`}
                     aria-expanded={expanded}
@@ -428,7 +429,7 @@ export function FileList<Entry extends FileListEntry>({
                     className="shrink-0 rounded-sm hover:bg-muted"
                   >
                     <FolderChevron expanded={expanded} />
-                  </button>
+                  </Pressable>
                   {selection && (
                     <TriStateCheckbox
                       state={selectionFromCount(count, node.fileCount)}
@@ -440,7 +441,7 @@ export function FileList<Entry extends FileListEntry>({
                   <NodeIcon type="folder" name={node.name} />
                   <span className="min-w-0 flex-1 truncate">{node.name}</span>
                   {selection ? (
-                    <span className="shrink-0 text-xs text-muted-foreground" title={`${count} of ${node.fileCount} selected`}>
+                    <span className="shrink-0 text-xs text-muted-foreground">
                       {count === node.fileCount ? node.fileCount : `${count}/${node.fileCount}`}
                     </span>
                   ) : (
@@ -450,19 +451,19 @@ export function FileList<Entry extends FileListEntry>({
               );
             }
             const { entry } = node;
-            const { directory } = splitPath(entry.path);
+            const distinguishing = folderHints.get(entry.path);
             const kindClass = entry.kind === undefined ? '' : FILE_STATUS_STYLES[entry.kind].className;
             const active = node.path === activePath;
             return (
               <div
                 key={`entry:${entry.path}`}
+                title={rowTooltip(entry)}
                 id={rowId(listId, index)}
                 role="treeitem"
                 aria-level={depth + 1}
                 aria-selected={selection ? selection.selected.has(entry.path) : active}
                 aria-current={active ? 'true' : undefined}
                 data-testid="file-list-row"
-                title={entry.previousPath === undefined ? entry.path : `${entry.previousPath} → ${entry.path}`}
                 style={{ height: FILE_ROW_HEIGHT, ...indent }}
                 className={cn(rowClass, active && 'bg-accent')}
                 onClick={() => {
@@ -484,11 +485,11 @@ export function FileList<Entry extends FileListEntry>({
                   />
                 )}
                 <NodeIcon type={node.directory ? 'folder' : 'file'} name={node.name} />
-                <span className={cn('min-w-0 truncate', kindClass, entry.kind === 'deleted' && 'line-through')}>
+                <span className={cn('min-w-0 shrink-[0.01] truncate', kindClass, entry.kind === 'deleted' && 'line-through')}>
                   {node.directory ? `${node.name}/` : node.name}
                 </span>
-                {view === 'list' && directory !== '' && (
-                  <span className="min-w-0 truncate text-xs text-muted-foreground">{directory}</span>
+                {distinguishing !== undefined && (
+                  <span className="min-w-0 truncate text-xs text-muted-foreground">{distinguishing}</span>
                 )}
                 {entry.previousPath !== undefined && (
                   <span className="min-w-0 truncate text-xs text-muted-foreground">← {entry.previousPath}</span>
@@ -503,7 +504,6 @@ export function FileList<Entry extends FileListEntry>({
     </div>
   );
 
-  if (!fillHeight) return list;
   return (
     <div ref={measure} className="h-full min-h-0">
       {list}
@@ -540,26 +540,16 @@ export interface FileListViewToggleProperties {
  * @returns The two-button switch.
  */
 export function FileListViewToggle({ view, onChange }: FileListViewToggleProperties) {
-  const option = (value: FileListView, label: string, Icon: LucideIcon) => (
-    <button
-      type="button"
-      aria-pressed={view === value}
-      aria-label={label}
-      title={label}
-      onClick={() => onChange(value)}
-      className={cn(
-        'rounded-sm p-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        view === value && 'bg-accent text-foreground',
-      )}
-    >
-      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-    </button>
-  );
   return (
-    <div role="group" aria-label="Show files as" className="flex items-center gap-0.5">
-      {option('list', 'Flat list', List)}
-      {option('tree', 'Folder tree', FolderTree)}
-    </div>
+    <SegmentedControl
+      label="Show files as"
+      options={[
+        { value: 'list', label: 'Flat list', icon: <List />, iconOnly: true },
+        { value: 'tree', label: 'Folder tree', icon: <FolderTree />, iconOnly: true },
+      ]}
+      value={view}
+      onChange={onChange}
+    />
   );
 }
 
@@ -634,8 +624,7 @@ export function FileListSection({ title, count, defaultExpanded = false, onExpan
   };
   return (
     <div className="space-y-1">
-      <button
-        type="button"
+      <Pressable
         aria-expanded={expanded}
         onClick={toggle}
         className="flex items-center gap-1 rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -644,7 +633,7 @@ export function FileListSection({ title, count, defaultExpanded = false, onExpan
         {title}
         {count !== undefined && ' '}
         {count !== undefined && <span className="tabular-nums">({count})</span>}
-      </button>
+      </Pressable>
       {expanded && <div className="space-y-1 pl-5">{children}</div>}
     </div>
   );

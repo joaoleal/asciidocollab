@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ChangedFilesDto, FileDiffDto } from '@asciidocollab/shared';
-import { CommitDiffDialog, describeDiffLoadFailure, type CommitSummary } from '@/components/git/commit-diff-dialog';
+import { describeDiffLoadFailure } from '@/components/git/changed-file-diff';
+import { CommitDiffDialog, type CommitSummary } from '@/components/git/commit-diff-dialog';
 import { getFileDiff, listChangedFiles } from '@/lib/api/git';
 import { membersApi } from '@/lib/api/members';
 import { ApiError } from '@/lib/api/transport';
@@ -72,11 +73,11 @@ beforeEach(() => {
 });
 
 describe('CommitDiffDialog', () => {
-  test("shows the commit's author, date, short hash and message on one header row", async () => {
+  test("titles the dialog with the commit's message, its author, date and short hash on one line beneath", async () => {
     render(<CommitDiffDialog projectId="p1" open onOpenChange={jest.fn()} commit={COMMIT} />);
 
-    const header = await screen.findByTestId('commit-diff-header');
-    expect(within(header).getByRole('heading', { name: 'Rewrite the introduction' })).toBeInTheDocument();
+    const header = await screen.findByTestId('commit-diff-facts');
+    expect(screen.getByRole('heading', { name: 'Rewrite the introduction' })).toBeInTheDocument();
     expect(within(header).getByText('a94a8fe')).toBeInTheDocument();
     expect(within(header).getByText('Jane Doe')).toBeInTheDocument();
     const date = within(header).getByRole('time');
@@ -106,7 +107,7 @@ describe('CommitDiffDialog', () => {
 
     render(<CommitDiffDialog projectId="p1" open onOpenChange={jest.fn()} commit={{ ...COMMIT, authorUserId: 'u1' }} />);
 
-    const header = await screen.findByTestId('commit-diff-header');
+    const header = await screen.findByTestId('commit-diff-facts');
     await within(header).findByText('Jane (member)');
     const avatar = within(header).getByTestId('stub-avatar');
     expect(avatar).toHaveAttribute('data-key', 'pixel-art');
@@ -116,7 +117,7 @@ describe('CommitDiffDialog', () => {
   test('draws an author who is not a member with the neutral initial', async () => {
     render(<CommitDiffDialog projectId="p1" open onOpenChange={jest.fn()} commit={COMMIT} />);
 
-    const header = await screen.findByTestId('commit-diff-header');
+    const header = await screen.findByTestId('commit-diff-facts');
     expect(within(header).getByText('J')).toBeInTheDocument();
     expect(within(header).queryByTestId('stub-avatar')).not.toBeInTheDocument();
   });
@@ -164,10 +165,10 @@ describe('CommitDiffDialog', () => {
       expect.stringContaining('gone.adoc'),
       expect.stringContaining('renamed.adoc'),
     ]);
-    expect(within(list).getByTitle('Modified')).toBeInTheDocument();
-    expect(within(list).getByTitle('Added')).toBeInTheDocument();
-    expect(within(list).getByTitle('Deleted')).toBeInTheDocument();
-    expect(within(list).getByTitle('Renamed')).toBeInTheDocument();
+    expect(within(list).getByText('Modified')).toBeInTheDocument();
+    expect(within(list).getByText('Added')).toBeInTheDocument();
+    expect(within(list).getByText('Deleted')).toBeInTheDocument();
+    expect(within(list).getByText('Renamed')).toBeInTheDocument();
     expect(mockList).toHaveBeenCalledWith('p1', { commit: COMMIT.hash });
 
     await waitFor(() =>

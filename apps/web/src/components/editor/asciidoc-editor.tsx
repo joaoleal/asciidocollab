@@ -248,6 +248,8 @@ interface AsciiDocEditorProperties {
    * `collab` so the offline read-only fallback (no binding) can still show the offline banner.
    */
   connectionState?: ConnectionState;
+  /** What the banner says while `connectionState` is `refused`. */
+  refusalNotice?: React.ReactNode;
   /**
    * Called (the caller debounces) with the 1-based cursor line as it changes, so the position
    * can be persisted for restore.
@@ -366,6 +368,7 @@ export function AsciiDocEditor({
   onOutlineChange,
   collab,
   connectionState,
+  refusalNotice,
   collabUnavailable = false,
   onGoToSymbol,
   onRefactor,
@@ -903,6 +906,7 @@ export function AsciiDocEditor({
         onRestoreDraft={restoreDraft}
         onDiscardDraft={discardDraft}
         connectionState={effectiveConnectionState}
+        refusalNotice={refusalNotice}
         readOnly={collab?.role === 'observer'}
         collabUnavailable={collabUnavailable}
         blameError={blameEnabled ? blameError : null}
@@ -917,6 +921,7 @@ export function AsciiDocEditor({
             col={cursorPos.col}
             totalLines={cursorPos.totalLines}
             saveState={saveState}
+            document={collab?.doc}
             onRetry={handleRetry}
             wordCount={metrics.words}
             readingTimeMin={metrics.readingTimeMin}

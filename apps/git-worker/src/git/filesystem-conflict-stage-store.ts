@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   GitCommandFailedError,
@@ -34,15 +34,21 @@ function isStoredFileMeta(value: unknown): value is StoredFileMeta {
 
 /**
  * Narrows a parsed `snapshot.json` payload to {@link ConflictUndoSnapshot}, without an unchecked
- * cast. Both `wipCommit` and `sourceBranch` are OPTIONAL: present as a string on a snapshot written
+ * cast. `wipCommit`, `sourceBranch` and `result` are OPTIONAL: present on a snapshot written
  * since each field landed, and simply ABSENT on an older snapshot (which stays valid, deserializing
- * with the field undefined) — so a present-but-non-string value is the only rejectable shape for
- * either.
+ * with the field undefined) — so only a present value of the wrong shape is rejected.
  */
 function isConflictUndoSnapshot(value: unknown): value is ConflictUndoSnapshot {
   if (!isRecord(value) || typeof value.preOpHead !== 'string' || typeof value.branch !== 'string') return false;
   if (value.wipCommit !== undefined && typeof value.wipCommit !== 'string') return false;
-  return value.sourceBranch === undefined || typeof value.sourceBranch === 'string';
+  if (value.sourceBranch !== undefined && typeof value.sourceBranch !== 'string') return false;
+  if (value.inProgress !== undefined && typeof value.inProgress !== 'boolean') return false;
+  if (value.result === undefined) return true;
+  return (
+    isRecord(value.result) &&
+    typeof value.result.headCommit === 'string' &&
+    typeof value.result.contentTree === 'string'
+  );
 }
 
 /** A safe, generic failure — carries no path, operation id, or filesystem detail. */
@@ -146,7 +152,10 @@ export class FilesystemConflictStageStore implements ConflictStageStore {
     try {
       const directory = this.operationDirectory(operationId);
       await mkdir(directory, { recursive: true });
-      await writeFile(path.join(directory, SNAPSHOT_FILE_NAME), JSON.stringify(snapshot), 'utf8');
+      // Replaced in one step: a crash in the middle must not cost the previous snapshot.
+      const target = path.join(directory, SNAPSHOT_FILE_NAME);
+      await writeFile(`${target}.tmp`, JSON.stringify(snapshot), 'utf8');
+      await rename(`${target}.tmp`, target);
       return { success: true, value: undefined };
     } catch {
       return { success: false, error: storeFailure() };

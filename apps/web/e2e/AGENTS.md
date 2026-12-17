@@ -1,0 +1,24 @@
+# E2E specs (`apps/web/e2e`)
+
+How to run the suite (isolated stack, the machine-wide lock, local gotchas) is in the `quality-gate`
+skill (`.claude/skills/quality-gate/SKILL.md`). The gate skips the git specs; the skill says how to run them.
+
+**One account, three workers — editor preferences are shared state.** Every spec signs in as the same
+test administrator (`ensureTestUser`), so the preferences the API stores on that account
+(`scrollSyncEnabled`, `softWrap`, `previewStyle`) are visible to every other spec: a fresh browser
+context does not isolate them, because the panel reads them back from the server at mount. Three
+things keep that honest, and the third is the one that actually removes the race:
+
+1. a test that DEPENDS on a value seeds it (`setEditorPreferences`, `apps/web/e2e/helpers/editor-preferences.ts`)
+   instead of trusting the default;
+2. a test that CHANGES one puts it back (`resetEditorPreferences` in an `afterEach`, after the project cleanup so a
+   failed restore cannot strand a project);
+3. every such spec file is routed into the serialized `chromium-prefs` project (`PREFERENCE_SPECS` in
+   `playwright.config.ts`), so no two of them are ever in flight at once.
+
+(1) and (2) alone are not enough: seconds pass between a seed and the page mounting that reads it, and
+another worker clicking a style or a toggle inside that window still decides what the first spec sees.
+A new spec that touches any of these preferences belongs in `PREFERENCE_SPECS`. Skipping (2) is how a
+"disabled by default" assertion in one file starts failing — permanently, retries included — because
+another file clicked a toggle.
+

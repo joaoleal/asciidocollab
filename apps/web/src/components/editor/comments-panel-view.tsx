@@ -2,7 +2,7 @@
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type * as Y from 'yjs';
 import type { CollabAuthRole, CreateAnchorInput, ReviewItemDto } from '@asciidocollab/shared';
-import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/button';
 import { CommentRail, TaskPanel, type TaskMember } from '@/components/review';
 import { PanelViewHeader } from './panel-view-header';
 import { PanelViewTabs, type PanelViewTab } from './panel-view-tabs';
@@ -124,12 +124,8 @@ export function CommentsPanelView({
       <PanelViewHeader title="Comments">
         {canStepThreads && (
           <>
-            <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="Previous comment" onClick={() => onStepThread(-1)}>
-              <ChevronUp className="h-3.5 w-3.5" />
-            </Button>
-            <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="Next comment" onClick={() => onStepThread(1)}>
-              <ChevronDown className="h-3.5 w-3.5" />
-            </Button>
+            <IconButton size="compact" label="Previous comment" icon={<ChevronUp />} onClick={() => onStepThread(-1)} />
+            <IconButton size="compact" label="Next comment" icon={<ChevronDown />} onClick={() => onStepThread(1)} />
           </>
         )}
       </PanelViewHeader>

@@ -89,6 +89,12 @@ test.describe('Project-wide find and replace', () => {
     // replaced file would (racily) reappear in the b.adoc `toHaveCount(0)` re-search below.
     await page.getByLabel('Replacement text').fill('SWAPPED');
 
+    // Long lines are cut off inside the panel: nothing sticks out of it, so no sideways scrollbar appears.
+    const sticksOut = await page
+      .getByTestId('search-view')
+      .evaluate((view) => [view, ...view.querySelectorAll('.scroll-area')].some((box) => box.scrollWidth > box.clientWidth));
+    expect(sticksOut).toBe(false);
+
     // Exclude the very first match (line with "replace one").
     await page.getByRole('checkbox', { name: /exclude match on line 3/i }).first().uncheck();
 

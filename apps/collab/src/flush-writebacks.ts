@@ -1,9 +1,12 @@
 import type { Hocuspocus } from '@hocuspocus/server';
+import type { HeldWritebacks } from './apply-edits.js';
 
 /** A request to run every pending write-back of one project's loaded documents now. */
 export interface FlushWritebacksRequest {
   /** Project whose loaded document rooms are flushed. */
   projectId: string;
+  /** Whether the git action that holds the project asks, so that files are written although git is at work. */
+  forRunningGitAction?: boolean;
 }
 
 /**
@@ -30,12 +33,15 @@ function storeDebounceId(documentName: string): string {
  * this never rejects on a single room's persistence failure.
  *
  * @param hocuspocus - The Hocuspocus instance owning the live documents and their store debouncer.
- * @param request - The project whose rooms to flush.
+ * @param request - The project whose rooms to flush, and on whose behalf.
+ * @param heldWritebacks - The files that wait because git is at work in them. They go on waiting, except
+ *   for the git action itself, which needs them before it reads the files.
  * @returns How many rooms had store work this call ran or waited for.
  */
 export async function flushProjectWritebacks(
   hocuspocus: Pick<Hocuspocus, 'documents' | 'debouncer'>,
   request: FlushWritebacksRequest,
+  heldWritebacks?: HeldWritebacks,
 ): Promise<number> {
   const roomPrefix = `${request.projectId}/`;
   const pending: Promise<unknown>[] = [];
@@ -49,5 +55,6 @@ export async function flushProjectWritebacks(
     }
   }
   await Promise.all(pending);
+  if (request.forRunningGitAction) await heldWritebacks?.writeHeld(request.projectId);
   return pending.length;
 }

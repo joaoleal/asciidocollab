@@ -1,9 +1,12 @@
 import { execFile as execFileCallback } from 'node:child_process';
-import { copyFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { copyFile, lstat, mkdtemp, readFile, readlink, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
+  isCoEditableTextPath,
   AuthenticationFailedError,
   GitCommandFailedError,
   RepositoryUnreachableError,
@@ -12,6 +15,7 @@ import {
   type GitBlameLine,
   type GitDiffInput,
   type GitDiffResult,
+  type GitContentState,
   type GitDiscardInput,
   type GitLogOptions,
   type GitLogPage,
@@ -28,14 +32,17 @@ import {
 import { type HostAddressResolver } from './egress-allowlist.js';
 import { RemoteEgressGuard } from './remote-egress-guard.js';
 import {
+  literalPathspecBatches,
   lfsEndpointConfig,
   locateIndexFile,
+  readRevParseAnswer,
   readUnbornBranch,
   staysInsideWorkingTree,
   toEgressRefusal,
   toFetchFailure,
 } from './git-command-helpers.js';
 import { guessMimeType } from './guess-mime-type.js';
+import { mapBounded } from './map-bounded.js';
 import {
   LOG_FORMAT,
   parseBlameOutput,
@@ -97,6 +104,24 @@ function isBoundedCount(value: number): boolean {
  * entries there are in all.
  */
 const IGNORED_LISTING_LIMIT = 2000;
+
+/** Digests one working-tree entry's bytes (a symbolic link's target text), or null when no file is there. */
+async function digestFile(absolute: string): Promise<string | null> {
+  const details = await lstat(absolute).catch((error: unknown) => {
+    if (isMissingFile(error)) return null;
+    throw error;
+  });
+  if (details === null || details.isDirectory()) return null;
+  const hash = createHash('sha256');
+  if (details.isSymbolicLink()) return hash.update(`link:${await readlink(absolute)}`).digest('hex');
+  for await (const chunk of createReadStream(absolute)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+/** Whether a file-system failure only says that nothing exists at the path. */
+function isMissingFile(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');
+}
 
 /**
  * Narrows an unknown value to one carrying a numeric child-process exit `code`.
@@ -686,15 +711,16 @@ export class LocalReadOps {
    *
    * The restore target is `input.fromCommit` when given, `HEAD` otherwise. Rather than classifying
    * paths as "tracked"/"untracked" (which a staged-but-never-committed file would answer
-   * ambiguously — tracked in the index, yet absent from `HEAD`), each requested path is checked
-   * directly against the TARGET ref with `git cat-file -e <target>:<path>`: a path that exists there
-   * is restored; one that does not (a newly-added untracked file when discarding to `HEAD`, or any
-   * path absent at `fromCommit`) is instead unstaged (`git reset -- <path>`, a no-op for an already-
-   * untracked path) and deleted from disk, so "restoring" a path to a state where it never existed
-   * actually removes it. Every existing path is restored in ONE `git checkout <target> -- <paths>`
-   * invocation, so git applies them atomically; the deletions run after, one path at a time (each on
-   * its own already-known-absent-at-target path, so there is nothing left for git to fail atomically
-   * on).
+   * ambiguously — tracked in the index, yet absent from `HEAD`), each requested path is looked up in
+   * one listing of the TARGET's whole tree: a path that exists there is restored; one that does not (a
+   * newly-added untracked file when discarding to `HEAD`, or any path absent at `fromCommit`) is
+   * instead unstaged (`git reset -- <path>`, a no-op for an already-untracked path) and deleted from
+   * disk, so "restoring" a path to a state where it never existed actually removes it. A target that
+   * names no commit fails before anything is touched — its empty listing must never be read as "every
+   * file is absent, delete them" — except a `HEAD` that has no commit yet, where that is the truth.
+   *
+   * The number of `git` processes does not grow with the number of paths: one listing, one `git
+   * checkout <target> -- <paths>` (so git applies the restored files atomically) and one `git reset`.
    *
    * The change-set is built directly from each requested path's POST-restore on-disk state — never by
    * diffing commits: a path that now has bytes on disk is a `modified` entry carrying them (and their
@@ -720,39 +746,83 @@ export class LocalReadOps {
     const targetReference = input.fromCommit ?? 'HEAD';
 
     try {
-      const toRestore: string[] = [];
-      const toRemove: string[] = [];
-      for (const requestedPath of input.paths) {
-        const existsAtTarget = await runGitCommand(cwd, {
-          command: 'cat-file',
-          flags: ['-e'],
-          positionals: [`${targetReference}:${requestedPath}`],
-        })
-          .then(() => true)
-          .catch(() => false);
-        (existsAtTarget ? toRestore : toRemove).push(requestedPath);
-      }
+      const atTarget = await this.listTreeFiles(cwd, input.fromCommit);
+      const toRestore = input.paths.filter((requestedPath) => atTarget.has(requestedPath));
+      const toRemove = input.paths.filter((requestedPath) => !atTarget.has(requestedPath));
+      // What is thrown away is exactly this; anything typed into an open document after now is not.
+      const discarded = new Map(
+        await mapBounded(input.paths, async (requestedPath): Promise<[string, Buffer | null]> => [
+          requestedPath,
+          isCoEditableTextPath(requestedPath) ? await readFile(path.join(cwd, requestedPath)).catch(() => null) : null,
+        ]),
+      );
 
-      if (toRestore.length > 0) {
-        await runGitCommand(cwd, { command: 'checkout', positionals: [targetReference, '--', ...toRestore] });
+      for (const pathspecs of literalPathspecBatches(toRestore)) {
+        await runGitCommand(cwd, { command: 'checkout', positionals: [targetReference, '--', ...pathspecs] });
       }
-      for (const removedPath of toRemove) {
-        await runGitCommand(cwd, { command: 'reset', positionals: ['--', removedPath] });
-        await rm(path.join(cwd, removedPath), { force: true });
+      for (const pathspecs of literalPathspecBatches(toRemove)) {
+        await runGitCommand(cwd, { command: 'reset', positionals: ['--', ...pathspecs] });
       }
+      await mapBounded(toRemove, (removedPath) => rm(path.join(cwd, removedPath), { force: true }));
 
-      const changes: GitMergeFileChange[] = [];
-      for (const requestedPath of input.paths) {
+      const changes = await mapBounded(input.paths, async (requestedPath): Promise<GitMergeFileChange> => {
+        const before = discarded.get(requestedPath) ?? null;
+        const base = before === null ? {} : { base: before };
         try {
           const content = await readFile(path.join(cwd, requestedPath));
-          changes.push({ type: 'modified', path: requestedPath, content, mimeType: guessMimeType(requestedPath) });
+          return { type: 'modified', path: requestedPath, content, mimeType: guessMimeType(requestedPath), ...base };
         } catch {
-          changes.push({ type: 'removed', path: requestedPath });
+          return { type: 'removed', path: requestedPath, ...base };
         }
-      }
+      });
       return { success: true, value: changes };
     } catch {
       return { success: false, error: new GitCommandFailedError('The changes could not be discarded.') };
+    }
+  }
+
+  /** Every file path recorded in a commit's tree; none for a `HEAD` that has no commit yet. */
+  private async listTreeFiles(cwd: string, fromCommit: string | undefined): Promise<ReadonlySet<string>> {
+    if (fromCommit === undefined && (await readUnbornBranch(cwd)) !== null) return new Set();
+    const { stdout } = await runGitCommand(cwd, {
+      command: 'ls-tree',
+      flags: ['-r', '-z', '--name-only', '--full-tree'],
+      positionals: [fromCommit ?? 'HEAD'],
+    });
+    return new Set(stdout.split('\0').filter((entry) => entry.length > 0));
+  }
+
+  /**
+   * Reads the exact state of the given working-tree files: the checked-out commit and a SHA-256
+   * digest of each file's bytes. Read from disk rather than from git's index, whose cached stat data
+   * could call a file unchanged that is not.
+   *
+   * @param projectId - The project whose working tree to read.
+   * @param paths - The files to digest, project-relative.
+   * @returns The state; a `GitCommandFailedError` when a path leaves the working tree or a file or
+   *   the repository cannot be read.
+   */
+  async readContentState(
+    projectId: ProjectId,
+    paths: readonly string[],
+  ): Promise<Result<GitContentState, GitCommandFailedError>> {
+    const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
+    if (paths.some((requestedPath) => !staysInsideWorkingTree(cwd, requestedPath))) {
+      return { success: false, error: new GitCommandFailedError('A path escapes the project working tree.') };
+    }
+    try {
+      const hasCommits = (await readUnbornBranch(cwd)) === null;
+      const head = hasCommits
+        ? await runGitCommand(cwd, { command: 'rev-parse', flags: ['--verify', '-q', 'HEAD'] })
+        : null;
+      const headCommit = head === null ? null : readRevParseAnswer(head.stdout);
+      const digests = await mapBounded(
+        paths,
+        async (requestedPath): Promise<[string, string | null]> => [requestedPath, await digestFile(path.join(cwd, requestedPath))],
+      );
+      return { success: true, value: { headCommit, digests: new Map(digests) } };
+    } catch {
+      return { success: false, error: new GitCommandFailedError('The state of the changed files could not be read.') };
     }
   }
 }

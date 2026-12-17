@@ -4,39 +4,34 @@
  * Dialog for resolving the merge conflicts of a paused pull or branch switch. The conflicting files are listed in the
  * shared git file list (windowed, flat or as a folder tree, so hundreds of files stay navigable),
  * with how many are resolved and buttons that jump to the previous/next unresolved one. Beside the
- * list is the selected file: take one side for the whole file, or (for a text file) open the
- * three-way merge editor, which widens the dialog to nearly the whole viewport while the list stays
- * in reach. Complete is disabled until every file is resolved; Undo returns to the state before the
- * operation. Every operation-specific word comes from `sideLabels`, so the component never branches
+ * list is the selected file: take one side for the whole file with one press (or the keys 1 and 2 from
+ * the list), or (for a text file) open the three-way merge editor, which widens the dialog to nearly
+ * the whole viewport while the list stays in reach. Complete is disabled until every file is resolved;
+ * Undo returns to the state before the operation. Anything that would throw work away — an unsaved
+ * merge, or files already resolved — first says what is lost and asks. Every operation-specific word comes from `sideLabels`, so the component never branches
  * on the operation kind.
  *
  * Shaped like the other git dialogs (`PullDialog`, `BranchSwitchDialog`): Escape and outside clicks
  * never dismiss it, since a stray click losing track of which files are resolved would be worse than
- * a slightly stickier dialog, and anything refused is said once, in the error region above the
+ * a slightly stickier dialog; "Decide later" closes it on purpose and leaves the conflicts as they are. Anything refused is said once, in the error region above the
  * dialog's buttons (`GitDialogError`).
  */
 import { useEffect, useId, useMemo, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import {
-  AlertTriangle,
-  ArrowLeftToLine,
-  ArrowRightToLine,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Circle,
   Columns3,
-  FileStack,
+  FileDown,
+  FilePen,
+  GitMerge,
+  TriangleAlert,
+  Undo2,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import { AppDialog } from '@/components/ui/app-dialog';
+import { Button, IconButton } from '@/components/ui/button';
 import { ConflictMergeEditor } from '@/components/git/conflict-merge-editor';
-import { GitDialogError } from '@/components/git/git-dialog-error';
 import {
   CONFLICTS_VIEW_STORAGE_KEY,
   FileList,
@@ -47,7 +42,7 @@ import { treeOrder, type FileListEntry } from '@/components/git/pending-changes-
 import { ApiError } from '@/lib/api/transport';
 import { DEFAULT_CONFLICT_SIDE_LABELS, type ConflictSideLabels } from '@/lib/git/conflict-side-labels';
 import type { ConflictResolution, ConflictSummaryDto } from '@asciidocollab/shared';
-import type { ConflictsMessage } from '@/hooks/use-conflicts';
+import type { ConflictsMessage, MergedByHand } from '@/hooks/use-conflicts';
 
 /**
  * Turns a refused complete/undo into the sentence shown in the panel, keyed by the backend's typed
@@ -75,6 +70,12 @@ export function describeCompleteFailure(
     }
     case 'unresolved_conflicts': {
       return 'Every conflicting file must be resolved first.';
+    }
+    case 'conflicts_reopened': {
+      return `Files changed while the conflict was open, so the ${labels.operation} was not completed and nothing was lost. Check the files marked unresolved again: they show the current text.`;
+    }
+    case 'changes_not_settled': {
+      return 'Recent edits are still being saved. Try again in a moment.';
     }
     case 'nothing_to_undo': {
       return `There is no paused ${labels.operation} to undo.`;
@@ -104,6 +105,9 @@ export function describeConflictFailure(caught: unknown): string {
     }
     case 'repository_not_connected': {
       return 'This project has no connected repository.';
+    }
+    case 'conflicts_reopened': {
+      return 'This file changed after you opened it, so the merge was not saved. Copy what you need from it, then close and reopen the merge editor to see the current text.';
     }
     case 'validation_error': {
       return 'Enter the merged content before saving.';
@@ -152,6 +156,16 @@ export function nextUnresolvedFile(files: readonly ConflictSummaryDto[], from: s
   return null;
 }
 
+/** Something the user asked for that throws work away, held until they have confirmed the loss. */
+type PendingLoss =
+  | { kind: 'switch-file'; path: string }
+  | { kind: 'close-editor' }
+  | { kind: 'take-side'; resolution: 'ours' | 'theirs' }
+  | { kind: 'undo' };
+
+/** The keys that take a side for the open file while the file list has the focus. */
+const SIDE_KEYS: Readonly<Record<string, 'ours' | 'theirs'>> = { '1': 'ours', '2': 'theirs' };
+
 /** What the details say about a file while its merge editor is closed. */
 function fileGuidance(file: ConflictSummaryDto): string {
   if (file.isBinary) return 'This is a binary file, so it has no lines to merge — use one side for the whole file.';
@@ -162,6 +176,78 @@ function fileGuidance(file: ConflictSummaryDto): string {
 function progressText(resolved: number, total: number): string {
   if (resolved === total && total > 1) return `All ${total} files resolved`;
   return `${resolved} of ${total} ${total === 1 ? 'file' : 'files'} resolved`;
+}
+
+/** What a pending loss costs, and the button that accepts it. */
+function describeLoss(
+  loss: PendingLoss,
+  openFile: string,
+  unsaved: boolean,
+  resolvedCount: number,
+  labels: ConflictSideLabels,
+): { question: string; action: string } {
+  const merge = `your unsaved merge of ${openFile}`;
+  switch (loss.kind) {
+    case 'switch-file': {
+      return { question: `Discard ${merge}?`, action: `Discard and open ${loss.path}` };
+    }
+    case 'close-editor': {
+      return { question: `Discard ${merge}?`, action: 'Discard the merge' };
+    }
+    case 'take-side': {
+      const side = loss.resolution === 'ours' ? labels.oursShort : labels.theirsShort;
+      return unsaved
+        ? { question: `Discard ${merge}?`, action: `Discard and use ${side}` }
+        : { question: `${openFile} is already resolved. Replace that with ${side} for the whole file?`, action: `Replace with ${side}` };
+    }
+    case 'undo': {
+      const decisions = resolvedCount === 1 ? 'how you resolved 1 file' : `how you resolved ${resolvedCount} files`;
+      const lost = [...(resolvedCount > 0 ? [decisions] : []), ...(unsaved ? [merge] : [])].join(' and ');
+      return {
+        question: `${labels.undoAction}? This throws away ${lost}. The project goes back to how it was before the ${labels.operation}.`,
+        action: 'Throw it away and undo',
+      };
+    }
+  }
+}
+
+/** Asks, above the files, before an action that throws the user's merge work away. */
+function LossQuestion({
+  loss,
+  openFile,
+  unsaved,
+  resolvedCount,
+  labels,
+  onKeep,
+  onConfirm,
+}: {
+  loss: PendingLoss;
+  openFile: string;
+  unsaved: boolean;
+  resolvedCount: number;
+  labels: ConflictSideLabels;
+  onKeep: () => void;
+  onConfirm: () => void;
+}) {
+  const { question, action } = describeLoss(loss, openFile, unsaved, resolvedCount, labels);
+  return (
+    <div
+      role="group"
+      aria-label="Before you lose work"
+      className="flex shrink-0 flex-wrap items-center gap-2 rounded-md border border-[hsl(var(--warning-border))] bg-[hsl(var(--warning-bg))] p-2 text-sm text-[hsl(var(--warning))]"
+    >
+      <TriangleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+      <span role="status" className="min-w-0 flex-1 break-words">
+        {question}
+      </span>
+      <Button size="toolbar" variant="outline" onClick={onKeep}>
+        {unsaved ? 'Keep editing' : 'Keep it as it is'}
+      </Button>
+      <Button size="toolbar" variant="destructive" onClick={onConfirm}>
+        {action}
+      </Button>
+    </div>
+  );
 }
 
 /** Props for {@link ConflictPanel}. */
@@ -189,9 +275,9 @@ export interface ConflictPanelProperties {
    *
    * @param path - The conflicting file's project-relative path.
    * @param resolution - How to resolve it.
-   * @param mergedContent - The final merged text; only meaningful for `'merged'`.
+   * @param merged - The merge made by hand; only meaningful for `'merged'`.
    */
-  resolve: (path: string, resolution: ConflictResolution, mergedContent?: string) => Promise<void>;
+  resolve: (path: string, resolution: ConflictResolution, merged?: MergedByHand) => Promise<void>;
   /** Completes the paused operation. Disabled by the caller until `allResolved`. */
   complete: () => void;
   /** Abandons the paused operation, reverting the working tree. */
@@ -233,7 +319,7 @@ export function ConflictPanel({
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [pendingSwitch, setPendingSwitch] = useState<string | null>(null);
+  const [pendingLoss, setPendingLoss] = useState<PendingLoss | null>(null);
   const [resolvingPath, setResolvingPath] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   // The file just resolved: once the list reports it resolved, the panel moves on to the next one.
@@ -256,11 +342,12 @@ export function ConflictPanel({
     orderedFiles[0] ??
     null;
   const hasUnresolved = resolvedCount < files.length;
+  const unsaved = editing && dirty;
 
   const select = (path: string) => {
     const target = files.find((file) => file.path === path);
     setSelectedPath(path);
-    setPendingSwitch(null);
+    setPendingLoss(null);
     setDirty(false);
     setFileError(null);
     if (!target || target.isBinary) setEditing(false);
@@ -275,8 +362,8 @@ export function ConflictPanel({
 
   const requestSelect = (path: string) => {
     if (path === selected?.path) return;
-    if (editing && dirty) {
-      setPendingSwitch(path);
+    if (unsaved) {
+      setPendingLoss({ kind: 'switch-file', path });
       return;
     }
     select(path);
@@ -303,11 +390,11 @@ export function ConflictPanel({
   // Returns the underlying resolve promise so the merge editor's Save button can stay disabled until
   // the network call settles. A failure is surfaced in the error region and re-thrown, so the
   // awaiting caller sees the rejection rather than mistaking a failed resolve for a completed one.
-  const runResolve = async (path: string, resolution: ConflictResolution, mergedContent?: string): Promise<void> => {
+  const runResolve = async (path: string, resolution: ConflictResolution, merged?: MergedByHand): Promise<void> => {
     setResolvingPath(path);
     setFileError(null);
     try {
-      await resolve(path, resolution, mergedContent);
+      await resolve(path, resolution, merged);
       setDirty(false);
       setAdvanceFrom(path);
     } catch (caughtError: unknown) {
@@ -326,216 +413,285 @@ export function ConflictPanel({
     });
   };
 
+  const closeEditor = () => {
+    setEditing(false);
+    setDirty(false);
+    setPendingLoss(null);
+  };
+
+  const takeSide = (resolution: 'ours' | 'theirs') => {
+    if (selected === null || resolvingPath !== null) return;
+    // A resolved file may hold a merge made by hand, which one press must not replace either.
+    if (unsaved || selected.resolved) setPendingLoss({ kind: 'take-side', resolution });
+    else startResolve(selected.path, resolution);
+  };
+
+  const requestUndo = () => {
+    if (unsaved || resolvedCount > 0) setPendingLoss({ kind: 'undo' });
+    else undo();
+  };
+
+  /** Goes through with what the user confirmed losing work for. */
+  const confirmLoss = (loss: PendingLoss) => {
+    setPendingLoss(null);
+    switch (loss.kind) {
+      case 'switch-file': {
+        select(loss.path);
+        break;
+      }
+      case 'close-editor': {
+        closeEditor();
+        break;
+      }
+      case 'take-side': {
+        if (selected !== null) startResolve(selected.path, loss.resolution);
+        break;
+      }
+      case 'undo': {
+        undo();
+        break;
+      }
+    }
+  };
+
+  // 1 and 2 take a side for the OPEN file. The list's own cursor can stand on another row, and taking a
+  // side for a file other than the one marked would be a nasty surprise: the key then opens that file first.
+  const onListKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    const side = SIDE_KEYS[event.key];
+    if (side === undefined || event.altKey || event.ctrlKey || event.metaKey) return;
+    const { target } = event;
+    if (!(target instanceof Element) || target.getAttribute('role') !== 'tree') return;
+    event.preventDefault();
+    const row = document.querySelector<HTMLElement>(`[id="${target.getAttribute('aria-activedescendant') ?? ''}"]`);
+    if (row !== null && row.getAttribute('aria-current') !== 'true') {
+      if (!row.hasAttribute('aria-expanded')) row.click();
+      return;
+    }
+    takeSide(side);
+  };
+
   const errorText = fileError ?? (message?.tone === 'error' ? message.text : null) ?? (loading ? null : error);
   const badge = selected ? conflictBadgeStyle(selected.resolved) : null;
   const BadgeIcon = selected?.resolved ? CheckCircle2 : Circle;
   const pending = selected !== null && resolvingPath === selected.path;
   const showEditor = editing && selected !== null && !selected.isBinary;
+  const whyNoNavigation = !hasUnresolved && 'Every file is resolved';
+  const whyNotComplete = completing
+    ? 'Already working on it'
+    : (allResolved
+      ? unsaved && 'Save or cancel the open merge first'
+      : `Resolve every file first: ${files.length - resolvedCount} left`);
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-        <Dialog.Content
-          // A fixed-height column that never scrolls itself: the file list and the merge panes scroll
-          // inside themselves, so the actions stay in view at any window size. A three-pane merge needs
-          // the room, so the dialog grows to nearly the full viewport while one is open.
-          className={`fixed left-1/2 top-1/2 z-50 flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg bg-background shadow-lg ${
-            showEditor ? 'h-[96vh] w-[96vw] max-w-[96vw] p-5' : 'h-[min(40rem,calc(100dvh-2rem))] w-full max-w-4xl p-6'
-          }`}
-          onPointerDownOutside={(event) => event.preventDefault()}
-          onEscapeKeyDown={(event) => event.preventDefault()}
-        >
-          <Dialog.Title className="flex items-center gap-2 text-lg font-semibold">
-            <AlertTriangle className="h-5 w-5 text-destructive" aria-hidden="true" />
-            Resolve conflicts
-          </Dialog.Title>
-          <Dialog.Description className="mt-2 text-sm text-muted-foreground">
-            {sideLabels.instructions}
-          </Dialog.Description>
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      icon={GitMerge}
+      title="Resolve conflicts"
+      // The instructions give their line to the panes while a merge is open; screen readers keep them.
+      description={showEditor ? <span className="sr-only">{sideLabels.instructions}</span> : sideLabels.instructions}
+      // A three-pane merge needs the room, so the dialog takes the whole window while one is open. The
+      // file list and the merge panes scroll inside themselves, so the actions stay in view. Closed, it is
+      // wide enough for the file's three actions to share one row whatever the operation calls them.
+      size={showEditor ? 'full' : 'xl'}
+      body={showEditor ? 'fill' : 'scroll'}
+      error={errorText}
+      footer={
+        <>
+          <Button
+            variant="outline"
+            tooltip="Closes this window. The conflicts stay, with every file resolved so far, until somebody completes or undoes"
+            disabledReason={(completing && 'Already working on it') || (unsaved && 'Save or cancel the open merge first')}
+            onClick={() => {
+              closeEditor();
+              onOpenChange(false);
+            }}
+          >
+            Decide later
+          </Button>
+          <Button
+            variant="outline"
+            icon={<Undo2 />}
+            tooltip={`Give up on the ${sideLabels.operation} and put everything back as it was before it`}
+            disabledReason={completing && 'Already working on it'}
+            onClick={requestUndo}
+          >
+            {completing ? 'Working…' : sideLabels.undoAction}
+          </Button>
+          <Button
+            disabledReason={whyNotComplete}
+            onClick={() => {
+              // An editor left open would go on showing this file's present versions, which a refusal replaces.
+              closeEditor();
+              complete();
+            }}
+          >
+            {completing ? 'Working…' : sideLabels.completeAction}
+          </Button>
+        </>
+      }
+    >
+      {message && message.tone !== 'error' && (
+        <p role="status" className="shrink-0 rounded-md bg-muted p-2 text-sm text-muted-foreground">
+          {message.text}
+        </p>
+      )}
 
-          {message && message.tone !== 'error' && (
-            <p role="status" className="mt-3 rounded-md bg-muted p-2 text-sm text-muted-foreground">
-              {message.text}
-            </p>
-          )}
+      {pendingLoss !== null && selected !== null && (
+        <LossQuestion
+          loss={pendingLoss}
+          openFile={selected.path}
+          unsaved={unsaved}
+          resolvedCount={resolvedCount}
+          labels={sideLabels}
+          onKeep={() => setPendingLoss(null)}
+          onConfirm={() => confirmLoss(pendingLoss)}
+        />
+      )}
 
-          <div className="mt-4 flex min-h-0 flex-1 gap-4">
-            {loading && <p className="text-sm text-muted-foreground">Loading conflicts…</p>}
+      <div className={`flex min-h-0 gap-4 ${showEditor ? 'flex-1' : 'h-[min(26rem,60dvh)] shrink-0'}`}>
+        {loading && <p className="text-sm text-muted-foreground">Loading conflicts…</p>}
 
-            {!loading && !error && files.length === 0 && (
-              <p className="text-sm text-muted-foreground">No conflicting files.</p>
-            )}
+        {!loading && !error && files.length === 0 && (
+          <p className="text-sm text-muted-foreground">No conflicting files.</p>
+        )}
 
-            {!loading && !error && selected && (
-              <>
-                <aside className="flex min-h-0 w-72 shrink-0 flex-col gap-2" aria-label="Files to resolve">
-                  <div className="space-y-1.5">
-                    <p className="text-sm font-medium">{progressText(resolvedCount, files.length)}</p>
-                    <div
-                      role="progressbar"
-                      aria-label="Files resolved"
-                      aria-valuemin={0}
-                      aria-valuemax={files.length}
-                      aria-valuenow={resolvedCount}
-                      className="h-1.5 overflow-hidden rounded-full bg-muted"
-                    >
-                      <div
-                        className="h-full rounded-full bg-[hsl(var(--success))] transition-[width]"
-                        style={{ width: `${(resolvedCount / files.length) * 100}%` }}
-                      />
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-8 px-2"
-                      aria-label="Previous unresolved file"
-                      title="Previous unresolved file"
-                      disabled={!hasUnresolved}
-                      onClick={() => {
-                        const target = nextUnresolvedFile(orderedFiles, selected.path, -1);
-                        if (target !== null) requestSelect(target);
-                      }}
-                    >
-                      <ChevronUp className="h-4 w-4" aria-hidden="true" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-8 px-2"
-                      aria-label="Next unresolved file"
-                      title="Next unresolved file"
-                      disabled={!hasUnresolved}
-                      onClick={() => {
-                        const target = nextUnresolvedFile(orderedFiles, selected.path, 1);
-                        if (target !== null) requestSelect(target);
-                      }}
-                    >
-                      <ChevronDown className="h-4 w-4" aria-hidden="true" />
-                    </Button>
-                    <span className="ml-1 text-xs text-muted-foreground">Unresolved file</span>
-                    <span className="flex-1" />
-                    <FileListViewToggle view={view} onChange={changeView} />
-                  </div>
-                  <div className="min-h-0 flex-1 overflow-hidden rounded-md border">
-                    <FileList
-                      entries={entries}
-                      view={view}
-                      label="Conflicting files"
-                      activePath={selected.path}
-                      onActivate={(entry) => requestSelect(entry.path)}
-                      fillHeight
-                      testId="conflict-file-list"
-                    />
-                  </div>
-                </aside>
+        {!loading && !error && selected && (
+          <>
+            <aside
+              className="flex min-h-0 w-72 shrink-0 flex-col gap-2"
+              aria-label="Files to resolve"
+              onKeyDown={onListKeyDown}
+            >
+              <div className="space-y-1.5">
+                <p className="text-sm font-medium">{progressText(resolvedCount, files.length)}</p>
+                <div
+                  role="progressbar"
+                  aria-label="Files resolved"
+                  aria-valuemin={0}
+                  aria-valuemax={files.length}
+                  aria-valuenow={resolvedCount}
+                  className="h-1.5 overflow-hidden rounded-full bg-muted"
+                >
+                  <div
+                    className="h-full rounded-full bg-[hsl(var(--success))] transition-[width]"
+                    style={{ width: `${(resolvedCount / files.length) * 100}%` }}
+                  />
+                </div>
+              </div>
+              <div className="flex items-center gap-1">
+                <IconButton
+                  size="compact"
+                  variant="outline"
+                  label="Previous unresolved file"
+                  icon={<ChevronUp />}
+                  disabledReason={whyNoNavigation}
+                  onClick={() => {
+                    const target = nextUnresolvedFile(orderedFiles, selected.path, -1);
+                    if (target !== null) requestSelect(target);
+                  }}
+                />
+                <IconButton
+                  size="compact"
+                  variant="outline"
+                  label="Next unresolved file"
+                  icon={<ChevronDown />}
+                  disabledReason={whyNoNavigation}
+                  onClick={() => {
+                    const target = nextUnresolvedFile(orderedFiles, selected.path, 1);
+                    if (target !== null) requestSelect(target);
+                  }}
+                />
+                <span className="ml-1 text-xs text-muted-foreground">Unresolved file</span>
+                <span className="flex-1" />
+                <FileListViewToggle view={view} onChange={changeView} />
+              </div>
+              <div className="min-h-0 flex-1 overflow-hidden rounded-md border">
+                <FileList
+                  entries={entries}
+                  view={view}
+                  label="Conflicting files"
+                  activePath={selected.path}
+                  onActivate={(entry) => requestSelect(entry.path)}
+                  testId="conflict-file-list"
+                />
+              </div>
+            </aside>
 
-                <section aria-labelledby={headingId} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-                  <header className="flex items-center gap-x-3 border-b pb-3">
-                    <h3 id={headingId} className="min-w-0 truncate font-mono text-sm font-semibold" title={selected.path}>
-                      {selected.path}
-                    </h3>
-                    {badge && (
-                      <span className={`flex items-center gap-1 text-xs ${badge.className}`}>
-                        <BadgeIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                        {badge.label}
-                      </span>
-                    )}
-                    <div className="ml-auto flex shrink-0 gap-2">
-                      {/* Both whole-file choices sit behind one compact menu, so the header keeps to
-                          one row beside the path and the merge editor's per-conflict actions stay
-                          the only ones spelled out. */}
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            title="Resolve the whole file with one side"
-                            disabled={pending}
-                          >
-                            <FileStack className="mr-2 h-4 w-4" aria-hidden="true" />
-                            Whole file
-                            <ChevronDown className="ml-1 h-4 w-4" aria-hidden="true" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem
-                            title={`Resolve the whole file with ${sideLabels.ours} (the left side)`}
-                            onSelect={() => startResolve(selected.path, 'ours')}
-                          >
-                            <ArrowRightToLine className="mr-2 h-4 w-4" aria-hidden="true" />
-                            Use {sideLabels.oursShort} for the whole file
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            title={`Resolve the whole file with ${sideLabels.theirs} (the right side)`}
-                            onSelect={() => startResolve(selected.path, 'theirs')}
-                          >
-                            <ArrowLeftToLine className="mr-2 h-4 w-4" aria-hidden="true" />
-                            Use {sideLabels.theirsShort} for the whole file
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                      {!selected.isBinary && !showEditor && (
-                        <Button type="button" size="sm" disabled={pending} onClick={() => setEditing(true)}>
-                          <Columns3 className="mr-2 h-4 w-4" aria-hidden="true" />
-                          Open merge editor
-                        </Button>
-                      )}
-                    </div>
-                  </header>
-
-                  {pendingSwitch !== null && (
-                    <div className="flex flex-wrap items-center gap-2 rounded-md border border-[hsl(var(--warning-border))] bg-[hsl(var(--warning-bg))] p-2 text-sm text-[hsl(var(--warning))]">
-                      <span className="flex-1">Discard your unsaved merge of {selected.path}?</span>
-                      <Button type="button" variant="outline" size="sm" onClick={() => setPendingSwitch(null)}>
-                        Keep editing
-                      </Button>
-                      <Button type="button" size="sm" onClick={() => select(pendingSwitch)}>
-                        Discard and open {pendingSwitch}
-                      </Button>
-                    </div>
+            <section aria-labelledby={headingId} className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+              <header className="shrink-0 space-y-2 border-b pb-2">
+                {/* The path has the row to itself and wraps: it says which file every choice is about. */}
+                <div className="flex items-start gap-3">
+                  <h3 id={headingId} className="min-w-0 flex-1 break-all font-mono text-sm font-semibold">
+                    {selected.path}
+                  </h3>
+                  {badge && (
+                    <span className={`flex shrink-0 items-center gap-1 text-xs leading-5 ${badge.className}`}>
+                      <BadgeIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                      {badge.label}
+                    </span>
                   )}
-
-                  {showEditor ? (
-                    <ConflictMergeEditor
-                      key={selected.path}
-                      projectId={projectId}
-                      path={selected.path}
-                      sideLabels={sideLabels}
-                      onDirtyChange={setDirty}
-                      onSave={(mergedContent) => runResolve(selected.path, 'merged', mergedContent)}
-                      onCancel={() => {
-                        setEditing(false);
-                        setDirty(false);
-                        setPendingSwitch(null);
-                      }}
-                    />
-                  ) : (
-                    <p className="text-sm text-muted-foreground">{fileGuidance(selected)}</p>
+                </div>
+                {/* Worded and drawn unlike the merge editor's own row, which acts on one conflict: a press
+                    here replaces everything in the file. */}
+                <div role="group" aria-label="Whole file" className="flex flex-wrap items-center gap-2">
+                  <span aria-hidden="true" className="text-sm text-muted-foreground">
+                    Whole file:
+                  </span>
+                  <Button
+                    size="toolbar"
+                    variant="outline"
+                    icon={sideLabels.ownSide === 'ours' ? <FilePen /> : <FileDown />}
+                    tooltip={`Resolve the whole file with ${sideLabels.ours}.\nFrom the file list, press 1.`}
+                    disabledReason={pending && 'This file is being saved'}
+                    onClick={() => takeSide('ours')}
+                  >
+                    {sideLabels.allOurs}
+                  </Button>
+                  <Button
+                    size="toolbar"
+                    variant="outline"
+                    icon={sideLabels.ownSide === 'theirs' ? <FilePen /> : <FileDown />}
+                    tooltip={`Resolve the whole file with ${sideLabels.theirs}.\nFrom the file list, press 2.`}
+                    disabledReason={pending && 'This file is being saved'}
+                    onClick={() => takeSide('theirs')}
+                  >
+                    {sideLabels.allTheirs}
+                  </Button>
+                  {!selected.isBinary && !showEditor && (
+                    <Button
+                      size="toolbar"
+                      icon={<Columns3 />}
+                      tooltip="Settle this file conflict by conflict, with both versions side by side"
+                      disabledReason={pending && 'This file is being saved'}
+                      onClick={() => setEditing(true)}
+                    >
+                      Open merge editor
+                    </Button>
                   )}
-                </section>
-              </>
-            )}
-          </div>
+                </div>
+              </header>
 
-          <div className="mt-4 shrink-0 space-y-3">
-            <GitDialogError message={errorText} />
-            <div className="flex justify-end gap-3">
-              <Button type="button" variant="outline" onClick={undo} disabled={completing}>
-                {completing ? 'Working…' : sideLabels.undoAction}
-              </Button>
-              <Button type="button" onClick={complete} disabled={completing || !allResolved}>
-                {completing ? 'Working…' : sideLabels.completeAction}
-              </Button>
-            </div>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+              {showEditor ? (
+                <ConflictMergeEditor
+                  key={selected.path}
+                  projectId={projectId}
+                  path={selected.path}
+                  sideLabels={sideLabels}
+                  onDirtyChange={setDirty}
+                  onSave={(content, stagesVersion) => runResolve(selected.path, 'merged', { content, stagesVersion })}
+                  onCancel={() => {
+                    if (unsaved) setPendingLoss({ kind: 'close-editor' });
+                    else closeEditor();
+                  }}
+                />
+              ) : (
+                <p className="text-sm text-muted-foreground">{fileGuidance(selected)}</p>
+              )}
+            </section>
+          </>
+        )}
+      </div>
+    </AppDialog>
   );
 }

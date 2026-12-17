@@ -1,4 +1,7 @@
+import type * as Y from 'yjs';
+import { Button } from '@/components/ui/button';
 import type { EditorSaveState } from '@/hooks/use-auto-save';
+import { useUnsentState } from '@/hooks/use-unsent-text';
 
 const STATE_LABELS: Record<EditorSaveState, string> = {
   saved:   'Saved',
@@ -18,7 +21,10 @@ interface EditorStatusBarProperties {
   line: number;
   col: number;
   totalLines: number;
+  /** The state of REST autosave. While `document` has unsent text, that is shown instead. */
   saveState: EditorSaveState;
+  /** The collaborative document being edited, whose text the collaboration server saves. */
+  document?: Y.Doc | null;
   onRetry: () => void;
   /** Live word count; omitted ⇒ not shown. */
   wordCount?: number;
@@ -30,40 +36,37 @@ interface EditorStatusBarProperties {
 
 /** Compact status bar showing cursor position, document metrics, and save state. */
 export function EditorStatusBar({
-  line, col, totalLines, saveState, onRetry, wordCount, readingTimeMin, grammarStatus,
+  line, col, totalLines, saveState: autoSaveState, document, onRetry, wordCount, readingTimeMin, grammarStatus,
 }: EditorStatusBarProperties) {
+  const unsent = useUnsentState(document);
+  const collabSaveState: EditorSaveState = unsent === 'sending' ? 'saving' : 'unsaved';
+  const saveState = unsent === null ? autoSaveState : collabSaveState;
   return (
-    <div className="flex items-center gap-3 px-3 py-1 text-xs text-muted-foreground border-t bg-background select-none">
-      <span>Ln {line}, Col {col}</span>
-      <span className="text-muted-foreground/50">|</span>
-      <span>{totalLines} lines</span>
-      {wordCount !== undefined && (
-        <>
-          <span className="text-muted-foreground/50">|</span>
-          <span data-testid="editor-word-count">{wordCount} words</span>
-        </>
-      )}
-      {readingTimeMin !== undefined && (
-        <>
-          <span className="text-muted-foreground/50">|</span>
-          <span data-testid="editor-reading-time">{readingTimeMin} min read</span>
-        </>
-      )}
-      <span className="flex-1" />
-      {grammarStatus}
-      <span className={STATE_CLASSES[saveState]}>
-        {STATE_LABELS[saveState]}
-      </span>
-      {saveState === 'error' && (
-        <button
-          type="button"
-          aria-label="Retry save"
-          className="text-xs underline hover:no-underline"
-          onClick={onRetry}
-        >
-          Retry
-        </button>
-      )}
+    // A narrow editor puts whole items on a second line. No item breaks in the middle or is cut off.
+    <div
+      data-testid="editor-status-bar"
+      className="flex flex-wrap items-center gap-x-3 px-3 py-1 text-xs text-muted-foreground border-t bg-background select-none"
+    >
+      {/* Every item draws a divider before it. The outer box hides the one that starts a line. */}
+      <div className="min-w-0 overflow-hidden">
+        <div className="-ml-3 flex flex-wrap *:whitespace-nowrap *:border-l *:px-3">
+          <span>Ln {line}, Col {col}</span>
+          <span>{totalLines} lines</span>
+          {wordCount !== undefined && <span data-testid="editor-word-count">{wordCount} words</span>}
+          {readingTimeMin !== undefined && <span data-testid="editor-reading-time">{readingTimeMin} min read</span>}
+        </div>
+      </div>
+      <div className="ml-auto flex flex-wrap items-center gap-x-3">
+        {grammarStatus}
+        <span className={STATE_CLASSES[saveState]}>
+          {STATE_LABELS[saveState]}
+        </span>
+        {saveState === 'error' && (
+          <Button size="compact" variant="outline" aria-label="Retry save" onClick={onRetry}>
+            Retry
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

@@ -824,7 +824,7 @@ describe('FileTree move to root (drop on the root area)', () => {
     fireEvent.drop(screen.getByTestId('file-tree-drop-zone'), { dataTransfer: { items: {} } });
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: /^confirm$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
 
     await waitFor(() => expect(moveFileNode).toHaveBeenCalledWith(projectId, 'f1', 'root-1'));
     // Dialog closes and the tree re-fetches (initial fetch + post-move fetch).
@@ -843,7 +843,7 @@ describe('FileTree move to root (drop on the root area)', () => {
     fireEvent.drop(screen.getByTestId('file-tree-drop-zone'), { dataTransfer: { items: {} } });
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: /^confirm$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
 
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/failed to move file/i));
   });

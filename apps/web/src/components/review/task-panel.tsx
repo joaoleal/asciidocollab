@@ -1,7 +1,10 @@
 'use client';
 
+import { Button, IconButton } from '@/components/ui/button';
+import { Pressable } from '@/components/ui/pressable';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarClock, MessagesSquare, MoreHorizontal } from 'lucide-react';
+import { CalendarClock, MessagesSquare } from 'lucide-react';
 import type { ReviewItemDto, ReviewItemKind, ReviewItemStatus } from '@asciidocollab/shared';
 import { listProjectReviewItems } from '@/lib/api/review';
 import { classifyDueDate, dueDateTextClass, formatDueDate } from '@/lib/review/due-date';
@@ -15,6 +18,7 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Select } from '@/components/ui/select';
 import { ReviewAvatar } from './thread-card';
 import { ProjectBulkDeleteButton } from './delete-controls';
 
@@ -207,29 +211,15 @@ export function TaskPanel({
       <div className="flex flex-col gap-1 border-b px-2 py-1">
         <div className="flex items-center gap-1">
           {/* Comments / Tasks kind filter. */}
-          <div
-            role="tablist"
-            aria-label="Filter by kind"
-            className="flex min-w-0 flex-1 items-center gap-0.5 rounded-md bg-muted p-0.5"
-          >
-            {KIND_FILTERS.map((filter) => (
-              <button
-                key={filter.value}
-                type="button"
-                role="tab"
-                aria-selected={kind === filter.value}
-                data-testid={`task-panel-kind-${filter.value}`}
-                onClick={() => setKind(filter.value)}
-                className={cn(
-                  'flex-1 rounded-sm px-2 py-0.5 text-xs font-medium transition-colors',
-                  kind === filter.value
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {filter.label}
-              </button>
-            ))}
+          <div className="min-w-0 flex-1">
+            <SegmentedControl
+              kind="tabs"
+              label="Filter by kind"
+              layout="fill"
+              options={KIND_FILTERS.map((filter) => ({ ...filter, testId: `task-panel-kind-${filter.value}` }))}
+              value={kind}
+              onChange={setKind}
+            />
           </div>
           <span
             className="shrink-0 text-[11px] tabular-nums text-muted-foreground"
@@ -239,13 +229,7 @@ export function TaskPanel({
           </span>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label="Comment options"
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-              </button>
+              <IconButton size="compact" label="Comment options" opens="menu" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">{renderMenuContent()}</DropdownMenuContent>
           </DropdownMenu>
@@ -255,67 +239,44 @@ export function TaskPanel({
             document dropdown stays inline at the panel's default (narrow) width. */}
         <div className="flex items-center gap-1">
           {/* Assigned-to-me toggle (compact, never shrinks). */}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={assignedToMe}
+          <Button
+            size="compact"
+            variant="outline"
+            pressed={assignedToMe}
+            tooltip="Show only what is assigned to me"
             data-testid="task-panel-assignee-me"
             onClick={() => setAssignedToMe((value) => !value)}
-            className={cn(
-              'inline-flex h-7 shrink-0 items-center rounded-md border px-2 text-xs font-medium transition-colors',
-              assignedToMe
-                ? 'border-primary bg-primary/10 text-foreground'
-                : 'border-input text-muted-foreground hover:text-foreground',
-            )}
           >
             Assigned to me
-          </button>
+          </Button>
 
           {/* Document filter — takes the remaining width and truncates instead of wrapping. */}
           {documentOptions.length > 0 && (
-            <label className="flex min-w-0 flex-1 items-center gap-1 text-xs text-muted-foreground">
-              <span className="sr-only">Filter by document</span>
-              <select
-                value={documentId}
+            <div className="min-w-0 flex-1">
+              <Select
+                aria-label="Filter by document"
                 data-testid="task-panel-document"
-                onChange={(event) => setDocumentId(event.target.value)}
-                className="h-7 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                <option value="all">All documents</option>
-                {documentOptions.map(([id, name]) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
+                size="compact"
+                value={documentId}
+                options={[
+                  { value: 'all', label: 'All documents' },
+                  ...documentOptions.map(([id, name]) => ({ value: id, label: name })),
+                ]}
+                onChange={setDocumentId}
+              />
+            </div>
           )}
         </div>
 
         {/* Status filter. */}
-        <div
-          role="tablist"
-          aria-label="Filter by status"
-          className="flex items-center gap-0.5 overflow-x-auto rounded-md bg-muted p-0.5"
-        >
-          {STATUS_FILTERS.map((filter) => (
-            <button
-              key={filter.value}
-              type="button"
-              role="tab"
-              aria-selected={status === filter.value}
-              onClick={() => setStatus(filter.value)}
-              className={cn(
-                'whitespace-nowrap rounded-sm px-2 py-0.5 text-xs font-medium transition-colors',
-                status === filter.value
-                  ? 'bg-background text-foreground shadow-sm'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {filter.label}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          kind="tabs"
+          label="Filter by status"
+          layout="fill"
+          options={STATUS_FILTERS}
+          value={status}
+          onChange={setStatus}
+        />
       </div>
 
       {/* Rows. */}
@@ -388,14 +349,13 @@ export function TaskPanel({
                 )}
               >
                 {onNavigate ? (
-                  <button
-                    type="button"
+                  <Pressable
                     data-testid="task-panel-row-open"
                     onClick={() => onNavigate(item)}
-                    className="flex w-full flex-col gap-1.5 p-2 text-left focus-visible:outline-none"
+                    className="flex w-full flex-col gap-1.5 p-2"
                   >
                     {rowContent}
-                  </button>
+                  </Pressable>
                 ) : (
                   <div className="flex flex-col gap-1.5 p-2">{rowContent}</div>
                 )}

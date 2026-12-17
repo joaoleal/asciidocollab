@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { EditorSymbolRefactor } from '@/components/editor/editor-symbol-refactor';
 import type { SymbolUsage, RenameSymbolResult } from '@/lib/api/projects';
+import { pickOption } from '../../helpers/select';
 
 const USAGES: SymbolUsage[] = [
   { fileNodeId: 'f1', path: 'book.adoc', kind: 'xref', range: { from: 10, to: 18 } },
@@ -128,7 +129,7 @@ describe('EditorSymbolRefactor', () => {
 
   test('Find usages restricts to the attribute kind when the kind is switched', async () => {
     const { findUsages } = setup({ initial: null });
-    fireEvent.change(screen.getByLabelText('Symbol kind'), { target: { value: 'attribute' } });
+    pickOption(screen.getByLabelText('Symbol kind'), 'attribute');
     fireEvent.change(screen.getByLabelText('Symbol name'), { target: { value: 'revision' } });
     fireEvent.click(screen.getByRole('button', { name: /find usages/i }));
     await waitFor(() => expect(findUsages).toHaveBeenCalledWith('p1', 'revision', 'attribute'));
@@ -153,7 +154,7 @@ describe('EditorSymbolRefactor', () => {
   test('renames an attribute when the kind is switched', async () => {
     const { renameSymbol } = setup();
     await screen.findByText('book.adoc');
-    fireEvent.change(screen.getByLabelText('Symbol kind'), { target: { value: 'attribute' } });
+    pickOption(screen.getByLabelText('Symbol kind'), 'attribute');
     fireEvent.change(screen.getByLabelText('New name'), { target: { value: 'revision' } });
     fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
     await waitFor(() =>
@@ -180,11 +181,13 @@ describe('EditorSymbolRefactor', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  test('a click on the backdrop closes the dialog, one inside it does not', () => {
+  test('a click on the backdrop closes the dialog, one inside it does not', async () => {
     const { onClose } = setup({ initial: null });
-    fireEvent.mouseDown(screen.getByRole('dialog'));
+    // Radix listens for presses outside from the next tick on.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    fireEvent.pointerDown(screen.getByRole('dialog'));
     expect(onClose).not.toHaveBeenCalled();
-    fireEvent.mouseDown(screen.getByRole('dialog').parentElement as HTMLElement);
+    fireEvent.pointerDown(document.body);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

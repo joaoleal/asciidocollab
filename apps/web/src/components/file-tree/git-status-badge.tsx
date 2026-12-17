@@ -1,51 +1,41 @@
 'use client';
 
 import type { FileGitStatus } from '@asciidocollab/shared';
+import { cn } from '@/lib/utilities';
+import { FILE_STATUS_STYLES, type ChangeKindStyle } from '@/components/git/pending-changes-model';
 import type { FileTreeNode } from './types';
 
-/** A git status's rendered style: the tokenized dot className plus its accessible label. */
-export interface GitStatusBadgeStyle {
-  /** Tailwind classes for the dot, built from design tokens only (no hardcoded colors). */
-  className: string;
-  /** Human-readable label — both the accessible name and the visible tooltip. */
-  label: string;
-}
+/**
+ * How each status is drawn: the letters and colours of the git dialogs' file lists, so a file reads the
+ * same in both. `staged` has no counterpart there. Unchanged files, which is most of them, stay plain.
+ */
+const TREE_STATUS_STYLES: Readonly<Record<FileGitStatus, ChangeKindStyle | null>> = {
+  unchanged: null,
+  modified: FILE_STATUS_STYLES.modified,
+  staged: { letter: 'S', label: 'Staged', className: FILE_STATUS_STYLES.added.className },
+  renamed: FILE_STATUS_STYLES.renamed,
+  untracked: FILE_STATUS_STYLES.untracked,
+  removed: FILE_STATUS_STYLES.deleted,
+  conflicted: FILE_STATUS_STYLES.conflicted,
+  ignored: FILE_STATUS_STYLES.ignored,
+};
 
 /**
- * Maps a file's git status to its badge style, or `null` for `'unchanged'` (no badge — most files in
- * a project are unchanged, so the tree stays quiet by default). Pure and exported for unit testing.
- * Colors come from design tokens (CSS vars / the `destructive` theme color) so the badge reads
- * correctly in both light and dark themes.
+ * Looks up a status's letter, name and text colour. The row's name takes the colour too.
+ *
+ * @param status - The file's status, or a folder's rolled-up one.
+ * @returns The style, or null for `'unchanged'`.
  */
-export function gitStatusBadgeStyle(status: FileGitStatus): GitStatusBadgeStyle | null {
-  switch (status) {
-    case 'modified': {
-      return { className: 'bg-[hsl(var(--warning))]', label: 'Modified' };
-    }
-    case 'staged': {
-      return { className: 'bg-[hsl(var(--success))]', label: 'Staged' };
-    }
-    case 'untracked': {
-      return { className: 'bg-[hsl(var(--info))]', label: 'Untracked' };
-    }
-    case 'removed': {
-      return { className: 'bg-destructive', label: 'Removed' };
-    }
-    case 'conflicted': {
-      return { className: 'bg-destructive', label: 'Conflicted' };
-    }
-    case 'unchanged': {
-      return null;
-    }
-  }
+export function gitStatusStyle(status: FileGitStatus): ChangeKindStyle | null {
+  return TREE_STATUS_STYLES[status];
 }
 
 /**
  * Descendant-file statuses that mean a folder gets a roll-up badge, most urgent first. A folder shows
  * whichever of these is present among its descendants, in this order — e.g. one conflicted file
- * outranks any number of merely-staged ones.
+ * outranks any number of merely-staged ones. `ignored` is not a change, so it never rolls up.
  */
-const FOLDER_ROLLUP_PRECEDENCE: readonly FileGitStatus[] = ['conflicted', 'removed', 'modified', 'untracked', 'staged'];
+const FOLDER_ROLLUP_PRECEDENCE: readonly FileGitStatus[] = ['conflicted', 'removed', 'modified', 'renamed', 'untracked', 'staged'];
 
 /**
  * Aggregates a folder's descendant FILE statuses (recursively, at any depth) into the single status
@@ -63,7 +53,7 @@ export function rollUpFolderStatus(
     for (const child of current.children) {
       if (child.type === 'file') {
         const status = statusByFileNodeId[child.id];
-        if (status && status !== 'unchanged') found.add(status);
+        if (status) found.add(status);
       } else {
         walk(child);
       }
@@ -86,13 +76,12 @@ export interface GitStatusBadgeProperties {
 }
 
 /**
- * A small colored dot conveying a file's (or folder's rolled-up) git status in the file tree
- * (modified, staged, …). Renders nothing for an unchanged status. Unlike the decorative
- * grammar-status dot, this dot itself carries information, so it gets an accessible name
- * (`role="img"` + `aria-label`) and a native tooltip rather than being hidden from assistive tech.
+ * Marks a row with its git status: a file with the status's letter, as in the git dialogs, and a folder
+ * holding changes with a dot. Renders nothing for an unchanged status. The mark carries information, so
+ * it has an accessible name and a tooltip.
  */
 export function GitStatusBadge({ status, rollup = false }: GitStatusBadgeProperties): React.JSX.Element | null {
-  const style = gitStatusBadgeStyle(status);
+  const style = gitStatusStyle(status);
   if (!style) return null;
 
   const label = rollup ? `Contains changes: ${style.label}` : style.label;
@@ -102,7 +91,9 @@ export function GitStatusBadge({ status, rollup = false }: GitStatusBadgePropert
       role="img"
       aria-label={label}
       title={label}
-      className={`inline-block h-1.5 w-1.5 rounded-full shrink-0 ${style.className}`}
-    />
+      className={cn('flex w-4 shrink-0 items-center justify-center font-mono text-xs font-semibold', style.className)}
+    >
+      {rollup ? <span className="h-1.5 w-1.5 rounded-full bg-current" /> : style.letter}
+    </span>
   );
 }

@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
+import { Trash2 } from "lucide-react";
+import { AppDialog } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -46,63 +47,47 @@ export function DeleteProjectButton({
 
   return (
     <>
-      <Button variant="destructive" onClick={() => setOpen(true)}>
+      <Button variant="destructive" icon={<Trash2 />} opens="dialog" onClick={() => setOpen(true)}>
         Delete Project
       </Button>
-      <Dialog.Root open={open} onOpenChange={handleOpenChange}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-          <Dialog.Content
-            className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-md rounded-lg bg-background p-6 shadow-lg"
-            onPointerDownOutside={(event) => event.preventDefault()}
-            onEscapeKeyDown={(event) => event.preventDefault()}
-          >
-            <Dialog.Title className="text-lg font-semibold text-destructive">
-              Delete Project
-            </Dialog.Title>
-            <Dialog.Description className="mt-2 text-sm text-muted-foreground">
-              This action is <strong>permanent and cannot be undone</strong>. All project data,
-              members, and files will be deleted.
-            </Dialog.Description>
-
-            <div className="mt-4 space-y-2">
-              <Label htmlFor="confirm-name">
-                Type <strong>{projectName}</strong> to confirm:
-              </Label>
-              <Input
-                id="confirm-name"
-                value={typed}
-                onChange={(event) => setTyped(event.target.value)}
-                placeholder={projectName}
-                autoComplete="off"
-              />
-            </div>
-
-            {error && (
-              <div className="mt-3 p-2 text-sm text-destructive bg-destructive/10 rounded-md">
-                {error}
-              </div>
-            )}
-
-            <div className="mt-6 flex justify-end gap-3">
-              <Button
-                variant="outline"
-                onClick={() => { setOpen(false); setTyped(""); }}
-                disabled={loading}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="destructive"
-                onClick={handleDelete}
-                disabled={!confirmed || loading}
-              >
-                {loading ? "Deleting…" : "Delete Project"}
-              </Button>
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <AppDialog
+        open={open}
+        onOpenChange={handleOpenChange}
+        icon={Trash2}
+        tone="destructive"
+        risk="All project data, members and files are deleted. This is permanent and cannot be undone."
+        title="Delete Project"
+        description={`Deletes ${projectName} for everyone who works on it.`}
+        error={error}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => handleOpenChange(false)} disabledReason={loading && "Deleting…"}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => void handleDelete()}
+              busy={loading}
+              disabledReason={!confirmed && "Type the project's name to confirm first"}
+            >
+              {loading ? "Deleting…" : "Delete Project"}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-2">
+          <Label htmlFor="confirm-name">
+            Type <strong>{projectName}</strong> to confirm:
+          </Label>
+          <Input
+            id="confirm-name"
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+            placeholder={projectName}
+            autoComplete="off"
+          />
+        </div>
+      </AppDialog>
     </>
   );
 }

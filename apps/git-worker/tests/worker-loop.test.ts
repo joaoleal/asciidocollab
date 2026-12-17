@@ -7,6 +7,8 @@ import { InMemoryGitOperationRepository } from './helpers/in-memory-git-operatio
 import { InMemoryAuditLogRepository } from './helpers/in-memory-audit-log-repository.js';
 
 const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440100');
+const otherProjectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440102');
+const thirdProjectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440103');
 const user = UserId.create('550e8400-e29b-41d4-a716-446655440101');
 
 /** Silent logger — the loop logs diagnostics on error paths that are expected in several tests here. */
@@ -32,6 +34,7 @@ function buildLoop(overrides: {
   pollIntervalMs?: number;
   heartbeatIntervalMs?: number;
   staleHeartbeatAfterMs?: number;
+  maxConcurrentOperations?: number;
 }) {
   const gitOperationRepository = overrides.gitOperationRepository ?? new InMemoryGitOperationRepository();
   const auditLogRepository = overrides.auditLogRepository ?? new InMemoryAuditLogRepository();
@@ -46,6 +49,7 @@ function buildLoop(overrides: {
     pollIntervalMs: overrides.pollIntervalMs ?? 10,
     heartbeatIntervalMs: overrides.heartbeatIntervalMs ?? 10,
     staleHeartbeatAfterMs: overrides.staleHeartbeatAfterMs ?? 30_000,
+    maxConcurrentOperations: overrides.maxConcurrentOperations ?? 1,
   });
 
   return { loop, gitOperationRepository, auditLogRepository, recoverWorkingTree };
@@ -437,5 +441,152 @@ describe('git-worker run loop', () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
 
     expect(claimSpy).not.toHaveBeenCalled();
+  });
+});
+
+async function hasAudited(auditLogRepository: InMemoryAuditLogRepository, count: number): Promise<boolean> {
+  const logs = await auditLogRepository.findAll();
+  return logs.length === count;
+}
+
+/** A PULL handler that holds every operation until it is let go, and records which ones it got. */
+function holdingHandler() {
+  const started: string[] = [];
+  const held = new Map<string, () => void>();
+  const handlers: GitOperationHandlerRegistry = {
+    PULL: async (operation) => {
+      started.push(operation.projectId.value);
+      await new Promise<void>((resolve) => held.set(operation.projectId.value, resolve));
+      return { kind: 'succeeded' };
+    },
+  };
+  return { started, handlers, letGo: (project: ProjectId) => held.get(project.value)?.() };
+}
+
+describe('git-worker run loop with several projects', () => {
+  const projects = [projectId, otherProjectId, thirdProjectId];
+
+  async function loopWithQueuedPulls(overrides: Omit<Parameters<typeof buildLoop>[0], 'handlers'>) {
+    const held = holdingHandler();
+    const built = buildLoop({ ...overrides, handlers: held.handlers });
+    for (const id of projects) {
+      await built.gitOperationRepository.enqueue({ projectId: id, kind: 'PULL', triggeredByUserId: user });
+    }
+    return { ...held, ...built };
+  }
+
+  it("runs one project's operation while another project's long one is still going", async () => {
+    const { loop, started, letGo, auditLogRepository } = await loopWithQueuedPulls({ maxConcurrentOperations: 4 });
+    loop.start();
+    try {
+      await waitUntil(() => started.length === 3);
+      letGo(otherProjectId);
+      await waitUntil(() => hasAudited(auditLogRepository, 1));
+      const [log] = await auditLogRepository.findAll();
+      expect(log.projectId?.value).toBe(otherProjectId.value);
+    } finally {
+      for (const id of projects) letGo(id);
+      await loop.stop();
+    }
+  });
+
+  it('never runs more at a time than allowed, and fills a free place at once', async () => {
+    const { loop, started, letGo, gitOperationRepository } = await loopWithQueuedPulls({
+      maxConcurrentOperations: 2,
+      pollIntervalMs: 60_000,
+    });
+    const claim = jest.spyOn(gitOperationRepository, 'claimNextQueued');
+    loop.start();
+    try {
+      await waitUntil(() => started.length === 2);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      // What can not be run yet stays queued, where another worker may take it.
+      expect(claim).toHaveBeenCalledTimes(2);
+      letGo(projectId);
+      await waitUntil(() => started.length === 3);
+    } finally {
+      for (const id of projects) letGo(id);
+      await waitUntil(() => started.length === 3);
+      for (const id of projects) letGo(id);
+      await loop.stop();
+    }
+  });
+
+  it('keeps the heartbeat of every running operation going', async () => {
+    const { loop, letGo, gitOperationRepository } = await loopWithQueuedPulls({ maxConcurrentOperations: 4 });
+    const heartbeat = jest.spyOn(gitOperationRepository, 'heartbeat');
+    loop.start();
+    try {
+      await waitUntil(() => new Set(heartbeat.mock.calls.map(([id]) => id.value)).size === 3);
+    } finally {
+      for (const id of projects) letGo(id);
+      await loop.stop();
+    }
+  });
+
+  it('stops only once every running operation has ended, claiming nothing more', async () => {
+    const { loop, started, letGo, gitOperationRepository, auditLogRepository } = await loopWithQueuedPulls({
+      maxConcurrentOperations: 2,
+    });
+    loop.start();
+    await waitUntil(() => started.length === 2);
+    const claim = jest.spyOn(gitOperationRepository, 'claimNextQueued');
+
+    let stopped = false;
+    const stopping = loop.stop().then(() => {
+      stopped = true;
+    });
+    letGo(projectId);
+    await waitUntil(() => hasAudited(auditLogRepository, 1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stopped).toBe(false);
+
+    letGo(otherProjectId);
+    await stopping;
+    expect(await auditLogRepository.findAll()).toHaveLength(2);
+    expect(claim).not.toHaveBeenCalled();
+    expect(started).toHaveLength(2);
+  });
+
+  it('does not run an operation twice when its heartbeats could not be recorded in time', async () => {
+    const { handlers, started, letGo } = holdingHandler();
+    const { loop, gitOperationRepository, auditLogRepository } = buildLoop({
+      handlers,
+      maxConcurrentOperations: 4,
+      staleHeartbeatAfterMs: 5,
+    });
+    jest.spyOn(gitOperationRepository, 'heartbeat').mockRejectedValue(new Error('the database is away'));
+    const claim = jest.spyOn(gitOperationRepository, 'claimNextQueued');
+    await gitOperationRepository.enqueue({ projectId, kind: 'PULL', triggeredByUserId: user });
+    loop.start();
+    try {
+      // Claimed again as if its worker had crashed, by the very worker that is running it.
+      await waitUntil(async () => {
+        const claimed = await Promise.all(claim.mock.results.map(({ value }) => value));
+        return claimed.filter((operation) => operation !== null).length >= 3;
+      });
+      expect(started).toHaveLength(1);
+    } finally {
+      letGo(projectId);
+      await loop.stop();
+    }
+    expect(await auditLogRepository.findAll()).toHaveLength(1);
+  });
+
+  it('goes on after the outcome of an operation could not be recorded', async () => {
+    const { loop, started, letGo, gitOperationRepository, auditLogRepository } = await loopWithQueuedPulls({});
+    jest.spyOn(gitOperationRepository, 'transition').mockRejectedValueOnce(new Error('the database is away'));
+    loop.start();
+    try {
+      await waitUntil(() => started.length === 1);
+      letGo(projectId);
+      await waitUntil(() => started.length === 2);
+      letGo(otherProjectId);
+      await waitUntil(() => hasAudited(auditLogRepository, 1));
+    } finally {
+      await waitUntil(() => started.length === 3);
+      letGo(thirdProjectId);
+      await loop.stop();
+    }
   });
 });

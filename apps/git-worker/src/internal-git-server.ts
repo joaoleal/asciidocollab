@@ -9,6 +9,7 @@ import {
   type CreateBranchResult,
   type DeregisterRepositoryWebhookResult,
   type DiscardChangesResult,
+  type DiscardPlan,
   type FileDiff,
   type GetBranchesResult,
   type GetConflictStagesResult,
@@ -38,10 +39,12 @@ import type {
   ConflictPathRequest,
   ResolveConflictRequest,
   HistoryRequest,
+  UndoPullRequest,
   DiffRequest,
   BlameRequest,
   ChangedFilesRequest,
   FileDiffRequest,
+  DiscardPreviewRequest,
   DiscardRequest,
   AmendRequest,
   PreviewRequest,
@@ -77,6 +80,7 @@ export {
   parseChangedFilesBody,
   parseFileDiffBody,
   parseDiscardBody,
+  parseDiscardPreviewBody,
   parseAmendBody,
   parsePreviewPullBody,
   parsePreviewPushBody,
@@ -94,10 +98,12 @@ export type {
   ConflictPathRequest,
   ResolveConflictRequest,
   HistoryRequest,
+  UndoPullRequest,
   DiffRequest,
   BlameRequest,
   ChangedFilesRequest,
   FileDiffRequest,
+  DiscardPreviewRequest,
   DiscardRequest,
   AmendRequest,
   PreviewRequest,
@@ -148,6 +154,7 @@ export {
   GIT_CHANGED_FILES_PATH,
   GIT_FILE_DIFF_PATH,
   GIT_DISCARD_PATH,
+  GIT_DISCARD_PREVIEW_PATH,
   GIT_AMEND_PATH,
   GIT_PREVIEW_PULL_PATH,
   GIT_PREVIEW_PUSH_PATH,
@@ -277,12 +284,12 @@ export interface GitOpsHandlerDeps {
    */
   completePull: (request: GitStatusRequest) => Promise<Result<CompleteMergeWireResult, DomainError>>;
   /**
-   * Undoes a project's most recent pull.
+   * Undoes a project's most recent pull or branch switch.
    *
-   * @param request - The validated status-shaped request (same fields as a status request).
+   * @param request - The validated request, optionally naming the operation meant.
    * @returns The binding's wire-mapped `Result` (`operationId` already a plain string).
    */
-  undoPull: (request: GitStatusRequest) => Promise<Result<UndoPullWireResult, DomainError>>;
+  undoPull: (request: UndoPullRequest) => Promise<Result<UndoPullWireResult, DomainError>>;
   /**
    * Lists a project's currently conflicting files.
    *
@@ -340,6 +347,13 @@ export interface GitOpsHandlerDeps {
    * @returns The use case's own `Result` (already plain strings and booleans, no mapping needed).
    */
   getFileDiff: (request: FileDiffRequest) => Promise<Result<FileDiff, DomainError>>;
+  /**
+   * Lists what a discard or restore would throw away, with the fingerprint it must be confirmed with.
+   *
+   * @param request - The validated discard-preview request.
+   * @returns The use case's own `Result`.
+   */
+  previewDiscard: (request: DiscardPreviewRequest) => Promise<Result<DiscardPlan, DomainError>>;
   /**
    * Discards a file's uncommitted working-tree changes, or restores it to a chosen commit.
    *
@@ -498,6 +512,8 @@ export interface InternalGitServerOptions {
   listChangedFiles: GitOpsHandlerDeps['listChangedFiles'];
   /** Reads both full sides of one changed file. */
   getFileDiff: GitOpsHandlerDeps['getFileDiff'];
+  /** Lists what a discard or restore would throw away, with the fingerprint it must be confirmed with. */
+  previewDiscard: GitOpsHandlerDeps['previewDiscard'];
   /** Discards a file's uncommitted working-tree changes, or restores it to a chosen commit. */
   discard: GitOpsHandlerDeps['discard'];
   /** Amends the project's most-recent commit. */
@@ -543,6 +559,7 @@ export function startInternalGitServer(options: InternalGitServerOptions): Promi
     getBlame: options.getBlame,
     listChangedFiles: options.listChangedFiles,
     getFileDiff: options.getFileDiff,
+    previewDiscard: options.previewDiscard,
     discard: options.discard,
     amend: options.amend,
     previewPull: options.previewPull,

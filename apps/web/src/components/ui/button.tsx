@@ -1,56 +1,272 @@
-import * as React from "react";
-import { Slot } from "@radix-ui/react-slot";
-import { cva, type VariantProps } from "class-variance-authority";
-import { cn } from "@/lib/utilities";
+"use client";
 
+import * as React from "react";
+import { Slot, Slottable } from "@radix-ui/react-slot";
+import { cva } from "class-variance-authority";
+import { ChevronDown, Loader2, MoreHorizontal } from "lucide-react";
+import { Tooltip } from "./tooltip";
+
+/**
+ * Every button of the app. The look is closed on purpose: a caller picks a `size` by WHERE the button
+ * sits and a `variant` by how much it matters, and cannot reach height, padding, font or icon size.
+ */
 const buttonVariants = cva(
-  "inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50",
+  [
+    "inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap rounded-md font-medium transition-colors",
+    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ring-offset-background",
+    "disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50",
+    "[&_svg]:pointer-events-none [&_svg]:shrink-0",
+  ],
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
-        destructive:
-          "bg-destructive text-destructive-foreground hover:bg-destructive/90",
-        outline:
-          "border border-input bg-background hover:bg-accent hover:text-accent-foreground",
-        secondary:
-          "bg-secondary text-secondary-foreground hover:bg-secondary/80",
-        ghost: "hover:bg-accent hover:text-accent-foreground",
-        link: "text-primary underline-offset-4 hover:underline",
+        default: "bg-primary text-primary-foreground",
+        destructive: "bg-destructive text-destructive-foreground",
+        outline: "border border-input bg-background",
+        secondary: "bg-secondary text-secondary-foreground",
+        ghost: "",
       },
       size: {
-        default: "h-10 px-4 py-2",
-        sm: "h-9 rounded-md px-3",
-        lg: "h-11 rounded-md px-8",
-        icon: "h-10 w-10",
+        form: "h-9 gap-2 text-sm [&_svg]:h-4 [&_svg]:w-4",
+        toolbar: "h-8 gap-1.5 text-sm [&_svg]:h-4 [&_svg]:w-4",
+        compact: "h-6 gap-1 text-xs [&_svg]:h-3.5 [&_svg]:w-3.5",
       },
+      shape: { text: "", icon: "p-0", "icon-menu": "gap-0 px-1" },
+      layout: { hug: "", fill: "w-full", end: "ml-auto" },
+      enabled: { true: "", false: "" },
+      pressed: { true: "bg-accent text-accent-foreground", false: "" },
     },
-    defaultVariants: {
-      variant: "default",
-      size: "default",
-    },
+    compoundVariants: [
+      { size: "form", shape: "text", class: "px-4" },
+      { size: "toolbar", shape: "text", class: "px-2.5" },
+      { size: "compact", shape: "text", class: "px-2" },
+      { size: "form", shape: "icon", class: "w-9" },
+      { size: "toolbar", shape: "icon", class: "w-8" },
+      { size: "compact", shape: "icon", class: "w-6" },
+      { size: "compact", variant: "ghost", pressed: false, class: "text-muted-foreground" },
+      { enabled: true, variant: "default", class: "hover:bg-primary/90" },
+      { enabled: true, variant: "destructive", class: "hover:bg-destructive/90" },
+      { enabled: true, variant: "outline", class: "hover:bg-accent hover:text-accent-foreground" },
+      { enabled: true, variant: "secondary", class: "hover:bg-secondary/80" },
+      { enabled: true, variant: "ghost", class: "hover:bg-accent hover:text-accent-foreground" },
+    ],
   }
 );
 
-/** Appearance, size, and event bindings for a Button element. */
-export interface ButtonProperties
-  extends React.ButtonHTMLAttributes<HTMLButtonElement>,
-    VariantProps<typeof buttonVariants> {
+/**
+ * Where a button sits, which is what decides its height: `form` (36px) in dialogs, forms and pages,
+ * `toolbar` (32px) in a header, toolbar or banner, `compact` (24px) inside a side panel or a list row.
+ */
+export type ButtonSize = "form" | "toolbar" | "compact";
+
+/** How much weight a button carries. One `default` or `destructive` button per dialog or toolbar. */
+export type ButtonVariant = "default" | "destructive" | "outline" | "secondary" | "ghost";
+
+/** What pressing a button opens, when it does not simply act. */
+export type ButtonOpens = "menu" | "dialog";
+
+type NativeButtonAttributes = Omit<
+  React.ButtonHTMLAttributes<HTMLButtonElement>,
+  "children" | "className" | "style" | "title" | "disabled" | "aria-haspopup" | "aria-disabled" | "aria-pressed"
+>;
+
+interface SharedButtonProperties extends NativeButtonAttributes {
+  size?: ButtonSize;
+  variant?: ButtonVariant;
+  // Shows what pressing does before it is pressed: a menu gets a chevron, a dialog gets "…".
+  opens?: ButtonOpens;
+  // Disables the button and says why, in its tooltip. A button cannot be disabled without a reason.
+  disabledReason?: string | null | false;
+  // The button's own action is running: shows a spinner and ignores presses.
+  busy?: boolean;
+  // Makes the button a toggle and gives its state.
+  pressed?: boolean;
+  // Where the button goes in its row: as wide as its text, the full width, or pushed to the end.
+  layout?: "hug" | "fill" | "end";
+  // Renders the single child element (a link) as the button.
   asChild?: boolean;
+  // Closed on purpose; see `size`, `variant` and `layout`.
+  className?: never;
+  style?: never;
+  // The tooltip replaces it: two tooltips on one button is a bug.
+  title?: never;
 }
 
+/** A button with visible text. */
+export interface ButtonProperties extends SharedButtonProperties {
+  // The visible text. Never write "…" yourself: `opens="dialog"` adds it.
+  children: React.ReactNode;
+  // Shown before the text. The button sets its size.
+  icon?: React.ReactElement;
+  // Says more than the text does. Defaults to the button's name.
+  tooltip?: string;
+  // Below the widest breakpoint only the icon shows; the name and tooltip stay. Needs an `icon`.
+  collapsible?: boolean;
+}
+
+/** A button that is only an icon, so its name and tooltip must be given. */
+export interface IconButtonProperties extends Omit<SharedButtonProperties, "aria-label"> {
+  // The accessible name, and the tooltip unless `tooltip` says more.
+  label: string;
+  tooltip?: string;
+  // Optional only for a menu button, which falls back to the "more" dots.
+  icon?: React.ReactElement;
+  // Only with `asChild`: the link to render, without content of its own.
+  children?: React.ReactElement;
+}
+
+/** The text a node shows, for a tooltip that repeats a label some screen widths hide. */
+function textOf(node: React.ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map((child) => textOf(child)).join("");
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) return textOf(node.props.children);
+  return "";
+}
+
+interface FrameProperties extends SharedButtonProperties {
+  shape: "text" | "icon" | "icon-menu";
+  tooltipText: string;
+  // True when the tooltip only repeats the name, so it is not announced twice.
+  repeatsName: boolean;
+  child?: React.ReactNode;
+  renderContent: (slotted: React.ReactNode) => React.ReactNode;
+}
+
+/** The element, colours and behaviour the text and the icon button share. */
+const ButtonFrame = React.forwardRef<HTMLButtonElement, FrameProperties>(
+  (
+    {
+      shape,
+      tooltipText,
+      repeatsName,
+      child,
+      renderContent,
+      size = "form",
+      variant = "default",
+      opens,
+      disabledReason,
+      busy = false,
+      pressed,
+      layout = "hug",
+      asChild = false,
+      type = "button",
+      onClick,
+      onPointerDown,
+      onKeyDown,
+      className: _className,
+      style: _style,
+      title: _title,
+      ...rest
+    },
+    reference
+  ) => {
+    const reason = disabledReason || null;
+    const inactive = reason !== null || busy;
+    // `aria-disabled` rather than `disabled`: the button stays focusable and hoverable, which is what
+    // lets its tooltip tell every user why it cannot be pressed. Presses are swallowed here instead.
+    const behaviour = inactive
+      ? {
+          "aria-disabled": true,
+          onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
+            event.preventDefault();
+            event.stopPropagation();
+          },
+        }
+      : { onClick, onPointerDown, onKeyDown };
+    const shared = {
+      ...rest,
+      ...behaviour,
+      ...(opens !== undefined && { "aria-haspopup": opens }),
+      ...(pressed !== undefined && { "aria-pressed": pressed }),
+      ...(busy && { "aria-busy": true }),
+      ...(reason === null && repeatsName && { "aria-describedby": rest["aria-describedby"] }),
+      "data-button-size": size,
+      className: buttonVariants({ variant, size, shape, layout, enabled: !inactive, pressed: pressed === true || rest["aria-expanded"] === true }),
+    };
+    const element = asChild ? (
+      <Slot {...shared} ref={reference}>
+        <Slottable child={child}>{(slotted) => renderContent(slotted)}</Slottable>
+      </Slot>
+    ) : (
+      <button {...shared} type={type} ref={reference}>
+        {renderContent(child)}
+      </button>
+    );
+    return <Tooltip content={reason ?? tooltipText}>{element}</Tooltip>;
+  }
+);
+ButtonFrame.displayName = "ButtonFrame";
+
+const SPINNER = <Loader2 className="animate-spin" />;
+
+/** Marks a name that opens a dialog. Hidden from assistive tech, which hears `aria-haspopup` instead. */
+export const OPENS_DIALOG_MARK = "…";
+
+/** A button with text, and optionally an icon before it. */
 const Button = React.forwardRef<HTMLButtonElement, ButtonProperties>(
-  ({ className, variant, size, asChild = false, ...properties }, reference) => {
-    const Comp = asChild ? Slot : "button";
+  ({ children, icon, tooltip, collapsible = false, ...properties }, reference) => {
+    const { opens, busy } = properties;
+    const name = properties["aria-label"] ?? textOf(children).trim();
+    const mark = opens === "dialog" ? OPENS_DIALOG_MARK : "";
+    const shownIcon = busy ? SPINNER : icon;
+    const collapses = collapsible && icon !== undefined;
     return (
-      <Comp
-        className={cn(buttonVariants({ variant, size, className }))}
-        ref={reference}
+      <ButtonFrame
         {...properties}
+        ref={reference}
+        aria-label={properties["aria-label"] ?? (collapses ? name : undefined)}
+        shape="text"
+        tooltipText={tooltip ?? (name === "" ? "" : `${name}${mark}`)}
+        repeatsName={tooltip === undefined || tooltip === name}
+        child={children}
+        renderContent={(slotted) => (
+          <>
+            {shownIcon && (
+              <span aria-hidden="true" className="inline-flex shrink-0">
+                {shownIcon}
+              </span>
+            )}
+            <span className={collapses ? "hidden min-w-0 truncate 2xl:inline" : "min-w-0 truncate"}>
+              {slotted}
+              {mark !== "" && <span aria-hidden="true">{mark}</span>}
+            </span>
+            {opens === "menu" && <ChevronDown aria-hidden="true" data-opens-menu="" />}
+          </>
+        )}
       />
     );
   }
 );
 Button.displayName = "Button";
 
-export { Button, buttonVariants };
+/** A square button showing only an icon; its label is its name and its tooltip. */
+const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProperties>(
+  ({ label, icon, tooltip, children, ...properties }, reference) => {
+    const { opens, busy } = properties;
+    const shownIcon = busy ? SPINNER : (icon ?? <MoreHorizontal />);
+    const needsChevron = opens === "menu" && icon !== undefined;
+    return (
+      <ButtonFrame
+        variant="ghost"
+        {...properties}
+        ref={reference}
+        aria-label={label}
+        shape={needsChevron ? "icon-menu" : "icon"}
+        tooltipText={`${tooltip ?? label}${opens === "dialog" ? OPENS_DIALOG_MARK : ""}`}
+        repeatsName={tooltip === undefined || tooltip === label}
+        child={children}
+        renderContent={() => (
+          <>
+            <span aria-hidden="true" className="inline-flex shrink-0">
+              {shownIcon}
+            </span>
+            {needsChevron && <ChevronDown aria-hidden="true" data-opens-menu="" />}
+          </>
+        )}
+      />
+    );
+  }
+);
+IconButton.displayName = "IconButton";
+
+export { Button, IconButton };

@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { EditorPreferencesCard } from '@/app/(dashboard)/dashboard/settings/editor-preferences-card';
+import { chosenOption, pickOption } from '../../../../helpers/select';
 
 const setFontSize = jest.fn();
 const setTheme = jest.fn();
@@ -65,12 +66,12 @@ describe('EditorPreferencesCard', () => {
 
   test('renders the font-size select with the current value', () => {
     render(<EditorPreferencesCard />);
-    expect(screen.getByLabelText(/font size/i)).toHaveValue('14');
+    expect(chosenOption(screen.getByLabelText(/font size/i))).toBe('14px');
   });
 
   test('calls setFontSize with a number when the select changes', () => {
     render(<EditorPreferencesCard />);
-    fireEvent.change(screen.getByLabelText(/font size/i), { target: { value: '18' } });
+    pickOption(screen.getByLabelText(/font size/i), '18px');
     expect(setFontSize).toHaveBeenCalledWith(18);
   });
 

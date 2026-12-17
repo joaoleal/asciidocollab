@@ -156,6 +156,13 @@ export interface GitWorkerConfig {
   staleHeartbeatAfterMs: number;
 
   /**
+   * How many queued operations (imports, pulls, pushes, switches, background fetches) this worker runs
+   * at the same time, always for different projects. Each may hold a whole clone's worth of disk and
+   * network traffic, so this is a small number; more workers scale further.
+   */
+  maxConcurrentOperations: number;
+
+  /**
    * How long the background remote-refresh scheduler sleeps between sweeps of the connected
    * repositories, and how often a repository somebody currently has open is fetched — so a
    * teammate's push shows as "N to pull" within about this long. Per repository, never per viewer:
@@ -188,8 +195,8 @@ export interface GitWorkerConfig {
   /**
    * Maximum number of connected repositories the background remote-refresh scheduler ENQUEUES
    * concurrently within a single sweep. Each slot performs a database enqueue of a FETCH operation,
-   * not an outbound `git fetch` — the run loop then claims and serializes those operations one at a
-   * time. Bounds the per-sweep enqueue work so a large repository table cannot make one sweep run
+   * not an outbound `git fetch` — the run loop then claims those operations, at most
+   * {@link maxConcurrentOperations} at a time. Bounds the per-sweep enqueue work so a large repository table cannot make one sweep run
    * continuously.
    */
   backgroundRefreshMaxConcurrency: number;
@@ -371,6 +378,12 @@ export function createGitWorkerConfig() {
       default: 60_000,
       env: 'ASCIIDOCOLLAB_GIT_WORKER_STALE_HEARTBEAT_AFTER_MS',
     },
+    maxConcurrentOperations: {
+      doc: 'Maximum number of queued operations this worker runs at the same time, each for a different project, so that one long import does not hold up the pulls of every other project.',
+      format: positiveInt,
+      default: 4,
+      env: 'ASCIIDOCOLLAB_GIT_WORKER_MAX_CONCURRENT_OPERATIONS',
+    },
     backgroundRefreshIntervalMs: {
       doc: 'Milliseconds between background remote fetches of a repository somebody has open (also the sleep between sweeps). At most one fetch per repository per interval, however many members have it open.',
       format: positiveInt,
@@ -396,7 +409,7 @@ export function createGitWorkerConfig() {
       env: 'ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_ENABLED',
     },
     backgroundRefreshMaxConcurrency: {
-      doc: 'Maximum number of connected repositories the background remote-refresh scheduler enqueues concurrently within a single sweep. Each slot performs a database enqueue of a FETCH operation, not an outbound git fetch — the run loop then claims and serializes those operations one at a time. Bounds per-sweep enqueue work so a large repository table cannot make a sweep run continuously.',
+      doc: 'Maximum number of connected repositories the background remote-refresh scheduler enqueues concurrently within a single sweep. Each slot performs a database enqueue of a FETCH operation, not an outbound git fetch — the run loop then claims those operations, at most maxConcurrentOperations at a time. Bounds per-sweep enqueue work so a large repository table cannot make a sweep run continuously.',
       format: positiveInt,
       default: 4,
       env: 'ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_MAX_CONCURRENCY',

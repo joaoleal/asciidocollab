@@ -1,4 +1,5 @@
 'use client';
+import { Pressable } from '@/components/ui/pressable';
 import React from 'react';
 import type { SectionOutlineEntry } from '@/lib/codemirror/asciidoc-outline';
 import type { ParticipantPresence } from '@/hooks/use-collab-presence';
@@ -45,10 +46,9 @@ export const EditorSectionOutline = React.memo(function EditorSectionOutline({ e
               // box-shadow, which adds no layout box of its own).
               className="flex items-center gap-1.5 pr-2"
             >
-              <button
-                type="button"
+              <Pressable
                 aria-current={isCurrent ? 'true' : undefined}
-                className={`flex-1 min-w-0 text-left text-xs py-0.5 rounded truncate border-l-2 ${
+                className={`flex-1 min-w-0 text-xs py-0.5 rounded truncate border-l-2 ${
                   isCurrent
                     ? 'bg-primary/10 text-primary border-primary'
                     : 'border-transparent hover:bg-accent'
@@ -59,7 +59,7 @@ export const EditorSectionOutline = React.memo(function EditorSectionOutline({ e
                 tabIndex={0}
               >
                 {entry.title}
-              </button>
+              </Pressable>
               <OpenByOthersMarker participants={participants} />
             </li>
           );

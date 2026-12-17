@@ -380,6 +380,17 @@ describe('FilesystemConflictStageStore', () => {
     expect(read.success).toBe(false);
   });
 
+  it('keeps how the operation left the project, and fails on a malformed record of it', async () => {
+    const { root, store } = await createStore();
+    const snapshot = { preOpHead: 'a'.repeat(40), branch: 'main', result: { headCommit: 'b', contentTree: 'c' } };
+    await store.writeSnapshot(OPERATION_A, snapshot);
+    expect(await store.readSnapshot(OPERATION_A)).toEqual({ success: true, value: snapshot });
+
+    const malformed = { ...snapshot, result: { headCommit: 'b' } };
+    await writeFile(path.join(root, OPERATION_A.value, 'snapshot.json'), JSON.stringify(malformed), 'utf8');
+    expect(await store.readSnapshot(OPERATION_A)).toMatchObject({ success: false });
+  });
+
   it('fails reading a snapshot that is not valid JSON at all', async () => {
     const { root, store } = await createStore();
     await store.writeSnapshot(OPERATION_A, { preOpHead: 'a'.repeat(40), branch: 'main' });

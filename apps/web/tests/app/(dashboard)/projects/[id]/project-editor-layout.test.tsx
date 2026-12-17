@@ -98,7 +98,7 @@ jest.mock('@/hooks/use-project-symbol-index', () => ({
 }));
 // The git read-model auto-refresh also subscribes to structural events (it has its own suite);
 // stubbed for the same reason, so the file-tree subscription is the only `onFileTreeEvent` consumer.
-jest.mock('@/hooks/use-git-auto-refresh', () => ({ useGitAutoRefresh: () => undefined }));
+jest.mock('@/hooks/use-git-auto-refresh', () => ({ useGitAutoRefresh: () => false }));
 
 jest.mock('@/hooks/use-file-selection', () => ({
   useFileSelection: jest.fn(() => ({

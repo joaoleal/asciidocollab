@@ -1,5 +1,6 @@
 import React from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
+import { FILE_STATUS_STYLES } from '@/components/git/pending-changes-model';
 import { FileTreeNode } from '@/components/file-tree/file-tree-node';
 
 // The open-by-others marker renders the shared DiceBear avatar; stub it so the tree tests don't
@@ -648,6 +649,37 @@ describe('FileTreeNode — Download as ZIP (root project node)', () => {
       />,
     );
     expect(screen.queryByRole('img', { name: 'Modified' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['modified', 'Modified', FILE_STATUS_STYLES.modified.className],
+    ['untracked', 'Untracked', FILE_STATUS_STYLES.untracked.className],
+    ['ignored', 'Ignored', FILE_STATUS_STYLES.ignored.className],
+  ] as const)('draws the name of a file that is %s in the colour the git dialogs use', (status, label, className) => {
+    render(
+      <FileTreeNode
+        node={fileNode}
+        depth={0}
+        projectId="proj-1"
+        canEdit={false}
+        selectedNodeId={null}
+        onSelect={jest.fn()}
+        onContextMenu={jest.fn()}
+        statusByFileNodeId={{ 'file-1': status }}
+      />,
+    );
+    expect(screen.getByText(fileNode.name)).toHaveClass(className);
+    expect(screen.getByRole('img', { name: label })).toHaveClass(className);
+  });
+
+  it('marks a folder git ignores as a whole, and one with changes in the colour of its most urgent change', () => {
+    const properties = { depth: 0, projectId: 'proj-1', canEdit: false, selectedNodeId: null, onSelect: jest.fn(), onContextMenu: jest.fn() };
+    const { rerender } = render(<FileTreeNode node={folderNode} {...properties} statusByFileNodeId={{ 'folder-1': 'ignored' }} />);
+    expect(screen.getByRole('img', { name: 'Ignored' })).toBeInTheDocument();
+    expect(screen.getByText(folderNode.name)).toHaveClass(FILE_STATUS_STYLES.ignored.className);
+
+    rerender(<FileTreeNode node={folderNode} {...properties} statusByFileNodeId={{ 'file-1': 'untracked' }} />);
+    expect(screen.getByText(folderNode.name)).toHaveClass(FILE_STATUS_STYLES.untracked.className);
   });
 
   it('renders a roll-up badge on a folder when a descendant file has a changed status', () => {

@@ -1,5 +1,6 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
+import { Trash2 } from 'lucide-react';
 import { ConfirmationDialog } from '@/components/confirmation-dialog';
 
 /** The shape of the dismissal events Radix hands to the outside-interaction guards. */
@@ -33,6 +34,7 @@ describe('ConfirmationDialog', () => {
     render(
       <ConfirmationDialog
         open={true}
+        icon={Trash2}
         onOpenChange={jest.fn()}
         title="Remove member"
         description="Are you sure you want to remove this member?"
@@ -48,6 +50,7 @@ describe('ConfirmationDialog', () => {
     render(
       <ConfirmationDialog
         open={true}
+        icon={Trash2}
         onOpenChange={jest.fn()}
         title="Delete"
         description="Permanent."
@@ -63,6 +66,7 @@ describe('ConfirmationDialog', () => {
     render(
       <ConfirmationDialog
         open={true}
+        icon={Trash2}
         onOpenChange={onOpenChange}
         title="Delete"
         description="Permanent."
@@ -77,6 +81,7 @@ describe('ConfirmationDialog', () => {
     render(
       <ConfirmationDialog
         open={false}
+        icon={Trash2}
         onOpenChange={jest.fn()}
         title="Hidden title"
         description="Hidden."
@@ -90,6 +95,7 @@ describe('ConfirmationDialog', () => {
     render(
       <ConfirmationDialog
         open={true}
+        icon={Trash2}
         onOpenChange={jest.fn()}
         title="Archive"
         description="Archive it?"
@@ -106,6 +112,7 @@ describe('ConfirmationDialog', () => {
     render(
       <ConfirmationDialog
         open={true}
+        icon={Trash2}
         onOpenChange={jest.fn()}
         title="Delete"
         description="Permanent."
@@ -124,6 +131,7 @@ describe('ConfirmationDialog', () => {
     render(
       <ConfirmationDialog
         open={true}
+        icon={Trash2}
         onOpenChange={onOpenChange}
         title="Sticky"
         description="Stays open."
@@ -143,6 +151,7 @@ describe('ConfirmationDialog', () => {
     render(
       <ConfirmationDialog
         open={true}
+        icon={Trash2}
         onOpenChange={jest.fn()}
         title="Sticky"
         description="Stays open."
@@ -160,10 +169,10 @@ describe('ConfirmationDialog', () => {
     render(
       <ConfirmationDialog
         open={true}
+        icon={Trash2}
         onOpenChange={jest.fn()}
         title="Delete"
         description="Permanent."
-        variant="default"
         onConfirm={onConfirm}
       />,
     );

@@ -16,6 +16,7 @@ describe('createGitWorkerConfig', () => {
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_POLL_INTERVAL_MS;
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_HEARTBEAT_INTERVAL_MS;
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_STALE_HEARTBEAT_AFTER_MS;
+    delete process.env.ASCIIDOCOLLAB_GIT_WORKER_MAX_CONCURRENT_OPERATIONS;
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_INTERVAL_MS;
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_ENABLED;
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_MAX_CONCURRENCY;
@@ -36,6 +37,17 @@ describe('createGitWorkerConfig', () => {
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_VERIFY_INTERVAL_MS;
     delete process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_GITHUB_API_URL;
     delete process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_BITBUCKET_API_URL;
+  });
+
+  it('runs four operations at a time unless told otherwise', () => {
+    expect(createGitWorkerConfig().get('maxConcurrentOperations')).toBe(4);
+    process.env.ASCIIDOCOLLAB_GIT_WORKER_MAX_CONCURRENT_OPERATIONS = '1';
+    expect(createGitWorkerConfig().get('maxConcurrentOperations')).toBe(1);
+  });
+
+  it('refuses a worker that could run no operation at all', () => {
+    process.env.ASCIIDOCOLLAB_GIT_WORKER_MAX_CONCURRENT_OPERATIONS = '0';
+    expect(() => createGitWorkerConfig().validate({ allowed: 'strict' })).toThrow();
   });
 
   it('leaves webhooks disabled by default, so polling stays the default behind NAT', () => {

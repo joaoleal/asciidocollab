@@ -17,10 +17,12 @@
 
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { FileWarning } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BackButton } from "@/components/back-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { projectsApi, Project, ProjectMemberRole } from "@/lib/api";
 import { setProjectMainFile } from "@/lib/api/projects";
 import { updateProjectSchema, type UpdateProjectInput } from "@asciidocollab/shared";
@@ -45,6 +47,11 @@ import {
 import { SPELLCHECK_LANGUAGE_OPTIONS } from "@/lib/codemirror/spellcheck-languages";
 import { GrammarSettingsSection } from "@/components/settings/grammar-settings-section";
 import { DEFAULT_GRAMMAR_DIALECT } from "@/lib/codemirror/harper/dialect";
+
+const LANGUAGE_OPTIONS = [
+  { value: "", label: "Not set" },
+  ...SPELLCHECK_LANGUAGE_OPTIONS.map(({ code, label }) => ({ value: code, label })),
+];
 
 interface SettingsClientProperties {
   project: Project;
@@ -207,8 +214,11 @@ function SectionedSettings({
         onOpenChange={(open) => {
           if (!open) setPendingSection(null);
         }}
+        icon={FileWarning}
+        tone="warning"
+        risk="This section has changes you have not saved. Leaving it now discards them."
         title="Discard unsaved changes?"
-        description="This section has changes you have not saved. Leaving it now discards them."
+        description="Stay here to save them first."
         confirmLabel="Discard and leave"
         cancelLabel="Stay here"
         onConfirm={() => {
@@ -377,23 +387,16 @@ function GeneralSection({
           Document language for the editor&apos;s spell checker. Applies to everyone editing this
           project.
         </p>
-        <select
+        <Select
           id="language"
           value={language ?? ""}
-          onChange={(event) => {
+          options={LANGUAGE_OPTIONS}
+          onChange={(code) => {
             markEdited();
-            setLanguage(event.target.value || null);
+            setLanguage(code || null);
           }}
           disabled={isArchived}
-          className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
-        >
-          <option value="">Not set</option>
-          {SPELLCHECK_LANGUAGE_OPTIONS.map((option) => (
-            <option key={option.code} value={option.code}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+        />
       </div>
 
       {/*
@@ -421,7 +424,7 @@ function GeneralSection({
           <Button type="button" variant="outline" onClick={() => router.back()}>
             Cancel
           </Button>
-          <Button type="submit" disabled={loading}>
+          <Button type="submit" busy={loading}>
             {loading ? "Saving…" : "Save Changes"}
           </Button>
         </div>

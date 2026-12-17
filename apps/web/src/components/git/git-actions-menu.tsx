@@ -1,8 +1,8 @@
 'use client';
 
 import { Fragment } from 'react';
-import { ChevronDown, type LucideIcon } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Workflow, type LucideIcon } from 'lucide-react';
+import { Button, OPENS_DIALOG_MARK } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,6 +30,8 @@ export interface GitMenuAction {
   disabled?: boolean;
   /** A short second line under the label — why it is disabled, or what it will do. */
   hint?: string;
+  /** Says the entry opens a dialog rather than acting at once. */
+  opens?: 'dialog';
   /** Draws a separator above this entry, to group related actions. */
   separatorBefore?: boolean;
   /** Extra classes for the icon (e.g. a spin while pending). */
@@ -57,16 +59,8 @@ export function GitActionsMenu({ actions }: GitActionsMenuProperties): React.JSX
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="shrink-0 gap-1 px-2"
-          aria-label="Git actions"
-          title="Git actions"
-        >
-          <span className="hidden 2xl:inline">Git</span>
-          <ChevronDown className="h-4 w-4" aria-hidden="true" />
+        <Button size="toolbar" variant="outline" icon={<Workflow />} collapsible opens="menu" aria-label="Git actions">
+          Git
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-[14rem]">
@@ -78,12 +72,16 @@ export function GitActionsMenu({ actions }: GitActionsMenuProperties): React.JSX
               <DropdownMenuItem
                 disabled={action.disabled}
                 onSelect={action.onSelect}
+                aria-haspopup={action.opens}
                 aria-label={action.accessibleLabel ?? action.label}
                 className="flex items-start gap-2"
               >
                 <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${action.iconClassName ?? ''}`} aria-hidden="true" />
                 <span className="flex flex-col">
-                  <span>{action.label}</span>
+                  <span>
+                    {action.label}
+                    {action.opens === 'dialog' && <span aria-hidden="true">{OPENS_DIALOG_MARK}</span>}
+                  </span>
                   {action.hint && <span className="text-xs text-muted-foreground">{action.hint}</span>}
                 </span>
               </DropdownMenuItem>

@@ -294,6 +294,12 @@ describe('parseFlushWritebacksBody', () => {
     expect(parseFlushWritebacksBody(JSON.stringify({ projectId: PROJECT_ID }))).toEqual({ projectId: PROJECT_ID });
   });
 
+  it('knows the git action that holds the project from everybody else', () => {
+    const parse = (forRunningGitAction: unknown) => parseFlushWritebacksBody(JSON.stringify({ projectId: PROJECT_ID, forRunningGitAction }));
+    expect(parse(true)).toEqual({ projectId: PROJECT_ID, forRunningGitAction: true });
+    expect(parse('yes')).toEqual({ projectId: PROJECT_ID });
+  });
+
   it('rejects malformed JSON, a JSON null body, and a non-UUID or non-string project id', () => {
     expect(parseFlushWritebacksBody('{nope')).toBeNull();
     expect(parseFlushWritebacksBody('null')).toBeNull();
@@ -308,6 +314,12 @@ describe('parseApplyFullContentBody', () => {
     expect(
       parseApplyFullContentBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, content: 'hello' })),
     ).toEqual({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, content: 'hello' });
+  });
+
+  it('takes the content git worked from along, an empty one included', () => {
+    const body = { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, content: 'hello', base: '' };
+    expect(parseApplyFullContentBody(JSON.stringify(body))).toEqual(body);
+    expect(parseApplyFullContentBody(JSON.stringify({ ...body, base: 5 }))).toBeNull();
   });
 
   // An empty target legitimately clears the document — must NOT be rejected as "missing".

@@ -46,6 +46,17 @@ export interface BackgroundFetchYieldingOptions {
   now?: () => number;
 }
 
+/** The repository a {@link BackgroundFetchYieldingGitOperationRepository} wraps. */
+export interface WithdrawableFetchRepository extends GitOperationRepository {
+  /**
+   * Takes the project's `FETCH` back out of the queue, provided no worker has started it.
+   *
+   * @param projectId - The project whose waiting refresh to withdraw.
+   * @returns Whether there was one to withdraw.
+   */
+  withdrawQueuedFetch(projectId: ProjectId): Promise<boolean>;
+}
+
 const DEFAULT_MAX_WAIT_MS = 15_000;
 const DEFAULT_POLL_MS = 250;
 const DEFAULT_LEASE_GRACE_MS = 2000;
@@ -65,6 +76,11 @@ type YieldDecision = 'retry' | 'refuse';
  * it (up to {@link BackgroundFetchYieldingOptions.maxWaitMs}) and then proceeds. Only a `FETCH` is
  * waited for: an operation another member started — a pull, a push, a conflict awaiting resolution —
  * is a real reason to refuse, and still is, immediately.
+ *
+ * A `FETCH` still waiting in the queue after {@link BackgroundFetchYieldingOptions.leaseGraceMs} is
+ * withdrawn instead of waited for. The queue is shared by every project, so a refresh can sit behind
+ * somebody else's import of a large repository for as long as that takes; a commit must not. Nothing
+ * is lost: the scheduler treats a withdrawn refresh as never having happened and queues the next one.
  *
  * A refusal with no active operation visible at all is retried for a short grace
  * ({@link BackgroundFetchYieldingOptions.leaseGraceMs}): the refresher holds the project's guard
@@ -87,7 +103,7 @@ export class BackgroundFetchYieldingGitOperationRepository implements GitOperati
    * @param options - Wait bounds and test seams; see {@link BackgroundFetchYieldingOptions}.
    */
   constructor(
-    private readonly inner: GitOperationRepository,
+    private readonly inner: WithdrawableFetchRepository,
     options: BackgroundFetchYieldingOptions = {},
   ) {
     this.maxWaitMs = options.maxWaitMs ?? DEFAULT_MAX_WAIT_MS;
@@ -149,7 +165,8 @@ export class BackgroundFetchYieldingGitOperationRepository implements GitOperati
   /**
    * Decides what a refused caller does next, from what holds the project's slot:
    *
-   * - a `FETCH` — wait until it is gone (up to the overall deadline), then retry;
+   * - a `FETCH` — wait until it is gone (up to the overall deadline), then retry; one that no worker
+   *   has started by the shorter deadline is withdrawn;
    * - nothing visible — the lease is held by an insert or a short action still in flight (the
    *   refresher's `enqueue` holds the lease across its insert, so its `FETCH` is invisible for that
    *   instant): pause once and retry, until the shorter lease deadline;
@@ -172,6 +189,8 @@ export class BackgroundFetchYieldingGitOperationRepository implements GitOperati
       await this.sleep(this.pollMs);
       const current = await this.inner.findActiveOperation(projectId);
       if (current === null || current.kind !== 'FETCH') return 'retry';
+      const stuckInQueue = current.state === 'QUEUED' && this.now() >= deadlines.lease;
+      if (stuckInQueue && (await this.inner.withdrawQueuedFetch(projectId))) return 'retry';
     }
     return 'refuse';
   }

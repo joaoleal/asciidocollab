@@ -436,6 +436,25 @@ export interface FileDiffDto {
   readonly tooLarge: boolean;
 }
 
+/** One uncommitted change that discarding would throw away. */
+export interface DiscardableChangeDto extends PendingChangeDto {
+  /** True for a file git has never recorded: discarding it deletes the only copy. */
+  readonly untracked: boolean;
+}
+
+/**
+ * Everything a discard (or the restore of one file from an earlier commit) would throw away, for
+ * `GET /git/discard-preview`. The list is complete — recent edits are landed first, or the request is
+ * refused — and `fingerprint` identifies it: `POST /git/discard` must send it back, and discards
+ * nothing when the project no longer matches.
+ */
+export interface DiscardPreviewDto {
+  /** Every change at stake, in path order. */
+  readonly changes: DiscardableChangeDto[];
+  /** Identifies exactly this list, down to each file's content. */
+  readonly fingerprint: string;
+}
+
 /**
  * One line of a blamed file's per-line authorship, for `GET /git/blame`. `authorUserId` is
  * absent for a git author email that maps to no platform user (for example, imported history
@@ -466,17 +485,30 @@ export interface BlameDto {
   readonly lines: BlameLineDto[];
 }
 
-/** Per-file git status used to decorate the project's file tree. */
-export type FileGitStatus = 'unchanged' | 'modified' | 'staged' | 'untracked' | 'removed' | 'conflicted';
+/**
+ * Per-file git status used to decorate the project's file tree. A folder carries one only when git
+ * ignores it as a whole; its other marks are rolled up from its files.
+ */
+export type FileGitStatus =
+  | 'unchanged'
+  | 'modified'
+  | 'staged'
+  | 'renamed'
+  | 'untracked'
+  | 'removed'
+  | 'conflicted'
+  | 'ignored';
 
 /** The statuses a file may take in the tree-status projection. */
 export const FILE_GIT_STATUSES: readonly FileGitStatus[] = [
   'unchanged',
   'modified',
   'staged',
+  'renamed',
   'untracked',
   'removed',
   'conflicted',
+  'ignored',
 ];
 
 /** Narrows an arbitrary string to a {@link FileGitStatus}. */
@@ -516,6 +548,8 @@ export interface ConflictListDto {
   operationId: string;
   /** Which operation paused (`PULL` or `BRANCH_SWITCH`), so its labels are right from the first render. */
   operationKind: GitOperationKind;
+  /** The branch a paused switch is going to (the project stays on its own meanwhile); null for a pull. */
+  targetBranch: string | null;
   /** Every conflicting file, in the order they were recorded. */
   files: ConflictSummaryDto[];
 }
@@ -536,6 +570,8 @@ export interface ConflictStagesDto {
   theirs: string | null;
   /** Whether the file is binary (no textual three-way view). */
   isBinary: boolean;
+  /** Identifies exactly these sides; sent back with a merge made from them, so a stale one is refused. */
+  version: string;
 }
 
 /** The kind of whole-project git action a `GitOperation` performs. */

@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { FileTreeActions } from '@/components/file-tree/file-tree-actions';
 
 // Mock Radix dropdown so items render inline for testing
@@ -39,18 +39,20 @@ jest.mock('@/components/confirmation-dialog', () => ({
     open,
     title,
     description,
+    risk,
     onConfirm,
     onOpenChange,
   }: {
     open: boolean;
     title: string;
     description: string;
+    risk?: string;
     onConfirm: () => void;
     onOpenChange: (v: boolean) => void;
   }) => open ? (
     <div data-testid="confirmation-dialog">
       <p data-testid="confirm-title">{title}</p>
-      <p data-testid="confirm-description">{description}</p>
+      <p data-testid="confirm-description">{description}{risk}</p>
       <button data-testid="confirm-button" onClick={onConfirm}>Confirm</button>
       <button data-testid="cancel-button" onClick={() => onOpenChange(false)}>Cancel</button>
     </div>
@@ -76,7 +78,7 @@ jest.mock('@/hooks/use-drop-upload', () => ({
 function openRenameAndConfirm() {
   fireEvent.click(screen.getByText(/Rename/i));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'renamed.adoc' } });
-  fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+  fireEvent.click(within(screen.getByTestId('dialog-content')).getByRole('button', { name: 'Rename' }));
 }
 
 describe('FileTreeActions', () => {
@@ -179,7 +181,7 @@ describe('FileTreeActions', () => {
 
     fireEvent.click(screen.getByText(/Rename/i));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'taken.adoc' } });
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(within(screen.getByTestId('dialog-content')).getByRole('button', { name: 'Rename' }));
 
     await waitFor(() => expect(renameFileNode).toHaveBeenCalled());
     // open=true → dialog-root; open=false → dialog-root-closed. Must stay open.
@@ -205,7 +207,7 @@ describe('FileTreeActions', () => {
     fireEvent.click(screen.getByText(/Rename/i));
     const input = screen.getByRole('textbox');
     fireEvent.change(input, { target: { value: 'renamed.adoc' } });
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(within(screen.getByTestId('dialog-content')).getByRole('button', { name: 'Rename' }));
 
     await waitFor(() => expect(renameFileNode).toHaveBeenCalledWith(projectId, fileNodeId, 'renamed.adoc'));
   });
@@ -282,7 +284,7 @@ describe('FileTreeActions', () => {
     const input = screen.getByRole('textbox');
     expect(input).toHaveValue('new-document.adoc');
 
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(createFileNode).toHaveBeenCalledWith(projectId, fileNodeId, 'new-document.adoc'));
   });
 
@@ -306,7 +308,7 @@ describe('FileTreeActions', () => {
     );
 
     fireEvent.click(screen.getByText(/Rename/i));
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(within(screen.getByTestId('dialog-content')).getByRole('button', { name: 'Rename' }));
 
     await waitFor(() => expect(onError).toHaveBeenCalledWith('Name is invalid.'));
     expect(screen.queryByText('Name is invalid.')).not.toBeInTheDocument();
@@ -329,7 +331,7 @@ describe('FileTreeActions', () => {
         hasSelection
       />,
     );
-    expect(screen.getByText(/Find File…/i)).toBeInTheDocument();
+    expect(screen.getByText(/Find File/i)).toBeInTheDocument();
     expect(screen.getByText(/Collapse All/i)).toBeInTheDocument();
     expect(screen.getByText(/Expand All/i)).toBeInTheDocument();
     expect(screen.getByText(/Reveal in Tree/i)).toBeInTheDocument();
@@ -356,7 +358,7 @@ describe('FileTreeActions', () => {
         hasSelection
       />,
     );
-    fireEvent.click(screen.getByText(/Find File…/i));
+    fireEvent.click(screen.getByText(/Find File/i));
     fireEvent.click(screen.getByText(/Collapse All/i));
     fireEvent.click(screen.getByText(/Expand All/i));
     fireEvent.click(screen.getByText(/Reveal in Tree/i));
@@ -417,7 +419,7 @@ describe('FileTreeActions', () => {
     expect(screen.getByTestId('dialog-root')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('dialog-dismiss'));
-    expect(screen.getByTestId('dialog-root-closed')).toBeInTheDocument();
+    expect(screen.queryByTestId('dialog-root')).not.toBeInTheDocument();
   });
 
   it('dismissing the delete confirmation (onOpenChange=false) closes it', () => {
@@ -462,7 +464,7 @@ describe('FileTreeActions', () => {
     const input = screen.getByRole('textbox');
     expect(input).toHaveValue('New Folder');
 
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(createFolder).toHaveBeenCalledWith(projectId, fileNodeId, 'New Folder'));
   });
 });
@@ -631,20 +633,22 @@ describe('FileTreeActions — Download ZIP (root)', () => {
       const input = screen.getByRole('textbox');
       fireEvent.change(input, { target: { value: 'via-enter.adoc' } });
       fireEvent.keyDown(input, { key: 'a' }); // non-Enter: no submit
-      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(renameFileNode).not.toHaveBeenCalledWith(projectId, fileNodeId, 'via-enter.adoc');
+      // Enter in a form's field submits the form; jsdom does not do that step itself.
+      fireEvent.submit(input);
       await waitFor(() =>
         expect(renameFileNode).toHaveBeenCalledWith(projectId, fileNodeId, 'via-enter.adoc'),
       );
     });
 
-    it('keeps the delete dialog open when deletion fails', async () => {
+    it('asks again when deletion fails', async () => {
       const { deleteFileNode } = jest.requireMock('@/lib/api/file-tree');
       deleteFileNode.mockRejectedValueOnce(new Error('delete failed'));
       render(<FileTreeActions {...baseProperties} onUpdate={jest.fn()} onError={jest.fn()} />);
       fireEvent.click(screen.getByText(/Delete/i));
       fireEvent.click(screen.getByTestId('confirm-button'));
       await waitFor(() => expect(deleteFileNode).toHaveBeenCalled());
-      expect(screen.getByTestId('confirmation-dialog')).toBeInTheDocument();
+      expect(await screen.findByTestId('confirmation-dialog')).toBeInTheDocument();
     });
   });
 

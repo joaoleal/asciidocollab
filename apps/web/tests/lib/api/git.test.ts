@@ -11,6 +11,7 @@ import {
   connectRepository,
   createBranch,
   discardChanges,
+  previewDiscard,
   disconnectRepository,
   getBehindAhead,
   getGitLiveUpdates,
@@ -515,7 +516,7 @@ describe('getConflicts', () => {
 
 describe('getConflictStages', () => {
   test('GETs the project-scoped conflict-stages endpoint, URL-encoding the path', async () => {
-    const body = { base: 'base text', ours: 'ours text', theirs: 'theirs text', isBinary: false };
+    const body = { base: 'base text', ours: 'ours text', theirs: 'theirs text', isBinary: false, version: 'v1' };
     okOnce(body);
 
     const result = await getConflictStages('proj1', 'docs/getting started.adoc');
@@ -557,9 +558,9 @@ describe('resolveConflict', () => {
   test('includes mergedContent only for a merged resolution', async () => {
     okOnce({ resolved: true });
 
-    await resolveConflict('proj1', 'a.adoc', { resolution: 'merged', mergedContent: '= Final\n' });
+    await resolveConflict('proj1', 'a.adoc', { resolution: 'merged', mergedContent: '= Final\n', stagesVersion: 'v1' });
 
-    expect(requestBody()).toEqual({ resolution: 'merged', mergedContent: '= Final\n' });
+    expect(requestBody()).toEqual({ resolution: 'merged', mergedContent: '= Final\n', stagesVersion: 'v1' });
   });
 
   test('omits mergedContent for theirs even when one was passed', async () => {
@@ -642,6 +643,14 @@ describe('undoPull', () => {
     expect(requestInit().credentials).toBe('include');
     expect(requestBody()).toEqual({});
     expect(result).toEqual({ operationId: 'op1' });
+  });
+
+  test('names the operation it means to undo, so a newer one is never taken back instead', async () => {
+    okOnce({ operationId: 'op7' });
+
+    await undoPull('proj1', 'op7');
+
+    expect(requestBody()).toEqual({ operationId: 'op7' });
   });
 
   test('surfaces the nothing-to-undo refusal', async () => {
@@ -1118,34 +1127,61 @@ describe('getBlame', () => {
   });
 });
 
+describe('previewDiscard', () => {
+  test('reads every change a discard would throw away', async () => {
+    const preview = {
+      changes: [{ path: 'a.adoc', changeType: 'modified', untracked: false }],
+      fingerprint: 'f1',
+    };
+    okOnce(preview);
+
+    expect(await previewDiscard('proj1')).toEqual(preview);
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/discard-preview`);
+  });
+
+  test('asks about one file and commit for a restore', async () => {
+    okOnce({ changes: [], fingerprint: 'f1' });
+
+    await previewDiscard('proj1', { path: 'docs/a.adoc', commit: 'abc1234' });
+
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/discard-preview?path=docs%2Fa.adoc&commit=abc1234`);
+  });
+
+  test('surfaces that changes are still being written', async () => {
+    failOnce(409, { error: { code: 'changes_not_settled', message: 'wait' } });
+
+    await expect(previewDiscard('proj1')).rejects.toMatchObject({ status: 409, code: 'changes_not_settled' });
+  });
+});
+
 describe('discardChanges', () => {
-  test('POSTs a paths body as-is for a discard', async () => {
+  test('POSTs the reviewed paths with the fingerprint of what was reviewed', async () => {
     okOnce({ ok: true });
 
-    const result = await discardChanges('proj1', { paths: ['a.adoc', 'b.adoc'] });
+    const result = await discardChanges('proj1', { paths: ['a.adoc', 'b.adoc'], fingerprint: 'f1' });
 
     expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/discard`);
     expect(requestInit().method).toBe('POST');
     expect(requestInit().credentials).toBe('include');
-    expect(requestBody()).toEqual({ paths: ['a.adoc', 'b.adoc'] });
+    expect(requestBody()).toEqual({ paths: ['a.adoc', 'b.adoc'], fingerprint: 'f1' });
     expect(result).toEqual({ ok: true });
   });
 
-  test('POSTs a path+commit body as-is for a restore', async () => {
+  test('POSTs the file, the commit and the fingerprint for a restore', async () => {
     okOnce({ ok: true });
 
-    await discardChanges('proj1', { path: 'a.adoc', commit: 'abc123' });
+    await discardChanges('proj1', { path: 'a.adoc', commit: 'abc123', fingerprint: 'f1' });
 
-    expect(requestBody()).toEqual({ path: 'a.adoc', commit: 'abc123' });
+    expect(requestBody()).toEqual({ path: 'a.adoc', commit: 'abc123', fingerprint: 'f1' });
   });
 
-  test('surfaces a permission refusal', async () => {
-    failOnce(403, { error: { code: 'insufficient_role', message: 'nope' } });
+  test.each([
+    [403, 'insufficient_role'],
+    [409, 'changes_outdated'],
+  ])('surfaces a %i refusal as %s', async (status, code) => {
+    failOnce(status, { error: { code, message: 'nope' } });
 
-    await expect(discardChanges('proj1', { paths: ['a.adoc'] })).rejects.toMatchObject({
-      status: 403,
-      code: 'insufficient_role',
-    });
+    await expect(discardChanges('proj1', { paths: ['a.adoc'], fingerprint: 'f1' })).rejects.toMatchObject({ status, code });
   });
 });
 

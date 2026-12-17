@@ -864,14 +864,14 @@ describe('ProjectEditorLayout — collaboration-backed selection', () => {
     expect(mockGetDocumentContent).toHaveBeenCalledWith('p1', 'cf1');
   });
 
-  test('the offline fallback falls back to an empty buffer when GET /content fails', async () => {
+  test('the offline fallback shows an error, not an empty file, when GET /content fails', async () => {
     mockFileSelection = collabAdocFile();
     mockCollabDoc = { doc: {}, awareness: {}, connectionState: 'offline' };
     mockGetDocumentContent.mockRejectedValue(new Error('boom'));
     render(<ProjectEditorLayout {...defaultProps} />);
     await waitFor(() => expect(mockGetDocumentContent).toHaveBeenCalled());
-    // The editor still mounts read-only with an empty override rather than getting stuck pending.
-    await waitFor(() => expect(screen.getByTestId('asciidoc-editor')).toBeInTheDocument());
+    expect(await screen.findByText(/could not be loaded/)).toBeInTheDocument();
+    expect(screen.queryByTestId('asciidoc-editor')).not.toBeInTheDocument();
   });
 
   test('a reconnect that re-checks the role to observer flips the editor read-only', async () => {

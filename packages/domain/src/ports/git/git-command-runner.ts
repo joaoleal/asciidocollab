@@ -1,10 +1,12 @@
 import { ProjectId } from '../../value-objects/ids/project-id';
+import { ChangedSinceOperationError } from '../../errors/git/changed-since-operation';
 import { GitCommandFailedError } from '../../errors/git/git-command-failed';
 import { WorkingTreeMissingError } from '../../errors/git/working-tree-missing';
 import { RepositoryUnreachableError } from '../../errors/git/repository-unreachable';
 import { AuthenticationFailedError } from '../../errors/git/authentication-failed';
 import { RepositoryTooLargeError } from '../../errors/git/repository-too-large';
 import { Result } from '../../types/result';
+import { GitOperationId } from '../../value-objects/ids/git-operation-id';
 import type {
   GitWorkingTreeStatus,
   GitStatusOptions,
@@ -54,7 +56,10 @@ import type {
   GitResolveMergeInput,
   GitResolveMergeOutcome,
   GitRestoreToSnapshotInput,
+  GitResolveSwitchInput,
+  GitFinishedOperation,
   GitRestoreOutcome,
+  GitContentState,
   GitDiscardInput,
 } from './git-command-types';
 
@@ -101,6 +106,8 @@ export type {
   GitResolveMergeInput,
   GitResolveMergeOutcome,
   GitRestoreToSnapshotInput,
+  GitResolveSwitchInput,
+  GitFinishedOperation,
   GitRestoreOutcome,
   GitLogEntry,
   GitLogOptions,
@@ -117,6 +124,7 @@ export type {
   GitPreviewPushInput,
   GitPreviewPushResult,
   GitBlameLine,
+  GitContentState,
   GitDiscardInput,
   GitAmendInput,
   GitAmendError,
@@ -340,6 +348,18 @@ export interface GitReadPort {
    *   underlying git command fails.
    */
   listBranches(projectId: ProjectId): Promise<Result<GitBranchList, GitCommandFailedError>>;
+
+  /**
+   * Reads the exact state of the given working-tree files: the checked-out commit and a digest of
+   * each file's current bytes. What lets a destructive action prove that nothing changed since the
+   * user was shown what it would throw away.
+   *
+   * @param projectId - The project whose working tree to read.
+   * @param paths - Project-relative paths (no leading slash) of the files to digest.
+   * @returns The state on success; a `GitCommandFailedError` when a path leaves the working tree or
+   *   a file or the repository cannot be read.
+   */
+  readContentState(projectId: ProjectId, paths: readonly string[]): Promise<Result<GitContentState, GitCommandFailedError>>;
 }
 
 /**
@@ -479,7 +499,8 @@ export interface GitMutationPort {
    * 3. `git checkout <input.branch>` to switch the working tree to the target branch.
    * 4. When step 2 stashed anything, `git stash pop` to re-apply the shelved edits onto the target
    *    branch. A pop that leaves conflict markers is the `conflicted` outcome carrying those conflict
-   *    paths — an EXPECTED outcome, NEVER a `Result` error (mirrors {@link GitMergeOutcome}).
+   *    paths, with the project put back on its source branch exactly as it was — an EXPECTED
+   *    outcome, NEVER a `Result` error (mirrors {@link GitMergeOutcome}).
    * 5. On a clean switch, compute `changes` as the delta between the editors' pre-switch flushed state
    *    and the post-switch working tree, so the re-applied live edits are INCLUDED in `changes`, each
    *    carrying its `Buffer` content per {@link GitMergeFileChange}. `{status: 'switched', changes: []}`
@@ -498,21 +519,32 @@ export interface GitMutationPort {
   checkout(projectId: ProjectId, input: GitCheckoutInput): Promise<Result<GitCheckoutOutcome, GitCommandFailedError>>;
 
   /**
-   * Completes a previously-aborted conflicted `PULL` by RE-RUNNING the merge (recreating
-   * `MERGE_HEAD`), dropping each file's chosen resolution onto its conflicted path, and taking a
-   * genuine merge commit — the resolving commit that completing a conflicted merge requires. Re-running the
-   * merge (rather than committing only the resolved files) also recovers whatever the remote
-   * changed in files that were NOT in conflict, which the original abort discarded.
+   * Picks up what an earlier run of the same operation left half-done because its process died. Called
+   * before an operation runs, since a run that fails early would otherwise leave that state behind.
    *
-   * Adapter contract: reset the working tree clean and capture `preHead`; `git merge --no-edit
-   * <remoteRef>` (a clean auto-merge here is fine — nothing to resolve, skip straight to the
-   * commit); apply each `input.resolutions` entry (`ours`/`theirs` via `git checkout --ours/--theirs
-   * -- <path>` + `git add`, `merged` via the `ConflictStageStore`'s recorded bytes + `git add`);
-   * verify no unmerged paths remain (else abort and return `stillConflicted`); `git commit --no-edit`
-   * under the service identity; compute the change-set from `preHead` to the new head. Any throw
-   * after the merge runs `git merge --abort` in a `finally`, so a failure here leaves the working
-   * tree clean and the caller's operation untouched and retryable. Touches no network — a purely
-   * LOCAL operation, like {@link merge}.
+   * Adapter contract: an operation whose result is already known is finished; any other is taken back, so
+   * that the project is as it was before and the operation can run from the start. Edits made in the
+   * meantime are kept either way. Does nothing for an operation that runs for the first time.
+   *
+   * @param projectId - The project the operation belongs to.
+   * @param operationId - The operation about to run.
+   * @returns The finished operation, or null when it has to run; a `GitCommandFailedError` when the
+   *   project could not be brought into either state.
+   */
+  finishInterrupted(
+    projectId: ProjectId,
+    operationId: GitOperationId,
+  ): Promise<Result<GitFinishedOperation | null, GitCommandFailedError>>;
+
+  /**
+   * Completes a conflicted `PULL`: merges everything the project holds now with the remote, applies each
+   * file's chosen resolution, and takes the merge commit. Files that were not in conflict come in too,
+   * and uncommitted work stays uncommitted. Touches no network.
+   *
+   * Adapter contract: nothing in the project changes before the complete result is known and recorded,
+   * so a failure leaves it as it was and one cut short can be finished by calling this again. A choice
+   * counts only for the content it was made for: when a file changed since, or an edit made meanwhile
+   * collides, the outcome is `stillConflicted`.
    *
    * @param projectId - The project whose working tree to complete the merge in.
    * @param input - The branch, the operation id (keys the `ConflictStageStore`), and every
@@ -526,6 +558,20 @@ export interface GitMutationPort {
   ): Promise<Result<GitResolveMergeOutcome, GitCommandFailedError>>;
 
   /**
+   * Completes a conflicted `BRANCH_SWITCH` under the same contract as {@link resolveMerge}: the project
+   * ends on the target branch with all of its uncommitted work re-applied, and nothing is committed.
+   *
+   * @param projectId - The project whose switch to complete.
+   * @param input - The operation and every conflict's chosen resolution.
+   * @returns A {@link GitResolveMergeOutcome}, whose commit is the target branch's; a
+   *   `GitCommandFailedError` when a git command fails or the operation has no snapshot.
+   */
+  resolveSwitch(
+    projectId: ProjectId,
+    input: GitResolveSwitchInput,
+  ): Promise<Result<GitResolveMergeOutcome, GitCommandFailedError>>;
+
+  /**
    * Restores the project to the EXACT state an operation's pre-operation undo snapshot records,
    * undoing a pull or switch — whether it left the project `AWAITING_CONFLICT` or already landed
    * cleanly. Touches no network — a purely LOCAL operation, like {@link merge}.
@@ -535,19 +581,23 @@ export interface GitMutationPort {
    * the snapshot pins the operation's uncommitted work (`wipCommit`), put that work back in the
    * working tree as UNCOMMITTED changes — tracked modifications, deletions and untracked files
    * exactly as they were, and the index (what was staged) as it was. Return the reversal change-set
-   * the caller lands into docs/live editors (see {@link GitRestoreToSnapshotInput.landed}), which
-   * includes every restored uncommitted file whose content differs from what the project held.
+   * the caller lands into docs/live editors, which includes every restored uncommitted file whose
+   * content differs from what the project held.
+   *
+   * Never lose later work: a completed operation is refused, before anything is touched, unless
+   * `HEAD`, the branch and the content are exactly what the snapshot's `result` records. An abandoned
+   * one ({@link GitRestoreToSnapshotInput.landed} false) keeps whatever changed while it was paused.
    *
    * @param projectId - The project whose working tree to restore.
    * @param input - The operation whose snapshot to restore to.
-   * @returns A {@link GitRestoreOutcome}; a `GitCommandFailedError` when no snapshot is recorded for
-   *   the operation, its recorded commit is no longer resolvable, or the underlying git command
+   * @returns A {@link GitRestoreOutcome}; a `ChangedSinceOperationError` when work done since would be
+   *   lost; a `GitCommandFailedError` when no snapshot is recorded for the operation, its recorded commit is no longer resolvable, or the underlying git command
    *   fails.
    */
   restoreToSnapshot(
     projectId: ProjectId,
     input: GitRestoreToSnapshotInput,
-  ): Promise<Result<GitRestoreOutcome, GitCommandFailedError>>;
+  ): Promise<Result<GitRestoreOutcome, GitCommandFailedError | ChangedSinceOperationError>>;
 
   /**
    * Restores the given files in the working tree — dropping their uncommitted changes back to HEAD, or, with

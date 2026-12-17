@@ -632,17 +632,28 @@ export interface GitMergeInput {
  * One file a clean merge changed. Carries the merged bytes (mirroring {@link ClonedFileEntry})
  * because the git worktree root differs from the domain's `ProjectFileStore` root — the domain
  * cannot read the merged bytes off disk itself.
+ *
+ * `base` is the content the file had when git set to work, for text that people edit together: anything
+ * an open document holds beyond it was typed since, and landing the change must keep that. It is left
+ * out for every other file, and where there was no such file.
  */
 export type GitMergeFileChange =
   | { readonly type: 'added'; readonly path: string; readonly content: Buffer; readonly mimeType: string }
-  | { readonly type: 'modified'; readonly path: string; readonly content: Buffer; readonly mimeType: string }
-  | { readonly type: 'removed'; readonly path: string }
+  | {
+      readonly type: 'modified';
+      readonly path: string;
+      readonly content: Buffer;
+      readonly mimeType: string;
+      readonly base?: Buffer;
+    }
+  | { readonly type: 'removed'; readonly path: string; readonly base?: Buffer }
   | {
       readonly type: 'renamed';
       readonly fromPath: string;
       readonly toPath: string;
       readonly content: Buffer;
       readonly mimeType: string;
+      readonly base?: Buffer;
     };
 
 /** One file left conflicted by a merge. */
@@ -743,15 +754,37 @@ export interface GitResolveMergeInput {
   readonly author: GitCommitAuthor;
 }
 
+/** A pull or switch that had already finished in git when its process died. */
+export interface GitFinishedOperation {
+  /** The commit the project is on. */
+  readonly headCommit: string;
+  /** All project content that differs from before the operation. */
+  readonly changes: readonly GitMergeFileChange[];
+}
+
+/** Everything {@link GitCommandRunner.resolveSwitch} needs to complete a conflicted branch switch. */
+export interface GitResolveSwitchInput {
+  /** The conflicted `BRANCH_SWITCH` operation being completed. */
+  readonly operationId: GitOperationId;
+  /** Every conflicting file's chosen resolution. */
+  readonly resolutions: readonly GitConflictResolutionChoice[];
+}
+
 /**
- * The outcome of a {@link GitCommandRunner.resolveMerge} call. Mirrors {@link GitMergeOutcome}'s
- * shape: `resolved` on a completed merge (with the resolving commit and the full landed
- * change-set); `stillConflicted` when some path was left unresolved by the given choices — a
- * caller/validation bug, since the caller guarantees a full set, but represented as a normal
- * outcome rather than a thrown error. A genuine git failure is the `Result` error instead.
+ * The outcome of completing a conflicted pull or branch switch: `resolved` with the commit the project
+ * ends on and everything that changed, or `stillConflicted` with the files that need a choice, or a new
+ * one, because their content changed after the choice was made or collides only now. Their present sides
+ * are recorded, and nothing in the project was touched. A genuine git failure is the `Result` error
+ * instead.
  */
 export type GitResolveMergeOutcome =
-  | { readonly status: 'resolved'; readonly headCommit: string; readonly changes: readonly GitMergeFileChange[] }
+  | {
+      readonly status: 'resolved';
+      readonly headCommit: string;
+      /** The branch the project is on now. */
+      readonly branch: string;
+      readonly changes: readonly GitMergeFileChange[];
+    }
   | { readonly status: 'stillConflicted'; readonly conflicts: readonly GitMergeConflictPath[] };
 
 /**
@@ -766,17 +799,26 @@ export interface GitDiscardInput {
   readonly fromCommit?: string;
 }
 
+/**
+ * The exact state of a set of working-tree files at one moment: which commit is checked out and a
+ * digest of each file's bytes. Two reads that compare equal describe the same content.
+ */
+export interface GitContentState {
+  /** The checked-out commit's hash, or null before the first commit. */
+  readonly headCommit: string | null;
+  /** One digest per requested path; null for a path with no regular file on disk. */
+  readonly digests: ReadonlyMap<string, string | null>;
+}
+
 /** Input for {@link GitCommandRunner.restoreToSnapshot}. */
 export interface GitRestoreToSnapshotInput {
   /** The operation whose pre-operation undo snapshot to restore. The snapshot is read from the `ConflictStageStore`. */
   readonly operationId: GitOperationId;
   /**
-   * Whether the operation's change-set was ever landed into the project — true (the default) for a
-   * pull/switch that succeeded, false for one still awaiting conflict resolution, which landed
-   * nothing. It decides what the returned change-set is measured against: a landed operation's
-   * reversal is the working tree before the restore versus after it; an unlanded one's project
-   * content never moved, so its reversal is measured from the pre-operation content the snapshot
-   * pins, and reports only what genuinely differs from it.
+   * Whether the operation completed — true (the default) for a pull/switch that succeeded, false for
+   * one still awaiting conflict resolution. A completed one is only undone when the project is exactly
+   * as it left it. An abandoned one always is: whatever was edited, added or deleted while it was
+   * paused is carried over, since the project's documents hold it already.
    */
   readonly landed?: boolean;
 }
@@ -792,6 +834,9 @@ export interface GitRestoreOutcome {
    * to this, so an undone switch leaves the project back on the branch it started from.
    */
   readonly branch: string;
-  /** The reversal change-set: the tree after the reset compared against the tree before it, so the caller can revert docs/live editors. */
+  /**
+   * What the caller must land into docs/live editors: all content after the restore compared against all
+   * of it before. Empty when an abandoned operation never landed anything.
+   */
   readonly changes: readonly GitMergeFileChange[];
 }

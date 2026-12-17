@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { ExtensionComparisonToggle } from '@/components/theme-editor/extension-comparison-toggle';
+import { chosenOption, optionNames, pickOption } from '../../helpers/select';
 
 const EXTENSIONS = [
   { id: 'paragraph-numbering', displayName: 'Paragraph numbering' },
@@ -29,15 +30,18 @@ describe('ExtensionComparisonToggle — selecting one extension to hold out (FR-
     render(
       <ExtensionComparisonToggle extensions={EXTENSIONS} withheldId={null} onWithhold={jest.fn()} />,
     );
-    expect(screen.getByRole('option', { name: 'without Paragraph numbering' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'without Narrow contents' })).toBeInTheDocument();
+    expect(optionNames(screen.getByTestId('extension-comparison-toggle'))).toEqual([
+      'with all extensions',
+      'without Paragraph numbering',
+      'without Narrow contents',
+    ]);
   });
 
   it('defaults to holding nothing out, so the preview shows what the project renders', () => {
     render(
       <ExtensionComparisonToggle extensions={EXTENSIONS} withheldId={null} onWithhold={jest.fn()} />,
     );
-    expect(screen.getByTestId<HTMLSelectElement>('extension-comparison-toggle').value).toBe('');
+    expect(chosenOption(screen.getByTestId('extension-comparison-toggle'))).toBe('with all extensions');
   });
 
   it('reports the extension to hold out', () => {
@@ -45,9 +49,7 @@ describe('ExtensionComparisonToggle — selecting one extension to hold out (FR-
     render(
       <ExtensionComparisonToggle extensions={EXTENSIONS} withheldId={null} onWithhold={onWithhold} />,
     );
-    fireEvent.change(screen.getByTestId('extension-comparison-toggle'), {
-      target: { value: 'narrow-contents' },
-    });
+    pickOption(screen.getByTestId('extension-comparison-toggle'), 'without Narrow contents');
     expect(onWithhold).toHaveBeenCalledWith('narrow-contents');
   });
 
@@ -60,7 +62,7 @@ describe('ExtensionComparisonToggle — selecting one extension to hold out (FR-
         onWithhold={onWithhold}
       />,
     );
-    fireEvent.change(screen.getByTestId('extension-comparison-toggle'), { target: { value: '' } });
+    pickOption(screen.getByTestId('extension-comparison-toggle'), 'with all extensions');
     expect(onWithhold).toHaveBeenCalledWith(null);
   });
 
@@ -96,7 +98,7 @@ describe('ExtensionComparisonToggle — a selection that stopped being valid', (
         onWithhold={jest.fn()}
       />,
     );
-    expect(screen.getByTestId<HTMLSelectElement>('extension-comparison-toggle').value).toBe('');
+    expect(chosenOption(screen.getByTestId('extension-comparison-toggle'))).toBe('with all extensions');
     expect(screen.queryByTestId('extension-comparison-state')).not.toBeInTheDocument();
   });
 });

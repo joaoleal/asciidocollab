@@ -1,16 +1,15 @@
 import { createConfig } from '../../src/config/schema';
 
 /**
- * The git repository sync feature's config surface: worker pool size, the network
+ * The git repository sync feature's config surface: the network
  * egress allowlist git-worker containers may reach, the dedicated credential
  * encryption key, per-project rate limiting, and repo-size/LFS thresholds. Every
- * git use case and the worker pool read these fields, so the fragment loading with
+ * git use case and the git worker's clients read these fields, so the fragment loading with
  * sane defaults, and rejecting a malformed credential key at validation time
  * (rather than failing later inside the worker), is foundational.
  */
 describe('git config', () => {
   const gitEnvironmentKeys = [
-    'ASCIIDOCOLLAB_GIT_WORKER_POOL_SIZE',
     'ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS',
     'ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY',
     'ASCIIDOCOLLAB_GIT_RATE_LIMIT_MAX',
@@ -47,7 +46,6 @@ describe('git config', () => {
 
   it('loads with documented defaults', () => {
     expect(createConfig().get('git')).toEqual({
-      workerPoolSize: 4,
       egress: {
         allowedHosts: ['github.com', 'gitlab.com', 'bitbucket.org'],
       },
@@ -122,15 +120,13 @@ describe('git config', () => {
     expect(() => createConfig().validate({ allowed: 'strict' })).toThrow();
   });
 
-  it('binds the worker pool size and rate limit fields to their env vars', () => {
-    process.env.ASCIIDOCOLLAB_GIT_WORKER_POOL_SIZE = '8';
+  it('binds the rate limit and size limit fields to their env vars', () => {
     process.env.ASCIIDOCOLLAB_GIT_RATE_LIMIT_MAX = '15';
     process.env.ASCIIDOCOLLAB_GIT_RATE_LIMIT_WINDOW = '30000';
     process.env.ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB = '250';
     process.env.ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES = '5242880';
 
     expect(createConfig().get('git')).toMatchObject({
-      workerPoolSize: 8,
       rateLimitMax: 15,
       rateLimitWindow: 30_000,
       maxRepoSizeMB: 250,

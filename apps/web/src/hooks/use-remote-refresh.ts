@@ -28,12 +28,15 @@ export interface RemoteRefreshMessage {
 /** Said whenever a check fails for a reason that has no more specific wording. */
 const GENERIC_FAILURE = "Couldn't check the remote for updates.";
 
+/** Said when another git operation went before the check. */
+const BUSY_MESSAGE: RemoteRefreshMessage = {
+  tone: 'neutral',
+  text: 'Another git operation is running. The remote is checked again automatically every few seconds, so there is nothing to retry.',
+};
+
 /** Refusal codes of the queue request itself, keyed by the server's machine-readable code. */
 const START_FAILURE_MESSAGES: Readonly<Record<string, RemoteRefreshMessage>> = {
-  git_operation_in_progress: {
-    tone: 'neutral',
-    text: 'Another git operation is running. The remote is checked again automatically every few seconds, so there is nothing to retry.',
-  },
+  git_operation_in_progress: BUSY_MESSAGE,
   git_worker_unavailable: { tone: 'error', text: 'The git service is unavailable. Try again shortly.' },
   repository_not_connected: { tone: 'error', text: 'This project has no connected repository.' },
   insufficient_role: { tone: 'error', text: 'You need access to this project to check for updates.' },
@@ -125,6 +128,9 @@ export function useRemoteRefresh(projectId: string, onSettled: () => void): UseR
         setPending(false);
         if (status.state === 'FAILED') {
           setMessage({ tone: 'error', text: describeOperationFailure(status.errorCode) });
+        } else if (status.state === 'ABORTED') {
+          // Somebody's commit, pull or push went first and took the waiting check out of the queue.
+          setMessage(BUSY_MESSAGE);
         } else if (status.state !== 'SUCCEEDED') {
           setMessage({ tone: 'error', text: GENERIC_FAILURE });
         }

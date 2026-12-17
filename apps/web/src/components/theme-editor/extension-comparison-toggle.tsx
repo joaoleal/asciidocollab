@@ -26,6 +26,7 @@
  */
 
 import type { EnabledExtension } from '@/hooks/use-theme-settings';
+import { Select } from '@/components/ui/select';
 
 /** What the comparison control shows and reports. */
 export interface ExtensionComparisonToggleProperties {
@@ -77,28 +78,24 @@ export function ExtensionComparisonToggle({
       <label htmlFor="extension-comparison" className="shrink-0 text-muted-foreground">
         Preview
       </label>
-      <select
-        id="extension-comparison"
-        data-testid="extension-comparison-toggle"
-        // The options are phrased to read as a continuation of the label — "Preview: with all
-        // extensions" / "Preview: without Paragraph numbering" — so the control explains itself in
-        // place. It used to be labelled "Compare without", above options that named a bare extension,
-        // which left the reader to work out what was being compared against what.
-        title="Leave one extension out of the preview to see what it contributes. Only the preview changes — the project's own extensions are not affected."
-        className="min-w-0 flex-1 rounded border bg-background px-2 py-1"
-        value={selected}
-        onChange={(event) => {
-          const { value } = event.target;
-          onWithhold(value === NONE_VALUE ? null : value);
-        }}
-      >
-        <option value={NONE_VALUE}>with all extensions</option>
-        {extensions.map((extension) => (
-          <option key={extension.id} value={extension.id}>
-            without {extension.displayName}
-          </option>
-        ))}
-      </select>
+      <div className="min-w-0 flex-1">
+        <Select
+          id="extension-comparison"
+          data-testid="extension-comparison-toggle"
+          size="compact"
+          // The options are phrased to read as a continuation of the label — "Preview: with all
+          // extensions" / "Preview: without Paragraph numbering" — so the control explains itself in
+          // place. It used to be labelled "Compare without", above options that named a bare extension,
+          // which left the reader to work out what was being compared against what.
+          tooltip="Leave one extension out of the preview to see what it contributes. Only the preview changes — the project's own extensions are not affected."
+          value={selected}
+          options={[
+            { value: NONE_VALUE, label: 'with all extensions' },
+            ...extensions.map((extension) => ({ value: extension.id, label: `without ${extension.displayName}` })),
+          ]}
+          onChange={(value) => onWithhold(value === NONE_VALUE ? null : value)}
+        />
+      </div>
       {selected !== NONE_VALUE && (
         <span
           role="status"

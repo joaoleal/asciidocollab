@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CheckCircle2, Link2, MoreHorizontal, Pencil, Reply, RotateCcw } from 'lucide-react';
+import { CheckCircle2, Link2, Pencil, Reply, RotateCcw } from 'lucide-react';
 import type {
   AnchorState,
   ReviewItemDto,
@@ -14,7 +14,7 @@ import { Avatar } from '@/components/avatar';
 import { cn } from '@/lib/utilities';
 import { formatRelativeTime } from '@/lib/format-relative-time';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, IconButton } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -199,17 +199,15 @@ export function ReviewThreadCard({
   const editButton = (item: ReviewItemDto) =>
     canEdit(item) && editingId !== item.id ? (
       <Button
-        type="button"
+        size="compact"
         variant="ghost"
-        size="sm"
-        className="h-6 gap-1 px-1.5 text-xs"
+        icon={<Pencil />}
         data-testid="review-edit"
         onClick={(event) => {
           event.stopPropagation();
           setEditingId(item.id);
         }}
       >
-        <Pencil className="h-3 w-3" aria-hidden="true" />
         Edit
       </Button>
     ) : null;
@@ -277,14 +275,7 @@ export function ReviewThreadCard({
             {!readOnly && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Thread actions"
-                    onClick={(event) => event.stopPropagation()}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                  >
-                    <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-                  </button>
+                  <IconButton size="compact" label="Thread actions" opens="menu" onClick={(event) => event.stopPropagation()} />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   {/* US5 wires Delete (and any owner bulk actions) into this slot. */}
@@ -349,51 +340,45 @@ export function ReviewThreadCard({
           {!readOnly && (
             <>
               <Button
-                type="button"
+                size="compact"
                 variant="ghost"
-                size="sm"
-                className="h-7 gap-1 px-2 text-xs"
+                icon={<Reply />}
                 data-testid="review-reply"
                 onClick={(event) => {
                   event.stopPropagation();
                   setReplying((value) => !value);
                 }}
               >
-                <Reply className="h-3.5 w-3.5" aria-hidden="true" />
                 Reply
               </Button>
               {editButton(root)}
               {!isTask && !isResolved && (
                 <Button
-                  type="button"
+                  size="compact"
                   variant="ghost"
-                  size="sm"
-                  disabled={resolving}
-                  className="h-7 gap-1 px-2 text-xs"
+                  icon={<CheckCircle2 />}
+                  busy={resolving}
                   data-testid="review-resolve"
                   onClick={(event) => {
                     event.stopPropagation();
                     void handleResolve(false);
                   }}
                 >
-                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                   Resolve
                 </Button>
               )}
               {!isTask && isResolved && (
                 <Button
-                  type="button"
+                  size="compact"
                   variant="ghost"
-                  size="sm"
-                  disabled={resolving}
-                  className="h-7 gap-1 px-2 text-xs"
+                  icon={<RotateCcw />}
+                  busy={resolving}
                   data-testid="review-reopen"
                   onClick={(event) => {
                     event.stopPropagation();
                     void handleResolve(true);
                   }}
                 >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                   Reopen
                 </Button>
               )}

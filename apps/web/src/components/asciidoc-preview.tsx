@@ -8,8 +8,9 @@ import '../styles/asciidoc-preview.css';
 import '../styles/print-preview.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpDown, ChevronRight } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, IconButton } from '@/components/ui/button';
 import { cn } from '@/lib/utilities';
+import { useElementWidth } from '@/hooks/use-element-width';
 import type { PreviewState, ScrollRequest } from '@/hooks/use-asciidoc-preview';
 import { useAsciidocPreview } from '@/hooks/use-asciidoc-preview';
 import { PdfDiagnostics } from '@/components/pdf-diagnostics';
@@ -127,6 +128,10 @@ function SyncIndicator({ state, isEnabled }: { state: PreviewState; isEnabled: b
     </span>
   );
 }
+
+// From this width, in CSS pixels, the header has room for the preview styles side by side next to the
+// zoom control. It is the same without that control, so picking the Print style keeps the one in focus.
+const HEADER_ONE_LINE_WIDTH = 610;
 
 interface AsciiDocPreviewProperties {
   content: string;
@@ -365,6 +370,9 @@ export function AsciiDocPreview({
   const [printPageHeight, setPrintPageHeight] = useState(0);
   // The width a page may occupy inside the scroll viewport; `0` until the first measurement.
   const [printViewportWidth, setPrintViewportWidth] = useState(0);
+  const headerReference = useRef<HTMLDivElement | null>(null);
+  const headerWidth = useElementWidth(headerReference);
+  const headerIsNarrow = headerWidth !== null && headerWidth < HEADER_ONE_LINE_WIDTH;
   const printPageReference = useRef<HTMLDivElement | null>(null);
 
   // Fit-to-width never exceeds 100%: a pane wider than the page leaves the page at its own width
@@ -580,7 +588,7 @@ export function AsciiDocPreview({
   return (
     // `relative` positions the development-only render-cost overlay against the whole panel.
     <div className="relative flex flex-col h-full">
-      <div className="flex items-center justify-between px-3 py-1.5 border-b shrink-0">
+      <div ref={headerReference} data-testid="preview-header" className="px-1.5 py-1.5 border-b shrink-0 flex flex-wrap items-center justify-between gap-x-1 gap-y-1">
         {/* Left anchor: the HTML/PDF switch sits in the SAME position in both preview modes so the
             header stays stable when the mode changes. Falls back to a static label when this preview
             is used without a mode switch. */}
@@ -589,43 +597,30 @@ export function AsciiDocPreview({
         ) : (
           <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Preview</span>
         )}
-        <div className="flex items-center gap-1">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
           {/* The zoom control appears only for the style that presents a page to zoom, and offers the
               same default, presets and limits the PDF preview offers — one model drives both. */}
           {isPrintStyle && <PreviewZoomControl zoom={printZoom} testIdPrefix="print" />}
           {onPreviewStyleChange && (
-            <PreviewStyleControl value={previewStyle} onChange={onPreviewStyleChange} compact />
+            <PreviewStyleControl value={previewStyle} onChange={onPreviewStyleChange} compact narrow={headerIsNarrow} />
           )}
           <SyncIndicator state={state} isEnabled={isEnabled} />
           {onShowIncludedFilesChange && (
             <ShowIncludesControl value={showIncludedFiles} onChange={onShowIncludedFilesChange} />
           )}
           {onToggleScrollSync && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={onToggleScrollSync}
-              className={cn('h-6 w-6 text-muted-foreground', scrollSyncEnabled && 'bg-accent text-foreground')}
-              aria-label={scrollSyncEnabled ? 'disable scroll sync' : 'enable scroll sync'}
-              aria-pressed={scrollSyncEnabled}
-              title="Scroll preview with editor"
+            <IconButton
+              size="compact"
+              label={scrollSyncEnabled ? 'disable scroll sync' : 'enable scroll sync'}
+              tooltip="Scroll preview with editor"
+              icon={<ArrowUpDown />}
+              pressed={scrollSyncEnabled}
               data-testid="scroll-sync-toggle"
-            >
-              <ArrowUpDown className="h-4 w-4" />
-            </Button>
+              onClick={onToggleScrollSync}
+            />
           )}
           {onCollapse && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="h-6 w-6"
-              aria-label="collapse preview"
-              onClick={onCollapse}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
+            <IconButton size="compact" label="collapse preview" tooltip="Hide the preview" icon={<ChevronRight />} onClick={onCollapse} />
           )}
         </div>
       </div>
@@ -664,10 +659,8 @@ export function AsciiDocPreview({
         >
           <span>The preview engine stopped and could not restart itself. The preview is out of date.</span>
           <Button
-            type="button"
+            size="compact"
             variant="outline"
-            size="sm"
-            className="h-6 shrink-0 px-2 text-xs"
             onClick={retryEngine}
           >
             Restart preview engine

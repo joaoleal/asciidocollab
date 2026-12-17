@@ -108,7 +108,7 @@ export function ForgotPasswordForm() {
                 {submitError}
               </p>
             )}
-            <Button type="submit" className="w-full" disabled={!isFormValid || isPending}>
+            <Button type="submit" layout="fill" busy={isPending} disabledReason={!isFormValid && "Fill in every field correctly first"}>
               {isPending ? "Sending…" : "Send reset link"}
             </Button>
           </div>

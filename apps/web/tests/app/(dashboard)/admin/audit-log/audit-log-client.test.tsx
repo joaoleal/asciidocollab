@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { AuditLogClient } from '@/app/(dashboard)/dashboard/admin/audit-log/audit-log-client';
+import { optionNames, pickOption } from '../../../../helpers/select';
 
 const mockGetAuditLogs = jest.fn();
 const mockGetAuditLogActionTypes = jest.fn();
@@ -73,8 +74,7 @@ describe('AuditLogClient — filter controls', () => {
     await waitFor(() => {
       expect(screen.getByRole('combobox', { name: /user/i })).toBeInTheDocument();
     });
-    expect(screen.getByRole('option', { name: 'Alice' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Bob' })).toBeInTheDocument();
+    expect(optionNames(screen.getByRole('combobox', { name: /user/i }))).toEqual(expect.arrayContaining(['Alice', 'Bob']));
   });
 
   test('renders an action-type dropdown populated with action types', async () => {
@@ -82,8 +82,7 @@ describe('AuditLogClient — filter controls', () => {
     await waitFor(() => {
       expect(screen.getByRole('combobox', { name: /action type/i })).toBeInTheDocument();
     });
-    expect(screen.getByRole('option', { name: 'FILE_UPLOAD' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'USER_LOGIN' })).toBeInTheDocument();
+    expect(optionNames(screen.getByRole('combobox', { name: /action type/i }))).toEqual(expect.arrayContaining(['FILE_UPLOAD', 'USER_LOGIN']));
   });
 
   test('renders Apply and Reset buttons', async () => {
@@ -95,7 +94,7 @@ describe('AuditLogClient — filter controls', () => {
   test('clicking Apply re-fetches with selected action type', async () => {
     render(<AuditLogClient />);
     await waitFor(() => expect(screen.getByRole('combobox', { name: /action type/i })).toBeInTheDocument());
-    fireEvent.change(screen.getByRole('combobox', { name: /action type/i }), { target: { value: 'FILE_UPLOAD' } });
+    pickOption(screen.getByRole('combobox', { name: /action type/i }), 'FILE_UPLOAD');
     fireEvent.click(screen.getByRole('button', { name: /apply/i }));
     await waitFor(() => {
       expect(mockGetAuditLogs).toHaveBeenLastCalledWith(expect.objectContaining({ actionType: 'FILE_UPLOAD' }));
@@ -105,7 +104,7 @@ describe('AuditLogClient — filter controls', () => {
   test('clicking Reset clears the action type filter and re-fetches', async () => {
     render(<AuditLogClient />);
     await waitFor(() => expect(screen.getByRole('combobox', { name: /action type/i })).toBeInTheDocument());
-    fireEvent.change(screen.getByRole('combobox', { name: /action type/i }), { target: { value: 'FILE_UPLOAD' } });
+    pickOption(screen.getByRole('combobox', { name: /action type/i }), 'FILE_UPLOAD');
     fireEvent.click(screen.getByRole('button', { name: /reset/i }));
     await waitFor(() => {
       const lastCall = mockGetAuditLogs.mock.calls.at(-1)?.[0];

@@ -95,7 +95,7 @@ function renderSwitcher(overrides: Partial<React.ComponentProps<typeof BranchSwi
 }
 
 function openCreateDialog() {
-  fireEvent.click(screen.getByText('New branch…'));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'New branch' }));
 }
 
 describe('BranchSwitcher trigger', () => {
@@ -353,7 +353,7 @@ function renderConfirmDialog(
   return { onOpenChange, onConfirmed, unmount: view.unmount };
 }
 
-const confirmButton = () => screen.getByRole('button', { name: /^(Switch anyway|Switching…)$/ });
+const confirmButton = () => screen.getByRole('button', { name: /^(Switch|Switching…)$/ });
 
 describe('BranchSwitchDialog accessibility', () => {
   test('renders a real Dialog.Description for the open-files warning', () => {

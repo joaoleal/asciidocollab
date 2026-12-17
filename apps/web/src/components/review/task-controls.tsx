@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Calendar, ChevronDown, ListChecks, MessageSquare, UserRound } from 'lucide-react';
+import { Calendar, ListChecks, MessageSquare, UserRound } from 'lucide-react';
 import type { ReviewItemDto, ReviewItemStatus } from '@asciidocollab/shared';
 import { assignTask, convertReviewItem, setTaskStatus } from '@/lib/api/review';
 import { classifyDueDate, dueDateTextClass, DUE_DATE_TITLE, formatDueDate } from '@/lib/review/due-date';
@@ -116,15 +116,13 @@ export function ReviewTaskControls({
   if (!isTask) {
     return (
       <Button
-        type="button"
+        size="compact"
         variant="ghost"
-        size="sm"
-        disabled={pending}
-        className="h-7 gap-1 px-2 text-xs"
+        icon={<ListChecks />}
+        busy={pending}
         data-testid="task-controls-convert"
         onClick={(event) => halt(event, () => void handleConvert('task'))}
       >
-        <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
         Convert to task
       </Button>
     );
@@ -139,21 +137,17 @@ export function ReviewTaskControls({
       {/* Assignee picker. */}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button
-            type="button"
-            disabled={pending}
+          <Button
+            size="compact"
+            variant="ghost"
+            icon={item.assignee ? <ReviewAvatar user={item.assignee} size={16} /> : <UserRound />}
+            opens="menu"
+            busy={pending}
             aria-label={`Assignee: ${assigneeLabel}`}
             data-testid="task-controls-assignee"
-            className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           >
-            {item.assignee ? (
-              <ReviewAvatar user={item.assignee} size={16} />
-            ) : (
-              <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span className="max-w-[5rem] truncate">{assigneeLabel}</span>
-            <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
-          </button>
+            <span className="block max-w-[5rem] truncate">{assigneeLabel}</span>
+          </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
           <DropdownMenuItem
@@ -256,17 +250,17 @@ export function ReviewStatusControl({ projectId, item, readOnly = false, onChang
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          disabled={pending}
+        <Button
+          size="compact"
+          variant="outline"
+          opens="menu"
+          busy={pending}
           aria-label={`Status: ${STATUS_LABELS[status]}`}
           data-testid="task-controls-status"
           onClick={(event) => event.stopPropagation()}
-          className={cn(badgeVariants({ variant: STATUS_VARIANTS[status] }), 'gap-1 pr-1.5 text-[10px]')}
         >
-          <span>{STATUS_LABELS[status]}</span>
-          <ChevronDown className="h-3 w-3" aria-hidden="true" />
-        </button>
+          <span className={cn('rounded px-1', badgeVariants({ variant: STATUS_VARIANTS[status] }))}>{STATUS_LABELS[status]}</span>
+        </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {STATUS_OPTIONS.map((option) => (

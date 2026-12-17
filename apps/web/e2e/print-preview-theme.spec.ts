@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject, createTestFile } from './helpers/test-project';
 import { resetEditorPreferences } from './helpers/editor-preferences';
+import { selectPreviewStyle } from './helpers/preview';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
@@ -81,8 +82,7 @@ async function openPrintPreview(page: Page, projectId: string, fileName: string)
   await expect(page.locator('.cm-editor .cm-content')).toContainText('Body text', { timeout: 30_000 });
   await page.getByRole('button', { name: /expand preview/i }).click();
   await expect(page.getByTestId('asciidoc-output')).toContainText('Body text', { timeout: 20_000 });
-  await page.getByTestId('preview-style-print').click();
-  await expect(page.getByTestId('asciidoc-output')).toHaveAttribute('data-preview-style', 'print');
+  await selectPreviewStyle(page, 'print');
 }
 
 /** One computed style value from an element inside the previewed page. */

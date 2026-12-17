@@ -1,40 +1,29 @@
 import { render, screen } from '@testing-library/react';
-import { GitStatusBadge, gitStatusBadgeStyle, rollUpFolderStatus } from '@/components/file-tree/git-status-badge';
+import { GitStatusBadge, gitStatusStyle, rollUpFolderStatus } from '@/components/file-tree/git-status-badge';
+import { FILE_STATUS_STYLES } from '@/components/git/pending-changes-model';
 import type { FileTreeNode } from '@/components/file-tree/types';
 
-describe('gitStatusBadgeStyle', () => {
+describe('gitStatusStyle', () => {
   test('returns null for unchanged (no badge)', () => {
-    expect(gitStatusBadgeStyle('unchanged')).toBeNull();
+    expect(gitStatusStyle('unchanged')).toBeNull();
   });
 
   test.each([
-    ['modified', 'Modified', 'warning'],
-    ['staged', 'Staged', 'success'],
-    ['untracked', 'Untracked', 'info'],
-  ] as const)('%s maps to a tokenized className carrying the %s token and label %s', (status, label, token) => {
-    const style = gitStatusBadgeStyle(status);
-    expect(style).not.toBeNull();
-    expect(style!.label).toBe(label);
-    expect(style!.className).toContain(token);
+    ['modified', 'modified'],
+    ['renamed', 'renamed'],
+    ['untracked', 'untracked'],
+    ['removed', 'deleted'],
+    ['conflicted', 'conflicted'],
+    ['ignored', 'ignored'],
+  ] as const)('%s looks the same as %s in the git dialogs', (status, kind) => {
+    expect(gitStatusStyle(status)).toBe(FILE_STATUS_STYLES[kind]);
   });
 
-  test.each([
-    ['removed', 'Removed'],
-    ['conflicted', 'Conflicted'],
-  ] as const)('%s maps to the destructive token with label %s', (status, label) => {
-    const style = gitStatusBadgeStyle(status);
-    expect(style).not.toBeNull();
-    expect(style!.label).toBe(label);
-    expect(style!.className).toContain('destructive');
-  });
-
-  test('never returns a hardcoded hex or rgb color', () => {
-    const statuses = ['modified', 'staged', 'untracked', 'removed', 'conflicted'] as const;
-    for (const status of statuses) {
-      const style = gitStatusBadgeStyle(status);
-      expect(style!.className).not.toMatch(/#[0-9a-fA-F]{3,8}/);
-      expect(style!.className).not.toMatch(/rgb\(/);
-    }
+  test('staged has a letter of its own', () => {
+    const letters = Object.values(FILE_STATUS_STYLES).map(({ letter }) => letter);
+    const staged = gitStatusStyle('staged');
+    expect(staged?.label).toBe('Staged');
+    expect(letters).not.toContain(staged?.letter);
   });
 });
 
@@ -44,11 +33,12 @@ describe('GitStatusBadge', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  test('renders a dot with an accessible name (not aria-hidden) for a modified file', () => {
+  test('renders the letter with an accessible name (not aria-hidden) for a modified file', () => {
     render(<GitStatusBadge status="modified" />);
     const badge = screen.getByRole('img', { name: 'Modified' });
     expect(badge).not.toHaveAttribute('aria-hidden');
     expect(badge).toHaveAttribute('title', 'Modified');
+    expect(badge).toHaveTextContent('M');
   });
 
   test('renders an accessible name for a conflicted file', () => {
@@ -82,6 +72,10 @@ describe('rollUpFolderStatus', () => {
     expect(rollUpFolderStatus(tree, {})).toBeNull();
   });
 
+  test('does not count an ignored file as a change', () => {
+    expect(rollUpFolderStatus(folder('src', [file('a')]), { a: 'ignored' })).toBeNull();
+  });
+
   test('picks up a status from a directly-contained file', () => {
     const tree = folder('src', [file('a')]);
     expect(rollUpFolderStatus(tree, { a: 'modified' })).toBe('modified');
@@ -94,6 +88,8 @@ describe('rollUpFolderStatus', () => {
 
   test.each([
     [['staged', 'untracked'], 'untracked'],
+    [['untracked', 'renamed'], 'renamed'],
+    [['renamed', 'modified'], 'modified'],
     [['untracked', 'modified'], 'modified'],
     [['modified', 'removed'], 'removed'],
     [['removed', 'conflicted'], 'conflicted'],

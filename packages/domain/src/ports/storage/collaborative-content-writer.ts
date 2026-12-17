@@ -23,6 +23,10 @@ import { Result } from '../../types/result';
  * than a wholesale delete-and-insert), applied as a single Yjs transaction, so the change merges
  * cleanly with any concurrent edits and preserves collaborators' cursor positions where the text
  * around them is unchanged.
+ *
+ * Somebody may have typed since the content that `targetContent` was made from was read. Given that
+ * content as `baseContent`, implementations apply only what differs between the two, so that nothing
+ * typed in the meantime is lost, not even inside a passage the change replaces.
  */
 export interface CollaborativeContentWriter {
   /**
@@ -31,12 +35,15 @@ export interface CollaborativeContentWriter {
    * @param projectId - The project that owns the document.
    * @param yjsStateId - The Yjs state identifier of the document's collaborative room.
    * @param targetContent - The full document content the live document is reconciled toward.
-   * @returns Success once the live document matches `targetContent`; or an error when the
+   * @param baseContent - The content `targetContent` was made from. Whatever the live document holds
+   *   beyond it is kept. Left out, the live document simply becomes `targetContent`.
+   * @returns Success once the live document holds the change; or an error when the
    *   replacement could not be delivered (for instance, the collaboration server is unreachable).
    */
   replaceContent(
     projectId: ProjectId,
     yjsStateId: YjsStateId,
     targetContent: string,
+    baseContent?: string,
   ): Promise<Result<void, Error>>;
 }

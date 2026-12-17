@@ -34,7 +34,7 @@ const LIGHT = {
   attrref:            parseHSL('34 50% 39%'),
   syntaxCallout:      parseHSL('330 50% 45%'),
   syntaxLink:         parseHSL('214 58% 46%'),
-  syntaxKeyword:      parseHSL('280 34% 52%'),
+  syntaxKeyword:      parseHSL('280 34% 49%'),
   syntaxString:       parseHSL('152 46% 34%'),
   syntaxAttr:         parseHSL('34 58% 38%'),
   syntaxComment:      parseHSL('196 14% 44%'),

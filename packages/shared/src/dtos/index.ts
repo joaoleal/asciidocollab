@@ -76,6 +76,8 @@ export type {
   ChangedFileDto,
   ChangedFilesDto,
   FileDiffDto,
+  DiscardableChangeDto,
+  DiscardPreviewDto,
   BlameLineDto,
   BlameDto,
   FileGitStatus,
@@ -118,5 +120,5 @@ export {
   isBranchSwitchConfirmCode,
   readBranchSwitchConfirmCodes,
 } from './git.dto';
-export type { GitErrorCode, GitErrorDto } from './git-error.dto';
-export { GIT_ERROR_CODES, isGitErrorCode } from './git-error.dto';
+export type { ChangedSinceReason, ChangesSinceOperationDto, GitErrorCode, GitErrorDto } from './git-error.dto';
+export { GIT_ERROR_CODES, isGitErrorCode, parseChangesSinceOperation } from './git-error.dto';

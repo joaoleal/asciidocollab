@@ -10,6 +10,7 @@ import { GIT_PROVIDERS } from '@asciidocollab/shared';
 import type { GitProvider, GitProviderAvailabilityReason } from '@asciidocollab/shared';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
 import type { GitProviderAvailabilityMap } from '@/hooks/use-git-provider-selection';
 import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
 import { ProviderIcon } from './provider-icon';
@@ -40,7 +41,7 @@ export interface GitProviderPickerProperties {
 }
 
 /**
- * A native select of every provider, with the chosen provider's brand mark beside it. A select keeps
+ * A select of every provider, each with its brand mark, the chosen one's inside the box. A select keeps
  * every name ("Bitbucket Data Center" included) on one line at any dialog width, where a row of
  * buttons had to wrap or truncate. A provider this server has turned off stays listed — so its
  * absence is explained, not puzzling — but disabled, with the reason in its text, so no details can
@@ -53,31 +54,22 @@ export function GitProviderPicker({ id, value, onChange, disabled, availability 
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>Provider</Label>
-      <div className="flex items-center gap-2">
-        <ProviderIcon provider={value} className="h-5 w-5 shrink-0 text-muted-foreground" />
-        <select
-          id={id}
-          value={value}
-          disabled={disabled}
-          aria-describedby={restriction === null ? undefined : noteId}
-          onChange={(event) => {
-            const picked = GIT_PROVIDERS.find((candidate) => candidate === event.target.value);
-            if (picked !== undefined) onChange(picked);
-          }}
-          className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
-        >
-          {GIT_PROVIDERS.map((candidate) => {
-            const entry = availability[candidate];
-            const unavailable = entry?.available === false;
-            const label = GIT_PROVIDER_DESCRIPTORS[candidate].label;
-            return (
-              <option key={candidate} value={candidate} disabled={unavailable}>
-                {unavailable && entry.reason !== null ? `${label} (${AVAILABILITY_WORDING[entry.reason]})` : label}
-              </option>
-            );
-          })}
-        </select>
-      </div>
+      <Select
+        id={id}
+        value={value}
+        disabled={disabled}
+        aria-describedby={restriction === null ? undefined : noteId}
+        onChange={onChange}
+        options={GIT_PROVIDERS.map((candidate) => {
+          const entry = availability[candidate];
+          return {
+            value: candidate,
+            label: GIT_PROVIDER_DESCRIPTORS[candidate].label,
+            icon: <ProviderIcon provider={candidate} />,
+            unavailable: entry?.available === false ? AVAILABILITY_WORDING[entry.reason ?? 'datacenter_servers_disabled'] : null,
+          };
+        })}
+      />
       {restriction !== null && (
         <p id={noteId} className="text-xs text-muted-foreground">
           {AVAILABILITY_WORDING[restriction]}

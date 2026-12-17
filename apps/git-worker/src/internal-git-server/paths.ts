@@ -61,6 +61,9 @@ export const GIT_CHANGED_FILES_PATH = '/internal/git/changes';
 /** Path of the internal endpoint the API calls to read both full sides of one changed file. */
 export const GIT_FILE_DIFF_PATH = '/internal/git/file-diff';
 
+/** Path of the internal endpoint the API calls to list what a discard or restore would throw away. */
+export const GIT_DISCARD_PREVIEW_PATH = '/internal/git/discard-preview';
+
 /** Path of the internal endpoint the API calls to discard uncommitted changes, or restore a file from a commit. */
 export const GIT_DISCARD_PATH = '/internal/git/discard';
 

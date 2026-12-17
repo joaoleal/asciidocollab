@@ -1,6 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ConnectOrInitializeDialog } from '@/components/git/repository-connect-dialog';
 import { ApiError } from '@/lib/api/transport';
+import type { GitProvider } from '@asciidocollab/shared';
+import { openOptions, pickOption } from '../../helpers/select';
+import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
 
 /** Placeholder for a deferred handle before its promise executor assigns the real one. */
 const noop = () => undefined;
@@ -96,9 +99,17 @@ function providerSelect() {
   return screen.getByRole('combobox', { name: 'Provider' });
 }
 
+/** Waits until the read of which providers this server offers has settled and been rendered. */
+async function settleProviders() {
+  await waitFor(() => expect(mockGetGitProviders).toHaveBeenCalled());
+  await act(async () => {
+    jest.advanceTimersByTime(0);
+  });
+}
+
 /** Picks a provider in the select, as the user would. */
-function chooseProvider(provider: string) {
-  fireEvent.change(providerSelect(), { target: { value: provider } });
+function chooseProvider(provider: GitProvider) {
+  pickOption(providerSelect(), GIT_PROVIDER_DESCRIPTORS[provider].label);
 }
 
 afterEach(() => {
@@ -434,7 +445,7 @@ describe('ConnectOrInitializeDialog retry after a failed initialize', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The token was rejected. Check it and try again.');
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    expect(providerSelect()).toHaveValue('gitlab');
+    expect(providerSelect()).toHaveTextContent(/^GitLab$/);
     expect(screen.getByLabelText(/remote url/i)).toHaveValue(REMOTE_URL);
     expect(screen.getByLabelText(/branch/i)).toHaveValue('trunk');
   });
@@ -688,6 +699,7 @@ describe('ConnectOrInitializeDialog Bitbucket Cloud and Data Center', () => {
       jest.advanceTimersByTime(0);
     });
 
+    openOptions(providerSelect());
     expect(screen.getByRole('option', { name: 'Bitbucket Cloud' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Bitbucket Data Center' })).toBeInTheDocument();
   });
@@ -742,7 +754,7 @@ describe('ConnectOrInitializeDialog Bitbucket Cloud and Data Center', () => {
   test('selects Data Center from a pasted /scm/ URL and connects with the username given', async () => {
     renderDialog('connect');
     fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: DATA_CENTER_URL } });
-    expect(providerSelect()).toHaveValue('bitbucket-datacenter');
+    expect(providerSelect()).toHaveTextContent(/^Bitbucket Data Center$/);
 
     fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'dc_secret' } });
     fireEvent.change(screen.getByLabelText('Your Bitbucket username'), { target: { value: ' jsmith ' } });
@@ -847,7 +859,7 @@ describe('ConnectOrInitializeDialog Bitbucket Cloud and Data Center', () => {
     renderDialog('connect');
     fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: 'https://bitbucket.org/workspace/repo.git' } });
 
-    expect(providerSelect()).toHaveValue('bitbucket');
+    expect(providerSelect()).toHaveTextContent(/^Bitbucket Cloud$/);
   });
 
   test('keeps a provider the user picked, whatever URL is pasted afterwards', async () => {
@@ -855,7 +867,7 @@ describe('ConnectOrInitializeDialog Bitbucket Cloud and Data Center', () => {
     chooseProvider('bitbucket-datacenter');
     fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: 'https://bitbucket.org/workspace/repo.git' } });
 
-    expect(providerSelect()).toHaveValue('bitbucket-datacenter');
+    expect(providerSelect()).toHaveTextContent(/^Bitbucket Data Center$/);
   });
 
   test('does not send a username typed for Data Center after switching to Bitbucket Cloud', async () => {
@@ -884,8 +896,9 @@ describe('ConnectOrInitializeDialog providers this server limits', () => {
     });
     renderDialog('connect');
 
-    const option = await screen.findByRole('option', { name: 'Bitbucket Data Center (turned off on this server)' });
-    expect(option).toBeDisabled();
+    await settleProviders();
+    openOptions(providerSelect());
+    expect(screen.getByRole('option', { name: 'Bitbucket Data Center (turned off on this server)' })).toBeDisabled();
   });
 
   test('does not follow a pasted /scm/ URL to a provider this server turned off', async () => {
@@ -893,19 +906,21 @@ describe('ConnectOrInitializeDialog providers this server limits', () => {
       providers: [{ provider: 'bitbucket-datacenter', available: false, reason: 'datacenter_servers_disabled' }],
     });
     renderDialog('connect');
-    await screen.findByRole('option', { name: /turned off/ });
+    await settleProviders();
 
     fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: 'https://bitbucket.example.com/scm/docs/handbook.git' } });
 
-    expect(providerSelect()).toHaveValue('github');
+    expect(providerSelect()).toHaveTextContent(/^GitHub$/);
   });
 
   test('offers every provider when the availability read fails', async () => {
     mockGetGitProviders.mockRejectedValue(new TypeError('Failed to fetch'));
     renderDialog('connect');
-    await waitFor(() => expect(mockGetGitProviders).toHaveBeenCalled());
+    await settleProviders();
 
-    for (const option of screen.getAllByRole('option')) expect(option).toBeEnabled();
+    const options = openOptions(providerSelect());
+    expect(options).toHaveLength(4);
+    for (const option of options) expect(option).toBeEnabled();
   });
 });
 

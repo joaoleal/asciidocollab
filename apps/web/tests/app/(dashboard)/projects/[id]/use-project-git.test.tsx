@@ -58,9 +58,11 @@ jest.mock('@/hooks/use-behind-ahead', () => ({
 // The auto-refresh and "Check for updates" hooks are captured so a test can prove what they are
 // wired to: which read models each re-reads, and that nothing auto-refreshes without a repository.
 let capturedAutoRefresh: { projectId: string; enabled: boolean; onRefresh: () => void } | null = null;
+let mockGitRefreshing = false;
 jest.mock('@/hooks/use-git-auto-refresh', () => ({
   useGitAutoRefresh: (options: { projectId: string; enabled: boolean; onRefresh: () => void }) => {
     capturedAutoRefresh = options;
+    return mockGitRefreshing;
   },
 }));
 let capturedRemoteRefreshSettled: (() => void) | null = null;
@@ -76,7 +78,7 @@ jest.mock('@/hooks/use-git-activity', () => ({
   useGitActivity: () => ({ activeOperation: mockActiveOperation, loading: false, error: null }),
 }));
 
-let capturedPullSucceeded: (() => void) | null = null;
+let capturedPullSucceeded: ((operationId: string) => void) | null = null;
 // `onPaused` is captured the same way `onSucceeded` is, so a test can fire it like the real hook
 // would when a poll lands on `AWAITING_CONFLICT` instead of `SUCCEEDED`.
 let capturedPullPaused: (() => void) | null = null;
@@ -84,7 +86,7 @@ const mockPullStart = jest.fn();
 const mockPullHandleConfirmed = jest.fn();
 const mockPullClearMessage = jest.fn();
 jest.mock('@/hooks/use-pull', () => ({
-  usePull: (_projectId: string, onSucceeded: () => void, onPaused?: () => void) => {
+  usePull: (_projectId: string, onSucceeded: (operationId: string) => void, onPaused?: () => void) => {
     capturedPullSucceeded = onSucceeded;
     capturedPullPaused = onPaused ?? null;
     return {
@@ -105,13 +107,13 @@ jest.mock('@/hooks/use-push', () => ({
   }),
 }));
 
-let capturedBranchSwitchSucceeded: (() => void) | null = null;
+let capturedBranchSwitchSucceeded: ((operationId: string) => void) | null = null;
 let capturedBranchSwitchPaused: (() => void) | null = null;
 const mockSwitchBranch = jest.fn();
 const mockCreateBranch = jest.fn().mockResolvedValue(undefined);
 const mockClearSwitchMessage = jest.fn();
 jest.mock('@/hooks/use-branches', () => ({
-  useBranches: (_projectId: string, onSucceeded: () => void, onPaused?: () => void) => {
+  useBranches: (_projectId: string, onSucceeded: (operationId: string) => void, onPaused?: () => void) => {
     capturedBranchSwitchSucceeded = onSucceeded;
     capturedBranchSwitchPaused = onPaused ?? null;
     return {
@@ -207,8 +209,8 @@ describe('useProjectGit — undo affordance clears at INITIATION, not only on su
   test('starting a second pull clears a prior clean pull\'s affordance immediately — even if the second pull then pauses on conflicts and never succeeds', () => {
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
 
-    act(() => capturedPullSucceeded?.());
-    expect(result.current.undoable).toEqual({ kind: 'pull', label: 'Pulled' });
+    act(() => capturedPullSucceeded?.('op-landed'));
+    expect(result.current.undoable).toEqual({ kind: 'pull', label: 'Pulled', operationId: 'op-landed' });
 
     // Simulates the user starting a SECOND pull that will go on to pause in AWAITING_CONFLICT —
     // its own onSucceeded is deliberately never invoked, exactly like the real hook when a poll
@@ -222,7 +224,7 @@ describe('useProjectGit — undo affordance clears at INITIATION, not only on su
   test('the confirmed-pull retry path (what the status bar\'s normal Pull entry actually uses) also clears at initiation', () => {
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
 
-    act(() => capturedPullSucceeded?.());
+    act(() => capturedPullSucceeded?.('op-landed'));
     expect(result.current.undoable).not.toBeNull();
 
     act(() => result.current.pull.handleConfirmed({ operationId: 'op2', projectId: 'p1' }));
@@ -234,7 +236,7 @@ describe('useProjectGit — undo affordance clears at INITIATION, not only on su
   test('starting a branch switch clears a prior affordance immediately, even if the switch then pauses on conflicts', () => {
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
 
-    act(() => capturedPullSucceeded?.());
+    act(() => capturedPullSucceeded?.('op-landed'));
     expect(result.current.undoable).not.toBeNull();
 
     act(() => result.current.branches.switchBranch('feature-x'));
@@ -246,7 +248,7 @@ describe('useProjectGit — undo affordance clears at INITIATION, not only on su
   test('creating a branch clears a prior affordance too', async () => {
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
 
-    act(() => capturedBranchSwitchSucceeded?.());
+    act(() => capturedBranchSwitchSucceeded?.('op-landed'));
     expect(result.current.undoable).not.toBeNull();
 
     await act(async () => {
@@ -260,7 +262,7 @@ describe('useProjectGit — undo affordance clears at INITIATION, not only on su
   test('starting a push clears a prior affordance immediately, at initiation', () => {
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
 
-    act(() => capturedPullSucceeded?.());
+    act(() => capturedPullSucceeded?.('op-landed'));
     expect(result.current.undoable).not.toBeNull();
 
     act(() => result.current.push.start());
@@ -272,7 +274,7 @@ describe('useProjectGit — undo affordance clears at INITIATION, not only on su
   test('opening the commit dialog clears a prior affordance', () => {
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
 
-    act(() => capturedBranchSwitchSucceeded?.());
+    act(() => capturedBranchSwitchSucceeded?.('op-landed'));
     expect(result.current.undoable).not.toBeNull();
 
     act(() => result.current.setCommitDialogOpen(true));
@@ -283,7 +285,7 @@ describe('useProjectGit — undo affordance clears at INITIATION, not only on su
   test('opening the discard dialog clears a prior affordance', () => {
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
 
-    act(() => capturedPullSucceeded?.());
+    act(() => capturedPullSucceeded?.('op-landed'));
     expect(result.current.undoable).not.toBeNull();
 
     act(() => result.current.setDiscardDialogOpen(true));
@@ -296,7 +298,7 @@ describe('useProjectGit — undoLast failure wording is undo-specific, not pull-
   test('an unmapped refusal code falls back to an undo-flavored message, not "complete the pull"', async () => {
     mockUndoPull.mockRejectedValue(new ApiError(500, 'something_else', 'boom'));
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
-    act(() => capturedBranchSwitchSucceeded?.());
+    act(() => capturedBranchSwitchSucceeded?.('op-landed'));
 
     await act(async () => {
       result.current.undoLast();
@@ -311,7 +313,7 @@ describe('useProjectGit — undoLast failure wording is undo-specific, not pull-
   test('a refusal while another operation runs keeps Undo on offer and says to press it again', async () => {
     mockUndoPull.mockRejectedValue(new ApiError(409, 'git_operation_in_progress', 'busy'));
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
-    act(() => capturedPullSucceeded?.());
+    act(() => capturedPullSucceeded?.('op-landed'));
 
     await act(async () => {
       result.current.undoLast();
@@ -323,10 +325,36 @@ describe('useProjectGit — undoLast failure wording is undo-specific, not pull-
     expect(result.current.undoable).not.toBeNull();
   });
 
+  test('work done since is named, stays, and withdraws the offer, which could only be refused again', async () => {
+    const since = {
+      reason: 'commits',
+      commits: [{ hash: 'abc', authorName: 'Rita', subject: 'Later work' }],
+      commitCount: 1,
+      paths: [],
+      pathCount: 0,
+    };
+    mockUndoPull.mockRejectedValue(new ApiError(409, 'changed_since_operation', 'changed', undefined, since));
+    const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+    act(() => capturedPullSucceeded?.('op-pull'));
+
+    await act(async () => {
+      result.current.undoLast();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockUndoPull).toHaveBeenCalledWith('p1', 'op-pull');
+    expect(result.current.undoMessage?.text).toContain('Rita committed “Later work” after this pull');
+    expect(result.current.undoable).toBeNull();
+
+    act(() => result.current.clearUndoable());
+    expect(result.current.undoMessage).toBeNull();
+  });
+
   test('a nothing_to_undo refusal clears the affordance without any message', async () => {
     mockUndoPull.mockRejectedValue(new ApiError(409, 'nothing_to_undo', 'nothing to undo'));
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
-    act(() => capturedPullSucceeded?.());
+    act(() => capturedPullSucceeded?.('op-landed'));
 
     await act(async () => {
       result.current.undoLast();
@@ -359,7 +387,7 @@ describe('useProjectGit — undoLast handles the synchronous undo response direc
       },
     });
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
-    act(() => capturedPullSucceeded?.());
+    act(() => capturedPullSucceeded?.('op-landed'));
     expect(result.current.undoable).not.toBeNull();
 
     await act(async () => {
@@ -379,7 +407,7 @@ describe('useProjectGit — undoLast handles the synchronous undo response direc
   test('a refusal keeps the affordance and shows the undo-specific error', async () => {
     mockUndoPull.mockRejectedValue(new ApiError(503, 'git_worker_unavailable', 'down'));
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
-    act(() => capturedPullSucceeded?.());
+    act(() => capturedPullSucceeded?.('op-landed'));
 
     await act(async () => {
       result.current.undoLast();
@@ -445,10 +473,10 @@ describe('useProjectGit — the file tree re-reads after an operation that rewri
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
     const initial = result.current.treeRevision;
 
-    act(() => capturedPullSucceeded?.());
+    act(() => capturedPullSucceeded?.('op-landed'));
     expect(result.current.treeRevision).toBe(initial + 1);
 
-    act(() => capturedBranchSwitchSucceeded?.());
+    act(() => capturedBranchSwitchSucceeded?.('op-landed'));
     expect(result.current.treeRevision).toBe(initial + 2);
 
     act(() => capturedConflictsSettled?.());
@@ -489,6 +517,17 @@ describe('useProjectGit — settling the conflicts dismisses the paused banner',
 // `useGitHistory`: the editor mounts this hook against a (usually healthy) repository long before
 // any pull pauses, so a mount-only load left the panel showing an empty list forever.
 describe('useProjectGit — the conflict list is gated on the panel being open', () => {
+  test('closing the panel to decide later re-reads the badges, so settled files lose their conflict mark', () => {
+    const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+    act(() => result.current.setConflictPanelOpen(true));
+    mockRefetchGitTreeStatus.mockClear();
+
+    act(() => result.current.setConflictPanelOpen(false));
+
+    expect(result.current.conflictPanelOpen).toBe(false);
+    expect(mockRefetchGitTreeStatus).toHaveBeenCalledTimes(1);
+  });
+
   test('the hook is mounted disabled and becomes enabled when the panel opens', () => {
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
     expect(capturedConflictsEnabled).toBe(false);
@@ -502,12 +541,12 @@ describe('useProjectGit — the conflict list is gated on the panel being open',
 // Typing changes the working tree, but the status/tree-status read models never poll — so without
 // this wiring the toolbar stayed on "Up to date" and "Discard changes" never appeared until a reload.
 describe('useProjectGit — the git read models follow edits', () => {
-  test('auto-refresh re-reads both the status and the per-file badges', () => {
+  test('auto-refresh re-reads both the status and the per-file badges', async () => {
     renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
     expect(capturedAutoRefresh?.projectId).toBe('p1');
     expect(capturedAutoRefresh?.enabled).toBe(true);
 
-    act(() => capturedAutoRefresh?.onRefresh());
+    await act(async () => capturedAutoRefresh?.onRefresh());
 
     expect(mockRefetchGitStatus).toHaveBeenCalledTimes(1);
     expect(mockRefetchGitTreeStatus).toHaveBeenCalledTimes(1);
@@ -599,37 +638,27 @@ describe('useProjectGit — picking up a background fetch', () => {
   });
 });
 
-describe('useProjectGit — discardable paths', () => {
-  test('a file moved but not yet committed discards both of its paths, so the old file comes back and the new one goes', () => {
-    mockGitStatusValue = {
-      syncStatus: 'DIRTY',
-      unstaged: [
-        { path: 'moved/new.adoc', previousPath: 'chapters/old.adoc', changeType: 'renamed' },
-        { path: 'edited.adoc', changeType: 'modified' },
-      ],
-      untracked: [{ path: 'fresh.adoc' }],
-    };
+describe('useProjectGit — offering Discard', () => {
+  test.each([
+    ['an edited file', { unstaged: [{ path: 'edited.adoc', changeType: 'modified' }], untracked: [] }, true],
+    ['a new file', { unstaged: [], untracked: [{ path: 'fresh.adoc' }] }, true],
+    ['no changes', { unstaged: [], untracked: [] }, false],
+  ])('with %s', (_name, changes, offered) => {
+    mockGitStatusValue = { syncStatus: 'UP_TO_DATE', ...changes };
 
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
 
-    expect(result.current.discardablePaths).toEqual(['moved/new.adoc', 'chapters/old.adoc', 'edited.adoc', 'fresh.adoc']);
-    // The dialog lists the move as ONE renamed row, beside the other changes with their kinds.
-    expect(result.current.discardableEntries).toEqual([
-      { path: 'edited.adoc', kind: 'modified' },
-      { path: 'fresh.adoc', kind: 'untracked' },
-      { path: 'moved/new.adoc', previousPath: 'chapters/old.adoc', kind: 'renamed' },
-    ]);
+    expect(result.current.canDiscard).toBe(offered);
   });
 
-  test('a copy discards only its new path — the file it was copied from is not part of the change', () => {
-    mockGitStatusValue = {
-      syncStatus: 'DIRTY',
-      unstaged: [{ path: 'copy.adoc', previousPath: 'source.adoc', changeType: 'copied' }],
-      untracked: [],
-    };
+  test('while the status is being read again after a change, since the answer on screen may be out of date', () => {
+    mockGitStatusValue = { syncStatus: 'UP_TO_DATE', unstaged: [], untracked: [] };
+    mockGitRefreshing = true;
 
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
 
-    expect(result.current.discardablePaths).toEqual(['copy.adoc']);
+    expect(result.current.gitRefreshing).toBe(true);
+    expect(result.current.canDiscard).toBe(true);
+    mockGitRefreshing = false;
   });
 });

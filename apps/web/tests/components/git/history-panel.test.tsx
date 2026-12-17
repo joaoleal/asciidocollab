@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { COMMIT_ROW_HEIGHT, COMMIT_ROW_OVERSCAN, HistoryPanel, visibleRowRange } from '@/components/git/history-panel';
 import { ApiError } from '@/lib/api/transport';
 import type { CommitDto } from '@asciidocollab/shared';
+import { nestedScrollers } from '../../helpers/scrolling';
+import { pickOption } from '../../helpers/select';
 
 /** Placeholder for a deferred handle before its promise executor assigns the real one. */
 const noop = () => undefined;
@@ -90,6 +92,17 @@ describe('HistoryPanel rendering', () => {
     expect(await screen.findByText('Fix the intro section')).toBeInTheDocument();
     expect(screen.getByText('abc1234')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByLabelText('Alice Smith')).toBeInTheDocument());
+  });
+
+  test('scrolls only the commits, in a list no taller than its rows', async () => {
+    mockGetHistory.mockResolvedValue({ commits: COMMITS });
+    renderPanel();
+
+    await screen.findByText('Fix the intro section');
+    expect(nestedScrollers(screen.getByRole('dialog'))).toEqual([]);
+    // A fixed height would draw a large empty box under a short history.
+    const classes = screen.getByTestId('commit-history-viewport').className.split(' ');
+    expect(classes.filter((name) => name.startsWith('h-'))).toEqual([]);
   });
 
   test('names a commit whose author is no member by the author name git recorded', async () => {
@@ -476,7 +489,7 @@ describe('HistoryPanel filter', () => {
     renderPanel();
     await screen.findByText('Commit 0');
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by' }), { target: { value: 'author' } });
+    pickOption(screen.getByRole('combobox', { name: 'Filter by' }), 'Author');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Filter commits' }), { target: { value: 'alice' } });
 
     await waitFor(() => expect(mockGetHistory).toHaveBeenLastCalledWith('proj1', expect.objectContaining({ author: 'alice' })));

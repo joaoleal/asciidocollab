@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import {
   MAX_ZOOM,
   MIN_ZOOM,
@@ -8,6 +8,7 @@ import {
   usePreviewZoom,
   type PreviewZoom,
 } from '@/components/preview-zoom-control';
+import { chosenOption, optionNames, pickOption } from '../helpers/select';
 
 /** Renders the control over the shared model and exposes the model to the test. */
 function Harness({ fitScale, onModel }: { fitScale?: number; onModel?: (zoom: PreviewZoom) => void }) {
@@ -31,20 +32,20 @@ describe('the zoom model shared by both preview panes', () => {
 
   test('shows the resulting percentage in the fit option once a fit has been measured', () => {
     render(<Harness fitScale={0.92} />);
-    expect(screen.getByTestId('probe-zoom-fit')).toHaveTextContent('Fit (92%)');
+    expect(chosenOption(screen.getByTestId('probe-zoom-preset'))).toBe('Fit (92%)');
+    expect(optionNames(screen.getByTestId('probe-zoom-preset'))[0]).toBe('Fit (92%)');
   });
 
   test('says only "Fit" before anything has been measured, and presents at the fallback', () => {
     render(<Harness />);
-    expect(screen.getByTestId('probe-zoom-fit')).toHaveTextContent('Fit');
-    expect(screen.getByTestId('probe-zoom-fit')).not.toHaveTextContent('%');
+    expect(chosenOption(screen.getByTestId('probe-zoom-preset'))).toBe('Fit');
+    expect(optionNames(screen.getByTestId('probe-zoom-preset'))[0]).toBe('Fit');
     expect(screen.getByTestId('target')).toHaveTextContent('1.5000');
   });
 
   test('offers the same presets both panes are required to offer', () => {
     render(<Harness fitScale={1} />);
-    const options = [...screen.getByTestId('probe-zoom-preset').querySelectorAll('option')];
-    expect(options.map((option) => option.textContent)).toEqual([
+    expect(optionNames(screen.getByTestId('probe-zoom-preset'))).toEqual([
       'Fit (100%)',
       '75%',
       '100%',
@@ -57,15 +58,15 @@ describe('the zoom model shared by both preview panes', () => {
 
   test('pins an explicit scale when a preset is chosen', () => {
     render(<Harness fitScale={0.92} />);
-    fireEvent.change(screen.getByTestId('probe-zoom-preset'), { target: { value: '1.25' } });
+    pickOption(screen.getByTestId('probe-zoom-preset'), '125%');
     expect(screen.getByTestId('target')).toHaveTextContent('1.2500');
     expect(screen.getByTestId('preset')).toHaveTextContent('1.25');
   });
 
   test('returns to fitting when the fit option is chosen again', () => {
     render(<Harness fitScale={0.92} />);
-    fireEvent.change(screen.getByTestId('probe-zoom-preset'), { target: { value: '2' } });
-    fireEvent.change(screen.getByTestId('probe-zoom-preset'), { target: { value: 'fit' } });
+    pickOption(screen.getByTestId('probe-zoom-preset'), '200%');
+    pickOption(screen.getByTestId('probe-zoom-preset'), 'Fit');
     expect(screen.getByTestId('target')).toHaveTextContent('0.9200');
   });
 
@@ -81,14 +82,17 @@ describe('the zoom model shared by both preview panes', () => {
     render(<Harness fitScale={0.92} />);
     fireEvent.click(screen.getByTestId('probe-zoom-in'));
     expect(screen.getByTestId('preset')).toHaveTextContent('custom');
-    expect(screen.getByTestId('probe-zoom-preset')).toHaveTextContent('115%');
+    expect(chosenOption(screen.getByTestId('probe-zoom-preset'))).toBe('115%');
+    expect(optionNames(screen.getByTestId('probe-zoom-preset'))).toEqual(['Fit', '75%', '100%', '125%', '150%', '200%', '115%']);
   });
 
   test('selecting the reflective custom entry changes nothing', () => {
-    render(<Harness fitScale={0.92} />);
+    let model: PreviewZoom | undefined;
+    render(<Harness fitScale={0.92} onModel={(zoom) => (model = zoom)} />);
     fireEvent.click(screen.getByTestId('probe-zoom-in'));
     const before = screen.getByTestId('target').textContent;
-    fireEvent.change(screen.getByTestId('probe-zoom-preset'), { target: { value: 'custom' } });
+    pickOption(screen.getByTestId('probe-zoom-preset'), '115%');
+    act(() => model?.selectPreset('custom'));
     expect(screen.getByTestId('target')).toHaveTextContent(before ?? '');
   });
 

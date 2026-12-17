@@ -2,6 +2,8 @@ import { ResolveConflictsUseCase } from '../../../src/use-cases/git/resolve-conf
 import { InsufficientRoleError } from '../../../src/errors/git/insufficient-role';
 import { NoConflictInProgressError } from '../../../src/errors/git/no-conflict-in-progress';
 import { GitConflictNotFoundError } from '../../../src/errors/git/git-conflict-not-found';
+import { ConflictsReopenedError } from '../../../src/errors/git/conflicts-reopened';
+import { conflictStagesVersion } from '../../../src/use-cases/git/get-conflict-stages';
 import { InvalidResolutionError } from '../../../src/errors/git/invalid-resolution';
 import { ProjectMember } from '../../../src/entities/project-member';
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
@@ -133,6 +135,32 @@ describe('ResolveConflictsUseCase', () => {
     ]);
     const conflicts = await harness.gitOperationRepo.listConflicts(harness.operationId);
     expect(conflicts.find((c) => c.path === CONFLICT_PATH)?.resolution).toBe('merged');
+  });
+
+  test('a merge made from sides that changed since is refused, and one made from the present sides is saved', async () => {
+    const harness = await buildHarness();
+    const shown = { base: Buffer.from('base'), ours: Buffer.from('mine'), theirs: Buffer.from('incoming'), isBinary: false };
+    const present = { ...shown, ours: Buffer.from('mine, as a colleague edited it since') };
+    harness.conflictStageStore.seedStages(harness.operationId, CONFLICT_PATH, present);
+    const save = (stagesVersion: string) =>
+      harness.useCase.execute({
+        actorId: ACTOR_ID,
+        projectId: PROJECT_ID,
+        path: CONFLICT_PATH,
+        resolution: 'merged',
+        mergedContent: 'merged text',
+        stagesVersion,
+      });
+
+    const stale = await save(conflictStagesVersion(shown));
+
+    expect(!stale.success && stale.error).toBeInstanceOf(ConflictsReopenedError);
+    expect(harness.conflictStageStore.recordedMerged).toHaveLength(0);
+    const conflicts = await harness.gitOperationRepo.listConflicts(harness.operationId);
+    expect(conflicts.find((c) => c.path === CONFLICT_PATH)?.resolved).toBe(false);
+
+    expect(await save(conflictStagesVersion(present))).toMatchObject({ success: true });
+    expect(harness.conflictStageStore.recordedMerged).toHaveLength(1);
   });
 
   test('a "merged" resolution on a binary conflict refuses with InvalidResolutionError and writes nothing', async () => {

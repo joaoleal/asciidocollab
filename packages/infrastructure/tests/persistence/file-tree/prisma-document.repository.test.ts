@@ -81,6 +81,20 @@ describe('PrismaDocumentRepository', () => {
     expect(found).toBeNull();
   });
 
+  it('deletes exactly the named documents at once', async () => {
+    const goneNode = await setupFileNode('gone.adoc');
+    const keptNode = await setupFileNode('kept.adoc');
+    const document = createTestDocument(goneNode.id);
+    const other = createTestDocument(keptNode.id);
+    await repo.save(document);
+    await repo.save(other);
+
+    await repo.deleteMany([document.id]);
+
+    expect(await repo.findById(document.id)).toBeNull();
+    expect(await repo.findById(other.id)).not.toBeNull();
+  });
+
   it('should find a document by yjsStateId', async () => {
     const fileNode = await setupFileNode();
     const document = createTestDocument(fileNode.id);

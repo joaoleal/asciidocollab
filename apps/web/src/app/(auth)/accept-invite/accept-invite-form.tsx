@@ -200,7 +200,7 @@ export function AcceptInviteForm({ token }: AcceptInviteFormProperties) {
             {submitError && (
               <p role="alert" className="text-sm text-destructive">{submitError}</p>
             )}
-            <Button type="submit" className="w-full" disabled={!isFormValid || isPending || !passwordPolicy}>
+            <Button type="submit" layout="fill" busy={isPending} disabledReason={(!isFormValid || !passwordPolicy) && "Fill in every field correctly first"}>
               {isPending ? "Creating account…" : "Create account"}
             </Button>
           </div>

@@ -2,6 +2,7 @@ import type { GitStatusDto } from '@asciidocollab/shared';
 import {
   buildChangeTree,
   CHANGE_KIND_STYLES,
+  distinguishingFolders,
   FILE_STATUS_STYLES,
   folderSelection,
   pathsUnder,
@@ -79,7 +80,7 @@ describe('CHANGE_KIND_STYLES', () => {
 
   test('colours come from design tokens only', () => {
     for (const style of Object.values(CHANGE_KIND_STYLES)) {
-      expect(style.className).toMatch(/var\(--[a-z-]+\)|text-destructive|text-primary|text-muted-foreground/);
+      expect(style.className).toMatch(/var\(--[a-z-]+\)|text-accent-foreground|text-muted-foreground/);
       expect(style.className).not.toMatch(/#[0-9a-f]{3,6}|rgb\(|-(red|green|blue|amber|violet|emerald)-\d/);
     }
   });
@@ -206,5 +207,44 @@ describe('treeOrder', () => {
       entries[2],
       entries[0],
     ]);
+  });
+});
+
+/** The hint of every listed path that gets one. */
+const hintsFor = (...paths: string[]) => Object.fromEntries(distinguishingFolders(paths.map((path) => ({ path }))));
+
+describe('distinguishingFolders', () => {
+  test('says nothing for a name that occurs once', () => {
+    expect(hintsFor('docs/a.adoc', 'docs/b.adoc', 'c.adoc')).toEqual({});
+  });
+
+  test('shows the nearest folder when that tells namesakes apart', () => {
+    expect(hintsFor('docs/en/index.adoc', 'docs/de/index.adoc')).toEqual({ 'docs/en/index.adoc': 'en', 'docs/de/index.adoc': 'de' });
+  });
+
+  test('goes up only as far as each file needs', () => {
+    expect(hintsFor('en/intro/index.adoc', 'de/intro/index.adoc', 'de/usage/index.adoc')).toEqual({
+      'en/intro/index.adoc': 'en/intro',
+      'de/intro/index.adoc': 'de/intro',
+      'de/usage/index.adoc': 'usage',
+    });
+  });
+
+  test('names the top folder, and a folder that is the end of a longer one', () => {
+    expect(hintsFor('index.adoc', 'intro/index.adoc', 'de/intro/index.adoc')).toEqual({
+      'index.adoc': 'top folder',
+      'intro/index.adoc': 'intro',
+      'de/intro/index.adoc': 'de/intro',
+    });
+  });
+
+  test('tells whole-folder entries of the same name apart too', () => {
+    expect(hintsFor('web/node_modules/', 'api/node_modules/')).toEqual({ 'web/node_modules/': 'web', 'api/node_modules/': 'api' });
+  });
+
+  test('stays quick for thousands of files of one name', () => {
+    const paths = Array.from({ length: 5000 }, (_, index) => `book/part-${index}/text/index.adoc`);
+    expect(Object.keys(hintsFor(...paths))).toHaveLength(5000);
+    expect(hintsFor(...paths)['book/part-7/text/index.adoc']).toBe('part-7/text');
   });
 });

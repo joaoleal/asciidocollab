@@ -73,6 +73,11 @@ export interface GitWorkerLoopDeps {
   heartbeatIntervalMs: number;
   /** Passed through to `claimNextQueued` — how stale a RUNNING op's heartbeat may get before reclaim. */
   staleHeartbeatAfterMs: number;
+  /**
+   * How many operations run at the same time. They always belong to different projects: a project has at
+   * most one active operation, which the database enforces.
+   */
+  maxConcurrentOperations: number;
 }
 
 /** The running git-worker poll loop: claim → dispatch → heartbeat → terminal state + audit. */
@@ -80,8 +85,8 @@ export interface GitWorkerLoop {
   /** Starts the loop. Idempotent: calling it again while already running is a no-op. */
   start(): void;
   /**
-   * Stops the loop: wakes it from any idle sleep and waits for its current iteration (including
-   * an in-flight claimed job) to finish before resolving. Idempotent.
+   * Stops the loop: claims nothing more, wakes it from any idle sleep and waits for every operation
+   * it is still running to finish before resolving. Idempotent.
    *
    * @returns Resolves once the loop has fully stopped.
    */
@@ -93,7 +98,9 @@ export interface GitWorkerLoop {
  * opportunistically reclaims a stale-heartbeat `RUNNING` op in the same call — dispatches it to
  * the handler registered for its `GitOperationKind`, refreshes its heartbeat on an interval while
  * the handler runs, and on completion sets the terminal state (or `AWAITING_CONFLICT`) and, for a
- * terminal outcome, records an `AuditLog` entry. Sleeps a bounded `pollIntervalMs` between claim
+ * terminal outcome, records an `AuditLog` entry. Up to `maxConcurrentOperations` run side by side, so
+ * that one project's long import does not hold up everybody else's pull; beyond that nothing is
+ * claimed, which leaves the rest to other workers. Sleeps a bounded `pollIntervalMs` between claim
  * attempts that find nothing to do, so the loop never busy-spins.
  *
  * @param deps - The loop's collaborators; see {@link GitWorkerLoopDeps}.
@@ -103,6 +110,8 @@ export function createGitWorkerLoop(deps: GitWorkerLoopDeps): GitWorkerLoop {
   let running = false;
   let iteration: Promise<void> = Promise.resolve();
   let wake: (() => void) | null = null;
+  /** What this worker is running right now, by operation id. Never rejects. */
+  const runningOperations = new Map<string, Promise<void>>();
 
   function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => {
@@ -187,32 +196,53 @@ export function createGitWorkerLoop(deps: GitWorkerLoopDeps): GitWorkerLoop {
   }
 
   /**
-   * Claims and fully processes one unit of work, if any is available.
+   * Claims one unit of work, if any is available, and starts it without waiting for its end.
    *
    * @returns Whether an operation was claimed.
    */
-  async function runOnce(): Promise<boolean> {
+  async function startNext(): Promise<boolean> {
     const operation = await deps.gitOperationRepository.claimNextQueued(deps.staleHeartbeatAfterMs);
     if (!operation) return false;
 
-    await processClaimed(operation);
+    const key = operation.id.value;
+    if (runningOperations.has(key)) {
+      // Its heartbeats went unrecorded for so long that it looked abandoned. It is not: claiming it
+      // has just renewed the heartbeat, and running it twice would let both loose on one working tree.
+      deps.logger.warn({ operationId: key }, 'git-worker: claimed an operation that is still running here');
+      return false;
+    }
+    const ended = processClaimed(operation)
+      .catch((error: unknown) => {
+        deps.logger.error({ err: error, operationId: key }, 'git-worker: an operation could not be brought to an end');
+      })
+      .finally(() => {
+        runningOperations.delete(key);
+        // There is room again, and the project's next operation may be waiting.
+        wake?.();
+      });
+    runningOperations.set(key, ended);
     return true;
   }
 
   async function loop(): Promise<void> {
     while (running) {
+      if (runningOperations.size >= deps.maxConcurrentOperations) {
+        await Promise.race(runningOperations.values());
+        continue;
+      }
       let claimed = false;
       try {
-        claimed = await runOnce();
+        claimed = await startNext();
       } catch (error) {
         deps.logger.error({ err: error }, 'git-worker: run loop iteration failed');
       }
 
-      if (!running) return;
+      if (!running) break;
       if (!claimed) {
         await sleep(deps.pollIntervalMs);
       }
     }
+    await Promise.all(runningOperations.values());
   }
 
   return {

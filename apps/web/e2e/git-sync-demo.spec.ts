@@ -90,7 +90,7 @@ async function openInitializeDialogFilled(
  */
 async function openCommitDialogFilled(page: Page, message: string): Promise<Locator> {
   await expect(async () => {
-    await clickGitAction(page, 'Commit…', { timeout: 10_000 });
+    await clickGitAction(page, 'Commit', { timeout: 10_000 });
     const dialog = page.getByRole('dialog').filter({ has: page.getByText('Commit changes') });
     await expect(dialog.getByText('Commit changes')).toBeVisible({ timeout: 10_000 });
     try {
@@ -190,7 +190,7 @@ async function switchBranchWithRetry(page: Page, branchName: string): Promise<vo
     }
     await targetItem.click();
 
-    const confirmButton = page.getByRole('button', { name: /Switch anyway/ });
+    const confirmButton = page.getByRole('button', { name: 'Switch', exact: true });
     if (await confirmButton.isVisible({ timeout: 10_000 }).catch(() => false)) {
       await confirmButton.click();
     }
@@ -313,11 +313,11 @@ test.describe('Git repository sync — demo journey', () => {
 
     // ── 7. Branch: create, then switch ───────────────────────────────────────────────────────
     await page.getByRole('button', { name: 'Switch branch' }).click();
-    await expect(page.getByRole('menuitem', { name: 'New branch…', exact: true })).toBeVisible({
+    await expect(page.getByRole('menuitem', { name: 'New branch', exact: true })).toBeVisible({
       timeout: 10_000,
     });
     await shot(page, '10-branch-switcher-open');
-    await page.getByRole('menuitem', { name: 'New branch…', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'New branch', exact: true }).click();
 
     const newBranch = `demo-git-sync-second-${Date.now()}`;
     const newBranchDialog = page
@@ -342,12 +342,12 @@ test.describe('Git repository sync — demo journey', () => {
 
     // ── 9. AsciiDoc-aware diff, opened by selecting a commit row ────────────────────────────
     await historyDialog.getByText('Add a paragraph via the demo journey').click();
-    const diffDialog = page.getByRole('dialog').filter({ has: page.getByTestId('commit-diff-header') });
-    await expect(diffDialog.getByTestId('commit-diff-header')).toBeVisible({ timeout: 10_000 });
+    const diffDialog = page.getByRole('dialog').filter({ has: page.getByTestId('commit-diff-facts') });
+    await expect(diffDialog.getByTestId('commit-diff-facts')).toBeVisible({ timeout: 10_000 });
     await expect(diffDialog.locator('.cm-mergeView')).toBeVisible({ timeout: 15_000 });
     await shot(page, '13-diff-view');
 
-    await diffDialog.getByTestId('commit-diff-header').getByRole('button', { name: 'Close' }).click();
+    await diffDialog.getByRole('button', { name: 'Close' }).click();
     await expect(diffDialog).toBeHidden({ timeout: 10_000 });
     await historyDialog.getByRole('button', { name: 'Close' }).click();
     await expect(historyDialog).toBeHidden({ timeout: 10_000 });
@@ -399,7 +399,7 @@ test.describe('Git repository sync — demo journey', () => {
     });
     await shot(page, '15-pull-preview');
 
-    await pullDialog.getByRole('button', { name: 'Pull anyway' }).click();
+    await pullDialog.getByRole('button', { name: 'Pull', exact: true }).click();
     await expect(pullDialog).toBeHidden({ timeout: 15_000 });
     await expect(page.locator('.cm-editor .cm-content')).toContainText(
       'Appended by a collaborator through their own project.',

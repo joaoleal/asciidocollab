@@ -56,7 +56,7 @@ export function WritingPanelView({ view, onViewChange, grammar }: WritingPanelVi
 
       {grammar && view === 'issues' && (
         <div className="shrink-0 border-b px-2 py-1">
-          <GrammarScopeToggle scope={grammar.lintScope} onScopeChange={grammar.setLintScope} className="w-full" />
+          <GrammarScopeToggle scope={grammar.lintScope} onScopeChange={grammar.setLintScope} />
         </div>
       )}
 

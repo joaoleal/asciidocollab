@@ -10,7 +10,7 @@
 //   node apps/web/e2e/demo/build-demo-page.mjs
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,9 +22,9 @@ const MIN_CUT_MS = 2500;
 const KEEP_AFTER_START_MS = 1100;
 const KEEP_BEFORE_END_MS = 200;
 
-// What each finding kind is called on the page: `fixed` records a reported problem the video now
+// What each finding kind is called on the page: `review` answers a comment from the last round; `fixed` records a reported problem the video now
 // shows resolved; `bug` and `ux` are open.
-const FINDING_LABELS = { fixed: 'Fixed', bug: 'Bug', ux: 'UX' };
+const FINDING_LABELS = { review: 'Your comment', fixed: 'Fixed', bug: 'Bug', ux: 'UX' };
 
 const escapeHtml = (text) =>
   String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -97,13 +97,15 @@ const sections = cards.map((card) => {
       </div>
       <div class="notes">
         <h3>Look for</h3><ul>${card.lookFor.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>
-        ${mine.length > 0 ? `<h3>Fixed, and noticed while recording</h3><ul class="findings">${mine.map((finding) => `<li class="${finding.kind}"><b>${FINDING_LABELS[finding.kind] ?? 'UX'}:</b> ${escapeHtml(finding.text)}</li>`).join('')}</ul>` : ''}
+        ${mine.length > 0 ? `<h3>Changed since the last round</h3><ul class="findings">${mine.map((finding) => `<li class="${finding.kind}"><b>${FINDING_LABELS[finding.kind] ?? 'UX'}:</b> ${escapeHtml(finding.text)}</li>`).join('')}</ul>` : ''}
         <h3>Your comments</h3>
         <textarea data-feature="${card.id}" placeholder="What should change in ${card.id}?"></textarea>
       </div>
     </div>
   </section>`;
 });
+
+const recordedAt = Math.max(...cards.map((card) => Math.round(statSync(path.join(RAW, `${card.id}.webm`)).mtimeMs)));
 
 const allFindings = findings
   .map((finding) => `<li class="${finding.kind}"><b>${finding.features.join(', ')} · ${FINDING_LABELS[finding.kind] ?? 'UX'}</b> — ${escapeHtml(finding.text)}</li>`)
@@ -134,23 +136,24 @@ writeFileSync(
   .cuts { font-size:13px; color:var(--muted); margin:6px 0 0; }
   h3 { margin:4px 0 6px; font-size:14px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
   ul { margin:0 0 14px; padding-left:20px; } li { margin:2px 0; }
-  li.bug b { color:var(--bug); } li.ux b { color:var(--ux); } li.fixed b { color:var(--fixed); }
+  li.bug b { color:var(--bug); } li.ux b { color:var(--ux); } li.fixed b { color:var(--fixed); } li.review b { color:var(--accent); }
   textarea { width:100%; min-height:110px; padding:8px; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--ink); font:inherit; }
   #export { min-height:160px; font:13px ui-monospace, monospace; } .row { display:flex; gap:8px; align-items:center; margin:8px 0; }
   .row button { padding:6px 14px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
 </style></head><body><main>
 <h1>Git repository sync — feature demo</h1>
-<p class="lead">One narrated video per feature, recorded against the running dev stack with the local git remote standing in for GitHub. The yellow ring is the pointer, the bottom bar narrates, and the badge at bottom right names the feature. Long waits are cut and marked. Each card lists what was fixed for the earlier review comments (<b>Fixed</b>) and anything still open that was noticed while recording (<b>Bug</b>, <b>UX</b>). Write comments in the boxes, then use <b>Collect comments</b> at the bottom and paste the result into the chat, or reply in chat by id, e.g. <code>G05: …</code>.</p>
+<p class="lead">One narrated video per feature, recorded against the running dev stack with the local git remote standing in for GitHub. The yellow ring is the pointer, the bottom bar narrates, and the badge at bottom right names the feature. Long waits are cut and marked. Each card answers your last comments (<b>Your comment</b>), lists other problems fixed since (<b>Fixed</b>) and anything still open (<b>Bug</b>, <b>UX</b>). Write comments in the boxes, then use <b>Collect comments</b> at the bottom and paste the result into the chat, or reply in chat by id, e.g. <code>G05: …</code>.</p>
 <nav>${cards.map((card) => `<a href="#${card.id}">${card.id} · ${escapeHtml(card.title)}</a>`).join('')}<a href="#all-findings">Findings</a><a href="#feedback">Collect comments</a></nav>
 ${sections.join('\n')}
-<section class="box" id="all-findings"><h2>Everything noticed while recording</h2><ul class="findings">${allFindings || '<li>None.</li>'}</ul></section>
+<section class="box" id="all-findings"><h2>Everything changed since the last round</h2><ul class="findings">${allFindings || '<li>None.</li>'}</ul></section>
 <section class="box" id="feedback"><h2>Collect comments</h2>
 <p class="lead">Gathers every non-empty comment box into one block, ready to paste into the chat.</p>
 <div class="row"><button type="button" id="collect">Collect comments</button><span id="status"></span></div>
 <textarea id="export" readonly></textarea></section>
 </main>
 <script>
-  const KEY = 'git-sync-demo-comments';
+  // Comments belong to one round of recordings, so a new page does not open with the answered ones.
+  const KEY = 'git-sync-demo-comments-${recordedAt}';
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (error) { saved = {}; }
   for (const box of document.querySelectorAll('textarea[data-feature]')) {

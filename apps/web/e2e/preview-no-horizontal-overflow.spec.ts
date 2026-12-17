@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject, createTestFile } from './helpers/test-project';
 import { setEditorPreferences, resetEditorPreferences } from './helpers/editor-preferences';
+import { selectPreviewStyle } from './helpers/preview';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
@@ -112,11 +113,7 @@ test.describe('HTML preview does not scroll sideways', () => {
       await writeFileContent(page, projectId, fileNodeId, SOURCE);
       await openPreview(page, projectId, 'overflow.adoc');
       if (style === 'asciidoctor') {
-        await page.getByTestId('preview-style-asciidoctor').click();
-        await expect(page.getByTestId('asciidoc-output')).toHaveAttribute(
-          'data-preview-style',
-          'asciidoctor',
-        );
+        await selectPreviewStyle(page, 'asciidoctor');
       }
 
       // The pane itself: nothing inside it — long prose token, heading, table cell, inline code, or the

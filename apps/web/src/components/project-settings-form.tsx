@@ -121,7 +121,7 @@ export function ProjectSettingsForm({ project, onSuccess }: ProjectSettingsFormP
         <Button type="button" variant="outline" onClick={() => router.back()}>
           Cancel
         </Button>
-        <Button type="submit" disabled={loading}>
+        <Button type="submit" busy={loading}>
           {loading ? "Saving..." : "Save Changes"}
         </Button>
       </div>

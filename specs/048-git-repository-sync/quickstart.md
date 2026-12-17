@@ -9,7 +9,7 @@ How to exercise the feature end-to-end once implemented, and the smoke path for 
 - Postgres running (Prisma; includes the `GitOperation` work-list table). Storage volume mounted, shared
   by `apps/api`, `apps/collab`, and `apps/git-worker` (verify via the storage-probe route).
 - New config set: `git.credentialEncryptionKey` (base64 32-byte), `git.egress.allowedHosts`
-  (e.g. `github.com`), `git.workerPoolSize`, `git.rateLimitMax/Window`. See `apps/api/src/config/schema-git.ts`.
+  (e.g. `github.com`), `git.rateLimitMax/Window`. See `apps/api/src/config/schema-git.ts`.
 - `apps/git-worker` running (git + git-lfs in image); collab internal-edit server reachable
   (`collab.editUrl` + secret/mTLS).
 - A test remote you control (empty repo for init; a seeded repo for import) and a token.

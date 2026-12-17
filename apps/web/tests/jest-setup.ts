@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom';
+import * as jestDomMatchers from '@testing-library/jest-dom/matchers';
 import { TextEncoder, TextDecoder } from 'node:util';
 
 // jsdom does not expose the TextEncoder/TextDecoder globals that Node and browsers provide. Modules
@@ -50,3 +51,27 @@ if (typeof Range !== 'undefined') {
     Range.prototype.getBoundingClientRect = () => new DOMRect();
   }
 }
+
+// jsdom lacks the pointer-capture and scrolling methods Radix's select calls when its list opens.
+if (typeof Element !== 'undefined') {
+  if (typeof Element.prototype.hasPointerCapture !== 'function') Element.prototype.hasPointerCapture = () => false;
+  if (typeof Element.prototype.scrollIntoView !== 'function') Element.prototype.scrollIntoView = () => {};
+}
+
+// The app's buttons use `aria-disabled` instead of `disabled` so they stay focusable and can say why
+// they cannot be pressed (`components/ui/button.tsx`, whose own test proves presses are swallowed).
+// jest-dom's `toBeDisabled`/`toBeEnabled` look at the native attribute only, which would turn every
+// `toBeEnabled()` on such a button into an assertion that can never fail. Both therefore also honour
+// `aria-disabled`, exactly as Playwright's matchers of the same name do.
+expect.extend({
+  toBeDisabled(element: HTMLElement) {
+    const native = jestDomMatchers.toBeDisabled.call(this, element);
+    const pass = native.pass || element.getAttribute('aria-disabled') === 'true';
+    return { pass, message: native.message };
+  },
+  toBeEnabled(element: HTMLElement) {
+    const native = jestDomMatchers.toBeEnabled.call(this, element);
+    const pass = native.pass && element.getAttribute('aria-disabled') !== 'true';
+    return { pass, message: native.message };
+  },
+});

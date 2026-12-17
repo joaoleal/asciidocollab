@@ -382,6 +382,33 @@ describe('PullChangesUseCase', () => {
     expect(harness.reconciler.apply).not.toHaveBeenCalled();
   });
 
+  test('lands a pull that an earlier run had finished in git before its process died, without asking the remote', async () => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedInterrupted(PROJECT_ID, { success: true, value: { headCommit: MERGE_HEAD, changes: MERGE_CHANGES } });
+    harness.commandRunner.seedFetchFailure(PROJECT_ID, new RepositoryUnreachableError());
+    const before = await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID);
+
+    expect(await harness.useCase.execute(pullInput())).toMatchObject({
+      success: true,
+      value: { status: 'merged', headCommit: MERGE_HEAD },
+    });
+
+    expect(harness.commandRunner.fetchCalls).toHaveLength(0);
+    expect(harness.commandRunner.mergeCalls).toHaveLength(0);
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, MERGE_CHANGES, 'pull');
+    const saved = await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID);
+    expect(saved?.lastKnownRemoteHead).toBe(before?.lastKnownRemoteHead);
+  });
+
+  test('pulls nothing when an interrupted run can be neither finished nor taken back', async () => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedInterrupted(PROJECT_ID, { success: false, error: new GitCommandFailedError('disk full') });
+
+    expect(await harness.useCase.execute(pullInput())).toMatchObject({ success: false });
+
+    expect(harness.commandRunner.fetchCalls).toHaveLength(0);
+  });
+
   test('a live read that fails aborts with LiveContentFlushFailedError before fetch or merge', async () => {
     const harness = await buildHarness({
       reader: makeReader({ success: false, error: new Error('collab server unreachable') }),

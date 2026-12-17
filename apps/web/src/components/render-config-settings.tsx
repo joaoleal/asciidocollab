@@ -39,16 +39,14 @@ import {
   WrapText,
   type LucideIcon,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, IconButton } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, type SelectOption } from '@/components/ui/select';
 import { FolderTreeSelect } from '@/components/folder-tree-select';
 import { useProjectRenderConfig } from '@/hooks/use-project-render-config';
 import { useProjectFolders, type FolderNode } from '@/hooks/use-project-folders';
 import {
-  HTML_EXPORT_PACKAGINGS,
-  HTML_EXPORT_STYLES,
-  HTML_EXPORT_THEMES,
   PDF_PAGE_SIZES,
   THEME_FILENAME_CONVENTION,
   resolveThemePath,
@@ -56,22 +54,76 @@ import {
   type RenderConfig,
 } from '@asciidocollab/shared';
 
-const SELECT_CLASS =
-  'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50';
-
 const NO_FOLDERS_LABEL = 'No folders in this project yet.';
 
-const DOCTYPE_OPTIONS = ['article', 'book'] as const;
-const ICONS_OPTIONS = ['font', 'image'] as const;
-const MEDIA_OPTIONS = ['screen', 'print', 'prepress'] as const;
-const PAGE_LAYOUT_OPTIONS = ['portrait', 'landscape'] as const;
-const BIBTEX_ORDER_OPTIONS = ['appearance', 'alphabetical'] as const;
-const FOLIO_PLACEMENT_OPTIONS = ['virtual', 'physical', 'physical-inverted'] as const;
+// The first choice of each list is what an unset option amounts to; picking it clears the option.
+const DOCTYPE_OPTIONS: readonly SelectOption<'' | NonNullable<RenderConfig['doctype']>>[] = [
+  { value: '', label: 'Not set (article)' },
+  { value: 'article', label: 'Article' },
+  { value: 'book', label: 'Book' },
+];
+// The app renders admonitions with font icons when nothing is configured
+// (APP_RENDER_DEFAULT_ATTRIBUTES), so "Not set" is not "no icons" — say which default it lands on, as
+// every other unset option here does. A document that wants the plain text label back opts out with
+// `:icons!:` in its header.
+const ICONS_OPTIONS: readonly SelectOption<'' | NonNullable<RenderConfig['icons']>>[] = [
+  { value: '', label: 'Not set (font icons)' },
+  { value: 'font', label: 'Font icons' },
+  { value: 'image', label: 'Image icons' },
+];
+const MEDIA_OPTIONS: readonly SelectOption<'' | NonNullable<RenderConfig['media']>>[] = [
+  { value: '', label: 'Not set (screen)' },
+  { value: 'screen', label: 'Screen' },
+  { value: 'print', label: 'Print' },
+  { value: 'prepress', label: 'Prepress' },
+];
+const PAGE_LAYOUT_OPTIONS: readonly SelectOption<'' | NonNullable<RenderConfig['pdfPageLayout']>>[] = [
+  { value: '', label: 'Not set' },
+  { value: 'portrait', label: 'Portrait' },
+  { value: 'landscape', label: 'Landscape' },
+];
+const BIBTEX_ORDER_OPTIONS: readonly SelectOption<'' | NonNullable<RenderConfig['bibtexOrder']>>[] = [
+  { value: '', label: 'Not set' },
+  { value: 'appearance', label: 'Order of appearance' },
+  { value: 'alphabetical', label: 'Alphabetical' },
+];
+const FOLIO_PLACEMENT_OPTIONS: readonly SelectOption<'' | NonNullable<RenderConfig['pdfFolioPlacement']>>[] = [
+  { value: '', label: 'Not set' },
+  { value: 'virtual', label: 'Virtual' },
+  { value: 'physical', label: 'Physical' },
+  { value: 'physical-inverted', label: 'Physical, inverted' },
+];
+const PAGE_SIZE_OPTIONS: readonly SelectOption<'' | (typeof PDF_PAGE_SIZES)[number]>[] = [
+  { value: '', label: 'Not set' },
+  ...PDF_PAGE_SIZES.map((size) => ({ value: size, label: size })),
+];
+const PACKAGING_OPTIONS: readonly SelectOption<'' | NonNullable<NonNullable<RenderConfig['htmlExport']>['packaging']>>[] = [
+  { value: '', label: 'Not set (one self-contained file)' },
+  { value: 'single-file', label: 'One self-contained file' },
+  { value: 'zip', label: 'Zip with a separate assets folder' },
+];
+const HTML_STYLE_OPTIONS: readonly SelectOption<'' | NonNullable<NonNullable<RenderConfig['htmlExport']>['style']>>[] = [
+  { value: '', label: 'Not set (each person’s own preview style)' },
+  { value: 'asciidocollab', label: 'AsciidoCollab' },
+  { value: 'asciidoctor', label: 'Asciidoctor' },
+];
+const HTML_THEME_OPTIONS: readonly SelectOption<'' | NonNullable<NonNullable<RenderConfig['htmlExport']>['theme']>>[] = [
+  { value: '', label: 'Not set (light)' },
+  { value: 'light', label: 'Always light' },
+  { value: 'dark', label: 'Always dark' },
+  { value: 'auto', label: 'Follow the reader’s system setting' },
+];
 
-/** Return `value` when it is one of `options`, else undefined — narrows a select value without a cast. */
-function pick<T extends string>(value: string, options: readonly T[]): T | undefined {
-  return options.find((option) => option === value);
+/** The levels of a depth setting, after a choice that names the default it falls back to. */
+function levelOptions(defaultLevel: number, levels: readonly number[]): SelectOption[] {
+  return [
+    { value: '', label: `Not set (${defaultLevel})` },
+    ...levels.map((level) => ({ value: String(level), label: String(level) })),
+  ];
 }
+
+const TOC_LEVEL_OPTIONS = levelOptions(2, [1, 2, 3, 4, 5]);
+const SECTION_NUMBER_LEVEL_OPTIONS = levelOptions(3, [0, 1, 2, 3, 4, 5]);
 
 /** Parse a numeric select/input value, dropping the option when it is blank or not a number. */
 function pickNumber(value: string): number | undefined {
@@ -391,7 +443,7 @@ export function RenderConfigSection({ section }: { section: RenderConfigSectionI
 
       {state.canEdit && (
         <div className="flex justify-end">
-          <Button type="button" onClick={() => void state.save()} disabled={state.saving}>
+          <Button type="button" onClick={() => void state.save()} busy={state.saving}>
             {state.saving ? 'Saving…' : 'Save render options'}
           </Button>
         </div>
@@ -422,36 +474,24 @@ function RenderingFields(): React.JSX.Element {
             <FieldLabel htmlFor="rc-doctype" icon={FileType}>
               Document type
             </FieldLabel>
-            <select
+            <Select
               id="rc-doctype"
-              className={SELECT_CLASS}
               value={draft.doctype ?? ''}
-              onChange={(event) => set('doctype', pick(event.target.value, DOCTYPE_OPTIONS))}
-            >
-              <option value="">Not set (article)</option>
-              <option value="article">Article</option>
-              <option value="book">Book</option>
-            </select>
+              options={DOCTYPE_OPTIONS}
+              onChange={(value) => set('doctype', value || undefined)}
+            />
           </div>
 
           <div className="space-y-2">
             <FieldLabel htmlFor="rc-icons" icon={Info}>
               Admonition icons
             </FieldLabel>
-            <select
+            <Select
               id="rc-icons"
-              className={SELECT_CLASS}
               value={draft.icons ?? ''}
-              onChange={(event) => set('icons', pick(event.target.value, ICONS_OPTIONS))}
-            >
-              {/* The app renders admonitions with font icons when nothing is configured
-                  (APP_RENDER_DEFAULT_ATTRIBUTES), so "Not set" is not "no icons" — say which default
-                  it lands on, as every other unset option here does. A document that wants the plain
-                  text label back opts out with `:icons!:` in its header. */}
-              <option value="">Not set (font icons)</option>
-              <option value="font">Font icons</option>
-              <option value="image">Image icons</option>
-            </select>
+              options={ICONS_OPTIONS}
+              onChange={(value) => set('icons', value || undefined)}
+            />
           </div>
         </div>
 
@@ -520,37 +560,23 @@ function RenderingFields(): React.JSX.Element {
             <FieldLabel htmlFor="rc-toclevels" icon={ListTree}>
               Contents depth
             </FieldLabel>
-            <select
+            <Select
               id="rc-toclevels"
-              className={SELECT_CLASS}
               value={draft.toclevels?.toString() ?? ''}
-              onChange={(event) => set('toclevels', pickNumber(event.target.value))}
-            >
-              <option value="">Not set (2)</option>
-              {[1, 2, 3, 4, 5].map((level) => (
-                <option key={level} value={level}>
-                  {level}
-                </option>
-              ))}
-            </select>
+              options={TOC_LEVEL_OPTIONS}
+              onChange={(value) => set('toclevels', pickNumber(value))}
+            />
           </div>
           <div className="space-y-2">
             <FieldLabel htmlFor="rc-sectnumlevels" icon={ListOrdered}>
               Numbering depth
             </FieldLabel>
-            <select
+            <Select
               id="rc-sectnumlevels"
-              className={SELECT_CLASS}
               value={draft.sectnumlevels?.toString() ?? ''}
-              onChange={(event) => set('sectnumlevels', pickNumber(event.target.value))}
-            >
-              <option value="">Not set (3)</option>
-              {[0, 1, 2, 3, 4, 5].map((level) => (
-                <option key={level} value={level}>
-                  {level}
-                </option>
-              ))}
-            </select>
+              options={SECTION_NUMBER_LEVEL_OPTIONS}
+              onChange={(value) => set('sectnumlevels', pickNumber(value))}
+            />
           </div>
         </div>
       </div>
@@ -588,16 +614,12 @@ function RenderingFields(): React.JSX.Element {
             <FieldLabel htmlFor="rc-bibtex-order" icon={SortAsc}>
               Reference order
             </FieldLabel>
-            <select
+            <Select
               id="rc-bibtex-order"
-              className={SELECT_CLASS}
               value={draft.bibtexOrder ?? ''}
-              onChange={(event) => set('bibtexOrder', pick(event.target.value, BIBTEX_ORDER_OPTIONS))}
-            >
-              <option value="">Not set</option>
-              <option value="appearance">Order of appearance</option>
-              <option value="alphabetical">Alphabetical</option>
-            </select>
+              options={BIBTEX_ORDER_OPTIONS}
+              onChange={(value) => set('bibtexOrder', value || undefined)}
+            />
           </div>
         </div>
       </div>
@@ -623,19 +645,10 @@ function RenderingFields(): React.JSX.Element {
                 placeholder="Acme Corp"
                 onChange={(event) => updateRow(index, 'value', event.target.value)}
               />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={`Remove attribute ${index + 1}`}
-                onClick={() => removeRow(index)}
-              >
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
-              </Button>
+              <IconButton size="form" label={`Remove attribute ${index + 1}`} icon={<Trash2 />} onClick={() => removeRow(index)} />
             </div>
           ))}
-          <Button type="button" variant="outline" size="sm" onClick={addRow}>
-            <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
+          <Button variant="outline" icon={<Plus />} onClick={addRow}>
             Add attribute
           </Button>
         </div>
@@ -680,19 +693,13 @@ function HtmlFields(): React.JSX.Element {
           <FieldLabel htmlFor="rc-html-packaging" icon={Package}>
             Export format
           </FieldLabel>
-          <select
+          <Select
             id="rc-html-packaging"
-            className={SELECT_CLASS}
             disabled={disabled}
             value={htmlExport.packaging ?? ''}
-            onChange={(event) =>
-              setHtmlExport({ packaging: pick(event.target.value, HTML_EXPORT_PACKAGINGS) })
-            }
-          >
-            <option value="">Not set (one self-contained file)</option>
-            <option value="single-file">One self-contained file</option>
-            <option value="zip">Zip with a separate assets folder</option>
-          </select>
+            options={PACKAGING_OPTIONS}
+            onChange={(value) => setHtmlExport({ packaging: value || undefined })}
+          />
           <p className="text-xs text-muted-foreground">
             A self-contained file embeds every image, diagram and equation, so it can be forwarded on
             its own and read offline — at the cost of a larger file. A zip keeps images as real files
@@ -708,17 +715,13 @@ function HtmlFields(): React.JSX.Element {
           <FieldLabel htmlFor="rc-html-style" icon={Brush}>
             Style
           </FieldLabel>
-          <select
+          <Select
             id="rc-html-style"
-            className={SELECT_CLASS}
             disabled={disabled}
             value={htmlExport.style ?? ''}
-            onChange={(event) => setHtmlExport({ style: pick(event.target.value, HTML_EXPORT_STYLES) })}
-          >
-            <option value="">Not set (each person&rsquo;s own preview style)</option>
-            <option value="asciidocollab">AsciidoCollab</option>
-            <option value="asciidoctor">Asciidoctor</option>
-          </select>
+            options={HTML_STYLE_OPTIONS}
+            onChange={(value) => setHtmlExport({ style: value || undefined })}
+          />
           <p className="text-xs text-muted-foreground">
             Left unset, an export is dressed in whichever style the person exporting has selected in
             their preview — the style is a reading preference, so nobody is forced out of theirs.
@@ -729,18 +732,13 @@ function HtmlFields(): React.JSX.Element {
           <FieldLabel htmlFor="rc-html-theme" icon={Palette}>
             Colour scheme
           </FieldLabel>
-          <select
+          <Select
             id="rc-html-theme"
-            className={SELECT_CLASS}
             disabled={disabled}
             value={htmlExport.theme ?? ''}
-            onChange={(event) => setHtmlExport({ theme: pick(event.target.value, HTML_EXPORT_THEMES) })}
-          >
-            <option value="">Not set (light)</option>
-            <option value="light">Always light</option>
-            <option value="dark">Always dark</option>
-            <option value="auto">Follow the reader&rsquo;s system setting</option>
-          </select>
+            options={HTML_THEME_OPTIONS}
+            onChange={(value) => setHtmlExport({ theme: value || undefined })}
+          />
           <p className="text-xs text-muted-foreground">
             An exported file has no app around it, so it has to commit to real colours. Light prints
             correctly and is what a recipient expects of a document; dark matches a dark editor but
@@ -789,68 +787,45 @@ function PdfFields(): React.JSX.Element {
             <FieldLabel htmlFor="rc-media" icon={Monitor}>
               Output target
             </FieldLabel>
-            <select
+            <Select
               id="rc-media"
-              className={SELECT_CLASS}
               value={draft.media ?? ''}
-              onChange={(event) => set('media', pick(event.target.value, MEDIA_OPTIONS))}
-            >
-              <option value="">Not set (screen)</option>
-              <option value="screen">Screen</option>
-              <option value="print">Print</option>
-              <option value="prepress">Prepress</option>
-            </select>
+              options={MEDIA_OPTIONS}
+              onChange={(value) => set('media', value || undefined)}
+            />
           </div>
           <div className="space-y-2">
             <FieldLabel htmlFor="rc-page-size" icon={Ruler}>
               Page size
             </FieldLabel>
-            <select
+            <Select
               id="rc-page-size"
-              className={SELECT_CLASS}
               value={draft.pdfPageSize ?? ''}
-              onChange={(event) => set('pdfPageSize', pick(event.target.value, PDF_PAGE_SIZES))}
-            >
-              <option value="">Not set</option>
-              {PDF_PAGE_SIZES.map((size) => (
-                <option key={size} value={size}>
-                  {size}
-                </option>
-              ))}
-            </select>
+              options={PAGE_SIZE_OPTIONS}
+              onChange={(value) => set('pdfPageSize', value || undefined)}
+            />
           </div>
           <div className="space-y-2">
             <FieldLabel htmlFor="rc-page-layout" icon={RectangleHorizontal}>
               Orientation
             </FieldLabel>
-            <select
+            <Select
               id="rc-page-layout"
-              className={SELECT_CLASS}
               value={draft.pdfPageLayout ?? ''}
-              onChange={(event) => set('pdfPageLayout', pick(event.target.value, PAGE_LAYOUT_OPTIONS))}
-            >
-              <option value="">Not set</option>
-              <option value="portrait">Portrait</option>
-              <option value="landscape">Landscape</option>
-            </select>
+              options={PAGE_LAYOUT_OPTIONS}
+              onChange={(value) => set('pdfPageLayout', value || undefined)}
+            />
           </div>
           <div className="space-y-2">
             <FieldLabel htmlFor="rc-folio-placement" icon={RectangleHorizontal}>
               Folio placement
             </FieldLabel>
-            <select
+            <Select
               id="rc-folio-placement"
-              className={SELECT_CLASS}
               value={draft.pdfFolioPlacement ?? ''}
-              onChange={(event) =>
-                set('pdfFolioPlacement', pick(event.target.value, FOLIO_PLACEMENT_OPTIONS))
-              }
-            >
-              <option value="">Not set</option>
-              <option value="virtual">Virtual</option>
-              <option value="physical">Physical</option>
-              <option value="physical-inverted">Physical, inverted</option>
-            </select>
+              options={FOLIO_PLACEMENT_OPTIONS}
+              onChange={(value) => set('pdfFolioPlacement', value || undefined)}
+            />
             <p className="text-xs text-muted-foreground">
               Which page side carries recto/verso furniture. Meaningful with a prepress output target.
             </p>
@@ -898,15 +873,7 @@ function PdfFields(): React.JSX.Element {
                 <span>
                   <code>{folder}</code> — folder not found
                 </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`Remove font directory ${folder}`}
-                  onClick={() => toggleFontDirectory(folder)}
-                >
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                </Button>
+                <IconButton size="form" label={`Remove font directory ${folder}`} icon={<Trash2 />} onClick={() => toggleFontDirectory(folder)} />
               </li>
             ))}
           </ul>
@@ -951,20 +918,16 @@ function ThemeField({
       {filesLoading ? (
         <p className="text-sm text-muted-foreground">Loading theme files…</p>
       ) : (
-        <select
+        <Select
           id="rc-theme"
-          className={SELECT_CLASS}
           value={selected}
-          onChange={(event) => set('pdfTheme', event.target.value)}
-        >
-          <option value="">Automatic (first theme file in the project)</option>
-          {themeFiles.map((path) => (
-            <option key={path} value={path}>
-              {path}
-            </option>
-          ))}
-          {selectionMissing && <option value={selected}>{selected} (missing)</option>}
-        </select>
+          options={[
+            { value: '', label: 'Automatic (first theme file in the project)' },
+            ...themeFiles.map((path) => ({ value: path, label: path })),
+            ...(selectionMissing ? [{ value: selected, label: `${selected} (missing)` }] : []),
+          ]}
+          onChange={(path) => set('pdfTheme', path)}
+        />
       )}
       {!filesLoading && foldersError !== null && (
         <p className="text-sm text-muted-foreground">

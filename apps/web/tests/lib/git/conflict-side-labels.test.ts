@@ -12,7 +12,7 @@ describe('conflictSideLabels', () => {
 
   it('names a paused branch switch\'s sides as the target branch and your moved changes', () => {
     expect(conflictSideLabels('BRANCH_SWITCH', 'feature')).toMatchObject({
-      ours: 'feature — the branch you switched to',
+      ours: 'feature — the branch you are switching to',
       theirs: 'Your changes (uncommitted)',
       oursShort: 'branch',
       theirsShort: 'your changes',
@@ -27,7 +27,7 @@ describe('conflictSideLabels', () => {
       theirsShort: 'incoming',
     });
     expect(conflictSideLabels('BRANCH_SWITCH', undefined)).toMatchObject({
-      ours: 'The branch you switched to',
+      ours: 'The branch you are switching to',
       theirs: 'Your changes (uncommitted)',
     });
     expect(conflictSideLabels(null, 'main')).toEqual(DEFAULT_CONFLICT_SIDE_LABELS);
@@ -51,6 +51,16 @@ describe('conflictSideLabels', () => {
     }
   });
 
+  it('names the whole-file choices apart from the ones for a single conflict, and says which side is the user\'s own', () => {
+    expect(conflictSideLabels('PULL', 'main')).toMatchObject({ allOurs: 'All yours', allTheirs: 'All incoming', ownSide: 'ours' });
+    expect(conflictSideLabels('BRANCH_SWITCH', 'feature')).toMatchObject({
+      allOurs: 'All from the branch',
+      allTheirs: 'All your changes',
+      ownSide: 'theirs',
+    });
+    expect(DEFAULT_CONFLICT_SIDE_LABELS).toMatchObject({ allOurs: 'All ours', allTheirs: 'All theirs', ownSide: 'ours' });
+  });
+
   it('words a paused pull\'s actions and instructions as a pull', () => {
     expect(conflictSideLabels('PULL', 'main')).toMatchObject({
       operation: 'pull',
@@ -68,7 +78,7 @@ describe('conflictSideLabels', () => {
       undoAction: 'Undo switch',
       completeAction: 'Complete switch',
       instructions:
-        'Resolve each conflicting file, then complete the switch. Undo the switch to go back to the branch you were on, with your changes as they were.',
+        'Resolve each conflicting file, then complete the switch. The project stays on its current branch until then. Undo the switch to leave it there, with your changes as they were.',
     });
     expect(JSON.stringify(labels)).not.toMatch(/pull/i);
   });

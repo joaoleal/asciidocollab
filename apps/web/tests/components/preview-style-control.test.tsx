@@ -6,6 +6,7 @@ import {
   PREVIEW_STYLE_DESCRIPTIONS,
   PREVIEW_STYLE_LABELS,
 } from '@/components/preview-style-control';
+import { chosenOption, openOptions } from '../helpers/select';
 
 describe('isPreviewStyleValue', () => {
   test('accepts known tokens', () => {
@@ -76,12 +77,13 @@ describe('PreviewStyleControl', () => {
     }
   });
 
-  test('rounds only the ends of the group, so the middle option is square on both sides', () => {
+  test('rounds only the group as a whole, so no option has corners of its own', () => {
     render(<PreviewStyleControl value="asciidocollab" onChange={jest.fn()} />);
-    expect(screen.getByTestId('preview-style-asciidocollab')).toHaveClass('rounded-l-[5px]');
-    expect(screen.getByTestId('preview-style-asciidoctor')).not.toHaveClass('rounded-r-[5px]');
-    expect(screen.getByTestId('preview-style-asciidoctor')).not.toHaveClass('rounded-l-[5px]');
-    expect(screen.getByTestId('preview-style-print')).toHaveClass('rounded-r-[5px]');
+    // The frame clips its options, which rounds the first and the last one on the outside only.
+    expect(screen.getByRole('group')).toHaveClass('rounded-md', 'overflow-hidden');
+    for (const token of ['asciidocollab', 'asciidoctor', 'print'] as const) {
+      expect(screen.getByTestId(`preview-style-${token}`).className).not.toMatch(/\brounded/);
+    }
   });
 
   test('marks the active option with aria-pressed', () => {
@@ -102,14 +104,26 @@ describe('PreviewStyleControl', () => {
 
   test('applies compact sizing when compact is set', () => {
     render(<PreviewStyleControl value="asciidocollab" onChange={jest.fn()} compact={true} />);
-    expect(screen.getByRole('group')).toHaveClass('h-6');
-    expect(screen.getByTestId('preview-style-asciidocollab')).toHaveClass('text-xs');
+    expect(screen.getByRole('group')).toHaveClass('h-6', 'text-xs');
   });
 
   test('applies regular sizing when compact is not set', () => {
     render(<PreviewStyleControl value="asciidocollab" onChange={jest.fn()} />);
-    expect(screen.getByRole('group')).toHaveClass('h-9');
-    expect(screen.getByTestId('preview-style-asciidocollab')).toHaveClass('text-sm');
+    expect(screen.getByRole('group')).toHaveClass('h-9', 'text-sm');
+  });
+
+  test('offers the same styles with their descriptions in a drop-down where there is little room', () => {
+    const onChange = jest.fn();
+    render(<PreviewStyleControl value="asciidocollab" onChange={onChange} compact narrow />);
+    const select = screen.getByRole('combobox', { name: 'Preview style' });
+    expect(chosenOption(select)).toBe('Asciidocollab');
+    const options = openOptions(select);
+    for (const [index, token] of (['asciidocollab', 'asciidoctor', 'print'] as const).entries()) {
+      expect(options[index]).toHaveAccessibleName(PREVIEW_STYLE_LABELS[token]);
+      expect(options[index]).toHaveAccessibleDescription(PREVIEW_STYLE_DESCRIPTIONS[token]);
+    }
+    fireEvent.keyDown(options[2], { key: 'Enter' });
+    expect(onChange).toHaveBeenCalledWith('print');
   });
 
   test('honours a custom aria-label', () => {

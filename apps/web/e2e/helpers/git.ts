@@ -8,9 +8,10 @@ import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
  * Every helper here drives the app the same way a real user would: clicks, typed input, and
  * assertions against what actually renders (visible text, aria-labels, testids, editor content).
  * Nothing in this file talks to `page.request`, the app's own `@/lib/api/*` client, or a `git`
- * binary — an "external collaborator" is simulated with a SECOND project connected to the SAME
- * remote/branch, driven through its own editor in a second browser context (see each spec's
- * `browser.newContext()` usage), never by mutating the remote out-of-band.
+ * binary. An "external collaborator" is either a SECOND project connected to the SAME remote/branch,
+ * driven through its own editor in a second browser context (where that person's side is under test
+ * too), or a plain push with the git CLI (`pushChangesTo` in `demo/teammate.ts`), which takes a
+ * fraction of a second instead of some fifteen.
  *
  * ## Requires a real remote (env-gated, SKIPS rather than fails without it)
  * A handful of these specs (import, connect/initialize, pull, conflicts) need an actual git remote
@@ -134,11 +135,32 @@ export function requireEmptyRemote(label: string): GitTestRemoteConfig {
   return { ...config, remoteUrl: template.replaceAll('{name}', name) };
 }
 
+/**
+ * The remote's URL with its token in it, for a spec that pushes with the git CLI
+ * (`publishFilesTo`/`pushChangesTo`): to set a repository up, or as somebody outside the app.
+ *
+ * @param remote - The repository and its token.
+ * @returns The URL to push to.
+ */
+export function authedRemoteUrl(remote: GitTestRemoteConfig): string {
+  const url = new URL(remote.remoteUrl);
+  // Any username does where the token alone counts; Bitbucket's repository tokens expect this one.
+  url.username = remote.accountUsername || 'x-token-auth';
+  url.password = remote.token;
+  return url.href;
+}
+
 // ─── Provider select + token type (shared by the import/connect/initialize dialogs) ──────────────
 
-/** Picks `provider` in a dialog's "Provider" select. */
-async function selectProviderInDialog(dialog: Locator, provider: GitProvider): Promise<void> {
-  await dialog.getByRole('combobox', { name: 'Provider', exact: true }).selectOption(provider);
+/**
+ * Picks `provider` in a dialog's "Provider" select.
+ *
+ * @param dialog - The open dialog.
+ * @param provider - The provider to pick.
+ */
+export async function selectProviderInDialog(dialog: Locator, provider: GitProvider): Promise<void> {
+  await dialog.getByRole('combobox', { name: 'Provider', exact: true }).click();
+  await dialog.page().getByRole('option', { name: GIT_PROVIDER_DESCRIPTORS[provider].label, exact: true }).click();
 }
 
 /**
@@ -188,7 +210,7 @@ export async function createProjectViaUi(page: Page, name: string): Promise<stri
 
 /**
  * Creates a file at the project root through the file tree's root "actions" menu (`New File` →
- * fill the dialog's name input → `Confirm`), and waits for the corresponding
+ * fill the dialog's name input → `Create`), and waits for the corresponding
  * `tree-node-<fileName>` node to appear. Must be called with the page already on a project's
  * editor route (e.g. straight after {@link createProjectViaUi}, which lands there).
  */
@@ -199,7 +221,7 @@ export async function createFileViaUi(page: Page, fileName: string): Promise<voi
   const dialog = page.getByRole('dialog').filter({ has: page.getByText('New File', { exact: true }) });
   await expect(dialog.getByText('New File', { exact: true })).toBeVisible({ timeout: 10_000 });
   await dialog.locator('input').fill(fileName);
-  await dialog.getByRole('button', { name: 'Confirm' }).click();
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(dialog).toBeHidden({ timeout: 10_000 });
 
   await expect(page.getByTestId(`tree-node-${fileName}`)).toBeVisible({ timeout: 10_000 });
@@ -368,7 +390,7 @@ export async function commitViaUi(page: Page, message: string): Promise<void> {
   await expect(async () => {
     // Commit stays disabled until the live status shows a change, so this also waits out the
     // write-back that turns the edit into one.
-    await clickGitAction(page, 'Commit…', { timeout: 10_000 });
+    await clickGitAction(page, 'Commit', { timeout: 10_000 });
     const dialog = commitDialogLocator(page);
     await expect(dialog.getByText('Commit changes')).toBeVisible({ timeout: 10_000 });
     try {
@@ -407,7 +429,7 @@ export async function pushViaUi(page: Page): Promise<void> {
  * Clicks the status bar's Pull button (aria-label `behind by N — pull available`), then works
  * through `PullDialog`: optionally asserts the "what pulling does to open documents" warning is
  * shown (pass `expectAffectsOpenFiles: true` for a spec that keeps the document
- * open across the pull), then confirms with `Pull anyway` — there is no separate two-step confirm;
+ * open across the pull), then confirms with `Pull` — there is no separate two-step confirm;
  * the warning plus that one button IS the confirmation.
  *
  * The Pull button now surfaces ON ITS OWN once the collaborator has pushed: the git-worker's
@@ -432,14 +454,14 @@ export async function pullViaUi(page: Page, options: { expectAffectsOpenFiles?: 
     });
   }
 
-  await dialog.getByRole('button', { name: 'Pull anyway' }).click();
+  await dialog.getByRole('button', { name: 'Pull', exact: true }).click();
   await expect(dialog).toBeHidden({ timeout: 15_000 });
 }
 
 // ─── Branches ─────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * Opens the branch switcher and creates a new branch from the current tip via `New branch…` →
+ * Opens the branch switcher and creates a new branch from the current tip via `New branch` →
  * fill `Branch name` → `Create branch`. By default the dialog's "Switch to the new branch" option
  * stays ticked (matching `BranchSwitcher`'s own default), so the creation is followed by a switch
  * to the new branch — including clicking through its confirm warning when one appears, exactly as
@@ -453,7 +475,7 @@ export async function createBranchViaUi(
 ): Promise<void> {
   const switchTo = options.switchTo ?? true;
   await page.getByRole('button', { name: 'Switch branch' }).click();
-  await page.getByRole('menuitem', { name: 'New branch…', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'New branch', exact: true }).click();
 
   const dialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'New branch' }) });
   await expect(dialog.getByRole('heading', { name: 'New branch' })).toBeVisible({ timeout: 10_000 });
@@ -467,16 +489,16 @@ export async function createBranchViaUi(
 
 /**
  * Clicks through the `BranchSwitchDialog` confirm warning when it appears. One warning covers every
- * condition the server asked about (open files and/or uncommitted changes), and its single "Switch
- * anyway" acknowledges them all. The refusal is a git-worker round trip, so this waits for EITHER
+ * condition the server asked about (open files and/or uncommitted changes), and its single
+ * "Switch" acknowledges them all. The refusal is a git-worker round trip, so this waits for EITHER
  * the warning or the header already naming `branchName` (a switch that needed no confirmation)
  * rather than guessing a fixed window.
  */
 async function confirmBranchSwitchIfAsked(page: Page, branchName: string): Promise<void> {
-  const confirmButton = page.getByRole('button', { name: 'Switch anyway' });
+  const confirmButton = page.getByRole('button', { name: 'Switch', exact: true });
   const confirmDialog = page
     .getByRole('dialog')
-    .filter({ has: page.getByRole('button', { name: /^(Switch anyway|Switching…)$/ }) });
+    .filter({ has: page.getByRole('button', { name: /^(Switch|Switching…)$/ }) });
   const escaped = branchName.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
   const alreadySwitched = page
     .getByRole('button', { name: 'Switch branch' })
@@ -512,7 +534,7 @@ async function confirmBranchSwitchIfAsked(page: Page, branchName: string): Promi
 /**
  * Opens the branch switcher dropdown and clicks the named branch, then — when the resulting
  * `BranchSwitchDialog` refusal-confirm appears (open files and/or uncommitted changes, worded
- * "Switch anyway") — clicks through it. Leaves the dropdown closed either way. The branch switcher
+ * "Switch") — clicks through it. Leaves the dropdown closed either way. The branch switcher
  * and its confirm dialog have no testids, so this locates purely by role/label.
  */
 export async function switchBranchViaUi(page: Page, branchName: string): Promise<void> {
@@ -551,11 +573,14 @@ async function conflictFileDetails(panel: Locator, filePath: string): Promise<Lo
 
 /** Resolves `filePath` with the right ("theirs") side for the whole file. */
 export async function takeTheirsViaUi(panel: Locator, filePath: string): Promise<void> {
-  // Both whole-file choices sit in the file's "Whole file" menu. The choice is named after the pane
-  // ("Use incoming …"), which varies by operation; its tooltip names the side.
+  // Both whole-file choices are buttons, the left side's first. They are named after the pane ("All
+  // incoming"), which varies by operation, so the right side's is found by its place.
   const details = await conflictFileDetails(panel, filePath);
-  await details.getByRole('button', { name: 'Whole file' }).click();
-  await panel.page().getByRole('menuitem').and(panel.page().getByTitle(/\(the right side\)$/)).click();
+  await details
+    .getByRole('group', { name: 'Whole file' })
+    .getByRole('button', { name: /^All / })
+    .nth(1)
+    .click();
 }
 
 /** Waits for `Complete` to become enabled (every file resolved), clicks it, and waits for the panel to close. */

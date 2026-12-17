@@ -1,7 +1,7 @@
 import React from 'react';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { AsciiDocPreview } from '@/components/asciidoc-preview';
 import { PREVIEW_STYLE_VALUES } from '@asciidocollab/primitives';
 import { PREVIEW_STYLE_DESCRIPTIONS } from '@/components/preview-style-control';
@@ -11,6 +11,8 @@ jest.mock('@/components/math/render-math', () => ({ renderMath: jest.fn(() => Pr
 
 import { useAsciidocPreview } from '@/hooks/use-asciidoc-preview';
 import { commitToPreviewOutput, previewHookResult } from '../helpers/preview-panel';
+import { tooltipOf } from '../helpers/tooltip';
+import { chosenOption, pickOption } from '../helpers/select';
 
 const mockUsePreview = useAsciidocPreview as jest.Mock;
 
@@ -66,13 +68,12 @@ describe('the Print style is operable without a mouse', () => {
     // A `div` with a click handler looks identical and is reachable by no keyboard at all. Asserting
     // the element TYPE is what makes "operable without a mouse" a property of the markup rather than
     // of a test that happened to send the right events.
-    for (const id of ['print-zoom-out', 'print-zoom-in', 'preview-style-print']) {
+    for (const id of ['print-zoom-out', 'print-zoom-in', 'print-zoom-preset', 'preview-style-print']) {
       const control = screen.getByTestId(id);
       expect(control.tagName).toBe('BUTTON');
       expect(control).not.toHaveAttribute('tabindex', '-1');
       expect(control).not.toBeDisabled();
     }
-    expect(screen.getByTestId('print-zoom-preset').tagName).toBe('SELECT');
   });
 
   test('each control can be operated, and the page responds', () => {
@@ -81,8 +82,8 @@ describe('the Print style is operable without a mouse', () => {
     preset.focus();
     expect(document.activeElement).toBe(preset);
 
-    fireEvent.change(preset, { target: { value: '2' } });
-    expect((preset as HTMLSelectElement).value).toBe('2');
+    pickOption(preset, '200%');
+    expect(chosenOption(preset)).toBe('200%');
     expect(Number.parseFloat(screen.getByTestId('print-page-viewport').style.width)).toBeGreaterThan(
       900,
     );
@@ -137,7 +138,7 @@ describe('what the interface says about what this preview is', () => {
     renderPrintPreview();
     const option = screen.getByTestId('preview-style-print');
     expect(option).toHaveAttribute('aria-description', PREVIEW_STYLE_DESCRIPTIONS.print);
-    expect(option).toHaveAttribute('title', PREVIEW_STYLE_DESCRIPTIONS.print);
+    expect(tooltipOf(option)).toBe(PREVIEW_STYLE_DESCRIPTIONS.print);
   });
 
   test('the other styles say nothing of the sort, because it is not true of them', () => {
@@ -153,7 +154,7 @@ describe('what the interface says about what this preview is', () => {
     // markup with a strip across the page under some other name, which is the thing being ruled out.
     //
     // What is asserted instead is the property itself. The sentence is carried where a reader can ask
-    // for it — an `aria-description` and a `title` on the style control, both checked above — and the
+    // for it — an `aria-description` and a tooltip on the style control, both checked above — and the
     // page shows none of it: no element anywhere in the preview has the claim as its own text.
     const shown = [...container.querySelectorAll('*')].filter((element) =>
       [...element.childNodes].some(

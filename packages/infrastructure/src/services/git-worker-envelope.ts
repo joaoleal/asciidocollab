@@ -1,5 +1,7 @@
 /** @file The git-worker's response-envelope contract and its transport-level decoding. */
 
+import { parseChangesSinceOperation, type ChangesSinceOperationDto } from '@asciidocollab/shared';
+
 /**
  * A NON-domain failure of the transport itself: a non-200 HTTP response (401 bad/missing secret,
  * 400 malformed body, 413 oversize, 500 unexpected worker error), a network/timeout error, or a
@@ -22,13 +24,14 @@ export class GitWorkerTransportError extends Error {
 /**
  * The worker's own response envelope, reflected as-is: a domain success carries `data`; a domain
  * refusal carries the domain error's stable `name` (plus `path` for a `LiveContentFlushFailedError`,
- * and `hookMessage` — the hook's sanitized first output line — for a `CommitHookRejectedError`).
+ * `hookMessage` — the hook's sanitized first output line — for a `CommitHookRejectedError`, and
+ * `since` — what an undo would lose — for a `ChangedSinceOperationError`).
  * This is NOT thrown — a domain refusal is a normal outcome the caller inspects via `.ok`. Contrast
  * with {@link GitWorkerTransportError}, which IS thrown, for a transport-level failure.
  */
 export type GitWorkerResult<T> =
   | { ok: true; data: T }
-  | { ok: false; error: string; path?: string; hookMessage?: string };
+  | { ok: false; error: string; path?: string; hookMessage?: string; since?: ChangesSinceOperationDto };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -57,10 +60,12 @@ export function parseEnvelope<T>(body: unknown): GitWorkerResult<T> {
   if (typeof body.error !== 'string') {
     throw new GitWorkerTransportError('git-worker response was not a recognised envelope');
   }
+  const since = parseChangesSinceOperation(body.since);
   return {
     ok: false,
     error: body.error,
     ...(typeof body.path === 'string' ? { path: body.path } : {}),
     ...(typeof body.hookMessage === 'string' ? { hookMessage: body.hookMessage } : {}),
+    ...(since === null ? {} : { since }),
   };
 }

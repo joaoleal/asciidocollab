@@ -4,9 +4,11 @@
  * Loads and persists a project's render configuration. The loaded config feeds the composition root's
  * attribute seam (so both the HTML preview and the PDF export honour it) and the project-settings UI.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useSharedProjectRead } from '@/hooks/use-shared-project-read';
 import { renderConfigApi } from '@/lib/api/render-config';
 import { ApiError } from '@/lib/api/transport';
+import { SharedProjectRead } from '@/lib/shared-project-read';
 import type { RenderConfig } from '@asciidocollab/shared';
 
 /** The state and actions exposed for a project's render configuration. */
@@ -40,54 +42,33 @@ export interface UseProjectRenderConfig {
 
 const EMPTY: RenderConfig = {};
 
-/** React hook over the project render-config API. */
-export function useProjectRenderConfig(projectId: string): UseProjectRenderConfig {
-  const [config, setConfig] = useState<RenderConfig>(EMPTY);
-  const [loading, setLoading] = useState(true);
-  const [loaded, setLoaded] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+/** Read once for everything on the page that uses it, and again when a page is opened. */
+const sharedRenderConfig = new SharedProjectRead(async (projectId: string) => {
+  const response = await renderConfigApi.get(projectId);
+  return response.data;
+});
 
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    // Cleared for the new project: leaving it set would let an editor seed its draft from the
-    // PREVIOUS project's configuration while this one's fetch is still in flight.
-    setLoaded(false);
-    setError(null);
-    renderConfigApi
-      .get(projectId)
-      .then((response) => {
-        if (active) {
-          setConfig(response.data);
-          setLoaded(true);
-        }
-      })
-      .catch((error_: unknown) => {
-        if (active) {
-          setError(error_ instanceof ApiError ? error_.message : 'Failed to load render configuration.');
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [projectId]);
+/** The message of a refusal the server explained, or `fallback`. */
+function messageOf(failure: unknown, fallback: string): string {
+  return failure instanceof ApiError ? failure.message : fallback;
+}
+
+/** React hook over the project render-config API. All components using it share one request. */
+export function useProjectRenderConfig(projectId: string): UseProjectRenderConfig {
+  const { value, loading, failure } = useSharedProjectRead(sharedRenderConfig, projectId);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const save = useCallback(
     async (next: RenderConfig): Promise<boolean> => {
       setSaving(true);
-      setError(null);
+      setSaveError(null);
       try {
         const response = await renderConfigApi.save(projectId, next);
-        setConfig(response.data);
+        sharedRenderConfig.adopt(projectId, response.data);
         return true;
       } catch (error_) {
-        setError(error_ instanceof ApiError ? error_.message : 'Failed to save render configuration.');
+        setSaveError(messageOf(error_, 'Failed to save render configuration.'));
         return false;
       } finally {
         setSaving(false);
@@ -96,5 +77,6 @@ export function useProjectRenderConfig(projectId: string): UseProjectRenderConfi
     [projectId],
   );
 
-  return { config, loading, loaded, saving, error, save };
+  const loadError = failure === null ? null : messageOf(failure, 'Failed to load render configuration.');
+  return { config: value ?? EMPTY, loading, loaded: value !== null, saving, error: saveError ?? loadError, save };
 }

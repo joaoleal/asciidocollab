@@ -1,4 +1,5 @@
 'use client';
+import { IconButton } from '@/components/ui/button';
 import { useEffect } from 'react';
 import { CheckCircle2, XCircle, Loader2, X } from 'lucide-react';
 import { Progress } from '@/components/ui/progress';
@@ -31,13 +32,7 @@ export function UploadProgressPanel({ progress, onDismiss }: Properties) {
       <div className="flex items-center justify-between mb-2">
         <span className="text-sm font-medium">{doneCount} / {total} files</span>
         {hasError && (
-          <button
-            onClick={onDismiss}
-            className="text-muted-foreground hover:text-foreground"
-            aria-label="Close"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <IconButton size="compact" label="Close" icon={<X />} onClick={onDismiss} />
         )}
       </div>
 

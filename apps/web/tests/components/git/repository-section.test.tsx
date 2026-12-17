@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { RepositorySection } from '@/components/git/repository-section';
 import { ApiError } from '@/lib/api/transport';
+import { pickOption } from '../../helpers/select';
 
 const mockConnectRepository = jest.fn();
 const mockInitializeRepository = jest.fn();
@@ -291,7 +292,7 @@ describe('RepositorySection — guided OAuth connect', () => {
     fireEvent.click(screen.getByRole('button', { name: /connect to a remote/i }));
     await screen.findByRole('button', { name: /connect with github/i });
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Provider' }), { target: { value: 'gitlab' } });
+    pickOption(screen.getByRole('combobox', { name: 'Provider' }), 'GitLab');
 
     expect(screen.queryByRole('button', { name: /connect with/i })).not.toBeInTheDocument();
   });

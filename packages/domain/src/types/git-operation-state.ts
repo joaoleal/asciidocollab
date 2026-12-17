@@ -8,6 +8,9 @@
  *              └───────▶ ABORTED  (user cancel / live-flush failure)
  * ```
  *
+ * A queued `FETCH` can also go straight to `ABORTED`: a member's own action withdraws a background
+ * refresh that no worker has got round to.
+ *
  * `QUEUED`, `RUNNING`, and `AWAITING_CONFLICT` are the **active** states: at most
  * one operation may be active for a given project at a time (the single-flight
  * guard). The remaining states are terminal.

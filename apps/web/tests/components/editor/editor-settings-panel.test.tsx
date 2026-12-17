@@ -1,16 +1,18 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { EditorSettingsPanel } from '@/components/editor/editor-settings-panel';
 
 let capturedOnValueChange: ((v: string) => void) | undefined;
+let capturedOnOpenChange: ((open: boolean) => void) | undefined;
 
 jest.mock('@radix-ui/react-select', () => ({
-  Root: ({ children, value, onValueChange }: { children: React.ReactNode; onValueChange?: (v: string) => void; value: string }) => {
+  Root: ({ children, value, onValueChange, onOpenChange }: { children: React.ReactNode; onValueChange?: (v: string) => void; onOpenChange?: (open: boolean) => void; value: string }) => {
     capturedOnValueChange = onValueChange;
+    capturedOnOpenChange = onOpenChange;
     return <div data-testid="select-root" data-value={value}>{children}</div>;
   },
   Trigger: ({ children }: { children: React.ReactNode }) =>
-    <button data-testid="select-trigger">{children}</button>,
+    <button data-testid="select-trigger" onClick={() => capturedOnOpenChange?.(true)}>{children}</button>,
   Value: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
   Content: ({ children }: { children: React.ReactNode }) => <div data-testid="select-content">{children}</div>,
   Item: ({ children, value }: { children: React.ReactNode; value: string }) =>
@@ -78,8 +80,10 @@ describe('EditorSettingsPanel', () => {
         setTheme={mockSetTheme}
       />
     );
-    expect(screen.getByText(/default/i)).toBeInTheDocument();
-    expect(screen.getByText(/high.contrast/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('select-trigger'));
+    const options = within(screen.getByTestId('select-content'));
+    expect(options.getByText(/default/i)).toBeInTheDocument();
+    expect(options.getByText(/high.contrast/i)).toBeInTheDocument();
   });
 
   test('all controls are keyboard-accessible', () => {
@@ -132,6 +136,7 @@ describe('EditorSettingsPanel', () => {
         setTheme={mockSetTheme}
       />
     );
+    fireEvent.click(screen.getByTestId('select-trigger'));
     fireEvent.click(screen.getByTestId('select-item-dracula'));
     expect(mockSetTheme).toHaveBeenCalledWith('dracula');
   });

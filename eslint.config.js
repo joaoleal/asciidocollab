@@ -185,6 +185,56 @@ module.exports = tseslint.config(
     },
   },
 
+  // One look and one behaviour for every control of the web app: buttons, dialogs, menus, selects and
+  // tooltips come from `components/ui`, which fixes their sizes, cues and accessibility. Everything
+  // here has a counterpart there; the message names it. There is no exception list, and none should be
+  // added: extend the component in `components/ui` instead. Tested by
+  // `apps/web/tests/lint/ui-consistency-rules.test.ts`.
+  {
+    files: ['apps/web/src/**/*.tsx', 'src/**/*.tsx'],
+    ignores: ['**/components/ui/**'],
+    rules: {
+      'no-restricted-syntax': ['error',
+        {
+          selector: 'JSXOpeningElement[name.name="button"]',
+          message:
+            'Use Button or IconButton (@/components/ui/button), SegmentedControl for a choice between a few options, or Pressable for a whole row or card.',
+        },
+        {
+          selector: 'JSXOpeningElement[name.name="select"]',
+          message: 'Use Select (@/components/ui/select). An empty value is allowed for a "Not set" choice.',
+        },
+        {
+          selector: 'JSXOpeningElement[name.name=/^(Button|IconButton)$/] > JSXAttribute[name.name=/^(className|style)$/]',
+          message: 'A button takes its size and spacing from `size` and `layout`, so that all buttons match. Do not style it.',
+        },
+        {
+          selector: 'JSXOpeningElement[name.name=/^(Button|IconButton)$/] > JSXAttribute[name.name="title"]',
+          message: 'Use the `tooltip` prop: a native title is a second tooltip, and the keyboard never reaches it.',
+        },
+        {
+          selector: 'JSXOpeningElement[name.name=/^(Button|IconButton)$/] > JSXAttribute[name.name="disabled"]',
+          message: 'Use `disabledReason`, which disables the button and says why, or `busy` while its own action runs.',
+        },
+        {
+          selector: 'JSXAttribute[name.name="role"][value.value=/^(alert)?dialog$/]',
+          message: 'Use AppDialog (@/components/ui/app-dialog), the one dialog shell.',
+        },
+      ],
+      'no-restricted-imports': ['error', {
+        paths: [
+          ...['@radix-ui/react-dialog', '@radix-ui/react-alert-dialog'].map((name) => ({
+            name,
+            message: 'Use AppDialog (@/components/ui/app-dialog), or ConfirmationDialog for a yes/no question.',
+          })),
+          { name: '@radix-ui/react-tooltip', message: 'Use the `tooltip` prop of a button, or Tooltip (@/components/ui/tooltip).' },
+          { name: '@radix-ui/react-dropdown-menu', message: 'Use DropdownMenu (@/components/ui/dropdown-menu).' },
+          { name: '@radix-ui/react-select', message: 'Use Select (@/components/ui/select).' },
+        ],
+      }],
+    },
+  },
+
   {
     files: ['**/*.test.ts', '**/*.test.tsx', '**/*.spec.ts', '**/tests/**/*.ts', '**/e2e/**/*.ts'],
     rules: {

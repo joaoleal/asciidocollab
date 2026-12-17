@@ -2,6 +2,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ImportRepositoryDialog } from '@/components/git/import-repository-dialog';
 import { ApiError } from '@/lib/api/transport';
 import { REMOTE_BRANCH_LOOKUP_DEBOUNCE_MS } from '@/hooks/use-remote-branch-lookup';
+import type { GitProvider } from '@asciidocollab/shared';
+import { openOptions, pickOption } from '../../helpers/select';
+import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
 
 /** Placeholder for a deferred handle before its promise executor assigns the real one. */
 const noop = () => undefined;
@@ -47,7 +50,7 @@ function deferred(): { promise: Promise<unknown>; resolve: (value: unknown) => v
 }
 
 const providerSelect = () => screen.getByRole('combobox', { name: 'Provider' });
-const chooseProvider = (provider: string) => fireEvent.change(providerSelect(), { target: { value: provider } });
+const chooseProvider = (provider: GitProvider) => pickOption(providerSelect(), GIT_PROVIDER_DESCRIPTORS[provider].label);
 const remoteUrlField = () => screen.getByLabelText(/remote url/i);
 const tokenField = () => screen.getByLabelText(/^access token$/i);
 const submitButton = () => screen.getByRole('button', { name: /^(Start import|Starting…)$/ });
@@ -76,8 +79,8 @@ afterEach(() => {
 describe('ImportRepositoryDialog form', () => {
   test('defaults to GitHub selected among the four providers', () => {
     renderDialog();
-    expect(providerSelect()).toHaveValue('github');
-    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+    expect(providerSelect()).toHaveTextContent(/^GitHub$/);
+    expect(openOptions(providerSelect()).map((option) => option.textContent)).toEqual([
       'GitHub',
       'GitLab',
       'Bitbucket Cloud',
@@ -102,7 +105,7 @@ describe('ImportRepositoryDialog form', () => {
   test('switching provider selects it', () => {
     renderDialog();
     chooseProvider('gitlab');
-    expect(providerSelect()).toHaveValue('gitlab');
+    expect(providerSelect()).toHaveTextContent(/^GitLab$/);
   });
 
   test('offers a provider this server turned off only as a disabled option saying why', async () => {
@@ -110,7 +113,10 @@ describe('ImportRepositoryDialog form', () => {
       providers: [{ provider: 'bitbucket-datacenter', available: false, reason: 'datacenter_servers_disabled' }],
     });
     renderDialog();
-    expect(await screen.findByRole('option', { name: 'Bitbucket Data Center (turned off on this server)' })).toBeDisabled();
+    await waitFor(() => expect(mockGetGitProviders).toHaveBeenCalled());
+    await act(async () => {});
+    openOptions(providerSelect());
+    expect(screen.getByRole('option', { name: 'Bitbucket Data Center (turned off on this server)' })).toBeDisabled();
   });
 });
 
@@ -465,7 +471,7 @@ describe('ImportRepositoryDialog retry after a failed import', () => {
     await failPolledOperation('repository_unreachable');
 
     await screen.findByRole('alert');
-    expect(providerSelect()).toHaveValue('gitlab');
+    expect(providerSelect()).toHaveTextContent(/^GitLab$/);
     expect(remoteUrlField()).toHaveValue('https://github.com/acme/handbook.git');
     expect(screen.getByLabelText(/branch/i)).toHaveValue('develop');
   });
@@ -707,7 +713,7 @@ describe('ImportRepositoryDialog token pre-check gate', () => {
 
     expect(submitButton()).toBeDisabled();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(providerSelect()).toHaveValue('github');
+    expect(providerSelect()).toHaveTextContent(/^GitHub$/);
     expect(remoteUrlField()).toHaveValue('https://github.com/acme/handbook.git');
     expect(tokenField()).toHaveValue('ghp_super_secret_token');
     expect(screen.getByLabelText(/branch/i)).toHaveValue('release');
@@ -808,7 +814,7 @@ describe('ImportRepositoryDialog Bitbucket Cloud and Data Center', () => {
   test('imports from Data Center with the username behind a personal token', async () => {
     renderDialog();
     fireEvent.change(remoteUrlField(), { target: { value: DATA_CENTER_URL } });
-    expect(providerSelect()).toHaveValue('bitbucket-datacenter');
+    expect(providerSelect()).toHaveTextContent(/^Bitbucket Data Center$/);
     expect(remoteUrlField()).toHaveAttribute('placeholder', expect.stringContaining('/scm/'));
 
     fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'dc_secret' } });
@@ -889,7 +895,7 @@ describe('ImportRepositoryDialog Bitbucket Cloud and Data Center', () => {
   test('imports from Bitbucket Cloud, detected from the URL, without asking for a username', async () => {
     renderDialog();
     fireEvent.change(remoteUrlField(), { target: { value: 'https://bitbucket.org/workspace/repo.git' } });
-    expect(providerSelect()).toHaveValue('bitbucket');
+    expect(providerSelect()).toHaveTextContent(/^Bitbucket Cloud$/);
     expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /bitbucket cloud/i })).toHaveAttribute(
       'href',
@@ -914,7 +920,7 @@ describe('ImportRepositoryDialog Bitbucket Cloud and Data Center', () => {
     chooseProvider('gitlab');
     fireEvent.change(remoteUrlField(), { target: { value: DATA_CENTER_URL } });
 
-    expect(providerSelect()).toHaveValue('gitlab');
+    expect(providerSelect()).toHaveTextContent(/^GitLab$/);
   });
 
   test('looks the branches up with the selected provider', async () => {

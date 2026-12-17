@@ -39,7 +39,7 @@ export interface GitOperationTransitionInput {
  * `GitOperationRepository` implementation (the in-memory fake and the Prisma adapter) validates
  * against, so the three stay in sync.
  *
- * `QUEUED` has no outgoing edges here (its only move, to `RUNNING`, is `claimNextQueued`'s), and no
+ * `QUEUED` has no outgoing edges here (its move to `RUNNING` is `claimNextQueued`'s), and no
  * state transitions out of a terminal one (`SUCCEEDED`/`FAILED`/`ABORTED`).
  */
 export const GIT_OPERATION_LEGAL_TRANSITIONS: Readonly<Record<GitOperationState, readonly GitOperationTransitionTarget[]>> = {
@@ -240,7 +240,8 @@ export interface GitOperationRepository {
   ): Promise<GitOperation[]>;
 
   /**
-   * Records a new conflicting file discovered during an operation.
+   * Records a file an operation needs a decision for. One already recorded for the same path is
+   * re-opened instead: its resolution is dropped, because it was made for other content.
    *
    * @param input - The conflict to record.
    * @returns The persisted, unresolved conflict.

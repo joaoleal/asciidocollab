@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { ProjectEditorLayout } from '@/app/(dashboard)/dashboard/projects/[id]/project-editor-layout';
+import { tooltipOf } from '../../../../helpers/tooltip';
 
 // Coverage suite for the layout's repository chrome: the header's git controls, the outcome banners
 // each git flow publishes, the dialogs those controls open, and the refresh fan-out a commit triggers.
@@ -104,7 +105,7 @@ jest.mock('@/hooks/use-branches', () => ({
 
 // The edit-driven auto-refresh has its own suite; stubbed here so it cannot claim the layout's own
 // project-event subscription (the event-stream mock keeps only the most recent handlers).
-jest.mock('@/hooks/use-git-auto-refresh', () => ({ useGitAutoRefresh: () => undefined }));
+jest.mock('@/hooks/use-git-auto-refresh', () => ({ useGitAutoRefresh: () => false }));
 
 const mockCheckForUpdates = jest.fn();
 let mockRemoteRefreshMessage: { tone: string; text: string } | null = null;
@@ -193,10 +194,8 @@ jest.mock('@/components/git/history-panel-with-diff', () => ({
   HistoryPanelWithDiff: ({ open }: { open: boolean }) => (open ? <div data-testid="history-panel" /> : null),
 }));
 jest.mock('@/components/git/discard-dialog', () => ({
-  DiscardDialog: ({ open, paths, onDone }: {
-    open: boolean; paths: readonly string[]; onDone: () => void;
-  }) => (open ? (
-    <div data-testid="discard-dialog" data-paths={paths.join('|')}>
+  DiscardDialog: ({ open, onDone }: { open: boolean; onDone: () => void }) => (open ? (
+    <div data-testid="discard-dialog">
       <button onClick={onDone}>discard done</button>
     </div>
   ) : null),
@@ -364,7 +363,7 @@ describe('ProjectEditorLayout — repository chrome', () => {
     expect(screen.getByTestId('conflict-panel')).toBeInTheDocument();
   });
 
-  test('offers a discard control listing every unstaged and untracked path', () => {
+  test('offers a discard control while there are unstaged or untracked changes', () => {
     mockGitConnected = true;
     mockGitStatus = {
       syncStatus: 'CLEAN',
@@ -373,7 +372,7 @@ describe('ProjectEditorLayout — repository chrome', () => {
     };
     render(<ProjectEditorLayout {...defaultProps} />);
     fireEvent.click(screen.getByRole('button', { name: 'open discard' }));
-    expect(screen.getByTestId('discard-dialog')).toHaveAttribute('data-paths', 'a.adoc|b.adoc');
+    expect(screen.getByTestId('discard-dialog')).toBeInTheDocument();
   });
 
   test('a finished discard refreshes the badges, the status and the ahead/behind counts', () => {
@@ -502,8 +501,8 @@ describe('ProjectEditorLayout — the git cluster offers only what applies', () 
 
   test('collapses Settings and Members to named, tooltipped links', () => {
     render(<ProjectEditorLayout {...defaultProps} />);
-    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('title', 'Settings');
-    expect(screen.getByRole('link', { name: 'Members' })).toHaveAttribute('title', 'Members');
+    expect(tooltipOf(screen.getByRole('link', { name: 'Settings' }))).toBe('Settings');
+    expect(tooltipOf(screen.getByRole('link', { name: 'Members' }))).toBe('Members');
   });
 });
 

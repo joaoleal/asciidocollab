@@ -8,8 +8,9 @@
  * credential. The project's files are left as they are.
  */
 import { useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Link2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Tooltip } from '@/components/ui/tooltip';
 import { reattachRepository } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
 
@@ -74,12 +75,12 @@ export function ReattachRepositoryNotice({ projectId, canReattach, onReattached 
       <span>Repository needs to be re-attached</span>
       {canReattach ? (
         <Button
-          type="button"
-          variant="link"
-          size="sm"
-          className="h-auto shrink-0 p-0 text-sm"
+          size="toolbar"
+          variant="outline"
+          icon={<Link2 />}
+          busy={pending}
           onClick={() => void reattach()}
-          disabled={pending}
+          tooltip="Connects the project's files to the repository again. The files stay as they are."
         >
           {pending ? 'Re-attaching…' : 'Re-attach'}
         </Button>
@@ -87,9 +88,11 @@ export function ReattachRepositoryNotice({ projectId, canReattach, onReattached 
         <span className="text-muted-foreground">Ask an editor to re-attach it.</span>
       )}
       {failure !== null && (
-        <span role="alert" className="truncate text-destructive" title={failure}>
-          {failure}
-        </span>
+        <Tooltip content={failure}>
+          <span role="alert" className="truncate text-destructive">
+            {failure}
+          </span>
+        </Tooltip>
       )}
     </span>
   );

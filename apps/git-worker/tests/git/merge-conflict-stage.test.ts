@@ -282,11 +282,14 @@ describe('RealGitCommandRunner.merge (modify/delete conflict capture)', () => {
 });
 
 describe('RealGitCommandRunner.resolveMerge (modify/delete conflict resolution)', () => {
-  it('accepts the deletion — resolving "ours" via git rm — leaving no unmerged path and no file', async () => {
+  it('accepts the deletion — resolving "ours" — leaving no unmerged path and no file', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440302');
     const { storageRoot, cwd } = await setupModifyDeleteConflict(projectId.value);
     const store = await createTemporaryConflictStageStore();
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, store);
+
+    const paused = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
+    expect(paused).toMatchObject({ success: true, value: { status: 'conflicted' } });
 
     const result = await runner.resolveMerge(projectId, {
       author: COMMIT_AUTHOR,
@@ -304,11 +307,14 @@ describe('RealGitCommandRunner.resolveMerge (modify/delete conflict resolution)'
     expect(await readUnmergedIndex(cwd)).toBe('');
   });
 
-  it('keeps the modified side — resolving "theirs" via checkout — restoring the file content', async () => {
+  it('keeps the modified side — resolving "theirs" — restoring the file content', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440303');
     const { storageRoot, cwd } = await setupModifyDeleteConflict(projectId.value);
     const store = await createTemporaryConflictStageStore();
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, store);
+
+    const paused = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
+    expect(paused).toMatchObject({ success: true, value: { status: 'conflicted' } });
 
     const result = await runner.resolveMerge(projectId, {
       author: COMMIT_AUTHOR,

@@ -1,4 +1,5 @@
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
+import type { ChangedSinceOperationError } from '../../../src/errors/git/changed-since-operation';
 import { GitCommandFailedError } from '../../../src/errors/git/git-command-failed';
 import { WorkingTreeMissingError } from '../../../src/errors/git/working-tree-missing';
 import { RepositoryUnreachableError } from '../../../src/errors/git/repository-unreachable';
@@ -25,6 +26,7 @@ import {
   GitFileVersions,
   GitListChangedFilesInput,
   GitReadFileVersionsInput,
+  GitContentState,
   GitDiscardInput,
   GitFetchInput,
   GitFetchResult,
@@ -55,8 +57,11 @@ import {
   GitResolveMergeOutcome,
   GitRestoreOutcome,
   GitRestoreToSnapshotInput,
+  GitResolveSwitchInput,
+  GitFinishedOperation,
   GitWorkingTreeStatus,
 } from '../../../src/ports/git/git-command-runner';
+import { GitOperationId } from '../../../src/value-objects/ids/git-operation-id';
 import { Result } from '../../../src/types/result';
 
 /** In-memory implementation of GitCommandRunner for use in tests. */
@@ -116,8 +121,10 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   private readonly checkoutOutcomes = new Map<string, GitCheckoutOutcome>();
   private readonly resolveMergeFailures = new Map<string, GitCommandFailedError>();
   private readonly resolveMergeOutcomes = new Map<string, GitResolveMergeOutcome>();
-  private readonly restoreToSnapshotFailures = new Map<string, GitCommandFailedError>();
+  private readonly restoreToSnapshotFailures = new Map<string, GitCommandFailedError | ChangedSinceOperationError>();
   private readonly restoreToSnapshotOutcomes = new Map<string, GitRestoreOutcome>();
+  private readonly workingFiles = new Map<string, Map<string, string | null>>();
+  private readonly headCommits = new Map<string, string | null>();
   private readonly discardChangesFailures = new Map<string, GitCommandFailedError>();
   private readonly discardChangesResults = new Map<string, GitMergeFileChange[]>();
 
@@ -898,7 +905,7 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   /**
    * Records the call — including the exact flush list, branch, and stash flag, so a test can assert
    * them — and returns the seeded `GitCheckoutOutcome` (defaulting to `{status: 'switched',
-   * headCommit: '0'.repeat(40), changes: []}` when unseeded), unless a failure was seeded for this
+   * headCommit: '0'.repeat(40), branch: 'main', changes: []}` when unseeded), unless a failure was seeded for this
    * project via `seedCheckoutFailure`. Records no working-tree writes: the flush list is captured
    * verbatim for assertion only.
    */
@@ -935,7 +942,7 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   /**
    * Records the call — including the exact branch and resolutions, so a test can assert them — and
    * returns the seeded `GitResolveMergeOutcome` (defaulting to `{status: 'resolved', headCommit:
-   * '0'.repeat(40), changes: []}` when unseeded), unless a failure was seeded for this project via
+   * '0'.repeat(40), branch: 'main', changes: []}` when unseeded), unless a failure was seeded for this project via
    * `seedResolveMergeFailure`.
    */
   async resolveMerge(
@@ -950,10 +957,54 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     const outcome: GitResolveMergeOutcome = this.resolveMergeOutcomes.get(projectId.value) ?? {
       status: 'resolved',
       headCommit: '0'.repeat(40),
+      branch: 'main',
       changes: [],
     };
 
     return { success: true, value: outcome };
+  }
+
+  /** Every operation `finishInterrupted` was asked about, in call order. */
+  readonly finishInterruptedCalls: { projectId: ProjectId; operationId: GitOperationId }[] = [];
+
+  private readonly interruptedOutcomes = new Map<string, Result<GitFinishedOperation | null, GitCommandFailedError>>();
+
+  /** Configures what an earlier, interrupted run of a project's operation turns out to have left. */
+  seedInterrupted(projectId: ProjectId, outcome: Result<GitFinishedOperation | null, GitCommandFailedError>): void {
+    this.interruptedOutcomes.set(projectId.value, outcome);
+  }
+
+  /** Records the call and answers as seeded, or that nothing was interrupted. */
+  async finishInterrupted(
+    projectId: ProjectId,
+    operationId: GitOperationId,
+  ): Promise<Result<GitFinishedOperation | null, GitCommandFailedError>> {
+    this.finishInterruptedCalls.push({ projectId, operationId });
+    return this.interruptedOutcomes.get(projectId.value) ?? { success: true, value: null };
+  }
+
+  /** Every call made to `resolveSwitch`, in call order. */
+  readonly resolveSwitchCalls: { projectId: ProjectId; input: GitResolveSwitchInput }[] = [];
+
+  private readonly resolveSwitchOutcomes = new Map<string, Result<GitResolveMergeOutcome, GitCommandFailedError>>();
+
+  /** Configures what `resolveSwitch` answers for a project, success or failure. */
+  seedResolveSwitch(projectId: ProjectId, outcome: Result<GitResolveMergeOutcome, GitCommandFailedError>): void {
+    this.resolveSwitchOutcomes.set(projectId.value, outcome);
+  }
+
+  /** Records the call and answers as seeded, or resolves onto `main` with no changes. */
+  async resolveSwitch(
+    projectId: ProjectId,
+    input: GitResolveSwitchInput,
+  ): Promise<Result<GitResolveMergeOutcome, GitCommandFailedError>> {
+    this.resolveSwitchCalls.push({ projectId, input });
+    return (
+      this.resolveSwitchOutcomes.get(projectId.value) ?? {
+        success: true,
+        value: { status: 'resolved', headCommit: '0'.repeat(40), branch: 'main', changes: [] },
+      }
+    );
   }
 
   /** Configures the `GitRestoreOutcome` `restoreToSnapshot` returns for a project on success. */
@@ -962,7 +1013,7 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   }
 
   /** Configures `restoreToSnapshot` to fail for a project, taking priority over any seeded outcome. */
-  seedRestoreToSnapshotFailure(projectId: ProjectId, error: GitCommandFailedError): void {
+  seedRestoreToSnapshotFailure(projectId: ProjectId, error: GitCommandFailedError | ChangedSinceOperationError): void {
     this.restoreToSnapshotFailures.set(projectId.value, error);
   }
 
@@ -975,7 +1026,7 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   async restoreToSnapshot(
     projectId: ProjectId,
     input: GitRestoreToSnapshotInput,
-  ): Promise<Result<GitRestoreOutcome, GitCommandFailedError>> {
+  ): Promise<Result<GitRestoreOutcome, GitCommandFailedError | ChangedSinceOperationError>> {
     this.restoreToSnapshotCalls.push({ projectId, input });
 
     const failure = this.restoreToSnapshotFailures.get(projectId.value);
@@ -988,6 +1039,33 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     };
 
     return { success: true, value: outcome };
+  }
+
+  /** Configures the content `readContentState` digests for a path; an unseeded path is absent. */
+  seedWorkingFile(projectId: ProjectId, path: string, content: string | null): void {
+    const files = this.workingFiles.get(projectId.value) ?? new Map<string, string | null>();
+    files.set(path, content);
+    this.workingFiles.set(projectId.value, files);
+  }
+
+  /** Configures the checked-out commit `readContentState` reports for a project. */
+  seedHeadCommit(projectId: ProjectId, headCommit: string | null): void {
+    this.headCommits.set(projectId.value, headCommit);
+  }
+
+  /** Reports the seeded head commit and, as each path's digest, its seeded content. */
+  async readContentState(
+    projectId: ProjectId,
+    paths: readonly string[],
+  ): Promise<Result<GitContentState, GitCommandFailedError>> {
+    const files = this.workingFiles.get(projectId.value);
+    return {
+      success: true,
+      value: {
+        headCommit: this.headCommits.get(projectId.value) ?? null,
+        digests: new Map(paths.map((path) => [path, files?.get(path) ?? null])),
+      },
+    };
   }
 
   /** Configures the `GitMergeFileChange[]` `discardChanges` returns for a project on success. */

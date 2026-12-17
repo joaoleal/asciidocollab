@@ -311,3 +311,18 @@ export function describeRemoteLookupFailure(caught: unknown, remoteUrl = ''): st
     }
   }
 }
+
+/**
+ * Says what still keeps a connect, initialize or import form from being submitted, for the tooltip of
+ * its disabled button.
+ *
+ * @param remoteUrl - The trimmed remote URL typed so far.
+ * @param token - The access token typed so far.
+ * @param lookupRefused - Whether the server refused exactly this URL and token.
+ * @returns The reason, or null when the form can be submitted.
+ */
+export function describeBlockedSubmit(remoteUrl: string, token: string, lookupRefused: boolean): string | null {
+  if (remoteUrl.length === 0) return 'Enter the remote URL first';
+  if (token.length === 0) return 'Enter an access token first';
+  return lookupRefused ? 'Correct the URL or the token first: the repository refused them' : null;
+}

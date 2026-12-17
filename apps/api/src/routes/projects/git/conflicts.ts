@@ -15,13 +15,14 @@ export function toConflictListDto(data: GitWorkerConflictListData): ConflictList
   return {
     operationId: data.operationId,
     operationKind: data.operationKind,
+    targetBranch: data.targetBranch,
     files: data.files.map((file) => ({ path: file.path, isBinary: file.isBinary, resolved: file.resolved })),
   };
 }
 
 /** Maps the sync-RPC's conflict-stages payload straight to the wire `ConflictStagesDto` (same shape). */
 export function toConflictStagesDto(data: GitWorkerConflictStagesData): ConflictStagesDto {
-  return { base: data.base, ours: data.ours, theirs: data.theirs, isBinary: data.isBinary };
+  return { base: data.base, ours: data.ours, theirs: data.theirs, isBinary: data.isBinary, version: data.version };
 }
 
 /**
@@ -153,7 +154,7 @@ export async function gitConflictsRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
-  app.post<{ Params: { projectId: string; path: string }; Body: { resolution: string; mergedContent?: string } }>(
+  app.post<{ Params: { projectId: string; path: string }; Body: { resolution: string; mergedContent?: string; stagesVersion?: string } }>(
     '/api/projects/:projectId/git/conflicts/:path',
     {
       config: {
@@ -174,6 +175,7 @@ export async function gitConflictsRoutes(app: FastifyInstance): Promise<void> {
           properties: {
             resolution: { type: 'string' },
             mergedContent: { type: 'string' },
+            stagesVersion: { type: 'string', maxLength: 64 },
           },
         },
       },
@@ -209,6 +211,7 @@ export async function gitConflictsRoutes(app: FastifyInstance): Promise<void> {
           path,
           resolution: request.body.resolution,
           ...(request.body.mergedContent === undefined ? {} : { mergedContent: request.body.mergedContent }),
+          ...(request.body.stagesVersion === undefined ? {} : { stagesVersion: request.body.stagesVersion }),
         });
       } catch (error) {
         if (error instanceof GitWorkerTransportError) {

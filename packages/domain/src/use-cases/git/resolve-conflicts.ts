@@ -10,6 +10,8 @@ import { DomainError } from '../../errors/domain-error';
 import { NoConflictInProgressError } from '../../errors/git/no-conflict-in-progress';
 import { GitConflictNotFoundError } from '../../errors/git/git-conflict-not-found';
 import { InvalidResolutionError } from '../../errors/git/invalid-resolution';
+import { ConflictsReopenedError } from '../../errors/git/conflicts-reopened';
+import { conflictStagesVersion } from './get-conflict-stages';
 import { requireGitRole } from './git-role-guard';
 import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_CONFLICT_RESOLVED } from '../../audit-actions';
@@ -28,6 +30,12 @@ export interface ResolveConflictsInput {
   readonly resolution: ConflictResolution;
   /** The user-edited merged text. Required iff `resolution === 'merged'`; ignored otherwise. */
   readonly mergedContent?: string;
+  /**
+   * The `version` of the sides this decision was made from, when the caller knows it. A file can be
+   * re-opened with newer sides while somebody still has the earlier ones on screen; saving their merge
+   * would silently drop what was written since, so it is refused.
+   */
+  readonly stagesVersion?: string;
   /** Request origin, captured into audit metadata. */
   readonly context?: RequestContext;
 }
@@ -76,6 +84,7 @@ export class ResolveConflictsUseCase {
    *   {@link InsufficientRoleError} when the actor is not at least an EDITOR,
    *   {@link NoConflictInProgressError} when the project has no operation `AWAITING_CONFLICT`,
    *   {@link GitConflictNotFoundError} when `input.path` is not among that operation's conflicts,
+   *   {@link ConflictsReopenedError} when the sides changed since `input.stagesVersion`,
    *   or {@link InvalidResolutionError} when a `merged` resolution is missing `mergedContent` or
    *   targets a binary conflict.
    */
@@ -102,6 +111,14 @@ export class ResolveConflictsUseCase {
     const conflict = conflicts.find((candidate) => candidate.path === input.path);
     if (!conflict) {
       return { success: false, error: new GitConflictNotFoundError(input.path) };
+    }
+
+    if (input.stagesVersion !== undefined) {
+      const stages = await this.conflictStageStore.readStages(operation.id, input.path);
+      if (!stages.success) return stages;
+      if (stages.value === null || conflictStagesVersion(stages.value) !== input.stagesVersion) {
+        return { success: false, error: new ConflictsReopenedError() };
+      }
     }
 
     if (input.resolution === 'merged') {

@@ -45,13 +45,13 @@ async function openNodeActions(page: Page, name: string) {
   await node.getByRole('button', { name: /actions/i }).click();
 }
 
-/** Fills a name dialog and confirms. */
-async function confirmNameDialog(page: Page, value: string) {
+/** Fills a name dialog and presses its button. */
+async function confirmNameDialog(page: Page, value: string, action: 'Create' | 'Rename' = 'Create') {
   const dialog = page.locator('[role="dialog"]');
   await expect(dialog).toBeVisible();
   const input = dialog.getByRole('textbox');
   await input.fill(value);
-  await dialog.getByRole('button', { name: /confirm/i }).click();
+  await dialog.getByRole('button', { name: action, exact: true }).click();
 }
 
 // ---------------------------------------------------------------------------
@@ -112,7 +112,7 @@ test.describe('File management', () => {
     // 5. Rename "intro.adoc" → "guide.adoc"
     await openNodeActions(page, 'intro.adoc');
     await page.getByRole('menuitem', { name: /Rename/i }).click();
-    await confirmNameDialog(page, 'guide.adoc');
+    await confirmNameDialog(page, 'guide.adoc', 'Rename');
     await expect(page.getByTestId('tree-node-guide.adoc')).toBeVisible({ timeout: 5000 });
     await expect(page.getByTestId('tree-node-intro.adoc')).not.toBeVisible();
 
@@ -168,7 +168,7 @@ test.describe('File management', () => {
     const dialog = page.locator('[role="dialog"]');
     await expect(dialog.getByRole('textbox')).toHaveValue('original.adoc');
     await dialog.getByRole('textbox').fill('renamed.adoc');
-    await dialog.getByRole('button', { name: /confirm/i }).click();
+    await dialog.getByRole('button', { name: 'Rename', exact: true }).click();
 
     await expect(page.getByTestId('tree-node-renamed.adoc')).toBeVisible({ timeout: 5000 });
     await expect(page.getByTestId('tree-node-original.adoc')).not.toBeVisible();
@@ -182,7 +182,7 @@ test.describe('File management', () => {
 
     await openNodeActions(page, 'original-folder');
     await page.getByRole('menuitem', { name: /Rename/i }).click();
-    await confirmNameDialog(page, 'renamed-folder');
+    await confirmNameDialog(page, 'renamed-folder', 'Rename');
     await expect(page.getByTestId('tree-node-renamed-folder')).toBeVisible({ timeout: 5000 });
   });
 

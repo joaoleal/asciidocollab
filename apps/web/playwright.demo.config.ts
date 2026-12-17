@@ -24,6 +24,8 @@ export default defineConfig({
     ...devices['Desktop Chrome'],
     baseURL: process.env.DEMO_BASE_URL ?? 'http://localhost:3000',
     viewport: { width: 1440, height: 900 },
+    // Headless Chromium hides scrollbars by default, so a recording would show long lists without one.
+    launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] },
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },

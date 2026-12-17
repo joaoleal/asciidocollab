@@ -1,7 +1,7 @@
 import React from 'react';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { act, render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { AsciiDocPreview } from '@/components/asciidoc-preview';
 import type { PreviewStyleValue } from '@/components/preview-style-control';
 
@@ -10,6 +10,7 @@ jest.mock('@/components/math/render-math', () => ({ renderMath: jest.fn(() => Pr
 
 import { useAsciidocPreview } from '@/hooks/use-asciidoc-preview';
 import { commitToPreviewOutput, previewHookResult } from '../helpers/preview-panel';
+import { chosenOption, optionNames, pickOption } from '../helpers/select';
 
 const mockUsePreview = useAsciidocPreview as jest.Mock;
 
@@ -143,7 +144,7 @@ describe('fitting the page to the pane', () => {
     renderPreview();
     measure(2000);
     expect(Number.parseFloat(pageViewport().style.width)).toBeCloseTo(A4_WIDTH_PX, 1);
-    expect(screen.getByTestId('print-zoom-fit')).toHaveTextContent('Fit (100%)');
+    expect(chosenOption(screen.getByTestId('print-zoom-preset'))).toBe('Fit (100%)');
   });
 
   test('the page is centred in a pane it does not fill', () => {
@@ -157,8 +158,7 @@ describe('zooming the page', () => {
   test('the control appears only for the style that presents a page, and offers the PDF preview\'s presets', () => {
     renderPreview();
     measure(400);
-    const options = [...screen.getByTestId('print-zoom-preset').querySelectorAll('option')];
-    expect(options.map((option) => option.textContent)).toEqual([
+    expect(optionNames(screen.getByTestId('print-zoom-preset'))).toEqual([
       'Fit (46%)',
       '75%',
       '100%',
@@ -178,7 +178,7 @@ describe('zooming the page', () => {
     measure(400);
     expect(Number.parseFloat(pageViewport().style.width)).toBeLessThanOrEqual(400);
 
-    fireEvent.change(screen.getByTestId('print-zoom-preset'), { target: { value: '2' } });
+    pickOption(screen.getByTestId('print-zoom-preset'), '200%');
     expect(Number.parseFloat(pageViewport().style.width)).toBeCloseTo(A4_WIDTH_PX * 2, 1);
   });
 });

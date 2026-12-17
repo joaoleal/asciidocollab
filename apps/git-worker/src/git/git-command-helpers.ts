@@ -186,3 +186,35 @@ export async function locateIndexFile(cwd: string): Promise<string> {
   const output = await runGitCommand(cwd, { command: 'rev-parse', flags: ['--git-path', 'index'] });
   return path.resolve(cwd, readRevParseAnswer(output.stdout));
 }
+
+/**
+ * The most bytes of path arguments one discard `git` call carries. Well under Linux's 2 MiB argument
+ * limit, yet enough for tens of thousands of paths, so a discard is normally a single `checkout`.
+ */
+const PATH_ARGUMENT_BYTES = 1024 * 1024;
+
+/**
+ * Groups paths into argument lists of at most {@link PATH_ARGUMENT_BYTES}, each path marked
+ * `:(literal)` so a file named with glob characters names only itself.
+ *
+ * @param paths - Repository-relative paths.
+ * @returns The argument lists, together naming every path once.
+ */
+export function literalPathspecBatches(paths: readonly string[]): string[][] {
+  const batches: string[][] = [];
+  let batch: string[] = [];
+  let bytes = 0;
+  for (const entry of paths) {
+    const pathspec = `:(literal)${entry}`;
+    const size = Buffer.byteLength(pathspec) + 1;
+    if (batch.length > 0 && bytes + size > PATH_ARGUMENT_BYTES) {
+      batches.push(batch);
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(pathspec);
+    bytes += size;
+  }
+  if (batch.length > 0) batches.push(batch);
+  return batches;
+}

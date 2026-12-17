@@ -3,6 +3,9 @@ import { useState } from 'react';
 import { CaseSensitive, WholeWord, Regex, Replace, ReplaceAll } from 'lucide-react';
 import type { FileMatchGroupDto, SearchMatchDto, SearchMode } from '@asciidocollab/shared';
 import { useProjectSearch } from '@/hooks/use-project-search';
+import { AppDialog } from '@/components/ui/app-dialog';
+import { Button, IconButton } from '@/components/ui/button';
+import { Pressable } from '@/components/ui/pressable';
 import { PanelViewHeader } from './panel-view-header';
 
 /**
@@ -92,22 +95,9 @@ interface ReplaceControls {
   onReplaceFile: (fileNodeId: string) => void;
 }
 
-/** A small option toggle (case, whole-word, regex) sharing the rail's active-accent treatment. */
-function OptionToggle({ label, pressed, onPressedChange, children }: { label: string; pressed: boolean; onPressedChange: (next: boolean) => void; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      aria-label={label}
-      title={label}
-      onClick={() => onPressedChange(!pressed)}
-      className={`flex h-6 w-6 items-center justify-center rounded border text-muted-foreground transition-colors ${
-        pressed ? 'bg-primary/10 text-primary border-primary' : 'border-transparent hover:bg-accent hover:text-foreground'
-      }`}
-    >
-      {children}
-    </button>
-  );
+/** A small option toggle (case, whole-word, regex). */
+function OptionToggle({ label, pressed, onPressedChange, icon }: { label: string; pressed: boolean; onPressedChange: (next: boolean) => void; icon: React.ReactElement }) {
+  return <IconButton size="compact" label={label} icon={icon} pressed={pressed} onClick={() => onPressedChange(!pressed)} />;
 }
 
 /** Renders one line snippet with the matched substring highlighted, and the replacement preview when replacing. */
@@ -139,15 +129,13 @@ function ResultGroup({ group, onNavigate, replace }: { group: FileMatchGroupDto;
         <span className="truncate text-xs font-medium text-foreground" title={group.path}>{group.path}</span>
         <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted-foreground">{group.matchCount}</span>
         {replace.showReplace && (
-          <button
-            type="button"
-            aria-label={`Replace all in ${group.path}`}
-            title="Replace all in this file"
+          <IconButton
+            size="compact"
+            label={`Replace all in ${group.path}`}
+            tooltip="Replace all in this file"
+            icon={<ReplaceAll />}
             onClick={() => replace.onReplaceFile(group.fileNodeId)}
-            className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <ReplaceAll className="h-3.5 w-3.5" />
-          </button>
+          />
         )}
       </div>
       <ul>
@@ -164,25 +152,22 @@ function ResultGroup({ group, onNavigate, replace }: { group: FileMatchGroupDto;
                   className="ml-3 shrink-0 accent-primary"
                 />
               )}
-              <button
-                type="button"
+              <Pressable
                 aria-label={`Line ${match.line}: ${match.lineText}`}
                 onClick={() => onNavigate({ fileNodeId: group.fileNodeId, path: group.path, line: match.line, from: match.from, to: match.to })}
-                className={`flex flex-1 items-baseline gap-2 py-0.5 text-left text-xs hover:bg-accent ${replace.showReplace ? 'pl-1' : 'pl-5'} ${excluded ? 'opacity-50' : ''}`}
+                className={`flex min-w-0 flex-1 items-baseline gap-2 py-0.5 text-xs hover:bg-accent ${replace.showReplace ? 'pl-1' : 'pl-5'} ${excluded ? 'opacity-50' : ''}`}
               >
                 <span className="w-8 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground">{match.line}</span>
                 <MatchSnippet match={match} replacement={replace.replacement} mode={replace.mode} showReplace={replace.showReplace && !excluded} />
-              </button>
+              </Pressable>
               {replace.showReplace && !excluded && (
-                <button
-                  type="button"
-                  aria-label={`Replace match on line ${match.line}`}
-                  title="Replace this match"
+                <IconButton
+                  size="compact"
+                  label={`Replace match on line ${match.line}`}
+                  tooltip="Replace this match"
+                  icon={<Replace />}
                   onClick={() => replace.onReplaceMatch(group.fileNodeId, match.ordinal)}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-                >
-                  <Replace className="h-3.5 w-3.5" />
-                </button>
+                />
               )}
             </li>
           );
@@ -239,15 +224,9 @@ export function SearchView({ projectId, onNavigate }: SearchViewProperties) {
             aria-invalid={error?.code === 'INVALID_PATTERN'}
             className="min-w-0 flex-1 bg-transparent text-sm outline-none"
           />
-          <OptionToggle label="Match case" pressed={query.caseSensitive} onPressedChange={(v) => setQuery({ caseSensitive: v })}>
-            <CaseSensitive className="h-4 w-4" />
-          </OptionToggle>
-          <OptionToggle label="Whole word" pressed={query.wholeWord} onPressedChange={(v) => setQuery({ wholeWord: v })}>
-            <WholeWord className="h-4 w-4" />
-          </OptionToggle>
-          <OptionToggle label="Use regular expression" pressed={query.mode === 'regex'} onPressedChange={(v) => setQuery({ mode: v ? 'regex' : 'literal' })}>
-            <Regex className="h-4 w-4" />
-          </OptionToggle>
+          <OptionToggle label="Match case" pressed={query.caseSensitive} onPressedChange={(v) => setQuery({ caseSensitive: v })} icon={<CaseSensitive />} />
+          <OptionToggle label="Whole word" pressed={query.wholeWord} onPressedChange={(v) => setQuery({ wholeWord: v })} icon={<WholeWord />} />
+          <OptionToggle label="Use regular expression" pressed={query.mode === 'regex'} onPressedChange={(v) => setQuery({ mode: v ? 'regex' : 'literal' })} icon={<Regex />} />
         </div>
 
         <div className="flex items-center gap-1 rounded border bg-background px-2 py-1">
@@ -261,16 +240,18 @@ export function SearchView({ projectId, onNavigate }: SearchViewProperties) {
             className="min-w-0 flex-1 bg-transparent text-sm outline-none"
           />
           {hasResults && showReplace && (
-            <button
-              type="button"
+            <Button
+              size="compact"
+              variant="outline"
+              icon={<ReplaceAll />}
+              opens="dialog"
               aria-label="Replace all matches"
               onClick={() => setConfirmingAll(true)}
-              disabled={replaceStatus === 'replacing' || includedMatchCount === 0}
-              className="flex h-6 items-center gap-1 rounded border border-primary bg-primary/10 px-2 text-xs text-primary hover:bg-primary/20 disabled:opacity-50"
+              busy={replaceStatus === 'replacing'}
+              disabledReason={includedMatchCount === 0 && 'Every match is excluded'}
             >
-              <ReplaceAll className="h-3.5 w-3.5" />
               Replace all
-            </button>
+            </Button>
           )}
         </div>
 
@@ -296,28 +277,31 @@ export function SearchView({ projectId, onNavigate }: SearchViewProperties) {
         )}
       </div>
 
-      {confirmingAll && (
-        <div role="dialog" aria-label="Confirm replace all" className="flex flex-col gap-2 border-b bg-muted/40 px-3 py-2 text-xs shrink-0">
-          <p>
+      <AppDialog
+        open={confirmingAll}
+        onOpenChange={setConfirmingAll}
+        dismissal="escape"
+        icon={ReplaceAll}
+        tone="warning"
+        risk="This changes files for everyone in the project and cannot be undone in one step."
+        title="Confirm replace all"
+        description={
+          <>
             Replace <strong>{includedMatchCount}</strong> {includedMatchCount === 1 ? 'match' : 'matches'} across{' '}
             <strong>{affectedFiles}</strong> {affectedFiles === 1 ? 'file' : 'files'}?
-          </p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => { setConfirmingAll(false); void replace({ scope: 'project' }); }}
-              className="rounded border border-primary bg-primary/10 px-2 py-0.5 text-primary hover:bg-primary/20"
-            >
-              Replace all
-            </button>
-            <button type="button" onClick={() => setConfirmingAll(false)} className="rounded border px-2 py-0.5 text-muted-foreground hover:bg-accent">
+          </>
+        }
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setConfirmingAll(false)}>
               Cancel
-            </button>
-          </div>
-        </div>
-      )}
+            </Button>
+            <Button onClick={() => { setConfirmingAll(false); void replace({ scope: 'project' }); }}>Replace all</Button>
+          </>
+        }
+      />
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="scroll-area min-h-0 flex-1 overflow-y-auto">
         {status === 'idle' && (
           <p className="px-3 py-4 text-xs text-muted-foreground">Type to search across every file in the project.</p>
         )}

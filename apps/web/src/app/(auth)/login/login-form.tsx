@@ -143,7 +143,7 @@ export function LoginForm({ redirectTo, showExpiredNotice }: LoginFormProperties
                 Forgot password?
               </Link>
             </div>
-            <Button type="submit" className="w-full" disabled={isPending}>
+            <Button type="submit" layout="fill" busy={isPending}>
               {isPending ? "Signing in…" : "Sign in"}
             </Button>
             {openRegistration && (

@@ -28,7 +28,7 @@ function makeExtension(
     maxConnectionsPerUser: limits.maxConnectionsPerUser ?? 100,
     maxRoomsPerUser: limits.maxRoomsPerUser ?? 100,
     connectRatePerMin: limits.connectRatePerMin ?? 1000,
-    logger: { warn: jest.fn(), error: jest.fn() } as never,
+    logger: { warn: jest.fn(), error: jest.fn(), debug: jest.fn() } as never,
     now,
   });
 }
@@ -51,7 +51,7 @@ function makeLoggedExtension(
   limits: { maxConnectionsPerUser?: number; maxRoomsPerUser?: number; connectRatePerMin?: number },
   now: () => number = () => 0,
 ) {
-  const logger = { warn: jest.fn(), error: jest.fn() };
+  const logger = { warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
   const extension = new ConnectionLimitExtension({
     maxConnectionsPerUser: limits.maxConnectionsPerUser ?? 100,
     maxRoomsPerUser: limits.maxRoomsPerUser ?? 100,
@@ -269,6 +269,19 @@ describe('ConnectionLimitExtension', () => {
       expect(logger.warn).toHaveBeenCalledTimes(1);
     });
 
+    it('logs repeats of one denial at debug, until the user is let in', async () => {
+      const { extension, logger } = makeLoggedExtension({ maxConnectionsPerUser: 1 });
+      await extension.onConnect(connectPayload('u1', 's1'));
+      for (const socket of ['s2', 's3']) await expect(extension.onConnect(connectPayload('u1', socket))).rejects.toBeDefined();
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.debug).toHaveBeenCalledTimes(1);
+
+      extension.release('s1');
+      await extension.onConnect(connectPayload('u1', 's4'));
+      await expect(extension.onConnect(connectPayload('u1', 's5'))).rejects.toBeDefined();
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+    });
+
     it('denies an over-cap connect with reason max_connections_exceeded and close code 1008', async () => {
       const { extension, logger } = makeLoggedExtension({ maxConnectionsPerUser: 1 });
       await extension.onConnect(connectPayload('u1', 's1'));
@@ -465,5 +478,25 @@ describe('ConnectionLimitExtension', () => {
       // With ROOM_A stranded, this second connect used to be denied max_rooms_exceeded.
       await expect(extension.onConnect(connectPayload('u1', 's2', ROOM_B))).resolves.toBeUndefined();
     });
+  });
+});
+
+describe('a connection that is refused after it got its slot', () => {
+  it('gives back the slot and the room', async () => {
+    const extension = makeExtension({ maxConnectionsPerUser: 1, maxRoomsPerUser: 1 });
+    await extension.onConnect(connectPayload('user-1', 'sock-1', ROOM_A));
+
+    extension.release('sock-1');
+
+    await expect(extension.onConnect(connectPayload('user-1', 'sock-2', ROOM_B))).resolves.toBeUndefined();
+  });
+
+  it('frees nothing for a connection that never got a slot', async () => {
+    const extension = makeExtension({});
+    await extension.onConnect(connectPayload('user-1', 'sock-1', ROOM_A));
+
+    extension.release('sock-2');
+
+    expect(readUsers(extension).get('user-1')?.connections).toBe(1);
   });
 });

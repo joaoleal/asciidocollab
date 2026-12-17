@@ -5,10 +5,14 @@
  * pull and push preview dialogs both render. Read-only and self-contained: it resolves each commit's
  * author itself (via `membersApi.list`, same as `HistoryPanel`) rather than asking its caller to.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { GitCommitHorizontal } from 'lucide-react';
 import { membersApi } from '@/lib/api/members';
 import type { CommitDto } from '@asciidocollab/shared';
+import { SCROLL_AREA_CLASS } from '@/components/ui/scroll-area';
+import { cn } from '@/lib/utilities';
+import { CHANGES_VIEW_STORAGE_KEY, FileListViewToggle, useRememberedFileListView } from './file-list';
+import { FileListPane } from './file-list-pane';
 import { CommitAuthor, CommitDate } from './commit-author';
 
 /** The subset of a project member this list needs to resolve a commit's author. */
@@ -62,10 +66,15 @@ export interface CommitPreviewListProperties {
 
 /**
  * Renders a dry-run preview's commit list plus a compact changed-paths summary. Shared by the pull
- * and push preview dialogs so the commit-row markup exists in exactly one place.
+ * and push preview dialogs so the commit-row markup exists in exactly one place. Its parts are laid
+ * out by the dialog body itself (`body="fill"`), where the two lists share the height and each
+ * scrolls on its own.
  */
 export function CommitPreviewList({ projectId, enabled, commits, changedPaths }: CommitPreviewListProperties) {
   const [membersByUserId, setMembersByUserId] = useState<Record<string, AuthorLookup>>({});
+
+  const [view, changeView] = useRememberedFileListView(CHANGES_VIEW_STORAGE_KEY, 'list');
+  const entries = useMemo(() => changedPaths.map((path) => ({ path })), [changedPaths]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -90,26 +99,30 @@ export function CommitPreviewList({ projectId, enabled, commits, changedPaths }:
   }, [enabled, projectId]);
 
   return (
-    <div className="space-y-3">
-      <ul className="max-h-48 overflow-y-auto">
+    <>
+      <ul
+        aria-label="Commits"
+        tabIndex={0}
+        className={cn(
+          SCROLL_AREA_CLASS,
+          'max-h-48 overflow-y-auto rounded-md border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          // One and a half rows stay in view when space is short; a single commit is always whole.
+          commits.length > 1 ? 'min-h-24' : 'shrink-0',
+        )}
+      >
         {commits.map((commit) => (
           <CommitPreviewRow key={commit.hash} commit={commit} membersByUserId={membersByUserId} />
         ))}
       </ul>
-      <div className="rounded-md border p-2 text-xs">
-        <p className="font-medium text-foreground">
+      <div className="-mb-2 flex shrink-0 items-center justify-between gap-2">
+        <p className="text-sm font-medium">
           {changedPaths.length} changed path{changedPaths.length === 1 ? '' : 's'}
         </p>
-        {changedPaths.length > 0 && (
-          <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto font-mono text-muted-foreground">
-            {changedPaths.map((path) => (
-              <li key={path} className="truncate">
-                {path}
-              </li>
-            ))}
-          </ul>
-        )}
+        {changedPaths.length > 0 && <FileListViewToggle view={view} onChange={changeView} />}
       </div>
-    </div>
+      {changedPaths.length > 0 && (
+        <FileListPane entries={entries} view={view} label="Changed paths" testId="changed-paths-list" />
+      )}
+    </>
   );
 }

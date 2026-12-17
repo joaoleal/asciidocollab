@@ -8,7 +8,10 @@ import { sendGitErrorResponse, sendGitWorkerUnavailableResponse } from '../../..
 
 /** The public shape of the tree-status endpoint's response body. */
 export interface TreeStatusDto {
-  /** Every changed file's status, keyed by its `FileNode` id. A file with no pending change is absent, not `'unchanged'`. */
+  /**
+   * The status of every changed or ignored file and every wholly ignored folder, keyed by `FileNode`
+   * id. Anything else is absent, not `'unchanged'`.
+   */
   statusByFileNodeId: Record<string, FileGitStatus>;
 }
 
@@ -19,8 +22,9 @@ export interface TreeStatusDto {
  *  1. `conflicted` — an unresolved merge conflict always wins.
  *  2. `untracked` — a brand-new, never-added file.
  *  3. `removed` — a deletion, whether staged or not.
- *  4. `staged` — staged for the next commit.
- *  5. `modified` — everything else (an unstaged edit to a tracked file).
+ *  4. `renamed` — moved or renamed, whether staged or not.
+ *  5. `staged` — staged for the next commit.
+ *  6. `modified` — everything else (an unstaged edit to a tracked file).
  *
  * @param change - The worker's pending-change record.
  * @returns The `FileGitStatus` badge for this change.
@@ -29,8 +33,19 @@ export function deriveFileGitStatus(change: GitWorkerPendingChange): FileGitStat
   if (change.state === 'conflicted') return 'conflicted';
   if (change.state === 'untracked') return 'untracked';
   if (change.changeType === 'removed') return 'removed';
+  if (change.changeType === 'renamed') return 'renamed';
   if (change.state === 'staged') return 'staged';
   return 'modified';
+}
+
+/** Whether git ignores the node itself, or a folder around it as a whole. */
+function isIgnored(nodePath: string, ignored: ReadonlySet<string>): boolean {
+  if (ignored.has(nodePath)) return true;
+  const withSlash = nodePath.endsWith('/') ? nodePath : `${nodePath}/`;
+  for (let end = withSlash.indexOf('/', 1); end !== -1; end = withSlash.indexOf('/', end + 1)) {
+    if (ignored.has(withSlash.slice(0, end + 1))) return true;
+  }
+  return false;
 }
 
 /**
@@ -44,11 +59,17 @@ export function deriveFileGitStatus(change: GitWorkerPendingChange): FileGitStat
  *
  * @param changes - Every pending change from the worker's status payload.
  * @param fileNodes - Every `FileNode` in the project.
+ * @param ignoredPaths - The paths git ignores. One ending in `/` is a folder ignored as a whole, which
+ *   marks everything in it.
+ * @param conflictPaths - The files a paused pull or branch switch still needs decided. The working tree
+ *   holds no trace of them, so no pending change reports them.
  * @returns The `FileNodeId` -> `FileGitStatus` map.
  */
 export function buildTreeStatus(
   changes: readonly GitWorkerPendingChange[],
   fileNodes: readonly FileNode[],
+  ignoredPaths: readonly string[] = [],
+  conflictPaths: readonly string[] = [],
 ): TreeStatusDto {
   const fileNodeIdByPath = new Map<string, string>();
   for (const node of fileNodes) {
@@ -56,10 +77,20 @@ export function buildTreeStatus(
   }
 
   const statusByFileNodeId: Record<string, FileGitStatus> = {};
+  if (ignoredPaths.length > 0) {
+    const ignored = new Set(ignoredPaths.map((path) => `/${path}`));
+    for (const node of fileNodes) {
+      if (isIgnored(node.path.value, ignored)) statusByFileNodeId[node.id.value] = 'ignored';
+    }
+  }
   for (const change of changes) {
     const fileNodeId = fileNodeIdByPath.get(`/${change.path}`);
     if (!fileNodeId) continue;
     statusByFileNodeId[fileNodeId] = deriveFileGitStatus(change);
+  }
+  for (const path of conflictPaths) {
+    const fileNodeId = fileNodeIdByPath.get(`/${path}`);
+    if (fileNodeId) statusByFileNodeId[fileNodeId] = 'conflicted';
   }
 
   return { statusByFileNodeId };
@@ -96,12 +127,19 @@ export async function gitTreeStatusRoutes(app: FastifyInstance): Promise<void> {
         return sendGitErrorResponse(reply, membershipCheck.error.name);
       }
 
+      const { gitWorkerClient } = request.server.stores;
+      const caller = { projectId: projectId.value, actorId: actorId.value };
       let result;
+      let conflictPaths: string[] = [];
       try {
-        result = await request.server.stores.gitWorkerClient.getStatus({
-          projectId: projectId.value,
-          actorId: actorId.value,
-        });
+        result = await gitWorkerClient.getStatus({ ...caller, includeIgnored: true });
+        if (result.ok && result.data.syncStatus === 'CONFLICTED') {
+          const conflicts = await gitWorkerClient.listConflicts(caller);
+          // Refused only when the conflict was settled between the two calls: nothing left to mark.
+          if (conflicts.ok) {
+            conflictPaths = conflicts.data.files.filter((file) => !file.resolved).map((file) => file.path);
+          }
+        }
       } catch (error) {
         if (error instanceof GitWorkerTransportError) {
           return sendGitWorkerUnavailableResponse(reply);
@@ -114,7 +152,7 @@ export async function gitTreeStatusRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const fileNodes = await request.server.repos.fileNode.findByProjectId(projectId);
-      const dto = buildTreeStatus(result.data.changes, fileNodes);
+      const dto = buildTreeStatus(result.data.changes, fileNodes, result.data.ignored?.paths, conflictPaths);
       return reply.status(200).send(dto);
     },
   );

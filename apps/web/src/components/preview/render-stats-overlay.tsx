@@ -1,5 +1,6 @@
 'use client';
 
+import { IconButton } from '@/components/ui/button';
 import { useState } from 'react';
 import { Gauge, X } from 'lucide-react';
 
@@ -68,20 +69,16 @@ export function RenderStatsOverlay({ title, rows }: RenderStatsOverlayProperties
 
   if (!isOpen) {
     return (
-      <button
-        type="button"
-        onClick={() => setIsOpen(true)}
-        aria-label={`Show ${title} render cost`}
-        aria-expanded={false}
-        title={`${title} render cost`}
-        className={cn(
-          'absolute bottom-2 right-2 z-10 rounded-md border border-border bg-background/80 p-1',
-          'text-muted-foreground opacity-40 shadow-sm transition-opacity hover:opacity-100',
-          'focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-        )}
-      >
-        <Gauge className="h-3.5 w-3.5" aria-hidden="true" />
-      </button>
+      <div className="absolute bottom-2 right-2 z-10 opacity-40 transition-opacity focus-within:opacity-100 hover:opacity-100">
+        <IconButton
+          size="compact"
+          variant="outline"
+          label={`Show ${title} render cost`}
+          icon={<Gauge />}
+          aria-expanded={false}
+          onClick={() => setIsOpen(true)}
+        />
+      </div>
     );
   }
 
@@ -95,18 +92,13 @@ export function RenderStatsOverlay({ title, rows }: RenderStatsOverlayProperties
     >
       <div className="flex items-center justify-between gap-4 pb-1">
         <p className="font-sans font-medium text-foreground">{title}</p>
-        <button
-          type="button"
-          onClick={() => setIsOpen(false)}
-          aria-label={`Hide ${title} render cost`}
+        <IconButton
+          size="compact"
+          label={`Hide ${title} render cost`}
+          icon={<X />}
           aria-expanded
-          className={cn(
-            'rounded text-muted-foreground hover:text-foreground',
-            'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-          )}
-        >
-          <X className="h-3 w-3" aria-hidden="true" />
-        </button>
+          onClick={() => setIsOpen(false)}
+        />
       </div>
       <dl className="grid grid-cols-[auto_auto] gap-x-3 gap-y-0.5">
         {rows.map((row) => (

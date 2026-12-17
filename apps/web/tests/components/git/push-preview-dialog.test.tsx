@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describePushPreviewFailure, PushPreviewDialog } from '@/components/git/push-preview-dialog';
 import { ApiError } from '@/lib/api/transport';
 import type { CommitDto } from '@asciidocollab/shared';
+import { nestedScrollers } from '../../helpers/scrolling';
 
 /** Placeholder for a deferred handle before its promise executor assigns the real one. */
 const noop = () => undefined;
@@ -83,6 +84,13 @@ describe('PushPreviewDialog structure', () => {
 
     expect(await screen.findByText('Add a new section')).toBeInTheDocument();
     expect(screen.getByText('2 changed paths')).toBeInTheDocument();
+  });
+
+  test('gives the commits and the files no second scrolling box around them', async () => {
+    mockGetPushPreview.mockResolvedValue({ outgoingCommits: COMMITS, changedPaths: ['a.adoc'] });
+    renderDialog();
+    expect(await screen.findByRole('tree', { name: 'Changed paths' })).toBeInTheDocument();
+    expect(nestedScrollers(screen.getByRole('dialog'))).toEqual([]);
   });
 
   test('renders an alert for a failed preview load', async () => {

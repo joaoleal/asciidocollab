@@ -1,7 +1,9 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject, createTestFile } from './helpers/test-project';
 import { setEditorPreferences, resetEditorPreferences } from './helpers/editor-preferences';
+import { selectPreviewStyle } from './helpers/preview';
+import { expectChosen, optionLabels, pickOption } from './helpers/select';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
@@ -103,10 +105,40 @@ async function openPreview(page: Page, projectId: string, fileName: string): Pro
   await expect(page.getByTestId('asciidoc-output')).toContainText('Body text', { timeout: 15_000 });
 }
 
+/**
+ * Lists what does not fit in a bar: controls and texts outside its box, texts that are cut off, and
+ * texts that continue on a second line.
+ */
+async function misfits(bar: Locator): Promise<string[]> {
+  return bar.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const found: string[] = [];
+    if (element.scrollWidth > element.clientWidth) found.push(`overflows by ${element.scrollWidth - element.clientWidth}px`);
+    for (const control of element.querySelectorAll('button, input')) {
+      const { left, right, width } = control.getBoundingClientRect();
+      if (width > 0 && (left < box.left || right > box.right)) found.push(`outside: ${control.getAttribute('aria-label') ?? control.textContent}`);
+    }
+    const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    // The texts of one item, such as "Ln 1, Col 1", share a parent and have to share a line.
+    const lineOf = new Map<Element | null, number>();
+    while (texts.nextNode()) {
+      const text = texts.currentNode;
+      if (text.textContent?.trim() === '') continue;
+      range.selectNodeContents(text);
+      const { left, right, top } = range.getBoundingClientRect();
+      if (left < box.left || right > box.right + 1) found.push(`cut off: ${text.textContent}`);
+      const line = lineOf.get(text.parentElement) ?? top;
+      if (range.getClientRects().length > 1 || Math.abs(line - top) > 2) found.push(`on two lines: ${text.parentElement?.textContent}`);
+      lineOf.set(text.parentElement, line);
+    }
+    return found;
+  });
+}
+
 /** Select the Print style and wait for the page column to be presented. */
 async function selectPrintStyle(page: Page): Promise<void> {
-  await page.getByTestId('preview-style-print').click();
-  await expect(page.getByTestId('asciidoc-output')).toHaveAttribute('data-preview-style', 'print');
+  await selectPreviewStyle(page, 'print');
   await expect(page.getByTestId('print-page-viewport')).toBeVisible();
 }
 
@@ -147,6 +179,8 @@ test.describe('the Print preview style', () => {
   });
 
   test('offers three styles and says which one is active', async ({ page }) => {
+    // Wide enough for the styles side by side.
+    await page.setViewportSize({ width: 1600, height: 800 });
     await openPreview(page, projectId, 'print.adoc');
 
     for (const style of ['asciidocollab', 'asciidoctor', 'print']) {
@@ -164,7 +198,71 @@ test.describe('the Print preview style', () => {
       'false',
     );
     // The option says what it is for rather than leaving an author to infer it from the word.
-    await expect(page.getByTestId('preview-style-print')).toHaveAttribute('title', /PDF/i);
+    await page.mouse.move(0, 0);
+    await page.getByTestId('preview-style-print').hover();
+    await expect(page.getByRole('tooltip')).toHaveText(/PDF/i);
+  });
+
+  test('a narrow preview offers the same three styles in a drop-down, and keeps it in focus', async ({ page }) => {
+    await openPreview(page, projectId, 'print.adoc');
+    const style = page.getByTestId('preview-style');
+    await expectChosen(style, 'Asciidocollab');
+    await style.click();
+    await expect(page.getByRole('option')).toHaveText([/^Asciidocollab/, /^Asciidoctor/, /^Print/]);
+    await expect(page.getByRole('option', { name: 'Print', exact: true })).toHaveAccessibleDescription(/PDF/);
+    await page.keyboard.press('Escape');
+
+    await selectPrintStyle(page);
+    await expectChosen(style, 'Print');
+    await expect(style).toBeFocused();
+  });
+
+  test('the preview header, the toolbar and the status bar cut off or break no item, however narrow', async ({ page }) => {
+    await openPreview(page, projectId, 'print.adoc');
+    await selectPrintStyle(page);
+    const divider = page.getByTestId('preview-resize-handle');
+
+    /** Drags the divider between the editor and the preview as far as it goes. */
+    const dragDivider = async (toX: number) => {
+      const box = await divider.boundingBox();
+      if (box === null) throw new Error('The divider is not on screen.');
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(toX, box.y + box.height / 2, { steps: 5 });
+      await page.mouse.up();
+    };
+    const expectBothFit = async (where: string) => {
+      await expect(async () => {
+        expect(await misfits(page.getByTestId('preview-header')), `preview header, ${where}`).toEqual([]);
+        expect(await misfits(page.getByTestId('editor-status-bar')), `status bar, ${where}`).toEqual([]);
+        expect(await misfits(page.getByRole('toolbar', { name: 'Editor toolbar' })), `toolbar, ${where}`).toEqual([]);
+      }).toPass({ timeout: 10_000 });
+    };
+    const header = page.getByTestId('preview-header');
+    const widthOfHeader = () => header.evaluate((element) => element.getBoundingClientRect().width);
+
+    // The widest file tree leaves the least room, and the panels remember no size of their own.
+    await page.evaluate(() => localStorage.setItem('asciidoc-filetree-width', '480'));
+    for (const fileTree of ['default', 'widest']) {
+      if (fileTree === 'widest') {
+        // The tab remembers that the preview is open, and the account its style.
+        await page.reload();
+        await expect(page.getByTestId('print-page-viewport')).toBeVisible({ timeout: 30_000 });
+      }
+      await expectBothFit(`${fileTree} file tree`);
+      const middle = await widthOfHeader();
+      await dragDivider(1270);
+      expect(await widthOfHeader(), 'the preview got narrower').toBeLessThan(middle - 50);
+      await expectBothFit(`${fileTree} file tree, smallest preview`);
+      await dragDivider(10);
+      expect(await widthOfHeader(), 'the preview got wider').toBeGreaterThan(middle + 50);
+      await expectBothFit(`${fileTree} file tree, smallest editor`);
+    }
+
+    // The PDF preview's header has the page counter as well.
+    await page.getByTestId('preview-mode-pdf').click();
+    await dragDivider(1270);
+    await expectBothFit('PDF preview, smallest preview');
   });
 
   test('presents the same document as a page, losing no content', async ({ page }) => {
@@ -275,8 +373,8 @@ test.describe('the Print preview style', () => {
 
     const select = page.getByTestId('print-zoom-preset');
     // The default is fit-to-width, the same default the PDF preview starts at.
-    await expect(select).toHaveValue('fit');
-    const labels = await select.locator('option').allTextContents();
+    await expectChosen(select, /^Fit( \(\d+%\))?$/);
+    const labels = await optionLabels(select);
     expect(labels.filter((label) => !label.startsWith('Fit'))).toEqual([
       '75%',
       '100%',
@@ -287,7 +385,7 @@ test.describe('the Print preview style', () => {
 
     const viewport = page.getByTestId('print-page-viewport');
     const fitted = await viewport.evaluate((element) => element.getBoundingClientRect().width);
-    await select.selectOption('2');
+    await pickOption(select, '200%');
     await expect
       .poll(async () => viewport.evaluate((element) => element.getBoundingClientRect().width))
       .toBeGreaterThan(fitted);
@@ -326,7 +424,7 @@ test.describe('the Print preview style', () => {
 
     expect(await horizontalOverflow(page, 'preview-scroll-container')).toBeLessThanOrEqual(1);
 
-    await page.getByTestId('print-zoom-preset').selectOption('2');
+    await pickOption(page.getByTestId('print-zoom-preset'), '200%');
     await expect
       .poll(async () => horizontalOverflow(page, 'preview-scroll-container'))
       .toBeGreaterThan(1);
@@ -351,11 +449,7 @@ test.describe('the Print preview style', () => {
   test('leaves a stored preference for an older style exactly as it was', async ({ page }) => {
     // The two original styles predate this one. Adding a third must not move anybody's preference.
     await openPreview(page, projectId, 'print.adoc');
-    await page.getByTestId('preview-style-asciidoctor').click();
-    await expect(page.getByTestId('asciidoc-output')).toHaveAttribute(
-      'data-preview-style',
-      'asciidoctor',
-    );
+    await selectPreviewStyle(page, 'asciidoctor');
 
     await page.reload();
     await expect(page.getByTestId('asciidoc-output')).toHaveAttribute(

@@ -1,4 +1,4 @@
-import { GIT_ERROR_CODES, isGitErrorCode } from '../../src/dtos/git-error.dto';
+import { GIT_ERROR_CODES, isGitErrorCode, parseChangesSinceOperation } from '../../src/dtos/git-error.dto';
 import type { GitErrorCode, GitErrorDto } from '../../src/dtos/git-error.dto';
 
 describe('git error codes', () => {
@@ -26,6 +26,10 @@ describe('git error codes', () => {
       'datacenter_servers_disabled',
       'not_bitbucket_datacenter_server',
       'needs_reattach',
+      'changes_outdated',
+      'changes_not_settled',
+      'changed_since_operation',
+      'conflicts_reopened',
     ]);
   });
 
@@ -65,5 +69,32 @@ describe('git error codes', () => {
     const dto: GitErrorDto = { code, message: 'You do not have permission to perform this action.' };
     expect(dto.code).toBe('insufficient_role');
     expect(dto.message).not.toContain('internals');
+  });
+});
+
+describe('what happened since an operation', () => {
+  const DETAILS = {
+    reason: 'commits',
+    commits: [{ hash: 'abc', authorName: 'Rita', subject: 'Later work' }],
+    commitCount: 1,
+    paths: ['a.adoc'],
+    pathCount: 1,
+  };
+
+  test('reads a well-formed payload, dropping anything it does not know', () => {
+    expect(parseChangesSinceOperation({ ...DETAILS, internal: 'x' })).toEqual(DETAILS);
+  });
+
+  test.each([
+    ['nothing', undefined],
+    ['null', null],
+    ['an unknown reason', { ...DETAILS, reason: 'weather' }],
+    ['a missing count', { ...DETAILS, pathCount: undefined }],
+    ['commits that are no list', { ...DETAILS, commits: 'abc' }],
+    ['a malformed commit', { ...DETAILS, commits: [{ hash: 'abc' }] }],
+    ['a commit that is no object', { ...DETAILS, commits: ['abc'] }],
+    ['a path that is no text', { ...DETAILS, paths: [1] }],
+  ])('rejects %s', (_name, payload) => {
+    expect(parseChangesSinceOperation(payload)).toBeNull();
   });
 });

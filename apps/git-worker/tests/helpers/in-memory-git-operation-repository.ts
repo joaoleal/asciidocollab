@@ -172,8 +172,11 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
   }
 
   async createConflict(input: CreateGitConflictInput): Promise<GitConflict> {
+    const recorded = [...this.conflicts.values()].find(
+      (other) => other.operationId.equals(input.operationId) && other.path === input.path,
+    );
     const conflict = new GitConflict(
-      GitConflictId.create(randomUUID()),
+      recorded?.id ?? GitConflictId.create(randomUUID()),
       input.operationId,
       input.path,
       input.isBinary ?? false,

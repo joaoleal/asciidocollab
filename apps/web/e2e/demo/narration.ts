@@ -63,6 +63,8 @@ const OVERLAY_SCRIPT = `
         font: 500 17px/1.4 system-ui, sans-serif; box-shadow: 0 6px 24px rgba(0,0,0,.35); pointer-events: none;
         text-align: center; transition: opacity .25s; }
       #demo-caption:empty { opacity: 0; }
+      nextjs-portal { display: none; }
+      #demo-caption.side { left: 20px; transform: none; max-width: calc(var(--demo-gutter) - 40px); text-align: left; }
       #demo-caption.ff { background: rgba(120, 60, 0, .92); }
       #demo-badge { position: fixed; z-index: 2147483645; right: 14px; bottom: 22px; padding: 4px 10px; border-radius: 6px;
         background: rgba(15, 18, 28, .7); color: #ffd166; font: 600 12px/1.4 ui-monospace, monospace; pointer-events: none; }
@@ -82,6 +84,13 @@ const OVERLAY_SCRIPT = `
       if ('caption' in patch) caption.textContent = patch.caption;
       if ('badge' in patch) badge.textContent = patch.badge;
       if ('ff' in patch) caption.classList.toggle('ff', patch.ff);
+      // A tall dialog keeps its buttons where the caption sits: move the caption into the free space beside it.
+      caption.classList.remove('side');
+      const box = document.querySelector('[role="dialog"]')?.getBoundingClientRect();
+      if (box && box.left >= 280 && box.bottom > caption.getBoundingClientRect().top) {
+        caption.style.setProperty('--demo-gutter', box.left + 'px');
+        caption.classList.add('side');
+      }
       persist(patch);
     };
     window.__demoMove = (x, y) => { cursor.style.left = x + 'px'; cursor.style.top = y + 'px'; persist({ x, y }); };

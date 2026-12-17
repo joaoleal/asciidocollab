@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Plus, Archive, GitBranch } from "lucide-react";
+import { Plus, Archive, FolderInput } from "lucide-react";
 import { projectsApi, Project } from "@/lib/api";
 import { CLONE_IN_PROGRESS_CODE } from "@/lib/api/projects";
 import { ProjectCard } from "@/components/project-card";
@@ -150,34 +150,23 @@ export default function DashboardPage() {
           className="flex items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
         >
           <span>{cloneFailure.message}</span>
-          <button
-            type="button"
-            onClick={() => setCloneFailure(null)}
-            className="font-medium underline underline-offset-2"
-          >
+          <Button size="toolbar" variant="outline" onClick={() => setCloneFailure(null)}>
             Dismiss
-          </button>
+          </Button>
         </div>
       )}
 
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold">Your Projects</h2>
         <div className="flex items-center gap-2">
-          <Button asChild variant="outline" size="sm">
-            <Link href="/dashboard/archived">
-              <Archive className="mr-2 h-4 w-4" aria-hidden="true" />
-              Archived projects
-            </Link>
+          <Button asChild variant="outline" icon={<Archive />}>
+            <Link href="/dashboard/archived">Archived projects</Link>
           </Button>
-          <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
-            <GitBranch className="mr-2 h-4 w-4" aria-hidden="true" />
+          <Button variant="outline" icon={<FolderInput />} opens="dialog" onClick={() => setImportOpen(true)}>
             Import from Git
           </Button>
-          <Button asChild size="sm">
-            <Link href="/dashboard/projects/new">
-              <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
-              New Project
-            </Link>
+          <Button asChild icon={<Plus />}>
+            <Link href="/dashboard/projects/new">New Project</Link>
           </Button>
         </div>
       </div>

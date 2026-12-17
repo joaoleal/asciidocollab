@@ -1,13 +1,14 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { GitProviderPicker, TokenTypeField } from '@/components/git/provider-picker';
+import { openOptions, pickOption } from '../../helpers/select';
+import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
 
 describe('GitProviderPicker', () => {
   it('offers both Bitbucket products by name, beside GitHub and GitLab, as one labelled select', () => {
     render(<GitProviderPicker id="p" value="github" onChange={jest.fn()} disabled={false} availability={{}} />);
 
     const select = screen.getByRole('combobox', { name: 'Provider' });
-    expect(select.tagName).toBe('SELECT');
-    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+    expect(openOptions(select).map((option) => option.textContent)).toEqual([
       'GitHub',
       'GitLab',
       'Bitbucket Cloud',
@@ -20,9 +21,32 @@ describe('GitProviderPicker', () => {
     render(<GitProviderPicker id="p" value="bitbucket" onChange={onChange} disabled={false} availability={{}} />);
 
     const select = screen.getByRole('combobox', { name: 'Provider' });
-    expect(select).toHaveValue('bitbucket');
-    fireEvent.change(select, { target: { value: 'bitbucket-datacenter' } });
+    expect(select).toHaveTextContent(/^Bitbucket Cloud$/);
+    pickOption(select, 'Bitbucket Data Center');
     expect(onChange).toHaveBeenCalledWith('bitbucket-datacenter');
+  });
+
+  it('shows the mark of the chosen provider inside the box, and one beside every option', () => {
+    render(<GitProviderPicker id="p" value="github" onChange={jest.fn()} disabled={false} availability={{}} />);
+    const select = screen.getByRole('combobox', { name: 'Provider' });
+
+    expect(select.querySelector(`path[d="${GIT_PROVIDER_DESCRIPTORS.github.iconPath}"]`)).toBeInTheDocument();
+    for (const option of openOptions(select)) expect(option.querySelector('svg path')).toBeInTheDocument();
+  });
+
+  it('cannot pick an unavailable provider', () => {
+    const onChange = jest.fn();
+    render(
+      <GitProviderPicker
+        id="p"
+        value="github"
+        onChange={onChange}
+        disabled={false}
+        availability={{ 'bitbucket-datacenter': { provider: 'bitbucket-datacenter', available: false, reason: 'datacenter_servers_disabled' } }}
+      />,
+    );
+    pickOption(screen.getByRole('combobox', { name: 'Provider' }), 'Bitbucket Data Center (turned off on this server)');
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('cannot be changed while disabled', () => {
@@ -41,6 +65,7 @@ describe('GitProviderPicker', () => {
       />,
     );
 
+    openOptions(screen.getByRole('combobox', { name: 'Provider' }));
     const option = screen.getByRole('option', { name: /Bitbucket Data Center/ });
     expect(option).toBeDisabled();
     expect(option).toHaveTextContent('Bitbucket Data Center (turned off on this server)');
@@ -59,10 +84,12 @@ describe('GitProviderPicker', () => {
       />,
     );
 
-    expect(screen.getByRole('option', { name: 'Bitbucket Data Center' })).toBeEnabled();
-    expect(screen.getByRole('combobox', { name: 'Provider' })).toHaveAccessibleDescription(
+    const select = screen.getByRole('combobox', { name: 'Provider' });
+    expect(select).toHaveAccessibleDescription(
       'This server reaches only the Bitbucket Data Center servers an administrator has approved.',
     );
+    openOptions(select);
+    expect(screen.getByRole('option', { name: 'Bitbucket Data Center' })).toBeEnabled();
   });
 
   it('adds no note for a provider offered without restriction', () => {

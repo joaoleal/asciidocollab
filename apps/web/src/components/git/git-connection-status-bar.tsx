@@ -1,23 +1,25 @@
 'use client';
 
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
-  AlertTriangle,
+  Check,
   Eye,
-  GitBranch,
   GitCommitHorizontal,
   GitMerge,
   GitPullRequestArrow,
   History,
   KeyRound,
+  Loader2,
   RefreshCw,
   Trash2,
   Unplug,
   Upload,
   type LucideIcon,
 } from 'lucide-react';
-import { CompactActionButton } from '@/components/git/compact-action-button';
+import { Button } from '@/components/ui/button';
+import { Tooltip } from '@/components/ui/tooltip';
 import { GitActionsMenu, type GitMenuAction } from '@/components/git/git-actions-menu';
 import { formatRelativeTime } from '@/lib/format-relative-time';
 import type { BehindAheadDto, GitStatusDto, GitSyncStatus } from '@asciidocollab/shared';
@@ -65,7 +67,7 @@ export function syncStatusStyle(status: GitSyncStatus): SyncStatusStyle {
 
 /** The sync-status icon, keyed on the same value as {@link syncStatusStyle} — kept JSX-free there. */
 const SYNC_STATUS_ICON: Readonly<Record<GitSyncStatus, LucideIcon>> = {
-  UP_TO_DATE: GitBranch,
+  UP_TO_DATE: Check,
   AHEAD: ArrowUp,
   BEHIND: ArrowDown,
   DIVERGED: GitMerge,
@@ -181,6 +183,11 @@ export interface GitConnectionStatusBarProperties {
   onCheckForUpdates?: () => void;
   /** True while a requested check is running — disables the button and spins its icon. */
   checkingForUpdates?: boolean;
+  /**
+   * True while changed files are being re-read after an edit, an upload or a deletion. What the bar
+   * shows may be a moment old, so it says it is checking instead of standing still.
+   */
+  refreshing?: boolean;
   /** Opens the commit history. Left undefined to leave History out of the menu. */
   onHistoryClick?: () => void;
   /**
@@ -197,6 +204,9 @@ export interface GitConnectionStatusBarProperties {
 
 /** Shown when Commit is disabled because the working tree matches the last commit. */
 export const NOTHING_TO_COMMIT_HINT = 'Nothing to commit — no file has changed since the last commit';
+
+/** Shown while the list of changed files is being re-read. */
+export const CHECKING_FOR_CHANGES_HINT = 'Checking for changes…';
 
 /** Which git action earns the one button beside the readout; every other applicable one goes in the menu. */
 export type PrimaryGitAction = 'resolve' | 'pull' | 'commit' | 'push' | 'none';
@@ -259,7 +269,7 @@ function CountBadge({ count, direction }: { count: number; direction: 'ahead' | 
  * nothing to commit: the button (or menu entry) is disabled and says so, derived from the live
  * working-tree status, which re-reads a few seconds after edits settle. One button plus a menu is what
  * keeps the header on one line at laptop widths; below the `2xl` breakpoint the button collapses to
- * its icon (see {@link CompactActionButton}) and the last-sync time lives in the readout's tooltip.
+ * its icon (except "Resolve conflicts", the one required step, which always shows its words) and the last-sync time lives in the readout's tooltip.
  * Accessible names are identical at every width and wherever an action is placed.
  */
 export function GitConnectionStatusBar({
@@ -278,6 +288,7 @@ export function GitConnectionStatusBar({
   pushPending = false,
   onCheckForUpdates,
   checkingForUpdates = false,
+  refreshing = false,
   onHistoryClick,
   onDiscardClick,
   onResolveConflictsClick,
@@ -288,9 +299,10 @@ export function GitConnectionStatusBar({
 
   const readout = describeSyncReadout(status.syncStatus, behindAhead);
   const syncStyle = syncStatusStyle(readout.styleStatus);
-  const SyncIcon = checkingForUpdates ? RefreshCw : SYNC_STATUS_ICON[readout.styleStatus];
+  const SyncIcon = SYNC_STATUS_ICON[readout.styleStatus];
   const lastSync = status.lastSyncAt ? formatRelativeTime(status.lastSyncAt) : null;
-  const tooltip = `${readout.sentence} · ${lastSync ? `last synced ${lastSync}` : 'never synced'}`;
+  const synced = `${readout.sentence} · ${lastSync ? `last synced ${lastSync}` : 'never synced'}`;
+  const tooltip = refreshing ? `${CHECKING_FOR_CHANGES_HINT} ${synced}` : synced;
   const ahead = behindAhead?.ahead ?? 0;
   const behind = behindAhead?.behind ?? 0;
   // A rejected credential ("Reconnect needed"): the ahead count still reports commits from the last
@@ -311,13 +323,15 @@ export function GitConnectionStatusBar({
 
   const pushName = `ahead by ${ahead} — push available`;
   const pullName = `behind by ${behind} — pull available`;
-  const commitHint = hasChangesToCommit ? undefined : NOTHING_TO_COMMIT_HINT;
+  const nothingToCommitHint = refreshing ? CHECKING_FOR_CHANGES_HINT : NOTHING_TO_COMMIT_HINT;
+  const commitHint = hasChangesToCommit ? undefined : nothingToCommitHint;
 
   const menu: GitMenuAction[] = [];
   if (canCommit && primary !== 'commit') {
     menu.push({
       key: 'commit',
-      label: 'Commit…',
+      label: 'Commit',
+      opens: 'dialog',
       icon: GitCommitHorizontal,
       onSelect: onCommitClick,
       disabled: !hasChangesToCommit,
@@ -335,7 +349,7 @@ export function GitConnectionStatusBar({
     });
   }
   if (onPreviewPushClick && ahead > 0) {
-    menu.push({ key: 'preview-push', label: 'Preview push', icon: Eye, onSelect: onPreviewPushClick });
+    menu.push({ key: 'preview-push', label: 'Preview push', opens: 'dialog', icon: Eye, onSelect: onPreviewPushClick });
   }
   if (onCheckForUpdates) {
     menu.push({
@@ -350,21 +364,21 @@ export function GitConnectionStatusBar({
     });
   }
   if (onHistoryClick) {
-    menu.push({ key: 'history', label: 'History', icon: History, onSelect: onHistoryClick });
+    menu.push({ key: 'history', label: 'History', opens: 'dialog', icon: History, onSelect: onHistoryClick });
   }
   if (onDiscardClick) {
     menu.push({
       key: 'discard',
       label: 'Discard changes',
+      opens: 'dialog',
       icon: Trash2,
       onSelect: onDiscardClick,
       separatorBefore: true,
     });
   }
 
-  const readoutContent = (
-    <>
-      <SyncIcon className={`h-3.5 w-3.5 shrink-0 ${checkingForUpdates ? 'animate-spin' : ''}`} aria-hidden="true" />
+  const readoutText = (
+    <span className="flex min-w-0 items-center gap-1">
       {readout.form === 'push' && (
         <>
           <span className="tabular-nums" aria-label={`${ahead} commits ahead`}>{ahead}</span> to push
@@ -388,77 +402,97 @@ export function GitConnectionStatusBar({
           {behind > 0 && <CountBadge count={behind} direction="behind" />}
         </>
       )}
-    </>
+    </span>
   );
 
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-sm">
       {onCheckForUpdates ? (
-        // The readout doubles as the quickest way to check the remote, so it looks and behaves like
-        // the control it is: an outline, a hover, a focus ring, a refresh glyph, and a name saying
-        // what clicking it does — not just what it shows.
-        <button
-          type="button"
+        // The readout doubles as the quickest way to check the remote, so it is a button like every
+        // other one in the header; the refresh glyph and its name say what pressing it does.
+        <Button
+          size="toolbar"
+          variant="outline"
+          icon={refreshing ? <Loader2 className="animate-spin" /> : <SyncIcon className={syncStyle.className} />}
+          busy={checkingForUpdates}
           onClick={onCheckForUpdates}
-          disabled={checkingForUpdates}
           aria-label={`${readout.sentence} — check for remote changes`}
-          title={`${tooltip} · click to check for remote changes`}
+          tooltip={`${tooltip}\nClick to check for remote changes`}
           data-testid="git-sync-readout"
-          className={`flex min-w-0 items-center gap-1 whitespace-nowrap rounded-md border border-input px-1.5 py-0.5 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default ${syncStyle.className}`}
         >
-          {readoutContent}
-          {!checkingForUpdates && <RefreshCw className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />}
-        </button>
+          <span className={`flex items-center gap-1.5 ${syncStyle.className}`}>
+            {readoutText}
+            {!checkingForUpdates && <RefreshCw className="text-muted-foreground" aria-hidden="true" />}
+          </span>
+        </Button>
       ) : (
-        <span
-          className={`flex min-w-0 items-center gap-1 whitespace-nowrap ${syncStyle.className}`}
-          title={tooltip}
-          data-testid="git-sync-readout"
-        >
-          {readoutContent}
-        </span>
+        <Tooltip content={tooltip}>
+          <span
+            className={`flex h-8 min-w-0 items-center gap-1.5 whitespace-nowrap ${syncStyle.className}`}
+            data-testid="git-sync-readout"
+          >
+            {refreshing ? (
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <SyncIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            {readoutText}
+          </span>
+        </Tooltip>
       )}
       <span className="hidden shrink-0 whitespace-nowrap text-muted-foreground min-[1800px]:inline">
         {lastSync ?? 'Never synced'}
       </span>
       {primary === 'resolve' && (
-        <CompactActionButton
-          icon={AlertTriangle}
-          label="Resolve conflicts"
-          variant="destructive"
+        <Button
+          size="toolbar"
+          variant="default"
+          icon={<AlertTriangle />}
+          opens="dialog"
           onClick={onResolveConflictsClick}
-        />
+        >
+          Resolve conflicts
+        </Button>
       )}
       {primary === 'pull' && (
-        <CompactActionButton
-          icon={GitPullRequestArrow}
-          label={pullPending ? 'Pulling…' : 'Pull'}
-          accessibleLabel={pullName}
+        <Button
+          size="toolbar"
+          variant="outline"
+          icon={<GitPullRequestArrow />}
+          collapsible
+          opens="dialog"
+          aria-label={pullName}
+          busy={pullPending}
           onClick={onPullClick}
-          disabled={pullPending}
-        />
+        >
+          {pullPending ? 'Pulling' : 'Pull'}
+        </Button>
       )}
       {primary === 'push' && (
-        <CompactActionButton
-          icon={Upload}
-          label={pushPending ? 'Pushing…' : 'Push'}
-          accessibleLabel={pushName}
+        <Button
+          size="toolbar"
+          variant="outline"
+          icon={<Upload />}
+          collapsible
+          aria-label={pushName}
+          busy={pushPending}
           onClick={onPushClick}
-          disabled={pushPending}
-        />
+        >
+          {pushPending ? 'Pushing…' : 'Push'}
+        </Button>
       )}
       {primary === 'commit' && (
-        // The wrapper carries the tooltip while the button is disabled: a disabled button receives
-        // no pointer events, so its own title would never show.
-        <span className="shrink-0" title={commitHint}>
-          <CompactActionButton
-            icon={GitCommitHorizontal}
-            label="Commit…"
-            onClick={onCommitClick}
-            disabled={!hasChangesToCommit}
-            tooltip={commitHint}
-          />
-        </span>
+        <Button
+          size="toolbar"
+          variant="outline"
+          icon={<GitCommitHorizontal />}
+          collapsible
+          opens="dialog"
+          disabledReason={commitHint}
+          onClick={onCommitClick}
+        >
+          Commit
+        </Button>
       )}
       <GitActionsMenu actions={menu} />
     </div>

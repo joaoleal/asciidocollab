@@ -1,7 +1,7 @@
 'use client';
 import { useMemo } from 'react';
 import { Files, FileText } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/button';
 import type { SectionOutlineEntry } from '@/lib/codemirror/asciidoc-outline';
 import { EditorSectionOutline } from './editor-section-outline';
 import { PanelViewHeader } from './panel-view-header';
@@ -73,21 +73,17 @@ export function OutlineView({ entries, currentLine, hasDocument, onHeadingClick,
           // Icon-only toggle matching the rail/header icon buttons: the glyph shows the CURRENT scope
           // (stacked files = full document, single file = current file); the accessible name + tooltip
           // describe the action (switch to the other scope).
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6 text-muted-foreground hover:text-foreground"
-            onClick={() => onScopeChange(outlineScope === 'full' ? 'current' : 'full')}
-            aria-label={outlineScope === 'full' ? 'Current file' : 'Full document'}
-            title={
+          <IconButton
+            size="compact"
+            label={outlineScope === 'full' ? 'Current file' : 'Full document'}
+            tooltip={
               outlineScope === 'full'
                 ? 'Showing the full document — switch to the current file only'
                 : 'Showing the current file — switch to the full document'
             }
-          >
-            {outlineScope === 'full' ? <Files className="h-4 w-4" /> : <FileText className="h-4 w-4" />}
-          </Button>
+            icon={outlineScope === 'full' ? <Files /> : <FileText />}
+            onClick={() => onScopeChange(outlineScope === 'full' ? 'current' : 'full')}
+          />
         )}
       </PanelViewHeader>
       {hasDocument && visibleEntries.length > 0 ? (

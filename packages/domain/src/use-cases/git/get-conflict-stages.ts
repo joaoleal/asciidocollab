@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { GitOperationRepository } from '../../ports/git/git-operation-repository';
-import { ConflictStageStore } from '../../ports/git/conflict-stage-store';
+import { ConflictStages, ConflictStageStore } from '../../ports/git/conflict-stage-store';
 import { DomainError } from '../../errors/domain-error';
 import { NoConflictInProgressError } from '../../errors/git/no-conflict-in-progress';
 import { GitConflictNotFoundError } from '../../errors/git/git-conflict-not-found';
@@ -28,6 +29,23 @@ export interface GetConflictStagesResult {
   readonly theirs: string | null;
   /** Whether the file is binary (no textual three-way view). */
   readonly isBinary: boolean;
+  /** Identifies exactly these sides, so that a merge made from them can be told from one of later sides. */
+  readonly version: string;
+}
+
+/**
+ * Identifies the content of a conflict's sides.
+ *
+ * @param stages - The sides as recorded.
+ * @returns A digest that differs whenever any side does.
+ */
+export function conflictStagesVersion(stages: ConflictStages): string {
+  const hash = createHash('sha256');
+  for (const side of [stages.base, stages.ours, stages.theirs]) {
+    hash.update(side === null ? 'absent;' : `${side.length};`);
+    if (side !== null) hash.update(side);
+  }
+  return hash.digest('hex');
 }
 
 /**
@@ -67,8 +85,9 @@ export class GetConflictStagesUseCase {
       return { success: false, error: new GitConflictNotFoundError(input.path) };
     }
 
+    const version = conflictStagesVersion(stages);
     if (stages.isBinary) {
-      return { success: true, value: { base: null, ours: '', theirs: '', isBinary: true } };
+      return { success: true, value: { base: null, ours: '', theirs: '', isBinary: true, version } };
     }
 
     return {
@@ -78,6 +97,7 @@ export class GetConflictStagesUseCase {
         ours: stages.ours === null ? null : stages.ours.toString('utf8'),
         theirs: stages.theirs === null ? null : stages.theirs.toString('utf8'),
         isBinary: false,
+        version,
       },
     };
   }

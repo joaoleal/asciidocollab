@@ -5,18 +5,17 @@
  * uncommitted local changes (retried with `stashLocal: true`) and files open in live editing
  * sessions (retried with `confirmAffectsOpenFiles: true`). The route reports every unacknowledged
  * condition in one refusal, so this dialog warns about all of them at once and its single
- * "Switch anyway" acknowledges all of them in one retry. Shaped exactly like `PullDialog` — same
+ * "Switch" acknowledges all of them in one retry. Shaped exactly like `PullDialog` — same
  * Escape/outside-click-proof Content, same "form as its own child component" split so an error
  * never survives a close/reopen, same `onScreen` unmount guard.
  */
 import { useEffect, useRef, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
-import { AlertTriangle } from 'lucide-react';
+import { GitBranch } from 'lucide-react';
 import { readBranchSwitchConfirmCodes } from '@asciidocollab/shared';
+import { AppDialog } from '@/components/ui/app-dialog';
 import { Button } from '@/components/ui/button';
 import { OpenDocumentsNotice } from '@/components/git/open-documents-notice';
 import { ConsequencePoints, type ConsequencePoint } from '@/components/git/consequence-points';
-import { GitDialogError } from '@/components/git/git-dialog-error';
 import type { UseOpenDocuments } from '@/hooks/use-open-documents';
 import {
   checkoutBranch,
@@ -92,7 +91,7 @@ interface ConfirmCopy {
  * Picks the warning for whichever conditions need acknowledging, in plain words: a title naming the
  * switch, one summary sentence, then one short point per consequence — uncommitted changes come
  * along, open documents change for everyone editing them — and the way back, so the user knows what
- * "Switch anyway" actually does without reading a paragraph.
+ * "Switch" actually does without reading a paragraph.
  */
 function confirmCopy(codes: ReadonlySet<BranchSwitchConfirmCode>, branchName: string): ConfirmCopy {
   const points: ConsequencePoint[] = [];
@@ -199,35 +198,33 @@ function BranchSwitchConfirmForm({
   };
 
   return (
-    <>
-      <Dialog.Title className="flex items-center gap-2 text-lg font-semibold">
-        <AlertTriangle className="h-5 w-5 text-[hsl(var(--warning))]" aria-hidden="true" />
-        {copy.title}
-      </Dialog.Title>
-      <Dialog.Description asChild>
-        <div className="mt-2 space-y-3">
-          <p className="text-sm text-muted-foreground">{copy.summary}</p>
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      icon={GitBranch}
+      title={copy.title}
+      description={
+        <div className="space-y-3">
+          <p>{copy.summary}</p>
           <ConsequencePoints label="What happens when you switch" points={copy.points} />
         </div>
-      </Dialog.Description>
-
-      <div className="mt-4 space-y-4">
-        {acknowledged.has('open_files_need_confirm') && (
-          <OpenDocumentsNotice documents={openDocuments.documents} loading={openDocuments.loading} />
-        )}
-
-        <GitDialogError message={error} />
-
-        <div className="flex justify-end gap-3 pt-2">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
+      }
+      error={error}
+      footer={
+        <>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabledReason={pending && 'Switching…'}>
             Cancel
           </Button>
-          <Button type="button" onClick={() => void handleConfirm()} disabled={pending}>
-            {pending ? 'Switching…' : 'Switch anyway'}
+          <Button onClick={() => void handleConfirm()} busy={pending}>
+            {pending ? 'Switching…' : 'Switch'}
           </Button>
-        </div>
-      </div>
-    </>
+        </>
+      }
+    >
+      {acknowledged.has('open_files_need_confirm') && (
+        <OpenDocumentsNotice documents={openDocuments.documents} loading={openDocuments.loading} />
+      )}
+    </AppDialog>
   );
 }
 
@@ -277,28 +274,16 @@ export function BranchSwitchDialog({
   onConfirmed,
   openDocuments = NO_OPEN_DOCUMENTS,
 }: BranchSwitchDialogProperties) {
+  if (!open || !branchName || codes.length === 0) return null;
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-        <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-md rounded-lg bg-background p-6 shadow-lg"
-          onPointerDownOutside={(event) => event.preventDefault()}
-          onEscapeKeyDown={(event) => event.preventDefault()}
-        >
-          {branchName && codes.length > 0 && (
-            <BranchSwitchConfirmForm
-              projectId={projectId}
-              branchName={branchName}
-              codes={codes}
-              open={open}
-              openDocuments={openDocuments}
-              onOpenChange={onOpenChange}
-              onConfirmed={onConfirmed}
-            />
-          )}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <BranchSwitchConfirmForm
+      projectId={projectId}
+      branchName={branchName}
+      codes={codes}
+      open={open}
+      openDocuments={openDocuments}
+      onOpenChange={onOpenChange}
+      onConfirmed={onConfirmed}
+    />
   );
 }

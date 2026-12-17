@@ -2,7 +2,8 @@
 import { useRef } from 'react';
 import { MessageSquare, SpellCheck, ChevronRight, ChevronLeft } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/button';
+import { RailTab } from '@/components/ui/rail-tab';
 import type { RightPanelTab } from '@/hooks/use-editor-preferences';
 
 interface RightPanelRailProperties {
@@ -76,35 +77,24 @@ export function RightPanelRail({ activeTab, onTabChange, onCollapse, commentCoun
     <div className="flex flex-col items-center gap-1 w-[46px] shrink-0 border-l py-2 bg-popover">
       {collapsed
         ? onExpand && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="h-6 w-6"
+            <IconButton
+              size="compact"
               data-testid="review-toggle"
-              // Names the PANEL, not a view: this control is deliberately view-independent (it
-              // collapses Writing exactly as it collapses Comments), so an accessible name of
-              // "expand comments" described the wrong thing to every reader on the Writing tab.
-              // Mirrors the left rail's "expand sidebar".
-              aria-label="expand panel"
-              title="Expand panel"
+              // Names the PANEL, not a view: it collapses Writing exactly as it collapses Comments.
+              label="expand panel"
+              tooltip="Expand panel"
+              icon={<ChevronLeft />}
               onClick={onExpand}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
+            />
           )
         : onCollapse && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="h-6 w-6"
-              aria-label="collapse panel"
-              title="Collapse panel"
+            <IconButton
+              size="compact"
+              label="collapse panel"
+              tooltip="Collapse panel"
+              icon={<ChevronRight />}
               onClick={onCollapse}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
+            />
           )}
       <div
         role="tablist"
@@ -117,15 +107,14 @@ export function RightPanelRail({ activeTab, onTabChange, onCollapse, commentCoun
           const isActive = view.id === activeTab;
           const count = countOf(view.id);
           return (
-            <button
+            <RailTab
               key={view.id}
               ref={(element) => { buttonReferences.current[index] = element; }}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
+              side="right"
+              label={view.label}
+              icon={<Icon />}
+              active={isActive}
               aria-controls="right-panel-body"
-              aria-label={view.label}
-              title={view.label}
               data-testid={`right-panel-tab-${view.id}`}
               tabIndex={isActive ? 0 : -1}
               onClick={() => activate(view.id)}
@@ -133,17 +122,8 @@ export function RightPanelRail({ activeTab, onTabChange, onCollapse, commentCoun
                 if (event.key === 'ArrowDown') { event.preventDefault(); moveFocus(activeIndex + 1); }
                 else if (event.key === 'ArrowUp') { event.preventDefault(); moveFocus(activeIndex - 1); }
               }}
-              className={`relative flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
-                isActive
-                  ? 'bg-primary/10 text-primary'
-                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-              }`}
-            >
-              {isActive && (
-                <span className="absolute right-0 top-1 bottom-1 w-0.5 rounded-full bg-primary" aria-hidden="true" />
-              )}
-              <Icon className="h-4 w-4" aria-hidden="true" />
-              {count !== undefined && count > 0 && (
+              badge={
+                count !== undefined && count > 0 && (
                 <span
                   className="absolute -top-0.5 -left-0.5 min-w-[15px] rounded-full bg-primary px-1 text-[10px] font-medium leading-[15px] text-primary-foreground tabular-nums"
                   data-testid={`right-panel-count-${view.id}`}
@@ -151,8 +131,9 @@ export function RightPanelRail({ activeTab, onTabChange, onCollapse, commentCoun
                 >
                   {count > 99 ? '99+' : count}
                 </span>
-              )}
-            </button>
+              )
+              }
+            />
           );
         })}
       </div>

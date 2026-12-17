@@ -45,14 +45,16 @@ export interface ChangeKindStyle {
 
 /**
  * Per-kind badge letters and colours. Modified and untracked use the same tokens the project tree's
- * git badges do, so a file reads the same colour in both places.
+ * git badges do, so a file reads the same colour in both places. The red is the diffs' removed-text one:
+ * `destructive` is a surface colour, too dark for text on the dark theme, as `primary` is too light for
+ * text on a highlighted row of the light one. Every colour here reaches 4.5:1 on every row background.
  */
 export const CHANGE_KIND_STYLES: Readonly<Record<ChangeKind, ChangeKindStyle>> = {
   added: { letter: 'A', label: 'Added', className: 'text-[hsl(var(--success))]' },
   modified: { letter: 'M', label: 'Modified', className: 'text-[hsl(var(--warning))]' },
-  deleted: { letter: 'D', label: 'Deleted', className: 'text-destructive' },
+  deleted: { letter: 'D', label: 'Deleted', className: 'text-[hsl(var(--diff-removed))]' },
   renamed: { letter: 'R', label: 'Renamed', className: 'text-[hsl(var(--syntax-keyword))]' },
-  copied: { letter: 'C', label: 'Copied', className: 'text-primary' },
+  copied: { letter: 'C', label: 'Copied', className: 'text-accent-foreground' },
   untracked: { letter: 'U', label: 'Untracked', className: 'text-[hsl(var(--info))]' },
 };
 
@@ -63,7 +65,7 @@ export const CHANGE_KIND_STYLES: Readonly<Record<ChangeKind, ChangeKindStyle>> =
 export const FILE_STATUS_STYLES: Readonly<Record<FileStatusKind, ChangeKindStyle>> = {
   ...CHANGE_KIND_STYLES,
   ignored: { letter: 'I', label: 'Ignored', className: 'text-muted-foreground' },
-  conflicted: { letter: '!', label: 'Conflicted', className: 'text-destructive' },
+  conflicted: { letter: '!', label: 'Conflicted', className: 'text-[hsl(var(--diff-removed))]' },
   resolved: { letter: '✓', label: 'Resolved', className: 'text-[hsl(var(--success))]' },
 };
 
@@ -105,6 +107,50 @@ export function toChangeEntries(status: GitStatusDto): ChangeEntry[] {
   add(status.unstaged, false);
   add(status.untracked, true);
   return [...byPath.values()].toSorted((left, right) => compareCodeUnits(left.path, right.path));
+}
+
+/** Splits a path (a whole-folder entry keeps its `/` off the name) into its name and the folder it sits in. */
+export function splitPath(path: string): { name: string; directory: string } {
+  const trimmed = path.endsWith('/') ? path.slice(0, -1) : path;
+  const slash = trimmed.lastIndexOf('/');
+  return slash === -1 ? { name: trimmed, directory: '' } : { name: trimmed.slice(slash + 1), directory: trimmed.slice(0, slash) };
+}
+
+/** What a flat list shows for a file at the top of the project whose name also occurs in a folder. */
+export const TOP_FOLDER_HINT = 'top folder';
+
+/**
+ * The folder text a flat list needs to tell apart files that share a name: for each such path, the
+ * shortest end of its folder that no other file of that name has. A name that occurs once gets
+ * nothing, so the list never repeats a folder on every row.
+ *
+ * @param entries - The listed paths.
+ * @returns The folder text by path, only for paths that need one.
+ */
+export function distinguishingFolders(entries: readonly FileListEntry[]): Map<string, string> {
+  const byName = new Map<string, { path: string; segments: string[] }[]>();
+  for (const { path } of entries) {
+    const { name, directory } = splitPath(path);
+    const file = { path, segments: directory === '' ? [] : directory.split('/') };
+    const namesakes = byName.get(name);
+    if (namesakes) namesakes.push(file);
+    else byName.set(name, [file]);
+  }
+  const hints = new Map<string, string>();
+  for (const namesakes of byName.values()) {
+    if (namesakes.length === 1) continue;
+    let undecided = namesakes;
+    for (let depth = 1; undecided.length > 0; depth += 1) {
+      const ending = (file: { segments: string[] }) => file.segments.slice(-depth).join('/');
+      const uses = new Map<string, number>();
+      for (const file of undecided) uses.set(ending(file), (uses.get(ending(file)) ?? 0) + 1);
+      // A folder shown whole has nothing left to add, even where it is also the end of a longer one.
+      const decided = (file: { segments: string[] }) => uses.get(ending(file)) === 1 || file.segments.length < depth;
+      for (const file of undecided) if (decided(file)) hints.set(file.path, ending(file) || TOP_FOLDER_HINT);
+      undecided = undecided.filter((file) => !decided(file));
+    }
+  }
+  return hints;
 }
 
 /**

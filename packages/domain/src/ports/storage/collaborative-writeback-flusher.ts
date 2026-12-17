@@ -1,6 +1,15 @@
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { Result } from '../../types/result';
 
+/** How far a flush may go. */
+export interface FlushWritebacksOptions {
+  /**
+   * Set by the git action that holds the project, before its own git command: write even though a git
+   * action is running. Everybody else's flush leaves the files alone while git is at work in them.
+   */
+  readonly forRunningGitAction?: boolean;
+}
+
 /**
  * Port for pushing a project's not-yet-persisted collaborative edits into the plain-text file store
  * — the project's git working tree — on demand.
@@ -19,8 +28,9 @@ export interface CollaborativeWritebackFlusher {
    * Runs the project's pending collaborative write-backs and waits for them to land.
    *
    * @param projectId - The project whose open documents to flush.
+   * @param options - Whether the caller is the git action that holds the project.
    * @returns Success once every pending write-back has landed; or an error when the flush could not
    *   be delivered (for instance, the collaboration server is unreachable or did not answer in time).
    */
-  flushPendingWritebacks(projectId: ProjectId): Promise<Result<void, Error>>;
+  flushPendingWritebacks(projectId: ProjectId, options?: FlushWritebacksOptions): Promise<Result<void, Error>>;
 }

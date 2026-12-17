@@ -309,7 +309,7 @@ describe('SwitchBranchUseCase', () => {
     expect(harness.commandRunner.checkoutCalls[0].input.flush).toEqual([]);
   });
 
-  test('a conflicted switch records one GitConflict per file, marks the row CONFLICTED on the target branch, and awaits resolution', async () => {
+  test('a conflicted switch records one GitConflict per file, marks the row CONFLICTED while staying on the source branch, and awaits resolution', async () => {
     const harness = await buildHarness();
     harness.commandRunner.seedCheckout(PROJECT_ID, CONFLICTED_OUTCOME);
 
@@ -333,14 +333,52 @@ describe('SwitchBranchUseCase', () => {
     }
 
     const saved = await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID);
-    expect(saved?.currentBranch).toBe(TARGET_BRANCH);
+    // The project has not moved: it stays on the branch it came from until the conflicts are resolved.
+    expect(saved?.currentBranch).toBe(CURRENT_BRANCH);
     expect(saved?.syncStatus).toBe('CONFLICTED');
-    expect(saved?.lastKnownRemoteHead).toBeNull();
+    expect(saved?.lastKnownRemoteHead).toBe(PREVIOUS_HEAD);
 
     // A conflict lands nothing: the reconciler never runs, and no audit is emitted.
     expect(harness.reconciler.apply).not.toHaveBeenCalled();
     const audits = await harness.auditRepo.findByProjectId(PROJECT_ID);
     expect(audits).toHaveLength(0);
+  });
+
+  test('lands a switch that an earlier run had finished in git before its process died, without switching again', async () => {
+    const harness = await buildHarness();
+    if (SWITCHED_OUTCOME.status !== 'switched') throw new Error('expected a switched outcome');
+    const { headCommit, changes } = SWITCHED_OUTCOME;
+    harness.commandRunner.seedInterrupted(PROJECT_ID, { success: true, value: { headCommit, changes } });
+    await harness.gitOperationRepo.createConflict({ operationId: OPERATION_ID, path: 'resolved-already.adoc' });
+
+    expect(await harness.useCase.execute(switchInput())).toMatchObject({ success: true, value: { status: 'switched' } });
+
+    expect(harness.commandRunner.finishInterruptedCalls).toEqual([{ projectId: PROJECT_ID, operationId: OPERATION_ID }]);
+    expect(harness.commandRunner.checkoutCalls).toHaveLength(0);
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, changes, 'branch-switch');
+    expect(await harness.gitOperationRepo.listConflicts(OPERATION_ID)).toEqual([]);
+    const saved = await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID);
+    expect(saved?.currentBranch).toBe(TARGET_BRANCH);
+  });
+
+  test('switches nothing when an interrupted run can be neither finished nor taken back', async () => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedInterrupted(PROJECT_ID, { success: false, error: new GitCommandFailedError('disk full') });
+
+    expect(await harness.useCase.execute(switchInput())).toMatchObject({ success: false });
+
+    expect(harness.commandRunner.checkoutCalls).toHaveLength(0);
+  });
+
+  test('records the conflicts of a re-run afresh, without those an interrupted run had recorded', async () => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedCheckout(PROJECT_ID, CONFLICTED_OUTCOME);
+    await harness.gitOperationRepo.createConflict({ operationId: OPERATION_ID, path: 'no-longer.adoc' });
+
+    await harness.useCase.execute(switchInput());
+
+    const conflicts = await harness.gitOperationRepo.listConflicts(OPERATION_ID);
+    expect(conflicts.map((conflict) => conflict.path)).toEqual(['chapters/intro.adoc', 'assets/logo.png']);
   });
 
   test('switching to the branch already checked out short-circuits without touching the runner', async () => {

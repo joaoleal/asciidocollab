@@ -19,6 +19,7 @@ import {
   ValidationError,
   GitCommandFailedError,
   UnresolvedConflictsError,
+  ChangedSinceOperationError,
   NothingToUndoError,
   NoConflictInProgressError,
   GitConflictNotFoundError,
@@ -50,6 +51,7 @@ import {
   GIT_CHANGED_FILES_PATH,
   GIT_FILE_DIFF_PATH,
   GIT_DISCARD_PATH,
+  GIT_DISCARD_PREVIEW_PATH,
   GIT_AMEND_PATH,
   GIT_PREVIEW_PULL_PATH,
   GIT_PREVIEW_PUSH_PATH,
@@ -68,6 +70,7 @@ import {
   parseDiffBody,
   parseBlameBody,
   parseDiscardBody,
+  parseDiscardPreviewBody,
   parseAmendBody,
   parsePreviewPullBody,
   parsePreviewPushBody,
@@ -153,6 +156,7 @@ interface HandlerDoubles {
   getBlame: jest.Mock;
   listChangedFiles: jest.Mock;
   getFileDiff: jest.Mock;
+  previewDiscard: jest.Mock;
   discard: jest.Mock;
   amend: jest.Mock;
   previewPull: jest.Mock;
@@ -207,12 +211,13 @@ function handlerDoubles(): HandlerDoubles {
       value: {
         operationId: '990e8400-e29b-41d4-a716-446655440012',
         operationKind: 'PULL',
+        targetBranch: null,
         files: [{ path: 'chapters/intro.adoc', isBinary: false, resolved: false }],
       },
     })),
     getConflictStages: jest.fn(async () => ({
       success: true,
-      value: { base: 'base text', ours: 'ours text', theirs: 'theirs text', isBinary: false },
+      value: { base: 'base text', ours: 'ours text', theirs: 'theirs text', isBinary: false, version: 'v1' },
     })),
     resolveConflict: jest.fn(async () => ({ success: true, value: { resolved: true } })),
     getHistory: jest.fn(async () => ({
@@ -248,6 +253,7 @@ function handlerDoubles(): HandlerDoubles {
         tooLarge: false,
       },
     })),
+    previewDiscard: jest.fn(async () => ({ success: true, value: { changes: [{ path: 'a.adoc', changeType: 'modified', untracked: false }], fingerprint: 'f1' } })),
     discard: jest.fn(async () => ({ success: true, value: { restoredPaths: ['a.adoc'] } })),
     amend: jest.fn(async () => ({
       success: true,
@@ -618,7 +624,7 @@ describe('parseResolveConflictBody', () => {
   });
 
   it('accepts a well-formed merged body with mergedContent', () => {
-    const merged = { ...valid, resolution: 'merged', mergedContent: 'resolved text' };
+    const merged = { ...valid, resolution: 'merged', mergedContent: 'resolved text', stagesVersion: 'abc' };
     expect(parseResolveConflictBody(JSON.stringify(merged))).toEqual(merged);
   });
 
@@ -642,6 +648,10 @@ describe('parseResolveConflictBody', () => {
       parseResolveConflictBody(JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, path: 'x.adoc' })),
     ).toBeNull();
     expect(parseResolveConflictBody(JSON.stringify({ ...valid, resolution: 'bogus' }))).toBeNull();
+  });
+
+  it('rejects a non-string stagesVersion when present', () => {
+    expect(parseResolveConflictBody(JSON.stringify({ ...valid, stagesVersion: 5 }))).toBeNull();
   });
 
   it('rejects a non-string mergedContent when present', () => {
@@ -765,7 +775,7 @@ describe('parseBlameBody', () => {
 });
 
 describe('parseDiscardBody', () => {
-  const valid = { projectId: PROJECT_ID, actorId: ACTOR_ID, paths: ['a.adoc', 'b.adoc'] };
+  const valid = { projectId: PROJECT_ID, actorId: ACTOR_ID, paths: ['a.adoc', 'b.adoc'], fingerprint: 'f1' };
 
   it('accepts a well-formed body without fromCommit', () => {
     expect(parseDiscardBody(JSON.stringify(valid))).toEqual(valid);
@@ -791,7 +801,7 @@ describe('parseDiscardBody', () => {
   });
 
   it('rejects a missing, non-array paths, or a non-string entry', () => {
-    const withoutPaths = { projectId: PROJECT_ID, actorId: ACTOR_ID };
+    const withoutPaths = { projectId: PROJECT_ID, actorId: ACTOR_ID, fingerprint: 'f1' };
     expect(parseDiscardBody(JSON.stringify(withoutPaths))).toBeNull();
     expect(parseDiscardBody(JSON.stringify({ ...valid, paths: 'a.adoc' }))).toBeNull();
     expect(parseDiscardBody(JSON.stringify({ ...valid, paths: [1] }))).toBeNull();
@@ -799,6 +809,33 @@ describe('parseDiscardBody', () => {
 
   it('rejects a non-string fromCommit when present', () => {
     expect(parseDiscardBody(JSON.stringify({ ...valid, fromCommit: 5 }))).toBeNull();
+  });
+
+  it('rejects a body without a fingerprint: nothing may be discarded unreviewed', () => {
+    expect(parseDiscardBody(JSON.stringify({ ...valid, fingerprint: undefined }))).toBeNull();
+    expect(parseDiscardBody(JSON.stringify({ ...valid, fingerprint: '' }))).toBeNull();
+    expect(parseDiscardBody(JSON.stringify({ ...valid, fingerprint: 7 }))).toBeNull();
+  });
+});
+
+describe('parseDiscardPreviewBody', () => {
+  const ids = { projectId: PROJECT_ID, actorId: ACTOR_ID };
+
+  it('accepts a plain preview and one for restoring a file from a commit', () => {
+    expect(parseDiscardPreviewBody(JSON.stringify(ids))).toEqual(ids);
+    expect(parseDiscardPreviewBody(JSON.stringify({ ...ids, restorePath: 'a.adoc', fromCommit: 'abc1234' }))).toEqual({
+      ...ids,
+      restore: { path: 'a.adoc', fromCommit: 'abc1234' },
+    });
+  });
+
+  it('rejects malformed ids and a restore naming only a file or only a commit', () => {
+    expect(parseDiscardPreviewBody('{bad')).toBeNull();
+    expect(parseDiscardPreviewBody(JSON.stringify({ ...ids, projectId: '../etc' }))).toBeNull();
+    expect(parseDiscardPreviewBody(JSON.stringify({ ...ids, actorId: 'x' }))).toBeNull();
+    expect(parseDiscardPreviewBody(JSON.stringify({ ...ids, restorePath: 'a.adoc' }))).toBeNull();
+    expect(parseDiscardPreviewBody(JSON.stringify({ ...ids, fromCommit: 'abc1234' }))).toBeNull();
+    expect(parseDiscardPreviewBody(JSON.stringify({ ...ids, restorePath: '', fromCommit: 'abc1234' }))).toBeNull();
   });
 });
 
@@ -1304,6 +1341,27 @@ describe('createGitOpsRequestHandler', () => {
     expect(doubles.undoPull).not.toHaveBeenCalled();
   });
 
+  it('passes the named operation to undo-pull, and answers 400 for one that is no id', async () => {
+    const doubles = handlerDoubles();
+    const operationId = '990e8400-e29b-41d4-a716-446655440011';
+    const named = JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, operationId });
+    await handle(doubles, fakeRequest('POST', GIT_UNDO_PULL_PATH), recordingResponse(), named);
+    expect(doubles.undoPull).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID, operationId });
+
+    const malformed = JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, operationId: 'latest' });
+    const response = await handle(doubles, fakeRequest('POST', GIT_UNDO_PULL_PATH), recordingResponse(), malformed);
+    expect(response.statusCode).toBe(400);
+    expect(doubles.undoPull).toHaveBeenCalledTimes(1);
+  });
+
+  it('carries what an undo would lose along with the refusal', async () => {
+    const doubles = handlerDoubles();
+    const error = ChangedSinceOperationError.because('newer_operation');
+    doubles.undoPull = jest.fn(async () => ({ success: false, error }));
+    const response = await handle(doubles, fakeRequest('POST', GIT_UNDO_PULL_PATH), recordingResponse(), statusBody);
+    expect(JSON.parse(response.body!)).toEqual({ ok: false, error: 'ChangedSinceOperationError', since: error.since });
+  });
+
   it('answers {ok:false,error} for NothingToUndoError from undo-pull', async () => {
     const doubles = handlerDoubles();
     doubles.undoPull = jest.fn(async () => ({ success: false, error: new NothingToUndoError() }));
@@ -1320,6 +1378,7 @@ describe('createGitOpsRequestHandler', () => {
       data: {
         operationId: '990e8400-e29b-41d4-a716-446655440012',
         operationKind: 'PULL',
+        targetBranch: null,
         files: [{ path: 'chapters/intro.adoc', isBinary: false, resolved: false }],
       },
     });
@@ -1347,7 +1406,7 @@ describe('createGitOpsRequestHandler', () => {
     expect(response.statusCode).toBe(200);
     expect(JSON.parse(response.body!)).toEqual({
       ok: true,
-      data: { base: 'base text', ours: 'ours text', theirs: 'theirs text', isBinary: false },
+      data: { base: 'base text', ours: 'ours text', theirs: 'theirs text', isBinary: false, version: 'v1' },
     });
     expect(doubles.getConflictStages).toHaveBeenCalledWith({
       projectId: PROJECT_ID,
@@ -1747,14 +1806,26 @@ describe('createGitOpsRequestHandler', () => {
     expect(JSON.parse(response.body!)).toEqual({ ok: false, error: 'ValidationError' });
   });
 
-  const discardBody = JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, paths: ['a.adoc'] });
+  const discardBody = JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID, paths: ['a.adoc'], fingerprint: 'f1' });
+
+  it('answers discard-preview with the complete list and its fingerprint', async () => {
+    const doubles = handlerDoubles();
+    const body = JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID });
+    const response = await handle(doubles, fakeRequest('POST', GIT_DISCARD_PREVIEW_PATH), recordingResponse(), body);
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body!)).toEqual({
+      ok: true,
+      data: { changes: [{ path: 'a.adoc', changeType: 'modified', untracked: false }], fingerprint: 'f1' },
+    });
+    expect(doubles.previewDiscard).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID });
+  });
 
   it('answers discard with {ok:true,data} on a success Result, dispatching with the parsed fields', async () => {
     const doubles = handlerDoubles();
     const response = await handle(doubles, fakeRequest('POST', GIT_DISCARD_PATH), recordingResponse(), discardBody);
     expect(response.statusCode).toBe(200);
     expect(JSON.parse(response.body!)).toEqual({ ok: true, data: { restoredPaths: ['a.adoc'] } });
-    expect(doubles.discard).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID, paths: ['a.adoc'] });
+    expect(doubles.discard).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID, paths: ['a.adoc'], fingerprint: 'f1' });
   });
 
   it('answers 400 for discard on a malformed/non-UUID/non-array-paths body, without calling the op fn', async () => {
@@ -2009,6 +2080,7 @@ describe('internal git server (HTTP)', () => {
       getBlame: doubles.getBlame,
       listChangedFiles: doubles.listChangedFiles,
       getFileDiff: doubles.getFileDiff,
+      previewDiscard: doubles.previewDiscard,
       discard: doubles.discard,
       amend: doubles.amend,
       previewPull: doubles.previewPull,
@@ -2069,6 +2141,7 @@ describe('internal git server (HTTP)', () => {
       data: {
         operationId: '990e8400-e29b-41d4-a716-446655440012',
         operationKind: 'PULL',
+        targetBranch: null,
         files: [{ path: 'chapters/intro.adoc', isBinary: false, resolved: false }],
       },
     });
@@ -2103,6 +2176,7 @@ describe('internal git server (HTTP)', () => {
         getBlame: doubles.getBlame,
         listChangedFiles: doubles.listChangedFiles,
         getFileDiff: doubles.getFileDiff,
+        previewDiscard: doubles.previewDiscard,
         discard: doubles.discard,
         amend: doubles.amend,
         previewPull: doubles.previewPull,
@@ -2150,6 +2224,7 @@ describe('startInternalGitServer wiring', () => {
       getBlame: doubles.getBlame,
       listChangedFiles: doubles.listChangedFiles,
       getFileDiff: doubles.getFileDiff,
+      previewDiscard: doubles.previewDiscard,
       discard: doubles.discard,
       amend: doubles.amend,
       previewPull: doubles.previewPull,

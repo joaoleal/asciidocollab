@@ -1,4 +1,4 @@
-import { CollaborativeWritebackFlusher } from '../../../src/ports/storage/collaborative-writeback-flusher';
+import { CollaborativeWritebackFlusher, FlushWritebacksOptions } from '../../../src/ports/storage/collaborative-writeback-flusher';
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
 import { Result } from '../../../src/types/result';
 
@@ -10,6 +10,8 @@ import { Result } from '../../../src/types/result';
 export class InMemoryCollaborativeWritebackFlusher implements CollaborativeWritebackFlusher {
   /** Every project a flush was requested for, in call order. */
   readonly flushedProjects: ProjectId[] = [];
+  /** For every flush, whether the caller said it is the git action that holds the project. */
+  readonly forRunningGitAction: boolean[] = [];
   private nextFailure: Error | undefined;
 
   /** @param onFlush - Optional observer invoked synchronously each time a flush runs. */
@@ -20,8 +22,9 @@ export class InMemoryCollaborativeWritebackFlusher implements CollaborativeWrite
     this.nextFailure = error;
   }
 
-  async flushPendingWritebacks(projectId: ProjectId): Promise<Result<void, Error>> {
+  async flushPendingWritebacks(projectId: ProjectId, options: FlushWritebacksOptions = {}): Promise<Result<void, Error>> {
     this.flushedProjects.push(projectId);
+    this.forRunningGitAction.push(options.forRunningGitAction === true);
     this.onFlush?.();
     if (this.nextFailure) {
       const error = this.nextFailure;

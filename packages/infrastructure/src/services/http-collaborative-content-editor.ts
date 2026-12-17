@@ -4,6 +4,7 @@ import type {
   CollaborativeContentWriter,
   CollaborativeWritebackFlusher,
   ContentReplacement,
+  FlushWritebacksOptions,
   ProjectId,
   YjsStateId,
   Result,
@@ -151,10 +152,20 @@ export class HttpCollaborativeContentEditor
   }
 
   /** Posts the full replacement content to the collab server's apply-full-content endpoint. */
-  async replaceContent(projectId: ProjectId, yjsStateId: YjsStateId, targetContent: string): Promise<Result<void, Error>> {
+  async replaceContent(
+    projectId: ProjectId,
+    yjsStateId: YjsStateId,
+    targetContent: string,
+    baseContent?: string,
+  ): Promise<Result<void, Error>> {
     const posted = await this.post(
       COLLAB_APPLY_FULL_CONTENT_PATH,
-      { projectId: projectId.value, yjsStateId: yjsStateId.value, content: targetContent },
+      {
+        projectId: projectId.value,
+        yjsStateId: yjsStateId.value,
+        content: targetContent,
+        ...(baseContent === undefined ? {} : { base: baseContent }),
+      },
       'apply-full-content',
     );
     if (!posted.success) return posted;
@@ -163,10 +174,10 @@ export class HttpCollaborativeContentEditor
   }
 
   /** Asks the collab server to run the project's pending write-backs now (short, best-effort timeout). */
-  async flushPendingWritebacks(projectId: ProjectId): Promise<Result<void, Error>> {
+  async flushPendingWritebacks(projectId: ProjectId, options: FlushWritebacksOptions = {}): Promise<Result<void, Error>> {
     const posted = await this.post(
       COLLAB_FLUSH_WRITEBACKS_PATH,
-      { projectId: projectId.value },
+      { projectId: projectId.value, ...(options.forRunningGitAction ? { forRunningGitAction: true } : {}) },
       'flush-writebacks',
       COLLAB_FLUSH_WRITEBACKS_TIMEOUT_MS,
     );
