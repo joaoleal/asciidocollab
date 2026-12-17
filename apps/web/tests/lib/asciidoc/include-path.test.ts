@@ -5,6 +5,7 @@ import {
   imagesDirectory,
   resolveIncludeTarget,
   resolveImageTarget,
+  literalImagePath,
 } from '@/lib/asciidoc/include-path';
 import { resolveSandboxedPath } from '@/lib/asciidoc/sandbox-path';
 
@@ -96,6 +97,17 @@ describe('resolveImageTarget / imagesDirectory', () => {
   it('imagesDirectory is empty when unset and trailing-slash-free when set', () => {
     expect(imagesDirectory(new Map())).toBe('');
     expect(imagesDirectory(attributes({ imagesdir: 'assets/' }))).toBe('assets');
+  });
+});
+
+describe('literalImagePath', () => {
+  it('joins imagesdir and the target without decoding any escape, as Asciidoctor-PDF does', () => {
+    expect(literalImagePath('a%20b.png', attributes({ imagesdir: 'pics' }))).toBe('pics/a%20b.png');
+    expect(literalImagePath('./x/../{name}.png', attributes({ name: 'shot%5B1%5D' }))).toBe('shot%5B1%5D.png');
+  });
+
+  it.each(['https://host/a.png', '/etc/a.png', '../a.png', '', '.'])('has no project path for %j', (target) => {
+    expect(literalImagePath(target, attributes({}))).toBeNull();
   });
 });
 

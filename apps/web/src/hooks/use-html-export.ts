@@ -181,8 +181,11 @@ async function fetchProjectImage(
   projectId: string,
   source: string,
 ): Promise<{ bytes: Uint8Array; contentType: string } | null> {
+  const path = projectPathOfImageSource(source);
+  // The preview and the PDF show no image for a target the sandbox refuses, and neither does the export.
+  if (path === null) return null;
   // Past the browser's own cache, which may keep an image for a minute after a pull replaced it.
-  const response = await fetch(projectAssetUrl(projectId, projectPathOfImageSource(source)), { credentials: 'include', cache: 'no-cache' });
+  const response = await fetch(projectAssetUrl(projectId, path), { credentials: 'include', cache: 'no-cache' });
   if (!response.ok) return null;
   const buffer = await response.arrayBuffer();
   // The server's own content type is the authority — the endpoint's paths do not always carry a usable

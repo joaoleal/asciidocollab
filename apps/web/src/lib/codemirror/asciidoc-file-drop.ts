@@ -1,5 +1,16 @@
 import { isImageFile } from './asciidoc-image-extensions';
+import { referenceTargetFor, type ReferenceForm } from '@asciidocollab/asciidoc-core';
 import { relativeIncludePath, relativeImagePath, NO_ATTRIBUTES } from '@/lib/asciidoc/include-path';
+
+/**
+ * Writes `path` as a target the macro syntax can hold (`[` escaped as `%5B`), which every reader in the
+ * app decodes back. A name no target can express (one holding `%20`) is written as it is; the name
+ * field already said so when the name was chosen.
+ */
+function targetFor(path: string, form: ReferenceForm): string {
+  const written = referenceTargetFor(path, form);
+  return written.ok ? written.target : path;
+}
 
 /**
  * Builds the AsciiDoc macro for a file dropped from the tree into the editor:
@@ -22,8 +33,8 @@ export function buildFileMacro(
   const stem = name.replace(/\.[^.]+$/, '');
   // Images resolve relative to the project root (+ imagesdir), so the macro target ignores the
   // authoring file's folder; includes resolve relative to the authoring file.
-  if (isImageFile(name)) return `image::${relativeImagePath(path, attributes)}[${stem}]`;
-  return `include::${relativeIncludePath(fromPath, path)}[]`;
+  if (isImageFile(name)) return `image::${targetFor(relativeImagePath(path, attributes), 'block-image')}[${stem}]`;
+  return `include::${targetFor(relativeIncludePath(fromPath, path), 'include')}[]`;
 }
 
 /**

@@ -426,6 +426,19 @@ describe('rewriteReferencesForPathChanges — which targets it will and will not
     expect(await bookOnDisk()).toBe('= Book\n\ninclude::intro %7Bfinal}.adoc[]\n');
   });
 
+  it('rewrites a target that spells a bracket with a built-in attribute, and keeps a real template', async () => {
+    await writeBook('= Book\n\ninclude::notes{startsb}1{endsb}.adoc[]\n\ninclude::{chapter}.adoc[]\n');
+
+    const result = await rewriteReferencesForPathChanges(
+      { fileNodeRepo, fileStore },
+      projectId,
+      new Map([['notes[1].adoc', 'notes[2].adoc']]),
+    );
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await bookOnDisk()).toBe('= Book\n\ninclude::notes%5B2].adoc[]\n\ninclude::{chapter}.adoc[]\n');
+  });
+
   it('warns when the live document matched no occurrence, rather than counting a rewrite', async () => {
     await writeBook('= Book\n\ninclude::intro.adoc[]\n');
     const documentRepo = new InMemoryDocumentRepository();

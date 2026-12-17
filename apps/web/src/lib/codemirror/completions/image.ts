@@ -1,3 +1,4 @@
+import { referenceTargetFor, type ReferenceForm } from '@asciidocollab/asciidoc-core';
 import type { CompletionSource, CompletionContext, CompletionResult, Completion } from '@codemirror/autocomplete';
 import { isImageFile } from '@/lib/codemirror/asciidoc-image-extensions';
 import { relativeImagePath } from '@/lib/asciidoc/include-path';
@@ -34,13 +35,17 @@ export function createImageCompletionSource(
     const currentPaths = (typeof paths === 'function' ? paths() : paths).map((p) => relativeImagePath(p, attributes));
     const filtered = currentPaths.filter((p) => isImageFile(p) && p.startsWith(prefix));
 
+    const form: ReferenceForm = text.startsWith('image::') ? 'block-image' : 'inline-image';
     const options: Completion[] = filtered.map((label) => ({
       label,
       type: 'file',
       apply: (view, _completion, from, to) => {
+        // The list shows the path; the macro gets it escaped where its syntax requires (`[`).
+        const written = referenceTargetFor(label, form);
+        const target = written.ok ? written.target : label;
         view.dispatch({
-          changes: { from, to, insert: `${label}[]` },
-          selection: { anchor: from + label.length + 1 },
+          changes: { from, to, insert: `${target}[]` },
+          selection: { anchor: from + target.length + 1 },
         });
       },
     }));

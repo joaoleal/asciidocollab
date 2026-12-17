@@ -6,6 +6,11 @@ import {
 } from '@/lib/codemirror/asciidoc-file-drop';
 
 describe('buildFileMacro', () => {
+  it('escapes a bracket in the name, which would end the macro target', () => {
+    expect(buildFileMacro('shots/shot [1].png')).toBe('image::shots/shot %5B1].png[shot [1]]');
+    expect(buildFileMacro('notes [draft].adoc')).toBe('include::notes %5Bdraft].adoc[]');
+  });
+
   it('builds an image:: macro for images, with the filename stem as alt', () => {
     expect(buildFileMacro('New Folder/pic.png')).toBe('image::New Folder/pic.png[pic]');
   });

@@ -31,4 +31,13 @@ describe('substitutePathAttributes', () => {
   test('substitutes an unescaped reference on the same line as an escaped one', () => {
     expect(substitutePathAttributes(String.raw`\{foo} and {foo}`, attributes({ foo: 'bar' }))).toBe(String.raw`\{foo} and bar`);
   });
+
+  test("knows Asciidoctor's built-in character attributes, so a bracket can be spelled in a target", () => {
+    expect(substitutePathAttributes('notes{startsb}1{endsb}.adoc', attributes({}))).toBe('notes[1].adoc');
+    expect(substitutePathAttributes('a{sp}b{empty}.png', attributes({}))).toBe('a b.png');
+  });
+
+  test('lets a document override a built-in character attribute', () => {
+    expect(substitutePathAttributes('{startsb}', attributes({ startsb: '(' }))).toBe('(');
+  });
 });

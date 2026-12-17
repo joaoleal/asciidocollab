@@ -50,6 +50,18 @@ async function getCompletions(source: CompletionSource, documentContent: string,
   return source(context);
 }
 
+/** Applies the first option and returns what it inserted. */
+async function insertedBy(source: CompletionSource, document: string): Promise<string> {
+  const result = await getCompletions(source, document, document.length);
+  let insertedText = '';
+  const mockView = {
+    dispatch: jest.fn((tr: { changes: { insert: string } }) => { insertedText = tr.changes.insert; }),
+    focus: jest.fn(),
+  };
+  (result!.options[0].apply as (...arguments_: unknown[]) => void)(mockView, result!.options[0], document.length, document.length);
+  return insertedText;
+}
+
 describe('AsciiDoc Completion Sources', () => {
   describe('attributeCompletionSource', () => {
     test('triggers on { and returns doc-defined attributes', async () => {
@@ -447,6 +459,19 @@ describe('AsciiDoc Completion Sources', () => {
       const closingPipePos = document.lastIndexOf('|===');
       const result = await getCompletions(tableCellCompletionSource, document, closingPipePos + 1);
       expect(result).toBeNull();
+    });
+  });
+
+  describe('path completions escape what the macro syntax cannot hold', () => {
+    test('an include of a name with a bracket', async () => {
+      const source = createIncludeCompletionSource(['notes [draft].adoc']);
+      expect(await insertedBy(source, 'include::')).toBe('notes %5Bdraft].adoc[]');
+    });
+
+    test('a block and an inline image of a name with a bracket', async () => {
+      const source = createImageCompletionSource(['shot [1].png']);
+      expect(await insertedBy(source, 'image::')).toBe('shot %5B1].png[]');
+      expect(await insertedBy(source, 'See image:')).toBe('shot %5B1].png[]');
     });
   });
 

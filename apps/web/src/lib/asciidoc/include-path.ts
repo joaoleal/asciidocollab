@@ -91,6 +91,33 @@ export function resolveImageTarget(
   return resolveSandboxedPath(PROJECT_ROOT, directory ? `${directory}/${target}` : target);
 }
 
+/**
+ * The project-relative path Asciidoctor-PDF looks an image up at: `{attribute}` references replaced
+ * and `imagesdir` prepended, like {@link resolveImageTarget}, but read literally, with no escape
+ * decoded. Where it differs from what {@link resolveImageTarget} resolves, the PDF export puts the
+ * picture there too, so the PDF shows the same file as the preview and the editor.
+ *
+ * @param rawTarget - The macro target exactly as written.
+ * @param attributes - The resolved attribute map (supplies `imagesdir` and any `{ref}` values).
+ * @returns The literal path, or null for a remote, absolute, empty or escaping target.
+ */
+export function literalImagePath(rawTarget: string, attributes: ReadonlyMap<string, string>): string | null {
+  const target = substitutePathAttributes(rawTarget, attributes).trim();
+  if (target === '' || REMOTE_OR_ABSOLUTE_RE.test(target)) return null;
+  const directory = imagesDirectory(attributes);
+  const segments: string[] = [];
+  for (const segment of (directory ? `${directory}/${target}` : target).split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment !== '..') {
+      segments.push(segment);
+      continue;
+    }
+    if (segments.length === 0) return null;
+    segments.pop();
+  }
+  return segments.length > 0 ? segments.join('/') : null;
+}
+
 /** Fold `.`/`..`/empty segments, clamping `..` at the project root. */
 function normalizeSegments(segments: readonly string[]): string[] {
   const out: string[] = [];

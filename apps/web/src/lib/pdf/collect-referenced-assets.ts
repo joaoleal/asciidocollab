@@ -20,7 +20,7 @@
  */
 
 import { resolveThemePath } from '@asciidocollab/shared';
-import { resolveImageTarget } from '@/lib/asciidoc/include-path';
+import { literalImagePath, resolveImageTarget } from '@/lib/asciidoc/include-path';
 import { resolveSandboxedPath } from '@/lib/asciidoc/sandbox-path';
 
 /**
@@ -133,4 +133,28 @@ export function collectReferencedAssetPaths(input: CollectReferencedAssetsInput)
     if (themeContent !== undefined) collectFontPaths(themePath, themeContent, paths);
   }
   return [...paths].toSorted();
+}
+
+/**
+ * Where Asciidoctor-PDF will look for each picture whose target holds an escape, mapped to the file the
+ * preview and the editor read that target as. Asciidoctor-PDF reads `image::a%20b.png[]` literally;
+ * every other reader in the app decodes it once to `a b.png`. Giving the export the bytes of `a b.png`
+ * under the literal name too makes all of them show the same file.
+ *
+ * @param input - The reachable text files and the render attribute seed.
+ * @returns Literal path → the project path the reference resolves to, only where the two differ.
+ */
+export function imageTargetAliases(input: CollectReferencedAssetsInput): Map<string, string> {
+  const aliases = new Map<string, string>();
+  for (const content of Object.values(input.files)) {
+    IMAGE_MACRO_PATTERN.lastIndex = 0;
+    for (let match = IMAGE_MACRO_PATTERN.exec(content); match !== null; match = IMAGE_MACRO_PATTERN.exec(content)) {
+      if (match.index > 0 && WORD_CHARACTER.test(content.charAt(match.index - 1))) continue;
+      const target = match[2].trim();
+      const resolved = resolveImageTarget(target, input.attributes);
+      const literal = literalImagePath(target, input.attributes);
+      if (resolved.ok && literal !== null && literal !== resolved.path) aliases.set(literal, resolved.path);
+    }
+  }
+  return aliases;
 }

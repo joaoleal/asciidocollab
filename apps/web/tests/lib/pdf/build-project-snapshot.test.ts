@@ -20,6 +20,32 @@ const baseInput = (overrides: Partial<BuildProjectSnapshotInput> = {}): BuildPro
 });
 
 describe('buildProjectSnapshot', () => {
+  describe('pictures named with an escape', () => {
+    it('gives Asciidoctor-PDF the file every other reader decodes the target to, under the literal target', () => {
+      const png = new Uint8Array([1, 2, 3]);
+      const { snapshot } = buildProjectSnapshot(
+        baseInput({
+          files: [
+            text('main.adoc', '= T\n\nimage::a%20b.png[]\n\nInline image:shot%20%5B1%5D.png[] and image::plain.png[]\n'),
+            binary('pics/a b.png', png),
+            binary('pics/shot [1].png', png),
+            binary('pics/plain.png', png),
+          ],
+          attributes: attributes({ imagesdir: 'pics' }),
+        }),
+      );
+
+      expect(Object.keys(snapshot.binaryAssets).toSorted()).toEqual([
+        'pics/a b.png',
+        'pics/a%20b.png',
+        'pics/plain.png',
+        'pics/shot [1].png',
+        'pics/shot%20%5B1%5D.png',
+      ]);
+      expect(snapshot.binaryAssets['pics/a%20b.png']).toBe(png);
+    });
+  });
+
   describe('text/binary partitioning', () => {
     it('routes text records to files and binary records to binaryAssets', () => {
       const png = new Uint8Array([1, 2, 3]);

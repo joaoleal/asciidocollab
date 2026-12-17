@@ -279,6 +279,17 @@ describe('asciidoc-render.worker', () => {
     ]);
   });
 
+  it('gives no address to an image the PDF export and the editor refuse', async () => {
+    // `image::a%2520b.png[]` decodes to `a%20b.png`, an escape that survives decoding; `%2e%2e/x.png` leaves the project.
+    mockConvert.mockResolvedValueOnce('<img src="a%2520b.png"><img src="%2e%2e/x.png"><img src="ok%20[1].png">');
+    mockFindBy.mockReturnValueOnce([]);
+    require('@/workers/asciidoc-render.worker');
+    await sendMessage({ requestId: 57, content: '= Doc', imagesDir: 'https://api/projects/p1/images' });
+    const { html } = postMessageMock.mock.calls[0][0];
+    const sources = [...(html as string).matchAll(/src="([^"]*)"/g)].map((match) => match[1]);
+    expect(sources).toEqual(['', '', 'https://api/projects/p1/images/ok%20%5B1%5D.png']);
+  });
+
   it('leaves an absolute image URL untouched', async () => {
     mockConvert.mockResolvedValueOnce('<img src="https://cdn.example.com/x.png">');
     mockFindBy.mockReturnValueOnce([]);

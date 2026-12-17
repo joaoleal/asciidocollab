@@ -405,12 +405,15 @@ const ABSOLUTE_SRC_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|\/|#)/i;
 /**
  * Prefix a single relative target attribute with the endpoint base; pass absolute targets through. The
  * target is read back to the file it names and encoded once, so `a#b.png` or `50%.png` reach the server
- * as names, not as a fragment or a broken escape.
+ * as names, not as a fragment or a broken escape. A target the sandbox refuses gets an empty address.
  */
 function prefixTargetAttribute(tag: string, attributePattern: RegExp, endpointBase: string): string {
   return tag.replace(attributePattern, (whole, prefix: string, source: string, suffix: string) => {
     if (source === '' || ABSOLUTE_SRC_RE.test(source)) return whole;
-    return `${prefix}${endpointBase}/${encodeProjectPath(projectPathOfImageSource(source))}${suffix}`;
+    const path = projectPathOfImageSource(source);
+    // Refused by the sandbox, as the PDF export refuses it: no address, so the browser fetches nothing.
+    if (path === null) return `${prefix}${suffix}`;
+    return `${prefix}${endpointBase}/${encodeProjectPath(path)}${suffix}`;
   });
 }
 

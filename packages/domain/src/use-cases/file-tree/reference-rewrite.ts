@@ -10,7 +10,13 @@ import { CollaborativeContentEditor, ContentReplacement } from '../../ports/stor
 import { CollaborativeContentReader } from '../../ports/storage/collaborative-content-reader';
 import { Logger } from '../../ports/observability/logger';
 import { Reference } from '../../types/asciidoc';
-import { extractReferences, referenceFormOf, referenceTargetFor, restoreLineEndings } from '@asciidocollab/asciidoc-core';
+import {
+  extractReferences,
+  referenceFormOf,
+  referenceTargetFor,
+  restoreLineEndings,
+  substitutePathAttributes,
+} from '@asciidocollab/asciidoc-core';
 import { resolveFileContent, liveContentDeps } from '../content/live-content';
 import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
 import { resolveSandboxedPath } from '../../value-objects/files/sandboxed-path';
@@ -85,6 +91,9 @@ function toReplacements(edits: ReferenceEdit[]): ContentReplacement[] {
 /** A reference that names a file: everything but an attribute reference. */
 type PathReference = Reference & { kind: 'xref' | 'include' | 'image' };
 
+/** No attributes of the document's own, so only Asciidoctor's built-in character attributes apply. */
+const NO_DOCUMENT_ATTRIBUTES: ReadonlyMap<string, string> = new Map();
+
 /** An attribute reference, which makes a target a template the rewrite cannot keep. */
 const ATTRIBUTE_REFERENCE = /\{[A-Za-z0-9][\w-]*\}/;
 
@@ -151,10 +160,12 @@ export async function rewriteReferencesForPathChanges(
       const { pathPart, fragment } = splitTarget(reference);
       if (pathPart === '') continue;
       // A target with `{attr}` references is templated; we can't rewrite it to a literal
-      // relative path without losing the variable, so leave it untouched on move/rename.
-      if (ATTRIBUTE_REFERENCE.test(pathPart)) continue;
+      // relative path without losing the variable, so leave it untouched on move/rename. The
+      // built-in character attributes (`{startsb}`) are no variable: they only spell a character.
+      const spelled = substitutePathAttributes(pathPart, NO_DOCUMENT_ATTRIBUTES);
+      if (ATTRIBUTE_REFERENCE.test(spelled)) continue;
 
-      const resolved = resolveSandboxedPath(fromPath, pathPart);
+      const resolved = resolveSandboxedPath(fromPath, spelled);
       if (!resolved.ok) continue; // out-of-sandbox / unresolvable: not ours to touch
       const newRelative = pathChanges.get(resolved.path);
       if (newRelative === undefined) continue; // does not point at a changed file

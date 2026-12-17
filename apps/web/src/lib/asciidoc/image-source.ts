@@ -5,8 +5,11 @@
  * Asciidoctor copies an image target into `src` almost as written: it encodes spaces as `%20` and
  * escapes `&` for HTML, and leaves `%`, `#` and `?` alone. Put in front of the image endpoint as it
  * stands, `a#b.png` becomes a fragment, `50%.png` a malformed escape, and `a b.png` reaches the server
- * already encoded. Both the preview and the HTML export read the file's path back first, then encode it.
+ * already encoded. Both the preview and the HTML export read the file's path back first, through the same
+ * sandbox the editor and the PDF export resolve the target with, then encode it.
  */
+
+import { resolveSandboxedPath } from './sandbox-path';
 
 /** The HTML escapes Asciidoctor may write into an attribute value, and what each stands for. */
 const HTML_ESCAPES: ReadonlyMap<string, string> = new Map([
@@ -22,33 +25,34 @@ const HTML_ESCAPES: ReadonlyMap<string, string> = new Map([
 const HTML_ESCAPE = /&(?:amp|lt|gt|quot|#39|#x27);/g;
 
 /**
- * Decodes one path segment's percent escapes, the way a browser reads the address. A segment whose
- * escapes are malformed (`50%.png`) holds no escape at all, so it is the name as it stands.
+ * Undoes the one escape Asciidoctor adds, a space as `%20`, when the address as a whole does not decode.
+ * Such an address came from a target that did not decode either, which every other reader therefore
+ * took as written; the spaces are the only escapes in it.
  *
- * @param segment - One segment of the address.
- * @returns The name it stands for.
+ * @param source - The address with its HTML escapes already undone.
+ * @returns The address the sandbox decodes exactly as it decodes the target.
  */
-function decodeSegment(segment: string): string {
+function withAsciidoctorSpacesReadBack(source: string): string {
   try {
-    return decodeURIComponent(segment);
+    decodeURIComponent(source);
+    return source;
   } catch {
-    return segment;
+    return source.replaceAll('%20', ' ');
   }
 }
 
 /**
- * The project-relative path of the file an image `src` written by Asciidoctor names.
+ * The project-relative path of the file an image `src` written by Asciidoctor names, read exactly as the
+ * editor and the PDF export read the target: decoded once, and refused when it leaves the project or
+ * still holds an escape. A refused image is shown nowhere, so the preview and the PDF agree on it.
  *
  * @param source - The `src` attribute's value as it appears in the HTML, relative to the image folder.
- * @returns The path, with `/` between folders and without a leading `./`.
+ * @returns The path, with `/` between folders and without a leading `./`; null when the sandbox refuses it.
  */
-export function projectPathOfImageSource(source: string): string {
+export function projectPathOfImageSource(source: string): string | null {
   const unescaped = source.replaceAll(HTML_ESCAPE, (escape) => HTML_ESCAPES.get(escape) ?? escape);
-  return unescaped
-    .replace(/^\.\//, '')
-    .split('/')
-    .map((segment) => decodeSegment(segment))
-    .join('/');
+  const resolved = resolveSandboxedPath('', withAsciidoctorSpacesReadBack(unescaped));
+  return resolved.ok ? resolved.path : null;
 }
 
 /**

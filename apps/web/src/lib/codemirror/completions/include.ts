@@ -1,3 +1,4 @@
+import { referenceTargetFor } from '@asciidocollab/asciidoc-core';
 import type { CompletionSource, CompletionContext, CompletionResult, Completion } from '@codemirror/autocomplete';
 import { relativeIncludePath } from '@/lib/asciidoc/include-path';
 
@@ -26,9 +27,12 @@ export function createIncludeCompletionSource(
       label,
       type: 'file',
       apply: (view, _completion, from, to) => {
+        // The list shows the path; the macro gets it escaped where its syntax requires (`[`).
+        const written = referenceTargetFor(label, 'include');
+        const target = written.ok ? written.target : label;
         view.dispatch({
-          changes: { from, to, insert: `${label}[]` },
-          selection: { anchor: from + label.length + 1 },
+          changes: { from, to, insert: `${target}[]` },
+          selection: { anchor: from + target.length + 1 },
         });
       },
     }));
