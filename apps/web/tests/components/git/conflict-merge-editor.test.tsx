@@ -486,6 +486,45 @@ describe('ConflictMergeEditor save', () => {
     await waitFor(() => expect(onSave).toHaveBeenCalledWith('the final merged text', 'v1'));
   });
 
+  it('takes the right text and keeps the line endings when every version has Windows ones', async () => {
+    const filler = Array.from({ length: 40 }, (_, index) => `paragraph ${index}`);
+    const version = (line: string) => file(...filler, line, 'after').replaceAll('\n', '\r\n');
+    mockGetConflictStages.mockResolvedValue({
+      base: version('base line'),
+      ours: version('ours line'),
+      theirs: version('theirs line'),
+      isBinary: false,
+      version: 'v1',
+    });
+    const { onSave } = renderEditor();
+    await loaded();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use theirs' }));
+    expect(pane(/result/i).state.doc.toString()).toBe(file(...filler, 'theirs line', 'after'));
+    fireEvent.click(screen.getByRole('button', { name: /save merge/i }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(version('theirs line'), 'v1'));
+  });
+
+  it('sees only the real conflict when one side also changed the line endings, and keeps its choice', async () => {
+    const base = file('= Title', 'base line', 'after');
+    mockGetConflictStages.mockResolvedValue({
+      base,
+      ours: base.replace('base', 'ours'),
+      theirs: base.replace('base', 'theirs').replaceAll('\n', '\r\n'),
+      isBinary: false,
+      version: 'v1',
+    });
+    const { onSave } = renderEditor();
+    await loaded();
+
+    expect(screen.getByText('1 conflict remaining')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Use ours' }));
+    fireEvent.click(screen.getByRole('button', { name: /save merge/i }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('= Title\r\nours line\r\nafter\r\n', 'v1'));
+  });
+
   it('warns before saving with unresolved conflicts, and saves only once confirmed', async () => {
     mockGetConflictStages.mockResolvedValue(STAGES);
     const { onSave } = renderEditor();

@@ -16,7 +16,8 @@
  * (the result pane's state, `@/lib/codemirror/merge-resolution`) means both side panes are diffed
  * against the same live result.
  *
- * On save, the result pane's text becomes the caller's `mergedContent`; this component never calls
+ * On save, the result pane's text, with the file's own line endings put back, becomes the caller's
+ * `mergedContent`; this component never calls
  * `resolve` itself, so the panel decides what resolution that content is saved under.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -53,6 +54,7 @@ import {
 import { DEFAULT_CONFLICT_SIDE_LABELS, type ConflictSideLabels } from '@/lib/git/conflict-side-labels';
 import { createFrameScheduler } from '@/lib/codemirror/merge-connectors';
 import { getConflictStages } from '@/lib/api/git';
+import { restoreLineEndings, withUnixLineEndings, type LineEndingSources } from '@/lib/git/line-endings';
 import { computeThreeWayMerge, nextConflictIndex, type ThreeWayMerge } from '@/lib/git/three-way-merge';
 import { createWordDiffMemo } from '@/lib/git/word-diff';
 import { fileHighlightingExtensions, loadFileLanguage } from '@/lib/codemirror/file-language';
@@ -89,7 +91,7 @@ export interface ConflictMergeEditorProperties {
    */
   onDirtyChange?: (dirty: boolean) => void;
   /**
-   * Called with the result pane's full text once Save is clicked (and, with conflicts still
+   * Called with the result pane's full text, in the file's own line endings, once Save is clicked (and, with conflicts still
    * unresolved, confirmed).
    *
    * @param mergedContent - The final merged text.
@@ -632,10 +634,15 @@ export function ConflictMergeEditor({
     };
   }, [projectId, path]);
 
-  // Computed once per loaded stages; the resolver's panes are rebuilt only when this changes.
-  const merge = useMemo(() => {
+  // Computed once per loaded stages; the resolver's panes are rebuilt only when this changes. The
+  // panes count every line break as one character, so the merge is made from texts that do too.
+  const texts = useMemo(() => {
     if (!stages || stages.isBinary || stages.ours === null || stages.theirs === null) return null;
-    return computeThreeWayMerge(stages.base, stages.ours, stages.theirs);
+    const sources: LineEndingSources = { base: stages.base, ours: stages.ours, theirs: stages.theirs };
+    const ours = withUnixLineEndings(sources.ours);
+    const theirs = withUnixLineEndings(sources.theirs);
+    const base = sources.base === null ? null : withUnixLineEndings(sources.base);
+    return { sources, ours, theirs, merge: computeThreeWayMerge(base, ours, theirs) };
   }, [stages]);
 
   if (loading) {
@@ -663,7 +670,7 @@ export function ConflictMergeEditor({
 
   // A null `ours`/`theirs` means that side deleted the file (a modify/delete conflict), which has no
   // line-level merge: like a binary conflict it falls back to the panel's whole-file actions.
-  if (stages.ours === null || stages.theirs === null || !merge) {
+  if (texts === null) {
     return (
       <p className="text-sm text-muted-foreground">
         This file was modified on one side and deleted on the other — use one side for the whole file instead.
@@ -674,12 +681,12 @@ export function ConflictMergeEditor({
   return (
     <ThreePaneResolver
       path={path}
-      merge={merge}
-      ours={stages.ours}
-      theirs={stages.theirs}
+      merge={texts.merge}
+      ours={texts.ours}
+      theirs={texts.theirs}
       labels={sideLabels}
       onDirtyChange={onDirtyChange}
-      onSave={(mergedContent) => onSave(mergedContent, stages.version)}
+      onSave={(mergedContent) => onSave(restoreLineEndings(mergedContent, texts.sources), stages.version)}
       onCancel={onCancel}
     />
   );

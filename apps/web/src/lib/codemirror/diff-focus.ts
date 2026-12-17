@@ -64,7 +64,8 @@ export function focusedLineNumber(state: EditorState): number | null {
  * Finds the line in `text` that reads exactly `lineText`, choosing the one nearest `hintLine` when it
  * repeats. Blame reports a line by its number in the CURRENT file, while a commit's version of that
  * file may have it elsewhere (lines were added above it since), so the text is the reliable key and
- * the number only breaks ties. With no match — or no text to match — the hint is used, kept inside
+ * the number only breaks ties. Line endings are not part of a line here: they may have changed since,
+ * and git reports a Windows line with its `\r`. With no match — or no text to match — the hint is used, kept inside
  * the document.
  *
  * @param text - The document to search.
@@ -73,12 +74,13 @@ export function focusedLineNumber(state: EditorState): number | null {
  * @returns A 1-based line number inside `text`.
  */
 export function locateLine(text: string, lineText: string | undefined, hintLine: number): number {
-  const allLines = text.split('\n');
+  const allLines = text.split(/\r\n?|\n/);
   const clamped = Math.min(Math.max(1, hintLine), allLines.length);
   if (lineText === undefined) return clamped;
+  const wanted = lineText.endsWith('\r') ? lineText.slice(0, -1) : lineText;
   let best: number | null = null;
   for (const [index, line] of allLines.entries()) {
-    if (line !== lineText) continue;
+    if (line !== wanted) continue;
     const candidate = index + 1;
     if (best === null || Math.abs(candidate - clamped) < Math.abs(best - clamped)) best = candidate;
   }

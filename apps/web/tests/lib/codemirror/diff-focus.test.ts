@@ -31,6 +31,13 @@ describe('locateLine', () => {
     expect(locateLine(text, 'omega', 0)).toBe(1);
   });
 
+  test('finds a blamed line whatever line endings the two versions have', () => {
+    const windows = text.replaceAll('\n', '\r\n');
+    expect(locateLine(windows, 'gamma\r', 1)).toBe(3);
+    expect(locateLine(windows, 'gamma', 1)).toBe(3);
+    expect(locateLine(text, 'gamma\r', 1)).toBe(3);
+  });
+
   test('uses the hint as given when there is no line text to match', () => {
     expect(locateLine(text, undefined, 4)).toBe(4);
   });
