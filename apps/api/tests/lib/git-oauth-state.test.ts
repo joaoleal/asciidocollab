@@ -10,6 +10,7 @@ const BASE_INPUT = {
   provider: 'github' as const,
   remoteUrl: 'https://github.com/acme/handbook.git',
   codeVerifier: 'the-code-verifier',
+  browserBinding: 'the-digest-of-the-browsers-secret',
 };
 
 describe('OAuth state crypto', () => {
@@ -29,8 +30,7 @@ describe('OAuth state crypto', () => {
       expect(result.value.codeVerifier).toBe(BASE_INPUT.codeVerifier);
       expect(result.value.branch).toBe('develop');
       expect(result.value.issuedAt).toBe(now);
-      expect(typeof result.value.nonce).toBe('string');
-      expect(result.value.nonce.length).toBeGreaterThan(0);
+      expect(result.value.browserBinding).toBe(BASE_INPUT.browserBinding);
     }
   });
 
@@ -45,7 +45,7 @@ describe('OAuth state crypto', () => {
     }
   });
 
-  it('mints a different ciphertext for two calls with identical input (nonce + fresh GCM IV)', () => {
+  it('mints a different ciphertext for two calls with identical input (fresh GCM IV)', () => {
     const encryption = new SessionEncryption({ encryptionKey: KEY });
     const a = mintOAuthState(encryption, BASE_INPUT, 1000);
     const b = mintOAuthState(encryption, BASE_INPUT, 1000);
@@ -112,7 +112,7 @@ describe('OAuth state crypto', () => {
   it('rejects a payload with a missing/empty actorId', () => {
     const encryption = new SessionEncryption({ encryptionKey: KEY });
     const payload = encryption.encrypt(
-      JSON.stringify({ ...BASE_INPUT, actorId: '', nonce: 'n', issuedAt: Date.now() }),
+      JSON.stringify({ ...BASE_INPUT, actorId: '', issuedAt: Date.now() }),
     );
 
     const result = readOAuthState(encryption, payload);
@@ -123,7 +123,7 @@ describe('OAuth state crypto', () => {
   it('rejects a payload with an unrecognized provider', () => {
     const encryption = new SessionEncryption({ encryptionKey: KEY });
     const payload = encryption.encrypt(
-      JSON.stringify({ ...BASE_INPUT, provider: 'not-a-real-provider', nonce: 'n', issuedAt: Date.now() }),
+      JSON.stringify({ ...BASE_INPUT, provider: 'not-a-real-provider', issuedAt: Date.now() }),
     );
 
     const result = readOAuthState(encryption, payload);
@@ -134,7 +134,7 @@ describe('OAuth state crypto', () => {
   it('rejects a payload with a missing/empty remoteUrl', () => {
     const encryption = new SessionEncryption({ encryptionKey: KEY });
     const payload = encryption.encrypt(
-      JSON.stringify({ ...BASE_INPUT, remoteUrl: '', nonce: 'n', issuedAt: Date.now() }),
+      JSON.stringify({ ...BASE_INPUT, remoteUrl: '', issuedAt: Date.now() }),
     );
 
     const result = readOAuthState(encryption, payload);
@@ -145,7 +145,7 @@ describe('OAuth state crypto', () => {
   it('rejects a payload where branch is present but not a string', () => {
     const encryption = new SessionEncryption({ encryptionKey: KEY });
     const payload = encryption.encrypt(
-      JSON.stringify({ ...BASE_INPUT, branch: 123, nonce: 'n', issuedAt: Date.now() }),
+      JSON.stringify({ ...BASE_INPUT, branch: 123, issuedAt: Date.now() }),
     );
 
     const result = readOAuthState(encryption, payload);
@@ -156,7 +156,7 @@ describe('OAuth state crypto', () => {
   it('rejects a payload with a missing/empty codeVerifier', () => {
     const encryption = new SessionEncryption({ encryptionKey: KEY });
     const payload = encryption.encrypt(
-      JSON.stringify({ ...BASE_INPUT, codeVerifier: '', nonce: 'n', issuedAt: Date.now() }),
+      JSON.stringify({ ...BASE_INPUT, codeVerifier: '', issuedAt: Date.now() }),
     );
 
     const result = readOAuthState(encryption, payload);
@@ -164,9 +164,9 @@ describe('OAuth state crypto', () => {
     expect(result).toEqual({ success: false, error: 'invalid' });
   });
 
-  it('rejects a payload with a missing/empty nonce', () => {
+  it('rejects a payload with a missing/empty browser binding', () => {
     const encryption = new SessionEncryption({ encryptionKey: KEY });
-    const payload = encryption.encrypt(JSON.stringify({ ...BASE_INPUT, nonce: '', issuedAt: Date.now() }));
+    const payload = encryption.encrypt(JSON.stringify({ ...BASE_INPUT, browserBinding: '', issuedAt: Date.now() }));
 
     const result = readOAuthState(encryption, payload);
 

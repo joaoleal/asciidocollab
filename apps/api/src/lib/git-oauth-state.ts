@@ -1,4 +1,3 @@
-import { randomUUID } from 'crypto';
 import type { SessionEncryption } from '@asciidocollab/infrastructure';
 import type { Result } from '@asciidocollab/domain';
 import type { GitOAuthProviderName } from '../config/schema-git';
@@ -20,7 +19,7 @@ export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 export interface OAuthState {
   /** The project the connect action targets. */
   readonly projectId: string;
-  /** The user who started the flow — the callback's CSRF check requires the authenticated caller to match this. */
+  /** The user who started the flow, whom the connection is made as. */
   readonly actorId: string;
   /** Which provider this attempt is for. */
   readonly provider: GitOAuthProviderName;
@@ -31,23 +30,20 @@ export interface OAuthState {
   /** The PKCE code verifier generated at the start step (matches the challenge sent to the provider). */
   readonly codeVerifier: string;
   /**
-   * Random per-attempt value with no server-side record to check against — see the module doc for
-   * why this cannot enforce single-use on its own. Present so two attempts started back-to-back with
-   * identical other fields still encrypt to visibly distinct plaintexts, and so a defense-in-depth
-   * store could be layered in later without changing the `state` shape.
+   * Digest of the secret left in the browser that started the attempt (see
+   * `git-oauth-browser-binding.ts`). Only a browser holding that secret can redeem the state.
    */
-  readonly nonce: string;
+  readonly browserBinding: string;
   /** Epoch milliseconds this state was minted at — the TTL check's reference point. */
   readonly issuedAt: number;
 }
 
 /** Everything the caller supplies when minting a fresh `state` (the rest is filled in here). */
-export type MintOAuthStateInput = Omit<OAuthState, 'nonce' | 'issuedAt'>;
+export type MintOAuthStateInput = Omit<OAuthState, 'issuedAt'>;
 
 /**
- * Encrypts a freshly-minted `state` blob for the given attempt. Stamps `nonce` and `issuedAt`
- * itself — callers never choose these, so nothing about their own clock or randomness source
- * affects TTL/uniqueness guarantees.
+ * Encrypts a freshly-minted `state` blob for the given attempt. Stamps `issuedAt`
+ * itself, so nothing about a caller's own clock affects how long the state is honored.
  *
  * @param encryption - The dedicated `git.oauth.stateEncryptionKey`-keyed encryption instance.
  * @param input - Everything else the state blob carries.
@@ -60,7 +56,7 @@ export function mintOAuthState(
   input: MintOAuthStateInput,
   now: number = Date.now(),
 ): string {
-  const state: OAuthState = { ...input, nonce: randomUUID(), issuedAt: now };
+  const state: OAuthState = { ...input, issuedAt: now };
   return encryption.encrypt(JSON.stringify(state));
 }
 
@@ -81,14 +77,14 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  */
 function parseOAuthState(value: unknown): OAuthState | null {
   if (!isPlainObject(value)) return null;
-  const { projectId, actorId, provider, remoteUrl, branch, codeVerifier, nonce, issuedAt } = value;
+  const { projectId, actorId, provider, remoteUrl, branch, codeVerifier, browserBinding, issuedAt } = value;
   if (typeof projectId !== 'string' || projectId.length === 0) return null;
   if (typeof actorId !== 'string' || actorId.length === 0) return null;
   if (typeof provider !== 'string' || !isGitOAuthProviderName(provider)) return null;
   if (typeof remoteUrl !== 'string' || remoteUrl.length === 0) return null;
   if (branch !== undefined && typeof branch !== 'string') return null;
   if (typeof codeVerifier !== 'string' || codeVerifier.length === 0) return null;
-  if (typeof nonce !== 'string' || nonce.length === 0) return null;
+  if (typeof browserBinding !== 'string' || browserBinding.length === 0) return null;
   if (typeof issuedAt !== 'number' || !Number.isFinite(issuedAt)) return null;
   return {
     projectId,
@@ -97,7 +93,7 @@ function parseOAuthState(value: unknown): OAuthState | null {
     remoteUrl,
     ...(branch === undefined ? {} : { branch }),
     codeVerifier,
-    nonce,
+    browserBinding,
     issuedAt,
   };
 }
@@ -106,20 +102,12 @@ function parseOAuthState(value: unknown): OAuthState | null {
  * Decrypts and validates a `state` value from an OAuth callback request. Fails closed: any
  * decryption failure (wrong key, tampered ciphertext, garbage input), JSON-parse failure, or
  * shape mismatch is reported as `'invalid'`; a structurally-valid state whose `issuedAt` is older
- * than {@link OAUTH_STATE_TTL_MS} is reported as `'expired'`. What a success proves is exactly one
- * thing: the blob is one this server minted, under this key, recently. It says nothing about who is
- * redeeming it — the callback route cannot cross-check that against a session (the provider's
- * redirect is a cross-site navigation the SameSite=Strict session cookie is withheld from), so the
- * `actorId` carried here is authorization input, and the use case it is handed to re-checks that
- * actor's role on the project before writing anything.
+ * than {@link OAUTH_STATE_TTL_MS} is reported as `'expired'`.
  *
- * Single-use is NOT enforced here (nor anywhere in this stateless design): nothing records that a
- * given `state` was already redeemed, so a captured, still-fresh `state` could in principle be
- * replayed within the TTL window. The TTL, the OWNER re-check the redeeming use case runs on the
- * carried `actorId`, and the PKCE code verifier (useless to a replayer who never received the
- * matching `code`) are this design's accepted mitigations — see the report's single-use caveat for the full
- * reasoning; enforcing true single-use would require a server-side store, which this design
- * deliberately avoids (no new DB table/migration for OAuth state).
+ * What a success proves is exactly one thing: the blob is one this server minted, under this key,
+ * recently. It says nothing about who is redeeming it. Anybody may start an attempt for their own
+ * project and hand the provider's link to somebody else, so the caller must also check that the
+ * returning browser is the one the attempt was started in (`browserBinding`).
  *
  * @param encryption - The same dedicated `git.oauth.stateEncryptionKey`-keyed instance the mint side used.
  * @param encoded - The raw `state` query parameter value from the callback request.

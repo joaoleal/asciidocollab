@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import fastifyCookie from '@fastify/cookie';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { SessionEncryption } from '@asciidocollab/infrastructure';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
@@ -27,6 +29,10 @@ const CLIENT_SECRET = 'gh-client-secret-value';
 const CODE_VERIFIER = 'the-code-verifier-value';
 const AUTH_CODE = 'the-authorization-code';
 const FRONTEND_URL = 'https://app.example.com';
+/** The secret the start step left in the browser every case below returns with, and its digest. */
+const BROWSER_SECRET = 'the-secret-of-the-starting-browser';
+const BROWSER_BINDING = createHash('sha256').update(BROWSER_SECRET).digest('hex');
+const BROWSER_COOKIE = `__Host-adc_git_oauth_${BROWSER_BINDING.slice(0, 16)}`;
 
 const stateEncryption = new SessionEncryption({ encryptionKey: STATE_KEY });
 
@@ -48,6 +54,7 @@ function mintValidState(overrides: Partial<Parameters<typeof mintOAuthState>[1]>
       provider: 'github',
       remoteUrl: 'https://github.com/acme/handbook.git',
       codeVerifier: CODE_VERIFIER,
+      browserBinding: BROWSER_BINDING,
       ...overrides,
     },
     now,
@@ -79,6 +86,7 @@ function buildHarness(options: HarnessOptions = {}) {
   app.setErrorHandler(errorHandler);
   app.decorate('config', {
     api: { frontendUrl: FRONTEND_URL },
+    auth: { session: { secure: true } },
     git: {
       rateLimitMax: 30,
       rateLimitWindow: 60_000,
@@ -106,6 +114,7 @@ function buildHarness(options: HarnessOptions = {}) {
   }
 
   const build = async (): Promise<FastifyInstance> => {
+    await app.register(fastifyCookie);
     await app.register(gitOAuthCallbackRoutes);
     await app.ready();
     return app;
@@ -116,7 +125,7 @@ function buildHarness(options: HarnessOptions = {}) {
 
 function callback(app: FastifyInstance, provider: string, query: Record<string, string>) {
   const search = new URLSearchParams(query).toString();
-  return app.inject({ method: 'GET', url: `/api/git/oauth/${provider}/callback?${search}` });
+  return app.inject({ method: 'GET', url: `/api/git/oauth/${provider}/callback?${search}`, cookies: { [BROWSER_COOKIE]: BROWSER_SECRET } });
 }
 
 beforeEach(() => {
@@ -256,7 +265,7 @@ describe('GET /api/git/oauth/:provider/callback', () => {
     await app.close();
   });
 
-  it('completes with no session cookie at all — the state blob is the credential, not the session', async () => {
+  it('completes with no session cookie at all — the state and the starting browser are the credential, not the session', async () => {
     const { build, connect } = buildHarness();
     const app = await build();
     const state = mintValidState();
@@ -267,6 +276,7 @@ describe('GET /api/git/oauth/:provider/callback', () => {
     const response = await app.inject({
       method: 'GET',
       url: `/api/git/oauth/github/callback?${new URLSearchParams({ code: AUTH_CODE, state }).toString()}`,
+      cookies: { [BROWSER_COOKIE]: BROWSER_SECRET },
     });
 
     expect(response.statusCode).toBe(302);

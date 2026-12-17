@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { isGitOAuthProviderName } from '../../config/schema-git';
 import { exchangeCodeForToken } from '../../lib/git-oauth';
+import { redeemOAuthBrowserBinding } from '../../lib/git-oauth-browser-binding';
 import { readOAuthState } from '../../lib/git-oauth-state';
 
 /** Query parameters `GET /api/git/oauth/:provider/callback` accepts. */
@@ -42,20 +43,21 @@ function redirectSuccess(reply: FastifyReply, frontendUrl: string, projectId: st
  * page and every guided OAuth connect died at the last step. The fix keeps the cookie Strict for
  * every other route and authenticates this one from the `state` blob instead.
  *
- * That is sound because `state` is not a hint, it is the credential: AES-256-GCM encrypted and
- * authenticated under the dedicated `git.oauth.stateEncryptionKey`, so only this server can mint one
- * and any tampering fails to decrypt at all. It carries the `actorId` the start step had already
- * OWNER-gated, it expires after `OAUTH_STATE_TTL_MS`, and the PKCE verifier sealed inside it is
- * useless to anyone who did not receive the matching `code` from the provider. Authorization is not
- * taken on trust from the blob either — `ConnectRepositoryUseCase`, reached through the worker's
- * `connect` RPC below, re-checks that `state.actorId` is still the project's OWNER before it writes
- * anything, so a replayed state whose actor has since lost that role is refused at redemption time.
+ * Two things stand in for the session. The `state` is AES-256-GCM encrypted and authenticated under
+ * the dedicated `git.oauth.stateEncryptionKey`, so only this server can mint one, and it expires after
+ * `OAUTH_STATE_TTL_MS`. That alone proves nothing about who came back: a user could start an attempt
+ * for their own project and have somebody else approve it, whose token would then be stored there. So
+ * the browser must also hold the secret the start step left in it, in a `SameSite=Lax` cookie this
+ * navigation does carry (`git-oauth-browser-binding.ts`). The cookie is removed as it is checked, which
+ * makes an attempt single-use. Authorization is not taken on trust either: `ConnectRepositoryUseCase`,
+ * reached through the worker's `connect` RPC below, re-checks that `state.actorId` is still the
+ * project's OWNER before it writes anything.
  *
  * Every step below fails closed with a generic redirect, in this order: `state` must decrypt and
  * parse (an unreadable/tampered/malformed `state` is indistinguishable from an expired one to the
- * caller — both just bounce to the generic failure page); it must not be expired; the provider named
- * in the URL must be the one the attempt was started for; the code exchange against the provider's
- * token endpoint must succeed; and finally `ConnectRepositoryUseCase` (reached the same way the PAT
+ * caller — both just bounce to the generic failure page); it must not be expired; the browser must be
+ * the one the attempt was started in; the provider named in the URL must be the one the attempt was
+ * started for; the code exchange against the provider's token endpoint must succeed; and finally `ConnectRepositoryUseCase` (reached the same way the PAT
  * connect route reaches it — the git-worker's `connect` RPC — never forked or reimplemented) must
  * accept the connection. Nothing about *why* a given attempt failed is ever put in the redirect URL,
  * a log line, or a response body: not the code, the verifier, the client secret, the access token,
@@ -113,10 +115,13 @@ export async function gitOAuthCallbackRoutes(app: FastifyInstance): Promise<void
       }
       const oauthState = stateResult.value;
 
-      // The actor is whoever the start step sealed into this state — there is no session cookie to
-      // cross-check it against here (see the route docs), and inventing one would only re-break the
-      // flow. The binding that matters is downstream: the `connect` call below runs as this actor
-      // and is OWNER-gated against the project again before anything is written.
+      // Checked before the code is exchanged: a token of somebody who did not start this attempt must
+      // never even be fetched. They did not choose the project either, so they are not sent to it.
+      if (!redeemOAuthBrowserBinding(request, reply, oauthState.browserBinding, app.config.auth.session.secure)) {
+        request.log.warn({ reason: 'browser_mismatch' }, 'git oauth callback rejected');
+        return redirectGenericFailure(reply, frontendUrl);
+      }
+
       if (oauthState.provider !== provider) {
         request.log.warn({ reason: 'provider_mismatch' }, 'git oauth callback rejected');
         return redirectProjectFailure(reply, frontendUrl, oauthState.projectId);

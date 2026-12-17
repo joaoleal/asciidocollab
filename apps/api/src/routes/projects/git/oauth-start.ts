@@ -5,6 +5,7 @@ import { requireOwnerRole } from '../../../lib/git-write-lock';
 import { sendGitErrorResponse } from '../../../lib/git-error-response';
 import { isGitOAuthProviderName, isGitOAuthProviderConfigured } from '../../../config/schema-git';
 import { buildAuthorizeUrl, generateCodeVerifier, deriveCodeChallenge } from '../../../lib/git-oauth';
+import { bindOAuthAttemptToBrowser } from '../../../lib/git-oauth-browser-binding';
 import { mintOAuthState } from '../../../lib/git-oauth-state';
 
 /** Body accepted by `POST /api/projects/:projectId/git/oauth/:provider/start`. */
@@ -27,9 +28,9 @@ const VALID_REMOTE_URL_PATTERN = /^(?:https?:\/\/|git@)[^\s;|&`$]+$/;
  * (connecting a remote grants every future EDITOR collaborator the ability to push under the
  * resulting credential). Generates a PKCE code verifier/challenge pair, mints an encrypted,
  * authenticated `state` blob carrying everything the callback step needs (including the verifier
- * and the caller's identity, for the callback's own CSRF check), and returns the URL to redirect
- * the browser to. Nothing is persisted here — the whole attempt lives only in the returned `state`
- * until the callback redeems it.
+ * and the caller's identity), leaves a secret in the caller's browser that the callback demands back,
+ * and returns the URL to redirect the browser to. Nothing is persisted on the server: the whole
+ * attempt lives in the returned `state` and that cookie until the callback redeems it.
  *
  * @param app - The Fastify instance the endpoint is registered on.
  */
@@ -100,6 +101,7 @@ export async function gitOAuthStartRoutes(app: FastifyInstance): Promise<void> {
         remoteUrl,
         ...(branch === undefined ? {} : { branch }),
         codeVerifier,
+        browserBinding: bindOAuthAttemptToBrowser(reply, app.config.auth.session.secure),
       });
 
       const authorizeUrl = buildAuthorizeUrl({

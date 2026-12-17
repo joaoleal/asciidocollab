@@ -112,8 +112,9 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   // The guided-OAuth callback is PUBLIC by necessity, not by oversight: the provider bounces the
   // browser back here as a cross-site top-level navigation, which a SameSite=Strict session cookie
   // is withheld from — behind `requireAuth` the callback answered 401 and could never complete.
-  // It authenticates from its own encrypted, authenticated, expiring `state` blob instead, and the
-  // connect it performs is OWNER-re-checked downstream. See the route's own docs.
+  // It authenticates from its own encrypted, expiring `state` blob and the cookie its start step left
+  // in the browser instead, and the connect it performs is OWNER-re-checked downstream. See the
+  // route's own docs.
   await app.register(gitOAuthCallbackRoutes);
 
   // Provider webhook deliveries are PUBLIC for the same reason: the caller is the provider, which

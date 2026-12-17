@@ -198,15 +198,11 @@ worker.
 >   single-flight is enforced defensively in application code (a `SERIALIZABLE` transaction around
 >   the claim), not by the database.
 >
-> - **OAuth needs `sameSite: 'lax'` on the session cookie.** The guided OAuth connect flow redirects
->   the browser to the provider and back; the callback needs the session cookie to identify who
->   started the flow. The session cookie's `auth.session.cookie.sameSite` setting (there is no env
->   var for it — it is set per environment in `apps/api/config/*.yaml`, e.g. `production.yaml`)
->   defaults to `strict` everywhere, which browsers do **not** attach on a cross-site redirect back
->   from the provider, so the callback looks unauthenticated and fails closed. Guided OAuth connect
->   will not work until an operator deliberately relaxes this to `lax` (a small, app-wide security
->   trade-off, not a per-provider setting) — manual personal-access-token connect is unaffected
->   either way and needs no cookie change.
+> - **Guided OAuth connect returns to the browser it was started in.** Starting the flow leaves a
+>   short-lived cookie (`SameSite=Lax`, removed on return) in the browser, and the callback refuses
+>   any browser without it. So each provider's `redirectUri` must use the same host name as the
+>   address the browser reaches the API under; in a production deployment that is the one public
+>   origin. The session cookie stays `strict`; do not relax `auth.session.cookie.sameSite`.
 >
 > - **The OAuth flow has only been verified against a mock provider.** Before enabling it against a
 >   real GitHub/GitLab/Bitbucket, it needs a human security review and verification against the real
@@ -502,7 +498,7 @@ the whole default, so keep the git scopes when you narrow it.
 To enable guided OAuth connect for a provider, register an OAuth application with that provider using
 the exact `redirectUri` you configure here, then set that provider's `CLIENT_ID`/`CLIENT_SECRET` plus
 `ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY`. See **Operator actions required** above for the
-session-cookie change and security review this flow needs before it is exposed to real users.
+host name the `redirectUri` must use and the security review this flow needs before it is exposed to real users.
 
 ## Behind a reverse proxy
 

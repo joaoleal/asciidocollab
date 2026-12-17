@@ -1,4 +1,5 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import fastifyCookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import { SessionEncryption } from '@asciidocollab/infrastructure';
 import { gitOAuthStartRoutes } from '../../../../src/routes/projects/git/oauth-start';
@@ -53,7 +54,9 @@ function buildHarness(options: HarnessOptions = {}) {
 
   const build = async (): Promise<FastifyInstance> => {
     await app.register(rateLimit, { global: false });
+    await app.register(fastifyCookie);
     app.decorate('config', {
+      auth: { session: { secure: true } },
       git: {
         rateLimitMax: 20,
         rateLimitWindow: 60_000,

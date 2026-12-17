@@ -41,7 +41,7 @@ export interface GitOAuthConfig {
   /**
    * Base64-encoded 32-byte AES-256-GCM key used to encrypt+authenticate the stateless `state`
    * parameter carried through the OAuth redirect (PKCE verifier, the connecting project/actor, the
-   * remote to connect, a nonce, and an issue timestamp). A dedicated key, distinct from both
+   * remote to connect, the digest of the starting browser's secret, and an issue timestamp). A dedicated key, distinct from both
    * `auth.session.encryptionKey` and `git.credentialEncryptionKey`. Empty is valid UNLESS at least
    * one provider below has a `clientId` configured, in which case it becomes required — see
    * {@link assertGitOAuthConfigConsistent}, which enforces that invariant at config-load time (a
