@@ -34,6 +34,7 @@ import { fileDownloadRoute } from '../routes/projects/file-download';
 import { fileContentRoutes } from '../routes/projects/file-content';
 import { fileTreeRoutes } from '../routes/projects/file-tree';
 import { projectMainFileRoutes } from '../routes/projects/main-file';
+import { lineBreakRecoveryRoutes } from '../routes/projects/line-break-recovery';
 import { renderConfigRoutes } from '../routes/projects/render-config';
 import { gitIgnorePatternsRoutes } from '../routes/projects/git-ignore-patterns';
 import { gitOperationStatusRoutes } from '../routes/projects/git/operation-status';
@@ -142,6 +143,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await innerApp.register(fileContentRoutes);
       await innerApp.register(fileTreeRoutes);
       await innerApp.register(projectMainFileRoutes);
+      await innerApp.register(lineBreakRecoveryRoutes);
       await innerApp.register(renderConfigRoutes);
       await innerApp.register(gitIgnorePatternsRoutes);
       await innerApp.register(gitOperationStatusRoutes);
