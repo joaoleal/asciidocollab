@@ -22,11 +22,27 @@ const USER_END = '# --- asciidocollab: end project ignore patterns ---';
  * regeneration never duplicates or nests the markers.
  */
 function stripSection(content: string, beginMarker: string, endMarker: string): string {
-  const beginIndex = content.indexOf(beginMarker);
-  if (beginIndex === -1) return content;
-  const endIndex = content.indexOf(endMarker, beginIndex);
-  if (endIndex === -1) return content;
-  return content.slice(0, beginIndex) + content.slice(endIndex + endMarker.length);
+  const bounds = findSection(content, beginMarker, endMarker);
+  if (bounds === null) return content;
+  return content.slice(0, bounds.begin) + content.slice(bounds.end + endMarker.length);
+}
+
+/**
+ * Locates one delimited section: the first end marker that follows a begin marker, and the begin
+ * marker closest before it. An orphaned begin marker (its end marker deleted by hand) is kept as
+ * ordinary text by the regeneration, so it can stand before a complete section; starting from the
+ * nearest begin marker keeps the lines after the orphan from being taken for part of the section.
+ */
+function findSection(
+  content: string,
+  beginMarker: string,
+  endMarker: string,
+): { readonly begin: number; readonly end: number } | null {
+  const firstBegin = content.indexOf(beginMarker);
+  if (firstBegin === -1) return null;
+  const end = content.indexOf(endMarker, firstBegin);
+  if (end === -1) return null;
+  return { begin: content.lastIndexOf(beginMarker, end), end };
 }
 
 /**
@@ -36,11 +52,9 @@ function stripSection(content: string, beginMarker: string, endMarker: string): 
  * verbatim instead of regenerating it as empty.
  */
 function readSection(content: string, beginMarker: string, endMarker: string): string | null {
-  const beginIndex = content.indexOf(beginMarker);
-  if (beginIndex === -1) return null;
-  const endIndex = content.indexOf(endMarker, beginIndex);
-  if (endIndex === -1) return null;
-  return content.slice(beginIndex + beginMarker.length, endIndex);
+  const bounds = findSection(content, beginMarker, endMarker);
+  if (bounds === null) return null;
+  return content.slice(bounds.begin + beginMarker.length, bounds.end);
 }
 
 /**
@@ -63,7 +77,9 @@ function resolveUserLines(existingContent: string, userPatterns: string | null |
  *
  * 1. The **managed section** — always exactly {@link MANAGED_GITIGNORE_ENTRIES}, rebuilt fresh
  *    every call. Never editable by a project member; any hand-edit inside its markers is
- *    discarded on the next regeneration.
+ *    discarded on the next regeneration. It is written LAST: in a `.gitignore` the last matching
+ *    line wins, so a negation such as `!.collab/` anywhere above it can not re-include the
+ *    platform's files, while the line itself is kept as its author wrote it.
  * 2. The **user section** — the project owner's current maintainer-editable patterns (as
  *    persisted on the project), rebuilt fresh from `userPatterns` every call. `userPatterns` is
  *    THREE-STATE, and the distinction is a never-lose-work one: a string replaces the section with
@@ -100,9 +116,7 @@ export function buildManagedGitignore(
   const userLines = resolveUserLines(existingContent ?? '', userPatterns);
   const userBlock = [USER_BEGIN, ...userLines, USER_END].join('\n');
 
-  const sections = [managedBlock, userBlock];
-  if (preserved.length > 0) sections.push(preserved);
-
+  const sections = preserved.length > 0 ? [userBlock, preserved, managedBlock] : [userBlock, managedBlock];
   return sections.join('\n\n') + '\n';
 }
 

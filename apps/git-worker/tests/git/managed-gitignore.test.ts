@@ -116,8 +116,10 @@ describe('writeManagedGitignore', () => {
   it('preserves a managed block whose end marker was lost, rather than swallowing the rest of the file', async () => {
     // A hand-edit can delete the closing marker. Treating the orphaned opening marker as an
     // unterminated section would strip everything after it — including unrelated user rules.
-    const managedBegin = buildManagedGitignore(null, null).split('\n')[0];
-    const truncated = `${managedBegin}\n.collab/\nkeep-me/\n`;
+    const managedBegin = buildManagedGitignore(null, null)
+      .split('\n')
+      .find((line) => line.includes('managed rules'));
+    const truncated = `${managedBegin ?? ''}\n.collab/\nkeep-me/\n`;
 
     const regenerated = buildManagedGitignore(truncated, null);
 
@@ -152,4 +154,41 @@ describe('writeManagedGitignore', () => {
     expect(stdout).not.toContain('leftover.tmp');
     expect(stdout).toContain('tracked.txt');
   });
+
+  it.each([
+    ['a saved pattern', '!.collab/\n!*.tmp', null],
+    ['a line outside the managed blocks', null, '!.collab/\n!/.collab/state.bin\n!*.tmp\n'],
+  ])('keeps .collab/ and temporary files ignored when %s re-includes them', async (_source, patterns, own) => {
+    const cwd = await createTemporaryWorkingTree();
+    if (own !== null) await writeFile(path.join(cwd, '.gitignore'), own);
+
+    await writeManagedGitignore(cwd, patterns);
+    await mkdir(path.join(cwd, '.collab'), { recursive: true });
+    await writeFile(path.join(cwd, '.collab', 'state.bin'), 'yjs-blob');
+    await writeFile(path.join(cwd, 'leftover.tmp'), 'partial atomic write');
+    await writeFile(path.join(cwd, 'tracked.txt'), 'real project content\n');
+
+    await runGitCommand(cwd, { command: 'add', flags: ['-A'] });
+    const { stdout } = await runGitCommand(cwd, { command: 'status', flags: ['--porcelain'] });
+
+    expect(stdout).not.toContain('.collab');
+    expect(stdout).not.toContain('leftover.tmp');
+    expect(stdout).toContain('tracked.txt');
+    // What the owner wrote is kept, even though the platform's rules outrank it.
+    expect(await readFile(path.join(cwd, '.gitignore'), 'utf8')).toContain('!*.tmp');
+  });
+
+  it('keeps lines after a managed block that lost its end marker through two regenerations', async () => {
+    const cwd = await createTemporaryWorkingTree();
+    const managedBegin = buildManagedGitignore(null, null)
+      .split('\n')
+      .find((line) => line.includes('managed rules'));
+    await writeFile(path.join(cwd, '.gitignore'), `${managedBegin ?? ''}\n.collab/\nkeep-me/\n`);
+
+    await writeManagedGitignore(cwd, null);
+    await writeManagedGitignore(cwd, null);
+
+    expect(await readFile(path.join(cwd, '.gitignore'), 'utf8')).toContain('keep-me/');
+  });
 });
+
