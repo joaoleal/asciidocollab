@@ -1,6 +1,6 @@
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ProjectId } from '@asciidocollab/domain';
 import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
@@ -184,5 +184,34 @@ describe('RealGitCommandRunner.clone (real git, real served remote) — working-
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error.message).toMatch(/default branch/i);
+  });
+
+  it('clones a repository holding a submodule and a symbolic link, leaving both out of the files and naming them', async () => {
+    const { workingTree, remoteProjectRoot } = await createPushedRepoPair();
+    await symlink('second.txt', path.join(workingTree, 'latest.txt'));
+    await writeFile(path.join(workingTree, 'second.txt'), 'second\n');
+    const theme = path.join(workingTree, 'vendor', 'theme');
+    await mkdir(theme, { recursive: true });
+    await execFile('git', ['init', '-q'], { cwd: theme });
+    await execFile('git', ['-c', 'user.name=Theme', '-c', 'user.email=theme@example.com', 'commit', '-q', '--allow-empty', '-m', 'theme'], { cwd: theme });
+    await commitAll(workingTree, 'a submodule and a link');
+    await pushBranch(workingTree, 'main');
+    server = await startGitHttpServer({ projectRoot: remoteProjectRoot, requireAuth: { username: USERNAME, password: TOKEN } });
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-clone-storage-');
+    const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440089');
+    const runner = new RealGitCommandRunner(storageRoot, [LOOPBACK_HOST], resolveToPublicAddress);
+
+    const result = await runner.clone({ projectId, remoteUrl: `${server.url}/repo.git`, token: TOKEN, username: USERNAME });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.value.skipped.toSorted((a, b) => a.path.localeCompare(b.path))).toEqual([
+      { path: 'latest.txt', entry: 'symbolic_link' },
+      { path: 'vendor/theme', entry: 'submodule' },
+    ]);
+    const paths = result.value.entries.map((entry) => entry.path);
+    expect(paths).toContain('second.txt');
+    expect(paths).not.toContain('latest.txt');
+    expect(paths).not.toContain('vendor/theme');
   });
 });

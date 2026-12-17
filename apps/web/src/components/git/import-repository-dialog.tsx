@@ -24,6 +24,7 @@ import { GitProviderPicker, TokenTypeField } from './provider-picker';
 import { RemoteBranchField } from './remote-branch-field';
 import { describeBlockedSubmit, describeOperationFailure, describeRemoteLookupFailure } from './repository-error-messages';
 import { TokenDocLink } from './token-doc-link';
+import { describeDrift } from '@/lib/git/describe-drift';
 
 /** How often the operation status is re-read while an import is queued or running. */
 const POLL_INTERVAL_MS = 1500;
@@ -71,7 +72,7 @@ const STATE_LABELS: Partial<Record<GitOperationState, string>> = {
 type Phase =
   | { kind: 'form' }
   | { kind: 'polling'; projectId: string; operationId: string; remoteUrl: string; status: GitOperationStatusDto }
-  | { kind: 'succeeded'; projectId: string };
+  | { kind: 'succeeded'; projectId: string; leftOut: string | null };
 
 interface ImportRepositoryFormProperties {
   /**
@@ -203,7 +204,11 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
         if (!active || !onScreen.current) return;
         if (isGitOperationTerminal(status.state)) {
           if (status.state === 'SUCCEEDED') {
-            setPhase({ kind: 'succeeded', projectId });
+            setPhase({
+              kind: 'succeeded',
+              projectId,
+              leftOut: describeDrift(status.driftSummary, 'The repository was imported', 'pull again'),
+            });
             return;
           }
           // Back to the form, still holding everything that was submitted (the token included), with
@@ -231,9 +236,10 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
   }, [pollingProjectId, pollingOperationId, pollingRemoteUrl]);
 
   // Once the import succeeds, leave: there's no reason to linger on this dialog for a project the
-  // user is about to be looking at directly.
+  // user is about to be looking at directly. Unless something was left out: that is said first, and
+  // the user opens the project once they have read it.
   useEffect(() => {
-    if (phase.kind !== 'succeeded') return;
+    if (phase.kind !== 'succeeded' || phase.leftOut !== null) return;
     if (!onScreen.current) return;
     onOpenChange(false);
     router.push(`/dashboard/projects/${phase.projectId}`);
@@ -254,6 +260,16 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             {pending || phase.kind !== 'form' ? 'Close' : 'Cancel'}
           </Button>
+          {phase.kind === 'succeeded' && phase.leftOut !== null && (
+            <Button
+              onClick={() => {
+                onOpenChange(false);
+                router.push(`/dashboard/projects/${phase.projectId}`);
+              }}
+            >
+              Open project
+            </Button>
+          )}
           {phase.kind === 'form' && (
             <Button
               type="submit"
@@ -351,8 +367,13 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
         </>
       )}
 
-      {phase.kind === 'succeeded' && (
+      {phase.kind === 'succeeded' && phase.leftOut === null && (
         <p className="text-sm text-muted-foreground">Import succeeded — opening your project…</p>
+      )}
+      {phase.kind === 'succeeded' && phase.leftOut !== null && (
+        <p role="status" className="text-sm">
+          {phase.leftOut}
+        </p>
       )}
     </AppDialog>
   );

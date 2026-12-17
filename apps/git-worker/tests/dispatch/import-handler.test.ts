@@ -61,6 +61,7 @@ const CLONED_REPOSITORY: ClonedRepository = {
   defaultBranch: 'main',
   headCommit: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
   entries: [{ path: 'index.adoc', content: Buffer.from('= Handbook\n', 'utf8'), mimeType: 'text/asciidoc' }],
+  skipped: [],
 };
 
 /** A spying fake for the domain `Logger` port: records every call so a test can assert on it. */
@@ -184,6 +185,24 @@ describe('createImportHandler', () => {
     expect(harness.commandRunner.cloneCalls).toEqual([
       { projectId, remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: undefined },
     ]);
+  });
+
+  test('succeeds naming what the project left out, so the importing user is told', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    seedPendingImport(harness, projectId);
+    harness.commandRunner.seedClone(REMOTE_URL, { ...CLONED_REPOSITORY, skipped: [{ path: 'vendor/theme', entry: 'submodule' }] });
+
+    const outcome = await harness.handler(buildImportOperation(projectId));
+
+    expect(outcome).toEqual({
+      kind: 'succeeded',
+      driftSummary: {
+        total: 1,
+        droppedCount: 1,
+        anomalies: [{ path: 'vendor/theme', kind: 'entry_skipped_submodule', applied: false }],
+      },
+    });
   });
 
   test('clone failure (repository unreachable) fails with the mapped safe code and grants no membership', async () => {

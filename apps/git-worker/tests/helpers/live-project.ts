@@ -36,6 +36,7 @@ import type {
   DomainError,
   FileChangeReconciler,
   GitFetchResult,
+  GitReconcileAnomaly,
   GitOperationId,
   GitOperationKind,
   Result,
@@ -304,12 +305,17 @@ export class LiveProject {
   /** Runs when a finished operation is about to be landed in the file tree and documents. */
   onLanding: () => Promise<void> = async () => undefined;
 
+  /** What every landing so far reported as not lining up with the file tree, in order. */
+  readonly landedAnomalies: GitReconcileAnomaly[] = [];
+
   private reconciler(): FileChangeReconciler {
     const reconciler = this.realReconciler();
     return {
       apply: async (...change) => {
         await this.onLanding();
-        return reconciler.apply(...change);
+        const landed = await reconciler.apply(...change);
+        if (landed.success) this.landedAnomalies.push(...landed.value.anomalies);
+        return landed;
       },
     };
   }

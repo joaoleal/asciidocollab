@@ -310,6 +310,40 @@ describe('ImportRepositoryDialog polling', () => {
     expect(mockGetGitOperation.mock.calls.length).toBe(callsAtSuccess);
   });
 
+  test('says what the project left out, and opens it only when asked', async () => {
+    const { onOpenChange } = renderDialog();
+    fillValidForm();
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(mockGetGitOperation).toHaveBeenCalledTimes(1));
+
+    mockGetGitOperation.mockResolvedValue({
+      id: 'op1',
+      kind: 'IMPORT',
+      state: 'SUCCEEDED',
+      progress: 100,
+      errorCode: null,
+      driftSummary: {
+        total: 1,
+        droppedCount: 1,
+        anomalies: [{ path: 'vendor/theme', kind: 'entry_skipped_submodule', applied: false }],
+      },
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+
+    expect(
+      await screen.findByText(
+        'The repository was imported, but 1 entry was left out because a project can not hold submodules: vendor/theme. The repository keeps it.',
+      ),
+    ).toBeInTheDocument();
+    expect(mockPush).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open project' }));
+    expect(mockPush).toHaveBeenCalledWith('/dashboard/projects/proj1');
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   test('stops polling and explains an authentication failure', async () => {
     renderDialog();
     fillValidForm();

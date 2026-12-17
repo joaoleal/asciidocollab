@@ -229,4 +229,32 @@ describe('describeDrift', () => {
     expect(message).toContain('a folder occupies that path or a project can not contain a file with such a name');
     expect(message).toContain('docs, a+b.adoc');
   });
+
+  it('says which submodules and symbolic links were left out, and that the repository keeps them', () => {
+    const summary: GitDriftSummaryDto = {
+      total: 2,
+      droppedCount: 2,
+      anomalies: [
+        { path: 'vendor/theme', kind: 'entry_skipped_submodule', applied: false },
+        { path: 'latest.adoc', kind: 'entry_skipped_symbolic_link', applied: false },
+      ],
+    };
+    expect(describeDrift(summary, 'Pull applied', 'pull again')).toBe(
+      'Pull applied, but 2 entries were left out because a project can not hold submodules or symbolic links: vendor/theme, latest.adoc. The repository keeps them.',
+    );
+  });
+
+  it('adds the left-out entries after the changes that were dropped', () => {
+    const summary: GitDriftSummaryDto = {
+      total: 2,
+      droppedCount: 2,
+      anomalies: [
+        { path: 'docs', kind: 'content_dropped_folder_occupies_path', applied: false },
+        { path: 'vendor/theme', kind: 'entry_skipped_submodule', applied: false },
+      ],
+    };
+    expect(describeDrift(summary, 'Pull applied', 'pull again')).toMatch(
+      /dropped: docs\. Remove or rename the folder, then pull again to recover it\. 1 entry was left out because a project can not hold submodules: vendor\/theme\. The repository keeps it\.$/,
+    );
+  });
 });

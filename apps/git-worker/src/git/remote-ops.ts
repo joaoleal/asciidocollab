@@ -13,6 +13,7 @@ import {
   RepositoryUnreachableError,
   type ClonedFileEntry,
   type ClonedRepository,
+  type GitSkippedEntry,
   type GitAttachError,
   type GitAttachInput,
   type GitAttachOutcome,
@@ -259,7 +260,8 @@ async function pinCommitsTheBranchWouldDrop(cwd: string, branchReference: string
 /**
  * Reads every file `git ls-files` reports as tracked in `workingDirectory` (the clone's default,
  * or requested, branch) into this port's `ClonedFileEntry` shape. `.git/` is never among them —
- * `ls-files` only ever lists tracked blobs, never the repository's own metadata directory.
+ * `ls-files` only ever lists tracked blobs, never the repository's own metadata directory. Submodules
+ * and symbolic links are not read: they come back as `skipped`, for the import to report.
  *
  * A tracked path that is a symbolic link resolving outside `workingDirectory` is skipped outright:
  * `readFile` follows symlinks, so an untrusted clone containing one pointed at an arbitrary host
@@ -275,12 +277,27 @@ async function pinCommitsTheBranchWouldDrop(cwd: string, branchReference: string
  *
  * @param workingDirectory - The clone's working tree root.
  * @param maxRepoSizeMB - The configured maximum repository size, in megabytes.
- * @returns Every safely-readable tracked file, as a `ClonedFileEntry`.
+ * @returns Every safely-readable tracked file, as a `ClonedFileEntry`, and the entries left out.
  * @throws {RepositoryTooLargeError} If the running total of materialized bytes exceeds `maxRepoSizeMB`.
  */
-async function materializeEntries(workingDirectory: string, maxRepoSizeMB: number): Promise<ClonedFileEntry[]> {
-  const { stdout } = await runGitCommand(workingDirectory, { command: 'ls-files', flags: ['-z'] });
-  const relativePaths = stdout.split('\0').filter((entry) => entry.length > 0);
+async function materializeEntries(
+  workingDirectory: string,
+  maxRepoSizeMB: number,
+): Promise<{ entries: ClonedFileEntry[]; skipped: GitSkippedEntry[] }> {
+  const { stdout } = await runGitCommand(workingDirectory, { command: 'ls-files', flags: ['-s', '-z'] });
+  const relativePaths: string[] = [];
+  const skipped: GitSkippedEntry[] = [];
+  for (const record of stdout.split('\0')) {
+    const tab = record.indexOf('\t');
+    if (tab === -1) continue;
+    const [mode] = record.slice(0, tab).split(' ');
+    const relativePath = record.slice(tab + 1);
+    // A submodule is a directory on disk, and a symbolic link is written as a file holding its target;
+    // neither is a file of the project.
+    if (mode === '160000') skipped.push({ path: relativePath, entry: 'submodule' });
+    else if (mode === '120000') skipped.push({ path: relativePath, entry: 'symbolic_link' });
+    else relativePaths.push(relativePath);
+  }
 
   const entries: ClonedFileEntry[] = [];
   let totalBytes = 0;
@@ -311,7 +328,7 @@ async function materializeEntries(workingDirectory: string, maxRepoSizeMB: numbe
     const content = await readFile(absolutePath);
     entries.push({ path: relativePath, content, mimeType: guessMimeType(relativePath) });
   }
-  return entries;
+  return { entries, skipped };
 }
 
 /**
@@ -714,7 +731,7 @@ export class RemoteOps {
         return { success: false, error: new RepositoryTooLargeError() };
       }
 
-      const entries = await materializeEntries(workingDirectory, this.maxRepoSizeMB);
+      const { entries, skipped } = await materializeEntries(workingDirectory, this.maxRepoSizeMB);
 
       // Every check has passed: adopt the clone — `.git`, origin remote, remote-tracking refs, and
       // the checked-out HEAD — as the project's own working tree, so every later git operation
@@ -731,7 +748,7 @@ export class RemoteOps {
       await mkdir(path.dirname(workingTreePath), { recursive: true });
       await cp(workingDirectory, workingTreePath, { recursive: true });
 
-      return { success: true, value: { defaultBranch, headCommit, entries } };
+      return { success: true, value: { defaultBranch, headCommit, entries, skipped } };
     } catch (error) {
       if (error instanceof RepositoryTooLargeError) return { success: false, error };
       return { success: false, error: new GitCommandFailedError('The repository could not be cloned.') };

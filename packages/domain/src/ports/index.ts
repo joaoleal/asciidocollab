@@ -48,6 +48,8 @@ export type {
   GitCloneInput,
   ClonedFileEntry,
   ClonedRepository,
+  GitSkippedEntry,
+  GitSkippedEntryKind,
   GitCommitAuthor,
   GitCommitFlushEntry,
   GitCommitInput,

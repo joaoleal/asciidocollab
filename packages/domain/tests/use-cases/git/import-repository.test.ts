@@ -50,6 +50,7 @@ const CLONED_REPOSITORY: ClonedRepository = {
     { path: '.git/config', content: Buffer.from('[core]\n', 'utf8'), mimeType: 'text/plain' },
     { path: '.collab/session.json', content: Buffer.from('{}', 'utf8'), mimeType: 'application/json' },
   ],
+  skipped: [],
 };
 
 interface Harness {
@@ -230,6 +231,36 @@ describe('ImportRepositoryUseCase', () => {
 
     const entries = await harness.auditRepo.findByProjectId(project.id);
     expect(entries.some((entry) => entry.action === 'git.operation_succeeded')).toBe(true);
+  });
+
+  test('leaves out what a project can not hold, imports everything else, and names what was left out', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingImport(harness, projectId, OWNER_ID);
+    harness.commandRunner.seedClone(REMOTE_URL, {
+      ...CLONED_REPOSITORY,
+      entries: [
+        ...CLONED_REPOSITORY.entries,
+        { path: 'drafts/back\\slash.adoc', content: Buffer.from('x', 'utf8'), mimeType: 'text/asciidoc' },
+      ],
+      skipped: [
+        { path: 'vendor/theme', entry: 'submodule' },
+        { path: 'latest.adoc', entry: 'symbolic_link' },
+      ],
+    });
+
+    const result = await harness.useCase.execute({ actorId: OWNER_ID, projectId, provider: 'github', remoteUrl: REMOTE_URL, token: TOKEN });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.value.leftOut.map(({ path, kind, applied }) => ({ path, kind, applied }))).toEqual([
+      { path: 'drafts/back\\slash.adoc', kind: 'content_dropped_unsupported_name', applied: false },
+      { path: 'vendor/theme', kind: 'entry_skipped_submodule', applied: false },
+      { path: 'latest.adoc', kind: 'entry_skipped_symbolic_link', applied: false },
+    ]);
+    const paths = (await harness.fileNodeRepo.findByProjectId(projectId)).map((node) => node.path.value);
+    expect(paths).toEqual(expect.arrayContaining(['/index.adoc', '/chapters/intro.adoc', '/images/logo.png']));
+    expect(paths.some((value) => value.startsWith('/drafts'))).toBe(false);
   });
 
   test('builds the tree correctly: fresh ids, .git/.collab excluded', async () => {

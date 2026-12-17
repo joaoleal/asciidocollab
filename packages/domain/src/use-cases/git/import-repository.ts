@@ -25,7 +25,8 @@ import { AssetRepository } from '../../ports/file-tree/asset.repository';
 import { ProjectFileStore } from '../../ports/storage/project-file-store';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
-import { ClonedFileEntry, GitRemotePort } from '../../ports/git/git-command-runner';
+import { ClonedFileEntry, GitRemotePort, GitSkippedEntry } from '../../ports/git/git-command-runner';
+import type { GitReconcileAnomaly } from './git-change-reconciler';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
@@ -70,12 +71,39 @@ export interface ImportRepositoryInput {
   readonly context?: RequestContext;
 }
 
+/** Whether the file tree can hold a file at the path these segments make up, folders included. */
+function canBeNamed(segments: readonly string[]): boolean {
+  try {
+    FilePath.create(`/${segments.join('/')}`);
+    return segments.every((segment) => segment.trim().length > 0);
+  } catch {
+    return false;
+  }
+}
+
+/** Reports a submodule or symbolic link the import left out. */
+function leftOutEntry(skipped: GitSkippedEntry): GitReconcileAnomaly {
+  const what = skipped.entry === 'submodule' ? 'a submodule' : 'a symbolic link';
+  return {
+    path: skipped.path,
+    kind: skipped.entry === 'submodule' ? 'entry_skipped_submodule' : 'entry_skipped_symbolic_link',
+    applied: false,
+    message: `Imported "${skipped.path}" is ${what}, which a project can not hold; it is not shown here, and the repository keeps it.`,
+  };
+}
+
 /** What a successful import hands back to its caller. */
 export interface ImportRepositoryResult {
   /** The project the import filled in, now owned by the importing user. */
   readonly project: Project;
   /** The project's repository link, updated with what the clone observed. */
   readonly repository: GitRepository;
+  /**
+   * What the repository holds that the project's file tree left out: submodules, symbolic links and
+   * files whose names the project can not hold. Git keeps them all. Empty when nothing was left out,
+   * and for a run that found the import already finished.
+   */
+  readonly leftOut: readonly GitReconcileAnomaly[];
 }
 
 /**
@@ -84,7 +112,12 @@ export interface ImportRepositoryResult {
  * the failure that would discard it cannot both be set.
  */
 type ImportOutcome =
-  | { readonly built: true; readonly project: Project; readonly repository: GitRepository }
+  | {
+      readonly built: true;
+      readonly project: Project;
+      readonly repository: GitRepository;
+      readonly leftOut: readonly GitReconcileAnomaly[];
+    }
   | { readonly built: false; readonly error: DomainError };
 
 /**
@@ -187,7 +220,7 @@ export class ImportRepositoryUseCase {
 
     // The worker that ran this import before may have died anywhere in it, also right after committing.
     if (await this.isCommitted(input.projectId)) {
-      return { success: true, value: { project, repository: gitRepository } };
+      return { success: true, value: { project, repository: gitRepository, leftOut: [] } };
     }
 
     let outcome: ImportOutcome;
@@ -209,7 +242,10 @@ export class ImportRepositoryUseCase {
       });
 
       if (cloneResult.success) {
-        await this.materializeTree(input.projectId, rootFolderId, cloneResult.value.entries);
+        const leftOut = [
+          ...(await this.materializeTree(input.projectId, rootFolderId, cloneResult.value.entries)),
+          ...cloneResult.value.skipped.map(leftOutEntry),
+        ];
 
         // Reuses the loaded row's own id, provider, remote URL, and credential reference — the
         // link itself already exists; this write is what completes it with what the clone
@@ -239,7 +275,7 @@ export class ImportRepositoryUseCase {
         // it is this write, not either row above, that makes the import findable at all.
         await this.projectMemberRepo.addMember(new ProjectMember(input.projectId, input.actorId, Role.create('owner')));
 
-        outcome = { built: true, project, repository: updatedRepository };
+        outcome = { built: true, project, repository: updatedRepository, leftOut };
       } else {
         outcome = { built: false, error: cloneResult.error };
       }
@@ -273,7 +309,7 @@ export class ImportRepositoryUseCase {
       this.logger,
     );
 
-    return { success: true, value: { project: outcome.project, repository: outcome.repository } };
+    return { success: true, value: { project: outcome.project, repository: outcome.repository, leftOut: outcome.leftOut } };
   }
 
   /** Whether the project has an owner already, which is what makes it visible and the import final. */
@@ -289,23 +325,36 @@ export class ImportRepositoryUseCase {
    * path and are created on demand as their first descendant is reached, so the tree structure
    * never has to be inferred from anything but the paths themselves. `.git/` and `.collab/` entries
    * are dropped outright: neither is genuine repository-tracked content a project owner authored.
+   * A file whose name the project can not hold is left out and reported, so one such name does not
+   * stop the whole import; git keeps it.
    *
    * @param projectId - The project the tree is written under.
    * @param rootFolderId - The project's just-created root folder; every top-level entry is parented here.
    * @param entries - Every file the clone produced.
+   * @returns The files left out for their names.
    */
   private async materializeTree(
     projectId: ProjectId,
     rootFolderId: FileNodeId,
     entries: readonly ClonedFileEntry[],
-  ): Promise<void> {
+  ): Promise<GitReconcileAnomaly[]> {
     const folderIdByPath = new Map<string, FileNodeId>([['', rootFolderId]]);
+    const leftOut: GitReconcileAnomaly[] = [];
 
     for (const entry of entries) {
       if (hasReservedMetadataSegment(entry.path)) continue;
 
       const segments = entry.path.split('/').filter((segment) => segment.length > 0);
       if (segments.length === 0) continue;
+      if (!canBeNamed(segments)) {
+        leftOut.push({
+          path: entry.path,
+          kind: 'content_dropped_unsupported_name',
+          applied: false,
+          message: `Imported file "${entry.path}" is not shown because its name has characters that are not supported here; the repository still has it. Rename it in the repository to recover it.`,
+        });
+        continue;
+      }
 
       const fileName = segments.at(-1)!;
       const parentId = await this.ensureFolder(projectId, segments.slice(0, -1), folderIdByPath);
@@ -332,6 +381,7 @@ export class ImportRepositoryUseCase {
           )
         : this.assetRepo.save(new Asset(fileNodeId, mimeType, BigInt(entry.content.length))));
     }
+    return leftOut;
   }
 
   /**

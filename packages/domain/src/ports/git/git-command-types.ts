@@ -152,6 +152,20 @@ export interface ClonedFileEntry {
   readonly mimeType: string;
 }
 
+/**
+ * What a repository can hold that is not a file a project can: a submodule (a pointer to a commit of
+ * another repository) and a symbolic link. Git keeps them; the project's file tree leaves them out.
+ */
+export type GitSkippedEntryKind = 'submodule' | 'symbolic_link';
+
+/** One entry of a repository the project's file tree leaves out, and why. */
+export interface GitSkippedEntry {
+  /** Workspace-relative path, POSIX separators, no leading slash. */
+  readonly path: string;
+  /** What the entry is. */
+  readonly entry: GitSkippedEntryKind;
+}
+
 /** What a completed clone produced: every tracked file, and the remote state it was cloned at. */
 export interface ClonedRepository {
   /** The remote's default branch (what its `HEAD` points to). */
@@ -160,6 +174,8 @@ export interface ClonedRepository {
   readonly headCommit: string;
   /** Every tracked file the clone produced. Directories are implicit in each entry's path. */
   readonly entries: readonly ClonedFileEntry[];
+  /** The submodules and symbolic links the clone holds, which are not among `entries`. */
+  readonly skipped: readonly GitSkippedEntry[];
 }
 
 /** The identity a commit is attributed to. */
@@ -636,6 +652,10 @@ export interface GitMergeInput {
  * `base` is the content the file had when git set to work, for text that people edit together: anything
  * an open document holds beyond it was typed since, and landing the change must keep that. It is left
  * out for every other file, and where there was no such file.
+ *
+ * A `skipped` change is a submodule or symbolic link the landing brought, which the project's file tree
+ * can not hold: where a file of the tree stood at that path, the file has left the tree; git keeps the
+ * entry on disk.
  */
 export type GitMergeFileChange =
   | { readonly type: 'added'; readonly path: string; readonly content: Buffer; readonly mimeType: string }
@@ -654,7 +674,8 @@ export type GitMergeFileChange =
       readonly content: Buffer;
       readonly mimeType: string;
       readonly base?: Buffer;
-    };
+    }
+  | { readonly type: 'skipped'; readonly path: string; readonly entry: GitSkippedEntryKind };
 
 /** One file left conflicted by a merge. */
 export interface GitMergeConflictPath {

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { isCoEditableTextPath, type GitMergeFileChange } from '@asciidocollab/domain';
+import { isCoEditableTextPath, type GitMergeFileChange, type GitSkippedEntryKind } from '@asciidocollab/domain';
 import { guessMimeType } from './guess-mime-type.js';
 import { isUnsmudgedLfsPointer } from './lfs-pointer.js';
 import { mapBounded } from './map-bounded.js';
@@ -27,14 +27,92 @@ function withBases(
   changes: readonly GitMergeFileChange[],
 ): Promise<GitMergeFileChange[]> {
   return mapBounded(changes, async (change) => {
-    if (change.type === 'added') return change;
+    if (change.type === 'added' || change.type === 'skipped') return change;
     const base = await readBase(workingDirectory, revision, change.type === 'renamed' ? change.fromPath : change.path);
     return base === null ? change : { ...change, base };
   });
 }
 
+/** The mode git records for a submodule (a commit of another repository) and for a symbolic link. */
+const SUBMODULE_MODE = '160000';
+const SYMBOLIC_LINK_MODE = '120000';
+/** The mode of a path a side of the diff does not have. */
+const ABSENT_MODE = '000000';
+
+/** What a tree entry of `mode` is to the project: a file, an entry it can not hold, or nothing at all. */
+function entryOf(mode: string): 'file' | 'absent' | GitSkippedEntryKind {
+  if (mode === SUBMODULE_MODE) return 'submodule';
+  if (mode === SYMBOLIC_LINK_MODE) return 'symbolic_link';
+  if (mode === ABSENT_MODE) return 'absent';
+  return 'file';
+}
+
+/** One record of `git diff --raw -z`: the modes of both sides, the status letter and the path(s). */
+interface RawDiffRecord {
+  readonly before: 'file' | 'absent' | GitSkippedEntryKind;
+  readonly after: 'file' | 'absent' | GitSkippedEntryKind;
+  readonly status: string;
+  readonly path: string;
+  readonly toPath: string | null;
+}
+
+/** Splits `git diff --raw -z` output into its records. */
+function parseRawDiff(stdout: string): RawDiffRecord[] {
+  const tokens = stdout.split('\0');
+  const records: RawDiffRecord[] = [];
+  let index = 0;
+  while (index < tokens.length) {
+    const header = tokens[index];
+    if (!header.startsWith(':')) {
+      index += 1;
+      continue;
+    }
+    const [beforeMode = '', afterMode = '', , , status = ''] = header.slice(1).split(' ');
+    const twoPaths = status.startsWith('R') || status.startsWith('C');
+    records.push({
+      before: entryOf(beforeMode),
+      after: entryOf(afterMode),
+      status: status.charAt(0),
+      path: tokens[index + 1] ?? '',
+      toPath: twoPaths ? (tokens[index + 2] ?? '') : null,
+    });
+    index += twoPaths ? 3 : 2;
+  }
+  return records;
+}
+
+/** The change a landing makes to the project's file tree for one diff record, or none. */
+async function changeFor(workingDirectory: string, record: RawDiffRecord): Promise<GitMergeFileChange[]> {
+  const { before, after, status, path: fromPath } = record;
+  const toPath = record.toPath ?? fromPath;
+  const read = () => readFile(path.join(workingDirectory, toPath));
+  if (after === 'submodule' || after === 'symbolic_link') {
+    // The tree can not hold it: what stood here, or what it was renamed from, leaves the tree. A
+    // submodule or link that only changed what it points at was never in the tree to begin with.
+    if (before === 'submodule' || before === 'symbolic_link') {
+      return status === 'R' ? [{ type: 'skipped', path: toPath, entry: after }] : [];
+    }
+    const leaving: GitMergeFileChange[] = status === 'R' ? [{ type: 'removed', path: fromPath }] : [];
+    return [...leaving, { type: 'skipped', path: toPath, entry: after }];
+  }
+  if (status === 'D') {
+    return before === 'file' ? [{ type: 'removed', path: fromPath }] : [];
+  }
+  if (before === 'submodule' || before === 'symbolic_link') {
+    // A file where the tree held nothing: it arrives as a new one.
+    return [{ type: 'added', path: toPath, content: await read(), mimeType: guessMimeType(toPath) }];
+  }
+  if (status === 'R') {
+    return [{ type: 'renamed', fromPath, toPath, content: await read(), mimeType: guessMimeType(toPath) }];
+  }
+  // A `T` (a regular file becoming executable or not) records what an `M` does.
+  return [
+    { type: status === 'A' ? 'added' : 'modified', path: toPath, content: await read(), mimeType: guessMimeType(toPath) },
+  ];
+}
+
 /**
- * Computes the file-level change-set landed against `fromCommit`, as `git diff --name-status -M -z
+ * Computes the file-level change-set landed against `fromCommit`, as `git diff --raw -M -z
  * <fromCommit> [<toCommit>]`.
  *
  * A clean merge passes both commits (`fromCommit` = post-flush pre-merge `HEAD`, `toCommit` =
@@ -45,10 +123,11 @@ function withBases(
  * result alongside the target branch's own content. Either way, the added/modified/renamed bytes are
  * read from the working tree on disk, which the domain's own `ProjectFileStore` cannot see.
  *
- * The `-z` name-status stream is NUL-delimited: each record is `status` then its path(s) as
- * separate tokens — `A`/`M`/`D` take one path, `R<score>` takes two (old, then new). `-M` enables
- * rename detection; copy detection is not requested, so no `C` record can appear. `core.quotePath`
- * is globally disabled, so every path token is already raw bytes needing no unescaping.
+ * The raw records carry each side's mode, which tells a regular file from a submodule or a symbolic
+ * link. Neither of those is read: a submodule is a directory on disk, and a link is written as a file
+ * holding its target (`core.symlinks=false`). They come back as `skipped` changes, so the project
+ * leaves them out and says so. `-M` enables rename detection; copy detection is not requested.
+ * `core.quotePath` is globally disabled, so every path token is already raw bytes needing no unescaping.
  *
  * Each changed, renamed or removed AsciiDoc or theme file also carries what it held at `fromCommit`, so
  * that landing it can tell git's change from what somebody typed into the open document meanwhile.
@@ -56,7 +135,7 @@ function withBases(
  * @param workingDirectory - The working tree the changed bytes are read from.
  * @param fromCommit - The base commit to diff from.
  * @param toCommit - The commit to diff to, or omitted to diff `fromCommit` against the working tree.
- * @returns One {@link GitMergeFileChange} per changed file.
+ * @returns The changes, in the order git reports them.
  */
 export async function computeMergeChanges(
   workingDirectory: string,
@@ -65,59 +144,12 @@ export async function computeMergeChanges(
 ): Promise<GitMergeFileChange[]> {
   const { stdout } = await runGitCommand(workingDirectory, {
     command: 'diff',
-    flags: ['--name-status', '-M', '-z'],
+    flags: ['--raw', '-M', '-z'],
     positionals: toCommit === undefined ? [fromCommit, '--'] : [fromCommit, toCommit, '--'],
   });
-  const tokens = stdout.split('\0');
   const changes: GitMergeFileChange[] = [];
-
-  let index = 0;
-  while (index < tokens.length) {
-    const status = tokens[index];
-    if (status.length === 0) {
-      index += 1;
-      continue;
-    }
-
-    const code = status[0];
-    switch (code) {
-      // A `T` (type change, e.g. a path switching between a regular file and a symlink) records the
-      // same thing the reconciler needs as an `M`: the path still exists and its content is now
-      // whatever the merge wrote. Landing it as `modified` keeps the file model in step with the tree.
-      case 'A':
-      case 'M':
-      case 'T': {
-        const changedPath = tokens[index + 1];
-        const content = await readFile(path.join(workingDirectory, changedPath));
-        changes.push({
-          type: code === 'A' ? 'added' : 'modified',
-          path: changedPath,
-          content,
-          mimeType: guessMimeType(changedPath),
-        });
-        index += 2;
-        break;
-      }
-      case 'D': {
-        changes.push({ type: 'removed', path: tokens[index + 1] });
-        index += 2;
-        break;
-      }
-      case 'R': {
-        const fromPath = tokens[index + 1];
-        const toPath = tokens[index + 2];
-        const content = await readFile(path.join(workingDirectory, toPath));
-        changes.push({ type: 'renamed', fromPath, toPath, content, mimeType: guessMimeType(toPath) });
-        index += 3;
-        break;
-      }
-      default: {
-        // A/M/D/R/T are the only statuses these flags can emit (copy detection is off; `-z` never
-        // emits the octal-escape case core.quotePath would). Advance past status + one path
-        // defensively rather than looping on anything unforeseen.
-        index += 2;
-      }
-    }
+  for (const record of parseRawDiff(stdout)) {
+    changes.push(...(await changeFor(workingDirectory, record)));
   }
   return withBases(workingDirectory, fromCommit, changes);
 }

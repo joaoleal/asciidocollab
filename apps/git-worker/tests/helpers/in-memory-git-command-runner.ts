@@ -167,9 +167,9 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     this.remoteAccessFailures.set(remoteUrl, error);
   }
 
-  /** Configures `clone` to return `repository` for a remote URL. */
-  seedClone(remoteUrl: string, repository: ClonedRepository): void {
-    this.clonedRepositories.set(remoteUrl, repository);
+  /** Configures `clone` to return `repository` for a remote URL; it holds no skipped entries unless given. */
+  seedClone(remoteUrl: string, repository: Omit<ClonedRepository, 'skipped'> & Partial<Pick<ClonedRepository, 'skipped'>>): void {
+    this.clonedRepositories.set(remoteUrl, { skipped: [], ...repository });
   }
 
   /** Configures `clone` to fail for a remote URL, taking priority over any seeded repository. */

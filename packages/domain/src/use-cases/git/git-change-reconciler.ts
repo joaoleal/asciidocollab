@@ -38,6 +38,8 @@ import { Result } from '../../types/result';
  * Two more carry `applied: false` without the bytes being lost, since git has them:
  * `content_dropped_unsupported_name` for a file whose name can not be represented here, and
  * `content_not_delivered` for one that still could not be landed when it was tried for the last time.
+ * `entry_skipped_submodule` and `entry_skipped_symbolic_link` say the same of a submodule or symbolic
+ * link, which a project's file tree can not hold at all.
  *
  * `removed_path_occupied_by_folder` is BENIGN and audit-only (`applied: true`), exactly like
  * `removed_missing_node`: a pulled removal targeted a path where a FOLDER (with children) sits locally,
@@ -60,7 +62,9 @@ export type GitReconcileAnomalyKind =
   | 'content_dropped_file_occupies_ancestor_path'
   | 'content_dropped_binary_open_document'
   | 'content_dropped_unsupported_name'
-  | 'content_not_delivered';
+  | 'content_not_delivered'
+  | 'entry_skipped_submodule'
+  | 'entry_skipped_symbolic_link';
 
 /**
  * One drift anomaly the reconciler hit while landing a merge. Reported (not only logged) so the pull
@@ -383,6 +387,9 @@ export class GitChangeReconciler {
     change: GitMergeFileChange,
     { projectId, activeDocumentIds, nodesByPath, changedPaths, drift }: LandingRun,
   ): Promise<Result<void, DomainError>> {
+    if (change.type === 'skipped') {
+      return this.leaveOutEntry(change, { projectId, activeDocumentIds, nodesByPath, changedPaths, drift });
+    }
     if (change.type !== 'removed' && !canBeNamed(change.type === 'renamed' ? change.toPath : change.path)) {
       return this.leaveOutUnnameable(change, { projectId, activeDocumentIds, nodesByPath, changedPaths, drift });
     }
@@ -513,11 +520,39 @@ export class GitChangeReconciler {
   }
 
   /**
+   * Leaves out a submodule or symbolic link, which the file tree can not hold. Where a file of the tree
+   * stood at that path, git has already put the entry in its place, so the file leaves the tree while
+   * what is on disk stays as git wrote it.
+   */
+  private async leaveOutEntry(
+    change: Extract<GitMergeFileChange, { type: 'skipped' }>,
+    { nodesByPath, changedPaths, drift }: LandingRun,
+  ): Promise<Result<void, DomainError>> {
+    const node = nodesByPath.get(toAbsolute(change.path));
+    if (node?.type.value === 'file') {
+      const document = await this.documentRepo.findByFileNodeId(node.id);
+      if (document) await this.documentRepo.delete(document.id);
+      await this.assetRepo.delete(node.id);
+      await this.fileNodeRepo.delete(node.id);
+      nodesByPath.delete(node.path.value);
+      changedPaths.push(change.path);
+    }
+    const what = change.entry === 'submodule' ? 'a submodule' : 'a symbolic link';
+    drift.push({
+      path: change.path,
+      kind: change.entry === 'submodule' ? 'entry_skipped_submodule' : 'entry_skipped_symbolic_link',
+      applied: false,
+      message: `${drift.words.adjective} "${change.path}" is ${what}, which a project can not hold; it is not shown here, and the repository keeps it.`,
+    });
+    return { success: true, value: undefined };
+  }
+
+  /**
    * Leaves out a file whose name the project can not represent. Failing instead would stop every other
    * change from arriving. Git keeps the file; what it was renamed from is gone, so that goes here too.
    */
   private async leaveOutUnnameable(
-    change: Exclude<GitMergeFileChange, { type: 'removed' }>,
+    change: Exclude<GitMergeFileChange, { type: 'removed' | 'skipped' }>,
     landing: LandingRun,
   ): Promise<Result<void, DomainError>> {
     const path = change.type === 'renamed' ? change.toPath : change.path;

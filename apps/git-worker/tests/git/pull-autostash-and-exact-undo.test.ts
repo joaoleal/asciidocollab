@@ -127,8 +127,8 @@ function changedPaths(changes: readonly GitMergeFileChange[]): string[] {
 }
 
 function contentOf(changes: readonly GitMergeFileChange[], file: string): string | undefined {
-  const change = changes.find((candidate) => candidate.type !== 'renamed' && candidate.type !== 'removed' && candidate.path === file);
-  return change && change.type !== 'removed' && change.type !== 'renamed' ? change.content.toString('utf8') : undefined;
+  const change = changes.find((candidate) => (candidate.type === 'added' || candidate.type === 'modified') && candidate.path === file);
+  return change?.type === 'added' || change?.type === 'modified' ? change.content.toString('utf8') : undefined;
 }
 
 describe('a pull keeps uncommitted work uncommitted', () => {

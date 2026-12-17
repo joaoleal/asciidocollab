@@ -21,6 +21,7 @@ import {
 } from '@asciidocollab/domain';
 import type { GitErrorCode } from '@asciidocollab/shared';
 import { egressRefusalCode } from './egress-refusal-code.js';
+import { landedOutcome } from './interrupted-landing.js';
 import type { GitOperationOutcome } from './git-operation-dispatcher.js';
 import type { DecryptedCredential } from './decrypted-credential.js';
 
@@ -159,6 +160,8 @@ export function createImportHandler(deps: ImportHandlerDeps): (operation: GitOpe
       return { kind: 'failed', errorCode: mapImportErrorToCode(result.error) };
     }
 
-    return { kind: 'succeeded' };
+    // What the project left out (submodules, symbolic links, unsupported names) reaches the importing
+    // user as the operation's drift summary.
+    return landedOutcome(result.value.leftOut);
   };
 }

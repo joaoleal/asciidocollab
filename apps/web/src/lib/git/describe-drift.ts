@@ -37,6 +37,29 @@ const OBSTRUCTIONS: Readonly<Record<string, Obstruction>> = {
   },
 };
 
+/** What a project can not hold at all, by the kind of entry git reports it as. */
+const LEFT_OUT: Readonly<Record<string, string>> = {
+  entry_skipped_submodule: 'submodules',
+  entry_skipped_symbolic_link: 'symbolic links',
+};
+
+/**
+ * Says which entries were left out because a project can not hold them, or null when none were.
+ * Nothing is lost and nothing can be done about it here: the repository keeps them.
+ */
+function describeLeftOut(summary: GitDriftSummaryDto, leadIn: string | null): string | null {
+  const leftOut = summary.anomalies.filter((anomaly) => anomaly.kind in LEFT_OUT);
+  if (leftOut.length === 0) return null;
+  const what = Object.keys(LEFT_OUT)
+    .filter((kind) => leftOut.some((anomaly) => anomaly.kind === kind))
+    .map((kind) => LEFT_OUT[kind])
+    .join(' or ');
+  const paths = leftOut.map((anomaly) => anomaly.path);
+  const counted = `${paths.length} ${paths.length === 1 ? 'entry was' : 'entries were'} left out`;
+  const opening = leadIn === null ? counted.charAt(0).toUpperCase() + counted.slice(1) : `${leadIn}, but ${counted}`;
+  return `${opening} because a project can not hold ${what}: ${summarisePaths(paths)}. The repository keeps ${paths.length === 1 ? 'it' : 'them'}.`;
+}
+
 /** The kinds of a file or folder that is simply in the way. */
 const OCCUPIED: ReadonlySet<string> = new Set([
   'content_dropped_folder_occupies_path',
@@ -70,6 +93,8 @@ function describeObstruction(kinds: readonly string[]): Obstruction {
  *  - `content_dropped_binary_open_document` — a document is open in the editor at that path; bytes dropped.
  *  - `content_dropped_unsupported_name` — the project can not hold a file of that name; bytes left out.
  *  - `content_not_delivered` — the server could not write the file, however often it tried; bytes left out.
+ *  - `entry_skipped_submodule`, `entry_skipped_symbolic_link` — a project can not hold such an entry at
+ *    all; said separately, since there is nothing to clear and the repository keeps it.
  * All are actionable losses (name the obstruction and how to recover). This is the only place
  * a regular user, who cannot see the server or admin audit logs, learns a change was dropped.
  *
@@ -92,7 +117,7 @@ export function describeDrift(
   if (!summary || summary.total === 0) return null;
 
   const droppedPaths = summary.anomalies.filter((anomaly) => anomaly.kind in OBSTRUCTIONS).map((anomaly) => anomaly.path);
-  if (droppedPaths.length === 0) return null;
+  if (droppedPaths.length === 0) return describeLeftOut(summary, leadIn);
 
   const noun = droppedPaths.length === 1 ? 'change' : 'changes';
   const verb = droppedPaths.length === 1 ? 'was' : 'were';
@@ -110,5 +135,7 @@ export function describeDrift(
     typeof recovery === 'string'
       ? `${clearing}, then ${recovery} to recover ${pronoun}.`
       : `This is recorded in the project's activity history.`;
-  return `${leadIn}, but ${droppedPaths.length} ${noun} could not be applied because ${obstruction} and ${verb} dropped: ${summarisePaths(droppedPaths)}. ${recoveryClause}`;
+  const dropped = `${leadIn}, but ${droppedPaths.length} ${noun} could not be applied because ${obstruction} and ${verb} dropped: ${summarisePaths(droppedPaths)}. ${recoveryClause}`;
+  const leftOut = describeLeftOut(summary, null);
+  return leftOut === null ? dropped : `${dropped} ${leftOut}`;
 }
