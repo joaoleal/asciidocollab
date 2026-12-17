@@ -15,6 +15,7 @@ import {
 import type { FileTexts, HeldWritebacks } from '../apply-edits.js';
 import { rememberedLineEnding, seedFromFile, settleLineEndings } from '../line-endings.js';
 import { parseRoomName } from '../server.js';
+import type { LineBreakCorrections } from '../line-break-corrections.js';
 import { isPresenceRoom } from '@asciidocollab/shared';
 
 // Hocuspocus delivers a `Y.Doc` (its `Document` extends `Y.Doc`) to the load/store hooks. A single
@@ -60,6 +61,8 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
    * @param fileNodeRepo - Finds the document's current path.
    * @param gitActivity - Tells whether git is at work in a project's files; left out where none can be.
    * @param contentWrites - Announces file writes to git; left out where none can be at work.
+   * @param lineBreakCorrections - Keeps a copy of a document saved with Windows line breaks, and corrects
+   *   what editors did wrong in it, before it settles them; left out, they are only settled.
    */
   constructor(
     private readonly yjsStateStore: YjsStateStore,
@@ -68,6 +71,7 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
     private readonly fileNodeRepo: FileNodeRepository,
     private readonly gitActivity?: GitContentChangeMonitor,
     private readonly contentWrites?: ProjectContentWrites,
+    private readonly lineBreakCorrections?: Pick<LineBreakCorrections, 'settle'>,
   ) {}
 
   private async resolveFilePath(yjsStateId: YjsStateId): Promise<FilePath | null> {
@@ -86,7 +90,10 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
     const state = await this.yjsStateStore.load(projectId, yjsStateId);
     if (state) {
       Y.applyUpdate(document, state);
-      if (settleLineEndings(document)) await this.saveState(projectId, yjsStateId, document);
+      const settled = this.lineBreakCorrections
+        ? await this.lineBreakCorrections.settle(projectId, yjsStateId, document)
+        : settleLineEndings(document);
+      if (settled) await this.saveState(projectId, yjsStateId, document);
       return;
     }
 
