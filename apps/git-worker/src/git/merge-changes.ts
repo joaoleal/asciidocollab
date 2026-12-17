@@ -83,9 +83,16 @@ function parseRawDiff(stdout: string): RawDiffRecord[] {
   return records;
 }
 
+/**
+ * The status letters `git diff --raw -M` emits for a change between two trees or a tree and the working
+ * tree. Any other (a copy, an unmerged or unknown entry) contributes nothing rather than being guessed at.
+ */
+const LANDED_STATUSES: ReadonlySet<string> = new Set(['A', 'M', 'T', 'D', 'R']);
+
 /** The change a landing makes to the project's file tree for one diff record, or none. */
 async function changeFor(workingDirectory: string, record: RawDiffRecord): Promise<GitMergeFileChange[]> {
   const { before, after, status, path: fromPath } = record;
+  if (!LANDED_STATUSES.has(status)) return [];
   const toPath = record.toPath ?? fromPath;
   const read = () => readFile(path.join(workingDirectory, toPath));
   if (after === 'submodule' || after === 'symbolic_link') {

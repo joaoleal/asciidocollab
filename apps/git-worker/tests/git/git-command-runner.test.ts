@@ -351,7 +351,7 @@ describe('RealGitCommandRunner.merge', () => {
     expect(result.value.changes).toHaveLength(4);
   });
 
-  it('materializes a merged-in symlink as regular-file text (its link target), never following it to read host bytes', async () => {
+  it('leaves a merged-in symlink out of the project, never following it to read host bytes', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440089');
     const { cwd, remotePath } = await setupProjectWithTracking(projectId.value, async (tree) => {
       await writeFile(path.join(tree, 'base.adoc'), 'base\n');
@@ -376,21 +376,18 @@ describe('RealGitCommandRunner.merge', () => {
     if (!result.success) throw new Error('expected success');
     if (result.value.status !== 'merged') throw new Error('expected merged');
 
-    const symlinkChange = result.value.changes.find(
-      (change): change is Extract<typeof change, { content: Buffer }> =>
-        'path' in change && change.path === 'notes.adoc' && 'content' in change,
-    );
-    if (!symlinkChange) throw new Error('expected a content-bearing change for the symlink path');
+    // A link is not a file of the project: it is reported as left out, and nothing is read through it.
+    expect(result.value.changes).toEqual([{ type: 'skipped', path: 'notes.adoc', entry: 'symbolic_link' }]);
+    for (const change of result.value.changes) {
+      expect('content' in change && change.content.includes(secretBytes)).toBe(false);
+    }
 
-    // The escape is closed: the change carries the link-target TEXT, not the outside file's bytes.
-    expect(symlinkChange.content.equals(secretBytes)).toBe(false);
-    expect(symlinkChange.content.toString('utf8')).not.toContain('TOP-SECRET-HOST-FILE-CONTENT');
-    expect(symlinkChange.content.toString('utf8')).toBe(outsideSecretPath);
-
-    // On disk the merged entry is a regular file — never a real symlink into the host filesystem.
+    // On disk the merged entry is a regular file holding the link's target text — never a real
+    // symlink into the host filesystem, never the outside file's bytes.
     const onDisk = await lstat(path.join(cwd, 'notes.adoc'));
     expect(onDisk.isSymbolicLink()).toBe(false);
     expect(onDisk.isFile()).toBe(true);
+    expect(await readFile(path.join(cwd, 'notes.adoc'), 'utf8')).toBe(outsideSecretPath);
   });
 
   it('returns merged with no changes when already up to date', async () => {
@@ -3733,7 +3730,7 @@ describe('RealGitCommandRunner against unexpected git behavior', () => {
     const runner = new RealGitCommandRunner(path.dirname(cwd));
 
     const result = await withScriptedGit(
-      [{ match: 'diff --name-status -M -z', stdout: 'C100\0old.adoc\0new.adoc\0' }],
+      [{ match: 'diff --raw -M -z', stdout: ':100644 100644 1111111 2222222 C100\0old.adoc\0new.adoc\0' }],
       async () => runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID }),
     );
 
