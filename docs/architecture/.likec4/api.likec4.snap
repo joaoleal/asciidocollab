@@ -43,11 +43,11 @@
       }
     ]
   },
-  "hash": "f5L4PQnKAMNtibPf4AcFvNwuGdM40mrmnh4Yz3VmcGM",
+  "hash": "o3OQhrffT7nIEGV86tHKQJYFTuTMxLnAO3_MqjkAQn4",
   "bounds": {
-    "x": -170,
+    "x": -250,
     "y": -140,
-    "width": 1990,
+    "width": 2070,
     "height": 1240
   },
   "nodes": [
@@ -71,12 +71,14 @@
       ],
       "inEdges": [
         "1t7wm41",
-        "94hjtj"
+        "94hjtj",
+        "1vhx00i"
       ],
       "outEdges": [
         "14tlmrw",
         "s9fxs0",
-        "tstyzx"
+        "tstyzx",
+        "1x2abhb"
       ],
       "title": "api",
       "modelRef": "asciidocollab.api",
@@ -419,7 +421,9 @@
       "inEdges": [
         "s9fxs0"
       ],
-      "outEdges": [],
+      "outEdges": [
+        "1vhx00i"
+      ],
       "title": "git-worker",
       "modelRef": "asciidocollab.gitWorker",
       "shape": "rectangle",
@@ -456,7 +460,8 @@
       "level": 0,
       "children": [],
       "inEdges": [
-        "tstyzx"
+        "tstyzx",
+        "1x2abhb"
       ],
       "outEdges": [
         "94hjtj"
@@ -568,10 +573,12 @@
       "level": 1,
       "children": [],
       "inEdges": [
-        "1t7wm41"
+        "1t7wm41",
+        "1vhx00i"
       ],
       "outEdges": [
-        "1qzylso"
+        "1qzylso",
+        "1x2abhb"
       ],
       "title": "Internal server",
       "modelRef": "asciidocollab.api.internalServer",
@@ -582,7 +589,7 @@
         "size": "md"
       },
       "description": {
-        "txt": "Authorises rooms and takes change notices."
+        "txt": "Authorises rooms, takes change notices, renews git tokens."
       },
       "tags": [
         "trust-boundary"
@@ -1125,6 +1132,132 @@
       "head": "normal",
       "kind": "calls",
       "isCustomized": true
+    },
+    {
+      "id": "1vhx00i",
+      "source": "asciidocollab.gitWorker",
+      "target": "asciidocollab.api.internalServer",
+      "label": "has expiring access\ntokens renewed by",
+      "points": [
+        [
+          -160,
+          700
+        ],
+        [
+          -160,
+          700
+        ],
+        [
+          -200,
+          700
+        ],
+        [
+          -200,
+          700
+        ],
+        [
+          -200,
+          700
+        ],
+        [
+          -200,
+          -20
+        ],
+        [
+          -200,
+          -20
+        ],
+        [
+          -200,
+          -20
+        ],
+        [
+          452,
+          -20
+        ],
+        [
+          452,
+          -20
+        ]
+      ],
+      "labelBBox": {
+        "x": -20,
+        "y": -15,
+        "width": 134,
+        "height": 42
+      },
+      "parent": null,
+      "relations": [
+        "1ch8ws7",
+        "1y085az"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "1x2abhb",
+      "source": "asciidocollab.api.internalServer",
+      "target": "gitHost",
+      "label": "renews access tokens with",
+      "points": [
+        [
+          460,
+          -60
+        ],
+        [
+          460,
+          -60
+        ],
+        [
+          -240,
+          -60
+        ],
+        [
+          -240,
+          -60
+        ],
+        [
+          -240,
+          -60
+        ],
+        [
+          -240,
+          960
+        ],
+        [
+          -240,
+          960
+        ],
+        [
+          -240,
+          960
+        ],
+        [
+          -168,
+          960
+        ],
+        [
+          -168,
+          960
+        ]
+      ],
+      "labelBBox": {
+        "x": -30,
+        "y": -88,
+        "width": 180,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1osx8c1"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls"
     }
   ],
   "_layout": "manual"

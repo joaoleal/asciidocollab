@@ -208,8 +208,8 @@ model {
       internalServer = module 'Internal server' {
         #trust-boundary
         technology 'Fastify, port 4001, mutual TLS'
-        summary 'Authorises rooms and takes change notices.'
-        description 'For the collaboration server only: authorises a room, takes change notices, proves both see the same storage.'
+        summary 'Authorises rooms, takes change notices, renews git tokens.'
+        description 'For the collaboration server: authorises a room, takes change notices, proves both see the same storage. For the git worker: renews the access token of a guided connection, as the OAuth client secrets are only here.'
       }
       eventStream = module 'Project event stream' {
         technology 'Server-sent events'
@@ -430,6 +430,8 @@ model {
 
     collab.authHook -[calls]-> api.internalServer 'asks who may join a room'
     collab.changeNotifier -[calls]-> api.internalServer 'reports changed documents to'
+    gitWorker.handlers -[calls]-> api.internalServer 'has expiring access tokens renewed by'
+    gitWorker.rpcServer -[calls]-> api.internalServer 'has expiring access tokens renewed by'
     api.projectRoutes -[calls]-> collab.editServer 'reads and edits live documents through'
     api.gitRoutes -[calls]-> gitWorker.rpcServer 'runs short operations on'
     gitWorker.rpcServer -[calls]-> collab.editServer 'reads live text and merges changes into it through'
@@ -508,6 +510,7 @@ model {
   asciidocollab.api -[calls]-> smtp 'sends mail through'
   asciidocollab.api -[calls]-> hibp 'checks new passwords with'
   asciidocollab.api.gitRoutes -[calls]-> gitHost 'exchanges OAuth codes with'
+  asciidocollab.api.internalServer -[calls]-> gitHost 'renews access tokens with'
   asciidocollab.gitWorker.gitProcess -[calls]-> gitHost 'fetches from and pushes to'
   asciidocollab.gitWorker.webhooks -[calls]-> gitHost 'manages webhooks on'
   gitHost -[calls]-> asciidocollab.api.webhookRoute 'reports pushes to'

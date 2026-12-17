@@ -77,6 +77,12 @@ views {
     include asciidocollab.gitWorker -> gitHost with {
       title 'runs git against'
     }
+    include asciidocollab.gitWorker -> asciidocollab.api with {
+      title 'has tokens renewed by'
+    }
+    include asciidocollab.api -> gitHost with {
+      title 'gets and renews tokens at'
+    }
 
     autoLayout TopBottom
   }
@@ -302,6 +308,9 @@ views {
     include asciidocollab.collab -> asciidocollab.api.internalServer with {
       title 'authorises rooms, reports changes'
     }
+    include asciidocollab.gitWorker -> asciidocollab.api.internalServer with {
+      title 'has expiring access tokens renewed by'
+    }
 
     autoLayout LeftRight 140 40
   }
@@ -406,7 +415,7 @@ views {
     exclude * -> * where kind is depends or kind is devdepends
     // What the neighbours say to each other belongs to their own views.
     exclude asciidocollab.web.browser -> asciidocollab.api
-    exclude asciidocollab.api -> asciidocollab.gitWorker
+    exclude asciidocollab.api -> asciidocollab.gitWorker, asciidocollab.gitWorker -> asciidocollab.api
     exclude asciidocollab.api -> asciidocollab.postgres, asciidocollab.api -> asciidocollab.projectStorage
     exclude asciidocollab.gitWorker -> asciidocollab.postgres, asciidocollab.gitWorker -> asciidocollab.projectStorage
     include asciidocollab.web.browser -> asciidocollab.collab.wsServer with {

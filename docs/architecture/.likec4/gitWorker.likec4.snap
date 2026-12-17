@@ -59,12 +59,12 @@
       }
     ]
   },
-  "hash": "xHvCVVD8DWOsfOkEkWArbka-5XsAeVhPBNHI8YDMXjU",
+  "hash": "NdaIrj7-91uxcxxjomRm9vOTh8-vlkHf2Q4qebdSfJc",
   "bounds": {
     "x": -170,
     "y": -538,
     "width": 2120,
-    "height": 1268
+    "height": 1318
   },
   "nodes": [
     {
@@ -72,7 +72,10 @@
       "parent": null,
       "level": 0,
       "children": [],
-      "inEdges": [],
+      "inEdges": [
+        "arq06s",
+        "rv513v"
+      ],
       "outEdges": [
         "soatdg"
       ],
@@ -127,7 +130,9 @@
         "15nqaop",
         "37ww7t",
         "tlh6ww",
-        "szewgf"
+        "szewgf",
+        "arq06s",
+        "rv513v"
       ],
       "title": "git-worker",
       "modelRef": "asciidocollab.gitWorker",
@@ -171,7 +176,8 @@
         "1tmgz2b",
         "z4ki7i",
         "ifl4tz",
-        "tlh6ww"
+        "tlh6ww",
+        "arq06s"
       ],
       "title": "Internal git server",
       "modelRef": "asciidocollab.gitWorker.rpcServer",
@@ -282,7 +288,8 @@
         "1lrcy8c",
         "ro3zs1",
         "qh0o54",
-        "szewgf"
+        "szewgf",
+        "rv513v"
       ],
       "title": "dispatch",
       "modelRef": "asciidocollab.gitWorker.handlers",
@@ -1133,6 +1140,118 @@
       "head": "normal",
       "kind": "calls",
       "isCustomized": true
+    },
+    {
+      "id": "arq06s",
+      "source": "asciidocollab.gitWorker.rpcServer",
+      "target": "asciidocollab.api",
+      "label": "has expiring access\ntokens renewed by",
+      "points": [
+        [
+          440,
+          40
+        ],
+        [
+          440,
+          40
+        ],
+        [
+          168,
+          40
+        ],
+        [
+          168,
+          40
+        ]
+      ],
+      "labelBBox": {
+        "x": 230,
+        "y": 45,
+        "width": 134,
+        "height": 42
+      },
+      "parent": null,
+      "relations": [
+        "1y085az"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls"
+    },
+    {
+      "id": "rv513v",
+      "source": "asciidocollab.gitWorker.handlers",
+      "target": "asciidocollab.api",
+      "label": "has expiring access\ntokens renewed by",
+      "points": [
+        [
+          1300,
+          50
+        ],
+        [
+          1300,
+          50
+        ],
+        [
+          1560,
+          50
+        ],
+        [
+          1560,
+          50
+        ],
+        [
+          1560,
+          50
+        ],
+        [
+          1560,
+          760
+        ],
+        [
+          1560,
+          760
+        ],
+        [
+          1560,
+          760
+        ],
+        [
+          0,
+          760
+        ],
+        [
+          0,
+          760
+        ],
+        [
+          0,
+          760
+        ],
+        [
+          0,
+          108
+        ],
+        [
+          0,
+          108
+        ]
+      ],
+      "labelBBox": {
+        "x": 655,
+        "y": 713,
+        "width": 134,
+        "height": 42
+      },
+      "parent": null,
+      "relations": [
+        "1ch8ws7"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls"
     }
   ],
   "_layout": "manual"

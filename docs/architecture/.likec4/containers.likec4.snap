@@ -58,7 +58,7 @@
       }
     ]
   },
-  "hash": "lkZRINIC9Lvz0NR77zE_mdjQF2qe82fl0kb0W4Hg2cA",
+  "hash": "jUdS-TNZTy2lpW3EwOnojeH2qBBOOhu6yPr0sUZ_ieI",
   "bounds": {
     "x": -240,
     "y": -150,
@@ -353,7 +353,8 @@
         "dde6pf",
         "1m2ety8",
         "ylxpk9",
-        "apq1el"
+        "apq1el",
+        "1xxw6ji"
       ],
       "outEdges": [
         "5t5okz",
@@ -470,7 +471,8 @@
       ],
       "outEdges": [
         "1alwpwn",
-        "1o3pbft"
+        "1o3pbft",
+        "1xxw6ji"
       ],
       "title": "git-worker",
       "modelRef": "asciidocollab.gitWorker",
@@ -853,7 +855,7 @@
       "id": "5t5okz",
       "source": "asciidocollab.api",
       "target": "gitHost",
-      "label": "exchanges OAuth codes with",
+      "label": "gets and renews tokens at",
       "points": [
         [
           700,
@@ -892,7 +894,8 @@
       },
       "parent": null,
       "relations": [
-        "1c9bhtd"
+        "1vwa1he",
+        "1osx8c1"
       ],
       "color": "gray",
       "line": "solid",
@@ -1221,6 +1224,58 @@
       "relations": [
         "7ljc1x",
         "1y78vz9"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "1xxw6ji",
+      "source": "asciidocollab.gitWorker",
+      "target": "asciidocollab.api",
+      "label": "has tokens renewed by",
+      "points": [
+        [
+          440,
+          1000
+        ],
+        [
+          440,
+          1000
+        ],
+        [
+          640,
+          1000
+        ],
+        [
+          640,
+          1000
+        ],
+        [
+          640,
+          1000
+        ],
+        [
+          640,
+          788
+        ],
+        [
+          640,
+          788
+        ]
+      ],
+      "labelBBox": {
+        "x": 478,
+        "y": 888,
+        "width": 157,
+        "height": 25
+      },
+      "parent": "asciidocollab",
+      "relations": [
+        "1ch8ws7",
+        "1y085az"
       ],
       "color": "gray",
       "line": "solid",
