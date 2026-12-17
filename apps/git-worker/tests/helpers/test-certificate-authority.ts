@@ -1,4 +1,5 @@
 import { execFile as execFileCallback } from 'node:child_process';
+import { isIP } from 'node:net';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -21,7 +22,7 @@ export interface TestCertificateAuthority {
  * company CA signs a Bitbucket Data Center server — so tests exercise real TLS verification against
  * a CA the system store does not hold.
  *
- * @param hostName - The DNS name the server certificate is issued for.
+ * @param hostName - The DNS name or IP address the server certificate is issued for.
  * @returns The CA path and the server's key and certificate.
  */
 export async function createTestCertificateAuthority(hostName: string): Promise<TestCertificateAuthority> {
@@ -33,7 +34,7 @@ export async function createTestCertificateAuthority(hostName: string): Promise<
     '-keyout', file('ca.key'), '-out', file('ca.pem')]);
   await run(['req', '-newkey', 'rsa:2048', '-nodes', '-subj', `/CN=${hostName}`,
     '-keyout', file('server.key'), '-out', file('server.csr')]);
-  await writeFile(file('server.ext'), `subjectAltName=DNS:${hostName}\nextendedKeyUsage=serverAuth\n`);
+  await writeFile(file('server.ext'), `subjectAltName=${isIP(hostName) === 0 ? 'DNS' : 'IP'}:${hostName}\nextendedKeyUsage=serverAuth\n`);
   await run(['x509', '-req', '-in', file('server.csr'), '-CA', file('ca.pem'), '-CAkey', file('ca.key'),
     '-CAcreateserial', '-days', '2', '-extfile', file('server.ext'), '-out', file('server.pem')]);
 

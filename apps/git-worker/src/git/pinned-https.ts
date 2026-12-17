@@ -1,4 +1,5 @@
 import https, { type RequestOptions } from 'node:https';
+import { isIP } from 'node:net';
 import { readFile } from 'node:fs/promises';
 import { rootCertificates } from 'node:tls';
 import type { LookupAddress } from 'node:dns';
@@ -70,8 +71,8 @@ function familyOf(address: string): 4 | 6 {
 /**
  * The options of an HTTPS request that connects to an ALREADY-VETTED address, so the connection cannot
  * be steered elsewhere by a second DNS answer (DNS rebinding): the socket's hostname lookup is
- * replaced by one that only ever returns `address`. TLS is still verified against the URL's own host
- * name.
+ * replaced by one that only ever returns `address`. A URL that names an IP address involves no lookup and
+ * is connected to as it is. TLS is still verified against the URL's own host name or address.
  *
  * @param url - The absolute `https:` URL to request.
  * @param address - The vetted address to connect to.
@@ -90,12 +91,15 @@ export function pinnedHttpsOptions(url: URL, address: string, trustedCertificate
     if (options.all) callback(null, [{ address, family }]);
     else callback(null, address, family);
   };
+  // A URL writes an IPv6 literal in brackets, a certificate does not.
+  const hostname = url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname;
   return {
     protocol: 'https:',
-    hostname: url.hostname,
+    hostname,
     port: url.port === '' ? 443 : Number(url.port),
     path: `${url.pathname}${url.search}`,
-    servername: url.hostname.startsWith('[') ? undefined : url.hostname,
+    // Only a DNS name may be sent as the server name; an address is verified against `hostname`.
+    servername: isIP(hostname) === 0 ? hostname : undefined,
     ca: [...trustedCertificates],
     rejectUnauthorized: true,
     lookup: pinnedLookup,

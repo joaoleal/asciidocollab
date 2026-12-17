@@ -30,6 +30,8 @@ export interface GitHttpServerOptions {
   readonly tls?: { readonly key: string; readonly cert: string };
   /** The host name the returned `url` uses (the certificate's name, for a TLS server). Defaults to `127.0.0.1`. */
   readonly urlHost?: string;
+  /** The loopback address to listen on; `127.0.0.1` by default. */
+  readonly listenAddress?: string;
   /** A path prefix stripped before the request reaches `git http-backend`, e.g. `/scm/DOCS`. */
   readonly stripPathPrefix?: string;
   /**
@@ -211,7 +213,7 @@ export async function startGitHttpServer(options: GitHttpServerOptions): Promise
     ? https.createServer({ key: options.tls.key, cert: options.tls.cert }, handler)
     : http.createServer(handler);
 
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => server.listen(0, options.listenAddress ?? '127.0.0.1', resolve));
   const address = server.address();
   const port = typeof address === 'object' && address !== null ? address.port : 0;
 
