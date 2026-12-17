@@ -76,8 +76,10 @@ export function useAutoSave({
       if (myGeneration !== saveGeneration.current) return;
       if (etag) storedEtag.current = etag;
       localStorage.removeItem(draftKey);
-      setSaveState('saved');
-      pendingContent.current = null;
+      // Text typed while this save was under way is still waiting for its own.
+      const typedMeanwhile = pendingContent.current !== null && pendingContent.current !== content;
+      if (!typedMeanwhile) pendingContent.current = null;
+      setSaveState(typedMeanwhile ? 'unsaved' : 'saved');
     } catch (error) {
       if (myGeneration !== saveGeneration.current) return;
       localStorage.setItem(draftKey, content);
@@ -148,15 +150,17 @@ export function useAutoSave({
   useEffect(() => {
     if (!enabled) return;
     function handleOnline() {
-      const draft = localStorage.getItem(draftKey);
-      if (draft) {
+      // Only what was typed in this visit goes out by itself. A draft from an earlier one may be older
+      // than the saved text, so it waits until the author has accepted it.
+      const unsent = pendingContent.current;
+      if (unsent !== null && localStorage.getItem(draftKey) !== null) {
         // Cancel any pending retry — it would carry stale content and fire a redundant
         // PUT 5 s later even after the online-triggered save already succeeds.
         if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
         // Do NOT remove the draft here — let performSave's success path remove it
         // (line: localStorage.removeItem(draftKey) in the try block). Removing it
         // before the save completes creates a window where a hard-kill loses the content.
-        void performSave(draft);
+        void performSave(unsent);
       }
     }
 
