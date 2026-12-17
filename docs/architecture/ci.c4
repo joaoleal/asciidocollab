@@ -115,7 +115,7 @@ model {
     }
     docker = job 'Docker images' {
       style { icon tech:docker }
-      summary 'The production images build.'
+      summary 'The production images build and start.'
       description 'Builds every production target. It does not run them.'
     }
     pdfWasm = job 'PDF engine build' {

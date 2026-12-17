@@ -438,7 +438,7 @@
         "textSize": "md"
       },
       "description": {
-        "txt": "The production images build."
+        "txt": "The production images build and start."
       },
       "tags": [],
       "notation": "Job, required before a merge",
