@@ -12,6 +12,7 @@ import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { RepositoryNotConnectedError } from '../../errors/git/repository-not-connected';
 import { GitCommandFailedError } from '../../errors/git/git-command-failed';
+import { isCommitHash } from '../../value-objects/git/commit-hash';
 import { ValidationError } from '../../errors/common/validation-error';
 import { resolveDownloadContentSource } from '../project/download-content-source';
 import { Result } from '../../types/result';
@@ -76,14 +77,17 @@ export class GetDiffUseCase {
    *
    * @param input - The project, the optional path to scope to, and the optional commit pair.
    * @returns The unified diff on success; a {@link ValidationError} when a given path is empty or
-   *   climbs out of the repository, a {@link RepositoryNotConnectedError} when the project has
-   *   no repository link, a {@link GitCommandFailedError} when a single open file's live content
+   *   climbs out of the repository or a given commit is not a commit hash, a
+   *   {@link RepositoryNotConnectedError} when the project has no repository link, a {@link GitCommandFailedError} when a single open file's live content
    *   could not be read, or the `GitCommandFailedError` the underlying diff itself fails with.
    */
   async execute(input: GetDiffInput): Promise<Result<GetDiffResult, DomainError>> {
     const path = input.path === undefined ? undefined : toRepositoryRelativePath(input.path);
     if (path === null) {
       return { success: false, error: new ValidationError('The file path is not a repository-relative path.') };
+    }
+    if ([input.from, input.to].some((commit) => commit !== undefined && !isCommitHash(commit))) {
+      return { success: false, error: new ValidationError('A commit must be given as a commit hash.') };
     }
 
     const repository = await this.gitRepositoryRepo.findByProjectId(input.projectId);

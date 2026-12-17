@@ -361,6 +361,19 @@ describe('POST /projects/:projectId/git/checkout', () => {
     await app.close();
   });
 
+  it.each(['HEAD~1', '--force', 'main:other', 'a'.repeat(40)])('answers 400 for %p, which names no branch, and never enqueues', async (name) => {
+    const { build, enqueue } = buildHarness();
+    const app = await build();
+
+    const response = await checkout(app, PROJECT_ID, { name, stashLocal: true });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe('validation_error');
+    expect(enqueue).not.toHaveBeenCalled();
+
+    await app.close();
+  });
+
   it('answers 403 for a non-editor and never enqueues an operation', async () => {
     const { build, enqueue } = buildHarness({ role: 'viewer' });
     const app = await build();

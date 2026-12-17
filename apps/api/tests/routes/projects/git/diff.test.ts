@@ -65,14 +65,14 @@ describe('GET /projects/:projectId/git/diff', () => {
     const getDiffMock = mockGetDiff({ ok: true, data: diffData() });
     const instance = await register(buildServer({ role: 'viewer', client: { getDiff: getDiffMock } }));
 
-    await getDiff(instance, PROJECT_ID, '?path=chapters/intro.adoc&from=abc123&to=def456');
+    await getDiff(instance, PROJECT_ID, '?path=chapters/intro.adoc&from=abc1234&to=def4567');
 
     expect(getDiffMock).toHaveBeenCalledWith({
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
       path: 'chapters/intro.adoc',
-      from: 'abc123',
-      to: 'def456',
+      from: 'abc1234',
+      to: 'def4567',
     });
 
     await instance.close();
@@ -88,6 +88,22 @@ describe('GET /projects/:projectId/git/diff', () => {
 
     await instance.close();
   });
+
+  test.each(['?from=main&to=abc1234', '?from=abc1234&to=HEAD~1', '?from=abc1234:.gitignore&to=def4567:.gitignore', '?from=--no-index'])(
+    'answers 400 for %s, whose commits are not commit hashes, and never calls the worker',
+    async (query) => {
+      const getDiffMock = mockGetDiff({ ok: true, data: diffData() });
+      const instance = await register(buildServer({ role: 'viewer', client: { getDiff: getDiffMock } }));
+
+      const response = await getDiff(instance, PROJECT_ID, query);
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.code).toBe('validation_error');
+      expect(getDiffMock).not.toHaveBeenCalled();
+
+      await instance.close();
+    },
+  );
 
   test('gates BEFORE calling the worker: a non-member gets 403 and the worker is never called', async () => {
     const getDiffMock = mockGetDiff({ ok: true, data: diffData() });

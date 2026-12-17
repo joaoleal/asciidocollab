@@ -130,8 +130,8 @@ describe('GetDiffUseCase', () => {
     const result = await harness.useCase.execute({
       projectId: PROJECT_ID,
       path: OPEN_PATH,
-      from: 'aaa111',
-      to: 'bbb222',
+      from: 'aaa1111',
+      to: 'bbb2222',
     });
 
     expect(result.success).toBe(true);
@@ -141,7 +141,7 @@ describe('GetDiffUseCase', () => {
     expect(harness.commandRunner.diffCalls).toHaveLength(1);
     expect(harness.commandRunner.diffCalls[0]).toEqual({
       projectId: PROJECT_ID,
-      input: { path: OPEN_PATH, from: 'aaa111', to: 'bbb222' },
+      input: { path: OPEN_PATH, from: 'aaa1111', to: 'bbb2222' },
     });
     expect((harness.collaborativeContentReader.readContent as jest.Mock).mock.calls).toHaveLength(0);
   });
@@ -180,9 +180,25 @@ describe('GetDiffUseCase', () => {
   test("a commit-vs-commit diff strips the path's leading slash too", async () => {
     const harness = await buildHarness();
 
-    await harness.useCase.execute({ projectId: PROJECT_ID, path: '/' + OPEN_PATH, from: 'aaa111', to: 'bbb222' });
+    await harness.useCase.execute({ projectId: PROJECT_ID, path: '/' + OPEN_PATH, from: 'aaa1111', to: 'bbb2222' });
 
-    expect(harness.commandRunner.diffCalls[0].input).toEqual({ path: OPEN_PATH, from: 'aaa111', to: 'bbb222' });
+    expect(harness.commandRunner.diffCalls[0].input).toEqual({ path: OPEN_PATH, from: 'aaa1111', to: 'bbb2222' });
+  });
+
+  test.each([
+    ['a branch name', 'main', 'bbb2222'],
+    ['a revision expression', 'aaa1111', 'HEAD~3'],
+    ['a blob of another path', 'aaa1111:.gitignore', 'bbb2222:.gitignore'],
+    ['an option', '--output=/tmp/x', 'bbb2222'],
+    ['one commit only, and not a hash', '--no-index', undefined],
+  ])('%s instead of a commit hash is refused with ValidationError, and diff is never called', async (_label, from, to) => {
+    const harness = await buildHarness();
+
+    const result = await harness.useCase.execute({ projectId: PROJECT_ID, from, to });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+    expect(harness.commandRunner.diffCalls).toHaveLength(0);
   });
 
   test('a path that climbs out of the repository is refused with ValidationError, and diff is never called', async () => {

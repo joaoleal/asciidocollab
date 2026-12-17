@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { isValidGitRemoteUrl } from '@asciidocollab/domain';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { GIT_ACCOUNT_USERNAME_MAX_LENGTH, GIT_PROVIDERS, type RemoteBranchListDto } from '@asciidocollab/shared';
 import { sendGitErrorResponse, sendGitWorkerUnavailableResponse } from '../../lib/git-error-response';
@@ -14,13 +15,6 @@ interface GitRemoteBranchesBody {
   /** The account username a Bitbucket Data Center personal token belongs to. Never echoed back or logged. */
   accountUsername?: string;
 }
-
-/**
- * A remote URL this route will hand to the worker: an `http(s)://` URL or a scp-style `git@host:path`
- * reference with no whitespace or shell metacharacters. Mirrors the domain's own check
- * (`ListRemoteBranchesUseCase`) so a malformed URL is refused here without a worker round trip.
- */
-const VALID_REMOTE_URL_PATTERN = /^(?:https?:\/\/|git@)[^\s;|&`$]+$/;
 
 /**
  * Registers `POST /api/git/remote-branches` — lists a remote's branches and default branch with a
@@ -65,7 +59,7 @@ export async function gitRemoteBranchesRoutes(app: FastifyInstance): Promise<voi
     },
     async (request, reply) => {
       const { provider, remoteUrl, token, accountUsername } = request.body;
-      if (!VALID_REMOTE_URL_PATTERN.test(remoteUrl)) {
+      if (!isValidGitRemoteUrl(remoteUrl)) {
         return sendGitErrorResponse(reply, 'ValidationError');
       }
 

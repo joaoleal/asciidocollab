@@ -12,6 +12,8 @@ import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { ValidationError } from '../../errors/common/validation-error';
+import { isValidGitRemoteUrl } from '../../value-objects/git/git-remote-url';
+import { isGitBranchName } from '../../value-objects/git/git-branch-name';
 import { RepositoryAlreadyConnectedError } from '../../errors/git/repository-already-connected';
 import { requireGitRole } from './git-role-guard';
 import { GitCredentialIdentity, resolveGitCredentialIdentity, serverUrlField } from './git-credential-identity';
@@ -19,16 +21,6 @@ import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
 import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_REPOSITORY_CONNECTED } from '../../audit-actions';
-
-/**
- * A remote URL this use case will accept: either an `http(s)://` URL or a scp-style
- * `git@host:path` reference, neither containing whitespace or the shell metacharacters
- * (`;`, `|`, `&`, backticks, `$(`) an argument-injection attempt against the eventual `git`
- * invocation would need. This is a defense-in-depth check at the domain boundary — the Fastify
- * route schema and the git-worker runner each validate independently before the value reaches
- * an actual `git` process (data-model.md).
- */
-const VALID_REMOTE_URL_PATTERN = /^(?:https?:\/\/|git@)[^\s;|&`$]+$/;
 
 /** Everything `ConnectRepositoryUseCase.execute` needs to connect a project to a remote. */
 export interface ConnectRepositoryInput {
@@ -124,11 +116,14 @@ export class ConnectRepositoryUseCase {
     const identity = resolveGitCredentialIdentity(input.provider, input.accountUsername, input.remoteUrl);
     if (!identity.success) return identity;
 
-    if (!VALID_REMOTE_URL_PATTERN.test(input.remoteUrl)) {
+    if (!isValidGitRemoteUrl(input.remoteUrl)) {
       return {
         success: false,
         error: new ValidationError(`Invalid Git remote URL: ${input.remoteUrl}`),
       };
+    }
+    if (input.branch !== undefined && !isGitBranchName(input.branch)) {
+      return { success: false, error: new ValidationError('Invalid branch name') };
     }
 
     // Checked here, ahead of the remote/storage work, so a reconnect attempt on an

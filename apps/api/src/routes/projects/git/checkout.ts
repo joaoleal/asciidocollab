@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { ProjectId, UserId } from '@asciidocollab/domain';
+import { ProjectId, UserId, isGitBranchName } from '@asciidocollab/domain';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import type { BranchSwitchConfirmCode, BranchSwitchConfirmDetails } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
@@ -109,6 +109,10 @@ export async function gitCheckoutRoutes(app: FastifyInstance): Promise<void> {
       const editorCheck = await requireEditorRole(request, actorId, projectId);
       if (!editorCheck.success) {
         return sendGitErrorResponse(reply, editorCheck.error.name);
+      }
+
+      if (!isGitBranchName(request.body.name)) {
+        return sendGitErrorResponse(reply, 'ValidationError');
       }
 
       const required: BranchSwitchConfirmCode[] = [];

@@ -124,6 +124,16 @@ describe('CreateBranchUseCase', () => {
     expect(harness.commandRunner.createBranchCalls).toHaveLength(0);
   });
 
+  test.each(['HEAD', '-D', 'a b', 'topic..main', 'x.lock'])('a name git would not take as a branch (%p) is refused', async (name) => {
+    const harness = await buildHarness();
+
+    const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, name });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+    expect(harness.commandRunner.createBranchCalls).toHaveLength(0);
+  });
+
   test('a failing create-branch command propagates its GitCommandFailedError', async () => {
     const harness = await buildHarness();
     harness.commandRunner.seedCreateBranchFailure(

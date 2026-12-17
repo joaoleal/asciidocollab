@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { ProjectId, UserId } from '@asciidocollab/domain';
+import { ProjectId, UserId, isCommitHash } from '@asciidocollab/domain';
 import { GitWorkerTransportError, type GitWorkerDiffData } from '@asciidocollab/infrastructure';
 import type { DiffDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
@@ -18,7 +18,8 @@ export function toDiffDto(data: GitWorkerDiffData): DiffDto {
  *
  * Any project member (viewer tier and up) may read a diff; the route gates membership itself
  * BEFORE calling the worker, since the underlying worker call performs no authorization of its own.
- * The route passes `path`/`from`/`to` straight through — the domain use case itself decides whether
+ * `from` and `to` must be commit hashes. The route passes all three through — the domain use case
+ * itself decides whether
  * an open file's live editor content should override its stale on-disk copy.
  *
  * @param app - The Fastify instance the endpoint is registered on.
@@ -53,6 +54,9 @@ export async function gitDiffRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const { path, from, to } = request.query;
+      if ([from, to].some((commit) => commit !== undefined && !isCommitHash(commit))) {
+        return sendGitErrorResponse(reply, 'ValidationError');
+      }
 
       let result;
       try {

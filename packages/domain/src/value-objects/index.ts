@@ -12,6 +12,8 @@ export {
   toRepositoryRelativePath,
 } from './files/repository-path';
 export { isCommitHash } from './git/commit-hash';
+export { isGitBranchName } from './git/git-branch-name';
+export { isValidGitRemoteUrl } from './git/git-remote-url';
 export { Uuid } from './ids/uuid';
 export { UserId } from './ids/user-id';
 export { ProjectId } from './ids/project-id';

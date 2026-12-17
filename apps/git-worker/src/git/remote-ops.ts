@@ -35,6 +35,7 @@ import {
 import { type HostAddressResolver } from './egress-allowlist.js';
 import { RemoteEgressGuard, type AdmittedGitRemote, type RemoteCredential } from './remote-egress-guard.js';
 import {
+  checkOutBranch,
   escapesWorkingRoot,
   readRevParseAnswer,
   toEgressRefusal,
@@ -323,6 +324,14 @@ async function ensureProjectDirectory(cwd: string): Promise<boolean> {
     .catch(() => false);
 }
 
+/**
+ * The refspec that pushes a branch to the branch of the same name. The full names keep a branch whose
+ * own name starts with `+` from being read as a forced push of another one.
+ */
+function branchRefspec(branch: string): string {
+  return `refs/heads/${branch}:refs/heads/${branch}`;
+}
+
 /** Whether anything exists at `target` (a file, a directory, or a dangling link). */
 async function pathExists(target: string): Promise<boolean> {
   try {
@@ -599,7 +608,7 @@ export class RemoteOps {
 
       if (input.branch && input.branch !== remoteDefaultBranch) {
         try {
-          await runGitCommand(workingDirectory, { command: 'checkout', positionals: [input.branch] });
+          await checkOutBranch(workingDirectory, input.branch);
         } catch {
           return {
             success: false,
@@ -695,7 +704,7 @@ export class RemoteOps {
       await admitted.withLargeFiles(input, (config) =>
         runGitCommand(cwd, {
           command: 'push',
-          positionals: [input.remoteUrl, input.branch],
+          positionals: [input.remoteUrl, branchRefspec(input.branch)],
           config,
           credential: { username: input.username, token: input.token },
         }),
@@ -826,7 +835,7 @@ export class RemoteOps {
       await admitted.withLargeFiles(input, (config) =>
         runGitCommand(cwd, {
           command: 'push',
-          positionals: [input.remoteUrl, branch],
+          positionals: [input.remoteUrl, branchRefspec(branch)],
           config,
           credential: { username: input.username, token: input.token },
         }),

@@ -65,7 +65,8 @@ afterEach(() => {
 describe('looksLikeRemoteUrl', () => {
   it.each([
     ['https://github.com/acme/handbook.git', true],
-    ['http://git.example.com/team/repo', true],
+    ['http://git.example.com/team/repo', false],
+    ['http://127.0.0.1:4120/handbook.git', true],
     ['git@github.com:acme/handbook.git', true],
     ['https://github.com', false],
     ['https://github.com/', false],

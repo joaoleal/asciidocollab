@@ -69,8 +69,9 @@ export interface GitProviderDescriptor {
   readonly tokenKinds: GitProviderTokenKinds | null;
   /**
    * What is wrong with a typed remote URL that cannot work for this provider, checked in the
-   * browser so the user is told beside the field before anything is sent. Only a self-hosted
-   * provider has a shape to check here: its server is read from the URL.
+   * browser so the user is told beside the field before anything is sent. A plain HTTP
+   * address never works; only a self-hosted provider has more of a shape to check here, as its
+   * server is read from the URL.
    *
    * @param remoteUrl - The remote URL as typed, already trimmed and non-empty.
    * @returns One sentence saying what a valid URL looks like, or null when this one is fine.
@@ -135,9 +136,16 @@ function dataCenterCloneUrlProblem(remoteUrl: string): string | null {
   return isCloneUrl ? null : DATA_CENTER_CLONE_URL_SHAPE;
 }
 
-/** The check of a provider whose server is fixed: its URL shape is the server's to judge. */
-function noRemoteUrlProblem(): null {
-  return null;
+const PLAIN_HTTP_REMOTE = /^http:\/\/(?!(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/)/i;
+
+/**
+ * The check of a provider whose server is fixed: the URL's shape is the server's to judge, except that
+ * a plain HTTP address is never accepted (a local development server aside).
+ */
+function plainHttpProblem(remoteUrl: string): string | null {
+  return PLAIN_HTTP_REMOTE.test(remoteUrl)
+    ? 'Use an https:// address. A plain http:// address would send your token unencrypted.'
+    : null;
 }
 
 /**
@@ -162,7 +170,7 @@ export const GIT_PROVIDER_DESCRIPTORS: Readonly<Record<GitProvider, GitProviderD
       label: "GitHub's guide",
     },
     tokenKinds: null,
-    remoteUrlProblem: noRemoteUrlProblem,
+    remoteUrlProblem: plainHttpProblem,
     webhookPermissionHint:
       'Live updates need admin rights on the repository and a token that can manage its webhooks: a classic token with the admin:repo_hook scope, or a fine-grained token with Webhooks read and write access.',
     publicHost: 'github.com',
@@ -180,7 +188,7 @@ export const GIT_PROVIDER_DESCRIPTORS: Readonly<Record<GitProvider, GitProviderD
       label: "GitLab's guide",
     },
     tokenKinds: null,
-    remoteUrlProblem: noRemoteUrlProblem,
+    remoteUrlProblem: plainHttpProblem,
     webhookPermissionHint:
       'Live updates need the Maintainer or Owner role on the project and a token with the api scope.',
     publicHost: 'gitlab.com',
@@ -197,7 +205,7 @@ export const GIT_PROVIDER_DESCRIPTORS: Readonly<Record<GitProvider, GitProviderD
       label: "Bitbucket Cloud's guide",
     },
     tokenKinds: null,
-    remoteUrlProblem: noRemoteUrlProblem,
+    remoteUrlProblem: plainHttpProblem,
     webhookPermissionHint:
       'Live updates need admin rights on the repository and a token that can manage its webhooks: an API token with the read:webhook:bitbucket, write:webhook:bitbucket and delete:webhook:bitbucket scopes, or a repository or workspace access token with the Webhooks read and write permission.',
     publicHost: 'bitbucket.org',

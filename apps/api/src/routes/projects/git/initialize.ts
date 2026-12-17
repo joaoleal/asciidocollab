@@ -8,6 +8,8 @@ import {
   GitRepositoryId,
   ProjectId,
   UserId,
+  isGitBranchName,
+  isValidGitRemoteUrl,
 } from '@asciidocollab/domain';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { requireOwnerRole } from '../../../lib/git-write-lock';
@@ -27,14 +29,6 @@ interface GitInitializeBody {
   /** The branch to initialize on. Defaults to `'main'` when omitted. */
   branch?: string;
 }
-
-/**
- * A remote URL this route will accept: either an `http(s)://` URL or a scp-style `git@host:path`
- * reference, neither containing whitespace or the shell metacharacters (`;`, `|`, `&`, backticks,
- * `$(`) an argument-injection attempt against the eventual `git` invocation would need. Mirrors
- * `POST /api/git/import`'s own boundary check.
- */
-const VALID_REMOTE_URL_PATTERN = /^(?:https?:\/\/|git@)[^\s;|&`$]+$/;
 
 /** Branch value stamped on a repository this route creates when none was requested. */
 const DEFAULT_BRANCH = 'main';
@@ -119,9 +113,14 @@ export async function gitInitializeRoutes(app: FastifyInstance): Promise<void> {
         throw error;
       }
 
-      if (!VALID_REMOTE_URL_PATTERN.test(remoteUrl)) {
+      if (!isValidGitRemoteUrl(remoteUrl)) {
         return reply.status(400).send({
-          error: { code: 'validation_error', message: 'Invalid Git remote URL' },
+          error: { code: 'validation_error', message: 'Invalid Git remote URL. Use an https:// address.' },
+        });
+      }
+      if (branch !== undefined && !isGitBranchName(branch)) {
+        return reply.status(400).send({
+          error: { code: 'validation_error', message: 'Invalid branch name.' },
         });
       }
 

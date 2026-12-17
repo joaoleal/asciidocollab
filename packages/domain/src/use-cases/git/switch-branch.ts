@@ -19,6 +19,8 @@ import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { RepositoryNotConnectedError } from '../../errors/git/repository-not-connected';
 import { LiveContentFlushFailedError } from '../../errors/git/live-content-flush-failed';
+import { ValidationError } from '../../errors/common/validation-error';
+import { isGitBranchName } from '../../value-objects/git/git-branch-name';
 import { requireGitRole } from './git-role-guard';
 import { resolveDownloadContentSource } from '../project/download-content-source';
 import { FileChangeReconciler } from './pull-changes';
@@ -130,7 +132,8 @@ export class SwitchBranchUseCase {
    * @returns The switched result on a clean switch, or an awaiting-conflict result when the carried
    *   edits left files in conflict; a typed refusal otherwise —
    *   `InsufficientRoleError` when the actor is not at least an EDITOR,
-   *   {@link RepositoryNotConnectedError} when the project has no connected repository,
+   *   {@link RepositoryNotConnectedError} when the project has no connected repository, a
+   *   {@link ValidationError} when the target is not a branch name,
    *   {@link LiveContentFlushFailedError} when an open document's live content could not be read (the
    *   switch is aborted before any checkout), or a `GitCommandFailedError` for any checkout
    *   failure (for example, an unknown branch) or a failure landing the clean change-set.
@@ -152,6 +155,10 @@ export class SwitchBranchUseCase {
     const gitRepository = await this.gitRepositoryRepo.findByProjectId(input.projectId);
     if (gitRepository === null) {
       return { success: false, error: new RepositoryNotConnectedError() };
+    }
+
+    if (!isGitBranchName(input.targetBranch)) {
+      return { success: false, error: new ValidationError('Invalid branch name') };
     }
 
     // Already on the target branch: nothing to switch, nothing to land, and no drift to report.

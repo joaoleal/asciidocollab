@@ -10,6 +10,8 @@ import {
   ProjectId,
   ProjectName,
   UserId,
+  isGitBranchName,
+  isValidGitRemoteUrl,
 } from '@asciidocollab/domain';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 
@@ -26,16 +28,6 @@ interface GitImportBody {
   /** The branch to import. Defaults to the remote's default branch when omitted. */
   branch?: string;
 }
-
-/**
- * A remote URL this route will accept: either an `http(s)://` URL or a scp-style `git@host:path`
- * reference, neither containing whitespace or the shell metacharacters (`;`, `|`, `&`, backticks,
- * `$(`) an argument-injection attempt against the eventual `git` invocation would need. This
- * mirrors the domain's own check (`ImportRepositoryUseCase`, `ConnectRepositoryUseCase`) — this
- * route validates independently at the boundary, before anything is ever written, rather than
- * relying on the worker to reject a malformed URL after the project identity already exists.
- */
-const VALID_REMOTE_URL_PATTERN = /^(?:https?:\/\/|git@)[^\s;|&`$]+$/;
 
 /** The name a new import falls back to when nothing usable can be derived from the remote URL. */
 const FALLBACK_PROJECT_NAME = 'Imported repository';
@@ -69,7 +61,7 @@ function deriveProjectNameCandidate(remoteUrl: string): string {
  * whatever a remote URL looks like.
  *
  * @param remoteUrl - The remote repository's URL, already checked against
- *   {@link VALID_REMOTE_URL_PATTERN} by the caller.
+ *   `isValidGitRemoteUrl` by the caller.
  * @returns A valid project name.
  */
 function deriveProjectName(remoteUrl: string): ProjectName {
@@ -148,9 +140,14 @@ export async function gitImportRoutes(app: FastifyInstance): Promise<void> {
         throw error;
       }
 
-      if (!VALID_REMOTE_URL_PATTERN.test(remoteUrl)) {
+      if (!isValidGitRemoteUrl(remoteUrl)) {
         return reply.status(400).send({
-          error: { code: 'VALIDATION_ERROR', message: 'Invalid Git remote URL' },
+          error: { code: 'VALIDATION_ERROR', message: 'Invalid Git remote URL. Use an https:// address.' },
+        });
+      }
+      if (branch !== undefined && !isGitBranchName(branch)) {
+        return reply.status(400).send({
+          error: { code: 'VALIDATION_ERROR', message: 'Invalid branch name.' },
         });
       }
 

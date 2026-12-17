@@ -10,11 +10,12 @@ import { accountUsernameMissing, normalizedAccountUsername, remoteUrlProblem } f
 export const REMOTE_BRANCH_LOOKUP_DEBOUNCE_MS = 600;
 
 /**
- * A remote URL worth looking up: an `http(s)://host/path` URL or a scp-style `git@host:path`
+ * A remote URL worth looking up: an `https://host/path` URL (or `http://` on this machine's own
+ * loopback, for a local development server) or a scp-style `git@host:path`
  * reference, with a path after the host and none of the shell metacharacters the server refuses.
  * Deliberately stricter than "non-empty" so a half-typed URL does not fire lookups.
  */
-const REMOTE_URL_SHAPE = /^(?:https?:\/\/[^/\s;|&`$]+\/[^\s;|&`$]+|git@[^:\s;|&`$]+:[^\s;|&`$]+)$/;
+const REMOTE_URL_SHAPE = /^(?:(?:https:\/\/[^/\s;|&`$]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?)\/[^\s;|&`$]+|git@[^:\s;|&`$]+:[^\s;|&`$]+)$/;
 
 /**
  * Reports whether a typed remote URL is complete enough to look up. Purely a trigger heuristic — the

@@ -314,11 +314,15 @@ describe('POST /projects/:projectId/git/initialize', () => {
     await app.close();
   });
 
-  it('answers 400 validation_error for a malformed remote URL, before anything is written', async () => {
+  it.each([
+    ['a malformed remote URL', { remoteUrl: 'not a url; rm -rf /' }],
+    ['a plain HTTP remote URL', { remoteUrl: 'http://gitlab.example.com/acme/handbook.git' }],
+    ['something that is no branch name', { branch: 'main:other' }],
+  ])('answers 400 validation_error for %s, before anything is written', async (_label, sent) => {
     const { build, save } = buildHarness();
     const app = await build();
 
-    const response = await initialize(app, PROJECT_ID, { ...VALID_BODY, remoteUrl: 'not a url; rm -rf /' });
+    const response = await initialize(app, PROJECT_ID, { ...VALID_BODY, ...sent });
 
     expect(response.statusCode).toBe(400);
     expect(response.json().error.code).toBe('validation_error');

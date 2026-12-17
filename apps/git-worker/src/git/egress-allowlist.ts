@@ -11,6 +11,7 @@ export const DEFAULT_ALLOWED_GIT_HOSTS: readonly string[] = ['github.com', 'gitl
 /**
  * Why {@link assertRemoteHostAllowed} refused a remote host:
  * - `not_allowlisted` — no host could be extracted, or the host is not on the allowlist;
+ * - `insecure_transport` — a plain HTTP remote, which would send the token unencrypted;
  * - `private_address` — an allowlisted host resolved to a private, loopback, link-local, or
  *   unrecognizable address (the DNS-rebinding guard);
  * - `unresolvable` — an allowlisted host could not be resolved, or resolved to nothing;
@@ -26,6 +27,7 @@ export const DEFAULT_ALLOWED_GIT_HOSTS: readonly string[] = ['github.com', 'gitl
  */
 export type RemoteHostRejectionReason =
   | 'not_allowlisted'
+  | 'insecure_transport'
   | 'private_address'
   | 'unresolvable'
   | 'address_not_permitted'
@@ -472,6 +474,16 @@ export async function lookupHostAddresses(host: string): Promise<readonly Resolv
   return dns.lookup(host, { all: true });
 }
 
+/** The names of this machine itself, the only ones plain HTTP is spoken to (a development git server). */
+const LOOPBACK_NAMES: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** Whether a URL would carry the connection's token unencrypted to another machine. */
+function sendsPlainHttpOverANetwork(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const { protocol, hostname } = new URL(url);
+  return protocol === 'http:' && !LOOPBACK_NAMES.has(hostname);
+}
+
 /**
  * Enforces the network egress allowlist for a git remote: deny-by-default unless `remoteUrl`'s
  * host is present in `allowedHosts`, AND (closing DNS-rebinding around an allowlisted hostname)
@@ -497,8 +509,8 @@ export async function lookupHostAddresses(host: string): Promise<readonly Resolv
  *   can stand in for a provider; empty by default, and the worker refuses to start in production
  *   with it set.
  * @returns Resolves if the remote host is allowed and safe to contact; otherwise rejects.
- * @throws {RemoteHostNotAllowedError} If the host is not allowlisted, cannot be resolved, or
- *   resolves to a private/link-local address.
+ * @throws {RemoteHostNotAllowedError} If the remote is a plain HTTP one, or its host is not
+ *   allowlisted, cannot be resolved, or resolves to a private/link-local address.
  */
 export async function assertRemoteHostAllowed(
   remoteUrl: string,
@@ -506,6 +518,10 @@ export async function assertRemoteHostAllowed(
   resolveHost: HostAddressResolver = lookupHostAddresses,
   loopbackExemptHosts: readonly string[] = [],
 ): Promise<void> {
+  if (sendsPlainHttpOverANetwork(remoteUrl)) {
+    throw new RemoteHostNotAllowedError('A remote is only contacted over HTTPS.', 'insecure_transport');
+  }
+
   const host = extractRemoteHost(remoteUrl);
   if (host === null || !isHostAllowed(host, allowedHosts)) {
     throw new RemoteHostNotAllowedError(

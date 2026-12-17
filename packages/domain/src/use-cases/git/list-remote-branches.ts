@@ -2,7 +2,7 @@ import { GitReadPort, GitRemoteBranchListing } from '../../ports/git/git-command
 import { DomainError } from '../../errors/domain-error';
 import { ValidationError } from '../../errors/common/validation-error';
 import { Result } from '../../types/result';
-import { isValidGitRemoteUrl } from './remote-url';
+import { isValidGitRemoteUrl } from '../../value-objects/git/git-remote-url';
 import { resolveGitCredentialIdentity, serverUrlField } from './git-credential-identity';
 
 /** Everything `ListRemoteBranchesUseCase.execute` needs to list a remote's branches. */

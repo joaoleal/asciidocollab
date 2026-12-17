@@ -228,11 +228,15 @@ describe('POST /api/projects/:projectId/git/oauth/:provider/start', () => {
     await app.close();
   });
 
-  it('answers 400 for an invalid remote URL', async () => {
+  it.each([
+    ['an invalid remote URL', { remoteUrl: 'not a valid url; rm -rf /' }],
+    ['a plain HTTP remote URL', { remoteUrl: 'http://gitlab.example.com/acme/handbook.git' }],
+    ['something that is no branch name', { remoteUrl: 'https://github.com/acme/handbook.git', branch: 'main:other' }],
+  ])('answers 400 for %s', async (_label, sent) => {
     const { build } = buildHarness();
     const app = await build();
 
-    const response = await startOAuth(app, 'github', { remoteUrl: 'not a valid url; rm -rf /' });
+    const response = await startOAuth(app, 'github', sent);
 
     expect(response.statusCode).toBe(400);
 

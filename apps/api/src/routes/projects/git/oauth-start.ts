@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { ProjectId, UserId } from '@asciidocollab/domain';
+import { ProjectId, UserId, isGitBranchName, isValidGitRemoteUrl } from '@asciidocollab/domain';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { requireOwnerRole } from '../../../lib/git-write-lock';
 import { sendGitErrorResponse } from '../../../lib/git-error-response';
@@ -15,12 +15,6 @@ interface GitOAuthStartBody {
   /** The branch to check out initially. Defaults to `'main'` when omitted (mirrors PAT connect). */
   branch?: string;
 }
-
-/**
- * A remote URL this route will accept — mirrors the same check `ConnectRepositoryUseCase` and the
- * PAT connect route apply, run again here at the boundary before anything is minted into `state`.
- */
-const VALID_REMOTE_URL_PATTERN = /^(?:https?:\/\/|git@)[^\s;|&`$]+$/;
 
 /**
  * Registers `POST /api/projects/:projectId/git/oauth/:provider/start` — the first step of the
@@ -86,9 +80,14 @@ export async function gitOAuthStartRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const { remoteUrl, branch } = request.body;
-      if (!VALID_REMOTE_URL_PATTERN.test(remoteUrl)) {
+      if (!isValidGitRemoteUrl(remoteUrl)) {
         return reply.status(400).send({
-          error: { code: 'validation_error', message: 'Invalid Git remote URL' },
+          error: { code: 'validation_error', message: 'Invalid Git remote URL. Use an https:// address.' },
+        });
+      }
+      if (branch !== undefined && !isGitBranchName(branch)) {
+        return reply.status(400).send({
+          error: { code: 'validation_error', message: 'Invalid branch name.' },
         });
       }
 

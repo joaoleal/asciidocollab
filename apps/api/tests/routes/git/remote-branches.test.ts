@@ -172,10 +172,13 @@ describe('POST /api/git/remote-branches', () => {
     await app.close();
   });
 
-  it('answers 400 for a malformed remote URL without contacting the worker', async () => {
+  it.each([
+    ['malformed', 'https://example.com/x.git; rm -rf /'],
+    ['plain HTTP', 'http://example.com/x.git'],
+  ])('answers 400 for a %s remote URL without contacting the worker', async (_label, remoteUrl) => {
     const { app, listRemoteBranches } = await buildHarness();
 
-    const response = await listBranches(app, { ...VALID_BODY, remoteUrl: 'https://example.com/x.git; rm -rf /' });
+    const response = await listBranches(app, { ...VALID_BODY, remoteUrl });
 
     expect(response.statusCode).toBe(400);
     expect(listRemoteBranches).not.toHaveBeenCalled();

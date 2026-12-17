@@ -92,6 +92,30 @@ export function escapesWorkingRoot(relativeToRoot: string): boolean {
   return relativeToRoot === '..' || relativeToRoot.startsWith(`..${path.sep}`) || path.isAbsolute(relativeToRoot);
 }
 
+/** Whether a fully named ref exists in the repository. */
+async function referenceExists(cwd: string, reference: string): Promise<boolean> {
+  return runGitCommand(cwd, { command: 'show-ref', flags: ['--verify', '--quiet'], positionals: [reference] })
+    .then(() => true)
+    .catch(() => false);
+}
+
+/**
+ * Checks out a branch: the local one, or else a new local branch tracking `origin`'s. `git checkout
+ * <name>` alone would also take the name for a tag or a commit, leaving the project on no branch, or
+ * for a file of that name, whose uncommitted changes it would throw away.
+ *
+ * @param cwd - The working tree.
+ * @param branch - The branch's name.
+ * @throws {GitCommandFailedError} If the project has no such branch.
+ * @throws {GitProcessError} If git cannot check it out.
+ */
+export async function checkOutBranch(cwd: string, branch: string): Promise<void> {
+  const known =
+    (await referenceExists(cwd, `refs/heads/${branch}`)) || (await referenceExists(cwd, `refs/remotes/origin/${branch}`));
+  if (!known) throw new GitCommandFailedError('The branch does not exist.');
+  await runGitCommand(cwd, { command: 'checkout', positionals: [branch, '--'] });
+}
+
 /**
  * Extracts `git rev-parse`'s answer from its stdout, discarding the literal `--end-of-options`
  * line it echoes back verbatim as an unrecognized argument.

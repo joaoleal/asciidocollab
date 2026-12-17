@@ -166,4 +166,17 @@ describe('remoteUrlProblem', () => {
   it('leaves the URL shape of a provider with a fixed server to the server', () => {
     expect(remoteUrlProblem('github', 'https://github.com/org')).toBeNull();
   });
+
+  it.each(['http://gitlab.corp.example/docs/handbook.git', 'HTTP://github.com/org/repo.git', 'http://localhost.example/x.git'])(
+    'asks for https:// instead of the plain HTTP address %p',
+    (remoteUrl) => {
+      expect(remoteUrlProblem('gitlab', remoteUrl)).toBe(
+        'Use an https:// address. A plain http:// address would send your token unencrypted.',
+      );
+    },
+  );
+
+  it('accepts a development server on this machine over plain HTTP', () => {
+    expect(remoteUrlProblem('github', 'http://127.0.0.1:4120/handbook.git')).toBeNull();
+  });
 });

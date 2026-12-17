@@ -12,6 +12,8 @@ import { EditorPreferencesRepository } from '../../ports/user/editor-preferences
 import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { ValidationError } from '../../errors/common/validation-error';
+import { isValidGitRemoteUrl } from '../../value-objects/git/git-remote-url';
+import { isGitBranchName } from '../../value-objects/git/git-branch-name';
 import { GitCommandFailedError } from '../../errors/git/git-command-failed';
 import { requireGitRole } from './git-role-guard';
 import { resolveCommitAuthor } from './resolve-commit-author-email';
@@ -20,13 +22,6 @@ import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
 import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_REPOSITORY_CONNECTED } from '../../audit-actions';
-
-/**
- * A remote URL this use case will accept, identical to `ConnectRepository`'s own check (a
- * defense-in-depth boundary check; the Fastify route schema and the git-worker runner each
- * validate independently before the value reaches an actual `git` invocation).
- */
-const VALID_REMOTE_URL_PATTERN = /^(?:https?:\/\/|git@)[^\s;|&`$]+$/;
 
 /** Everything `InitializeRepositoryUseCase.execute` needs to publish an existing project to a fresh remote. */
 export interface InitializeRepositoryInput {
@@ -147,11 +142,14 @@ export class InitializeRepositoryUseCase {
     const identity = resolveGitCredentialIdentity(input.provider, input.accountUsername, input.remoteUrl);
     if (!identity.success) return identity;
 
-    if (!VALID_REMOTE_URL_PATTERN.test(input.remoteUrl)) {
+    if (!isValidGitRemoteUrl(input.remoteUrl)) {
       return {
         success: false,
         error: new ValidationError(`Invalid Git remote URL: ${input.remoteUrl}`),
       };
+    }
+    if (input.branch !== undefined && !isGitBranchName(input.branch)) {
+      return { success: false, error: new ValidationError('Invalid branch name') };
     }
 
     // The route pre-creates this placeholder row before ever enqueuing the operation (the only

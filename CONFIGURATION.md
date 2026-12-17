@@ -224,6 +224,11 @@ bypassed from inside the container. See
 [`docker/git-worker-egress-policy.md`](docker/git-worker-egress-policy.md) for ready-made
 docker-compose and Kubernetes fragments; keep both layers' allowlists identical.
 
+A remote is contacted over `https://` only: every operation sends the connection's token. The one
+exception is a server on the machine itself (`localhost`, `127.0.0.1`, `[::1]`) for development, which
+the worker also refuses unless `ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS` names it. The worker does
+not start with that setting when `NODE_ENV=production`.
+
 #### Bitbucket Data Center (self-hosted)
 
 A Data Center server has no fixed host, so each connection names its own. The connect, import and

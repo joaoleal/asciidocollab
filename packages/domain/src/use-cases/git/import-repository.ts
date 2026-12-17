@@ -30,19 +30,14 @@ import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { ValidationError } from '../../errors/common/validation-error';
+import { isValidGitRemoteUrl } from '../../value-objects/git/git-remote-url';
+import { isGitBranchName } from '../../value-objects/git/git-branch-name';
 import { GitCommandFailedError } from '../../errors/git/git-command-failed';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
 import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_OPERATION_SUCCEEDED } from '../../audit-actions';
 import { resolveGitCredentialIdentity, serverUrlField } from './git-credential-identity';
-
-/**
- * A remote URL this use case will accept, identical to `ConnectRepository`'s own check (a
- * defense-in-depth boundary check; the Fastify route schema and the git-worker runner each
- * validate independently before the value reaches an actual `git` invocation).
- */
-const VALID_REMOTE_URL_PATTERN = /^(?:https?:\/\/|git@)[^\s;|&`$]+$/;
 
 /** Everything `ImportRepositoryUseCase.execute` needs to run an already-enqueued import. */
 export interface ImportRepositoryInput {
@@ -162,11 +157,14 @@ export class ImportRepositoryUseCase {
     if (!identity.success) return identity;
     const { provider } = identity.value;
 
-    if (!VALID_REMOTE_URL_PATTERN.test(input.remoteUrl)) {
+    if (!isValidGitRemoteUrl(input.remoteUrl)) {
       return {
         success: false,
         error: new ValidationError(`Invalid Git remote URL: ${input.remoteUrl}`),
       };
+    }
+    if (input.branch !== undefined && !isGitBranchName(input.branch)) {
+      return { success: false, error: new ValidationError('Invalid branch name') };
     }
 
     // Both rows are expected to exist by the time a worker ever reaches this call — the route

@@ -392,14 +392,18 @@ describe('ConnectRepositoryUseCase', () => {
     expect(harness.commandRunner.remoteAccessCalls).toHaveLength(0);
   });
 
-  test('a malformed remote URL is rejected with ValidationError before any remote check runs', async () => {
+  test.each([
+    ['a malformed remote URL', { remoteUrl: 'not a url; rm -rf /' }],
+    ['a plain HTTP remote URL', { remoteUrl: 'http://gitlab.example.com/acme/handbook.git' }],
+    ['something that is no branch name', { remoteUrl: 'https://github.com/acme/handbook.git', branch: 'main:other' }],
+  ])('%s is rejected with ValidationError before any remote check runs', async (_label, sent) => {
     const harness = await buildHarness('owner');
 
     const result = await harness.useCase.execute({
       actorId: OWNER_ID,
       projectId: PROJECT_ID,
       provider: 'github',
-      remoteUrl: 'not a url; rm -rf /',
+      ...sent,
       token: TOKEN,
     });
 

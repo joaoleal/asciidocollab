@@ -1,6 +1,7 @@
 import { SwitchBranchUseCase } from '../../../src/use-cases/git/switch-branch';
 import { InsufficientRoleError } from '../../../src/errors/git/insufficient-role';
 import { RepositoryNotConnectedError } from '../../../src/errors/git/repository-not-connected';
+import { ValidationError } from '../../../src/errors/common/validation-error';
 import { LiveContentFlushFailedError } from '../../../src/errors/git/live-content-flush-failed';
 import { GitCommandFailedError } from '../../../src/errors/git/git-command-failed';
 import { ProjectMember } from '../../../src/entities/project-member';
@@ -407,6 +408,19 @@ describe('SwitchBranchUseCase', () => {
     }
     expect(harness.commandRunner.checkoutCalls).toHaveLength(0);
   });
+
+  test.each(['HEAD~1', '-f', 'main:other', 'a'.repeat(40), ''])(
+    'a target that is no branch name (%p) is refused with ValidationError before any checkout',
+    async (targetBranch) => {
+      const harness = await buildHarness();
+
+      const result = await harness.useCase.execute(switchInput({ targetBranch }));
+
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+      expect(harness.commandRunner.checkoutCalls).toHaveLength(0);
+    },
+  );
 
   test('a checkout command failure propagates', async () => {
     const harness = await buildHarness();

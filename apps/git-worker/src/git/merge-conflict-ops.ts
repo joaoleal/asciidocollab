@@ -23,7 +23,7 @@ import {
 import { BACKUP_REF_PREFIX, deleteBackupReferenceAndClearSnapshot, listBackupReferenceOperationIds } from './backup-references.js';
 import { ConflictNotRecordedError } from './combined-merge.js';
 import { readProjectContentTree, resolveTree } from './content-trees.js';
-import { readRevParseAnswer, staysInsideWorkingTree } from './git-command-helpers.js';
+import { checkOutBranch, readRevParseAnswer, staysInsideWorkingTree } from './git-command-helpers.js';
 import { describeChangesSince } from './later-work.js';
 import { computeMergeChanges } from './merge-changes.js';
 import {
@@ -519,9 +519,8 @@ export class MergeConflictOps {
    *    `git stash push` would put it) and the tree reset; a project with nothing uncommitted shelves
    *    nothing, and the later pop is skipped. When it is false, each flush entry is only written and
    *    `git add`-ed.
-   * 4. `git checkout <input.branch>` switches to the target branch (the branch is a positional after
-   *    `--end-of-options`). A failure here — for example an unknown target branch — throws and
-   *    becomes a generic `GitCommandFailedError`.
+   * 4. The target branch is checked out ({@link checkOutBranch}). A failure here — for example an unknown
+   *    target branch — throws and becomes a generic `GitCommandFailedError`.
    * 5. When step 3 shelved work, `git stash pop` re-applies the shelved edits. A non-zero exit is EXPECTED
    *    when the edits collide with the target branch and is NOT an error: the project is put back
    *    exactly as it was ({@link rollBack}: on the source branch, the work uncommitted, staging intact),
@@ -679,7 +678,7 @@ export class MergeConflictOps {
       }
       const stashed = work !== null;
 
-      await runGitCommand(cwd, { command: 'checkout', positionals: [input.branch] });
+      await checkOutBranch(cwd, input.branch);
 
       // The stash commit capturing the shelved edits, resolved while `stash@{0}` still exists —
       // BEFORE the pop below either consumes it (clean) or leaves it in place (conflicted). It is the
