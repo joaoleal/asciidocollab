@@ -35,7 +35,7 @@ function buildTestServer() {
   decorateApp(app, 'repos', {
     user: {
       findById: jest.fn().mockImplementation(() => currentUser),
-      save: jest.fn().mockImplementation((user: User) => { currentUser = user; }),
+      saveChanges: jest.fn().mockImplementation((_loaded: User, user: User) => { currentUser = user; return true; }),
     },
   });
 

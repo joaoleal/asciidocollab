@@ -455,6 +455,10 @@ class EmptyUserRepository implements UserRepository {
 
   async save(): Promise<void> {}
 
+  async saveChanges(): Promise<boolean> {
+    return false;
+  }
+
   async hasAny(): Promise<boolean> {
     return false;
   }

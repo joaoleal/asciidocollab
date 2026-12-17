@@ -74,7 +74,9 @@ export class VerifyEmailUseCase {
       true,
       user.registrationMethod,
     );
-    await this.userRepo.save(verifiedUser);
+    if (!(await this.userRepo.saveChanges(user, verifiedUser))) {
+      return { success: false, error: new InvalidTokenError('Invalid or expired verification token') };
+    }
 
     await this.auditLogRepo.save(new AuditLog(
       AuditLogId.create(randomUUID()),

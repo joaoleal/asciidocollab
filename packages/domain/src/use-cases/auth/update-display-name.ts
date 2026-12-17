@@ -47,7 +47,9 @@ export class UpdateDisplayNameUseCase {
       user.emailVerified,
       user.registrationMethod,
     );
-    await this.userRepo.save(updatedUser);
+    if (!(await this.userRepo.saveChanges(user, updatedUser))) {
+      return { success: false, error: new UserNotFoundError(userId.value) };
+    }
 
     return { success: true, value: { userId: user.id } };
   }

@@ -131,7 +131,9 @@ export class ChangePasswordUseCase {
       user.emailVerified,
       user.registrationMethod,
     );
-    await this.userRepo.save(updatedUser);
+    if (!(await this.userRepo.saveChanges(user, updatedUser))) {
+      return { success: false, error: new InvalidPasswordError('Current password is incorrect') };
+    }
     await this.sessionRepo.deleteByUserId(userId, currentSessionId);
 
     // Best-effort: the password change already committed before the audit write, so an

@@ -30,7 +30,7 @@ describe('UpdateDisplayNameUseCase', () => {
     userRepo = {
       findById: jest.fn().mockResolvedValue(testUser),
       findByEmail: jest.fn(),
-      save: jest.fn().mockResolvedValue(undefined),
+      saveChanges: jest.fn().mockResolvedValue(true),
       hasAny: jest.fn(),
     } as unknown as UserRepository;
     useCase = new UpdateDisplayNameUseCase(userRepo);
@@ -39,7 +39,7 @@ describe('UpdateDisplayNameUseCase', () => {
   test('happy path updates user displayName', async () => {
     const result = await useCase.execute(userId, 'New Name');
     expect(result.success).toBe(true);
-    const savedUser = (userRepo.save as jest.Mock).mock.calls[0][0] as User;
+    const savedUser = (userRepo.saveChanges as jest.Mock).mock.calls[0][1] as User;
     expect(savedUser.displayName).toBe('New Name');
   });
 

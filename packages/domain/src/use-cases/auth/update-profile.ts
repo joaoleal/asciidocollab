@@ -63,7 +63,9 @@ export class UpdateProfileUseCase {
       input.avatarKey === undefined ? user.avatarKey : input.avatarKey,
       input.appTheme === undefined ? user.appTheme : input.appTheme,
     );
-    await this.userRepo.save(updatedUser);
+    if (!(await this.userRepo.saveChanges(user, updatedUser))) {
+      return { success: false, error: new UserNotFoundError(input.userId.value) };
+    }
 
     return { success: true, value: { userId: user.id } };
   }

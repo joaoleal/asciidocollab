@@ -69,7 +69,9 @@ export class SetAdminStatusUseCase {
       target.emailVerified,
       target.registrationMethod,
     );
-    await this.userRepo.save(updated);
+    if (!(await this.userRepo.saveChanges(target, updated))) {
+      return { success: false, error: new UserNotFoundError(targetId.value) };
+    }
 
     if (!newIsAdmin) {
       await this.sessionRepo.deleteByUserId(targetId);

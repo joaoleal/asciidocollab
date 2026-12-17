@@ -28,6 +28,40 @@ export class InMemoryUserRepository implements UserRepository {
     this.storage.set(user.id.value, user);
   }
 
+  /** Applies the change when the user is still there and the guarded fields are as they were loaded. */
+  async saveChanges(loaded: User, updated: User): Promise<boolean> {
+    const current = this.storage.get(loaded.id.value);
+    if (!current) return false;
+    const passwordChanges = updated.passwordHash !== loaded.passwordHash;
+    const adminChanges = updated.isAdmin !== loaded.isAdmin;
+    const emailChanges = updated.email.value !== loaded.email.value;
+    const verificationChanges = updated.emailVerified !== loaded.emailVerified;
+    if (
+      (passwordChanges && current.passwordHash !== loaded.passwordHash) ||
+      (adminChanges && current.isAdmin !== loaded.isAdmin) ||
+      (emailChanges && current.email.value !== loaded.email.value) ||
+      (verificationChanges && current.emailVerified !== loaded.emailVerified)
+    ) {
+      return false;
+    }
+    this.storage.set(current.id.value, new User(
+      current.id,
+      emailChanges ? updated.email : current.email,
+      updated.displayName === loaded.displayName ? current.displayName : updated.displayName,
+      passwordChanges ? updated.passwordHash : current.passwordHash,
+      passwordChanges ? updated.passwordHistory : current.passwordHistory,
+      current.samlSubject,
+      current.mfaSecret,
+      adminChanges ? updated.isAdmin : current.isAdmin,
+      current.timestamps,
+      verificationChanges ? updated.emailVerified : current.emailVerified,
+      current.registrationMethod,
+      updated.avatarKey === loaded.avatarKey ? current.avatarKey : updated.avatarKey,
+      updated.appTheme === loaded.appTheme ? current.appTheme : updated.appTheme,
+    ));
+    return true;
+  }
+
   /**
    * @returns True when the in-memory store contains at least one user.
    */

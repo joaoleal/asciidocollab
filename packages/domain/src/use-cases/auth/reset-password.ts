@@ -117,7 +117,9 @@ export class ResetPasswordUseCase {
       user.emailVerified,
       user.registrationMethod,
     );
-    await this.userRepo.save(updatedUser);
+    if (!(await this.userRepo.saveChanges(user, updatedUser))) {
+      return { success: false, error: new InvalidTokenError('Invalid or expired reset token') };
+    }
     // Before the token is used up, so that a failure here can be retried with the same link.
     await this.sessionRepo.deleteByUserId(user.id);
 

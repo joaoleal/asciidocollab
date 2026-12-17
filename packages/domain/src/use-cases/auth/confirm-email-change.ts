@@ -70,7 +70,9 @@ export class ConfirmEmailChangeUseCase {
       user.emailVerified,
       user.registrationMethod,
     );
-    await this.userRepo.save(updatedUser);
+    if (!(await this.userRepo.saveChanges(user, updatedUser))) {
+      return { success: false, error: new InvalidTokenError('This confirmation link is invalid or has expired') };
+    }
     await this.tokenRepo.markAsUsed(token.id.value, new Date());
 
     const previousEmail = user.email.value;

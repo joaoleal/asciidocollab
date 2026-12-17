@@ -172,4 +172,24 @@ describe('SetAdminStatusUseCase', () => {
     const updated = await lastAdminRepo.findById(target.id);
     expect(updated?.isAdmin).toBe(true);
   });
+
+  test('leaves a password alone that was reset while the rights were being changed', async () => {
+    const admin = makeUser(true);
+    const target = makeUser(true);
+    const reset = new User(
+      target.id, target.email, target.displayName, 'reset-hash', [], null, null, true, target.timestamps, true, 'SELF_REGISTERED',
+    );
+    await userRepo.save(admin);
+    await userRepo.save(target);
+    jest.spyOn(userRepo, 'countAdmins').mockImplementation(async () => {
+      await userRepo.save(reset);
+      return 2;
+    });
+
+    const result = await useCase.execute(admin.id, target.id, false);
+
+    expect(result.success).toBe(true);
+
+    expect(await userRepo.findById(target.id)).toMatchObject({ passwordHash: 'reset-hash', isAdmin: false });
+  });
 });

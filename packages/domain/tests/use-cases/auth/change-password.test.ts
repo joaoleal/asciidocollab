@@ -47,7 +47,7 @@ describe('ChangePasswordUseCase', () => {
 
     userRepo = {
       findByEmail: jest.fn().mockResolvedValue(testUser),
-      save: jest.fn().mockImplementation(async (user: User) => user),
+      saveChanges: jest.fn().mockResolvedValue(true),
       findById: jest.fn().mockResolvedValue(testUser),
     } as unknown as UserRepository;
 
@@ -88,7 +88,7 @@ describe('ChangePasswordUseCase', () => {
 
       expect(result.success).toBe(true);
       expect(passwordHasher.hash).toHaveBeenCalledWith('NewSecureP@ssw0rd1');
-      expect(userRepo.save).toHaveBeenCalled();
+      expect(userRepo.saveChanges).toHaveBeenCalled();
     });
 
     test('ends the other sessions of the user and keeps the one the change is made from', async () => {
@@ -146,7 +146,7 @@ describe('ChangePasswordUseCase', () => {
 
       expect(result.success).toBe(true);
       expect(passwordHasher.hash).toHaveBeenCalledWith('NewSecureP@ssw0rd1');
-      expect(userRepo.save).toHaveBeenCalled();
+      expect(userRepo.saveChanges).toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalled();
     });
 
@@ -181,7 +181,7 @@ describe('ChangePasswordUseCase', () => {
         expect(result.error.message).toContain('breach');
       }
       expect(passwordHasher.hash).not.toHaveBeenCalled();
-      expect(userRepo.save).not.toHaveBeenCalled();
+      expect(userRepo.saveChanges).not.toHaveBeenCalled();
     });
 
     test('allows password change when new password is not breached', async () => {
@@ -197,7 +197,7 @@ describe('ChangePasswordUseCase', () => {
 
       expect(result.success).toBe(true);
       expect(passwordHasher.hash).toHaveBeenCalledWith('NewSecureP@ssw0rd1');
-      expect(userRepo.save).toHaveBeenCalled();
+      expect(userRepo.saveChanges).toHaveBeenCalled();
     });
   });
 
@@ -278,7 +278,7 @@ describe('ChangePasswordUseCase', () => {
       );
 
       expect(result.success).toBe(true);
-      expect(userRepo.save).toHaveBeenCalled();
+      expect(userRepo.saveChanges).toHaveBeenCalled();
     });
 
     test('allows password change when breach checker times out', async () => {
@@ -293,7 +293,7 @@ describe('ChangePasswordUseCase', () => {
       );
 
       expect(result.success).toBe(true);
-      expect(userRepo.save).toHaveBeenCalled();
+      expect(userRepo.saveChanges).toHaveBeenCalled();
     });
   });
 });

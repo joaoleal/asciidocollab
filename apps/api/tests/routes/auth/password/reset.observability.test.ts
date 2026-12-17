@@ -57,7 +57,7 @@ function buildApp(auditSave: jest.Mock, logger: FastifyBaseLogger) {
     auth: { passwordReset: { rateLimitMax: 100, rateLimitWindow: 60_000 }, password: { historyDepth: 5 } },
   });
   decorateApp(app, 'repos', {
-    user: { findById: jest.fn().mockResolvedValue(user), save: jest.fn() },
+    user: { findById: jest.fn().mockResolvedValue(user), saveChanges: jest.fn().mockResolvedValue(true) },
     passwordResetToken: { findByTokenHash: jest.fn().mockResolvedValue(token), markAsUsed: jest.fn() },
     auditLog: { save: auditSave },
     session: { deleteByUserId: jest.fn() },

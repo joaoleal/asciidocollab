@@ -3,7 +3,16 @@ import { PrismaClient } from '@prisma/client';
 import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.repository';
 import { startTestContainer, stopTestContainer, TestContainer } from '../../helpers/prisma-test-container';
 import { createTestUser } from '../../helpers/test-data';
-import { UserId, Email, ProjectId } from '@asciidocollab/domain';
+import { User, UserId, Email, ProjectId } from '@asciidocollab/domain';
+
+/** The same user with some fields replaced, the way a use case builds it. */
+function withFields(user: User, fields: Partial<Record<'displayName' | 'passwordHash', string>> & { isAdmin?: boolean }): User {
+  return new User(
+    user.id, user.email, fields.displayName ?? user.displayName, fields.passwordHash ?? user.passwordHash,
+    user.passwordHistory, user.samlSubject, user.mfaSecret, fields.isAdmin ?? user.isAdmin, user.timestamps,
+    user.emailVerified, user.registrationMethod, user.avatarKey, user.appTheme,
+  );
+}
 
 describe('PrismaUserRepository', () => {
   let container: TestContainer;
@@ -23,6 +32,12 @@ describe('PrismaUserRepository', () => {
   beforeEach(async () => {
     await client.user.deleteMany();
   });
+
+  async function storedUser(isAdmin: boolean): Promise<User> {
+    const user = withFields(createTestUser(), { isAdmin, passwordHash: 'old-hash' });
+    await repo.save(user);
+    return user;
+  }
 
   it('should save and find a user by id', async () => {
     const user = createTestUser();
@@ -117,5 +132,48 @@ describe('PrismaUserRepository', () => {
     // this exercises the excludeProjectId branch of the query builder.
     const results = await repo.search('searchable', ProjectId.create('00000000-0000-4000-8000-0000000000aa'));
     expect(results.map((u) => u.email.value)).toContain('searchexclude@example.com');
+  });
+
+  describe('saveChanges', () => {
+    it('keeps what was changed since the user was loaded', async () => {
+      const loaded = await storedUser(true);
+      expect(await repo.saveChanges(loaded, withFields(loaded, { isAdmin: false }))).toBe(true);
+      expect(await repo.saveChanges(loaded, withFields(loaded, { passwordHash: 'new-hash' }))).toBe(true);
+
+      expect(await repo.saveChanges(loaded, withFields(loaded, { displayName: 'Renamed' }))).toBe(true);
+
+      expect(await repo.findById(loaded.id)).toMatchObject({
+        displayName: 'Renamed', passwordHash: 'new-hash', isAdmin: false,
+      });
+    });
+
+    it('refuses a password that replaces another one than the loaded', async () => {
+      const loaded = await storedUser(false);
+      expect(await repo.saveChanges(loaded, withFields(loaded, { passwordHash: 'reset-hash' }))).toBe(true);
+
+      expect(await repo.saveChanges(loaded, withFields(loaded, { passwordHash: 'late-hash' }))).toBe(false);
+
+      expect(await repo.findById(loaded.id)).toMatchObject({ passwordHash: 'reset-hash' });
+    });
+
+    it('does not bring back a user who was removed', async () => {
+      const loaded = await storedUser(false);
+      await repo.delete(loaded.id);
+
+      expect(await repo.saveChanges(loaded, withFields(loaded, { displayName: 'Back' }))).toBe(false);
+
+      expect(await repo.findById(loaded.id)).toBeNull();
+    });
+
+    it('touches no other user and accepts an update that changes nothing', async () => {
+      const loaded = await storedUser(false);
+      const other = createTestUser({ email: Email.create('somebody-else@example.com') });
+      await repo.save(other);
+
+      expect(await repo.saveChanges(loaded, loaded)).toBe(true);
+      expect(await repo.saveChanges(loaded, withFields(loaded, { displayName: 'Renamed' }))).toBe(true);
+
+      expect(await repo.findById(other.id)).toMatchObject({ displayName: other.displayName });
+    });
   });
 });
