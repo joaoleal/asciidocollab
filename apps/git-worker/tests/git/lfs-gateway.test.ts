@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { once } from 'node:events';
 import https, { type Server } from 'node:https';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { loadTrustedCertificates } from '../../src/git/pinned-https.js';
@@ -205,6 +206,20 @@ describe('openLfsGateway', () => {
     expect(received).toEqual([]);
     await expect(batch()).rejects.toThrow(/ECONNREFUSED/);
   });
+
+  it('drops a request the server has not answered yet when it is closed', async () => {
+    const asked = new Promise<ServerResponse>((resolve) => {
+      respond = (_request, response) => resolve(response);
+    });
+    const unanswered = expect(batch()).rejects.toThrow(/socket hang up|ECONNRESET/);
+    const serverSide = await asked;
+    const connectionDropped = once(serverSide, 'close');
+
+    await gateway.close();
+
+    await connectionDropped;
+    await unanswered;
+  }, 5000);
 
   it('refuses a server whose certificate is not trusted, sending it nothing', async () => {
     offerObjects([]);

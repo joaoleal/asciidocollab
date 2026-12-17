@@ -58,10 +58,15 @@ export interface LfsGatewayUpstream {
 
 /** A running gateway for one git call. */
 export interface LfsGateway {
-  /** The LFS endpoint to hand git-lfs. It carries an unguessable path, so only that git call can use it. */
+  /**
+   * The LFS endpoint to hand git-lfs. Its unguessable path is all that keeps another program on this
+   * machine from using the gateway, and with it the credential, so it must reach git through the
+   * environment, as `GitCommandSpec.config` does, and never on a command line.
+   */
   readonly endpoint: string;
   /**
-   * Stops listening and drops every connection.
+   * Stops listening and drops every connection, on both sides: a request the server has not answered
+   * yet does not outlive the git call it was made for.
    *
    * @returns Resolves once the listener is closed.
    */
@@ -166,16 +171,21 @@ export async function openLfsGateway(upstream: LfsGatewayUpstream): Promise<LfsG
   const credential = `Basic ${Buffer.from(`${upstream.username}:${upstream.token}`).toString('base64')}`;
   const root = `/${randomBytes(32).toString('base64url')}`;
   const transfers = new Map<string, OfferedTransfer>();
+  const outgoingRequests = new Set<ClientRequest>();
+  let closed = false;
   let baseUrl = '';
 
   /** Opens one request to the server at its vetted address; nothing here ever contacts another. */
   function request(url: URL, method: string, headers: OutgoingHttpHeaders): ClientRequest {
+    if (closed) throw new Error('The LFS gateway is closed');
     const outgoing = https.request({
       ...pinnedHttpsOptions(url, upstream.address, upstream.trustedCertificates),
       method,
       headers,
       timeout: IDLE_TIMEOUT_MS,
     });
+    outgoingRequests.add(outgoing);
+    outgoing.on('close', () => outgoingRequests.delete(outgoing));
     outgoing.on('timeout', () => outgoing.destroy(new Error('The LFS server stopped answering')));
     return outgoing;
   }
@@ -314,8 +324,10 @@ export async function openLfsGateway(upstream: LfsGatewayUpstream): Promise<LfsG
     endpoint: `${baseUrl}${root}`,
     close: () =>
       new Promise<void>((resolve) => {
+        closed = true;
         listener.close(() => resolve());
         listener.closeAllConnections();
+        for (const outgoing of outgoingRequests) outgoing.destroy(new Error('The LFS gateway is closed'));
       }),
   };
 }
