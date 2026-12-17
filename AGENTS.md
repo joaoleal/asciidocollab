@@ -28,6 +28,8 @@ These hold in every package.
   integral. The families: `FR-###`, `NFR-###`, `US#`, `SC-###`, `T###` (`[T042]`, `T-042`), `R##`, `INV-#`, `SEC#`,
   `CFG#`, and combos or ranges like `(US8/FR-020)`, `FR-064-065`. Look-alikes stay: `SHA-256`, `UTF-8`, `AES-256`,
   `CM6`, `Constitution VIII` and feature references, Markdown/AsciiDoc markup (`- [ ]`, `Term;;`), table cells.
+- **Changing `docs/architecture` means following *Rules for the diagrams*** in `docs/architecture/README.md`. A change
+  to an app, package, port, adapter, container or CI job updates the model in the same change.
 - **Check for an existing test file at an adjacent path before creating one.**
 - **In `apps/web` the extension picks the Jest environment:** `.test.ts` runs in Node, `.test.tsx` in jsdom. The
   `@jest-environment` docblock pragma is a Jest pragma, not a JSDoc tag, and belongs only in a `.ts` test that needs a
@@ -54,6 +56,7 @@ packages/asciidoc-pdf     browser-only PDF engine: Asciidoctor-PDF on ruby.wasm 
 packages/db               Prisma schema + committed migrations
 packages/testing          Testcontainers helper, factories
 docker/                   every compose file (dev, e2e, prod), Dockerfile, Caddyfile, README.md
+docs/architecture/        LikeC4 model of the system, its packages, deployment and CI → docs/architecture/README.md
 specs/<NNN>-<feature>/    speckit artifacts; the active plan is named at the top of this file
 ```
 
@@ -90,7 +93,7 @@ report.
 | `packages/infrastructure/src/` or `packages/infrastructure/tests/` | `cd packages/infrastructure && npx jest`       |
 | `apps/collab/src/` or `apps/collab/tests/`                         | `pnpm --filter @asciidocollab/collab test`     |
 | `apps/git-worker/src/` or `apps/git-worker/tests/`                 | `pnpm --filter @asciidocollab/git-worker test` |
-| `packages/asciidoc-pdf/`                                           | `pnpm --filter @asciidocollab/asciidoc-pdf test` (not in CI or `unit.sh`) |
+| `packages/asciidoc-pdf/`                                           | `pnpm --filter @asciidocollab/asciidoc-pdf test`, and `test:engine` (needs the built wasm engine) |
 | `apps/web/e2e/`                                                    | E2E suite: see the `quality-gate` skill        |
 
 Run Jest per package as above; from the repo root without `--filter` it picks up every workspace config and produces
@@ -99,6 +102,9 @@ misleading results. `apps/web` also: `npx tsc -p apps/web/tsconfig.json --noEmit
 
 ### Test style
 
+- **No test is ever skipped** (lint-enforced: `.skip`, `.fixme`, `.todo`, `.only`). A test prepares what it needs, or
+  the stack and gate scripts do; when something is still missing it fails. A tool that checks nothing is not a test: in
+  `apps/web` it is a `*.tool.ts` with a `tool:*` script (`playwright.tools.config.ts`).
 - **Domain use cases:** in-memory fakes, never mocks. Fakes are hand-written, live in
   `packages/domain/tests/repositories/`, are backed by a `Map<string, Entity>` keyed by the ID's `.value`, and `save()`
   upserts.
@@ -160,10 +166,9 @@ branch of `if (response.ok)` uncovered.
 **Load the `quality-gate` skill before running any gate or e2e job.** Its red lines:
 
 - `pnpm gate` runs all ten jobs on an **isolated** e2e stack, so it is safe while `scripts/dev.sh` is up.
-  `scripts/ci/e2e.sh` is the CI form: it binds the dev ports and wipes the dev database.
 - "Run the quality gates" always includes Job 4, the security scan (`./scripts/ci/security.sh`); lint, typecheck and
   tests alone are not the gate. Whether e2e is included follows the "with e2e" wording.
-- A locally skipped job (missing poppler, Docker or wasm; `RUN_WASM`/`RUN_DOCKER` unset) is **not a pass**: CI runs it.
+- A job not run locally (`RUN_WASM`/`RUN_DOCKER` unset) is **not a pass**: CI runs it.
 - One e2e stack per machine: the scripts hold a lock, and a second run waits or refuses.
 - E2E passes before every merge.
 

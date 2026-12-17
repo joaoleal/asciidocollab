@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Job — Render-equivalence suite (the WEB-format preview's gates).
 #
-# Four gates over apps/web/src/workers/asciidoc-render.worker.ts, none of which the PDF-parity suite
+# Three gates over apps/web/src/workers/asciidoc-render.worker.ts, none of which the PDF-parity suite
 # can stand in for — that one drives a different engine entirely (see
 # apps/web/e2e/render-equivalence/README.md):
 #
@@ -9,8 +9,6 @@
 #                                    as a Docker image. The only fidelity oracle the web format has.
 #   web-format-equivalence.spec.ts   in-app render vs output captured before the engine was changed.
 #   cross-format-agreement.spec.ts   web-format render vs page-format (PDF) render of the same source.
-#   capture-previous-engine.spec.ts  the capture tool. Self-skips unless CAPTURE_PREVIOUS_ENGINE=1;
-#                                    that skip is correct and is the only expected one.
 #
 # Like the PDF-parity suite it needs NO app stack, NO database and NO auth: the specs drive the render
 # worker directly in Node. That is why it has its own Playwright config
@@ -22,8 +20,7 @@
 # excluded this directory: 34 tests against a live stack they do not use, at a timeout under which the
 # reference gate's `beforeAll` Docker image build cannot complete on a cold cache. They now run here.
 #
-# Two host prerequisites, both HARD requirements — the specs self-skip without them, which is right
-# for a developer and wrong for a gate, where a silent skip is a green run that compared nothing:
+# Two host prerequisites, without which the specs fail:
 #   * docker      — the canonical reference toolchain is a Docker image tagged by a hash of its
 #                   definition files.
 #   * the wasm engine at packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm, for the cross-format gate.

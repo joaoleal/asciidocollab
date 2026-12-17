@@ -14,9 +14,7 @@ import {
   requireEmptyRemote,
 } from './helpers/git';
 
-// Requires a real, reachable, WRITABLE test git remote (GIT_E2E_REMOTE_URL / GIT_E2E_REMOTE_TOKEN /
-// optionally GIT_E2E_REMOTE_PROVIDER — see helpers/git.ts) plus apps/api + apps/collab + the
-// git-worker running.
+// Uses the stack's git remote (see helpers/git.ts).
 //
 // There is NO server-side git<->review integration: when a pull replaces a file's full content
 // (collab "apply full content" -> a Yjs doc rewrite), it is the CLIENT that re-resolves every

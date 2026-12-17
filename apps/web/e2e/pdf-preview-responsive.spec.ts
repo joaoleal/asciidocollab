@@ -4,6 +4,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject } from './helpers/test-project';
 import { createAdocFile, openProject, openFile, editorContent, getEditorText } from './helpers/editor';
+import { requirePrerequisite } from './helpers/prerequisites';
 
 // The live PDF preview renders the document inside a Web Worker (the vendored asciidoctor-pdf wasm),
 // so a render — however heavy — must never block the editor's main thread. These specs exercise that
@@ -24,12 +25,12 @@ const PDF_WORKER_PATH = path.join(process.cwd(), 'public', 'vendor', 'pdfjs', 'p
 const enginePresent = existsSync(ENGINE_WASM_PATH);
 const pdfWorkerPresent = existsSync(PDF_WORKER_PATH);
 
-const ENGINE_GATE_MESSAGE =
+const ENGINE_MISSING =
   'Asciidoctor-PDF wasm engine is not vendored (public/vendor/asciidoctor-pdf/asciidoctor-pdf.wasm). ' +
   'Build it (pnpm --filter @asciidocollab/asciidoc-pdf build:wasm) to run the live-preview checks.';
-const PDF_WORKER_GATE_MESSAGE =
+const PDF_WORKER_MISSING =
   'The pdf.js worker is not vendored (public/vendor/pdfjs/pdf.worker.min.mjs), so the preview canvas ' +
-  'cannot be painted in this environment; the visual-repaint assertion is skipped.';
+  'cannot be painted. Building the web app vendors it.';
 
 // Worst tolerated main-thread event-loop stall during an in-flight render. Sampling `setTimeout(0)`
 // gaps on the main thread yields tens of milliseconds when work runs off-thread; a render executed
@@ -165,7 +166,7 @@ test.describe('live PDF preview', () => {
   test.beforeEach(async ({ page }) => {
     // Gate: without the vendored wasm there is no engine to render with, so the preview never renders.
     // Skip with a clear message so environments lacking the (68 MB) engine stay green.
-    test.skip(!enginePresent, ENGINE_GATE_MESSAGE);
+    requirePrerequisite(enginePresent, ENGINE_MISSING);
     await signIn(page);
     projectId = await createProject(page, `PDF Preview Responsive ${Date.now()}`);
   });
@@ -234,7 +235,7 @@ test.describe('live PDF preview', () => {
   test('the preview canvas repaints to reflect an edit', async ({ page }) => {
     // The pixel-level proof of "reflects the change" needs pdf.js to paint the produced PDF onto the
     // canvas. That worker is vendored independently of the engine, so gate it independently.
-    test.skip(!pdfWorkerPresent, PDF_WORKER_GATE_MESSAGE);
+    requirePrerequisite(pdfWorkerPresent, PDF_WORKER_MISSING);
 
     await openEditorWithLivePreview(page, projectId);
 

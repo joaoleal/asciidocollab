@@ -14,8 +14,6 @@ import { defineConfig, devices } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './e2e/render-equivalence',
-  // The capture spec self-skips unless CAPTURE_PREVIOUS_ENGINE=1, so a normal run only executes the
-  // comparison gates.
   testMatch: ['**/*.spec.ts'],
   // Converting the whole corpus through a real Asciidoctor (and, for the reference gate, a container
   // build) is slow enough that the default budget would fail on cold runs rather than on differences.

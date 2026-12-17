@@ -43,6 +43,8 @@ class SingleSlotRepository implements WithdrawableFetchRepository {
   fetchInsertInFlight = false;
   /** How many more guard/enqueue attempts the lease refuses with no row ever appearing (another short guard). */
   leaseHeldAttempts = 0;
+  /** The same, starting only once the active operation finishes: its worker still holds the lease. */
+  leaseHeldAttemptsAfterFinish = 0;
   /** A worker claims the queued refresh in the instant before it can be withdrawn. */
   startedBeforeWithdrawal = false;
   readonly calls: string[] = [];
@@ -77,7 +79,10 @@ class SingleSlotRepository implements WithdrawableFetchRepository {
       this.active = operation('FETCH', 'QUEUED');
       return null;
     }
-    if (this.reads > this.finishAfterReads) this.active = null;
+    if (this.active !== null && this.reads > this.finishAfterReads) {
+      this.active = null;
+      this.leaseHeldAttempts = this.leaseHeldAttemptsAfterFinish;
+    }
     return this.active;
   }
 
@@ -198,6 +203,31 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
       const queued = await repository.enqueue({ projectId: PROJECT, kind: 'PULL', triggeredByUserId: USER });
 
       expect(queued.kind).toBe('PULL');
+    });
+
+    it('still waits out a briefly held lease after a refresh that took longer than that grace', async () => {
+      const inner = new SingleSlotRepository();
+      inner.active = operation('FETCH');
+      inner.finishAfterReads = 40;
+      inner.leaseHeldAttemptsAfterFinish = 3;
+      const { repository } = yielding(inner, 15_000);
+
+      const queued = await repository.enqueue({ projectId: PROJECT, kind: 'BRANCH_SWITCH', triggeredByUserId: USER });
+
+      expect(queued.kind).toBe('BRANCH_SWITCH');
+    });
+
+    it('refuses once a lease with nothing visible outlasts its grace, also after a long refresh', async () => {
+      const inner = new SingleSlotRepository();
+      inner.active = operation('FETCH');
+      inner.finishAfterReads = 40;
+      inner.leaseHeldAttemptsAfterFinish = Number.POSITIVE_INFINITY;
+      const { repository, sleeps } = yielding(inner, 15_000);
+
+      await expect(
+        repository.enqueue({ projectId: PROJECT, kind: 'BRANCH_SWITCH', triggeredByUserId: USER }),
+      ).rejects.toBeInstanceOf(GitOperationInProgressError);
+      expect(sleeps.reduce((total, ms) => total + ms, 0)).toBe(6000);
     });
 
     it('never makes a refresh wait for another refresh', async () => {

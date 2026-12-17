@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Bring up the ISOLATED e2e stack (Postgres + Mailpit + API + COLLAB + web) and keep it running so
 # targeted Playwright specs can be run against it deterministically (`--workers=1`) from another shell.
-# Mirrors scripts/ci/e2e-local.sh's stack setup (including the collaboration server, which the original
-# e2e-stack-up.sh omits) but never runs the suite and never tears down until interrupted.
+# Mirrors scripts/ci/e2e-local.sh's stack setup but never runs the suite and never tears down until interrupted.
 set -euo pipefail
 
 CYAN='\033[0;36m'; RESET='\033[0m'
@@ -14,7 +13,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 cd "$ROOT"
 source "$ROOT/scripts/lib/term.sh"; source "$ROOT/scripts/lib/proc.sh"
-source "$ROOT/scripts/lib/e2e-lock.sh"; term_save
+source "$ROOT/scripts/lib/e2e-lock.sh"; source "$ROOT/scripts/lib/e2e-git.sh"; term_save
 
 # ─── One owner of the isolated stack ─────────────────────────────────────────
 # The stack lives exactly as long as this process (it stays in the foreground and
@@ -52,6 +51,7 @@ export ASCIIDOCOLLAB_API_FRONTEND_URL="http://localhost:${WEB_PORT}"
 export ASCIIDOCOLLAB_API_CORS_ORIGINS="http://localhost:${WEB_PORT}"
 export ASCIIDOCOLLAB_AUTH_SESSION_SECRET="e2e-local-session-secret-not-for-production"
 export ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY="Y2ktdGVzdC1lbmNyeXB0aW9uLWtleS0zMmJ5dGVzISE="
+e2e_git_env "${E2E_GIT_WORKER_PORT:-4110}" "${E2E_GIT_REMOTE_PORT:-4120}"
 export ASCIIDOCOLLAB_AUTH_COOKIE_SECURE="false"
 export ASCIIDOCOLLAB_AUTH_EMAIL_PROVIDER="smtp"; export ASCIIDOCOLLAB_AUTH_EMAIL_ENABLED="true"
 export ASCIIDOCOLLAB_AUTH_EMAIL_FROM="noreply@asciidocollab.local"
@@ -96,7 +96,7 @@ e2e_export_stack_owner "e2e-stack-persist"
 API_PID=""; WEB_PID=""; COLLAB_PID=""
 cleanup() {
   step "Tearing down …"
-  stop_tree "$API_PID"; stop_tree "$COLLAB_PID"; stop_tree "$WEB_PID"
+  stop_tree "$API_PID"; stop_tree "$COLLAB_PID"; e2e_git_stop; stop_tree "$WEB_PID"
   $COMPOSE down -v --remove-orphans 2>/dev/null || true
   term_restore
 }
@@ -110,6 +110,7 @@ step "Building backend …"
 pnpm --filter '!@asciidocollab/web' -r build
 step "Schema push …"
 pnpm --filter @asciidocollab/db exec prisma db push
+e2e_git_schema
 
 step "Starting API on :${API_PORT} …"
 node "$ROOT/apps/api/dist/index.js" & API_PID=$!
@@ -122,6 +123,9 @@ until (exec 3<>"/dev/tcp/127.0.0.1/${COLLAB_PORT}") 2>/dev/null; do sleep 1; don
 exec 3>&- 2>/dev/null || true
 step "Collab ready."
 
+step "Starting the local git remote and the git worker …"
+e2e_git_start
+
 step "Building web …"
 NEXT_PUBLIC_API_URL="http://localhost:${API_PORT}" NEXT_PUBLIC_COLLAB_URL="ws://localhost:${COLLAB_PORT}" \
   pnpm --filter @asciidocollab/web build
@@ -132,5 +136,6 @@ NEXT_PUBLIC_API_URL="http://localhost:${API_PORT}" NEXT_PUBLIC_COLLAB_URL="ws://
 until curl -sf "http://localhost:${WEB_PORT}" &>/dev/null; do sleep 1; done
 
 echo "STACK_READY api=http://localhost:${API_PORT} web=http://localhost:${WEB_PORT} collab=ws://localhost:${COLLAB_PORT}"
+echo "For the git specs: export ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT=${ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT} ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN=${ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN}"
 step "Stack up. Ctrl-C to tear down."
 wait

@@ -20,9 +20,7 @@
  * reconciliation is precise or whether it has been widened until nothing can fail. The corpus says
  * the two formats agree; only the pinning test says the agreement was worth anything.
  *
- * Stack-free, and it skips cleanly when the page-format engine has not been built, the way the
- * neighbouring suites do. A skipped run is not a passing run: if this reports skipped in a sweep that
- * was supposed to establish that the formats agree, the sweep did not establish it.
+ * Stack-free. It fails when the page-format engine has not been built.
  *
  * Run it with:
  *   pnpm --filter `@asciidocollab/web` exec playwright test cross-format-agreement \
@@ -30,6 +28,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { requirePrerequisite } from '../helpers/prerequisites';
 import { createParityEngine, type ParityEngine } from '../pdf-parity/harness/engine';
 import { renderOurs } from '../pdf-parity/harness/pipeline';
 import { nodeShims } from '../pdf-parity/harness/shims';
@@ -108,9 +107,9 @@ test.describe('cross-format agreement between the two preview formats', () => {
   let engine: ParityEngine;
 
   test.beforeAll(async () => {
-    test.skip(
-      !pageFormatEngineAvailable(),
-      `the page-format engine is not built at ${WASM_ENGINE_PATH}; build it (pnpm wasm) to enable this gate.`,
+    requirePrerequisite(
+      pageFormatEngineAvailable(),
+      `No page-format engine at ${WASM_ENGINE_PATH}; build it with \`pnpm wasm\`.`,
     );
     engine = await createParityEngine(WASM_ENGINE_PATH);
   });

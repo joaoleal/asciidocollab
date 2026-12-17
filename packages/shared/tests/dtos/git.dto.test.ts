@@ -211,7 +211,7 @@ describe('file git status', () => {
     expect(FILE_GIT_STATUSES).toEqual([
       'unchanged',
       'modified',
-      'staged',
+      'added',
       'renamed',
       'untracked',
       'removed',

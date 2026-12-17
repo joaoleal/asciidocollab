@@ -65,6 +65,19 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
+/** What the merge editor on screen holds. */
+const resultText = () =>
+  EditorView.findFromDOM(screen.getByRole('textbox', { name: /result/i }))?.state.doc.toString();
+/** The open editors, hidden ones included: what the user can still come back to. */
+const editors = () => screen.queryAllByRole('textbox', { name: /result/i, hidden: true });
+
+/** Leaves the page, and says whether the browser would ask first. */
+const leave = () => {
+  const event = new Event('beforeunload', { cancelable: true });
+  globalThis.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
 describe('ConflictPanel loading/empty/error states', () => {
   it('shows a loading state', () => {
     renderPanel({ loading: true, files: [] });
@@ -337,31 +350,6 @@ describe('ConflictPanel file list', () => {
     expect(details('two.adoc')).toBeInTheDocument();
     expect(await screen.findByRole('textbox', { name: /result/i })).toBeInTheDocument();
   });
-
-  it('asks before switching files with an unsaved merge, and keeps the work on Keep editing', async () => {
-    mockGetConflictStages.mockResolvedValue({ base: 'base\n', ours: 'ours\n', theirs: 'theirs\n', isBinary: false });
-    renderPanel({
-      files: [
-        { path: 'one.adoc', isBinary: false, resolved: false },
-        { path: 'two.adoc', isBinary: false, resolved: false },
-      ],
-    });
-    fireEvent.click(within(details('one.adoc')).getByRole('button', { name: /open merge editor/i }));
-    await screen.findByRole('textbox', { name: /result/i });
-    fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: /^use ours$/i }));
-
-    openFile('two.adoc');
-
-    expect(screen.getByText('Discard your unsaved merge of one.adoc?')).toBeInTheDocument();
-    expect(details('one.adoc')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /keep editing/i }));
-    expect(screen.queryByText(/discard your unsaved merge/i)).not.toBeInTheDocument();
-    expect(EditorView.findFromDOM(screen.getByRole('textbox', { name: /result/i }))?.state.doc.toString()).toBe('ours\n');
-
-    openFile('two.adoc');
-    fireEvent.click(screen.getByRole('button', { name: /discard and open two\.adoc/i }));
-    expect(details('two.adoc')).toBeInTheDocument();
-  });
 });
 
 describe('ConflictPanel taking a side from the keyboard', () => {
@@ -442,6 +430,97 @@ describe('ConflictPanel never throws merge work away unasked', () => {
     expect(resolve).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Discard and use theirs' }));
     expect(resolve).toHaveBeenCalledWith('one.adoc', 'theirs', undefined);
+  });
+
+  describe('with a merge half done in one of several files', () => {
+    const THREE: ConflictSummaryDto[] = [
+      { path: 'one.adoc', isBinary: false, resolved: false },
+      { path: 'two.adoc', isBinary: false, resolved: false },
+      { path: 'logo.png', isBinary: true, resolved: false },
+    ];
+
+    it('keeps it when another file is opened, without asking, and shows it again on the way back', async () => {
+      renderPanel({ files: THREE });
+      await startMerge('one.adoc');
+      const [editor] = editors();
+
+      openFile('two.adoc');
+      expect(details('two.adoc')).toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: 'Before you lose work' })).not.toBeInTheDocument();
+      await waitFor(() => expect(editors()).toHaveLength(2));
+
+      openFile('one.adoc');
+      expect(resultText()).toBe('ours\n');
+      // The same editor, not a new one with the same text: its undo history and place are kept as well.
+      expect(editors()).toEqual([editor]);
+    });
+
+    it('comes back to it in the merge editor from a file that has none', async () => {
+      renderPanel({ files: THREE });
+      await startMerge('one.adoc');
+      openFile('logo.png');
+      expect(within(details('logo.png')).getByText(/binary file/i)).toBeInTheDocument();
+
+      openFile('one.adoc');
+      expect(resultText()).toBe('ours\n');
+    });
+
+    it('says in the list which files hold an unsaved merge', async () => {
+      renderPanel({ files: THREE });
+      await startMerge('one.adoc');
+      openFile('two.adoc');
+      expect(within(fileList()).getByRole('treeitem', { name: /one\.adoc/ })).toHaveTextContent('unsaved merge');
+      expect(within(fileList()).getByRole('treeitem', { name: /two\.adoc/ })).not.toHaveTextContent('unsaved merge');
+    });
+
+    it('keeps it while another file is resolved and when the list cannot be re-read', async () => {
+      const { rerender } = renderPanel({ files: THREE });
+      await startMerge('one.adoc');
+      openFile('two.adoc');
+      takeWholeFile(details('two.adoc'), /^all theirs$/i);
+      await act(async () => {
+        rerender({ files: THREE.map((file) => ({ ...file, resolved: file.path === 'two.adoc' })), error: 'out of date' });
+      });
+
+      openFile('one.adoc');
+      expect(resultText()).toBe('ours\n');
+      expect(screen.getByRole('alert')).toHaveTextContent('out of date');
+    });
+
+    it('holds Complete and Decide later, naming the file, even while another one is open', async () => {
+      const { complete, onOpenChange } = renderPanel({ files: THREE.map((file) => ({ ...file, resolved: true })), allResolved: true });
+      await startMerge('one.adoc');
+      openFile('two.adoc');
+
+      for (const name of ['Complete', 'Decide later']) {
+        const button = screen.getByRole('button', { name });
+        expect(button).toBeDisabled();
+        fireEvent.click(button);
+      }
+      expect(complete).not.toHaveBeenCalled();
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+
+    it('says which merges an undo would throw away', async () => {
+      const { undo } = renderPanel({ files: THREE, sideLabels: PULL_LABELS });
+      fireEvent.click(within(details('one.adoc')).getByRole('button', { name: /open merge editor/i }));
+      await screen.findByRole('textbox', { name: /result/i });
+      fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: /^use yours$/i }));
+      openFile('two.adoc');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Undo pull' }));
+      expect(undo).not.toHaveBeenCalled();
+      expect(question()).toHaveTextContent('This throws away your unsaved merge of one.adoc.');
+    });
+
+    it('has the browser ask before the page is left, and only then', async () => {
+      const { unmount } = renderPanel({ files: THREE });
+      expect(leave()).toBe(false);
+      await startMerge('one.adoc');
+      expect(leave()).toBe(true);
+      unmount();
+      expect(leave()).toBe(false);
+    });
   });
 
   it('asks before replacing how a file was already resolved', () => {

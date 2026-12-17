@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { GIT_PROVIDERS, isGitProvider, type GitProvider } from '@asciidocollab/shared';
 import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
 
@@ -13,15 +13,19 @@ import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
  * too), or a plain push with the git CLI (`pushChangesTo` in `demo/teammate.ts`), which takes a
  * fraction of a second instead of some fifteen.
  *
- * ## Requires a real remote (env-gated, SKIPS rather than fails without it)
- * A handful of these specs (import, connect/initialize, pull, conflicts) need an actual git remote
- * reachable over the network — there is no in-process fake for "a git server" the way there is for
- * this app's own API. Point the suite at one with:
+ * ## The remote
+ * The specs use the local git remote that every stack starts (`scripts/dev-git-remote.mjs`: the e2e
+ * stacks, CI and `scripts/dev.sh`), found through `ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT`/`_TOKEN`, with
+ * `scripts/dev.sh`'s values as the default. It serves the seeded `handbook.git` and creates any other
+ * repository on first contact. No spec skips: without a remote they fail.
  *
- *   - `GIT_E2E_REMOTE_URL`      — an `https://` (or `git@`) URL of a REAL, reachable, and — for the
- *                                 tests that push to it — WRITABLE repository the token below can
- *                                 authenticate against. Use a disposable/test-only repository.
- *   - `GIT_E2E_REMOTE_TOKEN`    — a personal access token (or equivalent) with push access to it.
+ * To run them against a real provider instead, use a disposable repository and set:
+ *
+ *   - `GIT_E2E_REMOTE_URL`      — an `https://` (or `git@`) URL of a non-empty, writable repository.
+ *   - `GIT_E2E_REMOTE_TOKEN`    — a token with push access to it.
+ *   - `GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE` — a URL containing `{name}` on a host that creates a
+ *                                 repository on first push; every test that INITIALIZES gets its
+ *                                 own empty repository from it (see {@link requireEmptyRemote}).
  *   - `GIT_E2E_REMOTE_PROVIDER` — optional; one of `github` | `gitlab` | `bitbucket` (Bitbucket
  *                                 Cloud) | `bitbucket-datacenter`. Defaults to `github`; any other
  *                                 value fails the run rather than silently testing GitHub.
@@ -29,106 +33,64 @@ import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
  *                                 one (a Bitbucket Data Center PERSONAL HTTP access token). Leave
  *                                 unset for a Data Center project/repository token. Ignored for
  *                                 every other provider, whose forms have no such field.
- *   - `GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE` — a URL containing `{name}` on a host that creates a
- *                                 repository on first push; every test that INITIALIZES gets its
- *                                 own empty repository from it (see {@link requireEmptyRemote}).
- *
- * Against the local development remote (`scripts/dev-git-remote.mjs`, started by `scripts/dev.sh`):
- * seed one non-empty repository for `GIT_E2E_REMOTE_URL` (the import specs clone it), e.g.
- * `GIT_E2E_REMOTE_URL=http://127.0.0.1:4020/handbook.git`, `GIT_E2E_REMOTE_TOKEN=dev-git-token`,
- * `GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE=http://127.0.0.1:4020/{name}.git`.
- *
- * When either of the first two is unset, `requireRemote()` calls `test.skip(...)` — the affected
- * tests are reported SKIPPED, not failed, so the suite stays green in any environment (like this
- * one) that has no remote wired up, and starts actually exercising the flows the moment CI (or a
- * developer) provides one.
- *
- * `git-branches.spec.ts`'s local-branch-only assertions and the initialize spec's form-validation
- * test do not call `requireRemote()` — see each spec for which of its tests need a remote.
  */
 
 // ─── Test remote config ──────────────────────────────────────────────────────────────────────────
 
-/** The env-derived test remote config a spec needs before it can drive an import/connect/pull/etc. */
+/** The remote a spec imports from, connects to or publishes into. */
 export interface GitTestRemoteConfig {
-  /** Whether both `GIT_E2E_REMOTE_URL` and `GIT_E2E_REMOTE_TOKEN` are set. */
-  readonly configured: boolean;
-  /** The remote repository's URL. Empty string when not configured. */
+  /** The remote repository's URL. */
   readonly remoteUrl: string;
-  /** The plaintext token to authenticate with. Empty string when not configured. */
+  /** The plaintext token to authenticate with. */
   readonly token: string;
-  /** The git hosting provider the remote lives on. Defaults to `'github'`. */
+  /** The git hosting provider to pick for it. */
   readonly provider: GitProvider;
   /** The account username typed for a provider that takes one; empty string when unset. */
   readonly accountUsername: string;
 }
 
-/**
- * Reads the test remote's config straight from the environment; never caches.
- *
- * @returns The remote, token, provider and account username the specs should use.
- * @throws {Error} When `GIT_E2E_REMOTE_PROVIDER` names no supported provider.
- */
-export function getGitTestRemoteConfig(): GitTestRemoteConfig {
-  const remoteUrl = process.env.GIT_E2E_REMOTE_URL ?? '';
-  const token = process.env.GIT_E2E_REMOTE_TOKEN ?? '';
-  const providerName = process.env.GIT_E2E_REMOTE_PROVIDER ?? 'github';
-  if (!isGitProvider(providerName)) {
-    throw new Error(`GIT_E2E_REMOTE_PROVIDER must be one of ${GIT_PROVIDERS.join(', ')}; got "${providerName}".`);
-  }
-  const accountUsername = process.env.GIT_E2E_REMOTE_ACCOUNT_USERNAME ?? '';
-  return {
-    configured: remoteUrl.length > 0 && token.length > 0,
-    remoteUrl,
-    token,
-    provider: providerName,
-    accountUsername,
-  };
-}
+/** The local git remote's address. */
+const LOCAL_REMOTE = `http://127.0.0.1:${process.env.ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT ?? '4020'}`;
+const LOCAL_REMOTE_TOKEN = process.env.ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN ?? 'dev-git-token';
 
 /**
- * Guards a test (or a step within one) on a configured test remote being available: skips the
- * CURRENTLY RUNNING test (reported as SKIPPED, not failed) when `GIT_E2E_REMOTE_URL`/
- * `GIT_E2E_REMOTE_TOKEN` are not both set, and otherwise returns the resolved config. Call this
- * first thing inside a `test(...)` body (or a `beforeEach`) — `test.skip` only has an effect while
- * a test is actually running.
+ * A repository that already has content, for the specs that import or connect to one.
+ *
+ * @returns The local remote's seeded repository, or the one `GIT_E2E_REMOTE_URL` names.
+ * @throws {Error} When `GIT_E2E_REMOTE_PROVIDER` names no supported provider, or the token of a remote
+ *   named through `GIT_E2E_REMOTE_URL` is missing.
  */
 export function requireRemote(): GitTestRemoteConfig {
-  const config = getGitTestRemoteConfig();
-  test.skip(
-    !config.configured,
-    'Requires a real, reachable, writable test git remote: set GIT_E2E_REMOTE_URL and ' +
-      'GIT_E2E_REMOTE_TOKEN (and optionally GIT_E2E_REMOTE_PROVIDER) to run this test.',
-  );
-  return config;
+  const provider = process.env.GIT_E2E_REMOTE_PROVIDER ?? 'github';
+  if (!isGitProvider(provider)) {
+    throw new Error(`GIT_E2E_REMOTE_PROVIDER must be one of ${GIT_PROVIDERS.join(', ')}; got "${provider}".`);
+  }
+  const accountUsername = process.env.GIT_E2E_REMOTE_ACCOUNT_USERNAME ?? '';
+  const remoteUrl = process.env.GIT_E2E_REMOTE_URL;
+  if (!remoteUrl) return { remoteUrl: `${LOCAL_REMOTE}/handbook.git`, token: LOCAL_REMOTE_TOKEN, provider, accountUsername };
+  const token = process.env.GIT_E2E_REMOTE_TOKEN;
+  if (!token) throw new Error('GIT_E2E_REMOTE_URL needs GIT_E2E_REMOTE_TOKEN, a token with push access to it.');
+  return { remoteUrl, token, provider, accountUsername };
 }
 
 /**
- * Resolves the remote a test PUBLISHES a project into. "Initialize & publish" only ever accepts an
- * EMPTY repository — a remote that already has commits is refused, so it cannot overwrite someone's
- * history — which means every test that initializes needs a repository nobody has pushed to yet, not
- * the shared `GIT_E2E_REMOTE_URL` (which must stay non-empty for the import specs to clone).
- *
- * `GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE` provides them: a URL containing `{name}`, on a host that
- * creates a repository on its first push (the local development remote, `scripts/dev-git-remote.mjs`,
- * e.g. `http://127.0.0.1:4020/{name}.git`; GitLab's push-to-create). Each call substitutes a name
- * unique to the call. The token and provider are `GIT_E2E_REMOTE_TOKEN`/`GIT_E2E_REMOTE_PROVIDER`.
- *
- * Skips exactly when {@link requireRemote} does. With a remote configured but no template it FAILS
- * the test, naming the missing variable: such a test could never pass against one shared repository.
+ * The remote a test PUBLISHES a project into. "Initialize & publish" only ever accepts an EMPTY
+ * repository — a remote that already has commits is refused, so it cannot overwrite someone's
+ * history — so each call names a repository nobody has pushed to yet.
  *
  * @param label - Short, URL-safe prefix for the repository name, naming the test that owns it.
  * @returns The remote config pointing at a fresh, empty repository.
- * @throws {Error} When a remote is configured but `GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE` is not.
+ * @throws {Error} When `GIT_E2E_REMOTE_URL` is set but `GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE` is not.
  */
 export function requireEmptyRemote(label: string): GitTestRemoteConfig {
   const config = requireRemote();
-  const template = process.env.GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE ?? '';
+  const template = process.env.GIT_E2E_REMOTE_URL
+    ? (process.env.GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE ?? '')
+    : `${LOCAL_REMOTE}/{name}.git`;
   if (!template.includes('{name}')) {
     throw new Error(
       'Initialize & publish needs an empty repository per test: set GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE to a ' +
-        'URL containing {name} on a host that creates repositories on first push ' +
-        '(e.g. http://127.0.0.1:4020/{name}.git for scripts/dev-git-remote.mjs).',
+        'URL containing {name} on a host that creates repositories on first push.',
     );
   }
   const name = `${label}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;

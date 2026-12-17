@@ -75,7 +75,7 @@ describe('CHANGE_KIND_STYLES', () => {
     expect(CHANGE_KIND_STYLES.deleted.letter).toBe('D');
     expect(CHANGE_KIND_STYLES.renamed.letter).toBe('R');
     expect(CHANGE_KIND_STYLES.copied.letter).toBe('C');
-    expect(CHANGE_KIND_STYLES.untracked.letter).toBe('U');
+    expect(CHANGE_KIND_STYLES.untracked.letter).toBe('N');
   });
 
   test('colours come from design tokens only', () => {

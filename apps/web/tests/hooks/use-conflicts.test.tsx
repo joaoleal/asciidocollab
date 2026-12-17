@@ -152,6 +152,62 @@ describe('useConflicts loading', () => {
 // not once at mount: the editor usually mounts against a healthy repository (`getConflicts` 404s and
 // the list settles empty) long before the pull that pauses on conflicts even starts. Loading only at
 // mount left a panel opened after that pull showing "No conflicting files." with Complete disabled.
+/** The hook with its list on screen. */
+async function loaded() {
+  mockGetConflicts.mockResolvedValueOnce(LIST);
+  const rendered = renderHook(() => useConflicts('proj1', jest.fn()));
+  await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+  return rendered;
+}
+
+describe('useConflicts re-reading the list', () => {
+  it('keeps the list on screen while it is read again, so open merge editors stay', async () => {
+    const { result } = await loaded();
+    let answer!: (value: ConflictListDto) => void;
+    mockGetConflicts.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+
+    let refetched!: Promise<void>;
+    act(() => {
+      refetched = result.current.refetch();
+    });
+    expect(result.current.loading).toBe(false);
+    expect(result.current.files).toEqual(LIST.files);
+
+    const updated = { ...LIST, files: [{ path: 'a.adoc', isBinary: false, resolved: true }] };
+    await act(async () => {
+      answer(updated);
+      await refetched;
+    });
+    expect(result.current.files).toEqual(updated.files);
+  });
+
+  it.each([
+    ['an HTTP error', new ApiError(500, 'INTERNAL_ERROR', 'boom')],
+    ['a network failure', new Error('network down')],
+  ])('keeps the list and says it may be out of date after %s', async (_name, failure) => {
+    const { result } = await loaded();
+    mockGetConflicts.mockRejectedValueOnce(failure);
+
+    await act(() => result.current.refetch());
+
+    expect(result.current.files).toEqual(LIST.files);
+    expect(result.current.operationId).toBe('op1');
+    expect(result.current.error).toMatch(/may be out of date/);
+    expect(result.current.loading).toBe(false);
+  });
+
+  it('clears the list without an error once nothing is paused any more', async () => {
+    const { result } = await loaded();
+    mockGetConflicts.mockRejectedValueOnce(new ApiError(404, 'NOT_FOUND', 'no conflicts'));
+
+    await act(() => result.current.refetch());
+
+    expect(result.current.files).toEqual([]);
+    expect(result.current.operationId).toBeNull();
+    expect(result.current.error).toBeNull();
+  });
+});
+
 describe('useConflicts enabled gating', () => {
   it('does not fetch while disabled, and does not sit in loading either', async () => {
     mockGetConflicts.mockResolvedValue(LIST);

@@ -1,10 +1,19 @@
 import { test, expect } from '@playwright/test';
-import { isConfigured, TEST_USER } from './helpers/test-user';
+import { ensureTestUser, isConfigured, TEST_USER } from './helpers/test-user';
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
 test.describe('First-run setup flow', () => {
-  test('empty database → visit / → redirect to /register → fill form → land on /dashboard', async ({ page }) => {
+  test('the first visitor registers the administrator and lands on /dashboard', async ({ page }) => {
+    // The gate and CI start on an empty database and say so, so there the registration itself runs.
+    // A development stack may have its users already, and then a visitor must be asked to sign in.
     const configured = await isConfigured();
-    test.skip(configured, 'System already configured — first-run flow cannot be tested on a non-empty database');
+    if (process.env.E2E_FRESH_DATABASE === '1') expect(configured, 'the database is empty').toBe(false);
+    if (configured) {
+      await page.goto('/');
+      await expect(page).toHaveURL(/\/login/);
+      return;
+    }
 
     await page.goto('/');
     await expect(page).toHaveURL(/\/register/);
@@ -19,11 +28,14 @@ test.describe('First-run setup flow', () => {
     await expect(page).toHaveURL(/\/dashboard/);
   });
 
-  test('after setup, visiting /register redirects to /login', async ({ page }) => {
-    const configured = await isConfigured();
-    test.skip(!configured, 'System not yet configured — register page should still be accessible');
+  test('after setup, /register sends visitors to /login unless an administrator opened registration', async ({ page }) => {
+    await ensureTestUser();
+    const response = await page.request.get(`${API_URL}/auth/open-registration-status`);
+    const { openRegistration }: { openRegistration: boolean } = await response.json();
+    if (process.env.E2E_FRESH_DATABASE === '1') expect(openRegistration, 'registration starts closed').toBe(false);
 
     await page.goto('/register');
-    await expect(page).toHaveURL(/\/login/);
+    await expect(page).toHaveURL(openRegistration ? /\/register/ : /\/login/);
+    await expect(page.getByRole('form', { name: 'Register' })).toBeVisible({ visible: openRegistration });
   });
 });

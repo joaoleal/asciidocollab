@@ -6,13 +6,13 @@ import { FILE_STATUS_STYLES, type ChangeKindStyle } from '@/components/git/pendi
 import type { FileTreeNode } from './types';
 
 /**
- * How each status is drawn: the letters and colours of the git dialogs' file lists, so a file reads the
- * same in both. `staged` has no counterpart there. Unchanged files, which is most of them, stay plain.
+ * How each status is drawn: the colours of the git dialogs' file lists, so a file reads the same in
+ * both. Unchanged files, which is most of them, stay plain.
  */
 const TREE_STATUS_STYLES: Readonly<Record<FileGitStatus, ChangeKindStyle | null>> = {
   unchanged: null,
   modified: FILE_STATUS_STYLES.modified,
-  staged: { letter: 'S', label: 'Staged', className: FILE_STATUS_STYLES.added.className },
+  added: FILE_STATUS_STYLES.added,
   renamed: FILE_STATUS_STYLES.renamed,
   untracked: FILE_STATUS_STYLES.untracked,
   removed: FILE_STATUS_STYLES.deleted,
@@ -21,7 +21,7 @@ const TREE_STATUS_STYLES: Readonly<Record<FileGitStatus, ChangeKindStyle | null>
 };
 
 /**
- * Looks up a status's letter, name and text colour. The row's name takes the colour too.
+ * Looks up a status's name and text colour, which the row's name takes.
  *
  * @param status - The file's status, or a folder's rolled-up one.
  * @returns The style, or null for `'unchanged'`.
@@ -33,9 +33,9 @@ export function gitStatusStyle(status: FileGitStatus): ChangeKindStyle | null {
 /**
  * Descendant-file statuses that mean a folder gets a roll-up badge, most urgent first. A folder shows
  * whichever of these is present among its descendants, in this order — e.g. one conflicted file
- * outranks any number of merely-staged ones. `ignored` is not a change, so it never rolls up.
+ * outranks any number of new ones. `ignored` is not a change, so it never rolls up.
  */
-const FOLDER_ROLLUP_PRECEDENCE: readonly FileGitStatus[] = ['conflicted', 'removed', 'modified', 'renamed', 'untracked', 'staged'];
+const FOLDER_ROLLUP_PRECEDENCE: readonly FileGitStatus[] = ['conflicted', 'removed', 'modified', 'renamed', 'untracked', 'added'];
 
 /**
  * Aggregates a folder's descendant FILE statuses (recursively, at any depth) into the single status
@@ -76,15 +76,16 @@ export interface GitStatusBadgeProperties {
 }
 
 /**
- * Marks a row with its git status: a file with the status's letter, as in the git dialogs, and a folder
- * holding changes with a dot. Renders nothing for an unchanged status. The mark carries information, so
- * it has an accessible name and a tooltip.
+ * Marks a row with its git status: a conflicting file with "!", and a folder holding changes with a dot.
+ * For any other file the colour of its name is the only thing drawn, which keeps the tree quiet; the
+ * status is still named for assistive technology. Renders nothing for an unchanged status.
  */
 export function GitStatusBadge({ status, rollup = false }: GitStatusBadgeProperties): React.JSX.Element | null {
   const style = gitStatusStyle(status);
   if (!style) return null;
 
   const label = rollup ? `Contains changes: ${style.label}` : style.label;
+  if (!rollup && status !== 'conflicted') return <span role="img" aria-label={label} className="w-0 shrink-0" />;
 
   return (
     <span

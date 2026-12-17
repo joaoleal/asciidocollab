@@ -24,7 +24,7 @@ class MissingDatabaseUrlError extends Error {
         'string once meant pointing a destructive schema command at a real local ' +
         'database. Export ASCIIDOCOLLAB_DATABASE_URL with the database you intend ' +
         'to change (see .env.example), or run the command through the script that ' +
-        'owns its stack: scripts/dev.sh, scripts/ci/e2e-local.sh, scripts/ci/e2e.sh.',
+        'owns its stack: scripts/dev.sh, scripts/ci/e2e-local.sh.',
     );
     this.name = 'MissingDatabaseUrlError';
   }

@@ -33,6 +33,7 @@
     "generate:rouge-palette": "node scripts/generate-rouge-palette.mjs",
     "check:rouge-palette": "node scripts/generate-rouge-palette.mjs --check",
     "test": "jest",
+    "test:engine": "jest --config jest.engine.config.cjs",
     "test:ci": "jest --coverage --coverageReporters=text lcov",
     "test:integration": "node tests/integration/engine-smoke.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.eslint.json"

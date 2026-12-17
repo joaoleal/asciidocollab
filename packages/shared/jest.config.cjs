@@ -3,6 +3,8 @@ const config = {
   preset: 'ts-jest',
   testEnvironment: 'node',
   testMatch: ['**/tests/**/*.test.ts'],
+  // The tests that need the vendored gem: jest.gem.config.cjs.
+  testPathIgnorePatterns: ['/node_modules/', '\\.gem\\.test\\.ts$'],
   // Order the wall-clock performance suites (tests/print-appearance) first so they run on a clean
   // heap; see jest-perf-first-sequencer.cjs. The gate runs this package with --runInBand for the
   // same reason (scripts/ci/unit.sh), which CI shares as its single source of truth.

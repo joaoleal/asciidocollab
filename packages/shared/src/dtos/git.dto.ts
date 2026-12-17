@@ -492,7 +492,7 @@ export interface BlameDto {
 export type FileGitStatus =
   | 'unchanged'
   | 'modified'
-  | 'staged'
+  | 'added'
   | 'renamed'
   | 'untracked'
   | 'removed'
@@ -503,7 +503,7 @@ export type FileGitStatus =
 export const FILE_GIT_STATUSES: readonly FileGitStatus[] = [
   'unchanged',
   'modified',
-  'staged',
+  'added',
   'renamed',
   'untracked',
   'removed',

@@ -616,7 +616,7 @@ describe('FileTreeNode — Download as ZIP (root project node)', () => {
         statusByFileNodeId={{ 'file-1': 'unchanged' }}
       />,
     );
-    expect(screen.queryByRole('img', { name: /modified|staged|untracked|removed|conflicted/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /modified|added|new|deleted|conflicted/i })).not.toBeInTheDocument();
   });
 
   it('renders no git status badge for a file missing from the status map', () => {
@@ -632,7 +632,7 @@ describe('FileTreeNode — Download as ZIP (root project node)', () => {
         statusByFileNodeId={{}}
       />,
     );
-    expect(screen.queryByRole('img', { name: /modified|staged|untracked|removed|conflicted/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /modified|added|new|deleted|conflicted/i })).not.toBeInTheDocument();
   });
 
   it('renders no git status badge for a folder node, even if the status map carries its id', () => {
@@ -653,7 +653,7 @@ describe('FileTreeNode — Download as ZIP (root project node)', () => {
 
   it.each([
     ['modified', 'Modified', FILE_STATUS_STYLES.modified.className],
-    ['untracked', 'Untracked', FILE_STATUS_STYLES.untracked.className],
+    ['untracked', 'New', FILE_STATUS_STYLES.untracked.className],
     ['ignored', 'Ignored', FILE_STATUS_STYLES.ignored.className],
   ] as const)('draws the name of a file that is %s in the colour the git dialogs use', (status, label, className) => {
     render(
@@ -669,7 +669,8 @@ describe('FileTreeNode — Download as ZIP (root project node)', () => {
       />,
     );
     expect(screen.getByText(fileNode.name)).toHaveClass(className);
-    expect(screen.getByRole('img', { name: label })).toHaveClass(className);
+    expect(screen.getByRole('img', { name: label })).toBeInTheDocument();
+    expect(screen.getByText(fileNode.name)).toHaveAttribute('title', `${fileNode.name} (${label.toLowerCase()})`);
   });
 
   it('marks a folder git ignores as a whole, and one with changes in the colour of its most urgent change', () => {
@@ -745,10 +746,10 @@ describe('FileTreeNode — Download as ZIP (root project node)', () => {
         onContextMenu={jest.fn()}
         isExpanded
         onToggle={jest.fn()}
-        statusByFileNodeId={{ 'file-1': 'staged' }}
+        statusByFileNodeId={{ 'file-1': 'added' }}
       />,
     );
-    expect(screen.getByRole('img', { name: 'Staged' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Added' })).toBeInTheDocument();
   });
 
   it('expands a nested child folder according to expandedState', () => {

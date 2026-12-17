@@ -12,6 +12,7 @@ describe('gitStatusStyle', () => {
     ['modified', 'modified'],
     ['renamed', 'renamed'],
     ['untracked', 'untracked'],
+    ['added', 'added'],
     ['removed', 'deleted'],
     ['conflicted', 'conflicted'],
     ['ignored', 'ignored'],
@@ -19,11 +20,10 @@ describe('gitStatusStyle', () => {
     expect(gitStatusStyle(status)).toBe(FILE_STATUS_STYLES[kind]);
   });
 
-  test('staged has a letter of its own', () => {
-    const letters = Object.values(FILE_STATUS_STYLES).map(({ letter }) => letter);
-    const staged = gitStatusStyle('staged');
-    expect(staged?.label).toBe('Staged');
-    expect(letters).not.toContain(staged?.letter);
+  test('a new file is green whether or not git was told about it, and a changed one is blue', () => {
+    expect(gitStatusStyle('untracked')?.className).toContain('--success');
+    expect(gitStatusStyle('added')?.className).toContain('--success');
+    expect(gitStatusStyle('modified')?.className).toContain('--info');
   });
 });
 
@@ -33,17 +33,25 @@ describe('GitStatusBadge', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  test('renders the letter with an accessible name (not aria-hidden) for a modified file', () => {
-    render(<GitStatusBadge status="modified" />);
-    const badge = screen.getByRole('img', { name: 'Modified' });
+  test.each([
+    ['modified', 'Modified'],
+    ['renamed', 'Renamed'],
+    ['untracked', 'New'],
+    ['added', 'Added'],
+    ['removed', 'Deleted'],
+    ['ignored', 'Ignored'],
+  ] as const)('names a file that is %s for assistive technology, without drawing a letter', (status, label) => {
+    render(<GitStatusBadge status={status} />);
+    const badge = screen.getByRole('img', { name: label });
     expect(badge).not.toHaveAttribute('aria-hidden');
-    expect(badge).toHaveAttribute('title', 'Modified');
-    expect(badge).toHaveTextContent('M');
+    expect(badge).toBeEmptyDOMElement();
   });
 
-  test('renders an accessible name for a conflicted file', () => {
+  test('marks a conflicted file with "!"', () => {
     render(<GitStatusBadge status="conflicted" />);
-    expect(screen.getByRole('img', { name: 'Conflicted' })).toBeInTheDocument();
+    const badge = screen.getByRole('img', { name: 'Conflicted' });
+    expect(badge).toHaveTextContent('!');
+    expect(badge).toHaveAttribute('title', 'Conflicted');
   });
 
   test('renders a roll-up label when rollup is set, distinguishing it from a direct-file badge', () => {
@@ -83,17 +91,17 @@ describe('rollUpFolderStatus', () => {
 
   test('picks up a status from a deeply-nested descendant file', () => {
     const tree = folder('src', [folder('mid', [folder('deep', [file('a')])])]);
-    expect(rollUpFolderStatus(tree, { a: 'staged' })).toBe('staged');
+    expect(rollUpFolderStatus(tree, { a: 'added' })).toBe('added');
   });
 
   test.each([
-    [['staged', 'untracked'], 'untracked'],
+    [['added', 'untracked'], 'untracked'],
     [['untracked', 'renamed'], 'renamed'],
     [['renamed', 'modified'], 'modified'],
     [['untracked', 'modified'], 'modified'],
     [['modified', 'removed'], 'removed'],
     [['removed', 'conflicted'], 'conflicted'],
-    [['staged', 'conflicted', 'modified'], 'conflicted'],
+    [['added', 'conflicted', 'modified'], 'conflicted'],
   ] as const)('picks the highest-precedence status among %j → %s', (statuses, expected) => {
     const files = statuses.map((status, index) => file(`f${index}`));
     const tree = folder('src', files);

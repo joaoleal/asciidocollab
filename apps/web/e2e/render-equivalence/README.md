@@ -35,10 +35,7 @@ The division of labour that matters:
   pass both before and after a change that moved something its normalisation happens to cover.
 - **The page-format parity suite is evidence about the *other* path**, retained so that changes here
   can be shown not to have disturbed it. It is not, and never was, a gate on this one. It has to be
-  re-run after *any* change to page-format rendering, not just once — and a **skipped run is not a
-  passing run**: `scripts/ci/gate.sh` reports the PDF-parity job as `SKIPPED` when poppler-utils or the
-  built wasm engine are absent, so a green `pnpm gate` can have compared nothing. Provision the
-  prerequisites or invoke `scripts/ci/pdf-parity.sh` directly, which refuses to skip.
+  re-run after *any* change to page-format rendering, not just once.
 
 ### Why the page-format parity suite cannot serve
 
@@ -109,10 +106,10 @@ harness/reference-render.rb
 harness/reference-build.ts     builds and runs the oracle, and holds the named normalisation passes
 harness/cross-format.ts        reduces both preview formats to the three dimensions they can both
                                express, and holds the named reconciliations between them
-capture-previous-engine.spec.ts  the one-shot capture tool (not a check — self-skips by default)
+capture-previous-engine.tool.ts  the one-shot capture tool (not a check, and no part of the suite)
 web-format-equivalence.spec.ts   the previous-engine regression gate
-web-format-reference.spec.ts     the canonical reference build (needs docker; self-skips without it)
-cross-format-agreement.spec.ts   web format vs page format (needs the built wasm engine; self-skips
+web-format-reference.spec.ts     the canonical reference build (needs docker, fails without it)
+cross-format-agreement.spec.ts   web format vs page format (needs the built wasm engine, fails
                                  without it)
 ```
 
@@ -127,7 +124,7 @@ conditionals, an include tree with `leveloffset`, diagram and stem blocks, and i
 ## Running the gates
 
 All of them use the standalone config `apps/web/playwright.render-equivalence.config.ts`, which needs
-no running stack. Two have a prerequisite of their own and skip cleanly without it: the canonical
+no running stack. Two have a prerequisite of their own and fail without it: the canonical
 reference build needs Docker, and cross-format agreement needs the built page-format engine
 (`pnpm wasm`). It needs no poppler, unlike the page-format parity suite — it reads the PDF with
 `pdfjs-dist`, which is already this app's PDF reader. From the repository root:
@@ -153,11 +150,11 @@ The page-format parity suite lives elsewhere and has its own config and prerequi
 and a built wasm engine, `pnpm wasm`):
 
 ```bash
-scripts/ci/pdf-parity.sh          # fails rather than skipping when a prerequisite is missing
+scripts/ci/pdf-parity.sh          # fails when a prerequisite is missing
 ```
 
 Each gate also has a package script: `render-equivalence:regression`, `render-equivalence:reference`,
-`render-equivalence:cross-format`, `render-equivalence:capture`.
+`render-equivalence:cross-format`.
 
 ---
 
@@ -166,13 +163,13 @@ Each gate also has a package script: `render-equivalence:regression`, `render-eq
 `fixtures/previous-engine/*.html` is the entire basis of the regression gate, and it records how the
 engine behaved **before** it was changed. There is exactly one moment when that output is available.
 
-The capture is a dev tool, not a check. It is gated twice so it cannot happen by accident:
+The capture is a dev tool, not a check. Two things keep it from happening by accident:
 
-1. `capture-previous-engine.spec.ts` skips unless `CAPTURE_PREVIOUS_ENGINE=1`;
-2. `writeFixture` **refuses to overwrite an existing fixture**, even with the gate open.
+1. no suite contains it: `capture-previous-engine.tool.ts` runs only through its own script;
+2. `writeFixture` **refuses to overwrite an existing fixture**, even then.
 
 ```bash
-pnpm --filter @asciidocollab/web render-equivalence:capture
+pnpm --filter @asciidocollab/web tool:capture-previous-engine
 ```
 
 The second gate is the important one. A re-capture after the engine changed would replace the

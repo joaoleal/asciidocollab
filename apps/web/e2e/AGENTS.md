@@ -1,7 +1,12 @@
 # E2E specs (`apps/web/e2e`)
 
 How to run the suite (isolated stack, the machine-wide lock, local gotchas) is in the `quality-gate`
-skill (`.claude/skills/quality-gate/SKILL.md`). The gate skips the git specs; the skill says how to run them.
+skill (`.claude/skills/quality-gate/SKILL.md`).
+
+**No spec skips.** Every stack starts what the specs need, the git worker and a local git remote included
+(`helpers/git.ts` finds the remote). Something a run cannot be given (the wasm engine, poppler) is asked for with
+`requirePrerequisite` (`helpers/prerequisites.ts`), which fails the test. A tool that checks nothing (measuring,
+capturing, emptying a stack) is a `*.tool.ts`, run by its `tool:*` script.
 
 **One account, three workers — editor preferences are shared state.** Every spec signs in as the same
 test administrator (`ensureTestUser`), so the preferences the API stores on that account

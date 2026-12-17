@@ -18,7 +18,7 @@
  *                  and cannot read WOFF2 at all. See buildFromReferenceBuild's note below.
  *
  * The math + diagrams shim SVGs need a browser (mermaid/MathJax), so their rewritten project (root doc
- * + placed `.gen/*.svg`) is produced once by emit-reference-inputs.spec.ts and committed under the
+ * + placed `.gen/*.svg`) is produced once by emit-reference-inputs.tool.ts and committed under the
  * fixture's `reference-build/`. This tool renders code + citations directly, and re-renders math +
  * diagrams + theme-fonts-woff2 from that committed `reference-build/` (no browser needed).
  *
@@ -125,7 +125,7 @@ function buildFromReferenceBuild(fixtureName) {
   const dir = join(FIXTURES, fixtureName);
   const buildDir = join(dir, 'reference-build');
   if (!existsSync(join(buildDir, 'main.adoc'))) {
-    console.log(`${fixtureName}: SKIPPED (no reference-build/ — run emit-reference-inputs.spec.ts with PARITY_EMIT=1)`);
+    console.log(`${fixtureName}: SKIPPED (no reference-build/ — run the web package's tool:emit-references script)`);
     return;
   }
   const work = freshWorkDir();

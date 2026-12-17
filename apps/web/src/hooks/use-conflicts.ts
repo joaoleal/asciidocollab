@@ -154,7 +154,7 @@ export function useConflicts(
   const loadSeq = useRef(0);
 
   const load = useCallback(
-    async (active: () => boolean) => {
+    async (active: () => boolean, options: { keepList: boolean }) => {
       const seq = ++loadSeq.current;
       const isCurrent = () => active() && seq === loadSeq.current;
       // Nothing is showing the list yet: don't fetch, and don't leave the panel stuck in `loading`
@@ -163,7 +163,8 @@ export function useConflicts(
         if (isCurrent()) setLoading(false);
         return;
       }
-      setLoading(true);
+      // A re-read leaves the list on screen: taking it away would take the merge editors open in it too.
+      if (!options.keepList) setLoading(true);
       setError(null);
       try {
         const result = await getConflicts(projectId);
@@ -177,11 +178,16 @@ export function useConflicts(
         setFiles(Array.isArray(result.files) ? result.files : []);
       } catch (error_) {
         if (!isCurrent()) return;
+        const nothingPaused = error_ instanceof ApiError && NOT_CONNECTED_STATUSES.has(error_.status);
+        if (options.keepList && !nothingPaused) {
+          setError("Couldn't re-read the list of conflicts, so it may be out of date.");
+          return;
+        }
         setOperationId(null);
         setOperationKind(null);
         setTargetBranch(null);
         setFiles([]);
-        if (error_ instanceof ApiError && NOT_CONNECTED_STATUSES.has(error_.status)) {
+        if (nothingPaused) {
           // No conflicts awaiting resolution: not an error — the panel simply has nothing to show.
         } else {
           setError('Failed to load conflicts.');
@@ -197,13 +203,13 @@ export function useConflicts(
   // mount-time load of a then-healthy repository is never the one the panel ends up showing.
   useEffect(() => {
     let active = true;
-    void load(() => active);
+    void load(() => active, { keepList: false });
     return () => {
       active = false;
     };
   }, [load]);
 
-  const refetch = useCallback(() => load(() => true), [load]);
+  const refetch = useCallback(() => load(() => true, { keepList: true }), [load]);
 
   const resolve = useCallback(
     async (path: string, resolution: ConflictResolution, merged?: MergedByHand) => {

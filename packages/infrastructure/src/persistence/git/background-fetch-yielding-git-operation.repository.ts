@@ -32,6 +32,8 @@ export interface BackgroundFetchYieldingOptions {
    * the project's guard lease being held by someone with no row to show for it yet: the background
    * refresher inserting its `FETCH` (its `enqueue` holds the lease across the insert), or another
    * short synchronous action. Both let go within moments; a longer hold is a real reason to refuse.
+   * Counted from when that state is first seen, so time spent waiting for a `FETCH` does not use it
+   * up. Also how long a `FETCH` may sit in the queue before it is withdrawn, counted from the start.
    * Default 2000 ms, capped by `maxWaitMs`.
    */
   leaseGraceMs?: number;
@@ -63,6 +65,16 @@ const DEFAULT_LEASE_GRACE_MS = 2000;
 
 /** What a refused caller should do next: try again at once, or let the refusal stand. */
 type YieldDecision = 'retry' | 'refuse';
+
+/** How far one caller's wait has come. */
+interface YieldWait {
+  /** When the whole wait ends. */
+  readonly overall: number;
+  /** When a `FETCH` no worker has started yet is withdrawn rather than waited for. */
+  readonly withdrawQueuedFrom: number;
+  /** When a refusal with nothing visible stands; null while the last refusal had a visible cause. */
+  unseenHolderUntil: number | null;
+}
 
 /**
  * A {@link GitOperationRepository} decorator that makes a member's git action wait for a background
@@ -123,13 +135,13 @@ export class BackgroundFetchYieldingGitOperationRepository implements GitOperati
    */
   async enqueue(input: EnqueueGitOperationInput): Promise<GitOperation> {
     if (input.kind === 'FETCH') return this.inner.enqueue(input);
-    const deadlines = this.deadlines();
+    const wait = this.startWait();
     for (;;) {
       try {
         return await this.inner.enqueue(input);
       } catch (error) {
         if (!(error instanceof GitOperationInProgressError)) throw error;
-        if ((await this.afterRefusal(input.projectId, deadlines)) === 'refuse') throw error;
+        if ((await this.afterRefusal(input.projectId, wait)) === 'refuse') throw error;
       }
     }
   }
@@ -148,48 +160,56 @@ export class BackgroundFetchYieldingGitOperationRepository implements GitOperati
     action: () => Promise<T>,
     excludeOperationId?: GitOperationId,
   ): Promise<Result<T, GitOperationInProgressError>> {
-    const deadlines = this.deadlines();
+    const wait = this.startWait();
     for (;;) {
       const result = await this.inner.withGuard(projectId, action, excludeOperationId);
       if (result.success) return result;
-      if ((await this.afterRefusal(projectId, deadlines)) === 'refuse') return result;
+      if ((await this.afterRefusal(projectId, wait)) === 'refuse') return result;
     }
   }
 
-  /** The overall wait's deadline, and the shorter one for a lease held with nothing visible. */
-  private deadlines(): { overall: number; lease: number } {
+  /** Starts the clock on one caller's wait. */
+  private startWait(): YieldWait {
     const start = this.now();
-    return { overall: start + this.maxWaitMs, lease: start + Math.min(this.leaseGraceMs, this.maxWaitMs) };
+    return {
+      overall: start + this.maxWaitMs,
+      withdrawQueuedFrom: start + Math.min(this.leaseGraceMs, this.maxWaitMs),
+      unseenHolderUntil: null,
+    };
   }
 
   /**
    * Decides what a refused caller does next, from what holds the project's slot:
    *
    * - a `FETCH` — wait until it is gone (up to the overall deadline), then retry; one that no worker
-   *   has started by the shorter deadline is withdrawn;
+   *   has started within the grace is withdrawn;
    * - nothing visible — the lease is held by an insert or a short action still in flight (the
    *   refresher's `enqueue` holds the lease across its insert, so its `FETCH` is invisible for that
-   *   instant): pause once and retry, until the shorter lease deadline;
+   *   instant), or the `FETCH` that caused the refusal ended before it could be read: pause once
+   *   and retry, until the grace counted from the first such refusal in a row is over;
    * - anything else — another member's operation, a real reason to refuse.
    *
    * @returns `retry` when the caller should try again now; `refuse` when the refusal stands.
    */
   private async afterRefusal(
     projectId: ProjectId,
-    deadlines: { overall: number; lease: number },
+    wait: YieldWait,
   ): Promise<YieldDecision> {
     const active = await this.inner.findActiveOperation(projectId);
     if (active === null) {
-      if (this.now() >= deadlines.lease) return 'refuse';
+      const now = this.now();
+      if (wait.unseenHolderUntil === null) wait.unseenHolderUntil = Math.min(now + this.leaseGraceMs, wait.overall);
+      else if (now >= wait.unseenHolderUntil) return 'refuse';
       await this.sleep(this.pollMs);
       return 'retry';
     }
     if (active.kind !== 'FETCH') return 'refuse';
-    while (this.now() < deadlines.overall) {
+    wait.unseenHolderUntil = null;
+    while (this.now() < wait.overall) {
       await this.sleep(this.pollMs);
       const current = await this.inner.findActiveOperation(projectId);
       if (current === null || current.kind !== 'FETCH') return 'retry';
-      const stuckInQueue = current.state === 'QUEUED' && this.now() >= deadlines.lease;
+      const stuckInQueue = current.state === 'QUEUED' && this.now() >= wait.withdrawQueuedFrom;
       if (stuckInQueue && (await this.inner.withdrawQueuedFetch(projectId))) return 'retry';
     }
     return 'refuse';

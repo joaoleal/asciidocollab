@@ -13,12 +13,12 @@ describe('useGitTreeStatus', () => {
 
   it('loads the status map for the project', async () => {
     mockGetGitTreeStatus.mockResolvedValue({
-      statusByFileNodeId: { 'file-1': 'modified', 'file-2': 'staged' },
+      statusByFileNodeId: { 'file-1': 'modified', 'file-2': 'added' },
     });
     const { result } = renderHook(() => useGitTreeStatus('proj1'));
     expect(result.current.loading).toBe(true);
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.statusByFileNodeId).toEqual({ 'file-1': 'modified', 'file-2': 'staged' });
+    expect(result.current.statusByFileNodeId).toEqual({ 'file-1': 'modified', 'file-2': 'added' });
     expect(result.current.error).toBeNull();
     expect(mockGetGitTreeStatus).toHaveBeenCalledWith('proj1');
   });
@@ -52,11 +52,11 @@ describe('useGitTreeStatus', () => {
     const { result } = renderHook(() => useGitTreeStatus('proj1'));
     await waitFor(() => expect(result.current.loading).toBe(false));
 
-    mockGetGitTreeStatus.mockResolvedValue({ statusByFileNodeId: { 'file-1': 'staged' } });
+    mockGetGitTreeStatus.mockResolvedValue({ statusByFileNodeId: { 'file-1': 'added' } });
     await act(async () => {
       await result.current.refetch();
     });
-    expect(result.current.statusByFileNodeId).toEqual({ 'file-1': 'staged' });
+    expect(result.current.statusByFileNodeId).toEqual({ 'file-1': 'added' });
     expect(mockGetGitTreeStatus).toHaveBeenCalledTimes(2);
   });
 
@@ -102,17 +102,17 @@ describe('useGitTreeStatus', () => {
 
     // The newer (second) request resolves before the older (first) one.
     await act(async () => {
-      resolveSecond({ statusByFileNodeId: { 'file-1': 'staged' } });
+      resolveSecond({ statusByFileNodeId: { 'file-1': 'added' } });
       await secondRefetch;
     });
-    expect(result.current.statusByFileNodeId).toEqual({ 'file-1': 'staged' });
+    expect(result.current.statusByFileNodeId).toEqual({ 'file-1': 'added' });
 
     // The older, slower request resolving afterward must not overwrite the newer result.
     await act(async () => {
       resolveFirst({ statusByFileNodeId: { 'file-1': 'untracked' } });
       await firstRefetch;
     });
-    expect(result.current.statusByFileNodeId).toEqual({ 'file-1': 'staged' });
+    expect(result.current.statusByFileNodeId).toEqual({ 'file-1': 'added' });
   });
 
   it('ignores a resolved load after unmount (no state update)', async () => {

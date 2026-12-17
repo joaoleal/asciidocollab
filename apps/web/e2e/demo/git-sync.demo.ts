@@ -67,7 +67,7 @@ Pull before you start, commit small changes, push often.
 `;
 
 function remoteFor(repo: string): GitTestRemoteConfig {
-  return { configured: true, remoteUrl: localRemoteUrl(repo), token: DEV_REMOTE_TOKEN, provider: 'github', accountUsername: '' };
+  return { remoteUrl: localRemoteUrl(repo), token: DEV_REMOTE_TOKEN, provider: 'github', accountUsername: '' };
 }
 
 /**
@@ -397,9 +397,9 @@ test('G03 commit dialog: tree or flat list, colours per kind, thousands of ignor
     summary:
       'The commit dialog with more than 600 changes: modified, deleted, renamed and new files across folders, plus thousands of ignored files (a node_modules folder and 2,500 log files). The ignored section stays collapsed with its count; opened, it lists each wholly ignored folder as ONE row, scrolls inside a fixed height, and the dialog never outgrows the window. Both lists are the same file-list component: a flat list or a folder tree, the file tree\'s icons, a coloured letter per kind, keyboard navigation.',
     lookFor: [
-      'The file tree on the left: changed, new, renamed and ignored files in the same colours and letters as the dialog.',
+      'The file tree on the left: changed, new, renamed and ignored files in the same colours as the dialog, without letters.',
       'More than 600 changes: the dialog keeps its size, and the list scrolls inside it with a scrollbar that is always visible.',
-      'Letter badge + colour per kind (M modified, D deleted, U untracked/new, R renamed).',
+      'Letter badge + colour per kind (M modified, D deleted, N new, R renamed).',
       'The file-tree rename shown as ONE row, R, docs/faq.adoc → docs/questions.adoc (hover title), not D + U.',
       'Flat list vs folder tree toggle; the same file icons as the project tree.',
       'A folder checkbox selecting or clearing everything under it (with a partial state).',
@@ -413,9 +413,9 @@ test('G03 commit dialog: tree or flat list, colours per kind, thousands of ignor
   await openFile(demo, projectId, 'guide.adoc');
   await demo.say(`Files were edited, renamed and created, and an old manual of ${OLD_MANUAL_PAGES} pages was deleted.`);
   for (const [name, text] of [
-    ['guide.adoc', 'The file tree uses the same colours and letters as the dialogs: amber M for changed…'],
-    ['two.adoc', '…blue U for new files…'],
-    ['ideas.adoc', '…and grey I for ignored ones. A folder with changes takes their colour and shows a dot.'],
+    ['guide.adoc', 'The file tree uses the same colours as the dialogs: blue for changed…'],
+    ['two.adoc', '…green for new files…'],
+    ['ideas.adoc', '…and grey for ignored ones. A folder with changes takes their colour and shows a dot. Only a conflict gets a mark, “!”.'],
   ] as const) {
     await demo.point(page.getByTestId(`tree-node-${name}`), 900);
     await demo.say(text, 3500);
@@ -434,7 +434,7 @@ test('G03 commit dialog: tree or flat list, colours per kind, thousands of ignor
   await page.keyboard.press('Home');
   await demo.beat(800);
   await demo.say('Every change, with a coloured letter for its kind — the colour is never the only cue.', 4000);
-  for (const label of ['Modified', 'Deleted', 'Untracked']) {
+  for (const label of ['Modified', 'Deleted', 'New']) {
     await demo.point(list.getByText(label, { exact: true }).first(), 1100);
   }
   const renamedRow = list.getByRole('treeitem', { name: /questions\.adoc.*docs\/faq\.adoc/ });
@@ -856,15 +856,22 @@ async function setupReplaceLine(setup: Page, lineText: string, text: string): Pr
   await setup.keyboard.type(text);
 }
 
+/** The second file of the G09 project, whose one rule both sides change. */
+const STYLE_GUIDE = '= Style guide\n\nWrap lines at 80 characters.\n';
+
 /**
- * A project with an unpushed local commit that rewrites the workflow line a teammate will also
- * change — and, with `withInstallLine`, the install line too, for a file with two conflicts.
+ * A project with an unpushed local commit that rewrites what a teammate will also change: two lines of
+ * `guide.adoc` and the rule in `style.adoc`.
  */
-async function projectWithLocalCommit(setup: Page, withInstallLine = false): Promise<{ projectId: string; repo: string }> {
-  const { projectId, repo } = await publishedProject(setup, 'Field Guide');
+async function projectWithLocalCommit(setup: Page): Promise<{ projectId: string; repo: string }> {
+  const repo = freshRepoName('field-guide');
+  publishFiles(repo, { 'guide.adoc': GUIDE, 'style.adoc': STYLE_GUIDE });
+  const projectId = await importRepo(setup, remoteFor(repo));
   await setupOpen(setup, projectId, 'guide.adoc');
-  if (withInstallLine) await setupReplaceLine(setup, INSTALL_LINE, LOCAL_INSTALL_LINE);
+  await setupReplaceLine(setup, INSTALL_LINE, LOCAL_INSTALL_LINE);
   await setupReplaceLine(setup, 'Pull before you start', LOCAL_LINE);
+  await setupOpen(setup, projectId, 'style.adoc');
+  await setupReplaceLine(setup, 'Wrap lines at 80', 'Write one sentence per line.');
   await setupCommit(setup, 'Stress pulling first');
   return { projectId, repo };
 }
@@ -947,7 +954,7 @@ async function pullIntoConflict(demo: Narrator): Promise<Locator> {
   const treeRow = page.getByTestId('tree-node-guide.adoc');
   await expect(treeRow.getByLabel(/conflict/i)).toBeVisible({ timeout: 15_000 });
   await demo.point(treeRow, 900);
-  await demo.say('The file tree marks the conflicting file in red, too.', 3000);
+  await demo.say('The file tree marks every conflicting file in red with an exclamation mark, too.', 3000);
   await demo.click(resolve);
   const panel = page.getByRole('dialog').filter({ has: page.getByText('Resolve conflicts') });
   // The list is windowed: with hundreds of files guide.adoc may sit outside the rows drawn, so wait
@@ -959,16 +966,19 @@ async function pullIntoConflict(demo: Narrator): Promise<Locator> {
 }
 
 test('G09 resolve a conflict in a three-way editor', async ({ setup, record }) => {
-  const { projectId, repo } = await projectWithLocalCommit(setup, true);
-  teammateChangesTheSameLine(repo);
+  const { projectId, repo } = await projectWithLocalCommit(setup);
+  teammateChangesTheSameLine(repo, ({ read, write }) => {
+    write('style.adoc', read('style.adoc').replace('80 characters', '100 characters'));
+  });
 
   const demo = await record({
     id: 'G09',
     title: 'Three-way merge',
     summary:
-      'Your unpushed commit and a teammate\'s push rewrote the same two lines. The resolver opens nearly full-screen beside the list of conflicting files: your version, the editable result and theirs, joined by ribbons in the gutters, with each conflict in its own colour in all three panes and the words that differ marked inside each line. Taking one side names the pane it takes from, and two buttons take a side for the entire file; it fits a 1440×900 window so only the panes scroll.',
+      'Your unpushed commit and a teammate\'s push rewrote the same two lines. The resolver opens nearly full-screen beside the list of conflicting files: your version, the editable result and theirs, joined by ribbons in the gutters, with each conflict in its own colour in all three panes and the words that differ marked inside each line. Taking one side names the pane it takes from, and two buttons take a side for the entire file; it fits a 1440×900 window so only the panes scroll. Opening another file keeps a half-done merge.',
     lookFor: [
-      'The file list on the left (the same list the commit dialog uses), the "1 file" progress and next/previous unresolved file.',
+      'Leaving a half-done merge for the other file: nothing asks, the list says "unsaved merge", and it is all there on the way back.',
+      'The file list on the left (the same list the commit dialog uses), the "2 files" progress and next/previous unresolved file.',
       'Ribbons in the two gutters joining each conflict to its counterpart in the result, staying attached while the panes scroll and lines wrap.',
       'Each conflict tinted its own colour in all three panes; the active one stronger, outlined everywhere at once.',
       'Inside each conflict only the words that differ are highlighted (removed words struck through in red, added ones green), not just whole lines.',
@@ -980,10 +990,10 @@ test('G09 resolve a conflict in a three-way editor', async ({ setup, record }) =
   });
   const page = demo.page;
   await openFile(demo, projectId, 'guide.adoc');
-  await demo.say('You committed a change locally. A teammate pushed different edits to the same two lines.');
+  await demo.say('You committed changes to two files locally. A teammate pushed different edits to the same lines.');
   await waitForPullOffer(demo);
   const panel = await pullIntoConflict(demo);
-  await demo.point(panel.getByText('0 of 1 file resolved'), 1500);
+  await demo.point(panel.getByText('0 of 2 files resolved'), 1500);
   await demo.say('On the left: every conflicting file, how many are done, and buttons to jump between the ones left.', 4500);
   const details = panel.getByRole('region', { name: 'guide.adoc' });
   await demo.point(details.getByRole('group', { name: 'Whole file' }), 1200);
@@ -1040,6 +1050,17 @@ test('G09 resolve a conflict in a three-way editor', async ({ setup, record }) =
   await demo.say('Or take a side for one conflict straight from the arrow beside it.', 3000);
   await demo.click(takeIncoming);
   await expect(panel.getByText('1 conflict remaining')).toBeVisible({ timeout: 10_000 });
+  const list = panel.getByRole('tree', { name: 'Conflicting files' });
+  await demo.say('One of two is done. What if you look at another file now?', 3000);
+  await demo.click(list.getByTitle('style.adoc', { exact: true }));
+  await demo.point(list.getByText('unsaved merge'), 1500);
+  await demo.say('Nothing is lost and nothing asks. The list says guide.adoc holds an unsaved merge.', 4500);
+  await demo.say('Settle this file first: keep yours.', 2500);
+  await demo.click(panel.getByRole('region', { name: 'style.adoc' }).getByRole('button', { name: 'All yours' }));
+  await expect(panel.getByText('1 of 2 files resolved')).toBeVisible({ timeout: 30_000 });
+  await demo.click(list.getByTitle('guide.adoc', { exact: true }));
+  await expect(panel.getByText('1 conflict remaining')).toBeVisible({ timeout: 10_000 });
+  await demo.say('Back in guide.adoc, the merge is where you left it: one conflict still to go.', 4500);
   await demo.say('Changed your mind? Reset puts the conflict back as it was.', 3000);
   await demo.click(toolbar.getByRole('button', { name: 'Reset' }));
   await expect(panel.getByText('2 conflicts remaining')).toBeVisible({ timeout: 10_000 });
@@ -1060,7 +1081,7 @@ test('G09 resolve a conflict in a three-way editor', async ({ setup, record }) =
   await demo.click(panel.getByRole('button', { name: 'Save merge' }));
   const complete = panel.getByRole('button', { name: 'Complete' });
   await expect(complete).toBeEnabled({ timeout: 30_000 });
-  await expect(panel.getByText('1 of 1 file resolved')).toBeVisible({ timeout: 30_000 });
+  await expect(panel.getByText('All 2 files resolved')).toBeVisible({ timeout: 30_000 });
   await demo.say('Every conflicted file is resolved — complete the pull.');
   await demo.click(complete);
   await demo.fastForward('the merge to complete', async () => {
@@ -1479,7 +1500,7 @@ test('G16 a failed commit leaves the staging area as it was', async ({ setup, re
       'A commit that git refuses after staging (here: a lock on the branch, as another git process would hold) used to leave the selected files staged. Now the staging area is put back exactly as it was: the dialog stays open with the error, the change list is unchanged, and the retry commits normally.',
     lookFor: [
       'The error shown inline; the dialog, message and selection kept.',
-      'The new file still "U" (untracked), not "A" (staged) — and git\'s own status before and after, read out.',
+      'The new file still "N" (new), not "A" (added) — and git\'s own status before and after, read out.',
       'The retry succeeding once the lock is gone.',
     ],
   });
@@ -1491,8 +1512,8 @@ test('G16 a failed commit leaves the staging area as it was', async ({ setup, re
   const list = dialog.getByTestId('pending-changes-list');
   await expect(list.getByText('troubleshooting.adoc')).toBeVisible({ timeout: 30_000 });
   await demo.click(list.getByRole('checkbox', { name: 'guide.adoc' }));
-  await demo.point(list.getByText('Untracked', { exact: true }).first(), 1200);
-  await demo.say('The new file is untracked (U): nothing is staged yet.', 3000);
+  await demo.point(list.getByText('New', { exact: true }).first(), 1200);
+  await demo.say('The new file is marked N: nothing is staged yet.', 3000);
   writeFileSync(branchLock, '');
   await demo.say('Meanwhile another git process holds a lock on the branch, so git will refuse the commit.', 4000);
   await demo.type(dialog.getByLabel('Commit message'), 'Add troubleshooting page');
@@ -1518,20 +1539,7 @@ test('G16 a failed commit leaves the staging area as it was', async ({ setup, re
   await demo.click(list.getByRole('checkbox', { name: 'guide.adoc' }));
   await demo.type(dialog.getByLabel('Commit message'), 'Add troubleshooting page');
   await demo.click(dialog.getByRole('button', { name: 'Commit', exact: true }));
-  const busy = dialog.getByRole('alert').filter({ hasText: 'already in progress' });
-  await expect(async () => {
-    if (await busy.isVisible()) throw new Error('busy');
-    await expect(dialog).toBeHidden({ timeout: 1000 });
-  })
-    .toPass({ timeout: 30_000 })
-    .catch(async () => {
-      if (!(await busy.isVisible())) throw new Error('the retry neither committed nor reported the busy state');
-      // Recorded as an open finding: a background refresh that is running refuses the commit.
-      await demo.point(busy, 1500);
-      await demo.say('Refused again — this time because the background refresh was fetching at that moment. Commit once more.', 5000);
-      await demo.click(dialog.getByRole('button', { name: 'Commit', exact: true }));
-      await expect(dialog).toBeHidden({ timeout: 30_000 });
-    });
+  await expect(dialog).toBeHidden({ timeout: 30_000 });
   await demo.say('Committed. Only the edit to guide.adoc is still pending.', 3000);
 });
 
@@ -1539,11 +1547,9 @@ test('G16 a failed commit leaves the staging area as it was', async ({ setup, re
 
 // Needs the API restarted with ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled (the worker reads the
 // same variable) and with no self-hosted host on ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS, since any such
-// host counts as an approved Data Center server and keeps the option available; skipped unless
+// host counts as an approved Data Center server and keeps the option available. Only recorded when
 // DEMO_DATACENTER_DISABLED=1 says the stack was started that way.
-test('G17 an administrator turned off Data Center servers by URL', async ({ record }) => {
-  test.skip(process.env.DEMO_DATACENTER_DISABLED !== '1', 'needs a stack with user Data Center servers disabled');
-
+if (process.env.DEMO_DATACENTER_DISABLED === '1') test('G17 an administrator turned off Data Center servers by URL', async ({ record }) => {
   const demo = await record({
     id: 'G17',
     title: 'Data Center turned off',

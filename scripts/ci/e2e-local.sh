@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # Local end-to-end tests against a fully ISOLATED stack.
 #
-# Unlike scripts/ci/e2e.sh — which targets the shared dev compose and runs a
-# destructive `prisma db push --force-reset` on it — this script spins up a
-# SEPARATE Postgres + Mailpit (docker/docker-compose.e2e.yml, distinct ports and
+# It spins up a SEPARATE Postgres + Mailpit (docker/docker-compose.e2e.yml, distinct ports and
 # Compose project) and runs the API and web on distinct ports against a
 # throwaway database. It never touches your development containers or data.
 #
@@ -32,6 +30,7 @@ cd "$ROOT"
 source "$ROOT/scripts/lib/term.sh"
 source "$ROOT/scripts/lib/proc.sh"
 source "$ROOT/scripts/lib/e2e-lock.sh"
+source "$ROOT/scripts/lib/e2e-git.sh"
 term_save
 
 command -v docker &>/dev/null || die "Docker is required."
@@ -116,9 +115,7 @@ export ASCIIDOCOLLAB_API_CORS_ORIGINS="http://localhost:${WEB_PORT}"
 # Test-only secrets — never used outside e2e. Encryption key is base64 of a 32-byte string.
 export ASCIIDOCOLLAB_AUTH_SESSION_SECRET="e2e-local-session-secret-not-for-production"
 export ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY="Y2ktdGVzdC1lbmNyeXB0aW9uLWtleS0zMmJ5dGVzISE="
-# Git credential encryption key (AES-256-GCM at rest). Unconditionally required at API boot, so the
-# e2e stack must supply it or the server fatals before it can serve any spec. base64 of a 32-byte string.
-export ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY="Y2ktdGVzdC1naXQtY3JlZGVudGlhbC1rZXktMzJieXQ="
+e2e_git_env "${E2E_GIT_WORKER_PORT:-4110}" "${E2E_GIT_REMOTE_PORT:-4120}"
 export ASCIIDOCOLLAB_AUTH_COOKIE_SECURE="false"
 export ASCIIDOCOLLAB_AUTH_EMAIL_PROVIDER="smtp"
 export ASCIIDOCOLLAB_AUTH_EMAIL_ENABLED="true"
@@ -175,6 +172,7 @@ cleanup() {
   # shut down gracefully, then tear the containers down.
   stop_tree "$API_PID"
   stop_tree "$COLLAB_PID"
+  e2e_git_stop
   stop_tree "$WEB_PID"
   $COMPOSE down -v --remove-orphans 2>/dev/null || true
   term_restore
@@ -204,37 +202,9 @@ step "Creating schema on the throwaway database (plain db push) …"
 PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION="The repository owner has explicitly authorized prisma db push against the ephemeral docker/docker-compose.e2e.yml PostgreSQL stack created by this script (scripts/ci/e2e-local.sh); the target is always that throwaway, no-volume, freshly recreated container and never the developer database on port 5432 or any production database." \
   pnpm --filter @asciidocollab/db exec prisma db push
 
-step "Applying raw-SQL migrations db push cannot express (partial-unique index) …"
-# `prisma db push` mirrors only what schema.prisma's DSL can express, so hand-authored raw migration
-# SQL — the GitOperation_one_active_per_project partial-unique index (the one-active-op-per-project
-# single-flight guard) — never reaches a db-push-built database. Production runs `migrate deploy` and
-# gets it; without this replay the isolated e2e stack would run WITHOUT the invariant production has.
-# Uses the pg driver packages/db already declares (same approach as scripts/ci/check-migrations.sh);
-# the statement is `IF NOT EXISTS`-guarded at the source, so this is safe to re-run. No Prisma consent
-# var is needed here — this is a plain SQL execution against the throwaway stack, not a `db push`.
-ASCIIDOCOLLAB_RAW_SQL_FILE="$ROOT/packages/infrastructure/src/persistence/git/git-operation-active-op-unique-index.sql" \
-  node -e '
-    const fs = require("fs");
-    const { Client } = require("pg");
-    const sql = fs.readFileSync(process.env.ASCIIDOCOLLAB_RAW_SQL_FILE, "utf8");
-    const statements = sql
-      .split("\n")
-      .filter((line) => !line.trimStart().startsWith("--"))
-      .join("\n")
-      .split(";")
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
-    (async () => {
-      const c = new Client({ connectionString: process.env.ASCIIDOCOLLAB_DATABASE_URL });
-      await c.connect();
-      try {
-        for (const statement of statements) await c.query(statement);
-      } finally {
-        await c.end();
-      }
-    })().catch((e) => { console.error(e.message); process.exit(1); });
-  '
-ok "Raw-SQL migrations applied."
+step "Adding the index db push cannot express …"
+e2e_git_schema
+ok "Schema ready."
 
 # ─── API ─────────────────────────────────────────────────────────────────────
 # Both servers inherit the single shared ASCIIDOCOLLAB_STORAGE_PATH exported above.
@@ -256,6 +226,11 @@ step "Waiting for collab server …"
 until (exec 3<>"/dev/tcp/127.0.0.1/${COLLAB_PORT}") 2>/dev/null; do sleep 1; done
 exec 3>&- 2>/dev/null || true
 ok "Collab server is ready."
+
+# ─── Git ─────────────────────────────────────────────────────────────────────
+step "Starting the local git remote and the git worker …"
+e2e_git_start || die "Git sync did not start."
+ok "Git remote and git worker are ready."
 
 # ─── Web ─────────────────────────────────────────────────────────────────────
 # E2E_WEB_DEV=1 runs the web with `next dev` (the scripts/dev.sh code path: React
@@ -307,6 +282,7 @@ step "Running Playwright E2E tests …"
 # cascades to every spec's API setup once it happens. `--dns-result-order=ipv4first` pins resolution
 # to the published family (matches the `127.0.0.1` internal URLs above).
 CI=1 \
+E2E_FRESH_DATABASE=1 \
 NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--dns-result-order=ipv4first" \
 NEXT_PUBLIC_API_URL="http://localhost:${API_PORT}" \
 NEXT_PUBLIC_WEB_URL="http://localhost:${WEB_PORT}" \

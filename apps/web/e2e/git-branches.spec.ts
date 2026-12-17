@@ -12,9 +12,7 @@ import {
   switchBranchViaUi,
 } from './helpers/git';
 
-// Requires a real, reachable, WRITABLE test git remote (GIT_E2E_REMOTE_URL / GIT_E2E_REMOTE_TOKEN /
-// optionally GIT_E2E_REMOTE_PROVIDER — see helpers/git.ts) plus apps/api + apps/collab + the
-// git-worker running. Only `initializeViaUi` below reaches the remote at all — every checkout in
+// Uses the stack's git remote (see helpers/git.ts). Only `initializeViaUi` below reaches the remote at all — every checkout in
 // this file is a purely LOCAL branch switch, but a connected repository (which only
 // import/connect/initialize can produce) is what makes the branch switcher have any real branches
 // to switch between at all.

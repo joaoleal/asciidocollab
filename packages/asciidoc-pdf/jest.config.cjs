@@ -3,6 +3,8 @@ const config = {
   preset: 'ts-jest',
   testEnvironment: 'node',
   testMatch: ['**/tests/**/*.test.ts'],
+  // The tests that need the built engine: jest.engine.config.cjs.
+  testPathIgnorePatterns: ['/node_modules/', '/tests/integration/'],
   transform: {
     // Compiled to CommonJS for the test run (tsconfig.jest-cjs.json), not the package's `node16`
     // module kind: under `node16` TypeScript preserves the WASI bridge's lazy `import()` of the

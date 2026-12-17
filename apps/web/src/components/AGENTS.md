@@ -16,8 +16,9 @@ component cannot do what you need, extend it there; never add an exception.
 
 - **A list that a text field opens** (matches while typing) is an `AnchoredPopup`. It is drawn above the page; a list
   positioned inside a dialog gets cut off by it.
-- **A file's git status looks the same everywhere.** The project tree and every git list take colour and letter from
-  `FILE_STATUS_STYLES`; never pick a status colour in place.
+- **A file's git status looks the same everywhere.** The project tree and every git list take their colour from
+  `FILE_STATUS_STYLES` (new is green, changed is blue); never pick a status colour in place. The lists add its letter,
+  the tree only a `!` for a conflict.
 - **Size says where it sits.** `form` (36px) in dialogs, forms and pages; `toolbar` (32px) in the editor
   header, toolbars and banners; `compact` (24px) in side panels and list rows. One size per row. Icon size
   and spacing follow from it. `layout` places the button: `hug`, `fill` or `end`.

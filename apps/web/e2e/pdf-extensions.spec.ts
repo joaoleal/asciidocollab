@@ -8,6 +8,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject } from './helpers/test-project';
 import { createAdocFile, openProject, setMainFile } from './helpers/editor';
+import { requirePrerequisite } from './helpers/prerequisites';
 
 /**
  * End-to-end proof of the three promises the converter-extension feature makes to a project owner
@@ -34,8 +35,8 @@ import { createAdocFile, openProject, setMainFile } from './helpers/editor';
  * document exported twice would differ in its Info dictionary and this whole file would be measuring
  * the clock.
  *
- * The administrator-folder tests need no wasm engine — they exercise the catalogue API — so they are
- * gated separately from the render tests rather than sharing one skip.
+ * The administrator-folder tests need no wasm engine — they exercise the catalogue API — so they
+ * run without it.
  */
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
@@ -47,20 +48,15 @@ const ENGINE_WASM_PATH = path.join(
   'asciidoctor-pdf.wasm',
 );
 const enginePresent = existsSync(ENGINE_WASM_PATH);
-const ENGINE_GATE_MESSAGE =
+const ENGINE_MISSING =
   'Asciidoctor-PDF wasm engine is not vendored; build it (pnpm --filter @asciidocollab/asciidoc-pdf build:wasm) to run the extension render checks.';
 
 /**
- * The administrator drop folder this stack is configured with.
- *
- * Set by the e2e stack scripts to a writable per-run directory. The production default
- * (`/data/pdf-extensions`) is a bind mount that does not exist here, and a MISSING folder is
- * deliberately the "no extensions offered" case rather than an error — so without this the flow
- * would appear to pass while testing nothing.
+ * The administrator drop folder this stack is configured with: a per-run directory on the e2e stacks,
+ * which export it, and the one scripts/dev.sh uses otherwise.
  */
-const DROP_FOLDER = process.env.ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH;
-const DROP_FOLDER_GATE_MESSAGE =
-  'ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH is not set; run through scripts/ci/e2e-local.sh (or e2e-stack-persist.sh), which points the API at a writable drop folder.';
+const DROP_FOLDER =
+  process.env.ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH ?? path.join(process.cwd(), '..', '..', '.dev-pdf-extensions');
 
 /** How long the API reuses a drop-folder scan, per the stack scripts. Waited out, not guessed at. */
 const SCAN_CACHE_TTL_MS = Number(
@@ -171,7 +167,7 @@ function popplerAvailable(): boolean {
 
 /** Write one extension directory into the drop folder. */
 function dropExtension(directory: string, manifest: unknown, source = "# no-op\n"): void {
-  const base = path.join(DROP_FOLDER!, directory);
+  const base = path.join(DROP_FOLDER, directory);
   mkdirSync(base, { recursive: true });
   writeFileSync(
     path.join(base, 'manifest.json'),
@@ -182,7 +178,7 @@ function dropExtension(directory: string, manifest: unknown, source = "# no-op\n
 
 /** Remove a previously dropped extension directory. */
 function removeDroppedExtension(directory: string): void {
-  rmSync(path.join(DROP_FOLDER!, directory), { recursive: true, force: true });
+  rmSync(path.join(DROP_FOLDER, directory), { recursive: true, force: true });
 }
 
 /** A valid manifest for an administrator-provided extension. */
@@ -224,8 +220,8 @@ test.describe('PDF converter extensions — enabling, disabling and combining', 
   test('enabling an extension changes the export; disabling it restores it byte for byte', async ({
     page,
   }) => {
-    test.skip(!enginePresent, ENGINE_GATE_MESSAGE);
-    test.skip(!popplerAvailable(), 'poppler-utils is not installed; pdfinfo is needed to count pages.');
+    requirePrerequisite(enginePresent, ENGINE_MISSING);
+    requirePrerequisite(popplerAvailable(), 'poppler-utils is not installed; pdfinfo is needed to count pages.');
 
     await signIn(page);
     const projectId = await createProject(page, `Extensions Toggle ${Date.now()}`);
@@ -268,8 +264,8 @@ test.describe('PDF converter extensions — enabling, disabling and combining', 
   test('every shipped extension can be enabled at once, whatever order it is stored in', async ({
     page,
   }) => {
-    test.skip(!enginePresent, ENGINE_GATE_MESSAGE);
-    test.skip(!popplerAvailable(), 'poppler-utils is not installed; pdfinfo is needed to count pages.');
+    requirePrerequisite(enginePresent, ENGINE_MISSING);
+    requirePrerequisite(popplerAvailable(), 'poppler-utils is not installed; pdfinfo is needed to count pages.');
 
     await signIn(page);
     const projectId = await createProject(page, `Extensions All ${Date.now()}`);
@@ -316,8 +312,6 @@ test.describe('PDF converter extensions — the administrator drop folder', () =
   test('an extension dropped into the folder appears without a rebuild or a restart', async ({
     page,
   }) => {
-    test.skip(DROP_FOLDER === undefined, DROP_FOLDER_GATE_MESSAGE);
-
     await signIn(page);
     const projectId = await createProject(page, `Extensions Drop ${Date.now()}`);
     const id = `dropped-${Date.now()}`;
@@ -343,8 +337,6 @@ test.describe('PDF converter extensions — the administrator drop folder', () =
   test('a malformed extension is excluded WITH a reason, and does not take the folder down', async ({
     page,
   }) => {
-    test.skip(DROP_FOLDER === undefined, DROP_FOLDER_GATE_MESSAGE);
-
     await signIn(page);
     const projectId = await createProject(page, `Extensions Malformed ${Date.now()}`);
     const brokenId = `broken-${Date.now()}`;
@@ -377,8 +369,6 @@ test.describe('PDF converter extensions — the administrator drop folder', () =
   });
 
   test('an id that collides with a shipped extension is reported as a conflict', async ({ page }) => {
-    test.skip(DROP_FOLDER === undefined, DROP_FOLDER_GATE_MESSAGE);
-
     await signIn(page);
     const projectId = await createProject(page, `Extensions Conflict ${Date.now()}`);
     const shipped = await shippedExtensionIds(page, projectId);

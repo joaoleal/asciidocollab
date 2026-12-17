@@ -6,6 +6,7 @@ import { test, expect } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject, createTestFolder } from './helpers/test-project';
 import { createAdocFile, openProject, setMainFile } from './helpers/editor';
+import { requirePrerequisite } from './helpers/prerequisites';
 
 // End-to-end proof that a project's PDF theme is actually APPLIED to the exported document — the whole
 // chain, from the selection stored in project options through snapshot construction and attribute
@@ -26,7 +27,7 @@ import { createAdocFile, openProject, setMainFile } from './helpers/editor';
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 const ENGINE_WASM_PATH = path.join(process.cwd(), 'public', 'vendor', 'asciidoctor-pdf', 'asciidoctor-pdf.wasm');
 const enginePresent = existsSync(ENGINE_WASM_PATH);
-const ENGINE_GATE_MESSAGE =
+const ENGINE_MISSING =
   'Asciidoctor-PDF wasm engine is not vendored; build it (pnpm --filter @asciidocollab/asciidoc-pdf build:wasm) to run the theme-application checks.';
 
 /**
@@ -144,8 +145,8 @@ test.describe('PDF theme application', () => {
   });
 
   test('applies a theme selected in project options to the exported PDF', async ({ page }) => {
-    test.skip(!enginePresent, ENGINE_GATE_MESSAGE);
-    test.skip(!popplerAvailable(), 'poppler-utils is not installed; pdftoppm is needed to rasterise the PDF.');
+    requirePrerequisite(enginePresent, ENGINE_MISSING);
+    requirePrerequisite(popplerAvailable(), 'poppler-utils is not installed; pdftoppm is needed to rasterise the PDF.');
 
     await signIn(page);
     const projectId = await createProject(page, `Theme Applied ${Date.now()}`);

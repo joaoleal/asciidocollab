@@ -18,12 +18,11 @@
 # `RUN_WASM=1 RUN_DOCKER=1 pnpm gate`, and every job passed while CI's `pdf-wasm` went red. ci.yml now
 # CALLS this script instead of restating the commands, so there is one list rather than two.
 #
-# PREREQUISITE, and why the gate probes for it rather than this script skipping on it: every check
+# PREREQUISITE: every check
 # reads `packages/asciidoc-pdf/ruby/.wasm-build/vendor/bundle/ruby/3.3.0/gems`, which is gitignored
 # build output produced by `packages/asciidoc-pdf/ruby/build-wasm.sh`. This script therefore FAILS
 # when the gems are absent — a drift check that skipped its way to exit 0 is precisely the defect it
-# was written to end. scripts/ci/gate.sh probes for the tree and prints a SKIPPED banner when it is
-# not there, the same shape it already uses for Jobs 6 and 7; CI runs this inside `pdf-wasm`, right
+# was written to end. scripts/ci/gate.sh builds the tree when it is not there; CI runs this inside `pdf-wasm`, right
 # after that job built the tree, so there the prerequisite always holds.
 #
 # NOT gated on RUN_WASM. The checks are cheap (~6 s for all five) and none of them needs the 69 MB
@@ -185,6 +184,11 @@ fi
 # underlining valid keys as unrecognised, the preview resolving a page size the renderer no longer has,
 # and nothing anywhere saying so. `--check` is deliberately not `--if-available`-shaped.
 run_check "Theme descriptors vs the gems" @asciidocollab/shared check:theme-descriptors
+
+# The same catalogue, checked independently of its generator: no invented key, and at least 90% of what
+# the gem's default theme sets. Its one workspace dependency has to be built first.
+pnpm --filter '@asciidocollab/shared^...' build > /dev/null
+run_check "Theme catalogue coverage of the gems" @asciidocollab/shared test:gem
 
 echo
 if [ "$FAILED" != "0" ]; then

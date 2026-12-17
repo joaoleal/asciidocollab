@@ -7,7 +7,9 @@
  * list is the selected file: take one side for the whole file with one press (or the keys 1 and 2 from
  * the list), or (for a text file) open the three-way merge editor, which widens the dialog to nearly
  * the whole viewport while the list stays in reach. Complete is disabled until every file is resolved;
- * Undo returns to the state before the operation. Anything that would throw work away — an unsaved
+ * Undo returns to the state before the operation. Several files can
+ * be half merged at once: opening another file keeps the editor of an unsaved merge alive, hidden, so
+ * coming back finds it as it was. Anything that would throw work away — an unsaved
  * merge, or files already resolved — first says what is lost and asks. Every operation-specific word comes from `sideLabels`, so the component never branches
  * on the operation kind.
  *
@@ -16,7 +18,7 @@
  * a slightly stickier dialog; "Decide later" closes it on purpose and leaves the conflicts as they are. Anything refused is said once, in the error region above the
  * dialog's buttons (`GitDialogError`).
  */
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
@@ -158,7 +160,6 @@ export function nextUnresolvedFile(files: readonly ConflictSummaryDto[], from: s
 
 /** Something the user asked for that throws work away, held until they have confirmed the loss. */
 type PendingLoss =
-  | { kind: 'switch-file'; path: string }
   | { kind: 'close-editor' }
   | { kind: 'take-side'; resolution: 'ours' | 'theirs' }
   | { kind: 'undo' };
@@ -178,31 +179,34 @@ function progressText(resolved: number, total: number): string {
   return `${resolved} of ${total} ${total === 1 ? 'file' : 'files'} resolved`;
 }
 
+/** Names the files holding an unsaved merge, or counts them once naming them all would not fit a line. */
+function nameMerges(paths: readonly string[]): string {
+  if (paths.length > 2) return `unsaved merges of ${paths.length} files`;
+  return `unsaved ${paths.length === 1 ? 'merge' : 'merges'} of ${paths.join(' and ')}`;
+}
+
 /** What a pending loss costs, and the button that accepts it. */
 function describeLoss(
   loss: PendingLoss,
   openFile: string,
-  unsaved: boolean,
+  unsavedPaths: readonly string[],
   resolvedCount: number,
   labels: ConflictSideLabels,
 ): { question: string; action: string } {
   const merge = `your unsaved merge of ${openFile}`;
   switch (loss.kind) {
-    case 'switch-file': {
-      return { question: `Discard ${merge}?`, action: `Discard and open ${loss.path}` };
-    }
     case 'close-editor': {
       return { question: `Discard ${merge}?`, action: 'Discard the merge' };
     }
     case 'take-side': {
       const side = loss.resolution === 'ours' ? labels.oursShort : labels.theirsShort;
-      return unsaved
+      return unsavedPaths.includes(openFile)
         ? { question: `Discard ${merge}?`, action: `Discard and use ${side}` }
         : { question: `${openFile} is already resolved. Replace that with ${side} for the whole file?`, action: `Replace with ${side}` };
     }
     case 'undo': {
       const decisions = resolvedCount === 1 ? 'how you resolved 1 file' : `how you resolved ${resolvedCount} files`;
-      const lost = [...(resolvedCount > 0 ? [decisions] : []), ...(unsaved ? [merge] : [])].join(' and ');
+      const lost = [...(resolvedCount > 0 ? [decisions] : []), ...(unsavedPaths.length > 0 ? [`your ${nameMerges(unsavedPaths)}`] : [])].join(' and ');
       return {
         question: `${labels.undoAction}? This throws away ${lost}. The project goes back to how it was before the ${labels.operation}.`,
         action: 'Throw it away and undo',
@@ -215,7 +219,7 @@ function describeLoss(
 function LossQuestion({
   loss,
   openFile,
-  unsaved,
+  unsavedPaths,
   resolvedCount,
   labels,
   onKeep,
@@ -223,13 +227,13 @@ function LossQuestion({
 }: {
   loss: PendingLoss;
   openFile: string;
-  unsaved: boolean;
+  unsavedPaths: readonly string[];
   resolvedCount: number;
   labels: ConflictSideLabels;
   onKeep: () => void;
   onConfirm: () => void;
 }) {
-  const { question, action } = describeLoss(loss, openFile, unsaved, resolvedCount, labels);
+  const { question, action } = describeLoss(loss, openFile, unsavedPaths, resolvedCount, labels);
   return (
     <div
       role="group"
@@ -241,7 +245,7 @@ function LossQuestion({
         {question}
       </span>
       <Button size="toolbar" variant="outline" onClick={onKeep}>
-        {unsaved ? 'Keep editing' : 'Keep it as it is'}
+        {unsavedPaths.length > 0 ? 'Keep editing' : 'Keep it as it is'}
       </Button>
       <Button size="toolbar" variant="destructive" onClick={onConfirm}>
         {action}
@@ -318,7 +322,8 @@ export function ConflictPanel({
   const [view, rememberView] = useRememberedFileListView(CONFLICTS_VIEW_STORAGE_KEY, 'list');
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  // The files whose merge editor holds unsaved work. Their editors stay mounted while another file is open.
+  const [unsavedMerges, setUnsavedMerges] = useState<ReadonlySet<string>>(new Set());
   const [pendingLoss, setPendingLoss] = useState<PendingLoss | null>(null);
   const [resolvingPath, setResolvingPath] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -326,8 +331,13 @@ export function ConflictPanel({
   const [advanceFrom, setAdvanceFrom] = useState<string | null>(null);
 
   const entries = useMemo<FileListEntry[]>(
-    () => files.map((file) => ({ path: file.path, kind: file.resolved ? 'resolved' : 'conflicted' })),
-    [files],
+    () =>
+      files.map((file) => ({
+        path: file.path,
+        kind: file.resolved ? 'resolved' : 'conflicted',
+        ...(unsavedMerges.has(file.path) ? { note: 'unsaved merge' } : {}),
+      })),
+    [files, unsavedMerges],
   );
   // The files in the order the list shows them, so "next" and "previous" walk what the user sees.
   const orderedFiles = useMemo(() => {
@@ -342,18 +352,46 @@ export function ConflictPanel({
     orderedFiles[0] ??
     null;
   const hasUnresolved = resolvedCount < files.length;
-  const unsaved = editing && dirty;
+  const unsavedPaths = files.flatMap((file) => (unsavedMerges.has(file.path) ? [file.path] : []));
+  const unsaved = selected !== null && unsavedMerges.has(selected.path);
 
-  const select = (path: string) => {
-    const target = files.find((file) => file.path === path);
-    setSelectedPath(path);
+  const markUnsaved = useCallback((path: string, isUnsaved: boolean) => {
+    setUnsavedMerges((current) => {
+      if (current.has(path) === isUnsaved) return current;
+      const next = new Set(current);
+      if (isUnsaved) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  }, []);
+
+  /** Shows a file: in the merge editor when one is open already or was left unsaved, if it can have one. */
+  const show = useCallback(
+    (path: string) => {
+      const target = files.find((file) => file.path === path);
+      setSelectedPath(path);
+      setEditing((current) => target !== undefined && !target.isBinary && (current || unsavedMerges.has(path)));
+    },
+    [files, unsavedMerges],
+  );
+
+  // The editors go away with the dialog, and whatever they held with them.
+  useEffect(() => {
+    if (open) return;
+    setEditing(false);
+    setUnsavedMerges(new Set());
     setPendingLoss(null);
-    setDirty(false);
-    setFileError(null);
-    if (!target || target.isBinary) setEditing(false);
-  };
+  }, [open]);
 
-  // Switching files throws away an unsaved merge, so that asks first.
+  // Leaving the page would lose an unsaved merge, so the browser asks first.
+  const holdsUnsavedMerge = open && unsavedPaths.length > 0;
+  useEffect(() => {
+    if (!holdsUnsavedMerge) return;
+    const askFirst = (event: BeforeUnloadEvent) => event.preventDefault();
+    globalThis.addEventListener('beforeunload', askFirst);
+    return () => globalThis.removeEventListener('beforeunload', askFirst);
+  }, [holdsUnsavedMerge]);
+
   // Changing the layout keeps the open file: only an unpicked default would follow the new order.
   const changeView = (next: typeof view) => {
     if (selected) setSelectedPath(selected.path);
@@ -362,11 +400,9 @@ export function ConflictPanel({
 
   const requestSelect = (path: string) => {
     if (path === selected?.path) return;
-    if (unsaved) {
-      setPendingLoss({ kind: 'switch-file', path });
-      return;
-    }
-    select(path);
+    setPendingLoss(null);
+    setFileError(null);
+    show(path);
   };
 
   useEffect(() => {
@@ -378,14 +414,10 @@ export function ConflictPanel({
     const next = nextUnresolvedFile(orderedFiles, advanceFrom, 1);
     if (next === null) {
       setEditing(false);
-      setDirty(false);
       return;
     }
-    const target = files.find((file) => file.path === next);
-    setSelectedPath(next);
-    setDirty(false);
-    if (!target || target.isBinary) setEditing(false);
-  }, [advanceFrom, files, orderedFiles, selected?.path]);
+    show(next);
+  }, [advanceFrom, files, orderedFiles, selected?.path, show]);
 
   // Returns the underlying resolve promise so the merge editor's Save button can stay disabled until
   // the network call settles. A failure is surfaced in the error region and re-thrown, so the
@@ -395,7 +427,7 @@ export function ConflictPanel({
     setFileError(null);
     try {
       await resolve(path, resolution, merged);
-      setDirty(false);
+      markUnsaved(path, false);
       setAdvanceFrom(path);
     } catch (caughtError: unknown) {
       setFileError(`${path}: ${describeConflictFailure(caughtError)}`);
@@ -415,7 +447,7 @@ export function ConflictPanel({
 
   const closeEditor = () => {
     setEditing(false);
-    setDirty(false);
+    if (selected !== null) markUnsaved(selected.path, false);
     setPendingLoss(null);
   };
 
@@ -427,7 +459,7 @@ export function ConflictPanel({
   };
 
   const requestUndo = () => {
-    if (unsaved || resolvedCount > 0) setPendingLoss({ kind: 'undo' });
+    if (unsavedPaths.length > 0 || resolvedCount > 0) setPendingLoss({ kind: 'undo' });
     else undo();
   };
 
@@ -435,10 +467,6 @@ export function ConflictPanel({
   const confirmLoss = (loss: PendingLoss) => {
     setPendingLoss(null);
     switch (loss.kind) {
-      case 'switch-file': {
-        select(loss.path);
-        break;
-      }
       case 'close-editor': {
         closeEditor();
         break;
@@ -476,10 +504,13 @@ export function ConflictPanel({
   const pending = selected !== null && resolvingPath === selected.path;
   const showEditor = editing && selected !== null && !selected.isBinary;
   const whyNoNavigation = !hasUnresolved && 'Every file is resolved';
+  const settleMerges = unsavedPaths.length > 0 && `Save or cancel your ${nameMerges(unsavedPaths)} first`;
+  // Opened in the order of the list, not of use: an editor moved about the page would lose its place.
+  const openEditors = files.filter((file) => unsavedMerges.has(file.path) || (showEditor && file.path === selected.path));
   const whyNotComplete = completing
     ? 'Already working on it'
     : (allResolved
-      ? unsaved && 'Save or cancel the open merge first'
+      ? settleMerges
       : `Resolve every file first: ${files.length - resolvedCount} left`);
 
   return (
@@ -501,7 +532,7 @@ export function ConflictPanel({
           <Button
             variant="outline"
             tooltip="Closes this window. The conflicts stay, with every file resolved so far, until somebody completes or undoes"
-            disabledReason={(completing && 'Already working on it') || (unsaved && 'Save or cancel the open merge first')}
+            disabledReason={(completing && 'Already working on it') || settleMerges}
             onClick={() => {
               closeEditor();
               onOpenChange(false);
@@ -541,7 +572,7 @@ export function ConflictPanel({
         <LossQuestion
           loss={pendingLoss}
           openFile={selected.path}
-          unsaved={unsaved}
+          unsavedPaths={pendingLoss.kind === 'undo' ? unsavedPaths : unsavedPaths.filter((path) => path === selected.path)}
           resolvedCount={resolvedCount}
           labels={sideLabels}
           onKeep={() => setPendingLoss(null)}
@@ -556,7 +587,8 @@ export function ConflictPanel({
           <p className="text-sm text-muted-foreground">No conflicting files.</p>
         )}
 
-        {!loading && !error && selected && (
+        {/* A list that could not be re-read keeps the last one on screen: an unsaved merge may be open in it. */}
+        {!loading && selected && (
           <>
             <aside
               className="flex min-h-0 w-72 shrink-0 flex-col gap-2"
@@ -672,22 +704,25 @@ export function ConflictPanel({
                 </div>
               </header>
 
-              {showEditor ? (
-                <ConflictMergeEditor
-                  key={selected.path}
-                  projectId={projectId}
-                  path={selected.path}
-                  sideLabels={sideLabels}
-                  onDirtyChange={setDirty}
-                  onSave={(content, stagesVersion) => runResolve(selected.path, 'merged', { content, stagesVersion })}
-                  onCancel={() => {
-                    if (unsaved) setPendingLoss({ kind: 'close-editor' });
-                    else closeEditor();
-                  }}
-                />
-              ) : (
-                <p className="text-sm text-muted-foreground">{fileGuidance(selected)}</p>
-              )}
+              {openEditors.map(({ path }) => (
+                <div
+                  key={path}
+                  className={showEditor && path === selected.path ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
+                >
+                  <ConflictMergeEditor
+                    projectId={projectId}
+                    path={path}
+                    sideLabels={sideLabels}
+                    onDirtyChange={(isUnsaved) => markUnsaved(path, isUnsaved)}
+                    onSave={(content, stagesVersion) => runResolve(path, 'merged', { content, stagesVersion })}
+                    onCancel={() => {
+                      if (unsaved) setPendingLoss({ kind: 'close-editor' });
+                      else closeEditor();
+                    }}
+                  />
+                </div>
+              ))}
+              {!showEditor && <p className="text-sm text-muted-foreground">{fileGuidance(selected)}</p>}
             </section>
           </>
         )}

@@ -12,14 +12,11 @@
  * through the real pre-processing pipeline to get that rewritten project, commits it under the fixture's
  * `reference-build/`, and renders it with the pinned `adc-pdf-ref` image into the committed reference.pdf.
  *
- * Hard-gated: it only runs when PARITY_EMIT=1, so the comparison suite never triggers a Docker render.
- * Run it with:
- *   PARITY_EMIT=1 pnpm --filter `@asciidocollab/web` exec playwright test emit-reference-inputs \
- *     --config playwright.pdf-parity.config.ts
+ * Run it with `pnpm --filter @asciidocollab/web tool:emit-references`. The comparison suite never does.
  */
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync, cpSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, cpSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from '@playwright/test';
@@ -58,8 +55,7 @@ const MATHJAX_FONTS_DIR = path.join(WEB_ROOT, 'node_modules', '@mathjax');
  * Loaded through a dynamic import rather than a static one, and only once an emit actually runs.
  * Playwright transpiles every statically-imported module to CommonJS, which a `.mjs` file is then
  * loaded as ESM — `exports is not defined in ES module scope`, at import time, for the WHOLE config.
- * That took the comparison suite down with it, even though this spec self-skips without PARITY_EMIT
- * and the comparison suite never touches Docker. `import()` keeps the module in its own ESM graph.
+ * `import()` keeps the module in its own ESM graph.
  */
 async function referenceImage(): Promise<{
   ensureReferenceImage: () => string;
@@ -67,8 +63,6 @@ async function referenceImage(): Promise<{
 }> {
   return (await import('./tools/reference-image.mjs')) as never;
 }
-
-const emitEnabled = process.env.PARITY_EMIT === '1';
 
 function snapshotFor(fixtureName: string): ProjectSnapshot {
   const main = readFileSync(path.join(FIXTURES_DIR, fixtureName, 'source', 'main.adoc'), 'utf8');
@@ -122,12 +116,6 @@ async function emitReference(
 }
 
 test.describe('emit reference inputs (math + diagrams)', () => {
-  test.skip(!emitEnabled, 'Set PARITY_EMIT=1 to regenerate the math/diagrams reference builds.');
-  test.skip(
-    !existsSync(MERMAID_BUNDLE) || !existsSync(path.join(MATHJAX_BUNDLE_DIR, 'tex-mml-svg.js')),
-    'mermaid/MathJax bundles not installed.',
-  );
-
   let mathjaxServer: StaticServer;
   let mathjaxFontsServer: StaticServer;
   test.beforeAll(async () => {

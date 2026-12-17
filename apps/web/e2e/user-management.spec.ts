@@ -81,28 +81,24 @@ test.describe('Admin user management', () => {
     expect(resp.status()).toBe(403);
   });
 
-  test('last-admin protection prevents last admin removal', async ({ page }) => {
-    // The admin is the only admin. Demoting them (via a second admin) is blocked by the
-    // "cannot remove last admin" guard. We can verify via API.
+  test('an administrator is always left: the signed-in one can neither demote nor remove themselves', async ({ page }) => {
+    // Every change to an administrator is made by another one, so refusing these two is what keeps the
+    // last administrator in place, however many there are now.
     await signIn(page);
+    const readSelf = async () => {
+      const response = await page.request.get(`${API_URL}/admin/users`);
+      const body: { users: Array<{ id: string; email: string; isAdmin: boolean }> } = await response.json();
+      return body.users.find((user) => user.email === TEST_USER.email);
+    };
+    const self = await readSelf();
+    expect(self?.isAdmin).toBe(true);
 
-    const usersResp = await page.request.get(`${API_URL}/admin/users`);
-    const body = await usersResp.json() as { users: Array<{ id: string; email: string; isAdmin: boolean }> };
-    const admins = body.users.filter((u) => u.isAdmin);
+    const demotion = await page.request.patch(`${API_URL}/admin/users/${self?.id}/admin`, { data: { isAdmin: false } });
+    expect(demotion.status()).toBe(403);
+    const removal = await page.request.delete(`${API_URL}/admin/users/${self?.id}`);
+    expect(removal.status()).toBe(403);
 
-    // If there is exactly one admin, trying to demote them must fail.
-    if (admins.length === 1) {
-      // Self-demotion → 403 (cannot modify self)
-      const resp = await page.request.patch(`${API_URL}/admin/users/${admins[0].id}/admin`, {
-        data: { isAdmin: false },
-      });
-      expect(resp.status()).toBe(403);
-    } else {
-      // Multiple admins exist — verify the "cannot remove last admin" guard with a second admin.
-      // Demote all but one, then try to demote the last one.
-      // This scenario is complex; skip if multiple admins are present (not the target state).
-      test.skip(admins.length > 1, 'Multiple admins present — last-admin guard not testable without teardown');
-    }
+    expect(await readSelf()).toMatchObject({ id: self?.id, isAdmin: true });
   });
 
   test('sole-owner project is transferred (deleted) on user removal', async ({ page }) => {

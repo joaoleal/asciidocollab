@@ -63,6 +63,7 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
   // Being ignored as a whole is the one status a folder has of its own.
   const folderStatus = folderRollupStatus ?? (ownStatus === 'ignored' ? ownStatus : 'unchanged');
   const gitStatus = node.type === 'folder' ? folderStatus : ownStatus;
+  const statusStyle = gitStatusStyle(gitStatus);
   const handleClick = () => {
     if (deleting) return;
     if (node.type === 'folder') {
@@ -129,7 +130,12 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
     >
       {node.type === 'folder' ? <FolderChevron expanded={isExpanded && !deleting} /> : <span className="w-4" />}
       <NodeIcon type={node.type} name={node.name} />
-      <span className={cn('truncate text-sm flex-1', !deleting && gitStatusStyle(gitStatus)?.className)}>{node.name}</span>
+      <span
+        className={cn('truncate text-sm flex-1', !deleting && statusStyle?.className)}
+        title={statusStyle && folderRollupStatus === null ? `${node.name} (${statusStyle.label.toLowerCase()})` : undefined}
+      >
+        {node.name}
+      </span>
       <GitStatusBadge status={gitStatus} rollup={folderRollupStatus !== null} />
       {node.type === 'file' && <OpenByOthersMarker participants={presenceByFile?.get(node.id) ?? []} />}
       {deleting && (

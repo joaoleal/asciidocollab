@@ -251,6 +251,25 @@ module.exports = tseslint.config(
     },
   },
 
+  // No test is ever skipped, in any suite: a skipped test makes a green run say more than it checked.
+  // A test prepares what it needs, or fails when it cannot (`requirePrerequisite` in the e2e helpers);
+  // a tool that is no check belongs in apps/web/playwright.tools.config.ts. Tested by
+  // `apps/web/tests/lint/no-skipped-tests-rule.test.ts`.
+  {
+    files: ['**/tests/**/*.{ts,tsx}', '**/e2e/**/*.ts', '**/*.{test,spec}.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': ['error', ...[
+        'MemberExpression[object.name=/^(it|test|describe|testInfo)$/][property.name=/^(skip|fixme|todo|only)$/]',
+        'MemberExpression[object.property.name=/^(describe|concurrent)$/][property.name=/^(skip|fixme|only)$/]',
+        'MemberExpression[object.callee.property.name="info"][property.name=/^(skip|fixme)$/]',
+        'CallExpression[callee.name=/^(xit|xtest|xdescribe|fdescribe)$/]',
+      ].map((selector) => ({
+        selector,
+        message: 'No skipped or focused tests. Let the test prepare what it needs, and fail when it cannot.',
+      }))],
+    },
+  },
+
   // `packages/testing` is the test harness itself — it has no runtime path into any service, and it
   // is loaded only by jest. `no-console` exists so that production code logs through `request.log` or
   // a pino instance; a harness has neither, and the one call here reports a retried testcontainer

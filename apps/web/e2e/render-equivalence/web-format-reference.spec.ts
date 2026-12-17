@@ -13,9 +13,7 @@
  * it has been widened until nothing can fail. The corpus says the render agrees with Asciidoctor;
  * only the pinning test says the agreement was worth anything.
  *
- * Needs Docker, and skips cleanly without it, the way the page-format tooling does. A skipped run is
- * not a passing run: if this reports skipped in a sweep that was supposed to establish fidelity, the
- * sweep did not establish it.
+ * Needs Docker, and fails without it.
  *
  * Run it with:
  *   pnpm --filter `@asciidocollab/web` exec playwright test web-format-reference \
@@ -23,6 +21,7 @@
  */
 
 import { test, expect, type Page } from '@playwright/test';
+import { requirePrerequisite } from '../helpers/prerequisites';
 import { corpusDocuments, renderCorpusDocument, CAPTURE_IMAGES_DIR } from './harness/capture';
 import { canonicaliseRenderedHtml, describeSequenceDifference } from './harness/dom-equivalence';
 import {
@@ -121,12 +120,11 @@ function describeDifference(
 }
 
 test.describe('web-format render against the canonical reference build', () => {
-  test.skip(
-    !dockerAvailable(),
-    'Docker is not available, so the pinned reference toolchain cannot be built or run.',
-  );
-
   test.beforeAll(async () => {
+    requirePrerequisite(
+      dockerAvailable(),
+      'The pinned reference toolchain is built and run with Docker, and its daemon is not reachable.',
+    );
     references = await buildReferenceRenders(documents);
   });
 

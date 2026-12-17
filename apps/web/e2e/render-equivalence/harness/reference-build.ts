@@ -125,7 +125,7 @@ async function loadReferenceImageModule(): Promise<ReferenceImageModule> {
   return loaded;
 }
 
-/** Whether a usable Docker daemon is reachable, so the gate can skip cleanly instead of failing. */
+/** Whether a usable Docker daemon is reachable, so the gate can say so when it is not. */
 export function dockerAvailable(): boolean {
   const probe = spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], {
     encoding: 'utf8',

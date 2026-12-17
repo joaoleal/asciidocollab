@@ -422,7 +422,7 @@ describe('CommitDialog change kinds', () => {
     renderDialog();
     await screen.findByText('new.adoc');
 
-    for (const label of ['Added', 'Modified', 'Deleted', 'Renamed', 'Copied', 'Untracked']) {
+    for (const label of ['Added', 'Modified', 'Deleted', 'Renamed', 'Copied', 'New']) {
       expect(screen.getByTitle(label)).toBeInTheDocument();
     }
   });

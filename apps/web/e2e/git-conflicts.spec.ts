@@ -18,8 +18,7 @@ import {
   takeTheirsViaUi,
 } from './helpers/git';
 
-// Requires a real, reachable, WRITABLE test git remote (GIT_E2E_REMOTE_URL / GIT_E2E_REMOTE_TOKEN /
-// optionally GIT_E2E_REMOTE_PROVIDER — see helpers/git.ts) plus apps/api + the git-worker running.
+// Uses the stack's git remote (see helpers/git.ts).
 // A genuine merge conflict needs BOTH sides to have diverged: somebody else pushes a change to the same
 // line this project edits locally (without pushing) — so the pull below pauses on a real conflict
 // rather than fast-forwarding.
@@ -92,6 +91,48 @@ test.describe('Git conflicts — a pull that collides with an unpushed local com
     await expect(page.locator('.cm-editor .cm-content')).toContainText('Shared line two — REMOTE edit', {
       timeout: 20_000,
     });
+  });
+
+  test('a half-done merge is still there after resolving another file, and is what the pull ends with', async ({ page }) => {
+    const remote = requireEmptyRemote('e2e-two-conflicts');
+    const url = authedRemoteUrl(remote);
+    const OTHER_FILE = 'other.adoc';
+    publishFilesTo(url, { [FILE_NAME]: 'Shared line, original\n', [OTHER_FILE]: 'Other line, original\n' });
+    projectId = await importViaUi(page, remote);
+    await openFileInEditor(page, projectId, OTHER_FILE);
+    await replaceEditorContentViaUi(page, 'Other line, local\n');
+    await openFileInEditor(page, projectId, FILE_NAME);
+    await replaceEditorContentViaUi(page, 'Shared line, local\n');
+    await commitViaUi(page, 'Local edits');
+    pushChangesTo(url, 'main', 'External edits', ({ write }) => {
+      write(FILE_NAME, 'Shared line, remote\n');
+      write(OTHER_FILE, 'Other line, remote\n');
+    });
+    await clickGitAction(page, 'Check for updates');
+    await pullViaUi(page);
+
+    const panel = await openConflictPanel(page);
+    const files = panel.getByRole('tree', { name: 'Conflicting files' });
+    await files.getByTitle(FILE_NAME, { exact: true }).click();
+    await panel.getByRole('region', { name: FILE_NAME }).getByRole('button', { name: 'Open merge editor' }).click();
+    const result = panel.getByRole('textbox', { name: /^Result/ });
+    await result.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Merged by hand');
+
+    await takeTheirsViaUi(panel, OTHER_FILE);
+    await expect(panel.getByText('1 of 2 files resolved')).toBeVisible({ timeout: 15_000 });
+    const complete = panel.getByRole('button', { name: 'Complete' });
+    await expect(complete).toBeDisabled();
+
+    await files.getByTitle(FILE_NAME, { exact: true }).click();
+    await expect(result).toHaveText('Merged by hand');
+    await panel.getByRole('button', { name: 'Mark resolved' }).click();
+    await panel.getByRole('button', { name: 'Save merge' }).click();
+    await expect(panel.getByText('All 2 files resolved')).toBeVisible({ timeout: 15_000 });
+    await completeConflictResolutionViaUi(panel);
+
+    await expect(page.locator('.cm-editor .cm-content')).toContainText('Merged by hand', { timeout: 20_000 });
   });
 });
 

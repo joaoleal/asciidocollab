@@ -1,5 +1,5 @@
 /**
- * @file Gated reference-parity integration test. For every committed fixture (project source + a
+ * @file Reference-parity integration test. For every committed fixture (project source + a
  * committed `reference.pdf` produced by the external Asciidoctor-PDF toolchain), it renders the SAME
  * project through the real wasm engine and asserts the output matches the reference three ways:
  * content (selectable text equal), print-readiness (fonts embedded, page geometry equal), and visual
@@ -7,11 +7,8 @@
  *
  * Like `engine.integration.test.ts`, the heavy lifting is a standalone Node ESM harness
  * (`parity-render.mjs`) that this test spawns once per fixture and whose JSON summary it asserts on —
- * the ESM-only wasm/interop and canvas libraries are awkward under ts-jest/CommonJS. The suite SKIPS
- * when the wasm engine is absent (whole suite) or a fixture has no committed reference PDF yet
- * (per fixture), so it stays green on a clean checkout and activates automatically once the artifacts
- * land. The visual comparison additionally self-skips (without failing) if no canvas backend is
- * installed, leaving the content + print-readiness checks as the parity bar in that environment.
+ * the ESM-only wasm/interop and canvas libraries are awkward under ts-jest/CommonJS. It runs with the
+ * built wasm engine, through jest.engine.config.cjs.
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -19,10 +16,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const HARNESS = path.join(__dirname, 'parity-render.mjs');
-const WASM_PATH = path.join(__dirname, '..', '..', 'ruby', 'asciidoctor-pdf.wasm');
 const FIXTURES_DIR = path.join(__dirname, '..', '..', '..', '..', 'apps', 'web', 'e2e', 'pdf-parity', 'fixtures');
 
-const enginePresent = existsSync(WASM_PATH);
 
 interface DiscoveredFixture {
   readonly name: string;
@@ -37,7 +32,7 @@ interface DiscoveredFixture {
  * shims (MathJax/mermaid/Vega) into SVGs with no text layer, so a headless Node render produces no
  * comparable content and their parity is measured as a rasterized ink-map by the browser Playwright
  * suite; and `variants`-based fixtures (citations) are compared per-variant on reference-list order and
- * numbering — not whole-document text equality — also by the browser suite. Both are skipped here.
+ * numbering — not whole-document text equality — also by the browser suite. Neither is compared here.
  *
  * @param manifest - The fixture's parsed `manifest.json`.
  * @returns True when the fixture exposes a comparable text layer against a single reference PDF.
@@ -193,25 +188,25 @@ function runHarness(fixtureDirectory: string): ParitySummary {
 // ---------------------------------------------------------------------------
 
 const fixtures = discoverFixtures();
-const describeOrSkip = enginePresent ? describe : describe.skip;
-
-describeOrSkip('PDF export reference parity (real wasm)', () => {
+describe('PDF export reference parity (real wasm)', () => {
   // Each fixture cold-starts the wasm VM, renders, and runs poppler + a pixel diff: give it headroom.
   jest.setTimeout(240_000);
 
-  if (fixtures.length === 0) {
-    it('has no fixtures to compare yet', () => {
-      expect(fixtures).toHaveLength(0);
-    });
-    return;
-  }
+  const compared = fixtures.filter((fixture) => fixture.referencePresent && fixture.textLayerComparable);
 
-  for (const fixture of fixtures) {
-    // Skip fixtures whose parity is owned by the browser Playwright suite (ink-map math/diagrams,
-    // per-variant citations) — this headless Node harness cannot render their browser-shim content
-    // and does not do their specialized structural comparison. See isTextLayerComparable.
-    const runOrSkip = fixture.referencePresent && fixture.textLayerComparable ? it : it.skip;
-    runOrSkip(`matches the reference build: ${fixture.name}`, () => {
+  // A fixture compared nowhere would go unnoticed. These are the browser suite's (ink-map math and
+  // diagrams, per-variant citations: see isTextLayerComparable) and the template, which has no reference.
+  it('compares every fixture except the ones the browser suite compares and the template', () => {
+    expect(fixtures.filter((fixture) => !compared.includes(fixture)).map((fixture) => fixture.name)).toEqual([
+      'citations',
+      'diagrams',
+      'example',
+      'math',
+    ]);
+  });
+
+  for (const fixture of compared) {
+    it(`matches the reference build: ${fixture.name}`, () => {
       const summary = runHarness(fixture.directory);
 
       // Every include directive must resolve (no silent omission).
@@ -228,15 +223,10 @@ describeOrSkip('PDF export reference parity (real wasm)', () => {
       expect(summary.printReadiness.geometryChecked).toBe(true);
       expect(summary.printReadiness.geometryMatches).toBe(true);
 
-      // Visual parity when a canvas backend is available; otherwise the structural checks above stand.
-      if (summary.visual.ran) {
-        // Surface the worst ratio in the assertion so a failure reports how far it diverged.
-        expect({ withinTolerance: summary.visual.withinTolerance, worstRatio: summary.visual.worstRatio })
-          .toEqual({ withinTolerance: true, worstRatio: summary.visual.worstRatio });
-      } else {
-        // eslint-disable-next-line no-console
-        console.warn(`Visual parity skipped for "${fixture.name}": ${summary.visual.reason ?? 'no canvas backend'}`);
-      }
+      expect(summary.visual.ran ? 'compared' : summary.visual.reason).toBe('compared');
+      // The worst ratio is in the assertion so a failure reports how far it diverged.
+      expect({ withinTolerance: summary.visual.withinTolerance, worstRatio: summary.visual.worstRatio })
+        .toEqual({ withinTolerance: true, worstRatio: summary.visual.worstRatio });
     });
   }
 });

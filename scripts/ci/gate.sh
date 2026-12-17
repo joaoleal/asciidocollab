@@ -3,13 +3,10 @@
 # failure. Two are opt-in because they are slow: RUN_WASM=1 (the CRuby→wasm
 # engine compile) and RUN_DOCKER=1 (the production image build).
 #
-# The e2e job uses scripts/ci/e2e-local.sh (a fully ISOLATED stack: its own
-# containers, ports 4100/3100/5433, collab-internal 4101, and a throwaway
-# database) rather than scripts/ci/e2e.sh. e2e.sh is the CI form: it targets
-# the shared dev stack and runs `prisma db push --force-reset`, so it would
-# EADDRINUSE on the dev ports (4000/3000) and wipe your dev database. Using
-# e2e-local.sh here means you can run the whole gate while scripts/dev.sh is up
-# without touching your dev containers, ports, or data.
+# The e2e job (scripts/ci/e2e-local.sh) is a fully ISOLATED stack: its own
+# containers, ports 4100-4120/3100/5433 and a throwaway database. So you can run
+# the whole gate while scripts/dev.sh is up without touching your dev containers,
+# ports, or data.
 #
 # It is NOT safe alongside scripts/e2e-stack-up.sh / e2e-stack-persist.sh, which
 # own the same Compose project and ports — the gate will stop at Job 5 with a
@@ -32,6 +29,20 @@ cd "$ROOT"
 GREEN='\033[0;32m'; CYAN='\033[0;36m'; RESET='\033[0m'
 gate() { echo -e "\n${CYAN}━━━ $* ━━━${RESET}"; }
 
+# Nothing a test needs may be missing: a test that did not run is not a pass. The tools are checked
+# before the first job rather than an hour in, and the PDF engine is built when it is not there.
+for tool in docker pdfinfo pdftotext pdftoppm git; do
+  command -v "$tool" &>/dev/null || { echo "The gate needs $tool (pdfinfo, pdftotext and pdftoppm are in poppler-utils)." >&2; exit 1; }
+done
+ENGINE="$ROOT/packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm"
+GEMS="$ROOT/packages/asciidoc-pdf/ruby/.wasm-build/vendor/bundle/ruby/3.3.0/gems"
+ENGINE_BUILT_NOW=""
+if [ ! -s "$ENGINE" ] || [ ! -d "$GEMS" ]; then
+  gate "Building the PDF wasm engine, which Jobs 5, 6, 7 and 9 need (15-25 min, once)"
+  "$ROOT/scripts/ci/wasm.sh"
+  ENGINE_BUILT_NOW=1
+fi
+
 gate "Job 1/10 — Quality (build · lint · types · architecture · audit)"
 "$ROOT/scripts/ci/quality.sh"
 
@@ -47,35 +58,20 @@ gate "Job 4/10 — Security scan (SAST · secrets · dep CVEs · workflows · de
 gate "Job 5/10 — E2E (isolated stack — safe alongside scripts/dev.sh)"
 "$ROOT/scripts/ci/e2e-local.sh"
 
-# Job 6 — PDF reference parity. Needs the wasm engine and poppler, so it is skipped (not failed) when
-# either is absent locally; CI provisions both and runs it unconditionally, where a skip would be a
-# green run that compared nothing.
-if command -v pdftoppm &>/dev/null && [ -f "$ROOT/packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm" ]; then
-  gate "Job 6/10 — PDF reference parity (in-app output vs the canonical toolchain)"
-  "$ROOT/scripts/ci/pdf-parity.sh"
-else
-  gate "Job 6/10 — PDF reference parity — SKIPPED (needs poppler-utils and a built wasm engine)"
-fi
+gate "Job 6/10 — PDF reference parity (in-app output vs the canonical toolchain)"
+"$ROOT/scripts/ci/pdf-parity.sh"
 
-# Job 7 — the web-format preview's own gates. Nothing invoked these until now: their specs live under
-# apps/web/e2e/, so the e2e job's `chromium` project swept them up and ran them against a live app
-# stack they do not use, under a 45 s per-test budget the reference gate's Docker image build cannot
-# fit into. They are excluded from that project now and run here, under the config written for them.
-#
-# Skipped (not failed) when a prerequisite is absent locally, matching Job 6 — CI provisions both and
-# runs the script unconditionally, where a skip would be a green run that compared nothing.
-if command -v docker &>/dev/null && [ -f "$ROOT/packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm" ]; then
-  gate "Job 7/10 — Render equivalence (web-format preview vs the canonical toolchain)"
-  "$ROOT/scripts/ci/render-equivalence.sh"
-else
-  gate "Job 7/10 — Render equivalence — SKIPPED (needs docker and a built wasm engine)"
-fi
+# The web-format preview's own gates, under the config written for them.
+gate "Job 7/10 — Render equivalence (web-format preview vs the canonical toolchain)"
+"$ROOT/scripts/ci/render-equivalence.sh"
 
 # Job 8 — the client-side PDF wasm engine. In CI this job is gated to run ONLY when the wasm inputs
 # (packages/asciidoc-pdf/ruby/**) change, because the CRuby→wasm compile is heavy (~15-25 min). The
-# local gate mirrors that: it is OPT-IN so a routine `pnpm gate` stays fast. Run it (RUN_WASM=1 pnpm
+# local gate mirrors that: once an engine exists it is OPT-IN so a routine `pnpm gate` stays fast. Run it (RUN_WASM=1 pnpm
 # gate, or `pnpm wasm`) whenever you touch the gem closure or the build toolchain.
-if [ "${RUN_WASM:-}" = "1" ]; then
+if [ -n "$ENGINE_BUILT_NOW" ]; then
+  gate "Job 8/10 — PDF wasm engine build — done at the start of this run"
+elif [ "${RUN_WASM:-}" = "1" ]; then
   gate "Job 8/10 — PDF wasm engine build (RUN_WASM=1)"
   "$ROOT/scripts/ci/wasm.sh"
 else
@@ -90,17 +86,10 @@ fi
 # RUN_DOCKER=1 pnpm gate` and then failed CI, against this repo's own rule that scripts/ci/*.sh is the
 # single source of truth for what a job does. ci.yml now calls scripts/ci/artifacts.sh too.
 #
-# NOT behind RUN_WASM, deliberately: the checks are cheap (~6 s in total), none of them needs the
-# compiled 69 MB engine, and gating them on the opt-in build would leave the routine gate still not
-# running them. What they DO need is the gitignored vendored gem tree the wasm build leaves behind, so
-# the probe is on that — the same shape as Jobs 6 and 7, and directly AFTER the wasm job so that
-# `RUN_WASM=1` produces the tree in time for this step to check what it built.
-if [ -d "$ROOT/packages/asciidoc-pdf/ruby/.wasm-build/vendor/bundle/ruby/3.3.0/gems" ]; then
-  gate "Job 9/10 — Gem-derived artifact drift (fonts · icons · palette · theme descriptors)"
-  "$ROOT/scripts/ci/artifacts.sh"
-else
-  gate "Job 9/10 — Gem-derived artifact drift — SKIPPED (needs the vendored gems; build them with RUN_WASM=1)"
-fi
+# NOT behind RUN_WASM, deliberately: the checks are cheap, and they need only the vendored gem tree the
+# wasm build leaves behind. Directly AFTER the wasm job, so that `RUN_WASM=1` checks what it built.
+gate "Job 9/10 — Gem-derived artifact drift (fonts · icons · palette · theme descriptors)"
+"$ROOT/scripts/ci/artifacts.sh"
 
 # Job 10 — the production Docker images. CI builds these on every run (a broken Dockerfile otherwise
 # surfaces at deploy time), but the four targets compile the whole workspace, so locally this is

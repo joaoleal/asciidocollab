@@ -3,8 +3,7 @@ import { ensureTestUser } from './helpers/test-user';
 import { signIn, cleanupProject } from './helpers/test-project';
 import { importViaUi, requireRemote, selectProviderInDialog } from './helpers/git';
 
-// Requires a real, reachable, WRITABLE test git remote (GIT_E2E_REMOTE_URL / GIT_E2E_REMOTE_TOKEN /
-// optionally GIT_E2E_REMOTE_PROVIDER — see helpers/git.ts) plus apps/api + the git-worker running.
+// Uses the stack's git remote (see helpers/git.ts).
 
 test.describe('Git import — a remote repository clones into a new project the importer owns', () => {
   test.beforeAll(async () => {

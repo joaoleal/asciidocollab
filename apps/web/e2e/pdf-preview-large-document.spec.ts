@@ -5,6 +5,7 @@ import { MAX_PAGE_FORMAT_SOURCE_BYTES, sourceByteLength } from '@asciidocollab/a
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject } from './helpers/test-project';
 import { createAdocFile, setMainFile, openProject, openFile, editorContent } from './helpers/editor';
+import { requirePrerequisite } from './helpers/prerequisites';
 
 // The page-formatted render now declares how large a document it supports, and this spec is what makes
 // that declaration true from an author's seat rather than only inside the engine package.
@@ -29,7 +30,7 @@ const ENGINE_WASM_PATH = path.join(
   'asciidoctor-pdf.wasm',
 );
 const enginePresent = existsSync(ENGINE_WASM_PATH);
-const ENGINE_GATE_MESSAGE =
+const ENGINE_MISSING =
   'Asciidoctor-PDF wasm engine is not vendored (public/vendor/asciidoctor-pdf/asciidoctor-pdf.wasm). ' +
   'Build it (pnpm --filter @asciidocollab/asciidoc-pdf build:wasm) to run the size-limit checks.';
 
@@ -215,7 +216,7 @@ test.describe('page-formatted preview against the declared document size', () =>
   let projectId: string;
 
   test.beforeEach(async ({ page }) => {
-    test.skip(!enginePresent, ENGINE_GATE_MESSAGE);
+    requirePrerequisite(enginePresent, ENGINE_MISSING);
     await signIn(page);
     projectId = await createProject(page, `PDF Large Document ${Date.now()}`);
   });

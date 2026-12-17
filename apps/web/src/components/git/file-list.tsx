@@ -495,6 +495,9 @@ export function FileList<Entry extends FileListEntry>({
                   <span className="min-w-0 truncate text-xs text-muted-foreground">← {entry.previousPath}</span>
                 )}
                 <span className="flex-1" />
+                {entry.note !== undefined && (
+                  <span className="shrink-0 text-xs text-muted-foreground">{entry.note}</span>
+                )}
                 {entry.kind !== undefined && <FileStatusBadge kind={entry.kind} />}
               </div>
             );

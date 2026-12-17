@@ -17,14 +17,15 @@ export interface TreeStatusDto {
 
 /**
  * Derives the single badge a file-tree entry shows for one pending change, in a fixed precedence
- * order (a file only ever gets one badge, even though a real working tree can combine states —
- * e.g. a partially-staged file is simultaneously staged and unstaged):
+ * order (a file only ever gets one badge, even though a real working tree can combine states):
  *  1. `conflicted` — an unresolved merge conflict always wins.
  *  2. `untracked` — a brand-new, never-added file.
  *  3. `removed` — a deletion, whether staged or not.
  *  4. `renamed` — moved or renamed, whether staged or not.
- *  5. `staged` — staged for the next commit.
- *  6. `modified` — everything else (an unstaged edit to a tracked file).
+ *  5. `added` — a new file (or a copy) git has already been told about.
+ *  6. `modified` — everything else.
+ *
+ * Whether a change is staged is left out: the app stages on commit, so it says nothing to the user.
  *
  * @param change - The worker's pending-change record.
  * @returns The `FileGitStatus` badge for this change.
@@ -34,7 +35,7 @@ export function deriveFileGitStatus(change: GitWorkerPendingChange): FileGitStat
   if (change.state === 'untracked') return 'untracked';
   if (change.changeType === 'removed') return 'removed';
   if (change.changeType === 'renamed') return 'renamed';
-  if (change.state === 'staged') return 'staged';
+  if (change.changeType === 'added' || change.changeType === 'copied') return 'added';
   return 'modified';
 }
 

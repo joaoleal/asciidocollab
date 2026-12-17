@@ -2,8 +2,8 @@
  * @file Captures the bundled demo project as the Print style draws it, for eyes-on comparison against
  * the same project rendered to a real PDF.
  *
- * Hard-gated on `PRINT_CAPTURE=1`, like the reference-input emitter: it asserts nothing and produces
- * no verdict, so a normal suite run must not execute it.
+ * It asserts nothing and produces no verdict, so it is no part of a suite. Run it with
+ * `pnpm --filter @asciidocollab/web tool:print-capture`.
  *
  * What makes this worth capturing rather than reusing the anchor fixtures: the markup is produced by
  * the SHIPPING render worker, not by Asciidoctor directly. Highlighting, callout markers, checklist
@@ -37,7 +37,6 @@ const PAGE_ORIGIN = 'http://print-capture.test';
 const DEVICE_SCALE = 150 / 96;
 
 test.describe('demo project print capture', () => {
-  test.skip(process.env['PRINT_CAPTURE'] !== '1', 'capture-only; set PRINT_CAPTURE=1');
   test.use({ viewport: { width: 900, height: 1200 }, deviceScaleFactor: DEVICE_SCALE });
 
   test('captures the Print style over the bundled demo project', async ({ page }) => {

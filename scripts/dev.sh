@@ -86,6 +86,11 @@ export ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN="${ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN:
 export ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS="${ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS:-github.com,gitlab.com,bitbucket.org,127.0.0.1}"
 export ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS="${ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS:-127.0.0.1}"
 
+# The folder an administrator drops PDF extensions into; pdf-extensions.spec.ts writes there. The
+# production default (/data/pdf-extensions) is a bind mount. Looked at again every second, not every 30.
+export ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH="${ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH:-$ROOT/.dev-pdf-extensions}"
+export ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SCAN_CACHE_TTL="${ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SCAN_CACHE_TTL:-1000}"
+
 # The API encrypts stored git tokens with this key and the git worker decrypts them
 # with it, so both must see the same value — and it must outlive this run, or every
 # saved token becomes undecryptable. A .env.local created before git sync existed

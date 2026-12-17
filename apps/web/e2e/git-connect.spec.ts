@@ -13,9 +13,7 @@ import {
   requireRemote,
 } from './helpers/git';
 
-// Requires a real, reachable test git remote (GIT_E2E_REMOTE_URL / GIT_E2E_REMOTE_TOKEN / optionally
-// GIT_E2E_REMOTE_PROVIDER; the publish test also GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE — see
-// helpers/git.ts) plus apps/api and the git-worker running. Skipped otherwise, like the other git specs.
+// Uses the stack's git remote (see helpers/git.ts).
 
 test.describe('Git connect — linking an existing project to a branch of an existing remote', () => {
   test.beforeAll(async () => {

@@ -1,6 +1,6 @@
 ---
 name: quality-gate
-description: "Quality gate and e2e runbook: the ten `scripts/ci/*.sh` jobs behind `pnpm gate`, the isolated Playwright e2e stack and its machine-wide lock, local skips that CI still runs, known coverage gaps. Use before running the gate, any single CI job, or e2e."
+description: "Quality gate and e2e runbook: the ten `scripts/ci/*.sh` jobs behind `pnpm gate`, the isolated Playwright e2e stack and its machine-wide lock, opt-in jobs, known coverage gaps. Use before running the gate, any single CI job, or e2e."
 ---
 
 # Quality gate and e2e
@@ -15,8 +15,7 @@ pnpm gate    # = scripts/ci/gate.sh — runs all ten jobs below, stops on first 
 
 `pnpm gate` uses the **isolated** e2e job (`scripts/ci/e2e-local.sh`), so it is safe to run while `scripts/dev.sh` is
 up — it never clashes on the dev ports or touches the dev database. **When asked to "run all quality gates with e2e",
-use `pnpm gate` (or `scripts/ci/e2e-local.sh` for the e2e job) — never `scripts/ci/e2e.sh` while a dev stack is running
-** (see below). The individual jobs (all under `scripts/ci/`):
+use `pnpm gate` (or `scripts/ci/e2e-local.sh` for the e2e job).** The individual jobs (all under `scripts/ci/`):
 
 ```bash
 ./scripts/ci/quality.sh             # Job 1: build · lint · types · architecture · audit · migration drift
@@ -31,17 +30,14 @@ use `pnpm gate` (or `scripts/ci/e2e-local.sh` for the e2e job) — never `script
 ./scripts/ci/docker.sh              # Job 10: the production images — OPT-IN locally (RUN_DOCKER=1)
 ```
 
-Jobs 6-10 are conditional, and the condition differs between here and CI. Locally, `pnpm gate` **skips** 6, 7 and 9 when
-their prerequisites are absent (poppler-utils / Docker / `packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm` / the
-vendored gem tree under `packages/asciidoc-pdf/ruby/.wasm-build/`) and skips 8 and 10 unless `RUN_WASM=1` /
-`RUN_DOCKER=1` — the wasm compile is ~15-25 min and the four image targets rebuild the whole workspace, so a routine
-gate stays fast. **CI is not lenient**: it provisions the prerequisites and runs 6, 7 and 10 unconditionally (8 and 9
-run inside the `pdf-wasm` job, which fires when `packages/asciidoc-pdf/ruby/**` or any gem-derived artifact changes). A
-local skip is therefore not a pass — it is a check that did not happen, and the same script will run for real on the
-pull request.
+`pnpm gate` refuses to start without Docker and poppler-utils, and builds the PDF wasm engine first when it is missing
+(15-25 min, once; `packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm` and the vendored gems beside it), so every test
+job runs. Only jobs 8 and 10, which build rather than test, are opt-in: `RUN_WASM=1` and `RUN_DOCKER=1`. CI runs 10
+always, and 8 and 9 when `packages/asciidoc-pdf/ruby/**` or a gem-derived artifact changes. An opt-in job that did not
+run is not a pass.
 
 Job 9 is cheap (~6 s) and is **not** behind `RUN_WASM` — it needs the vendored gem *sources*, not the compiled engine,
-so it runs on every gate once the gem tree exists. Its one Ruby-dependent check (`check:rouge-palette`) is reported as *
+so it runs on every gate. Its one Ruby-dependent check (`check:rouge-palette`) is reported as *
 *NOT RUN** rather than passed when no `ruby` is on PATH; `ARTIFACTS_STRICT=1` (or `CI=1`) makes that a hard failure, as
 it is in CI.
 
@@ -62,14 +58,11 @@ Reproduce CI offline: `pipx install semgrep zizmor` + the gitleaks/osv-scanner r
 E2E tests are mandatory before merge — they are the only layer that catches missing route registrations and broken API
 contracts.
 
-**`scripts/ci/e2e-local.sh` (= `pnpm e2e:local`) vs `scripts/ci/e2e.sh`:** both run the *same* Playwright suite.
-`e2e-local.sh` spins up a throwaway Postgres + Mailpit from `docker/docker-compose.e2e.yml` on distinct ports (
+**`scripts/ci/e2e-local.sh` (= `pnpm e2e:local`)** spins up a throwaway Postgres + Mailpit from `docker/docker-compose.e2e.yml` on distinct ports (
 5433/1126/8126, API 4100, web 3100, collab-internal 4101) and tears down — it never touches your dev containers, ports,
-or data, so it coexists with a running `dev.sh`. `e2e.sh` is the **CI** form: it targets the dev stack (
-`docker/docker-compose.dev.yml`, ports 4000/3000) and runs `prisma db push --force-reset`, so running it locally while
-`dev.sh` is up would `EADDRINUSE` on 4000/3000 and wipe the dev database. `scripts/e2e-stack-up.sh` (and
-`scripts/e2e-stack-persist.sh`, which adds the collab server) brings the isolated stack **up and leaves it running** for
-iterating on individual specs.
+or data, so it coexists with a running `dev.sh`. `scripts/e2e-stack-persist.sh` (also `e2e-stack-up.sh`) brings the isolated
+stack **up and leaves it running** for iterating on individual specs. CI runs the same suite from its own workflow steps
+(`.github/workflows/ci.yml`, job `e2e`): what one stack starts, the other has to start too.
 
 **Only one of these may run at a time, machine-wide.** `docker/docker-compose.e2e.yml` pins `name: asciidocollab-e2e` —
 one project per Docker daemon — and publishes fixed host ports, so the stack is a single shared resource no matter how
@@ -94,16 +87,13 @@ this; (3) never `DROP SCHEMA` on the e2e DB while the API is running (it corrupt
 the API starts.
 
 
-## Git-sync e2e specs: not covered by the gate
+## Git-sync e2e specs
 
-The isolated stack has no git remote and no git worker, so Job 5 **skips** the git specs. After touching git sync, run
-them against the dev stack (`scripts/dev.sh` starts a local remote on port 4020):
+Part of Job 5 like all others: the isolated stack starts the git worker (4110) and a local git remote (4120,
+`scripts/lib/e2e-git.sh`), and CI and `scripts/dev.sh` start them too. Against a running dev stack:
 
 ```bash
-cd apps/web
-GIT_E2E_REMOTE_URL=http://127.0.0.1:4020/handbook.git GIT_E2E_REMOTE_TOKEN=dev-git-token \
-GIT_E2E_EMPTY_REMOTE_URL_TEMPLATE='http://127.0.0.1:4020/{name}.git' DEMO_BASE_URL=http://localhost:3000 \
-  npx playwright test git- --project=chromium --no-deps
+cd apps/web && npx playwright test git- --project=chromium --no-deps
 ```
 
 ## Known coverage gaps

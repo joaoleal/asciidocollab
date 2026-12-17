@@ -6,16 +6,14 @@
 # reference is correct and our output is the defect.
 #
 # It needs NO app stack and NO database — the suite drives the wasm engine and the rendering shims
-# directly — so it is deliberately separate from scripts/ci/e2e.sh and can run in parallel with it.
+# directly — so it is deliberately separate from scripts/ci/e2e-local.sh and can run in parallel with it.
 #
 # Two host prerequisites, both hard requirements here:
 #   * poppler-utils  — the comparison reads page counts, text layers and rasterized ink via pdfinfo /
 #                      pdftotext / pdftoppm.
 #   * the wasm engine at packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm.
 #
-# The suite itself self-skips when either is missing, which is right for a developer who has not built
-# the engine — and wrong for CI, where a silent skip reports a green run that compared nothing. So this
-# script FAILS when a prerequisite is absent rather than letting the suite skip its way to success.
+# Without either the tests fail, and this script says so before the build.
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; CYAN='\033[0;36m'; RESET='\033[0m'
@@ -51,6 +49,12 @@ pnpm --filter '!@asciidocollab/web' -r build
 step "Building the WOFF2 codec …"
 pnpm --filter @asciidocollab/web run build:woff2-wasm
 
+# ─── Engine ──────────────────────────────────────────────────────────────────
+# The pdf package's own tests of the built engine. They run here rather than with its unit tests
+# because this is where an engine is certain to exist.
+step "Running the engine tests …"
+pnpm --filter @asciidocollab/asciidoc-pdf test:engine
+
 # ─── Suite ───────────────────────────────────────────────────────────────────
 step "Running the PDF reference-parity suite …"
 pnpm --filter @asciidocollab/web pdf-parity
@@ -70,8 +74,7 @@ pnpm --filter @asciidocollab/web pdf-parity
 # unchanged by the fix — the forward order happened to be the correct one, so only the reversed order
 # ever showed it.
 #
-# Docker, like every reference tool. Hard requirement for the same reason as the engine above: a skip
-# here reports a green run that compared nothing.
+# Docker, like every reference tool. A hard requirement, like the engine above.
 step "Checking extension load order does not change the output …"
 command -v docker &>/dev/null || die "docker is required for the extension load-order check."
 node apps/web/e2e/pdf-parity/tools/check-extension-order.mjs

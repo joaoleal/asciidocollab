@@ -29,9 +29,9 @@ cd "$ROOT"
 command -v docker &>/dev/null || die "docker is required."
 docker buildx version &>/dev/null || die "docker buildx is required (Docker 23+ ships it; otherwise: docker buildx install)."
 
-# Every runtime target in docker/Dockerfile's stage graph. Keep in step with the `target:` values in
-# docker/docker-compose.prod.yml — a target added there and not here would go unbuilt and untested.
-TARGETS=(migrate api collab web)
+# Every runtime target in docker/Dockerfile's stage graph. Keep in step with it: a target added there
+# and not here would go unbuilt and untested.
+TARGETS=(migrate api collab git-worker web)
 
 # CI passes --cache-from/--cache-to type=gha to share layers between runs; locally the daemon's own
 # build cache already does that, so the caller supplies whatever it needs and this script adds none.
@@ -39,7 +39,7 @@ CACHE_ARGS=("$@")
 
 for target in "${TARGETS[@]}"; do
   step "Building target: $target"
-  # `type=cacheonly` — nothing here runs the images, and materialising four of them costs runner disk
+  # `type=cacheonly` — nothing here runs the images, and materialising five of them costs runner disk
   # and time for no added signal. Swap to `--load` if you want to poke at one locally.
   docker buildx build \
     --file docker/Dockerfile \

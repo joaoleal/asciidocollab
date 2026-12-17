@@ -66,13 +66,15 @@ describe('deriveFileGitStatus (pure helper)', () => {
     expect(deriveFileGitStatus({ path: 'a', changeType: 'renamed', state: 'unstaged' })).toBe('renamed');
   });
 
-  test('staged (non-removed) maps to staged', () => {
-    expect(deriveFileGitStatus({ path: 'a', changeType: 'modified', state: 'staged' })).toBe('staged');
+  test('a new or copied file maps to added, staged or not', () => {
+    expect(deriveFileGitStatus({ path: 'a', changeType: 'added', state: 'staged' })).toBe('added');
+    expect(deriveFileGitStatus({ path: 'a', changeType: 'added', state: 'unstaged' })).toBe('added');
+    expect(deriveFileGitStatus({ path: 'a', changeType: 'copied', state: 'staged' })).toBe('added');
   });
 
-  test('everything else falls through to modified', () => {
+  test('an edit maps to modified, staged or not', () => {
     expect(deriveFileGitStatus({ path: 'a', changeType: 'modified', state: 'unstaged' })).toBe('modified');
-    expect(deriveFileGitStatus({ path: 'a', changeType: 'added', state: 'unstaged' })).toBe('modified');
+    expect(deriveFileGitStatus({ path: 'a', changeType: 'modified', state: 'staged' })).toBe('modified');
   });
 });
 
@@ -194,7 +196,7 @@ describe('GET /projects/:projectId/git/tree-status', () => {
     const response = await getTreeStatus(instance, PROJECT_ID);
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ statusByFileNodeId: { [FILE_NODE_ID]: 'staged' } });
+    expect(response.json()).toEqual({ statusByFileNodeId: { [FILE_NODE_ID]: 'modified' } });
     // Without this the worker leaves the ignored files out, and the tree could not grey them.
     expect(getStatus).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID, includeIgnored: true });
 

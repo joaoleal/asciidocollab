@@ -25,6 +25,8 @@ export interface FileListEntry {
   previousPath?: string;
   /** The status badge to draw; omitted when the list has none to show. */
   kind?: FileStatusKind;
+  /** A few words about the path, shown muted after its name. */
+  note?: string;
 }
 
 /** One committable path, as the changes list shows it. */
@@ -44,18 +46,19 @@ export interface ChangeKindStyle {
 }
 
 /**
- * Per-kind badge letters and colours. Modified and untracked use the same tokens the project tree's
- * git badges do, so a file reads the same colour in both places. The red is the diffs' removed-text one:
+ * Per-kind badge letters and colours: green for what is new, blue for what changed. The project tree
+ * uses the same colours, so a file reads the same in both places. A file git has never seen is called
+ * new, since "untracked" is git's word and its usual U reads as "updated". The red is the diffs' removed-text one:
  * `destructive` is a surface colour, too dark for text on the dark theme, as `primary` is too light for
  * text on a highlighted row of the light one. Every colour here reaches 4.5:1 on every row background.
  */
 export const CHANGE_KIND_STYLES: Readonly<Record<ChangeKind, ChangeKindStyle>> = {
   added: { letter: 'A', label: 'Added', className: 'text-[hsl(var(--success))]' },
-  modified: { letter: 'M', label: 'Modified', className: 'text-[hsl(var(--warning))]' },
+  modified: { letter: 'M', label: 'Modified', className: 'text-[hsl(var(--info))]' },
   deleted: { letter: 'D', label: 'Deleted', className: 'text-[hsl(var(--diff-removed))]' },
   renamed: { letter: 'R', label: 'Renamed', className: 'text-[hsl(var(--syntax-keyword))]' },
   copied: { letter: 'C', label: 'Copied', className: 'text-accent-foreground' },
-  untracked: { letter: 'U', label: 'Untracked', className: 'text-[hsl(var(--info))]' },
+  untracked: { letter: 'N', label: 'New', className: 'text-[hsl(var(--success))]' },
 };
 
 /**

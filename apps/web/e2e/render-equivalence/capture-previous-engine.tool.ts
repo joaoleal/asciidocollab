@@ -2,13 +2,10 @@
  * Captures the render-equivalence reference fixtures from the CURRENT engine (a dev tool, not a check).
  *
  * The regression gate compares later output against these files, so they have to be taken from the
- * engine as it behaves before this feature changes it — and that moment passes once. Hard-gated behind
- * `CAPTURE_PREVIOUS_ENGINE=1` so a normal suite run can never re-take them, and the harness refuses to
- * overwrite an existing fixture even when the gate is open.
+ * engine as it behaves before this feature changes it — and that moment passes once. No suite run
+ * ever re-takes them, and the harness refuses to overwrite an existing fixture.
  *
- * Run it with:
- *   CAPTURE_PREVIOUS_ENGINE=1 pnpm --filter `@asciidocollab/web` exec playwright test \
- *     capture-previous-engine --config playwright.render-equivalence.config.ts
+ * Run it with `pnpm --filter @asciidocollab/web tool:capture-previous-engine`.
  */
 
 import { test, expect } from '@playwright/test';
@@ -20,11 +17,7 @@ import {
   fixturePath,
 } from './harness/capture';
 
-const captureEnabled = process.env['CAPTURE_PREVIOUS_ENGINE'] === '1';
-
 test.describe('previous-engine capture', () => {
-  test.skip(!captureEnabled, 'set CAPTURE_PREVIOUS_ENGINE=1 to capture the reference fixtures');
-
   test('renders every corpus document through the app render path and captures it', async () => {
     const documents = corpusDocuments();
     expect(documents.length).toBeGreaterThan(0);

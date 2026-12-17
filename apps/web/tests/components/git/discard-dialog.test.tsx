@@ -180,7 +180,7 @@ describe('DiscardDialog shows what will be lost', () => {
       screen.getByText(/4 files, by anyone in the project, are lost for good: 1 modified, 1 deleted, 1 new, 1 renamed\./),
     ).toBeInTheDocument();
     const list = await fileList();
-    for (const kind of ['Modified', 'Deleted', 'Untracked', 'Renamed']) {
+    for (const kind of ['Modified', 'Deleted', 'New', 'Renamed']) {
       expect(within(list).getByText(kind)).toBeInTheDocument();
     }
     expect(within(list).queryByRole('checkbox')).not.toBeInTheDocument();

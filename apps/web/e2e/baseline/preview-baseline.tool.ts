@@ -7,12 +7,8 @@
  * (`specs/043-preview-responsiveness/baseline.md`) is what later work is measured against rather than
  * anyone's recollection.
  *
- * Hard-gated behind `BASELINE_MEASURE=1`: it is slow, it needs the dev stack, and it asserts almost
- * nothing — a normal suite run must not carry it.
- *
- * Run it with:
- *   BASELINE_MEASURE=1 pnpm --filter `@asciidocollab/web` exec playwright test preview-baseline \
- *     --project=chromium
+ * It is slow, it needs the dev stack, and it asserts almost nothing, so no suite carries it. Run it
+ * with `pnpm --filter @asciidocollab/web tool:preview-baseline`.
  *
  * It writes one JSON summary to BASELINE_OUT (default: the repo's scratch dir) and logs it.
  */
@@ -32,7 +28,6 @@ import {
   editorContent,
 } from '../helpers/editor';
 
-const measureEnabled = process.env['BASELINE_MEASURE'] === '1';
 const OUT_PATH = process.env['BASELINE_OUT'] ?? path.join(process.cwd(), 'baseline-measurements.json');
 
 /** The document sizes the conversion-cost curve is taken over, in source lines. */
@@ -300,7 +295,6 @@ function engineSourceBytes(): {
 }
 
 test.describe('preview baseline', () => {
-  test.skip(!measureEnabled, 'set BASELINE_MEASURE=1 to take the baseline measurements');
   test.describe.configure({ mode: 'serial', timeout: 600_000 });
 
   // Seeded from a previous run's file when one exists, so a single test can be re-measured without

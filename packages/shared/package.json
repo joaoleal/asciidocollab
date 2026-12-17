@@ -8,6 +8,7 @@
   "scripts": {
     "build": "tsc",
     "test": "jest",
+    "test:gem": "jest --config jest.gem.config.cjs",
     "generate:theme-descriptors": "node scripts/generate-theme-descriptors.mjs",
     "check:theme-descriptors": "node scripts/generate-theme-descriptors.mjs --check",
     "prebuild": "node scripts/generate-theme-descriptors.mjs --if-available",

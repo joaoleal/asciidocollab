@@ -18,20 +18,15 @@ import {
 } from './helpers/git';
 
 /**
- * Demo/tooling spec — NOT part of the regular gate. Drives the REAL running web app (a live
+ * Drives the REAL running web app (a live
  * apps/web + apps/api + apps/collab + git-worker stack, and a real git remote) through the full
  * git-repository-sync journey end to end, taking a labelled full-page screenshot at every
  * meaningful state so the flow can be reviewed visually.
  *
- * Requires the same real, reachable, WRITABLE test git remote every other git e2e spec needs — see
- * `helpers/git.ts` for `GIT_E2E_REMOTE_URL` / `GIT_E2E_REMOTE_TOKEN` / `GIT_E2E_REMOTE_PROVIDER`.
- * `requireEmptyRemote()` below skips this test (not fails it) when those are unset, exactly like the
- * gated tests in the other six git specs.
+ * Uses the stack's git remote (see `helpers/git.ts`).
  *
  * Screenshots land in `process.env.DEMO_SHOT_DIR` (falls back to `apps/web/test-results/git-sync-demo-shots`, gitignored),
- * named zero-padded and kebab-case in journey order (`01-dashboard.png`, …). The base URL for the
- * driven app comes from `process.env.DEMO_BASE_URL` (falls back to `http://localhost:3100`), which
- * this spec sets for itself via `test.use` rather than the shared `playwright.config.ts`.
+ * named zero-padded and kebab-case in journey order (`01-dashboard.png`, …).
  *
  * Conflict resolution is deliberately OUT of this journey: producing a real merge conflict needs a
  * THIRD divergent branch of its own (a local unpushed commit that collides with a collaborator's
@@ -42,9 +37,6 @@ import {
  */
 
 const shotDirectory = process.env.DEMO_SHOT_DIR ?? path.resolve(__dirname, '../test-results/git-sync-demo-shots');
-const demoBaseUrl = process.env.DEMO_BASE_URL ?? 'http://localhost:3100';
-
-test.use({ baseURL: demoBaseUrl });
 
 /** Takes a labelled, full-page screenshot into `shotDirectory`, logging its name first. */
 async function shot(page: Page, name: string): Promise<void> {
