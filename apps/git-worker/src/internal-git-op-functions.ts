@@ -299,6 +299,7 @@ export function createPreviewPullOpFunction(
       projectId,
       token: credential.token,
       accountUsername: credential.accountUsername,
+      serverUrl: credential.serverUrl,
       ...(request.branch === undefined ? {} : { branch: request.branch }),
     });
     if (!result.success) return result;

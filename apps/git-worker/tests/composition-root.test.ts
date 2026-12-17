@@ -484,7 +484,7 @@ describe('createPreviewPullOpFunction', () => {
   const REMOTE_URL = 'https://bitbucket.example.com/scm/DOCS/handbook.git';
   const TOKEN = 'bbdc-previewpreviewpreview1234';
 
-  async function buildHarness(accountUsername?: string) {
+  async function buildHarness(accountUsername?: string, serverUrl?: string) {
     const gitRepositoryRepository = new InMemoryGitRepositoryRepository();
     const gitCommandRunner = new InMemoryGitCommandRunner();
     const projectMemberRepository = new InMemoryProjectMemberRepository();
@@ -499,7 +499,7 @@ describe('createPreviewPullOpFunction', () => {
         PROJECT_ID.value,
       ),
     );
-    gitCredentialStore.seed(PROJECT_ID, TOKEN, accountUsername);
+    gitCredentialStore.seed(PROJECT_ID, TOKEN, accountUsername, serverUrl);
     gitCommandRunner.seedPreviewPull(PROJECT_ID, { incoming: [], changedPaths: [] });
     const previewPull = createPreviewPullOpFunction({
       projectMemberRepository,
@@ -527,5 +527,13 @@ describe('createPreviewPullOpFunction', () => {
     await previewPull({ projectId: PROJECT_ID.value, actorId: EDITOR_ID.value });
 
     expect(gitCommandRunner.previewPullCalls.map((call) => call.input.username)).toEqual(['x-token-auth']);
+  });
+
+  it('names the server the user connected, so the fetch is checked and pinned as a pull is', async () => {
+    const { previewPull, gitCommandRunner } = await buildHarness('jsmith', 'https://bitbucket.example.com');
+
+    await previewPull({ projectId: PROJECT_ID.value, actorId: EDITOR_ID.value });
+
+    expect(gitCommandRunner.previewPullCalls.map((call) => call.input.serverUrl)).toEqual(['https://bitbucket.example.com']);
   });
 });
