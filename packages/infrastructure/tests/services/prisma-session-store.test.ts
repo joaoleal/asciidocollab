@@ -167,6 +167,18 @@ describe('PrismaSessionStore', () => {
       expect(await client.session.count()).toBe(0);
     });
 
+    it('does not bring back a session it created that was ended before the same request stores it again', async () => {
+      const session = { cookie: { expires: new Date(Date.now() + 60_000) } };
+      await setSession(store, 'sid-created', session);
+      await setSession(store, 'sid-created', session);
+      expect(await client.session.count()).toBe(1);
+      await destroySession(store, 'sid-created');
+
+      expect(await setSession(store, 'sid-created', session)).toEqual([]);
+
+      expect(await client.session.count()).toBe(0);
+    });
+
     it('leaves other sessions alone', async () => {
       await setSession(store, 'sid-a', { cookie: { expires: new Date(Date.now() + 60_000) } });
       await setSession(store, 'sid-b', { cookie: { expires: new Date(Date.now() + 60_000) } });

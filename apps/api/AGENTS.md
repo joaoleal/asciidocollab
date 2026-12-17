@@ -2,6 +2,13 @@
 
 Loaded when an agent reads files under `apps/api/`. The git routes follow `apps/git-worker/AGENTS.md`.
 
+**Signing in — one way in.** Every route that signs a user in, whatever the identity provider, creates the
+session with `startSession` (`apps/api/src/lib/start-session.ts`) and passes what the sign-in was decided on.
+It stores the session and *then* reads the user again, because a password reset, a loss of administrator
+rights or a removal changes the user first and ends the sessions after. Setting `request.session.userId`
+anywhere else reopens that race. For the same reason a use case that changes a stored user calls
+`UserRepository.saveChanges(loaded, updated)`, never `save`, which is for new users.
+
 **Project cloning — membership is the commit point.** `POST /api/projects/:projectId/clone`
 (`apps/api/src/routes/projects/clone.ts`, rate-limited by `project.clone.*`) copies a project any
 member can reach into a new one the caller owns, via `CloneProjectUseCase`.

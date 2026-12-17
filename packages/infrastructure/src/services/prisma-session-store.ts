@@ -22,10 +22,14 @@ interface StorableSession {
  *
  * Every request writes its session back when it ends (rolling expiry), so a request that started before
  * the session was ended writes it after. A session that came out of the store is therefore only ever
- * updated, never created again: otherwise signing out, removing a user or taking away administrator
- * rights would be undone by any slower request of the same browser.
+ * updated, never created again, and neither is one this store already created for the same request.
+ * Otherwise signing out, removing a user or taking away administrator rights would be undone by any slower
+ * request of the same browser.
  */
 export class PrismaSessionStore implements SessionStore {
+  /** The sessions this store created a row for, for as long as their request holds on to them. */
+  private readonly created = new WeakSet<StorableSession>();
+
   /**
    * @param prisma - The Prisma client instance.
    * @param encryption - AES-256-GCM service that encrypts and decrypts stored session data.
@@ -36,7 +40,7 @@ export class PrismaSessionStore implements SessionStore {
   ) {}
 
   /**
-   * Stores a session in the database. One that was loaded from it and has been ended since stays ended.
+   * Stores a session in the database. One that had a row already and has been ended since stays ended.
    *
    * @param sessionId - The session identifier.
    * @param session - The session data to store.
@@ -59,9 +63,12 @@ export class PrismaSessionStore implements SessionStore {
       };
 
       const where = { sid: sessionId };
-      await (loadedFromStore
-        ? this.prisma.session.updateMany({ where, data })
-        : this.prisma.session.upsert({ where, create: data, update: data }));
+      if (loadedFromStore || this.created.has(session)) {
+        await this.prisma.session.updateMany({ where, data });
+      } else {
+        await this.prisma.session.upsert({ where, create: data, update: data });
+        this.created.add(session);
+      }
       callback();
     } catch (error) {
       callback(error);

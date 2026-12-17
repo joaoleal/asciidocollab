@@ -12,26 +12,25 @@ async function flush(): Promise<void> {
 interface Mocks {
   verify: jest.Mock;
   findByEmail: jest.Mock;
+  findById: jest.Mock;
   record: jest.Mock;
   save: jest.Mock;
 }
 
+const STORED_USER = { id: { value: USER_ID }, passwordHash: 'hash', emailVerified: true, isAdmin: false };
+
 function buildApp(mocks: Partial<Mocks> = {}): { app: FastifyInstance; m: Mocks } {
   const m: Mocks = {
     verify: mocks.verify ?? jest.fn().mockResolvedValue(true),
-    findByEmail: mocks.findByEmail ?? jest.fn().mockResolvedValue({
-      id: { value: USER_ID },
-      passwordHash: 'hash',
-      emailVerified: true,
-      isAdmin: false,
-    }),
+    findByEmail: mocks.findByEmail ?? jest.fn().mockResolvedValue(STORED_USER),
+    findById: mocks.findById ?? jest.fn().mockResolvedValue(STORED_USER),
     record: mocks.record ?? jest.fn().mockResolvedValue(undefined),
     save: mocks.save ?? jest.fn().mockResolvedValue(undefined),
   };
 
   const app = Fastify();
   app.addHook('onRequest', (request, _reply, done) => {
-    (request as unknown as { session: Record<string, unknown> }).session = {};
+    (request as unknown as { session: Record<string, unknown> }).session = { save: async () => {}, destroy: async () => {} };
     done();
   });
   decorateApp(app, 'config', {
@@ -39,7 +38,7 @@ function buildApp(mocks: Partial<Mocks> = {}): { app: FastifyInstance; m: Mocks 
     failedSignIn: { coalesceWindowMinutes: 60 },
   });
   decorateApp(app, 'repos', {
-    user: { findByEmail: m.findByEmail },
+    user: { findByEmail: m.findByEmail, findById: m.findById },
     authAttemptTelemetry: { record: m.record },
     auditLog: { save: m.save },
   });
@@ -63,6 +62,15 @@ describe('POST /auth/login', () => {
     expect(saved.action).toBe('auth.signed_in');
     expect(saved.userId.value).toBe(USER_ID);
     expect(saved.metadata.origin).toBeDefined();
+  });
+
+  it('answers like a wrong password when the password was changed while signing in', async () => {
+    const { app } = buildApp({ findById: jest.fn().mockResolvedValue({ ...STORED_USER, passwordHash: 'new-hash' }) });
+
+    const response = await app.inject({ method: 'POST', url: '/auth/login', payload: VALID_BODY });
+
+    expect(response.statusCode).toBe(401);
+    expect(response.json().error.code).toBe('INVALID_CREDENTIALS');
   });
 
   it('returns 401 and records a failed sign-in (no password stored) on wrong password', async () => {

@@ -5,6 +5,7 @@ import { buildServer } from '../src/index';
 import { usersAdminStatusRoute } from '../src/routes/admin/users-admin-status';
 import { usersRemoveRoute } from '../src/routes/admin/users-remove';
 import { loginRoute } from '../src/routes/auth/login';
+import { logoutRoute } from '../src/routes/auth/logout';
 import { meRoute } from '../src/routes/auth/me';
 import { passwordChangeRoute } from '../src/routes/auth/password/change';
 import { passwordResetRoute } from '../src/routes/auth/password/reset';
@@ -28,6 +29,7 @@ describe('Ending the sessions of a user', () => {
     testContext = await startTestContainer();
     app = await buildServer({ prisma: testContext.client });
     await app.register(loginRoute);
+    await app.register(logoutRoute);
     await app.register(meRoute);
     await app.register(usersRemoveRoute);
     await app.register(usersAdminStatusRoute);
@@ -85,6 +87,20 @@ describe('Ending the sessions of a user', () => {
     slowMayFinish.resolve();
     const slowResponse = await slow;
     expect(slowResponse.statusCode).toBe(200);
+  }
+
+  /** Starts a sign-in that waits where `atStep` makes it wait, ends the sessions there, and lets it go on. */
+  async function signInDuring(target: User, end: (target: User) => Promise<number>, atStep: () => void) {
+    atStep();
+    const signingIn = app.inject({
+      method: 'POST',
+      url: '/auth/login',
+      payload: { email: target.email.value, password: PASSWORD },
+    });
+    await slowStarted.promise;
+    expect(await end(target)).toBe(200);
+    slowMayFinish.resolve();
+    return signingIn;
   }
 
   async function saveResetToken(user: User): Promise<string> {
@@ -184,5 +200,111 @@ describe('Ending the sessions of a user', () => {
 
     expect(await statusOfMe(headers)).toBe(401);
     expect(await statusOfMe(await signIn(user, NEW_PASSWORD))).toBe(200);
+  });
+
+  describe('while that user is signing in', () => {
+    /** Each way an administrator or the user ends every session, as a request that answers 200. */
+    const endings: Array<[string, boolean, (target: User) => Promise<number>]> = [
+      ['the password is reset', false, async (target) => {
+        const payload = { token: await saveResetToken(target), newPassword: NEW_PASSWORD };
+        const response = await app.inject({ method: 'POST', url: '/auth/password/reset', payload });
+        return response.statusCode;
+      }],
+      ['the password is changed', false, async (target) => {
+        const headers = await signIn(target);
+        const payload = { currentPassword: PASSWORD, newPassword: NEW_PASSWORD };
+        const response = await app.inject({ method: 'POST', url: '/auth/password/change', headers, payload });
+        // The session the change is made from stays signed in, so it is signed out to leave none.
+        await app.inject({ method: 'POST', url: '/auth/logout', headers });
+        return response.statusCode;
+      }],
+      ['administrator rights are taken away', true, async (target) => {
+        const headers = await signIn(await createUser(true));
+        const url = `/admin/users/${target.id.value}/admin`;
+        const response = await app.inject({ method: 'PATCH', url, headers, payload: { isAdmin: false } });
+        return response.statusCode;
+      }],
+      ['the user is removed', false, async (target) => {
+        const headers = await signIn(await createUser(true));
+        const response = await app.inject({ method: 'DELETE', url: `/admin/users/${target.id.value}`, headers });
+        return response.statusCode;
+      }],
+    ];
+
+    afterEach(() => jest.restoreAllMocks());
+
+    test.each(endings)('no session is created from the old account when %s', async (_name, isAdmin, end) => {
+      const target = await createUser(isAdmin);
+      const hasher = app.services.passwordHasher;
+      const verify = hasher.verify.bind(hasher);
+
+      const response = await signInDuring(target, end, () => {
+        jest.spyOn(hasher, 'verify').mockImplementationOnce(async (hash, password) => {
+          const valid = await verify(hash, password);
+          slowStarted.resolve();
+          await slowMayFinish.promise;
+          return valid;
+        });
+      });
+
+      expect(response.statusCode).toBe(401);
+      expect(response.cookies).toEqual([]);
+      expect(await app.prisma.session.count({ where: { userId: target.id.value } })).toBe(0);
+    });
+
+    test.each(endings)('the session that was just created stays ended when %s', async (_name, isAdmin, end) => {
+      const target = await createUser(isAdmin);
+      const projects = app.repos.project;
+      const findById = projects.findById.bind(projects);
+
+      await signInDuring(target, end, () => {
+        // The first thing a sign-in does once its session is there.
+        jest.spyOn(projects, 'findById').mockImplementationOnce(async (id) => {
+          slowStarted.resolve();
+          await slowMayFinish.promise;
+          return findById(id);
+        });
+      });
+
+      expect(await app.prisma.session.count({ where: { userId: target.id.value } })).toBe(0);
+    });
+
+    test('an administrator who signs in afterwards is an ordinary user', async () => {
+      const target = await createUser(true);
+      expect(await endings[2][2](target)).toBe(200);
+
+      const headers = await signIn(target);
+
+      const response = await app.inject({ method: 'GET', url: '/auth/me', headers });
+      expect(response.json()).toMatchObject({ isAdmin: false });
+    });
+  });
+
+  test('a password change that takes long does not give back administrator rights taken away meanwhile', async () => {
+    const admin = await signIn(await createUser(true));
+    const target = await createUser(true);
+    const headers = await signIn(target);
+    const hash = app.services.passwordHasher.hash.bind(app.services.passwordHasher);
+    const hashing = jest.spyOn(app.services.passwordHasher, 'hash').mockImplementationOnce(async (password) => {
+      slowStarted.resolve();
+      await slowMayFinish.promise;
+      return hash(password);
+    });
+
+    const changing = app.inject({
+      method: 'POST',
+      url: '/auth/password/change',
+      headers,
+      payload: { currentPassword: PASSWORD, newPassword: NEW_PASSWORD },
+    });
+    await slowStarted.promise;
+    const url = `/admin/users/${target.id.value}/admin`;
+    const revoked = await app.inject({ method: 'PATCH', url, headers: admin, payload: { isAdmin: false } });
+    expect(revoked.statusCode).toBe(200);
+    slowMayFinish.resolve();
+    await changing;
+    hashing.mockRestore();
+
+    expect(await app.repos.user.findById(target.id)).toMatchObject({ isAdmin: false });
   });
 });

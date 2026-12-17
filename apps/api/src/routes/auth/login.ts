@@ -3,8 +3,12 @@ import { Email, LoginUseCase } from '@asciidocollab/domain';
 import { requestContextFrom } from '../../lib/request-context';
 import { requestLogger } from '../../lib/request-logger';
 import { ensureDemoProjectMembership } from '../../bootstrap/demo-project';
-import '../../types/session';
+import { startSession } from '../../lib/start-session';
 import type { LoginDto, AuthSuccessResponseDto, AuthErrorResponseDto } from '@asciidocollab/shared';
+
+const INVALID_CREDENTIALS: AuthErrorResponseDto = {
+  error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },
+};
 
 /**
  * Registers the login route.
@@ -51,14 +55,12 @@ export async function loginRoute(app: FastifyInstance): Promise<void> {
     );
 
     if (!result.success) {
-      return reply.status(401).send({
-        error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },
-      } satisfies AuthErrorResponseDto);
+      return reply.status(401).send(INVALID_CREDENTIALS);
     }
 
-    request.session.userId = result.value.userId;
-    request.session.emailVerified = result.value.emailVerified;
-    request.session.isAdmin = result.value.isAdmin;
+    if (!(await startSession(request, result.value))) {
+      return reply.status(401).send(INVALID_CREDENTIALS);
+    }
 
     // Ensure every user can read the bundled demo project. Login is the universal
     // choke point (all users authenticate however they were provisioned), so this

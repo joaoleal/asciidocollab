@@ -23,6 +23,8 @@ import { randomUUID } from 'crypto';
 export interface AcceptUserInvitationResult {
   /** The newly created user's identifier. */
   userId: UserId;
+  /** The stored hash of the new password, the evidence a session is created on. It never leaves the server. */
+  passwordHash: string;
 }
 
 /** Use case for accepting a pending registration invitation and creating the user account. */
@@ -153,6 +155,6 @@ export class AcceptUserInvitationUseCase {
       userId.value,
     ));
 
-    return { success: true, value: { userId } };
+    return { success: true, value: { userId, passwordHash } };
   }
 }

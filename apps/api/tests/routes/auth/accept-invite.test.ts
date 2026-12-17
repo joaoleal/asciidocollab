@@ -23,10 +23,14 @@ type Session = {
   userId?: string;
   emailVerified?: boolean;
   isAdmin?: boolean;
+  save: () => Promise<void>;
+  destroy: () => Promise<void>;
 };
 
 type BuildOptions = {
   invitation?: unknown;
+  /** The user as stored once the session has been created. */
+  storedUser?: unknown;
   useCaseResult?: { success: boolean; value?: unknown; error?: Error };
 };
 
@@ -34,7 +38,7 @@ function buildTestServer(options: BuildOptions = {}) {
   const app = Fastify();
 
   // Track the session state mutations
-  const sessionState: Session = {};
+  const sessionState: Session = { save: async () => {}, destroy: async () => {} };
 
   app.addHook('preHandler', async (request) => {
     (request as unknown as { session: Session }).session = sessionState;
@@ -47,7 +51,7 @@ function buildTestServer(options: BuildOptions = {}) {
 
   const defaultUseCaseResult = {
     success: true,
-    value: { userId: { value: USER_ID } },
+    value: { userId: { value: USER_ID }, passwordHash: 'hashed-password' },
   };
 
   decorateApp(app, 'repos', {
@@ -59,6 +63,9 @@ function buildTestServer(options: BuildOptions = {}) {
     user: {
       save: jest.fn().mockResolvedValue(undefined),
       findByEmail: jest.fn().mockResolvedValue(null),
+      findById: jest.fn().mockResolvedValue(
+        options.storedUser === undefined ? { passwordHash: 'hashed-password', isAdmin: false } : options.storedUser,
+      ),
     },
     auditLog: {
       save: jest.fn().mockResolvedValue(undefined),
@@ -162,6 +169,17 @@ describe('POST /auth/accept-invite', () => {
     expect(response.statusCode).toBe(201);
     const body = JSON.parse(response.body);
     expect(body.message).toBe('Account created');
+  });
+
+  test('signs nobody in when the new account was removed meanwhile', async () => {
+    const { app } = buildTestServer({ storedUser: null });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/auth/accept-invite',
+      headers: { 'content-type': 'application/json' },
+      payload: { token: 'valid-token', displayName: 'New User', password: 'MyP@ssw0rd' },
+    });
+    expect(response.statusCode).toBe(401);
   });
 
   test('sets userId, emailVerified=true, isAdmin=false on the session after success', async () => {
