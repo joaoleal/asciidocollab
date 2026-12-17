@@ -117,7 +117,7 @@ export class DiscardChangesUseCase {
    *   {@link RepositoryNotConnectedError} when the project has no connected repository, a
    *   {@link ChangesOutdatedError} when the changes are not the ones the user reviewed, a
    *   {@link ChangesNotSettledError} when that could not be established, a {@link ValidationError}
-   *   when a restore does not name one file and a commit hash, the {@link GitCommandFailedError} the underlying git command fails with, or a
+   *   when a restore does not name one file of the project that the given commit has, the {@link GitCommandFailedError} the underlying git command fails with, or a
    *   {@link GitOperationInProgressError} when another git action is already in flight for this
    *   project.
    */

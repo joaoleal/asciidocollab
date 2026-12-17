@@ -5,9 +5,9 @@ import {
   ProjectId,
   PermissionDeniedError,
   ProjectNotFoundError,
+  isReservedMetadataName,
 } from '@asciidocollab/domain';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
-import { isHiddenMetadataName } from './file-tree-errors';
 
 /** Registers GET /projects/:projectId/files — returns the full file tree rooted at the project root folder. */
 export async function fileTreeGetRoutes(app: FastifyInstance): Promise<void> {
@@ -66,7 +66,7 @@ function dropHiddenMetadata(node: TreeNode): TreeNode {
   return {
     ...node,
     children: node.children
-      .filter((child) => !isHiddenMetadataName(child.name))
+      .filter((child) => !isReservedMetadataName(child.name))
       .map((child) => dropHiddenMetadata(child)),
   };
 }

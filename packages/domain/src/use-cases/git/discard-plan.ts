@@ -9,6 +9,9 @@ import {
 import { CollaborativeWritebackFlusher } from '../../ports/storage/collaborative-writeback-flusher';
 import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
+import { isCommitHash } from '../../value-objects/git/commit-hash';
+import { isProjectContentPath } from '../../value-objects/files/repository-path';
+import { ValidationError } from '../../errors/common/validation-error';
 import { ChangesNotSettledError } from '../../errors/git/changes-not-settled';
 import { Result } from '../../types/result';
 
@@ -142,6 +145,34 @@ function fingerprintOf(
 }
 
 /**
+ * Refuses a restore that does not name a file of the project and a bare commit hash. Nothing a restore
+ * names may lie in `.git` or `.collab`, or be written any other way than git itself would write it.
+ */
+function checkRestoreRequest(restore: NonNullable<DiscardScope['restore']>): ValidationError | null {
+  if (!isCommitHash(restore.fromCommit)) return new ValidationError('The commit must be given as a commit hash.');
+  if (!isProjectContentPath(restore.path)) return new ValidationError('The path does not name a file of the project.');
+  return null;
+}
+
+/**
+ * Refuses to restore a file its commit does not have. There is nothing to restore it to, and it must
+ * never be taken to mean that the present file should go.
+ */
+async function checkFileIsInCommit(
+  commandRunner: GitReadPort,
+  projectId: ProjectId,
+  restore: NonNullable<DiscardScope['restore']>,
+): Promise<DomainError | null> {
+  const versions = await commandRunner.readFileVersions(projectId, {
+    path: restore.path,
+    commit: restore.fromCommit,
+    maxBytes: 0,
+  });
+  if (!versions.success) return versions.error;
+  return versions.value.new.kind === 'absent' ? new ValidationError('The file does not exist in that commit.') : null;
+}
+
+/**
  * Reads the complete list of changes a discard or restore would throw away, with its fingerprint.
  *
  * The open documents' pending edits are landed in the working tree first. Unlike a status read,
@@ -153,7 +184,8 @@ function fingerprintOf(
  * @param sources - The readers to use.
  * @param projectId - The project whose working tree to read.
  * @param scope - Whether every change is at stake, or one file's.
- * @returns The plan; a {@link ChangesNotSettledError} when pending edits could not be landed first,
+ * @returns The plan; a {@link ValidationError} when a restore does not name a commit by its hash, a file
+ *   of the project, or a file that commit has, a {@link ChangesNotSettledError} when pending edits could not be landed first,
  *   or the error the working-tree read failed with.
  */
 export async function readDiscardPlan(
@@ -161,6 +193,13 @@ export async function readDiscardPlan(
   projectId: ProjectId,
   scope: DiscardScope,
 ): Promise<Result<DiscardPlan, DomainError>> {
+  if (scope.restore !== undefined) {
+    const refusal =
+      checkRestoreRequest(scope.restore) ??
+      (await checkFileIsInCommit(sources.commandRunner, projectId, scope.restore));
+    if (refusal !== null) return { success: false, error: refusal };
+  }
+
   const flushed = await sources.writebackFlusher.flushPendingWritebacks(projectId, { forRunningGitAction: sources.holdsProject });
   if (!flushed.success) {
     sources.logger?.warn('Could not land pending collaborative edits; refusing to list the changes a discard would lose', {

@@ -12,11 +12,16 @@ import {
   type ProjectId,
   type Result,
 } from '@asciidocollab/domain';
-import { locateIndexFile, readRevParseAnswer, staysInsideWorkingTree } from './git-command-helpers.js';
+import { literalPathspecBatches, locateIndexFile, readRevParseAnswer, staysInsideWorkingTree } from './git-command-helpers.js';
 import { shouldTrackWithLfs } from './lfs-pointer.js';
 import { buildManagedGitattributes, isPathAlreadyLfsTracked, writeManagedGitattributes } from './managed-gitattributes.js';
 import { GitProcessError, runGitCommand } from './run-git-command.js';
 import { resolveWorkingTreePath } from './working-tree.js';
+
+/** Whether every path names project content; a folder may carry the trailing slash git reports it with. */
+function namesProjectContent(cwd: string, paths: readonly string[]): boolean {
+  return paths.every((entry) => staysInsideWorkingTree(cwd, entry.replace(/\/$/, '')));
+}
 
 /** The hooks `git commit` runs that can refuse it. */
 const COMMIT_HOOKS: readonly string[] = ['pre-commit', 'prepare-commit-msg', 'commit-msg'];
@@ -67,7 +72,8 @@ export class StagingOps {
    * over {@link StagingOps.lfsThresholdBytes} through Git LFS (see
    * {@link StagingOps.trackLargeFilesWithLfs}) rather than letting it land inline in pack history.
    *
-   * The paths are passed as plain positionals, with no extra leading `--` separator: unlike `git
+   * Each path is passed as a `:(literal)` pathspec, so it names one file or folder and never a
+   * pattern, with no extra leading `--` separator: unlike `git
    * reset`, a real `git add` invoked after `--end-of-options` (which already disables all option
    * parsing) treats a subsequent bare `--` as a literal, nonexistent pathspec rather than as a
    * separator, and fails outright — confirmed against real `git` here, not merely inferred.
@@ -80,10 +86,15 @@ export class StagingOps {
   async stage(projectId: ProjectId, paths: readonly string[]): Promise<Result<void, GitCommandFailedError>> {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
     try {
+      if (!namesProjectContent(cwd, paths)) {
+        return { success: false, error: new GitCommandFailedError('A path does not name a file of the project.') };
+      }
       const gitattributesTouched = await this.trackLargeFilesWithLfs(cwd, paths);
       const pathsToAdd =
         gitattributesTouched && !paths.includes('.gitattributes') ? [...paths, '.gitattributes'] : [...paths];
-      await runGitCommand(cwd, { command: 'add', positionals: pathsToAdd });
+      for (const pathspecs of literalPathspecBatches(pathsToAdd)) {
+        await runGitCommand(cwd, { command: 'add', positionals: pathspecs });
+      }
       return { success: true, value: undefined };
     } catch {
       return { success: false, error: new GitCommandFailedError('The files could not be staged.') };
@@ -163,7 +174,12 @@ export class StagingOps {
   async unstage(projectId: ProjectId, paths: readonly string[]): Promise<Result<void, GitCommandFailedError>> {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
     try {
-      await runGitCommand(cwd, { command: 'reset', positionals: ['--', ...paths] });
+      if (!namesProjectContent(cwd, paths)) {
+        return { success: false, error: new GitCommandFailedError('A path does not name a file of the project.') };
+      }
+      for (const pathspecs of literalPathspecBatches(paths)) {
+        await runGitCommand(cwd, { command: 'reset', positionals: ['--', ...pathspecs] });
+      }
       return { success: true, value: undefined };
     } catch {
       return { success: false, error: new GitCommandFailedError('The files could not be unstaged.') };

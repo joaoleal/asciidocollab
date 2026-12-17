@@ -201,6 +201,18 @@ describe('POST /projects/:projectId/files — file creation', () => {
     expect(stores.fileStore.createExclusive).not.toHaveBeenCalled();
   });
 
+  test.each(['.GIT', '.Git', '.COLLAB', '.git.'])('rejects creating %s, another spelling of a reserved name', async (name) => {
+    const app = buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'file', parentId: PARENT_ID, name },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(JSON.parse(response.body).error.code).toBe('RESERVED_PATH');
+  });
+
   test('rejects creating a file literally named .collab without touching the file store', async () => {
     const app = buildTestServer();
     const response = await app.inject({

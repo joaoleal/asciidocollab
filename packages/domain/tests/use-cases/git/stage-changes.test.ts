@@ -209,6 +209,29 @@ describe('StageChangesUseCase', () => {
     expect(harness.commandRunner.stageCalls).toHaveLength(0);
   });
 
+  test.each(['.git/config', '.GIT/config', '.collab/state.bin', '/guide.adoc', '../guide.adoc', './guide.adoc', ':(glob)**/.collab/**'])(
+    'refuses to stage or unstage %s, which names no file of the project',
+    async (path) => {
+      const harness = await buildHarness();
+
+      for (const action of ['stage', 'unstage'] as const) {
+        const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, paths: ['guide.adoc', path], action });
+        expect(result.success).toBe(false);
+        if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+      }
+      expect(harness.commandRunner.stageCalls).toHaveLength(0);
+      expect(harness.commandRunner.unstageCalls).toHaveLength(0);
+    },
+  );
+
+  test('a folder may be staged with the trailing slash git reports it with', async () => {
+    const harness = await buildHarness();
+
+    await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, paths: ['chapters/'], action: 'stage' });
+
+    expect(harness.commandRunner.stageCalls).toEqual([{ projectId: PROJECT_ID, paths: ['chapters/'] }]);
+  });
+
   test('a failing stage command propagates its GitCommandFailedError', async () => {
     const harness = await buildHarness();
     harness.commandRunner.seedStageFailure(

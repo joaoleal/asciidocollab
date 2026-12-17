@@ -1,5 +1,6 @@
 import path from 'node:path';
 import {
+  isProjectContentPath,
   AuthenticationFailedError,
   GitCommandFailedError,
   NotBitbucketDataCenterServerError,
@@ -61,19 +62,18 @@ export function toFetchFailure(
 }
 
 /**
- * Reports whether `relativePath` resolves to a location inside `workingDirectory` once joined to
- * it — mirrors the symlink-escape check a clone performs on its tracked files, applied here to a
- * commit flush entry's caller-supplied path instead, and checked BEFORE any byte of that entry is
- * written (fail closed: an absolute path is rejected outright, and a relative path that walks out
- * via `..` is caught by resolving it and checking whether the result still lives under
- * `workingDirectory`).
+ * Reports whether `relativePath` names project content inside `workingDirectory` — checked BEFORE any
+ * byte is written, read or removed on behalf of a caller-supplied path. It fails closed: an absolute
+ * path, one that walks out via `..`, one git would not write that way, and one that leads into `.git`
+ * or `.collab` are all refused (see the domain's `isProjectContentPath`). The working tree holds git's
+ * own metadata and the collaboration state too, so staying inside it is not enough.
  *
  * @param workingDirectory - The working tree root the path must stay inside.
  * @param relativePath - The caller-supplied path to validate.
- * @returns True when the path stays inside the working tree, false when it escapes.
+ * @returns True when the path names project content, false otherwise.
  */
 export function staysInsideWorkingTree(workingDirectory: string, relativePath: string): boolean {
-  if (path.isAbsolute(relativePath)) return false;
+  if (path.isAbsolute(relativePath) || !isProjectContentPath(relativePath)) return false;
   const resolved = path.resolve(workingDirectory, relativePath);
   const relativeToRoot = path.relative(workingDirectory, resolved);
   return !escapesWorkingRoot(relativeToRoot);

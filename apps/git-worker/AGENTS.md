@@ -88,7 +88,12 @@ may reset or clean it**, and no git action may destroy work its user has not bee
   no "undo anyway".
 - **Discard destroys only what was shown.** `GET .../git/discard-preview` returns the complete list and a fingerprint;
   the discard request carries that fingerprint, and a mismatch is `409 changes_outdated`. The check runs under the
-  project guard, never only in the browser. The UI half of this rule is in `apps/web/src/components/AGENTS.md`.
+  project guard, never only in the browser. A restore from a commit never deletes: a file that commit does not have
+  is refused. The UI half of this rule is in `apps/web/src/components/AGENTS.md`.
+
+- **No request reaches `.git` or `.collab`.** A caller-supplied path is checked with the domain's `isProjectContentPath`
+  in the use case, and again here with `staysInsideWorkingTree`, before anything is read, written or removed. Staying
+  inside the working tree is not enough: git's metadata and the collaboration state live there too.
 
 - **Typing while git works survives.** With each changed file the worker sends the text git started from (`base`), and
   collab applies only the difference to the live document (`apps/collab/src/carry-over.ts`). A file git would remove is

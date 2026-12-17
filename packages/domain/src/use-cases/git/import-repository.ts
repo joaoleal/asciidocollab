@@ -16,6 +16,7 @@ import { Role } from '../../value-objects/identity/role';
 import { MimeType } from '../../value-objects/files/mime-type';
 import { FileNodeType } from '../../value-objects/files/file-node-type';
 import { FilePath } from '../../value-objects/files/file-path';
+import { hasReservedMetadataSegment } from '../../value-objects/files/repository-path';
 import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
 import { ProjectRepository } from '../../ports/project/project.repository';
 import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
@@ -42,24 +43,6 @@ import { resolveGitCredentialIdentity, serverUrlField } from './git-credential-i
  * validate independently before the value reaches an actual `git` invocation).
  */
 const VALID_REMOTE_URL_PATTERN = /^(?:https?:\/\/|git@)[^\s;|&`$]+$/;
-
-/** Path prefixes a clone entry is dropped for outright, never materialized into the project. */
-const INTERNAL_PATH_PREFIXES = ['.git/', '.collab/'];
-
-/** Path values a clone entry is dropped for outright when they name the internal root itself. */
-const INTERNAL_PATH_EXACT = new Set(['.git', '.collab']);
-
-/**
- * Whether a clone entry's path names a platform-internal working-tree path (`.git/`, `.collab/`)
- * rather than genuine repository-tracked content. `.git/` is git's own metadata; `.collab/` is
- * where this platform keeps its own collaboration-session state beside the working tree —
- * neither is a file the repository's owner ever authored, so neither is ever imported as one,
- * however a (misbehaving, or maliciously crafted) clone response might list it.
- */
-function isInternalPath(path: string): boolean {
-  if (INTERNAL_PATH_EXACT.has(path)) return true;
-  return INTERNAL_PATH_PREFIXES.some((prefix) => path.startsWith(prefix));
-}
 
 /** Everything `ImportRepositoryUseCase.execute` needs to run an already-enqueued import. */
 export interface ImportRepositoryInput {
@@ -303,7 +286,7 @@ export class ImportRepositoryUseCase {
     const folderIdByPath = new Map<string, FileNodeId>([['', rootFolderId]]);
 
     for (const entry of entries) {
-      if (isInternalPath(entry.path)) continue;
+      if (hasReservedMetadataSegment(entry.path)) continue;
 
       const segments = entry.path.split('/').filter((segment) => segment.length > 0);
       if (segments.length === 0) continue;

@@ -79,6 +79,7 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
   seedPending(commandRunner, [EDITED]);
   commandRunner.seedHeadCommit(PROJECT_ID, COMMIT);
   commandRunner.seedWorkingFile(PROJECT_ID, DISCARD_PATH, 'edited once');
+  commandRunner.seedFileVersions(PROJECT_ID, { old: { kind: 'absent' }, new: { kind: 'tooLarge' } });
 
   if (connected) {
     await gitRepositoryRepo.save(
@@ -368,6 +369,65 @@ describe('DiscardChangesUseCase — only what the user reviewed is ever discarde
       expect(result.success).toBe(false);
       if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
     }
+    expect(harness.commandRunner.discardChangesCalls).toHaveLength(0);
+  });
+
+  test.each([
+    '.git/HEAD',
+    '.GIT/HEAD',
+    '.collab/state.bin',
+    'chapters/.git/config',
+    './.git/HEAD',
+    'chapters/../.git/HEAD',
+    '.git//HEAD',
+    '/.git/HEAD',
+    '/etc/hosts',
+    '../other/file.adoc',
+    './chapters/intro.adoc',
+  ])('neither previews nor performs a restore of %s, which is no file of the project', async (path) => {
+    const harness = await buildHarness();
+
+    const previewed = await harness.preview.execute({
+      actorId: ACTOR_ID,
+      projectId: PROJECT_ID,
+      restore: { path, fromCommit: COMMIT },
+    });
+    const restored = await harness.useCase.execute(discardInput({ paths: [path], fromCommit: COMMIT }));
+
+    for (const result of [previewed, restored]) {
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+    }
+    expect(harness.commandRunner.discardChangesCalls).toHaveLength(0);
+  });
+
+  test('a restore of a file the commit does not have is refused, never turned into a deletion', async () => {
+    const harness = await buildHarness();
+    const input = await reviewed(harness, { fromCommit: COMMIT });
+    harness.commandRunner.seedFileVersions(PROJECT_ID, { old: { kind: 'absent' }, new: { kind: 'absent' } });
+
+    const previewed = await harness.preview.execute({
+      actorId: ACTOR_ID,
+      projectId: PROJECT_ID,
+      restore: { path: DISCARD_PATH, fromCommit: COMMIT },
+    });
+    const restored = await harness.useCase.execute(input);
+
+    for (const result of [previewed, restored]) {
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+    }
+    expect(harness.commandRunner.discardChangesCalls).toHaveLength(0);
+  });
+
+  test('a restore whose commit cannot be read fails with that error', async () => {
+    const harness = await buildHarness();
+    const unreadable = new GitCommandFailedError('The file could not be read for a diff.');
+    harness.commandRunner.seedFileVersionsFailure(PROJECT_ID, unreadable);
+
+    const result = await harness.useCase.execute(discardInput({ fromCommit: COMMIT }));
+
+    expect(result).toEqual({ success: false, error: unreadable });
     expect(harness.commandRunner.discardChangesCalls).toHaveLength(0);
   });
 });

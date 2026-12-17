@@ -1,6 +1,5 @@
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
-import { isCommitHash } from '../../value-objects/git/commit-hash';
 import { GitReadPort } from '../../ports/git/git-command-runner';
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
@@ -9,7 +8,6 @@ import { CollaborativeWritebackFlusher } from '../../ports/storage/collaborative
 import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { RepositoryNotConnectedError } from '../../errors/git/repository-not-connected';
-import { ValidationError } from '../../errors/common/validation-error';
 import { requireGitRole } from './git-role-guard';
 import { DiscardPlan, DiscardScope, readDiscardPlan } from './discard-plan';
 import { Result } from '../../types/result';
@@ -53,7 +51,7 @@ export class PreviewDiscardUseCase {
    *
    * @param input - The acting user, the project, and the file and commit when restoring one file.
    * @returns The complete list and its fingerprint; {@link InsufficientRoleError} when the actor is
-   *   not at least an EDITOR, a {@link ValidationError} when the commit is not a bare hash,
+   *   not at least an EDITOR, a {@link ValidationError} when the file and commit to restore are not valid,
    *   {@link RepositoryNotConnectedError} when there is no connected repository, a
    *   {@link ChangesNotSettledError} when recent edits could not be included, or the error the
    *   working-tree read failed with.
@@ -66,10 +64,6 @@ export class PreviewDiscardUseCase {
       this.logger,
     );
     if (!roleCheck.success) return roleCheck;
-
-    if (input.restore !== undefined && !isCommitHash(input.restore.fromCommit)) {
-      return { success: false, error: new ValidationError('The commit must be given as a commit hash.') };
-    }
 
     const repository = await this.gitRepositoryRepo.findByProjectId(input.projectId);
     if (repository === null) return { success: false, error: new RepositoryNotConnectedError() };

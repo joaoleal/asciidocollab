@@ -606,7 +606,8 @@ export interface GitMutationPort {
    *
    * Adapter contract (implemented later in the worker): for a plain discard, restore each tracked path from HEAD
    * (`git checkout HEAD -- <path>` / `git restore`), and remove an untracked path (a `removed` change); with
-   * `fromCommit`, restore each path from that commit (`git checkout <fromCommit> -- <path>`). Paths are positionals
+   * `fromCommit`, restore each path from that commit (`git checkout <fromCommit> -- <path>`) and refuse a path that
+   * commit does not have: a restore never deletes. A path inside `.git` or `.collab` is refused too. Paths are positionals
    * after `--end-of-options`. Return each restored file as a `modified` (or `added`, if it was absent) change
    * carrying its now-current bytes and mime type, and each discarded untracked file as a `removed` change — the
    * change-set the reconciler applies. All-or-nothing: on any failure, leave the working tree as it was and return

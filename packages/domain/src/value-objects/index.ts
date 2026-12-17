@@ -5,7 +5,12 @@ export { isSearchableTextFile } from './files/searchable-text-file';
 export { resolveSandboxedPath } from './files/sandboxed-path';
 export type { SandboxedPathResult } from './files/sandboxed-path';
 export { relativeProjectPath, toProjectRelative } from './files/relative-project-path';
-export { toRepositoryRelativePath } from './files/repository-path';
+export {
+  hasReservedMetadataSegment,
+  isProjectContentPath,
+  isReservedMetadataName,
+  toRepositoryRelativePath,
+} from './files/repository-path';
 export { isCommitHash } from './git/commit-hash';
 export { Uuid } from './ids/uuid';
 export { UserId } from './ids/user-id';

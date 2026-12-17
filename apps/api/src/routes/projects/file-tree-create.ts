@@ -6,13 +6,14 @@ import {
   ProjectId,
   FileNodeId,
   MimeType,
+  isReservedMetadataName,
 } from '@asciidocollab/domain';
 import type { FileTreeEventDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { requestLogger } from '../../lib/request-logger';
 import { isGitWriteLocked, requireProjectMembership, sendGitOperationInProgressError } from '../../lib/git-write-lock';
-import { sendFileTreeError, isHiddenMetadataName, sendHiddenMetadataError } from './file-tree-errors';
+import { sendFileTreeError, sendHiddenMetadataError } from './file-tree-errors';
 
 type CreateBody = { type: 'file' | 'folder'; parentId: string; name: string; mimeType?: string };
 
@@ -41,7 +42,7 @@ export async function fileTreeCreateRoutes(app: FastifyInstance): Promise<void> 
 
       // .git/.collab are internal siblings of the tracked project tree, never project content
       // (security boundary): reject before touching the file store or the database.
-      if (isHiddenMetadataName(name)) {
+      if (isReservedMetadataName(name)) {
         return sendHiddenMetadataError(reply);
       }
 

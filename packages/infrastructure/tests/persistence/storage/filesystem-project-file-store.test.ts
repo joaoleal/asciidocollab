@@ -209,6 +209,13 @@ describe('FilesystemProjectFileStore', () => {
       await expect(store.move(projectId, FilePath.create('/.collab/src'), FilePath.create('/valid.txt'))).rejects.toThrow('Path traversal detected');
     });
 
+    it.each(['/.GIT/config', '/chapters/.Git/HEAD', '/.COLLAB/state.bin'])(
+      'rejects %s, which some volumes would open as the metadata itself',
+      async (filePath) => {
+        await expect(store.write(projectId, FilePath.create(filePath), content)).rejects.toThrow('Path traversal detected');
+      },
+    );
+
     it('does NOT reject a file literally named mygit (not a .git segment)', async () => {
       await store.write(projectId, FilePath.create('/mygit'), content);
       expect(await store.read(projectId, FilePath.create('/mygit'))).toEqual(content);

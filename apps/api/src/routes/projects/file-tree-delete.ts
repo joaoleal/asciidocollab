@@ -4,13 +4,14 @@ import {
   UserId,
   ProjectId,
   FileNodeId,
+  hasReservedMetadataSegment,
 } from '@asciidocollab/domain';
 import type { FileTreeEventDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { requestLogger } from '../../lib/request-logger';
 import { isGitWriteLocked, requireProjectMembership, sendGitOperationInProgressError } from '../../lib/git-write-lock';
-import { sendFileTreeError, toNodeType, pathHasHiddenMetadataSegment, sendHiddenMetadataError } from './file-tree-errors';
+import { sendFileTreeError, toNodeType, sendHiddenMetadataError } from './file-tree-errors';
 
 /** Registers DELETE /projects/:projectId/files/:fileNodeId. */
 export async function fileTreeDeleteRoutes(app: FastifyInstance): Promise<void> {
@@ -37,7 +38,7 @@ export async function fileTreeDeleteRoutes(app: FastifyInstance): Promise<void> 
       // Defense-in-depth: a node whose stored path resolves into .git/.collab must never be
       // deleted through the app, even if such a node somehow exists (it can never be created or
       // renamed into one via this API — see file-tree-create.ts / file-tree-patch.ts).
-      if (fileNodeBeforeDelete && pathHasHiddenMetadataSegment(fileNodeBeforeDelete.path.value)) {
+      if (fileNodeBeforeDelete && hasReservedMetadataSegment(fileNodeBeforeDelete.path.value)) {
         return sendHiddenMetadataError(reply);
       }
 

@@ -649,9 +649,9 @@ export class LocalReadOps {
    * paths as "tracked"/"untracked" (which a staged-but-never-committed file would answer
    * ambiguously — tracked in the index, yet absent from `HEAD`), each requested path is looked up in
    * one listing of the TARGET's whole tree: a path that exists there is restored; one that does not (a
-   * newly-added untracked file when discarding to `HEAD`, or any path absent at `fromCommit`) is
-   * instead unstaged (`git reset -- <path>`, a no-op for an already-untracked path) and deleted from
-   * disk, so "restoring" a path to a state where it never existed actually removes it. A target that
+   * newly-added file when discarding to `HEAD`) is instead unstaged (`git reset -- <path>`, a no-op for
+   * an already-untracked path) and deleted from disk, because that is what discarding it means. With
+   * `fromCommit` nothing is ever deleted: a path that commit does not have is refused. A target that
    * names no commit fails before anything is touched — its empty listing must never be read as "every
    * file is absent, delete them" — except a `HEAD` that has no commit yet, where that is the truth.
    *
@@ -685,6 +685,11 @@ export class LocalReadOps {
       const atTarget = await this.listTreeFiles(cwd, input.fromCommit);
       const toRestore = input.paths.filter((requestedPath) => atTarget.has(requestedPath));
       const toRemove = input.paths.filter((requestedPath) => !atTarget.has(requestedPath));
+      // Only a discard removes files: those git has no committed version of. A restore that names a file
+      // its commit does not have has nothing to bring back, and must not delete the present one instead.
+      if (input.fromCommit !== undefined && toRemove.length > 0) {
+        return { success: false, error: new GitCommandFailedError('The file does not exist in that commit.') };
+      }
       // What is thrown away is exactly this; anything typed into an open document after now is not.
       const discarded = new Map(
         await mapBounded(input.paths, async (requestedPath): Promise<[string, Buffer | null]> => [

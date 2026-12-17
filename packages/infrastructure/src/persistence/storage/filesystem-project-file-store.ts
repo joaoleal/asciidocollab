@@ -4,15 +4,8 @@ import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import path from 'node:path';
 import { ProjectFileStore } from '@asciidocollab/domain';
-import { ProjectId, FilePath, FileConflictError } from '@asciidocollab/domain';
+import { ProjectId, FilePath, FileConflictError, hasReservedMetadataSegment } from '@asciidocollab/domain';
 import { Result } from '@asciidocollab/domain';
-
-/**
- * Path segments that are reserved for platform-internal metadata and must never be reachable
- * through the project file API: `.git` (working-tree metadata) and `.collab` (Yjs blob store).
- * Matched as a whole path segment only, so `.gitignore` and a folder named `mygit` are unaffected.
- */
-const HIDDEN_METADATA_SEGMENTS = new Set(['.git', '.collab']);
 
 /** Filesystem implementation of ProjectFileStore. Files are stored under storageRoot/<projectId>/. */
 export class FilesystemProjectFileStore implements ProjectFileStore {
@@ -31,10 +24,9 @@ export class FilesystemProjectFileStore implements ProjectFileStore {
     }
     // .git (working-tree metadata) and .collab (Yjs blob store) are internal siblings of the
     // tracked project tree, not project content — reject any path that resolves into either of
-    // them as a whole path SEGMENT, anywhere. A segment must match exactly: 'mygit' and
-    // '.gitignore' are ordinary names and stay allowed.
+    // them, however the name is written (see `isReservedMetadataName`).
     const relative = path.relative(projectDirectory, resolved);
-    if (relative.split(path.sep).some((segment) => HIDDEN_METADATA_SEGMENTS.has(segment))) {
+    if (hasReservedMetadataSegment(relative)) {
       throw new Error(`Path traversal detected: ${filePath.value}`);
     }
     return resolved;

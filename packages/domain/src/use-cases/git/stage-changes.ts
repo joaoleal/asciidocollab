@@ -1,5 +1,6 @@
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
+import { isProjectContentPath } from '../../value-objects/files/repository-path';
 import { GitMutationPort, GitReadPort } from '../../ports/git/git-command-runner';
 import { GitOperationRepository } from '../../ports/git/git-operation-repository';
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
@@ -70,7 +71,7 @@ export class StageChangesUseCase {
    * @param input - The acting user, project, the files to move, and which direction to move them.
    * @returns The paths staged for the next commit after the change, on success; a typed refusal
    *   otherwise — {@link InsufficientRoleError} when the actor is not at least an EDITOR, a
-   *   {@link ValidationError} when `paths` is empty, {@link RepositoryNotConnectedError} when the
+   *   {@link ValidationError} when `paths` is empty or names something outside the project's files, {@link RepositoryNotConnectedError} when the
    *   project has no connected repository, the {@link GitCommandFailedError} the underlying git
    *   command fails with, or a {@link GitOperationInProgressError} when another git action is
    *   already in flight for this project.
@@ -94,6 +95,10 @@ export class StageChangesUseCase {
         success: false,
         error: new ValidationError('no files specified to stage/unstage'),
       };
+    }
+    // A folder may be named with the trailing slash git reports it with.
+    if (input.paths.some((path) => !isProjectContentPath(path.replace(/\/$/, '')))) {
+      return { success: false, error: new ValidationError('A path does not name a file of the project.') };
     }
 
     const repository = await this.gitRepositoryRepo.findByProjectId(input.projectId);

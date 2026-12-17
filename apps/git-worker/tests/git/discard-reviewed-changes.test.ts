@@ -295,3 +295,59 @@ describe('discarding only the changes that were reviewed (real git)', () => {
     expect(discardedAt - listedAt).toBeLessThan(8000);
   }, 60_000);
 });
+
+/** A project with two committed files and the platform's collaboration state, and its commit. */
+async function harnessWithMetadata(): Promise<{ harness: Harness; commit: string }> {
+  const harness = await setUp({ 'guide.adoc': '= Guide\n', 'chapters/intro.adoc': '= Intro\n' });
+  await write(harness.cwd, '.collab/state.bin', 'collaboration state');
+  return { harness, commit: await headOf(harness.cwd) };
+}
+
+/** The commit a working tree has checked out. */
+async function headOf(cwd: string): Promise<string> {
+  const head = await git(cwd, ['rev-parse', 'HEAD']);
+  return head.trim();
+}
+
+describe('restoring one file from an earlier commit', () => {
+  const METADATA_PATHS = ['.git/HEAD', '.git/config', './.git/HEAD', 'chapters/../.git/HEAD', '.collab/state.bin'];
+
+  it.each(METADATA_PATHS)('never deletes %s, through the use case or the runner', async (file) => {
+    const { harness, commit } = await harnessWithMetadata();
+
+    await expect(harness.previewRestore(file, commit)).rejects.toThrow();
+    const restored = await harness.restore({ changes: [], fingerprint: 'guessed' }, file, commit);
+    const direct = await harness.runner.discardChanges(PROJECT_ID, { paths: [file], fromCommit: commit });
+    const state = await harness.runner.readContentState(PROJECT_ID, [file]);
+
+    expect(restored.success).toBe(false);
+    expect(direct.success).toBe(false);
+    expect(state.success).toBe(false);
+    expect(await exists(harness.cwd, file)).toBe(true);
+    expect(await headOf(harness.cwd)).toBe(commit);
+  });
+
+  it('refuses a file the commit does not have, and keeps the present one', async () => {
+    const { harness, commit } = await harnessWithMetadata();
+    await write(harness.cwd, 'later.adoc', 'Written after that commit.\n');
+
+    await expect(harness.previewRestore('later.adoc', commit)).rejects.toThrow();
+    const direct = await harness.runner.discardChanges(PROJECT_ID, { paths: ['later.adoc'], fromCommit: commit });
+
+    expect(direct.success).toBe(false);
+    expect(await readFile(path.join(harness.cwd, 'later.adoc'), 'utf8')).toBe('Written after that commit.\n');
+  });
+
+  it('brings back a file deleted since, and an older version of one changed since', async () => {
+    const { harness, commit } = await harnessWithMetadata();
+    await rm(path.join(harness.cwd, 'chapters/intro.adoc'));
+    await write(harness.cwd, 'guide.adoc', '= A newer guide\n');
+    await commitAll(harness.cwd, 'Rework');
+
+    for (const [file, content] of [['chapters/intro.adoc', '= Intro\n'], ['guide.adoc', '= Guide\n']]) {
+      const restored = await harness.restore(await harness.previewRestore(file, commit), file, commit);
+      expect(restored.success).toBe(true);
+      expect(await readFile(path.join(harness.cwd, file), 'utf8')).toBe(content);
+    }
+  });
+});
