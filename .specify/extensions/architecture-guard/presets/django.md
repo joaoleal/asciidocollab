@@ -1,8 +1,101 @@
 ---
-description: Apply Django-specific architecture conventions during architecture review.
+description: Apply Django-specific architecture conventions during initialization and architecture review.
 ---
 
 # Architecture Guard — Django Architecture Adapter
+
+## Init Interview
+
+Ask these questions sequentially after the Django preset is selected. Skip questions already resolved by existing constitution context.
+
+### Application Architecture
+
+Ask:
+
+```text
+How should Django applications be organized?
+
+- Conventional MVT with thin views
+- MVT with Services and Selectors
+- Domain-oriented apps
+- Modular project with explicit app boundaries
+- Hybrid based on complexity
+```
+
+### View Style and Contracts
+
+Ask:
+
+```text
+Which entry and contract patterns are used?
+
+- Function-based views with Forms
+- Class-based views with Forms or ModelForms
+- Django REST Framework with Serializers
+- Django Ninja or typed schemas
+- Mixed, with documented boundaries
+```
+
+### Dependency Wiring
+
+Ask:
+
+```text
+How should services and external integrations receive dependencies?
+
+- Explicit function or constructor parameters
+- Settings-backed factories
+- Direct imports for stable framework infrastructure
+- A project-adopted DI library
+- Existing project convention
+```
+
+Django does not require a DI container. Do not add one without a demonstrated lifecycle, substitution, or testing need.
+
+### Persistence and Transactions
+
+Ask:
+
+```text
+Should query logic live in custom QuerySets or Managers, Selectors, Services, or repositories?
+
+Where should multi-model transaction boundaries be coordinated?
+```
+
+### Async Infrastructure
+
+Ask:
+
+```text
+Which work must use Celery, Django Q, RQ, scheduled jobs, or another worker instead of blocking a request?
+```
+
+
+### API Conventions & Tooling
+
+Ask:
+
+```text
+Which framework-specific API conventions or tooling rules apply to this project, if any?
+
+Ask only about conventions actually used by the project.
+
+Examples:
+- response or decorator patterns
+- status code mapping conventions
+- framework-specific linting strictness
+```
+
+## Senior Engineering Lens
+
+Apply the framework mapping with senior judgment:
+
+- Treat directory names, layer counts, file length, and pattern names as signals, not proof. Confirm a concrete correctness, security, ownership, change-coupling, or operability cost before reporting a violation.
+- Start from the Constitution and patterns already working in the repository. Do not introduce a layer, library, DTO, store, repository, or service solely because this preset lists it.
+- Distinguish correctness requirements from maintainability advice. Security, trust-boundary validation, data integrity, and contract breaches may block; preference-level structure remains advisory.
+- For each finding, teach the reasoning: show evidence, name the violated boundary or principle, explain the likely failure mode, propose the smallest correction, and state how to verify it.
+- Evaluate tradeoffs that matter for the change, such as transaction scope, retries and idempotency, latency, state ownership, failure isolation, concurrency, and migration risk. Do not manufacture irrelevant categories.
+- Apply the shared Ponytail Core decision ladder and safety floor. Prefer native framework features and installed dependencies before proposing custom infrastructure.
 
 Use the core architecture review rules first. This adapter refines generic architecture concepts with **Django (MVT)** conventions. It specifically focuses on resolving the "Fat Model" vs. "Service Layer" debate and ensuring proper boundary isolation in Python-based systems.
 
@@ -112,7 +205,7 @@ Detect when a model:
 - Directly calls external services (HTTP, email, etc.).
 - Coordinates changes across *other* unrelated models (orchestration).
 - Contains logic that depends on the `request` object (this is an entry layer leak).
-- Grows beyond ~400 lines (consider moving logic to `services.py` or `selectors.py`).
+- Accumulates unrelated reasons to change or mixes persistence, orchestration, and external integration concerns; split only along an evidenced ownership boundary.
 
 **Acceptable in models:**
 - Field definitions and Meta options.

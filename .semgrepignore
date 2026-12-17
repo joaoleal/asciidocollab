@@ -30,3 +30,5 @@ apps/web/e2e/
 # install-behavior policy decision, tracked separately rather than enforced by the SAST gate.
 pnpm-workspace.yaml
 pnpm-lock.yaml
+# Vendored Spec Kit extensions: third-party tooling, replaced wholesale on every update.
+.specify/extensions/

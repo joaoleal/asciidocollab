@@ -7,14 +7,6 @@ settings:
   auto_execute_hooks: true
 hooks:
   after_plan:
-  - extension: architecture-guard
-    command: speckit.architecture-guard.violation-detection
-    enabled: true
-    optional: true
-    prompt: Would you like to scan the technical plan for architectural drift and
-      Constitution violations?
-    description: ''
-    condition: null
   - extension: git
     command: speckit.git.commit
     enabled: true
@@ -31,14 +23,16 @@ hooks:
     prompt: Execute speckit.agent-context.update?
     description: Refresh agent context after planning
     condition: null
-  after_tasks:
   - extension: architecture-guard
-    command: speckit.architecture-guard.refactor-generator
+    command: speckit.architecture-guard.ag-violation-detection
     enabled: true
     optional: true
-    prompt: Would you like to generate architectural refactor tasks before implementation?
+    priority: 10
+    prompt: Would you like to scan the technical plan for architectural drift and
+      Constitution violations?
     description: ''
     condition: null
+  after_tasks:
   - extension: git
     command: speckit.git.commit
     enabled: true
@@ -47,14 +41,15 @@ hooks:
     prompt: Commit task changes?
     description: Auto-commit after task generation
     condition: null
-  after_implement:
   - extension: architecture-guard
-    command: speckit.architecture-guard.architecture-review
+    command: speckit.architecture-guard.ag-refactor-generator
     enabled: true
     optional: true
-    prompt: Would you like to run a post-implementation architecture review?
+    priority: 10
+    prompt: Would you like to generate architectural refactor tasks before implementation?
     description: ''
     condition: null
+  after_implement:
   - extension: git
     command: speckit.git.commit
     enabled: true
@@ -62,6 +57,14 @@ hooks:
     priority: 10
     prompt: Commit implementation changes?
     description: Auto-commit after implementation
+    condition: null
+  - extension: architecture-guard
+    command: speckit.architecture-guard.ag-review-implementation
+    enabled: true
+    optional: true
+    priority: 10
+    prompt: Would you like to run a post-implementation architecture review?
+    description: ''
     condition: null
   before_constitution:
   - extension: git

@@ -1,8 +1,89 @@
 ---
-description: Apply Nuxt-specific architecture conventions during architecture review.
+description: Apply Nuxt-specific architecture conventions during initialization and architecture review.
 ---
 
 # Architecture Guard — Nuxt.js Architecture Adapter
+
+## Init Interview
+
+Ask these questions sequentially after the Nuxt preset is selected. Skip questions already resolved by existing constitution context.
+
+### Composable Boundaries
+
+Ask:
+
+```text
+How should composables be organized and scoped?
+```
+
+### API Access
+
+Ask:
+
+```text
+How should API access be abstracted?
+```
+
+### Application Organization
+
+Ask:
+
+```text
+How should Nuxt application logic be divided among pages, components, composables, stores, and server modules?
+```
+
+### Dependency Provisioning
+
+Ask:
+
+```text
+How should shared clients and infrastructure dependencies be provided?
+
+- Nuxt plugins and injection
+- Explicit imports from server or client modules
+- Composable factories
+- Existing project convention
+```
+
+### State and Data Ownership
+
+Ask:
+
+```text
+Which state belongs in component state, composables, Pinia, useState, or server-side persistence?
+```
+
+### Server Infrastructure
+
+Ask:
+
+```text
+Where should database access, secrets, server integrations, caching, and background work live?
+```
+
+
+### Code Style & Tooling
+
+Ask:
+
+```text
+Which framework-specific lint/style conventions apply to this project, if any?
+
+Examples:
+- ESLint strictness, Prettier formatting
+- Forbidden hooks patterns
+```
+
+## Senior Engineering Lens
+
+Apply the framework mapping with senior judgment:
+
+- Treat directory names, layer counts, file length, and pattern names as signals, not proof. Confirm a concrete correctness, security, ownership, change-coupling, or operability cost before reporting a violation.
+- Start from the Constitution and patterns already working in the repository. Do not introduce a layer, library, DTO, store, repository, or service solely because this preset lists it.
+- Distinguish correctness requirements from maintainability advice. Security, trust-boundary validation, data integrity, and contract breaches may block; preference-level structure remains advisory.
+- For each finding, teach the reasoning: show evidence, name the violated boundary or principle, explain the likely failure mode, propose the smallest correction, and state how to verify it.
+- Evaluate tradeoffs that matter for the change, such as transaction scope, retries and idempotency, latency, state ownership, failure isolation, concurrency, and migration risk. Do not manufacture irrelevant categories.
+- Apply the shared Ponytail Core decision ladder and safety floor. Prefer native framework features and installed dependencies before proposing custom infrastructure.
 
 Use the core architecture review rules first. This adapter refines generic architecture concepts with **Nuxt 3/4** conventions. It focuses on Nitro server boundaries, Composable discipline, and the unique directory-based auto-import system.
 
@@ -87,7 +168,7 @@ Detect when:
 ### Missing Validation Boundary [Focus: api]
 
 Detect when:
-- Nitro routes use `readBody(event)` without immediate validation via a schema (e.g., Zod).
+- Nitro routes consume untrusted body data without immediate runtime validation. Reuse the project's existing validator or native validated-body pattern; do not add a schema library solely for this finding.
 - Server routes return raw Database objects instead of transformed Response shapes.
 
 ---

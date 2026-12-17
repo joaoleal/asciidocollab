@@ -1,41 +1,6 @@
 {
   "schema_version": "1.0",
   "extensions": {
-    "architecture-guard": {
-      "version": "1.8.13",
-      "source": "local",
-      "manifest_hash": "sha256:8c84d9e8189a9131b41a2d6684cfdbaaf1f0a6ec1c8198555a419fd8e06280c1",
-      "enabled": true,
-      "priority": 10,
-      "registered_commands": {
-        "claude": [
-          "speckit.architecture-guard.governed-plan",
-          "speckit.architecture-guard.governed-tasks",
-          "speckit.architecture-guard.governed-implement",
-          "speckit.architecture-guard.architecture-workflow",
-          "speckit.architecture-guard.architecture-review",
-          "speckit.architecture-guard.violation-detection",
-          "speckit.architecture-guard.refactor-generator",
-          "speckit.architecture-guard.architecture-apply",
-          "speckit.architecture-guard.init",
-          "speckit.architecture-guard.architecture-verify"
-        ],
-        "opencode": [
-          "speckit.architecture-guard.governed-plan",
-          "speckit.architecture-guard.governed-tasks",
-          "speckit.architecture-guard.governed-implement",
-          "speckit.architecture-guard.architecture-workflow",
-          "speckit.architecture-guard.architecture-review",
-          "speckit.architecture-guard.violation-detection",
-          "speckit.architecture-guard.refactor-generator",
-          "speckit.architecture-guard.architecture-apply",
-          "speckit.architecture-guard.init",
-          "speckit.architecture-guard.architecture-verify"
-        ]
-      },
-      "registered_skills": [],
-      "installed_at": "2026-05-30T16:46:58.150824+00:00"
-    },
     "git": {
       "version": "1.0.11",
       "source": {
@@ -97,6 +62,57 @@
       },
       "registered_skills": [],
       "installed_at": "2026-12-17T19:49:58.823454+00:00"
+    },
+    "architecture-guard": {
+      "version": "3.15.1",
+      "source": "local",
+      "manifest_hash": "sha256:eadfa665c297933e28a323434f1cddf0717bf6c54c9261068e209e3ccadeac9d",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {
+        "claude": [
+          "speckit.architecture-guard.ag-governed-discover",
+          "speckit.architecture-guard.ag-governed-spec",
+          "speckit.architecture-guard.ag-governed-delivery",
+          "speckit.architecture-guard.ag-governed-delivery-team",
+          "speckit.architecture-guard.ag-governed-archive",
+          "speckit.architecture-guard.ag-governed-plan",
+          "speckit.architecture-guard.ag-governed-tasks",
+          "speckit.architecture-guard.ag-governed-implement",
+          "speckit.architecture-guard.ag-workflow",
+          "speckit.architecture-guard.ag-review-artifacts",
+          "speckit.architecture-guard.ag-review-implementation",
+          "speckit.architecture-guard.ag-violation-detection",
+          "speckit.architecture-guard.ag-refactor-generator",
+          "speckit.architecture-guard.ag-apply",
+          "speckit.architecture-guard.ag-init",
+          "speckit.architecture-guard.ag-init-brownfield",
+          "speckit.architecture-guard.ag-consolidate-specs",
+          "speckit.architecture-guard.ag-verify"
+        ],
+        "opencode": [
+          "speckit.architecture-guard.ag-governed-discover",
+          "speckit.architecture-guard.ag-governed-spec",
+          "speckit.architecture-guard.ag-governed-delivery",
+          "speckit.architecture-guard.ag-governed-delivery-team",
+          "speckit.architecture-guard.ag-governed-archive",
+          "speckit.architecture-guard.ag-governed-plan",
+          "speckit.architecture-guard.ag-governed-tasks",
+          "speckit.architecture-guard.ag-governed-implement",
+          "speckit.architecture-guard.ag-workflow",
+          "speckit.architecture-guard.ag-review-artifacts",
+          "speckit.architecture-guard.ag-review-implementation",
+          "speckit.architecture-guard.ag-violation-detection",
+          "speckit.architecture-guard.ag-refactor-generator",
+          "speckit.architecture-guard.ag-apply",
+          "speckit.architecture-guard.ag-init",
+          "speckit.architecture-guard.ag-init-brownfield",
+          "speckit.architecture-guard.ag-consolidate-specs",
+          "speckit.architecture-guard.ag-verify"
+        ]
+      },
+      "registered_skills": [],
+      "installed_at": "2026-12-17T19:50:11.803092+00:00"
     }
   }
 }

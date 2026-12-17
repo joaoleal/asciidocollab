@@ -1,10 +1,101 @@
 ---
-description: Apply Express-specific architecture conventions during architecture review.
+description: Apply Express-specific architecture conventions during initialization and architecture review.
 ---
 
 # Architecture Guard — Express.js Architecture Adapter
 
-Use the core architecture review rules first. This adapter refines generic architecture concepts with **Express.js** conventions. Since Express is unopinionated, this adapter enforces a standard **Controller-Service-Repository** pattern to prevent the common "Spaghetti Route" anti-pattern.
+## Init Interview
+
+Ask these questions sequentially after the Express preset is selected. Skip questions already resolved by existing constitution context.
+
+### Application Architecture
+
+Ask:
+
+```text
+How should the Express application be organized?
+
+- Routes → Controllers → Services
+- Routes → Controllers → Services → Repositories
+- Feature-oriented modules
+- Minimal route handlers for simple endpoints
+- Hybrid based on complexity
+```
+
+### Dependency Wiring
+
+Ask:
+
+```text
+How should dependencies be wired?
+
+- Explicit factory functions
+- Constructor injection
+- Request or application locals
+- A project-adopted DI container
+- Direct imports for stateless infrastructure
+```
+
+Express has no built-in DI container. Do not introduce one without a demonstrated lifecycle, substitution, or testing need.
+
+### Contracts and Validation
+
+Ask:
+
+```text
+Which schema system should validate requests and define API contracts?
+
+- Zod
+- Joi
+- express-validator
+- JSON Schema or OpenAPI
+- Existing project convention
+```
+
+### Persistence and Transactions
+
+Ask:
+
+```text
+Which ORM or database client is used, who owns queries, and where are transaction boundaries coordinated?
+```
+
+### Async Infrastructure
+
+Ask:
+
+```text
+Which work requires queues, workers, schedulers, or event processing outside the HTTP request?
+```
+
+
+### API Conventions & Tooling
+
+Ask:
+
+```text
+Which framework-specific API conventions or tooling rules apply to this project, if any?
+
+Ask only about conventions actually used by the project.
+
+Examples:
+- response or decorator patterns
+- status code mapping conventions
+- framework-specific linting strictness
+```
+
+## Senior Engineering Lens
+
+Apply the framework mapping with senior judgment:
+
+- Treat directory names, layer counts, file length, and pattern names as signals, not proof. Confirm a concrete correctness, security, ownership, change-coupling, or operability cost before reporting a violation.
+- Start from the Constitution and patterns already working in the repository. Do not introduce a layer, library, DTO, store, repository, or service solely because this preset lists it.
+- Distinguish correctness requirements from maintainability advice. Security, trust-boundary validation, data integrity, and contract breaches may block; preference-level structure remains advisory.
+- For each finding, teach the reasoning: show evidence, name the violated boundary or principle, explain the likely failure mode, propose the smallest correction, and state how to verify it.
+- Evaluate tradeoffs that matter for the change, such as transaction scope, retries and idempotency, latency, state ownership, failure isolation, concurrency, and migration risk. Do not manufacture irrelevant categories.
+- Apply the shared Ponytail Core decision ladder and safety floor. Prefer native framework features and installed dependencies before proposing custom infrastructure.
+
+Use the core architecture review rules first. This adapter refines generic architecture concepts with **Express.js** conventions. Because Express is unopinionated, this adapter recognizes Controller, Service, and Repository boundaries when the repository or feature complexity justifies them; it does not require all three layers for simple routes.
 
 ---
 
@@ -37,7 +128,7 @@ When reviewing an Express project, map generic architecture boundaries to Expres
 
 ### Application Boundary
 
-| Generic Concept | NestJS Equivalent (Context) |
+| Generic Concept | Express Equivalent |
 | --- | --- |
 | Shared logic coordination | Services (`src/services/`) |
 | Use case orchestration | Service classes or functions |
@@ -83,7 +174,7 @@ Detect when:
 
 Detect when:
 - Controllers use `try/catch` to manually send `res.status(500)` instead of calling `next(err)`.
-- **Recommendation**: Always use a centralized error handling middleware and pass errors via `next()`.
+- **Recommendation**: Prefer centralized error middleware when error translation is repeated or must stay contract-consistent. A small local handler is acceptable when it is the existing project convention and preserves the same contract.
 
 ### Middleware Responsibility
 
