@@ -1,11 +1,13 @@
 ---
 name: speckit-architecture-guard-violation-detection
-description: Detect framework-agnostic architecture violations in plans, tasks, and
-  implementation summaries.
+description: Detect framework-agnostic architecture violations in plans, tasks, and implementation summaries.
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
-  author: github-spec-kit
+  author: DyanGalih
   source: architecture-guard:commands/violation-detection.md
+  version: 1.8.13
+user-invocable: true
+disable-model-invocation: false
 ---
 
 # Violation Detection Command

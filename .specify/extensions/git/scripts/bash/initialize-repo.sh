@@ -24,11 +24,20 @@ _find_project_root() {
 REPO_ROOT=$(_find_project_root "$SCRIPT_DIR") || REPO_ROOT="$(pwd)"
 cd "$REPO_ROOT"
 
+# Drop a trailing YAML comment from a scalar value read on stdin. A "#" inside a
+# quoted value, or not preceded by whitespace, is part of the value.
+_strip_yaml_comment() {
+    sed -E \
+        -e 's/^("([^"\\]|\\.)*")[[:space:]]+#.*$/\1/' \
+        -e "s/^('([^']|'')*')[[:space:]]+#.*\$/\1/" \
+        -e "/^[\"']/!s/(^|[[:space:]]+)#.*\$//"
+}
+
 # Read commit message from extension config, fall back to default
 COMMIT_MSG="[Spec Kit] Initial commit"
 _config_file="$REPO_ROOT/.specify/extensions/git/git-config.yml"
 if [ -f "$_config_file" ]; then
-    _msg=$(grep '^init_commit_message:' "$_config_file" 2>/dev/null | sed 's/^init_commit_message:[[:space:]]*//' | sed 's/^["'\'']//' | sed 's/["'\'']*$//')
+    _msg=$(grep '^init_commit_message:' "$_config_file" 2>/dev/null | sed 's/^init_commit_message:[[:space:]]*//' | _strip_yaml_comment | sed 's/^["'\'']//' | sed 's/["'\'']*$//')
     if [ -n "$_msg" ]; then
         COMMIT_MSG="$_msg"
     fi
@@ -51,4 +60,4 @@ _git_out=$(git init -q 2>&1) || { echo "[specify] Error: git init failed: $_git_
 _git_out=$(git add . 2>&1) || { echo "[specify] Error: git add failed: $_git_out" >&2; exit 1; }
 _git_out=$(git commit --allow-empty -q -m "$COMMIT_MSG" 2>&1) || { echo "[specify] Error: git commit failed: $_git_out" >&2; exit 1; }
 
-echo "✓ Git repository initialized" >&2
+echo "[OK] Git repository initialized" >&2

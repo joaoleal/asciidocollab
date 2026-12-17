@@ -1,9 +1,5 @@
 ---
-description: Perform an architecture-aware verification gate validating implementation
-  against spec.md, plan.md, tasks.md, and the Architecture Constitution.
-scripts:
-  sh: ../scripts/bash/check-prerequisites.sh --json --paths-only
-  ps: ../scripts/powershell/check-prerequisites.ps1 -Json -PathsOnly
+description: Perform an architecture-aware verification gate validating implementation against spec.md, plan.md, tasks.md, and the Architecture Constitution.
 ---
 
 

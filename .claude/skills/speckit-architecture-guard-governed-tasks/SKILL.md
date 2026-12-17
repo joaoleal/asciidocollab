@@ -1,11 +1,13 @@
 ---
 name: speckit-architecture-guard-governed-tasks
-description: Generate or validate implementation tasks with memory context, security
-  constraints, and architecture refactor/migration awareness.
+description: Generate or validate implementation tasks with memory context, security constraints, and architecture refactor/migration awareness.
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
-  author: github-spec-kit
+  author: DyanGalih
   source: architecture-guard:commands/governed-tasks.md
+  version: 1.8.13
+user-invocable: true
+disable-model-invocation: false
 ---
 
 # Governed Tasks Command

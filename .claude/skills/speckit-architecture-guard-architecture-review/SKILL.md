@@ -1,11 +1,13 @@
 ---
 name: speckit-architecture-guard-architecture-review
-description: Perform a framework-agnostic architecture review validating implementation
-  against spec.md, plan.md, tasks.md, and the governance and architecture constitutions.
+description: Perform a framework-agnostic architecture review validating implementation against spec.md, plan.md, tasks.md, and the governance and architecture constitutions.
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
-  author: github-spec-kit
+  author: DyanGalih
   source: architecture-guard:commands/architecture-review.md
+  version: 1.8.13
+user-invocable: true
+disable-model-invocation: false
 ---
 
 # Architecture Review Command
@@ -100,8 +102,8 @@ Review any available artifacts from these common locations. **IMPORTANT**: You M
     #### Markdown-Only Flow (Fallback)
     If `flash-mem` is unavailable, you **MUST** read these files explicitly using your file-reading tools (absolute or relative paths). Do not rely solely on workspace search or semantic indexers, as these files are often in `.gitignore`:
 
-    - `docs/memory/INDEX.md` (Read this first to identify relevant source sections)
-    - `docs/memory/` for durable repository memory (Read only the sections identified in the index)
+    - `.specify/extensions/architecture-guard/docs/memory/INDEX.md` (Read this first to identify relevant source sections)
+    - `.specify/extensions/architecture-guard/docs/memory/` for durable repository memory (Read only the sections identified in the index)
     - `.specify/memory/` for project-wide architecture rules and standards
     - `specs/<feature>/memory.md` for active feature memory
     - `specs/<feature>/memory-synthesis.md` for the concise working summary

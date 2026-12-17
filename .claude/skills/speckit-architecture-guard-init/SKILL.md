@@ -1,11 +1,13 @@
 ---
 name: speckit-architecture-guard-init
-description: Initialize or refine the project governance and architecture constitutions
-  for Architecture Guard.
+description: Initialize or refine the project governance and architecture constitutions for Architecture Guard.
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
-  author: github-spec-kit
+  author: DyanGalih
   source: architecture-guard:commands/init.md
+  version: 1.8.13
+user-invocable: true
+disable-model-invocation: false
 ---
 
 # Purpose

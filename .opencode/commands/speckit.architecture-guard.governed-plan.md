@@ -1,6 +1,5 @@
 ---
-description: Orchestrate a governed planning workflow that coordinates flash-mem,
-  Security Review, and Architecture Guard validation.
+description: Orchestrate a governed planning workflow that coordinates flash-mem, Security Review, and Architecture Guard validation.
 ---
 
 

@@ -1,11 +1,13 @@
 ---
 name: speckit-architecture-guard-architecture-verify
-description: Perform an architecture-aware verification gate validating implementation
-  against spec.md, plan.md, tasks.md, and the Architecture Constitution.
+description: Perform an architecture-aware verification gate validating implementation against spec.md, plan.md, tasks.md, and the Architecture Constitution.
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
-  author: github-spec-kit
+  author: DyanGalih
   source: architecture-guard:commands/architecture-verify.md
+  version: 1.8.13
+user-invocable: true
+disable-model-invocation: false
 ---
 
 # Architecture Verification

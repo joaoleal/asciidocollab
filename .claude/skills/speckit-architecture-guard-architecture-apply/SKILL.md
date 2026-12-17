@@ -1,11 +1,13 @@
 ---
 name: speckit-architecture-guard-architecture-apply
-description: Apply approved architecture refactors by updating plan and task artifacts
-  directly.
+description: Apply approved architecture refactors by updating plan and task artifacts directly.
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
-  author: github-spec-kit
+  author: DyanGalih
   source: architecture-guard:commands/architecture-apply.md
+  version: 1.8.13
+user-invocable: true
+disable-model-invocation: false
 ---
 
 # Architecture Apply Command

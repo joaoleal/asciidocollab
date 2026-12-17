@@ -1,6 +1,5 @@
 ---
-description: Detect framework-agnostic architecture violations in plans, tasks, and
-  implementation summaries.
+description: Detect framework-agnostic architecture violations in plans, tasks, and implementation summaries.
 ---
 
 

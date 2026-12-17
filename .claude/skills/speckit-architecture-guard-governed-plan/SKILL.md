@@ -1,11 +1,13 @@
 ---
 name: speckit-architecture-guard-governed-plan
-description: Orchestrate a governed planning workflow that coordinates flash-mem,
-  Security Review, and Architecture Guard validation.
+description: Orchestrate a governed planning workflow that coordinates flash-mem, Security Review, and Architecture Guard validation.
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
-  author: github-spec-kit
+  author: DyanGalih
   source: architecture-guard:commands/governed-plan.md
+  version: 1.8.13
+user-invocable: true
+disable-model-invocation: false
 ---
 
 # Governed Plan Command

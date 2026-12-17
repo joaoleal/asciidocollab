@@ -1,6 +1,5 @@
 ---
-description: Initialize or refine the project governance and architecture constitutions
-  for Architecture Guard.
+description: Initialize or refine the project governance and architecture constitutions for Architecture Guard.
 ---
 
 

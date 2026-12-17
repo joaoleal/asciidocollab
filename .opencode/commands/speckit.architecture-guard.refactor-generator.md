@@ -1,6 +1,5 @@
 ---
-description: Convert architecture violations into non-blocking, structured refactor
-  tasks.
+description: Convert architecture violations into non-blocking, structured refactor tasks.
 ---
 
 

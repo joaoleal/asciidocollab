@@ -1,6 +1,5 @@
 ---
-description: Generate or validate implementation tasks with memory context, security
-  constraints, and architecture refactor/migration awareness.
+description: Generate or validate implementation tasks with memory context, security constraints, and architecture refactor/migration awareness.
 ---
 
 

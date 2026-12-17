@@ -1,11 +1,13 @@
 ---
 name: speckit-architecture-guard-refactor-generator
-description: Convert architecture violations into non-blocking, structured refactor
-  tasks.
+description: Convert architecture violations into non-blocking, structured refactor tasks.
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
-  author: github-spec-kit
+  author: DyanGalih
   source: architecture-guard:commands/refactor-generator.md
+  version: 1.8.13
+user-invocable: true
+disable-model-invocation: false
 ---
 
 # Refactor Generator Command

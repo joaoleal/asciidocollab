@@ -1,6 +1,5 @@
 ---
-description: Apply approved architecture refactors by updating plan and task artifacts
-  directly.
+description: Apply approved architecture refactors by updating plan and task artifacts directly.
 ---
 
 

@@ -1,6 +1,5 @@
 ---
-description: Run implementation with memory context, then review the produced implementation
-  against security and architecture constraints.
+description: Run implementation with memory context, then review the produced implementation against security and architecture constraints.
 ---
 
 

@@ -1,11 +1,13 @@
 ---
 name: speckit-architecture-guard-architecture-workflow
-description: Run a single architecture workflow that prefers memory-first context
-  and can incorporate security review when available.
+description: Run a single architecture workflow that prefers memory-first context and can incorporate security review when available.
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
-  author: github-spec-kit
+  author: DyanGalih
   source: architecture-guard:commands/architecture-workflow.md
+  version: 1.8.13
+user-invocable: true
+disable-model-invocation: false
 ---
 
 # Architecture Workflow Command
