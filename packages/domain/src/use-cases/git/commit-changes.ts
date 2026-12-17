@@ -29,7 +29,7 @@ import { LiveContentFlushFailedError } from '../../errors/git/live-content-flush
 import { GitCommandFailedError } from '../../errors/git/git-command-failed';
 import { requireGitRole } from './git-role-guard';
 import { withIndexRestoredOnFailure } from './with-index-restored-on-failure';
-import { resolveCommitAuthorEmail } from './resolve-commit-author-email';
+import { resolveCommitAuthor } from './resolve-commit-author-email';
 import { resolveDownloadContentSource } from '../project/download-content-source';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
@@ -275,17 +275,8 @@ export class CommitChangesUseCase {
       return { success: false, error: new NothingStagedError() };
     }
 
-    const user = await this.userRepo.findById(input.actorId);
-    if (user === null) {
-      // The actor cleared the editor role gate, so a member record exists; a missing user row is a
-      // data-integrity fault rather than a normal refusal. Report it without disclosing internals.
-      return {
-        success: false,
-        error: new GitCommandFailedError('The commit author could not be resolved'),
-      };
-    }
-
-    const preferences = await this.editorPreferencesRepo.findByUserId(input.actorId);
+    const author = await resolveCommitAuthor(this.userRepo, this.editorPreferencesRepo, input.actorId);
+    if (!author.success) return author;
 
     // Staging and the flush's re-stage both write the index before git decides whether to record
     // the commit. Capture it first so a commit that fails — a refusing hook, git itself — leaves
@@ -295,7 +286,7 @@ export class CommitChangesUseCase {
       () =>
         this.stageAndCommit(input.projectId, toStage, {
           message: input.message,
-          author: { name: user.displayName, email: resolveCommitAuthorEmail(user, preferences) },
+          author: author.value,
           flush,
           ...(selection === null ? {} : { paths: commitPathsFor(committable) }),
         }),
@@ -322,7 +313,7 @@ export class CommitChangesUseCase {
         commit: {
           hash: commitResult.value.hash,
           message: commitResult.value.message,
-          authorName: user.displayName,
+          authorName: author.value.name,
           authoredAt: commitResult.value.authoredAt,
         },
       },

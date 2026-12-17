@@ -22,6 +22,7 @@ import type { GitCommandResult, GitCommandSpec } from '../../src/git/run-git-com
 import { FilesystemConflictStageStore } from '../../src/git/filesystem-conflict-stage-store.js';
 import { commitAll, createTemporaryStorageRootWithProject } from '../helpers/temporary-git-repo.js';
 import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
+import { COMMIT_AUTHOR } from '../helpers/commit-author.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -111,7 +112,7 @@ describe('MergeConflictOps.merge (snapshot ⟺ backup ref invariant on a failed 
     const { MergeConflictOps } = await import('../../src/git/merge-conflict-ops.js');
     const mergeConflictOps = new MergeConflictOps(storageRoot, store);
 
-    const result = await mergeConflictOps.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await mergeConflictOps.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     // A failed best-effort pin never tears down the merge — the pull still lands cleanly.
     expect(result.success).toBe(true);

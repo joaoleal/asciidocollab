@@ -7,6 +7,8 @@ import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
 import { type HostAddressResolver } from '../../src/git/egress-allowlist.js';
 import { createTemporaryBareRemote, createTemporaryStorageRootWithUninitializedProject } from '../helpers/temporary-git-repo.js';
 import { startGitHttpServer, type GitHttpServer } from '../helpers/git-http-server.js';
+import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
+import { COMMIT_AUTHOR } from '../helpers/commit-author.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -38,6 +40,30 @@ describe('RealGitCommandRunner.initializeAndPublish (real git, real served remot
     await server.close();
   });
 
+  it('publishes a project that has no files yet, whose directory does not exist', async () => {
+    const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440078');
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-storage-');
+    const bareRemote = await createTemporaryBareRemote();
+    server = await startGitHttpServer({
+      projectRoot: path.join(bareRemote, '..'),
+      requireAuth: { username: USERNAME, password: TOKEN },
+    });
+
+    const runner = new RealGitCommandRunner(storageRoot, [LOOPBACK_HOST], resolveToPublicAddress);
+    const result = await runner.initializeAndPublish(projectId, {
+      author: COMMIT_AUTHOR,
+      remoteUrl: `${server.url}/repo.git`,
+      token: TOKEN, username: USERNAME,
+      branch: 'main',
+    });
+
+    expect(result.success).toBe(true);
+    const published = await execFile('git', ['rev-parse', 'main'], { cwd: bareRemote });
+    expect(published.stdout.trim()).toBe(await readReference(path.join(storageRoot, projectId.value), 'HEAD'));
+    const people = await execFile('git', ['log', '-1', '--format=%an <%ae>|%cn <%ce>', 'main'], { cwd: bareRemote });
+    expect(people.stdout.trim()).toBe('Ada Editor <ada@example.com>|Ada Editor <ada@example.com>');
+  });
+
   it('creates the refs/remotes/origin/<branch> tracking ref at the pushed HEAD after publishing', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440077');
     const storageRoot = await createTemporaryStorageRootWithUninitializedProject(projectId.value, async (workingTree) => {
@@ -53,6 +79,7 @@ describe('RealGitCommandRunner.initializeAndPublish (real git, real served remot
 
     const runner = new RealGitCommandRunner(storageRoot, [LOOPBACK_HOST], resolveToPublicAddress);
     const result = await runner.initializeAndPublish(projectId, {
+      author: COMMIT_AUTHOR,
       remoteUrl: `${server.url}/repo.git`,
       token: TOKEN, username: USERNAME,
       branch: 'main',

@@ -9,6 +9,7 @@ import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
 import type { HostAddressResolver } from '../../src/git/egress-allowlist.js';
 import { withArgvCapturingGit } from '../helpers/argv-capturing-git.js';
 import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
+import { COMMIT_AUTHOR } from '../helpers/commit-author.js';
 
 const PROJECT_ID = ProjectId.create('550e8400-e29b-41d4-a716-446655440301');
 const DISALLOWED_REMOTE = 'https://git.internal.example/team/notes.git';
@@ -27,7 +28,7 @@ const NETWORK_CALLS: ReadonlyArray<
   ['listRemoteBranches', (runner, remoteUrl) => runner.listRemoteBranches({ remoteUrl, token: 'x', username: 'x-access-token' })],
   ['clone', (runner, remoteUrl) => runner.clone({ projectId: PROJECT_ID, remoteUrl, token: 'x', username: 'x-access-token' })],
   ['push', (runner, remoteUrl) => runner.push(PROJECT_ID, { remoteUrl, token: 'x', username: 'x-access-token', branch: 'main' })],
-  ['initializeAndPublish', (runner, remoteUrl) => runner.initializeAndPublish(PROJECT_ID, { remoteUrl, token: 'x', username: 'x-access-token' })],
+  ['initializeAndPublish', (runner, remoteUrl) => runner.initializeAndPublish(PROJECT_ID, { author: COMMIT_AUTHOR, remoteUrl, token: 'x', username: 'x-access-token' })],
   ['fetch', (runner, remoteUrl) => runner.fetch(PROJECT_ID, { remoteUrl, token: 'x', username: 'x-access-token', branch: 'main' })],
   ['previewPull', (runner, remoteUrl) => runner.previewPull(PROJECT_ID, { remoteUrl, token: 'x', username: 'x-access-token', branch: 'main' })],
 ];

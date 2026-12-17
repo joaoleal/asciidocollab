@@ -8,6 +8,7 @@ import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
 import { FilesystemConflictStageStore } from '../../src/git/filesystem-conflict-stage-store.js';
 import { createTemporaryStorageRootWithProject } from '../helpers/temporary-git-repo.js';
 import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
+import { COMMIT_AUTHOR } from '../helpers/commit-author.js';
 
 // A pull or branch switch must never lose uncommitted work and must be revertible to the EXACT prior
 // state. These tests drive real `git` through the runner and compare the working tree before and
@@ -139,7 +140,7 @@ describe('a pull keeps uncommitted work uncommitted', () => {
     const before = await observableState(cwd);
     const { runner } = await createRunner(storageRoot);
 
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     expect(result.success).toBe(true);
     if (!result.success || result.value.status !== 'merged') throw new Error('expected a clean pull');
@@ -164,11 +165,13 @@ describe('a pull keeps uncommitted work uncommitted', () => {
     const before = await observableState(cwd);
     const { runner } = await createRunner(storageRoot);
 
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     expect(result).toMatchObject({ success: true, value: { status: 'merged' } });
     const subjects = await commitSubjects(cwd);
     expect(subjects[0]).toMatch(/^Merge /);
+    const people = await git(cwd, ['log', '-1', '--format=%an <%ae>|%cn <%ce>']);
+    expect(people.trim()).toBe('Ada Editor <ada@example.com>|Ada Editor <ada@example.com>');
     expect(subjects).not.toContain('Flush live edits before pull');
     // The merge commit's tree holds none of the uncommitted work.
     const mergedTree = await git(cwd, ['ls-tree', '--name-only', 'HEAD']);
@@ -184,6 +187,7 @@ describe('a pull keeps uncommitted work uncommitted', () => {
     const { runner } = await createRunner(storageRoot);
 
     const result = await runner.merge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       flush: [{ path: 'shared.adoc', content: 'typed live, not yet written back\n' }],
       operationId: OPERATION_ID,
@@ -220,7 +224,7 @@ describe('a pull re-run after its worker died with the work shelved', () => {
     await git(cwd, ['reset', '-q', '--hard']);
     const { runner } = await createRunner(storageRoot);
 
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     expect(result).toMatchObject({ success: true, value: { status: 'merged' } });
     expect(await head(cwd)).toBe(remoteTip);
@@ -237,7 +241,7 @@ describe('undoing a clean pull or branch switch restores the exact prior state',
     await advanceRemote(cwd, (tree) => writeFile(path.join(tree, 'remote.adoc'), 'remote\n'));
     const before = await observableState(cwd);
     const { runner } = await createRunner(storageRoot);
-    const pulled = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const pulled = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
     expect(pulled).toMatchObject({ success: true, value: { status: 'merged' } });
 
     const restored = await runner.restoreToSnapshot(projectId, { operationId: OPERATION_ID });
@@ -313,7 +317,7 @@ describe('a pull whose remote overlaps the uncommitted work', () => {
     });
     const before = await observableState(cwd);
     const { runner, store } = await createRunner(storageRoot);
-    const pulled = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const pulled = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
     return { projectId, cwd, runner, store, before, pulled, remoteTip };
   }
 
@@ -344,6 +348,7 @@ describe('a pull whose remote overlaps the uncommitted work', () => {
     const { projectId, cwd, runner, before, remoteTip } = await setup('12');
 
     const resolved = await runner.resolveMerge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       operationId: OPERATION_ID,
       resolutions: [{ path: 'shared.adoc', resolution: 'ours' }],
@@ -363,6 +368,7 @@ describe('a pull whose remote overlaps the uncommitted work', () => {
     const { projectId, cwd, runner, before } = await setup('13');
 
     const resolved = await runner.resolveMerge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       operationId: OPERATION_ID,
       resolutions: [{ path: 'shared.adoc', resolution: 'theirs' }],
@@ -381,6 +387,7 @@ describe('a pull whose remote overlaps the uncommitted work', () => {
     await store.writeMerged(OPERATION_ID, 'shared.adoc', Buffer.from(merged));
 
     const resolved = await runner.resolveMerge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       operationId: OPERATION_ID,
       resolutions: [{ path: 'shared.adoc', resolution: 'merged' }],
@@ -397,7 +404,7 @@ describe('a pull whose remote overlaps the uncommitted work', () => {
   it('reports stillConflicted, leaving the project exactly as it was, when a conflict the user was shown has no resolution', async () => {
     const { projectId, cwd, runner, before } = await setup('16');
 
-    const resolved = await runner.resolveMerge(projectId, { branch: 'main', operationId: OPERATION_ID, resolutions: [] });
+    const resolved = await runner.resolveMerge(projectId, { author: COMMIT_AUTHOR, branch: 'main', operationId: OPERATION_ID, resolutions: [] });
 
     expect(resolved).toEqual({
       success: true,
@@ -411,6 +418,7 @@ describe('a pull whose remote overlaps the uncommitted work', () => {
     await writeFile(path.join(cwd, 'closed.adoc'), 'edited again while the conflict waited\n');
 
     const resolved = await runner.resolveMerge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       operationId: OPERATION_ID,
       resolutions: [{ path: 'shared.adoc', resolution: 'ours' }],

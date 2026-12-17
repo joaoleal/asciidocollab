@@ -4,6 +4,8 @@ import {
   GitRepository,
   GitRepositoryId,
   ProjectId,
+  ProjectNotFoundError,
+  RepositoryNotConnectedError,
   RepositoryWebhook,
   RepositoryWebhookId,
   UserId,
@@ -143,6 +145,7 @@ function buildScheduler(
     webhookRepository?: InMemoryRepositoryWebhookRepository;
     webhookSafetyNetIntervalMs?: number;
     webhookReconciler?: { reconcile(repository: GitRepository): Promise<void> };
+    webhookCleanup?: { sweep(): Promise<void> };
   } = {},
 ) {
   const gitRepositoryRepository = overrides.gitRepositoryRepository ?? new InMemoryGitRepositoryRepository();
@@ -164,6 +167,7 @@ function buildScheduler(
     webhookRepository: overrides.webhookRepository,
     webhookSafetyNetIntervalMs: overrides.webhookSafetyNetIntervalMs,
     webhookReconciler: overrides.webhookReconciler,
+    webhookCleanup: overrides.webhookCleanup,
   });
 
   /** Registers a connected repo. */
@@ -892,6 +896,62 @@ describe('remote-refresh scheduler', () => {
       expect(harness.logger.lines).toContainEqual(
         expect.objectContaining({ level: 'error', context: expect.objectContaining({ projectId: repo.projectId.value }) }),
       );
+    });
+
+    it.each([
+      ['the project was deleted', new ProjectNotFoundError('gone')],
+      ['the repository was disconnected', new RepositoryNotConnectedError()],
+    ])('skips a repository quietly when %s while the sweep was running, and still refreshes the others', async (_label, gone) => {
+      const deleted = makeRepo();
+      const kept = makeRepo();
+      const gitOperationRepository = new InMemoryGitOperationRepository();
+      const enqueue = gitOperationRepository.enqueue.bind(gitOperationRepository);
+      gitOperationRepository.enqueue = async (input) => {
+        if (input.projectId.equals(deleted.projectId)) throw gone;
+        return enqueue(input);
+      };
+      let reconciled = 0;
+      const harness = buildScheduler({
+        gitOperationRepository,
+        webhookReconciler: {
+          async reconcile(repository) {
+            reconciled += 1;
+            if (repository.projectId.equals(deleted.projectId)) throw gone;
+          },
+        },
+      });
+      await harness.connect(deleted);
+      await harness.connect(kept);
+
+      harness.scheduler.start();
+      try {
+        await waitUntil(async () => (await activeKind(gitOperationRepository, kept.projectId)) === 'FETCH' && reconciled >= 4);
+      } finally {
+        await harness.scheduler.stop();
+      }
+
+      expect(harness.logger.lines).toEqual([]);
+    });
+
+    it('works off deleted projects\' webhooks once per sweep, even with no connected repository, and survives its failures', async () => {
+      let sweeps = 0;
+      const harness = buildScheduler({
+        webhookCleanup: {
+          async sweep() {
+            sweeps += 1;
+            throw new Error('database unavailable');
+          },
+        },
+      });
+
+      harness.scheduler.start();
+      try {
+        await waitUntil(() => sweeps >= 2);
+      } finally {
+        await harness.scheduler.stop();
+      }
+
+      expect(harness.logger.lines).toContainEqual(expect.objectContaining({ level: 'error' }));
     });
   });
 });

@@ -34,6 +34,8 @@ const POLLING_EXPLANATIONS: Readonly<Record<GitLiveUpdatesReason, string>> = {
   host_not_allowed: 'This server is not allowed to reach the provider’s API.',
   unsupported_remote: 'Instant updates are not available for this remote.',
   credential_missing: 'No stored credential is available to register a webhook with.',
+  hook_missing: 'The webhook was deleted on the provider; it is being set up again.',
+  too_many_hooks: 'The repository has too many webhooks to check for an existing one, so none was added.',
 };
 
 /**
@@ -65,26 +67,66 @@ function useGuidedSignInAvailable(provider: GitProvider | null, wanted: boolean)
 type LoadState = { kind: 'loading' } | { kind: 'failed' } | { kind: 'loaded'; value: GitLiveUpdatesDto };
 
 /**
- * Reads the project's live-update mode once on mount and renders it. A failed read shows an
- * "unavailable" line rather than lingering on "Checking…": the information is advisory, so it never
- * blocks the rest of the section.
+ * How often an unsettled answer is read again at first, in ms. A connection settles its webhook state
+ * right away, so this mostly covers a provider that is slow to answer the registration.
+ */
+export const LIVE_UPDATES_PENDING_POLL_MS = 5000;
+
+/**
+ * How long an answer may stay `pending` before the indicator stops calling it "setting up" and reads
+ * less often, in ms.
+ */
+export const LIVE_UPDATES_PENDING_PATIENCE_MS = 120_000;
+
+/** How often an unsettled answer is read again after {@link LIVE_UPDATES_PENDING_PATIENCE_MS}, in ms. */
+export const LIVE_UPDATES_PENDING_SLOW_POLL_MS = 60_000;
+
+/** Replaces the "setting up" wording once setup has plainly not happened in the expected time. */
+const OVERDUE_EXPLANATION = 'Instant updates are not set up yet.';
+
+/**
+ * Reads the project's live-update mode on mount and renders it. While the answer is not settled —
+ * still `pending`, or not readable — it reads again, every {@link LIVE_UPDATES_PENDING_POLL_MS} at
+ * first and every {@link LIVE_UPDATES_PENDING_SLOW_POLL_MS} later, until it is: the true state
+ * replaces the line on its own however long that takes. A failed first read shows an "unavailable"
+ * line rather than lingering on "Checking…"; a failed re-read keeps the last answer. The information
+ * is advisory, so it never blocks the rest of the section.
  */
 export function GitLiveUpdatesIndicator({ projectId }: GitLiveUpdatesIndicatorProperties) {
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
+  const [overdue, setOverdue] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const startedAt = Date.now();
     setState({ kind: 'loading' });
-    getGitLiveUpdates(projectId).then(
-      (value) => {
-        if (!cancelled) setState({ kind: 'loaded', value });
-      },
-      () => {
-        if (!cancelled) setState({ kind: 'failed' });
-      },
-    );
+    setOverdue(false);
+
+    const read = (first: boolean) => {
+      getGitLiveUpdates(projectId).then(
+        (value) => {
+          if (cancelled) return;
+          setState({ kind: 'loaded', value });
+          if (value.mode === 'polling' && value.reason === 'pending') scheduleNext();
+        },
+        () => {
+          if (cancelled) return;
+          if (first) setState({ kind: 'failed' });
+          scheduleNext();
+        },
+      );
+    };
+    const scheduleNext = () => {
+      const late = Date.now() - startedAt >= LIVE_UPDATES_PENDING_PATIENCE_MS;
+      setOverdue(late);
+      timer = setTimeout(() => read(false), late ? LIVE_UPDATES_PENDING_SLOW_POLL_MS : LIVE_UPDATES_PENDING_POLL_MS);
+    };
+    read(true);
+
     return () => {
       cancelled = true;
+      if (timer !== undefined) clearTimeout(timer);
     };
   }, [projectId]);
 
@@ -109,11 +151,14 @@ export function GitLiveUpdatesIndicator({ projectId }: GitLiveUpdatesIndicatorPr
     );
   }
 
+  const overdueSetup = reason === 'pending' && overdue;
+  const explanation = reason === null ? null : POLLING_EXPLANATIONS[reason];
+
   return (
     <div className="space-y-1 text-xs text-muted-foreground">
       <p className="flex items-center gap-1">
         <Timer className="h-3 w-3" aria-hidden="true" />
-        Remote changes are checked periodically. {reason === null ? null : POLLING_EXPLANATIONS[reason]}
+        Remote changes are checked periodically. {overdueSetup ? OVERDUE_EXPLANATION : explanation}
       </p>
       {reason === 'insufficient_permission' && <p>{GIT_PROVIDER_DESCRIPTORS[provider].webhookPermissionHint}</p>}
       {offerSignIn && (

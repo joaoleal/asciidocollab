@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { GitConnectionStatusBar } from '@/components/git/git-connection-status-bar';
 import { GitActivityIndicator } from '@/components/git/git-activity-indicator';
 import { BranchSwitcher } from '@/components/git/branch-switcher';
+import { ReattachRepositoryNotice } from '@/components/git/reattach-repository-notice';
 import type { useProjectGit } from './use-project-git';
 
 interface GitToolbarProperties {
@@ -15,11 +16,21 @@ interface GitToolbarProperties {
 /**
  * The header's git cluster: activity, branch switcher, sync readout with its one primary action and
  * the "Git actions" menu (see `GitConnectionStatusBar`), and the transient "Undo" after a clean pull
- * or branch switch. Everything secondary lives in the menu, so the cluster's width barely changes as
+ * or branch switch — or, for a connected project whose working tree is missing, only the
+ * "needs to be re-attached" notice with its repair. Everything secondary lives in the menu, so the cluster's width barely changes as
  * the repository's state does and the header never overflows at laptop widths.
  */
 export function GitToolbar({ git, canEdit }: GitToolbarProperties) {
   const conflicted = git.gitStatus?.syncStatus === 'CONFLICTED';
+  if (git.gitNeedsReattach) {
+    // Connected, but with no working tree to read: nothing else in the cluster can work until the
+    // repair runs, so it stands alone.
+    return (
+      <div role="group" aria-label="Git" className="flex min-w-0 items-center gap-2">
+        <ReattachRepositoryNotice projectId={git.projectId} canReattach={canEdit} onReattached={git.handleReattached} />
+      </div>
+    );
+  }
   return (
     <div className="flex min-w-0 items-center gap-2">
       <div

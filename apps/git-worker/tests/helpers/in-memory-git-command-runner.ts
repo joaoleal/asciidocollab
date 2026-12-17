@@ -25,6 +25,9 @@ import type {
   GitInitializeError,
   GitInitializeInput,
   GitInitializeOutcome,
+  GitAttachError,
+  GitAttachInput,
+  GitAttachOutcome,
   GitLogPage,
   GitMergeFileChange,
   GitMergeInput,
@@ -47,6 +50,7 @@ import type {
   RepositoryUnreachableError,
   Result,
 } from '@asciidocollab/domain';
+import { WorkingTreeMissingError } from '@asciidocollab/domain';
 
 /** Every typed way {@link InMemoryGitCommandRunner.fetch} can be seeded to fail. */
 type FetchError = RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError;
@@ -298,8 +302,20 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     this.amendCommitFailures.set(projectId.value, error);
   }
 
-  async getStatus(): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError>> {
-    throw new Error('not used by these tests');
+  /** Projects whose working tree `getStatus` reports as missing (see {@link seedMissingWorkingTree}). */
+  private readonly missingWorkingTrees = new Set<string>();
+
+  /** Makes `getStatus` report the project's working tree as missing, as a pre-attach connection's is. */
+  seedMissingWorkingTree(projectId: ProjectId): void {
+    this.missingWorkingTrees.add(projectId.value);
+  }
+
+  /**
+   * Reports a seeded missing working tree; otherwise a clean tree on `main`.
+   */
+  async getStatus(projectId: ProjectId): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError | WorkingTreeMissingError>> {
+    if (this.missingWorkingTrees.has(projectId.value)) return { success: false, error: new WorkingTreeMissingError() };
+    return { success: true, value: { currentBranch: 'main', changes: [] } };
   }
 
   /**
@@ -410,6 +426,15 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     }
 
     return { success: true, value: outcome };
+  }
+
+  /** Every call made to `attachToRemote`, in call order. */
+  readonly attachToRemoteCalls: { projectId: ProjectId; input: GitAttachInput }[] = [];
+
+  /** Records the call and attaches the project to the requested branch with no remote tip. */
+  async attachToRemote(projectId: ProjectId, input: GitAttachInput): Promise<Result<GitAttachOutcome, GitAttachError>> {
+    this.attachToRemoteCalls.push({ projectId, input });
+    return { success: true, value: { branch: input.branch ?? 'main', remoteHead: null } };
   }
 
   async fetch(

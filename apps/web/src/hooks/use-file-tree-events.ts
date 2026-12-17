@@ -4,9 +4,11 @@ import { API_BASE_URL } from '@/lib/api/base-url';
 import type {
   ContentChangedEventDto,
   FileTreeEventDto,
+  GitStateChangedEventDto,
   MainFileChangedEventDto,
   ProjectEventDto,
   ReviewItemsChangedEventDto,
+  TreeChangedEventDto,
 } from '@asciidocollab/shared';
 
 let workerInstance: SharedWorker | null = null;
@@ -18,6 +20,31 @@ function getWorker(): SharedWorker | null {
     workerInstance.port.start();
   }
   return workerInstance;
+}
+
+/** How many mounted hooks listen to each project. They share this page's one worker port. */
+const subscriberCounts = new Map<string, number>();
+
+/** Subscribes the page's port to the project when its first listener mounts. */
+function addSubscriber(worker: SharedWorker, projectId: string): void {
+  const count = subscriberCounts.get(projectId) ?? 0;
+  subscriberCounts.set(projectId, count + 1);
+  if (count === 0) worker.port.postMessage({ type: 'subscribe', projectId, apiBase: API_BASE_URL });
+}
+
+/**
+ * Unsubscribes the page's port once its LAST listener unmounts. The worker drops the whole port on
+ * `unsubscribe`, so doing it for every listener would leave the remaining ones without events, for
+ * example the file tree after the task panel is closed.
+ */
+function removeSubscriber(worker: SharedWorker, projectId: string): void {
+  const count = (subscriberCounts.get(projectId) ?? 1) - 1;
+  if (count > 0) {
+    subscriberCounts.set(projectId, count);
+    return;
+  }
+  subscriberCounts.delete(projectId);
+  worker.port.postMessage({ type: 'unsubscribe', projectId });
 }
 
 /** Per-type callbacks for the project SSE stream; every field is optional so a consumer opts into only what it needs. */
@@ -47,6 +74,20 @@ export interface ProjectEventHandlers {
    * @param event - The review-items-changed event.
    */
   onReviewItemsChanged?: (event: ReviewItemsChangedEventDto) => void;
+  /**
+   * Handles a git operation that may have rewritten any number of files at once (pull, branch switch,
+   * discard, undo, settled conflict); the consumer re-reads what it derives from the tree.
+   *
+   * @param event - The tree-changed event.
+   */
+  onTreeChanged?: (event: TreeChangedEventDto) => void;
+  /**
+   * Handles a commit or an amended commit by anyone on the project; the consumer re-reads the git
+   * status, since no file changed.
+   *
+   * @param event - The git-state-changed event.
+   */
+  onGitStateChanged?: (event: GitStateChangedEventDto) => void;
   /** The SSE connection dropped (fires on error and on each failed retry); the consumer should resync. */
   onReconnect?: () => void;
   /** The SSE connection was (re)established; content is live again. */
@@ -68,7 +109,7 @@ export function useFileTreeEvents(projectId: string, handlers: ProjectEventHandl
     const worker = getWorker();
     if (!worker) return;
 
-    worker.port.postMessage({ type: 'subscribe', projectId, apiBase: API_BASE_URL });
+    addSubscriber(worker, projectId);
 
     const handleMessage = (message: MessageEvent) => {
       const data = message.data;
@@ -96,9 +137,24 @@ export function useFileTreeEvents(projectId: string, handlers: ProjectEventHandl
           current.onReviewItemsChanged?.(event);
           break;
         }
-        default: {
-          // Remaining union members are the structural file-tree events.
+        case 'tree-changed': {
+          current.onTreeChanged?.(event);
+          break;
+        }
+        case 'git-state-changed': {
+          current.onGitStateChanged?.(event);
+          break;
+        }
+        case 'created':
+        case 'deleted':
+        case 'renamed':
+        case 'moved': {
           current.onFileTreeEvent?.(event);
+          break;
+        }
+        // A newer API may send types this page does not know yet; it has nothing to do for them.
+        default: {
+          break;
         }
       }
     };
@@ -107,7 +163,7 @@ export function useFileTreeEvents(projectId: string, handlers: ProjectEventHandl
 
     return () => {
       worker.port.removeEventListener('message', handleMessage);
-      worker.port.postMessage({ type: 'unsubscribe', projectId });
+      removeSubscriber(worker, projectId);
     };
   }, [projectId]);
 }

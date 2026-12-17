@@ -24,9 +24,12 @@ import {
   AmendCommitUseCase,
   EnsureRepositoryWebhookUseCase,
   DeregisterRepositoryWebhookUseCase,
+  SweepPendingWebhookDeregistrationsUseCase,
   ProjectId,
   UserId,
   type Logger,
+  type GitProvider,
+  type RepositoryWebhookId,
   type GetGitStatusResult,
   type GitBehindAhead,
   type GitDiffResult,
@@ -48,6 +51,7 @@ import {
   BackgroundFetchYieldingGitOperationRepository,
   PrismaGitCredentialStore,
   PrismaRepositoryWebhookRepository,
+  PrismaPendingWebhookDeregistrationRepository,
   PrismaAuditLogRepository,
   PrismaProjectRepository,
   PrismaFileNodeRepository,
@@ -92,7 +96,13 @@ import { createPinnedHttpsTransport, loadTrustedCertificates } from './git/pinne
 import { RemoteEgressGuard, type UserDataCenterServerPolicy } from './git/remote-egress-guard.js';
 import { createWebhookRegistrarRegistry } from './webhooks/webhook-registrar-registry.js';
 import { createWebhookReconciler } from './webhooks/webhook-reconciler.js';
+import { createWebhookCleanup } from './webhooks/webhook-cleanup.js';
 import { createDeregisterWebhookOpFunction, withWebhookRearmedOnRotation } from './webhooks/webhook-op-functions.js';
+import {
+  createSettleWebhook,
+  withWebhookSettled,
+  withWebhookSettledAfterOperation,
+} from './webhooks/webhook-on-connection.js';
 import { createImportHandler } from './dispatch/import-handler.js';
 import { createInitializeHandler } from './dispatch/initialize-handler.js';
 import { createPushHandler } from './dispatch/push-handler.js';
@@ -111,6 +121,7 @@ import {
   createConnectOpFunction,
   createListRemoteBranchesOpFunction,
   createRotateCredentialOpFunction,
+  createReattachOpFunction,
   createPreviewPullOpFunction,
   createPreviewPushOpFunction,
 } from './internal-git-op-functions.js';
@@ -122,6 +133,7 @@ export {
   createConnectOpFunction,
   createListRemoteBranchesOpFunction,
   createRotateCredentialOpFunction,
+  createReattachOpFunction,
   createPreviewPullOpFunction,
   createPreviewPushOpFunction,
 } from './internal-git-op-functions.js';
@@ -129,6 +141,7 @@ export type {
   ConnectOpDeps,
   ListRemoteBranchesOpDeps,
   RotateCredentialOpDeps,
+  ReattachOpDeps,
   PreviewPullCredentialSource,
   PreviewPullOpDeps,
   PreviewPushOpDeps,
@@ -277,6 +290,10 @@ export async function compositionRoot() {
   const fileStore = new FilesystemProjectFileStore(config.get('contentStorageRoot'));
   const gitRepositoryRepository = new PrismaGitRepositoryRepository(prisma);
   const projectMemberRepository = new PrismaProjectMemberRepository(prisma);
+  // Every commit a member causes — a commit, an amend, an initial publish, a merge — is authored by
+  // them, under the address their preferences choose (see `resolveCommitAuthor` in the domain package).
+  const userRepository = new PrismaUserRepository(prisma);
+  const editorPreferencesRepository = new PrismaEditorPreferencesRepository(prisma);
 
   // Hoisted above the handlers map (moved up from beside the short-op use cases below) so the
   // PULL handler's `PullChangesUseCase`/`GitChangeReconciler` can share these same instances too.
@@ -316,8 +333,44 @@ export async function compositionRoot() {
     useCaseLogger,
   );
 
+  // Push webhooks: the provider calls the API on every push, so a repository whose webhook is active
+  // is fetched when it changed rather than every few seconds. Registration and deletion are provider
+  // REST calls, so they run here — the only process allowed to reach a provider — under the same
+  // egress allowlist and SSRF guard as git itself. The secret is encrypted with the credential key.
+  const repositoryWebhookRepository = new PrismaRepositoryWebhookRepository(prisma.gitRepositoryWebhook, credentialEncryption);
+  const webhookRegistrars = createWebhookRegistrarRegistry(
+    createProviderApiClient({
+      allowedHosts: config.get('egressAllowedHosts'),
+      loopbackExemptHosts: config.get('devLoopbackRemoteHosts'),
+      timeoutMs: config.get('webhookProviderTimeoutMs'),
+      egressGuard: new RemoteEgressGuard({
+        allowedHosts: config.get('egressAllowedHosts'),
+        loopbackExemptHosts: config.get('devLoopbackRemoteHosts'),
+        userDataCenterServers,
+      }),
+      pinnedTransport,
+    }),
+    { github: config.get('webhookGithubApiUrl'), bitbucketCloud: config.get('webhookBitbucketCloudApiUrl') },
+  );
+  const buildCallbackUrl = webhookCallbackUrlBuilder(config.get('webhookPublicBaseUrl'));
+  const callbackUrlFor = buildCallbackUrl === null
+    ? null
+    : (provider: GitProvider, id: RepositoryWebhookId) => buildCallbackUrl(provider.value, id.value);
+  const webhookReconciler = createWebhookReconciler({
+    ensure: new EnsureRepositoryWebhookUseCase(repositoryWebhookRepository, webhookRegistrars, {
+      // A delivery is acted on by the background refresh, so without it a webhook would do nothing.
+      callbackUrlFor: config.get('backgroundRefreshEnabled') ? callbackUrlFor : null,
+      retryIntervalMs: config.get('webhookRegistrationRetryIntervalMs'),
+      verifyIntervalMs: config.get('webhookVerifyIntervalMs'),
+    }),
+    credentialSource: gitCredentialStore,
+  });
+  // The scheduler's sweep keeps webhooks registered; a new connection settles its own at once, so the
+  // settings page never claims to be setting up updates this server does not offer.
+  const settleWebhook = createSettleWebhook({ gitRepositoryRepository, reconciler: webhookReconciler, logger });
+
   const handlers: GitOperationHandlerRegistry = {
-    IMPORT: createImportHandler({
+    IMPORT: withWebhookSettledAfterOperation(createImportHandler({
       projectRepository,
       fileNodeRepository,
       documentRepository,
@@ -329,16 +382,18 @@ export async function compositionRoot() {
       auditLogRepository,
       credentialSource: gitCredentialStore,
       logger: useCaseLogger,
-    }),
-    INITIALIZE: createInitializeHandler({
+    }), settleWebhook),
+    INITIALIZE: withWebhookSettledAfterOperation(createInitializeHandler({
       gitRepositoryRepository,
       commandRunner: gitCommandRunner,
       gitOperationRepository,
       projectMemberRepository,
       auditLogRepository,
+      userRepository,
+      editorPreferencesRepository,
       credentialSource: gitCredentialStore,
       logger: useCaseLogger,
-    }),
+    }), settleWebhook),
     PUSH: createPushHandler({
       projectMemberRepository,
       auditLogRepository,
@@ -358,6 +413,8 @@ export async function compositionRoot() {
       collaborativeContentReader,
       collaborationSessionRepository,
       reconciler: gitChangeReconciler,
+      userRepository,
+      editorPreferencesRepository,
       credentialSource: gitCredentialStore,
       logger: useCaseLogger,
     }),
@@ -372,6 +429,8 @@ export async function compositionRoot() {
       collaborativeContentReader,
       collaborationSessionRepository,
       reconciler: gitChangeReconciler,
+      credentialSource: gitCredentialStore,
+      largeFiles: gitCommandRunner,
       logger: useCaseLogger,
     }),
     // The background remote-refresh scheduler (below) enqueues a FETCH per connected repo; this
@@ -388,11 +447,6 @@ export async function compositionRoot() {
   // The short git ops (status/behind-ahead/stage/unstage/commit) run synchronously, worker-side, through the
   // internal RPC server `src/index.ts` starts once this composition root resolves — see that
   // file for the `startInternalGitServer` call.
-  const userRepository = new PrismaUserRepository(prisma);
-  // Commit/amend consult this to resolve whether the author has opted into a privacy-preserving
-  // commit email (see `resolveCommitAuthorEmail` in the domain package).
-  const editorPreferencesRepository = new PrismaEditorPreferencesRepository(prisma);
-
   // Status flushes the project's pending collaborative write-backs first (best-effort, short
   // timeout) so an edit typed seconds ago is in the working tree it reads, not still debounced in
   // the collab server. The same HTTP adapter implements the flusher port.
@@ -429,7 +483,7 @@ export async function compositionRoot() {
   // SYNC over this same internal RPC seam: it must run here rather than being enqueued because it
   // calls `checkRemoteAccess` (`git ls-remote`) against the real `GitCommandRunner`, exactly like
   // status/commit above.
-  const connect = createConnectOpFunction({
+  const connect = withWebhookSettled(createConnectOpFunction({
     gitRepositoryRepository,
     gitCredentialStore,
     gitCommandRunner,
@@ -437,37 +491,26 @@ export async function compositionRoot() {
     projectMemberRepository,
     auditLogRepository,
     logger: useCaseLogger,
-  });
+  }), settleWebhook);
   // The connect/import/initialize forms' branch lookup and the verified credential rotation both
   // run an authenticated `ls-remote`, so they too run SYNC over this seam against the real runner —
   // under the same egress allowlist and SSRF guard as every other remote contact.
   const listRemoteBranches = createListRemoteBranchesOpFunction({ gitCommandRunner });
-  // Push webhooks: the provider calls the API on every push, so a repository whose webhook is active
-  // is fetched when it changed rather than every few seconds. Registration and deletion are provider
-  // REST calls, so they run here — the only process allowed to reach a provider — under the same
-  // egress allowlist and SSRF guard as git itself. The secret is encrypted with the credential key.
-  const repositoryWebhookRepository = new PrismaRepositoryWebhookRepository(prisma.gitRepositoryWebhook, credentialEncryption);
-  const webhookRegistrars = createWebhookRegistrarRegistry(
-    createProviderApiClient({
-      allowedHosts: config.get('egressAllowedHosts'),
-      loopbackExemptHosts: config.get('devLoopbackRemoteHosts'),
-      timeoutMs: config.get('webhookProviderTimeoutMs'),
-      egressGuard: new RemoteEgressGuard({
-        allowedHosts: config.get('egressAllowedHosts'),
-        loopbackExemptHosts: config.get('devLoopbackRemoteHosts'),
-        userDataCenterServers,
-      }),
-      pinnedTransport,
-    }),
-    { github: config.get('webhookGithubApiUrl'), bitbucketCloud: config.get('webhookBitbucketCloudApiUrl') },
-  );
-  const buildCallbackUrl = webhookCallbackUrlBuilder(config.get('webhookPublicBaseUrl'));
-  const webhookReconciler = createWebhookReconciler({
-    ensure: new EnsureRepositoryWebhookUseCase(repositoryWebhookRepository, webhookRegistrars, {
-      callbackUrlFor: buildCallbackUrl === null ? null : (provider, id) => buildCallbackUrl(provider.value, id.value),
-      retryIntervalMs: config.get('webhookRegistrationRetryIntervalMs'),
-    }),
-    credentialSource: gitCredentialStore,
+  // Hooks a deleted project left on its provider: the API records them (it may not call providers)
+  // before the deletion cascades; this process deletes them, retrying with a back-off.
+  const webhookCleanup = createWebhookCleanup({
+    sweep: new SweepPendingWebhookDeregistrationsUseCase(
+      new PrismaPendingWebhookDeregistrationRepository(prisma, credentialEncryption),
+      projectRepository,
+      webhookRegistrars,
+      {
+        callbackUrlFor,
+        retryIntervalMs: config.get('webhookRegistrationRetryIntervalMs'),
+        maxRetryIntervalMs: 24 * 60 * 60 * 1000,
+        maxAttempts: 10,
+        batchSize: 20,
+      },
+    ),
   });
   const deregisterWebhook = createDeregisterWebhookOpFunction({
     gitRepositoryRepository,
@@ -475,7 +518,7 @@ export async function compositionRoot() {
     deregister: new DeregisterRepositoryWebhookUseCase(repositoryWebhookRepository, webhookRegistrars),
   });
   // A rotated token may be allowed to manage webhooks where the old one was not: retry at once.
-  const rotateCredential = withWebhookRearmedOnRotation(
+  const rotateCredential = withWebhookSettled(withWebhookRearmedOnRotation(
     createRotateCredentialOpFunction({
       gitRepositoryRepository,
       gitCredentialStore,
@@ -485,7 +528,18 @@ export async function compositionRoot() {
       logger: useCaseLogger,
     }),
     repositoryWebhookRepository,
-  );
+  ), settleWebhook);
+  // A connection that predates attaching (or whose worker storage was lost) has a repository row but
+  // no working tree; this restores one with the stored credential, decrypted here at call time.
+  const reattach = createReattachOpFunction({
+    gitRepositoryRepository,
+    gitCredentialStore,
+    gitCommandRunner,
+    gitOperationRepository,
+    projectMemberRepository,
+    auditLogRepository,
+    logger: useCaseLogger,
+  });
   const getBranchesUseCase = new GetBranchesUseCase(gitRepositoryRepository, gitCommandRunner, useCaseLogger);
   const createBranchUseCase = new CreateBranchUseCase(
     projectMemberRepository,
@@ -520,6 +574,8 @@ export async function compositionRoot() {
       gitCommandRunner,
       conflictStageStore,
       gitChangeReconciler,
+      userRepository,
+      editorPreferencesRepository,
       useCaseLogger,
     );
   const buildUndoPullUseCase = (operations: HeartbeatingGitOperationRepository): UndoPullUseCase =>
@@ -850,6 +906,7 @@ export async function compositionRoot() {
     webhookRepository: repositoryWebhookRepository,
     webhookSafetyNetIntervalMs: config.get('webhookSafetyNetIntervalMs'),
     webhookReconciler,
+    webhookCleanup,
   });
 
   let running = false;
@@ -889,6 +946,7 @@ export async function compositionRoot() {
     connect,
     listRemoteBranches,
     rotateCredential,
+    reattach,
     getBranches,
     createBranch,
     completePull,

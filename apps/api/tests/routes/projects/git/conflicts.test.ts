@@ -21,6 +21,7 @@ describe('toConflictListDto (pure helper)', () => {
   it('maps the sync-RPC conflict-list payload straight to the wire shape', () => {
     const dto = toConflictListDto({
       operationId: 'op-1',
+      operationKind: 'BRANCH_SWITCH',
       files: [
         { path: 'docs/a.adoc', isBinary: false, resolved: true },
         { path: 'assets/logo.png', isBinary: true, resolved: false },
@@ -28,6 +29,7 @@ describe('toConflictListDto (pure helper)', () => {
     });
     expect(dto).toEqual({
       operationId: 'op-1',
+      operationKind: 'BRANCH_SWITCH',
       files: [
         { path: 'docs/a.adoc', isBinary: false, resolved: true },
         { path: 'assets/logo.png', isBinary: true, resolved: false },
@@ -101,7 +103,7 @@ function buildHarness(options: HarnessOptions = {}) {
 
   const listConflicts =
     client.listConflicts ??
-    jest.fn(async () => ({ ok: true, data: { operationId: 'op-1', files: [{ path: 'docs/a.adoc', isBinary: false, resolved: false }] } }));
+    jest.fn(async () => ({ ok: true, data: { operationId: 'op-1', operationKind: 'BRANCH_SWITCH', files: [{ path: 'docs/a.adoc', isBinary: false, resolved: false }] } }));
   const getConflictStages =
     client.getConflictStages ??
     jest.fn(async () => ({ ok: true, data: { base: 'b', ours: 'o', theirs: 't', isBinary: false } }));
@@ -148,8 +150,10 @@ describe('GET /projects/:projectId/git/conflicts', () => {
     const response = await getConflicts(app, PROJECT_ID);
 
     expect(response.statusCode).toBe(200);
+    // The kind of operation that paused rides along, so the panel words its labels right at once.
     expect(response.json()).toEqual({
       operationId: 'op-1',
+      operationKind: 'BRANCH_SWITCH',
       files: [{ path: 'docs/a.adoc', isBinary: false, resolved: false }],
     });
     expect(listConflicts).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID });

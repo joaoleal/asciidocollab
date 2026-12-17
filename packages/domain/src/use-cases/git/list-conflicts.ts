@@ -4,6 +4,7 @@ import { GitOperationRepository } from '../../ports/git/git-operation-repository
 import { DomainError } from '../../errors/domain-error';
 import { NoConflictInProgressError } from '../../errors/git/no-conflict-in-progress';
 import { Result } from '../../types/result';
+import { GitOperationKind } from '../../types/git-operation-kind';
 
 /** Everything `ListConflictsUseCase.execute` needs to list a project's currently conflicting files. */
 export interface ListConflictsInput {
@@ -25,6 +26,11 @@ export interface ConflictSummary {
 export interface ListConflictsResult {
   /** The awaiting operation these conflicts belong to. */
   readonly operationId: GitOperationId;
+  /**
+   * Which operation paused (a pull or a branch switch), so the conflict panel can word its sides and
+   * actions for it from the first answer instead of waiting on a separate activity read.
+   */
+  readonly operationKind: GitOperationKind;
   /** Every conflicting file, in the order they were recorded. */
   readonly files: readonly ConflictSummary[];
 }
@@ -57,6 +63,7 @@ export class ListConflictsUseCase {
       success: true,
       value: {
         operationId: operation.id,
+        operationKind: operation.kind,
         files: conflicts.map((conflict) => ({
           path: conflict.path,
           isBinary: conflict.isBinary,

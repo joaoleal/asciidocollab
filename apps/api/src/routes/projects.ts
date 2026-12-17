@@ -395,6 +395,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       request.server.stores.fileStore,
       request.server.stores.yjsStateStore,
       requestLogger(request),
+      request.server.services.pendingWebhookDeregistrations,
     );
 
     const result = await useCase.execute(UserId.create(userId), ProjectId.create(id), requestContextFrom(request));

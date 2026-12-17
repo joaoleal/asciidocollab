@@ -3,9 +3,11 @@
 // so this suite runs in CI and from a human-driven `pnpm gate`. The runnable equivalent — the same
 // behaviors against a fake row store — is prisma-repository-webhook.repository.unit.test.ts; this
 // one additionally proves the real table, its unique keys and the cascade from GitRepository.
-import { GitProvider, GitRepository, GitRepositoryId, RepositoryWebhook, RepositoryWebhookId } from '@asciidocollab/domain';
+import { GitProvider, GitRepository, GitRepositoryId, RepositoryNotConnectedError, RepositoryWebhook, RepositoryWebhookId, UserId } from '@asciidocollab/domain';
 import { PrismaClient } from '@prisma/client';
 import { PrismaRepositoryWebhookRepository } from '../../../src/persistence/git/prisma-repository-webhook.repository';
+import { PrismaPendingWebhookDeregistrationRepository } from '../../../src/persistence/git/prisma-pending-webhook-deregistration.repository';
+import { PrismaGitCredentialStore } from '../../../src/persistence/git/prisma-git-credential-store';
 import { PrismaGitRepositoryRepository } from '../../../src/persistence/project/prisma-git-repository.repository';
 import { PrismaProjectRepository } from '../../../src/persistence/project/prisma-project.repository';
 import { SessionEncryption } from '../../../src/services/session-encryption';
@@ -31,6 +33,7 @@ describe('PrismaRepositoryWebhookRepository (database)', () => {
   });
 
   beforeEach(async () => {
+    await client.gitWebhookDeregistration.deleteMany();
     await client.gitRepositoryWebhook.deleteMany();
     await client.gitRepository.deleteMany();
     await client.project.deleteMany();
@@ -65,6 +68,20 @@ describe('PrismaRepositoryWebhookRepository (database)', () => {
     expect(row?.encryptedSecret).not.toBe('secret');
   });
 
+  it('reports the link as not connected when it was deleted before the webhook was recorded', async () => {
+    const repository = await connectedRepository();
+    await new PrismaGitRepositoryRepository(client).delete(repository.id);
+    const pending = RepositoryWebhook.pending(
+      RepositoryWebhookId.create('550e8400-e29b-41d4-a716-446655440010'),
+      repository.projectId,
+      repository.id,
+      repository.provider,
+    );
+
+    await expect(webhooks.save(pending)).rejects.toBeInstanceOf(RepositoryNotConnectedError);
+    await expect(webhooks.claimRegistration(pending, new Date(Date.now() + 1000), new Date())).rejects.toBeInstanceOf(RepositoryNotConnectedError);
+  });
+
   it('is removed with the repository link it belongs to', async () => {
     const repository = await connectedRepository();
     const id = RepositoryWebhookId.create('550e8400-e29b-41d4-a716-446655440010');
@@ -73,5 +90,46 @@ describe('PrismaRepositoryWebhookRepository (database)', () => {
     await new PrismaGitRepositoryRepository(client).delete(repository.id);
 
     expect(await webhooks.findById(id)).toBeNull();
+  });
+
+  it('grants one registration claim among concurrent contenders, creating the record exactly once', async () => {
+    const repository = await connectedRepository();
+    const contenders = ['550e8400-e29b-41d4-a716-446655440010', '550e8400-e29b-41d4-a716-446655440011', '550e8400-e29b-41d4-a716-446655440012'];
+    const until = new Date(Date.now() + 300_000);
+
+    const tokens = await Promise.all(
+      contenders.map((id) =>
+        webhooks.claimRegistration(
+          RepositoryWebhook.pending(RepositoryWebhookId.create(id), repository.projectId, repository.id, repository.provider),
+          until,
+          new Date(),
+        ),
+      ),
+    );
+
+    expect(tokens.filter((token) => token !== null)).toHaveLength(1);
+    expect(await client.gitRepositoryWebhook.count()).toBe(1);
+  });
+
+  it('keeps a pending deregistration recorded before the project deletion cascades its webhook and credential away', async () => {
+    const encryption = new SessionEncryption({ encryptionKey: KEY });
+    const repository = await connectedRepository();
+    await new PrismaGitCredentialStore(client, encryption).save(repository.projectId, {
+      token: 'glpat-token',
+      provider: repository.provider,
+      createdByUserId: UserId.create('550e8400-e29b-41d4-a716-446655440001'),
+    });
+    const id = RepositoryWebhookId.create('550e8400-e29b-41d4-a716-446655440010');
+    await webhooks.save(RepositoryWebhook.pending(id, repository.projectId, repository.id, repository.provider).activated('5', AT), 'secret');
+    const pending = new PrismaPendingWebhookDeregistrationRepository(client, encryption);
+
+    expect(await pending.recordForProject(repository.projectId, AT)).toBe(true);
+    await client.project.delete({ where: { id: repository.projectId.value } });
+
+    const [due] = await pending.findDue(AT, 10);
+    expect(due.providerHookId).toBe('5');
+    expect(due.remoteUrl).toBe('https://gitlab.com/group/project.git');
+    const credential = await pending.loadCredential(due.id);
+    expect(credential?.token).toBe('glpat-token');
   });
 });

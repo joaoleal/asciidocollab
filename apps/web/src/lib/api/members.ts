@@ -12,6 +12,8 @@ export interface ProjectMember {
   email: string;
   /** Display name of the member. */
   displayName: string;
+  /** The avatar style the member configured (`style` or `style:variant`); null for the default. Absent from older servers. */
+  avatarKey?: string | null;
   /** The member's role within the project. */
   role: ProjectMemberRole;
   /** ISO timestamp when the user joined the project. */

@@ -26,6 +26,7 @@ describe('git config', () => {
     'ASCIIDOCOLLAB_GIT_WEBHOOK_MAX_BODY_BYTES',
     'ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_MAX',
     'ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_WINDOW',
+    'ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS',
   ] as const;
 
   const saved: Record<string, string | undefined> = {};
@@ -50,6 +51,7 @@ describe('git config', () => {
       egress: {
         allowedHosts: ['github.com', 'gitlab.com', 'bitbucket.org'],
       },
+      userDataCenterServers: 'enabled',
       credentialEncryptionKey: '',
       rateLimitMax: 30,
       rateLimitWindow: 60_000,
@@ -108,6 +110,16 @@ describe('git config', () => {
       'git.example.com',
       'git2.example.com',
     ]);
+  });
+
+  it('reads the user-named Data Center server switch from the same env var the git-worker reads', () => {
+    process.env.ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS = 'disabled';
+    expect(createConfig().get('git.userDataCenterServers')).toBe('disabled');
+  });
+
+  it('rejects a user-named Data Center server switch that is neither enabled nor disabled', () => {
+    process.env.ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS = 'off';
+    expect(() => createConfig().validate({ allowed: 'strict' })).toThrow();
   });
 
   it('binds the worker pool size and rate limit fields to their env vars', () => {

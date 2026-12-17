@@ -1,4 +1,4 @@
-import { parseIgnoredListing, parsePorcelainStatus } from '../../src/git/output-parsers.js';
+import { parseIgnoredStatus, parsePorcelainStatus } from '../../src/git/output-parsers.js';
 
 /** Joins porcelain v2 `-z` records the way git emits them: each one NUL-terminated. */
 function z(...records: string[]): string {
@@ -145,19 +145,24 @@ describe('parsePorcelainStatus', () => {
   });
 });
 
-describe('parseIgnoredListing', () => {
-  it('lists every ignored path, keeping a whole ignored directory as one entry', () => {
-    expect(parseIgnoredListing(z('build/', 'notes.log', 'ünïcødé file.tmp'), 10)).toEqual({
+describe('parseIgnoredStatus', () => {
+  it('lists every ignored record, keeping a whole ignored directory as one entry', () => {
+    expect(parseIgnoredStatus(z('! build/', '? new.adoc', '! notes.log', '! ünïcødé file.tmp'), 10)).toEqual({
       paths: ['build/', 'notes.log', 'ünïcødé file.tmp'],
       truncated: false,
+      totalCount: 3,
     });
   });
 
-  it('cuts the listing off at the cap and says so', () => {
-    expect(parseIgnoredListing(z('a.log', 'b.log', 'c.log'), 2)).toEqual({ paths: ['a.log', 'b.log'], truncated: true });
+  it('cuts the listing off at the cap, says so, and still counts every entry', () => {
+    expect(parseIgnoredStatus(z('! a.log', '! b.log', '! c.log'), 2)).toEqual({
+      paths: ['a.log', 'b.log'],
+      truncated: true,
+      totalCount: 3,
+    });
   });
 
   it('reports an empty listing for empty output', () => {
-    expect(parseIgnoredListing('', 10)).toEqual({ paths: [], truncated: false });
+    expect(parseIgnoredStatus('', 10)).toEqual({ paths: [], truncated: false, totalCount: 0 });
   });
 });

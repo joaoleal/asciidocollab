@@ -107,7 +107,8 @@ jest.mock('@/hooks/use-branches', () => ({
 
 jest.mock('@/hooks/use-conflicts', () => ({
   useConflicts: () => ({
-    operationId: null, files: [], loading: false, error: null, allResolved: false,
+    operationId: null, operationKind: null, labels: jest.requireActual('@/lib/git/conflict-side-labels').DEFAULT_CONFLICT_SIDE_LABELS,
+    files: [], loading: false, error: null, allResolved: false,
     resolve: jest.fn(), complete: jest.fn(), undo: jest.fn(), completing: false,
     message: null, refetch: jest.fn(),
   }),

@@ -46,7 +46,13 @@ export function bucketStatus(data: GitWorkerStatusData): GitStatusDto {
     unstaged,
     untracked,
     conflicted,
-    ...(data.ignored === undefined ? {} : { ignored: { paths: [...data.ignored.paths], truncated: data.ignored.truncated } }),
+    ...(data.ignored === undefined ? {} : {
+          ignored: {
+            paths: [...data.ignored.paths],
+            truncated: data.ignored.truncated,
+            totalCount: data.ignored.totalCount,
+          },
+        }),
   };
 }
 

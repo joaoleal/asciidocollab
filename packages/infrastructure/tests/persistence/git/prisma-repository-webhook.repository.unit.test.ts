@@ -2,15 +2,18 @@ import {
   GitProvider,
   GitRepositoryId,
   ProjectId,
+  RepositoryNotConnectedError,
   RepositoryWebhook,
   RepositoryWebhookId,
 } from '@asciidocollab/domain';
+import { Prisma } from '@prisma/client';
 import {
   PrismaRepositoryWebhookRepository,
   type RepositoryWebhookRow,
+  type RepositoryWebhookRowCreate,
   type RepositoryWebhookRowStore,
   type RepositoryWebhookRowUpsert,
-  type RepositoryWebhookDeliveryUpdate,
+  type RepositoryWebhookRowUpdate,
 } from '../../../src/persistence/git/prisma-repository-webhook.repository';
 import { SessionEncryption } from '../../../src/services/session-encryption';
 
@@ -44,10 +47,33 @@ class FakeRowStore implements RepositoryWebhookRowStore {
     return next;
   }
 
-  async updateMany(command: RepositoryWebhookDeliveryUpdate): Promise<{ count: number }> {
-    const existing = this.rows.get(command.where.id);
+  async create(command: RepositoryWebhookRowCreate): Promise<unknown> {
+    const clash = [...this.rows.values()].some(
+      (row) => row.id === command.data.id || row.projectId === command.data.projectId || row.gitRepositoryId === command.data.gitRepositoryId,
+    );
+    if (clash) throw new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' });
+    const row: RepositoryWebhookRow = {
+      lastDeliveryAt: null,
+      refreshRequestedAt: null,
+      encryptedSecret: null,
+      ...command.data,
+    };
+    this.rows.set(command.data.id, row);
+    return row;
+  }
+
+  async updateMany(command: RepositoryWebhookRowUpdate): Promise<{ count: number }> {
+    const where = command.where;
+    const existing = this.rows.get(where.id);
     if (existing === undefined) return { count: 0 };
-    this.rows.set(command.where.id, { ...existing, ...command.data });
+    if ('claimToken' in where && existing.claimToken !== where.claimToken) return { count: 0 };
+    if ('OR' in where) {
+      const free = existing.claimExpiresAt === null || existing.claimExpiresAt === undefined;
+      const lapsed = !free && existing.claimExpiresAt !== null && existing.claimExpiresAt !== undefined
+        && existing.claimExpiresAt.getTime() < where.OR[1].claimExpiresAt.lt.getTime();
+      if (!free && !lapsed) return { count: 0 };
+    }
+    this.rows.set(where.id, { ...existing, ...command.data });
     return { count: 1 };
   }
 
@@ -135,5 +161,88 @@ describe('PrismaRepositoryWebhookRepository', () => {
     await repository.save(pending, 's');
     await repository.deleteByProjectId(PROJECT_ID);
     expect(await repository.findByProjectId(PROJECT_ID)).toBeNull();
+  });
+
+  it('round-trips when an active hook was last confirmed to exist', async () => {
+    const { repository } = build();
+    const checkedAt = new Date(AT.getTime() + 60_000);
+    await repository.save(pending.activated('17', AT).verified(checkedAt), 's');
+
+    const found = await repository.findById(WEBHOOK_ID);
+    expect(found?.lastVerifiedAt).toEqual(checkedAt);
+  });
+
+  it('reports a repository link deleted meanwhile instead of letting the foreign-key error escape', async () => {
+    const { repository, rows } = build();
+    const gone = new Prisma.PrismaClientKnownRequestError('Foreign key constraint violated', { code: 'P2003', clientVersion: 'test' });
+    jest.spyOn(rows, 'upsert').mockRejectedValue(gone);
+    jest.spyOn(rows, 'create').mockRejectedValue(gone);
+
+    await expect(repository.save(pending)).rejects.toBeInstanceOf(RepositoryNotConnectedError);
+    await expect(repository.claimRegistration(pending, AT, AT)).rejects.toBeInstanceOf(RepositoryNotConnectedError);
+  });
+
+  it('lets any other database failure through', async () => {
+    const { repository, rows } = build();
+    const unreachable = new Prisma.PrismaClientKnownRequestError('Cannot reach database', { code: 'P1001', clientVersion: 'test' });
+    jest.spyOn(rows, 'upsert').mockRejectedValue(unreachable);
+    jest.spyOn(rows, 'create').mockRejectedValue(unreachable);
+
+    await expect(repository.save(pending)).rejects.toBe(unreachable);
+    await expect(repository.claimRegistration(pending, AT, AT)).rejects.toBe(unreachable);
+  });
+
+  describe('registration claims', () => {
+    const until = new Date(AT.getTime() + 300_000);
+
+    it('creates the record with the claim when the project has none yet', async () => {
+      const { repository, rows } = build();
+
+      const token = await repository.claimRegistration(pending, until, AT);
+
+      expect(token).not.toBeNull();
+      expect(rows.rows.get(WEBHOOK_ID.value)).toMatchObject({ status: 'PENDING', claimToken: token, claimExpiresAt: until });
+    });
+
+    it('refuses a second claim while the first is held, and when another process created the record first', async () => {
+      const { repository } = build();
+      expect(await repository.claimRegistration(pending, until, AT)).not.toBeNull();
+
+      expect(await repository.claimRegistration(pending, until, AT)).toBeNull();
+      const otherId = RepositoryWebhookId.create('550e8400-e29b-41d4-a716-446655440011');
+      const racing = RepositoryWebhook.pending(otherId, PROJECT_ID, REPOSITORY_ID, GitProvider.create('bitbucket-datacenter'));
+      expect(await repository.claimRegistration(racing, until, AT)).toBeNull();
+    });
+
+    it('lets a claim be taken again once released, or once it lapsed', async () => {
+      const { repository } = build();
+      const first = await repository.claimRegistration(pending, until, AT);
+      if (first === null) throw new Error('first claim refused');
+      await repository.releaseRegistration(WEBHOOK_ID, first);
+      const second = await repository.claimRegistration(pending, until, AT);
+      expect(second).not.toBeNull();
+
+      expect(await repository.claimRegistration(pending, until, new Date(until.getTime() + 1))).not.toBeNull();
+    });
+
+    it('never releases a claim another holder took over after this one lapsed', async () => {
+      const { repository } = build();
+      const stale = await repository.claimRegistration(pending, until, AT);
+      if (stale === null) throw new Error('first claim refused');
+      const successor = await repository.claimRegistration(pending, new Date(until.getTime() + 300_000), new Date(until.getTime() + 1));
+      expect(successor).not.toBeNull();
+
+      await repository.releaseRegistration(WEBHOOK_ID, stale);
+
+      expect(await repository.claimRegistration(pending, until, new Date(until.getTime() + 2))).toBeNull();
+    });
+
+    it('keeps a held claim through a registration save', async () => {
+      const { repository } = build();
+      await repository.claimRegistration(pending, until, AT);
+      await repository.save(pending.activated('3', AT), 'secret');
+
+      expect(await repository.claimRegistration(pending, until, AT)).toBeNull();
+    });
   });
 });

@@ -12,6 +12,7 @@ const mockGetOAuthProviders = jest.fn();
 const mockStartGitOAuth = jest.fn();
 const mockNavigateTo = jest.fn();
 const mockListRemoteBranches = jest.fn();
+const mockGetGitProviders = jest.fn();
 
 jest.mock('@/lib/navigate', () => ({
   navigateTo: (...parameters: unknown[]) => mockNavigateTo(...parameters),
@@ -25,6 +26,7 @@ jest.mock('@/lib/api/git', () => ({
   getOAuthProviders: (...parameters: unknown[]) => mockGetOAuthProviders(...parameters),
   startGitOAuth: (...parameters: unknown[]) => mockStartGitOAuth(...parameters),
   listRemoteBranches: (...parameters: unknown[]) => mockListRemoteBranches(...parameters),
+  getGitProviders: (...parameters: unknown[]) => mockGetGitProviders(...parameters),
 }));
 
 jest.useFakeTimers();
@@ -86,7 +88,18 @@ beforeEach(() => {
   mockStartGitOAuth.mockResolvedValue({ authorizeUrl: 'https://github.com/login/oauth/authorize?mock=1' });
   // An empty remote by default, so the branch field stays free text unless a test lists branches.
   mockListRemoteBranches.mockResolvedValue({ defaultBranch: null, branches: [] });
+  mockGetGitProviders.mockResolvedValue({ providers: [] });
 });
+
+/** The provider select. */
+function providerSelect() {
+  return screen.getByRole('combobox', { name: 'Provider' });
+}
+
+/** Picks a provider in the select, as the user would. */
+function chooseProvider(provider: string) {
+  fireEvent.change(providerSelect(), { target: { value: provider } });
+}
 
 afterEach(() => {
   jest.clearAllTimers();
@@ -412,16 +425,16 @@ const HOST_NOT_ALLOWED_MESSAGE =
   'This server is not allowed to reach git.internal.example. Ask an administrator to add the host to the git egress allowlist.';
 
 describe('ConnectOrInitializeDialog retry after a failed initialize', () => {
-  test('returns to the form with the failure above it, keeping what was submitted', async () => {
+  test('returns to the form with the failure in its error region, keeping what was submitted', async () => {
     renderDialog('initialize');
-    fireEvent.click(screen.getByRole('radio', { name: /gitlab/i }));
+    chooseProvider('gitlab');
     fillForm({ branch: 'trunk' });
     fireEvent.click(screen.getByRole('button', { name: /^initialize & publish$/i }));
     await failPolledInitialize('authentication_failed');
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The token was rejected. Check it and try again.');
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: /gitlab/i })).toHaveAttribute('aria-checked', 'true');
+    expect(providerSelect()).toHaveValue('gitlab');
     expect(screen.getByLabelText(/remote url/i)).toHaveValue(REMOTE_URL);
     expect(screen.getByLabelText(/branch/i)).toHaveValue('trunk');
   });
@@ -601,13 +614,13 @@ describe('ConnectOrInitializeDialog branch lookup', () => {
     await waitFor(() => expect(mockListRemoteBranches).toHaveBeenCalledTimes(1));
   });
 
-  test('reports a rejected token under the branch field before anything is submitted', async () => {
+  test("reports a rejected token in the dialog's error region before anything is submitted", async () => {
     mockListRemoteBranches.mockRejectedValue(new ApiError(401, 'authentication_failed', 'nope'));
     renderDialog('connect');
     fillForm();
     await settleLookup();
 
-    expect(await screen.findByText('The token was rejected — check that it is correct and has not expired.')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('The token was rejected — check that it is correct and has not expired.');
     expect(mockConnectRepository).not.toHaveBeenCalled();
     expect(screen.getByLabelText(/branch/i)).not.toHaveAttribute('role', 'combobox');
     // The same token would be refused again on submit, so the button waits for a corrected one.
@@ -620,7 +633,7 @@ describe('ConnectOrInitializeDialog branch lookup', () => {
     fillForm();
     await settleLookup();
 
-    expect(await screen.findByText("Couldn't load the repository's branches.")).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load the repository's branches.");
     expect(screen.queryByText(/loading branches/i)).not.toBeInTheDocument();
   });
 
@@ -668,7 +681,6 @@ describe('ConnectOrInitializeDialog branch lookup', () => {
 
 describe('ConnectOrInitializeDialog Bitbucket Cloud and Data Center', () => {
   const DATA_CENTER_URL = 'https://bitbucket.example.com/scm/docs/handbook.git';
-  const DATA_CENTER_SERVER = 'https://bitbucket.example.com';
 
   test('offers Bitbucket Cloud and Bitbucket Data Center as separate providers', async () => {
     renderDialog('connect');
@@ -676,39 +688,51 @@ describe('ConnectOrInitializeDialog Bitbucket Cloud and Data Center', () => {
       jest.advanceTimersByTime(0);
     });
 
-    expect(screen.getByRole('radio', { name: 'Bitbucket Cloud' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'Bitbucket Data Center' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Bitbucket Cloud' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Bitbucket Data Center' })).toBeInTheDocument();
   });
 
-  test('asks for a username only once Data Center is selected', async () => {
+  test('asks which token a Data Center user holds, and the username only for a personal one', async () => {
     renderDialog('connect');
     await act(async () => {
       jest.advanceTimersByTime(0);
     });
+    expect(screen.queryByRole('group', { name: 'Token type' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Bitbucket Cloud' }));
-    expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
+    chooseProvider('bitbucket');
+    expect(screen.queryByRole('group', { name: 'Token type' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Bitbucket Data Center' }));
-    expect(screen.getByLabelText(/username/i)).toBeInTheDocument();
+    chooseProvider('bitbucket-datacenter');
+    expect(screen.getByRole('radio', { name: 'Personal token (mine)' })).toBeChecked();
+    expect(screen.getByLabelText('Your Bitbucket username')).toBeRequired();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Project or repository token' }));
+    expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
   });
 
-  test('shows each provider its own URL placeholder and token guide', async () => {
+  test('asks for no server URL: the server is read from the clone URL', async () => {
+    renderDialog('connect');
+    chooseProvider('bitbucket-datacenter');
+    expect(screen.queryByLabelText(/server url/i)).not.toBeInTheDocument();
+  });
+
+  test('shows each provider its own URL and token placeholders and token guide', async () => {
     renderDialog('connect');
     await act(async () => {
       jest.advanceTimersByTime(0);
     });
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Bitbucket Cloud' }));
+    chooseProvider('bitbucket');
     expect(screen.getByLabelText(/remote url/i)).toHaveAttribute('placeholder', 'https://bitbucket.org/workspace/repo.git');
     expect(screen.getByRole('link', { name: /bitbucket cloud/i })).toHaveAttribute(
       'href',
       'https://support.atlassian.com/bitbucket-cloud/docs/create-an-api-token/',
     );
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Bitbucket Data Center' }));
+    chooseProvider('bitbucket-datacenter');
     expect(screen.getByLabelText(/remote url/i)).toHaveAttribute('placeholder', expect.stringContaining('/scm/'));
+    expect(screen.getByLabelText(/^access token$/i)).toHaveAttribute('placeholder', 'HTTP access token');
     expect(screen.getByRole('link', { name: /bitbucket data center/i })).toHaveAttribute(
       'href',
       'https://confluence.atlassian.com/bitbucketserver/http-access-tokens-939515499.html',
@@ -718,19 +742,13 @@ describe('ConnectOrInitializeDialog Bitbucket Cloud and Data Center', () => {
   test('selects Data Center from a pasted /scm/ URL and connects with the username given', async () => {
     renderDialog('connect');
     fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: DATA_CENTER_URL } });
-    expect(screen.getByRole('radio', { name: 'Bitbucket Data Center' })).toHaveAttribute('aria-checked', 'true');
+    expect(providerSelect()).toHaveValue('bitbucket-datacenter');
 
     fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'dc_secret' } });
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: ' jsmith ' } });
+    fireEvent.change(screen.getByLabelText('Your Bitbucket username'), { target: { value: ' jsmith ' } });
     await settleLookup();
     expect(mockListRemoteBranches).toHaveBeenLastCalledWith(
-      {
-        provider: 'bitbucket-datacenter',
-        remoteUrl: DATA_CENTER_URL,
-        token: 'dc_secret',
-        accountUsername: 'jsmith',
-        serverUrl: DATA_CENTER_SERVER,
-      },
+      { provider: 'bitbucket-datacenter', remoteUrl: DATA_CENTER_URL, token: 'dc_secret', accountUsername: 'jsmith' },
       expect.any(AbortSignal),
     );
 
@@ -741,14 +759,28 @@ describe('ConnectOrInitializeDialog Bitbucket Cloud and Data Center', () => {
         remoteUrl: DATA_CENTER_URL,
         token: 'dc_secret',
         accountUsername: 'jsmith',
-        serverUrl: DATA_CENTER_SERVER,
       }),
     );
+  });
+
+  test('sends nothing for a personal token until its username is given', async () => {
+    renderDialog('connect');
+    fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: DATA_CENTER_URL } });
+    fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'dc_secret' } });
+    await settleLookup();
+    fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
+    await act(async () => {
+      jest.advanceTimersByTime(0);
+    });
+
+    expect(mockListRemoteBranches).not.toHaveBeenCalled();
+    expect(mockConnectRepository).not.toHaveBeenCalled();
   });
 
   test('initializes on Data Center without a username for a project or repository token', async () => {
     renderDialog('initialize');
     fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: DATA_CENTER_URL } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Project or repository token' }));
     fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'dc_secret' } });
     fireEvent.click(screen.getByRole('button', { name: /initialize & publish/i }));
 
@@ -757,50 +789,42 @@ describe('ConnectOrInitializeDialog Bitbucket Cloud and Data Center', () => {
         provider: 'bitbucket-datacenter',
         remoteUrl: DATA_CENTER_URL,
         token: 'dc_secret',
-        serverUrl: DATA_CENTER_SERVER,
       }),
     );
   });
 
-  test('asks for the server URL only once Data Center is selected', async () => {
+  test('says beside the URL field, once it is left, that a Data Center URL must be a clone URL', async () => {
     renderDialog('connect');
+    chooseProvider('bitbucket-datacenter');
+    const remoteUrl = screen.getByLabelText(/remote url/i);
+    fireEvent.change(remoteUrl, { target: { value: 'https://bitbucket.example.com/projects/DOCS/repos/handbook' } });
+    expect(remoteUrl).not.toHaveAccessibleDescription();
+
+    fireEvent.blur(remoteUrl);
+
+    expect(remoteUrl).toHaveAccessibleDescription(/clone URL looks like https:\/\/bitbucket\.example\.com\/scm\/PROJECT\/repo\.git/);
+    expect(remoteUrl).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    fireEvent.change(remoteUrl, { target: { value: DATA_CENTER_URL } });
+    expect(remoteUrl).not.toHaveAccessibleDescription();
+  });
+
+  test('a submit with a URL the server could not read a Data Center server from shows why and sends nothing', async () => {
+    renderDialog('connect');
+    chooseProvider('bitbucket-datacenter');
+    fireEvent.click(screen.getByRole('radio', { name: 'Project or repository token' }));
+    const remoteUrl = screen.getByLabelText(/remote url/i);
+    fireEvent.change(remoteUrl, { target: { value: 'https://bitbucket.example.com/projects/DOCS/repos/handbook' } });
+    fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'dc_secret' } });
+    fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
     await act(async () => {
       jest.advanceTimersByTime(0);
     });
-    expect(screen.queryByLabelText('Data Center server URL')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Bitbucket Cloud' }));
-    expect(screen.queryByLabelText('Data Center server URL')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('radio', { name: 'Bitbucket Data Center' }));
-    expect(screen.getByLabelText('Data Center server URL')).toHaveValue('');
-  });
-
-  test('pre-fills the server URL from a pasted /scm/ URL, context path included', async () => {
-    renderDialog('connect');
-    fireEvent.change(screen.getByLabelText(/remote url/i), {
-      target: { value: 'https://git.corp.example:7990/bitbucket/scm/DOCS/handbook.git' },
-    });
-
-    expect(screen.getByLabelText('Data Center server URL')).toHaveValue('https://git.corp.example:7990/bitbucket');
-  });
-
-  test('sends the server URL the user typed over the pre-filled one', async () => {
-    renderDialog('connect');
-    fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: DATA_CENTER_URL } });
-    fireEvent.change(screen.getByLabelText('Data Center server URL'), { target: { value: ' https://bitbucket.example.com:443 ' } });
-    fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'dc_secret' } });
-    await settleLookup();
-    fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
-
-    await waitFor(() =>
-      expect(mockConnectRepository).toHaveBeenCalledWith(PROJECT_ID, {
-        provider: 'bitbucket-datacenter',
-        remoteUrl: DATA_CENTER_URL,
-        token: 'dc_secret',
-        serverUrl: 'https://bitbucket.example.com:443',
-      }),
-    );
+    expect(remoteUrl).toHaveAccessibleDescription(/clone URL looks like/);
+    expect(mockConnectRepository).not.toHaveBeenCalled();
+    expect(mockListRemoteBranches).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -811,6 +835,7 @@ describe('ConnectOrInitializeDialog Bitbucket Cloud and Data Center', () => {
     mockConnectRepository.mockRejectedValue(new ApiError(422, code, 'server prose'));
     renderDialog('connect');
     fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: DATA_CENTER_URL } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Project or repository token' }));
     fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'dc_secret' } });
     await settleLookup();
     fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
@@ -822,22 +847,22 @@ describe('ConnectOrInitializeDialog Bitbucket Cloud and Data Center', () => {
     renderDialog('connect');
     fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: 'https://bitbucket.org/workspace/repo.git' } });
 
-    expect(screen.getByRole('radio', { name: 'Bitbucket Cloud' })).toHaveAttribute('aria-checked', 'true');
+    expect(providerSelect()).toHaveValue('bitbucket');
   });
 
   test('keeps a provider the user picked, whatever URL is pasted afterwards', async () => {
     renderDialog('connect');
-    fireEvent.click(screen.getByRole('radio', { name: 'Bitbucket Data Center' }));
+    chooseProvider('bitbucket-datacenter');
     fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: 'https://bitbucket.org/workspace/repo.git' } });
 
-    expect(screen.getByRole('radio', { name: 'Bitbucket Data Center' })).toHaveAttribute('aria-checked', 'true');
+    expect(providerSelect()).toHaveValue('bitbucket-datacenter');
   });
 
   test('does not send a username typed for Data Center after switching to Bitbucket Cloud', async () => {
     renderDialog('connect');
-    fireEvent.click(screen.getByRole('radio', { name: 'Bitbucket Data Center' }));
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'jsmith' } });
-    fireEvent.click(screen.getByRole('radio', { name: 'Bitbucket Cloud' }));
+    chooseProvider('bitbucket-datacenter');
+    fireEvent.change(screen.getByLabelText('Your Bitbucket username'), { target: { value: 'jsmith' } });
+    chooseProvider('bitbucket');
     fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: 'https://bitbucket.org/workspace/repo.git' } });
     fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'bb_secret' } });
     fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
@@ -852,26 +877,124 @@ describe('ConnectOrInitializeDialog Bitbucket Cloud and Data Center', () => {
   });
 });
 
+describe('ConnectOrInitializeDialog providers this server limits', () => {
+  test('offers Data Center only as a disabled option saying it is turned off, so nothing can be typed for it', async () => {
+    mockGetGitProviders.mockResolvedValue({
+      providers: [{ provider: 'bitbucket-datacenter', available: false, reason: 'datacenter_servers_disabled' }],
+    });
+    renderDialog('connect');
+
+    const option = await screen.findByRole('option', { name: 'Bitbucket Data Center (turned off on this server)' });
+    expect(option).toBeDisabled();
+  });
+
+  test('does not follow a pasted /scm/ URL to a provider this server turned off', async () => {
+    mockGetGitProviders.mockResolvedValue({
+      providers: [{ provider: 'bitbucket-datacenter', available: false, reason: 'datacenter_servers_disabled' }],
+    });
+    renderDialog('connect');
+    await screen.findByRole('option', { name: /turned off/ });
+
+    fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: 'https://bitbucket.example.com/scm/docs/handbook.git' } });
+
+    expect(providerSelect()).toHaveValue('github');
+  });
+
+  test('offers every provider when the availability read fails', async () => {
+    mockGetGitProviders.mockRejectedValue(new TypeError('Failed to fetch'));
+    renderDialog('connect');
+    await waitFor(() => expect(mockGetGitProviders).toHaveBeenCalled());
+
+    for (const option of screen.getAllByRole('option')) expect(option).toBeEnabled();
+  });
+});
+
+describe('ConnectOrInitializeDialog error placement', () => {
+  test('shows a lookup refusal and a submit refusal in the same region, directly above the action buttons', async () => {
+    mockListRemoteBranches.mockRejectedValueOnce(new ApiError(401, 'authentication_failed', 'nope'));
+    renderDialog('connect');
+    fillForm();
+    await settleLookup();
+
+    const lookupAlert = await screen.findByRole('alert');
+    expect(lookupAlert.nextElementSibling).toContainElement(screen.getByRole('button', { name: /^connect$/i }));
+
+    mockConnectRepository.mockRejectedValueOnce(new ApiError(409, 'already_connected', 'nope'));
+    fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'ghp_other' } });
+    fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
+
+    await waitFor(() => expect(mockConnectRepository).toHaveBeenCalled());
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].nextElementSibling).toContainElement(screen.getByRole('button', { name: /^connect$/i }));
+  });
+});
+
+describe('ConnectOrInitializeDialog says what connect does', () => {
+  test('promises a link to the branch with the files kept and differences offered as changes, not a publish', () => {
+    renderDialog('connect');
+    const description = screen.getByText(/Links this project to a branch of an existing remote repository/);
+    expect(description).toHaveTextContent(/files stay as they are/);
+    expect(description).toHaveTextContent(/commit and push/);
+    expect(description).not.toHaveTextContent(/publishing/);
+  });
+});
+
 /** The submit button of the dialog in the given mode. */
 function submitButtonFor(mode: 'connect' | 'initialize') {
   return screen.getByRole('button', { name: mode === 'connect' ? /^connect$/i : /^initialize & publish$/i });
 }
 
 describe.each(['connect', 'initialize'] as const)('ConnectOrInitializeDialog token pre-check gate (%s)', (mode) => {
-  test('holds the submit while the token check is in flight, and releases it once the check succeeds', async () => {
+  test('keeps the submit enabled while the token check runs, and a submit made then waits for the answer', async () => {
     const pending = deferred();
     mockListRemoteBranches.mockReturnValue(pending.promise);
     renderDialog(mode);
     fillForm();
     await settleLookup();
 
-    expect(submitButtonFor(mode)).toBeDisabled();
+    expect(submitButtonFor(mode)).toBeEnabled();
+    fireEvent.click(submitButtonFor(mode));
+    await act(async () => {
+      jest.advanceTimersByTime(0);
+    });
+    expect(mockConnectRepository).not.toHaveBeenCalled();
+    expect(mockInitializeRepository).not.toHaveBeenCalled();
 
     await act(async () => {
       pending.resolve({ defaultBranch: null, branches: [] });
     });
 
-    expect(submitButtonFor(mode)).toBeEnabled();
+    const submitted = mode === 'connect' ? mockConnectRepository : mockInitializeRepository;
+    await waitFor(() => expect(submitted).toHaveBeenCalledTimes(1));
+  });
+
+  test('a submit made right after typing, before the check started, is not lost', async () => {
+    renderDialog(mode);
+    fillForm();
+    fireEvent.blur(screen.getByLabelText(/^access token$/i));
+    fireEvent.click(submitButtonFor(mode));
+
+    const submitted = mode === 'connect' ? mockConnectRepository : mockInitializeRepository;
+    await waitFor(() => expect(submitted).toHaveBeenCalledTimes(1));
+    expect(mockListRemoteBranches).toHaveBeenCalledTimes(1);
+  });
+
+  test('a submit that waited for a check which then refused sends nothing and says why', async () => {
+    const pending = deferred();
+    mockListRemoteBranches.mockReturnValue(pending.promise);
+    renderDialog(mode);
+    fillForm();
+    fireEvent.click(submitButtonFor(mode));
+
+    await act(async () => {
+      pending.reject(new ApiError(401, 'authentication_failed', 'nope'));
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The token was rejected');
+    expect(mockConnectRepository).not.toHaveBeenCalled();
+    expect(mockInitializeRepository).not.toHaveBeenCalled();
+    expect(submitButtonFor(mode)).toBeDisabled();
   });
 
   test.each([

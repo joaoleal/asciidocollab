@@ -18,10 +18,16 @@ import { useEffect, useState } from 'react';
 import { getBlame } from '@/lib/api/git';
 import { membersApi } from '@/lib/api/members';
 import { ApiError } from '@/lib/api/transport';
-import { blameTooltip, formatBlameDate, type BlameLineInfo, type BlameLines } from '@/lib/codemirror/blame-gutter';
+import { blameTooltip, formatBlameAbsoluteDate, formatBlameDate, type BlameLineInfo, type BlameLines } from '@/lib/codemirror/blame-gutter';
 
 /** Shown for a blame line whose author maps to no platform user and whose commit records no author name. */
 const UNKNOWN_AUTHOR_LABEL = 'Unknown author';
+
+/** The part of a project member a blame line needs: who to name, and which avatar to draw. */
+interface BlameMember {
+  displayName: string;
+  avatarKey: string | null;
+}
 
 /** Said when a refused blame load has no more specific wording of its own. */
 const GENERIC_BLAME_FAILURE = "Couldn't load blame for this file.";
@@ -86,30 +92,34 @@ export function useBlame({ projectId, path, enabled }: UseBlameOptions): UseBlam
     // The member lookup resolves author names; it never rejects the whole read — a failed lookup
     // leaves every line falling back to the neutral placeholder, exactly as the old dialog did.
     const namesPromise = membersApi.list(projectId).then(
-      (response): Record<string, string> => {
-        const namesByUserId: Record<string, string> = {};
-        for (const member of response.data.members) namesByUserId[member.userId] = member.displayName;
-        return namesByUserId;
+      (response): Record<string, BlameMember> => {
+        const membersByUserId: Record<string, BlameMember> = {};
+        for (const member of response.data.members) {
+          membersByUserId[member.userId] = { displayName: member.displayName, avatarKey: member.avatarKey ?? null };
+        }
+        return membersByUserId;
       },
-      (): Record<string, string> => ({}),
+      (): Record<string, BlameMember> => ({}),
     );
 
     Promise.all([getBlame(projectId, path), namesPromise])
-      .then(([blame, namesByUserId]) => {
+      .then(([blame, membersByUserId]) => {
         if (!active) return;
         const infoByLine = new Map<number, BlameLineInfo>();
         for (const line of blame.lines) {
-          const resolvedName = line.authorUserId ? namesByUserId[line.authorUserId] : undefined;
-          const hasAuthor = resolvedName !== undefined;
+          const member = line.authorUserId ? membersByUserId[line.authorUserId] : undefined;
+          const resolvedName = member?.displayName;
+          const hasAuthor = member !== undefined;
           const gitAuthorName = line.authorName.trim();
           const authorLabel = resolvedName ?? (gitAuthorName.length > 0 ? gitAuthorName : UNKNOWN_AUTHOR_LABEL);
           const dateLabel = formatBlameDate(line.authoredAt);
           infoByLine.set(line.lineNumber, {
             authorLabel,
             hasAuthor,
+            ...(member === undefined ? {} : { avatarKey: member.avatarKey }),
             dateLabel,
             message: line.message,
-            tooltip: blameTooltip(authorLabel, dateLabel, line.hash, line.message),
+            tooltip: blameTooltip(authorLabel, formatBlameAbsoluteDate(line.authoredAt), line.hash, line.message),
             commit: {
               hash: line.hash,
               message: line.message,

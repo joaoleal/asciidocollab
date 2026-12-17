@@ -8,6 +8,7 @@ import { FilesystemConflictStageStore } from '../../src/git/filesystem-conflict-
 import { recoverInterruptedGitState } from '../../src/git/working-tree.js';
 import { commitAll, createTemporaryStorageRootWithProject } from '../helpers/temporary-git-repo.js';
 import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
+import { COMMIT_AUTHOR } from '../helpers/commit-author.js';
 
 // The project working tree IS the live content store: a collaborative write-back of a document
 // nobody has open any more lands there as an uncommitted modification, and a file created in the
@@ -107,7 +108,7 @@ describe('a queued PULL with uncommitted work outside the open documents', () =>
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, await createTemporaryConflictStageStore());
 
     await recoverInterruptedGitState(cwd);
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     expect(result).toMatchObject({ success: true, value: { status: 'merged' } });
     await expect(readFile(path.join(cwd, 'closed.adoc'), 'utf8')).resolves.toBe(CLOSED_EDIT);
@@ -124,7 +125,7 @@ describe('a queued PULL with uncommitted work outside the open documents', () =>
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, await createTemporaryConflictStageStore());
 
     await recoverInterruptedGitState(cwd);
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     expect(result.success).toBe(true);
     if (!result.success || result.value.status !== 'conflicted') throw new Error('expected a conflicted pull');

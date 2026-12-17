@@ -6,10 +6,31 @@ import { AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { CommitPreviewList } from '@/components/git/commit-preview-list';
 import { OpenDocumentsNotice } from '@/components/git/open-documents-notice';
+import { ConsequencePoints, type ConsequencePoint } from '@/components/git/consequence-points';
+import { GitDialogError } from '@/components/git/git-dialog-error';
 import type { UseOpenDocuments } from '@/hooks/use-open-documents';
 import { getPullPreview, startPull, type StartPullResult } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
 import type { PullPreviewDto } from '@asciidocollab/shared';
+
+/** What a pull does to open documents and uncommitted work, as short points (see {@link ConsequencePoints}). */
+const PULL_CONSEQUENCES: readonly ConsequencePoint[] = [
+  {
+    key: 'open-documents',
+    title: 'Open documents update for everyone.',
+    detail: 'Anyone editing them sees the pulled changes right away. Nobody needs to reload.',
+  },
+  {
+    key: 'uncommitted',
+    title: 'Your uncommitted changes are kept.',
+    detail: 'They are saved first and put back on top of the pulled changes. If one clashes, you choose what to keep, file by file.',
+  },
+  {
+    key: 'undo',
+    title: 'You can undo this.',
+    detail: 'Undo appears right after the pull and puts everything back as it is now.',
+  },
+];
 
 /** Said when a retried pull is refused for a reason with no more specific wording of its own. */
 const GENERIC_PULL_FAILURE = "Couldn't start the pull.";
@@ -74,20 +95,27 @@ const NO_OPEN_DOCUMENTS: UseOpenDocuments = { documents: [], loading: false };
  * and changed paths (via {@link CommitPreviewList}), an "already up to date" empty state, and an
  * additional caution when the preview reports `affectsOpenFiles` — saying what concretely happens to
  * the open documents and their uncommitted edits, who has them open, and how to take it back. Purely
- * additive context — it never blocks or changes the confirm form's own action below it.
+ * additive context — it never blocks or changes the confirm form's own action below it. A preview
+ * that could not load is reported through `onFailure`, so the dialog says so in its one error region.
  */
 function PullPreviewSection({
   projectId,
   open,
   openDocuments,
+  onFailure,
 }: {
   projectId: string;
   open: boolean;
   openDocuments: UseOpenDocuments;
+  onFailure: (message: string | null) => void;
 }) {
   const [preview, setPreview] = useState<PullPreviewDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    onFailure(error);
+  }, [error, onFailure]);
 
   useEffect(() => {
     if (!open) return;
@@ -116,15 +144,7 @@ function PullPreviewSection({
     return <p className="text-sm text-muted-foreground">Loading pull preview…</p>;
   }
 
-  if (error) {
-    return (
-      <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-        {error}
-      </div>
-    );
-  }
-
-  if (!preview) return null;
+  if (error || !preview) return null;
 
   return (
     <div className="space-y-3">
@@ -145,17 +165,9 @@ function PullPreviewSection({
           className="flex items-start gap-2 rounded-md border border-[hsl(var(--warning-border))] bg-[hsl(var(--warning-bg))] p-2 text-sm text-[hsl(var(--warning))]"
         >
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <div className="min-w-0 space-y-1.5">
-            <p>
-              Documents open for live editing will update live in every editor that has them open — nobody
-              needs to reload. Their uncommitted edits are kept: they are set aside, pinned to an undo point,
-              and put back on top of the incoming commits.
-            </p>
+          <div className="min-w-0 space-y-2">
+            <ConsequencePoints label="What happens when you pull" points={PULL_CONSEQUENCES} />
             <OpenDocumentsNotice documents={openDocuments.documents} loading={openDocuments.loading} />
-            <p>
-              Undo, offered right after the pull, restores the exact previous content, uncommitted edits
-              included. If an edit clashes with an incoming change, you resolve it file by file instead.
-            </p>
           </div>
         </div>
       )}
@@ -179,6 +191,7 @@ interface PullConfirmFormProperties {
 function PullConfirmForm({ projectId, open, openDocuments, onOpenChange, onConfirmed }: PullConfirmFormProperties) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [previewFailure, setPreviewFailure] = useState<string | null>(null);
 
   // Whether this form is still on screen, so a request that settles after the dialog was
   // dismissed never touches state on its way out.
@@ -221,13 +234,9 @@ function PullConfirmForm({ projectId, open, openDocuments, onOpenChange, onConfi
       </Dialog.Description>
 
       <div className="mt-4 space-y-4">
-        <PullPreviewSection projectId={projectId} open={open} openDocuments={openDocuments} />
+        <PullPreviewSection projectId={projectId} open={open} openDocuments={openDocuments} onFailure={setPreviewFailure} />
 
-        {error && (
-          <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-            {error}
-          </div>
-        )}
+        <GitDialogError message={error ?? previewFailure} />
 
         <div className="flex justify-end gap-3 pt-2">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>

@@ -21,6 +21,7 @@ import {
   getFileDiff,
   listChangedFiles,
   getGitOperation,
+  getGitProviders,
   getGitStatus,
   getGitTreeStatus,
   getHistory,
@@ -30,6 +31,7 @@ import {
   initializeRepository,
   isGitOperationTerminal,
   listRemoteBranches,
+  reattachRepository,
   resolveConflict,
   rotateGitCredential,
   startPull,
@@ -114,7 +116,6 @@ describe('importRepository', () => {
       remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git',
       token: 'dc_secret',
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.example.com',
     });
 
     expect(requestBody()).toEqual({
@@ -122,7 +123,6 @@ describe('importRepository', () => {
       remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git',
       token: 'dc_secret',
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.example.com',
     });
   });
 
@@ -612,6 +612,25 @@ describe('completePull', () => {
   });
 });
 
+describe('reattachRepository', () => {
+  test('POSTs to the project-scoped reattach endpoint and returns the branch', async () => {
+    okOnce({ reattached: true, branch: 'main' });
+
+    const result = await reattachRepository('proj1');
+
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/reattach`);
+    expect(requestInit().method).toBe('POST');
+    expect(requestInit().credentials).toBe('include');
+    expect(result).toEqual({ reattached: true, branch: 'main' });
+  });
+
+  test("surfaces the remote's refusal", async () => {
+    failOnce(401, { error: { code: 'authentication_failed', message: 'token rejected' } });
+
+    await expect(reattachRepository('proj1')).rejects.toMatchObject({ status: 401, code: 'authentication_failed' });
+  });
+});
+
 describe('undoPull', () => {
   test('POSTs an empty body to the project-scoped undo-pull endpoint', async () => {
     okOnce({ operationId: 'op1' });
@@ -714,9 +733,8 @@ describe('connectRepository', () => {
       remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git',
       token: 'dc_secret',
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.example.com',
     });
-    expect(requestBody()).toMatchObject({ provider: 'bitbucket-datacenter', accountUsername: 'jsmith', serverUrl: 'https://bitbucket.example.com' });
+    expect(requestBody()).toMatchObject({ provider: 'bitbucket-datacenter', accountUsername: 'jsmith' });
   });
 
   test('omits the account username when not given', async () => {
@@ -796,9 +814,8 @@ describe('initializeRepository', () => {
       remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git',
       token: 'dc_secret',
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.example.com',
     });
-    expect(requestBody()).toMatchObject({ provider: 'bitbucket-datacenter', accountUsername: 'jsmith', serverUrl: 'https://bitbucket.example.com' });
+    expect(requestBody()).toMatchObject({ provider: 'bitbucket-datacenter', accountUsername: 'jsmith' });
   });
 
   test('omits the account username when not given', async () => {
@@ -869,8 +886,8 @@ describe('listRemoteBranches', () => {
 
   test('sends an account username when given', async () => {
     okOnce({ defaultBranch: 'main', branches: ['main'] });
-    await listRemoteBranches({ provider: 'bitbucket-datacenter', remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git', token: 'dc', accountUsername: 'jsmith', serverUrl: 'https://bitbucket.example.com' });
-    expect(requestBody()).toEqual({ provider: 'bitbucket-datacenter', remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git', token: 'dc', accountUsername: 'jsmith', serverUrl: 'https://bitbucket.example.com' });
+    await listRemoteBranches({ provider: 'bitbucket-datacenter', remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git', token: 'dc', accountUsername: 'jsmith' });
+    expect(requestBody()).toEqual({ provider: 'bitbucket-datacenter', remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git', token: 'dc', accountUsername: 'jsmith' });
   });
 
   test('omits the account username when not given', async () => {
@@ -1243,5 +1260,25 @@ describe('isGitOperationTerminal', () => {
     ['ABORTED', true],
   ] as const)('%s is terminal: %s', (state, expected) => {
     expect(isGitOperationTerminal(state)).toBe(expected);
+  });
+});
+
+describe('getGitProviders', () => {
+  test('reads which providers this server lets a connection use', async () => {
+    const body = {
+      providers: [
+        { provider: 'github', available: true, reason: null },
+        { provider: 'bitbucket-datacenter', available: false, reason: 'datacenter_servers_disabled' },
+      ],
+    };
+    okOnce(body);
+
+    await expect(getGitProviders()).resolves.toEqual(body);
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/git/providers`);
+  });
+
+  test('surfaces a refusal', async () => {
+    failOnce(401, { error: { code: 'UNAUTHORIZED', message: 'Sign in' } });
+    await expect(getGitProviders()).rejects.toMatchObject({ status: 401 });
   });
 });

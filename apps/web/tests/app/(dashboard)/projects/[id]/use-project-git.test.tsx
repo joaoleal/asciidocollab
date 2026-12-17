@@ -1,6 +1,8 @@
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { useProjectGit } from '@/app/(dashboard)/dashboard/projects/[id]/use-project-git';
 import { ApiError } from '@/lib/api/transport';
+import { conflictSideLabels } from '@/lib/git/conflict-side-labels';
+import type { GitOperationKind } from '@asciidocollab/shared';
 
 // Hook-level coverage for the undo-last-pull affordance's set/clear wiring in `use-project-git.ts`,
 // focused on the BLOCKER this suite exists to prove fixed: the affordance must clear the MOMENT a
@@ -32,14 +34,17 @@ let mockGitStatusValue: {
   untracked: { path: string }[];
   staged?: { path: string }[];
   lastSyncAt?: string | null;
+  branch?: string;
 } | null = null;
 let mockGitConnected = true;
+let mockNeedsReattach = false;
 jest.mock('@/hooks/use-git-status', () => ({
   useGitStatus: () => ({
     status: mockGitStatusValue,
     connected: mockGitConnected,
     loading: false,
     error: null,
+    needsReattach: mockNeedsReattach,
     refetch: mockRefetchGitStatus,
   }),
 }));
@@ -66,8 +71,9 @@ jest.mock('@/hooks/use-remote-refresh', () => ({
     return { pending: false, message: null, start: mockRemoteRefreshStart, clear: jest.fn() };
   },
 }));
+let mockActiveOperation: { kind: string; state: string } | null = null;
 jest.mock('@/hooks/use-git-activity', () => ({
-  useGitActivity: () => ({ activeOperation: null, loading: false, error: null }),
+  useGitActivity: () => ({ activeOperation: mockActiveOperation, loading: false, error: null }),
 }));
 
 let capturedPullSucceeded: (() => void) | null = null;
@@ -121,12 +127,19 @@ jest.mock('@/hooks/use-branches', () => ({
 // handed is captured to prove the panel's own open state is what gates it.
 let capturedConflictsEnabled: boolean | undefined;
 let capturedConflictsSettled: (() => void) | null = null;
+let capturedConflictsOptions: { operationKind?: string | null; branch?: string | null } | undefined;
 jest.mock('@/hooks/use-conflicts', () => ({
-  useConflicts: (_projectId: string, onResolvedAndCleared: () => void, options?: { enabled?: boolean }) => {
+  useConflicts: (
+    _projectId: string,
+    onResolvedAndCleared: () => void,
+    options?: { enabled?: boolean; operationKind?: GitOperationKind | null; branch?: string | null },
+  ) => {
     capturedConflictsEnabled = options?.enabled;
+    capturedConflictsOptions = options;
     capturedConflictsSettled = onResolvedAndCleared;
     return {
-      operationId: null, files: [], loading: false, error: null, allResolved: false,
+      operationId: null, operationKind: null, labels: conflictSideLabels(options?.operationKind, options?.branch),
+      files: [], loading: false, error: null, allResolved: false,
       resolve: jest.fn(), complete: jest.fn(), undo: jest.fn(), completing: false,
       message: null, refetch: jest.fn(),
     };
@@ -148,10 +161,13 @@ beforeEach(() => {
   capturedBranchSwitchPaused = null;
   capturedConflictsEnabled = undefined;
   capturedConflictsSettled = null;
+  capturedConflictsOptions = undefined;
+  mockActiveOperation = null;
   mockPullClearMessage.mockClear();
   mockClearSwitchMessage.mockClear();
   mockGitStatusValue = null;
   mockGitConnected = true;
+  mockNeedsReattach = false;
   capturedAutoRefresh = null;
   capturedRemoteRefreshSettled = null;
   mockRemoteRefreshStart.mockClear();
@@ -165,6 +181,26 @@ beforeEach(() => {
   mockCreateBranch.mockClear();
   mockUndoPull.mockReset();
   mockGetGitOperation.mockReset();
+});
+
+describe('useProjectGit — conflict wording', () => {
+  test('words a paused branch switch as a switch, for the panel and its hook alike', () => {
+    mockGitStatusValue = { syncStatus: 'CONFLICTED', unstaged: [], untracked: [], branch: 'feature' };
+    mockActiveOperation = { kind: 'BRANCH_SWITCH', state: 'AWAITING_CONFLICT' };
+    const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+
+    expect(result.current.conflictLabels).toEqual(conflictSideLabels('BRANCH_SWITCH', 'feature'));
+    expect(capturedConflictsOptions).toMatchObject({ operationKind: 'BRANCH_SWITCH', branch: 'feature' });
+  });
+
+  test('words a paused pull as a pull', () => {
+    mockGitStatusValue = { syncStatus: 'CONFLICTED', unstaged: [], untracked: [], branch: 'main' };
+    mockActiveOperation = { kind: 'PULL', state: 'AWAITING_CONFLICT' };
+    const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+
+    expect(result.current.conflictLabels.undoAction).toBe('Undo pull');
+    expect(capturedConflictsOptions).toMatchObject({ operationKind: 'PULL', branch: 'main' });
+  });
 });
 
 describe('useProjectGit — undo affordance clears at INITIATION, not only on success', () => {
@@ -400,6 +436,38 @@ describe('useProjectGit — a pull/switch PAUSED on conflicts refreshes the git 
   });
 });
 
+// A pull, a branch switch, a discard, an undo and a settled conflict run in the git worker, which
+// writes the project's file nodes directly: no file-tree event reaches the API's event bus for them,
+// so the file tree has to be told to re-read itself, or added and removed files stay hidden until a
+// reload.
+describe('useProjectGit — the file tree re-reads after an operation that rewrites the working tree', () => {
+  test('a landed pull, branch switch, settled conflict or discard each advance the tree revision', () => {
+    const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+    const initial = result.current.treeRevision;
+
+    act(() => capturedPullSucceeded?.());
+    expect(result.current.treeRevision).toBe(initial + 1);
+
+    act(() => capturedBranchSwitchSucceeded?.());
+    expect(result.current.treeRevision).toBe(initial + 2);
+
+    act(() => capturedConflictsSettled?.());
+    expect(result.current.treeRevision).toBe(initial + 3);
+
+    act(() => result.current.handlePullSucceeded());
+    expect(result.current.treeRevision).toBe(initial + 4);
+  });
+
+  test('a pause on conflicts does not, because nothing has landed in the tree yet', () => {
+    const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+    const initial = result.current.treeRevision;
+
+    act(() => capturedPullPaused?.());
+
+    expect(result.current.treeRevision).toBe(initial);
+  });
+});
+
 // The "paused — conflicts need resolving" banner belongs to the pull or switch that paused, and that
 // hook only replaces it when the user starts another one. Completing or undoing the paused operation
 // happens in the conflict panel instead, so without this the banner outlived the conflict it
@@ -450,6 +518,23 @@ describe('useProjectGit — the git read models follow edits', () => {
     renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
 
     expect(capturedAutoRefresh?.enabled).toBe(false);
+  });
+});
+
+describe('useProjectGit — a connection whose working tree is missing', () => {
+  test('surfaces the re-attach state, and once re-attached re-reads every git read model', () => {
+    mockGitConnected = false;
+    mockNeedsReattach = true;
+    const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+
+    expect(result.current.gitNeedsReattach).toBe(true);
+    expect(result.current.projectId).toBe('p1');
+
+    act(() => result.current.handleReattached());
+
+    expect(mockRefetchGitStatus).toHaveBeenCalledTimes(1);
+    expect(mockRefetchGitTreeStatus).toHaveBeenCalledTimes(1);
+    expect(mockRefetchBehindAhead).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -528,6 +613,12 @@ describe('useProjectGit — discardable paths', () => {
     const { result } = renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
 
     expect(result.current.discardablePaths).toEqual(['moved/new.adoc', 'chapters/old.adoc', 'edited.adoc', 'fresh.adoc']);
+    // The dialog lists the move as ONE renamed row, beside the other changes with their kinds.
+    expect(result.current.discardableEntries).toEqual([
+      { path: 'edited.adoc', kind: 'modified' },
+      { path: 'fresh.adoc', kind: 'untracked' },
+      { path: 'moved/new.adoc', previousPath: 'chapters/old.adoc', kind: 'renamed' },
+    ]);
   });
 
   test('a copy discards only its new path — the file it was copied from is not part of the change', () => {

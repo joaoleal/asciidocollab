@@ -240,7 +240,7 @@ connect, import, initialize and rotation.
 
 | Variable | Purpose |
 |---|---|
-| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS` | `enabled` (default) or `disabled`. Set on `apps/git-worker`. When enabled, the server a Data Center connection names is reached without being on `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`, and may be on a private network. When disabled, the allowlist and public-address rule apply as before, and a server off the list is refused with `datacenter_servers_disabled` |
+| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS` | `enabled` (default) or `disabled`. Set it to the same value on `apps/git-worker` and `apps/api`: the worker enforces it, and the API reads it (with `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`) to tell the connect, initialize and import dialogs, through `GET /api/git/providers`, that Data Center is turned off before anything is typed. When enabled, the server a Data Center connection names is reached without being on `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`, and may be on a private network. When disabled, the allowlist and public-address rule apply as before, and a server off the list is refused with `datacenter_servers_disabled` |
 | `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS` | Comma-separated IPv4/IPv6 CIDRs (`10.20.0.0/16,fd00:ec2::254/128`) a user-named server may never resolve into, on top of the built-in refusals. Empty by default. Set on `apps/git-worker`; a malformed entry stops the worker at startup |
 
 When enabled, the worker contains each such connection:
@@ -249,10 +249,19 @@ When enabled, the worker contains each such connection:
   URL, and to operations on that connection only.
 - The host is resolved once. Loopback, link-local (`169.254.0.0/16`, the cloud metadata endpoint,
   and `fe80::/10`), unspecified, multicast and reserved addresses are always refused, including
-  IPv4 embedded in IPv6. So are the deny CIDRs. Private (RFC 1918, `100.64.0.0/10`, `fc00::/7`) and
+  IPv4 embedded in IPv6. So are the deny CIDRs, and the cloud host-service addresses that sit in
+  ranges otherwise allowed: AWS `fd00:ec2::254` (IPv6 metadata) and `fd00:ec2::253` (IPv6 DNS), GCP
+  `fd20:ce::254`, Oracle Cloud `fd00:c1::a9fe:a9fe`, Azure's WireServer `168.63.129.16` and Alibaba
+  Cloud `100.100.100.200`. Private (RFC 1918, `100.64.0.0/10`, `fc00::/7`) and
   public addresses are allowed.
-- The vetted address is pinned for the operation (git `http.curloptResolve`, and a pinned connection
-  for the probe and webhook calls), so a later DNS answer cannot redirect it.
+- The vetted address is pinned for the operation, so a later DNS answer cannot redirect it: git
+  through `http.curloptResolve`; git and git-lfs alike through a loopback CONNECT proxy inside the
+  worker (`http.proxy`), which tunnels only to the admitted server and only to its vetted address
+  (git-lfs has its own resolver and ignores the curl pin); the probe and webhook calls through a
+  pinned connection. TLS stays end to end through the proxy, and inherited `HTTPS_PROXY`/`NO_PROXY`
+  settings are dropped for these calls so they cannot route around it. An LFS endpoint on another
+  host (an `lfs.url` the repository names) is refused by the proxy; import and connect also pin
+  `lfs.url` to the remote on the command line.
 - HTTPS only, no redirects, certificate verification always on.
 - Before any token is sent, the worker asks the server's unauthenticated
   `/rest/api/1.0/application-properties` and requires a Bitbucket answer. Otherwise the connection
@@ -264,10 +273,14 @@ When enabled, the worker contains each such connection:
 > first and sends no credentials, but the error codes still reveal whether something answers there
 > and whether it looks like Bitbucket. The probe recognises Bitbucket by the shape of its answer; it
 > cannot tell a real server from an impostor that copies it, though an impostor only receives the
-> token its own user typed. git-lfs ignores the address pin, so LFS transfers resolve DNS again.
-> Behind an HTTP(S) forward proxy the proxy does the resolving, and the probe and webhook calls do
-> not go through the proxy at all. The AWS IPv6 metadata address `fd00:ec2::254` is unique-local,
-> so it is not refused unless you add it to the deny list. Keep the network-layer policy
+> token its own user typed. A user-named Data Center server is reached through the worker's own
+> pinning proxy, never through a deployment forward proxy (`HTTPS_PROXY` is ignored for it); the
+> network-layer policy must therefore let the worker reach that server directly. An LFS object
+> smudged later by a local checkout (a pull or branch switch downloading an object the worker did
+> not fetch beforehand) carries neither the pin nor a credential; it still verifies the server's
+> certificate, and with no credential a private server refuses it. Only the cloud host-service addresses listed above are refused
+> by exact address; a provider that adds another one inside a private range is reachable until you
+> add it to the deny list. Keep the network-layer policy
 > ([`docker/git-worker-egress-policy.md`](docker/git-worker-egress-policy.md)) as the outer bound,
 > list sensitive internal ranges in `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS`, or set
 > `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled` and allowlist your servers:
@@ -280,7 +293,8 @@ Credentials are Data Center **HTTP access tokens**. A *personal* token authentic
 the connect/import/initialize forms ask for that account's username (sent as the git username); a
 *project* or *repository* token needs no username (git sends `x-token-auth`). Bitbucket Cloud
 (`bitbucket.org`) never needs a username: API tokens and access tokens all authenticate as
-`x-token-auth`. App passwords are not supported.
+`x-token-auth` for git, and as `Authorization: Bearer` for the REST API. App passwords are not
+supported.
 
 ### TLS trust
 
@@ -326,6 +340,25 @@ operations, and similar). Exceeding it returns `429` with `{ "code": "RATE_LIMIT
 An import or clone whose repository exceeds `maxRepoSizeMB` fails gracefully with a
 `repository_too_large` error rather than exhausting worker memory or disk. A staged file at or over
 `lfsThresholdBytes` is tracked as a Git LFS pointer instead of being committed inline.
+
+Connecting a project to a remote that tracks files with LFS (its `.gitattributes` declares
+`filter=lfs`) installs the LFS filter in the project's repository and downloads the objects the
+branch tip references. Connecting never writes project files, so no pointer text appears in them: a
+project file equal to the tracked object reads as unchanged, an edited one is committed as a new
+LFS object rather than raw bytes, and restoring a file the project lacks writes its content from
+the downloaded object. If the objects cannot be downloaded, the connect fails and leaves nothing
+behind.
+
+Re-connecting a project whose branch holds commits the new remote lacks (work committed for a
+previous remote and never pushed) keeps them reachable: the old branch tip is pinned under
+`refs/adc/undo/<uuid>` as a recovery reference before the branch is moved to the remote's tip. Like
+the other references in that namespace it is retired by the next pull or branch switch's cleanup.
+
+A project connected before connecting attached its files to the remote (or whose worker storage was
+lost) has a repository but no working tree. Its status answers `409 needs_reattach`, and the editor
+toolbar and the repository settings show "Repository needs to be re-attached" with a **Re-attach**
+button (editors and owners). Re-attaching uses the stored credential, tracks the branch the project
+was on, and leaves every project file as it is.
 
 ### Worker pool and the internal RPC channel
 
@@ -378,6 +411,7 @@ API.
 | `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` | Public origin the provider can reach the API at, e.g. `https://docs.example.com` (no query, fragment or credentials). Deliveries go to `<base>/api/git/webhooks/<provider>/<id>`. Empty (the default) disables webhooks: every repository polls |
 | `ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_SAFETY_NET_INTERVAL_MS` | Fetch interval for a repository whose webhook is active, open or not (default 600000). It catches a missed or disabled delivery |
 | `ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_REGISTRATION_RETRY_INTERVAL_MS` | How long to wait before retrying a refused or failed registration (default 3600000). Rotating the credential retries at once |
+| `ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_VERIFY_INTERVAL_MS` | How often an active webhook is checked to still exist on the provider (default 3600000). A hook someone deleted there is marked `hook_missing` and registered again on the next sweep |
 | `ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_PROVIDER_TIMEOUT_MS` | Timeout for one provider API call (default 10000) |
 | `ASCIIDOCOLLAB_GIT_WEBHOOK_GITHUB_API_URL` | GitHub's REST API root (default `https://api.github.com`). A GitHub Enterprise Server remote uses `https://<its host>/api/v3` automatically |
 | `ASCIIDOCOLLAB_GIT_WEBHOOK_BITBUCKET_API_URL` | Bitbucket Cloud's REST API root (default `https://api.bitbucket.org/2.0`). GitLab and Bitbucket Data Center serve the API on the remote's own host |
@@ -403,9 +437,10 @@ What it needs:
   - GitHub: admin rights on the repository, plus a classic token or OAuth token with `repo` (or the narrower `admin:repo_hook`) or a
     fine-grained token with "Webhooks" read and write.
   - GitLab: the Maintainer or Owner role, plus a token with the `api` scope.
-  - Bitbucket Cloud: a repository or workspace access token with the webhook permission. API
-    tokens tied to an Atlassian account authenticate REST calls with the account email, which the
-    worker does not have, so those connections poll.
+  - Bitbucket Cloud: a repository or workspace access token with the webhook permission, or an
+    API token (tied to an Atlassian account) with the `read:webhook:bitbucket`,
+    `write:webhook:bitbucket` and `delete:webhook:bitbucket` scopes. The worker sends API tokens as
+    `Bearer`, which Atlassian documents as not needing the account email.
   - Bitbucket Data Center: an HTTP access token with repository admin permission.
 
   Guided OAuth connect asks for webhook management by default (see the `..._SCOPES` row below), so
@@ -413,6 +448,13 @@ What it needs:
   repository connected through OAuth before the scope was added, or one whose user declined it,
   holds a token that cannot register a webhook: it keeps polling, and the repository settings
   suggest disconnecting and reconnecting with the provider's sign-in to grant the permission.
+
+Registration is single-flight per repository across worker processes (a short claim on the
+webhook row), and before creating a hook the worker lists the repository's hooks and adopts one
+already pointing at this repository's callback URL, deleting any duplicates, so a crash between
+the provider call and saving its id never leaves a second hook behind. Deleting a project removes
+its hook too: the API records the hook for removal before the project is deleted (deletion never
+waits on the provider), and the worker deletes it on its next sweep, retrying with back-off.
 
 The webhook integration has been verified only against simulated providers, not a real GitHub,
 GitLab or Bitbucket.

@@ -86,3 +86,37 @@ export function normalizeDataCenterServerUrl(rawServerUrl: string | null | undef
   const contextPath = context.length === 0 ? '' : `/${context.join('/')}`;
   return `https://${server.host}${contextPath}`;
 }
+
+/** The refusal for a Data Center repository URL whose server cannot be read off it. */
+const CLONE_URL_SHAPE_MESSAGE =
+  'A Bitbucket Data Center repository URL must look like https://<server>/scm/<PROJECT>/<repository>.git';
+
+/**
+ * Derives a Bitbucket Data Center server base URL from the repository's clone URL. A Data Center
+ * HTTPS clone URL is always `https://host[:port][/context]/scm/<PROJECT>/<repo>[.git]`, so the
+ * server is everything before the `/scm/` segment that is followed by exactly a project and a
+ * repository. The derived base is then put through {@link normalizeDataCenterServerUrl}, the same
+ * strict check (HTTPS only, no credentials/query/fragment/encoding) that bounds the egress
+ * exemption the git-worker grants the server.
+ *
+ * @param remoteUrl - The repository clone URL as entered.
+ * @returns The normalized server base URL: lowercased host, default port dropped, no trailing slash.
+ * @throws {ValidationError} When the URL is not an HTTPS `/scm/` clone URL of that shape.
+ */
+export function dataCenterServerUrlFromRemoteUrl(remoteUrl: string): string {
+  const trimmed = remoteUrl.trim();
+  try {
+    const remote = parseStrictHttpsUrl(trimmed);
+    const segments = pathSegments(trimmed, remote);
+    const scmIndex = segments.length - 3;
+    if (scmIndex < 0 || segments[scmIndex] !== 'scm') {
+      throw new ValidationError(CLONE_URL_SHAPE_MESSAGE);
+    }
+    const contextPath = segments.slice(0, scmIndex).map((segment) => `/${segment}`).join('');
+    return normalizeDataCenterServerUrl(`https://${remote.host}${contextPath}`, trimmed);
+  } catch (error) {
+    // Every refusal names the one shape that works, never the server URL the user did not type.
+    if (error instanceof ValidationError) throw new ValidationError(CLONE_URL_SHAPE_MESSAGE);
+    throw error;
+  }
+}

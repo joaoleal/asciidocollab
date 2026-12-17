@@ -1,5 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { ProjectNotFoundError } from '@asciidocollab/domain';
+import { isForeignKeyViolation } from './prisma-constraint-errors';
 
 /** Lifetime and renewal cadence of a project guard lease. */
 export interface GitProjectLockOptions {
@@ -60,8 +62,9 @@ export class PrismaGitProjectLock {
    *   the lease has been released.
    * @returns `{ acquired: true, value }` with `work`'s result, or `{ acquired: false }` when the lease
    *   is held by someone else (`work` is then never called).
-   * @throws {Prisma.PrismaClientKnownRequestError} When acquiring the lease fails for any reason other
-   *   than it being held — for example the project does not exist, or the database is unreachable.
+   * @throws {ProjectNotFoundError} When the project does not exist (any more).
+   * @throws {Prisma.PrismaClientKnownRequestError} When acquiring the lease fails for another reason,
+   *   for example an unreachable database.
    */
   async runExclusive<T>(projectId: string, work: () => Promise<T>): Promise<GitProjectLockOutcome<T>> {
     const holderId = randomUUID();
@@ -86,6 +89,7 @@ export class PrismaGitProjectLock {
       await this.prisma.gitProjectLock.create({ data: { projectId, holderId, expiresAt } });
       return true;
     } catch (error) {
+      if (isForeignKeyViolation(error)) throw new ProjectNotFoundError(projectId);
       if (!isPrimaryKeyConflict(error)) throw error;
     }
     const takenOver = await this.prisma.gitProjectLock.updateMany({

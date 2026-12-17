@@ -77,6 +77,9 @@ export async function memberRoutes(app: FastifyInstance): Promise<void> {
             userId: member.userId.value,
             email: users[index]!.email.value,
             displayName: users[index]!.displayName,
+            // The avatar the member configured, so a commit author, a blame line or a presence
+            // marker draws the same avatar for them everywhere.
+            avatarKey: users[index]!.avatarKey ?? null,
             role: member.role.value,
             joinedAt: member.joinedAt.toISOString(),
           })),

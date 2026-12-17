@@ -1,6 +1,22 @@
 import { RemoteHostNotAllowedError, parseCidrBlock, type CidrBlock, type HostAddressResolver } from '../../src/git/egress-allowlist.js';
 import { RemoteEgressGuard, type UserDataCenterServerPolicy } from '../../src/git/remote-egress-guard.js';
 import type { BitbucketServerProbe, ProbeTarget } from '../../src/git/bitbucket-server-probe.js';
+import type { PinnedConnectProxy, PinnedProxyTarget } from '../../src/git/pinned-connect-proxy.js';
+
+const PROXY_URL = 'http://127.0.0.1:47001';
+
+/** A proxy that admits everything it is asked to route and records each target. */
+function recordingProxy(): PinnedConnectProxy & { routed: PinnedProxyTarget[] } {
+  const routed: PinnedProxyTarget[] = [];
+  return {
+    routed,
+    async route(target) {
+      routed.push(target);
+      return PROXY_URL;
+    },
+    async close() {},
+  };
+}
 
 const SERVER = 'https://bitbucket.corp.example:7990/bb';
 const REMOTE = `${SERVER}/scm/DOCS/handbook.git`;
@@ -20,9 +36,19 @@ function recordingProbe(answer = true): BitbucketServerProbe & { targets: ProbeT
 function guardFor(
   resolveHost: HostAddressResolver,
   probe: BitbucketServerProbe,
-  options: { enabled?: boolean; denyCidrs?: readonly CidrBlock[]; allowedHosts?: readonly string[] } = {},
+  options: {
+    enabled?: boolean;
+    denyCidrs?: readonly CidrBlock[];
+    allowedHosts?: readonly string[];
+    connectProxy?: PinnedConnectProxy;
+  } = {},
 ): RemoteEgressGuard {
-  const policy: UserDataCenterServerPolicy = { enabled: options.enabled ?? true, denyCidrs: options.denyCidrs ?? [], probe };
+  const policy: UserDataCenterServerPolicy = {
+    enabled: options.enabled ?? true,
+    denyCidrs: options.denyCidrs ?? [],
+    probe,
+    connectProxy: options.connectProxy ?? recordingProxy(),
+  };
   return new RemoteEgressGuard({ allowedHosts: options.allowedHosts ?? [], resolveHost, userDataCenterServers: policy });
 }
 
@@ -43,7 +69,10 @@ describe('RemoteEgressGuard — a user-named Bitbucket Data Center server', () =
 
     const config = await guard.admitGitRemote(REMOTE, SERVER);
 
-    expect(config).toEqual(['http.curloptResolve=bitbucket.corp.example:7990:10.1.2.3,[fd12::7]']);
+    expect(config).toEqual([
+      'http.curloptResolve=bitbucket.corp.example:7990:10.1.2.3,[fd12::7]',
+      `http.proxy=${PROXY_URL}`,
+    ]);
     expect(probe.targets).toEqual([{ serverUrl: SERVER, address: '10.1.2.3' }]);
   });
 
@@ -52,7 +81,24 @@ describe('RemoteEgressGuard — a user-named Bitbucket Data Center server', () =
 
     const config = await guard.admitGitRemote('https://bb.corp.example/scm/DOCS/r.git', 'https://bb.corp.example');
 
-    expect(config).toEqual(['http.curloptResolve=bb.corp.example:443:192.168.4.5']);
+    expect(config).toEqual(['http.curloptResolve=bb.corp.example:443:192.168.4.5', `http.proxy=${PROXY_URL}`]);
+  });
+
+  it('routes git-lfs through the pinned proxy, admitting the server only at its vetted addresses', async () => {
+    const proxy = recordingProxy();
+    const guard = guardFor(async () => [{ address: '10.1.2.3' }, { address: 'fd12::7' }], recordingProbe(), { connectProxy: proxy });
+
+    await guard.admitGitRemote(REMOTE, SERVER);
+
+    expect(proxy.routed).toEqual([{ host: 'bitbucket.corp.example', port: 7990, addresses: ['10.1.2.3', 'fd12::7'] }]);
+  });
+
+  it('admits nothing to the pinned proxy when the server is refused', async () => {
+    const proxy = recordingProxy();
+    const guard = guardFor(async () => [{ address: '169.254.169.254' }], recordingProbe(), { connectProxy: proxy });
+
+    expect(await refusalReason(guard.admitGitRemote(REMOTE, SERVER))).toBe('address_not_permitted');
+    expect(proxy.routed).toEqual([]);
   });
 
   it('refuses the whole answer when ANY resolved address is refused, before probing', async () => {

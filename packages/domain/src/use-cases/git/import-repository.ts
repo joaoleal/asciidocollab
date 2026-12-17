@@ -35,12 +35,6 @@ import { RequestContext } from '../../types/request-context';
 import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_OPERATION_SUCCEEDED } from '../../audit-actions';
 import { resolveGitCredentialIdentity, serverUrlField } from './git-credential-identity';
-// Referenced only from this file's own JSDoc @link tags (never thrown directly here) — both are
-// raised inside GitCommandRunner.clone; kept imported so the links resolve to real symbols.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { RepositoryUnreachableError } from '../../errors/git/repository-unreachable';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { AuthenticationFailedError } from '../../errors/git/authentication-failed';
 
 /**
  * A remote URL this use case will accept, identical to `ConnectRepository`'s own check (a
@@ -92,8 +86,6 @@ export interface ImportRepositoryInput {
   readonly token: string;
   /** The account username stored with the credential (Bitbucket Data Center personal tokens); null/omitted otherwise. */
   readonly accountUsername?: string | null;
-  /** The Bitbucket Data Center server base URL stored with the credential; required for that provider, ignored otherwise. */
-  readonly serverUrl?: string | null;
   /** The branch to import. Defaults to the remote's default branch when omitted. */
   readonly branch?: string;
   /** Request origin, captured into audit metadata. */
@@ -178,12 +170,12 @@ export class ImportRepositoryUseCase {
    * @param input - The acting user, the pre-allocated project, and the remote/credential to import.
    * @returns The completed project and its repository link on success; a typed refusal
    *   otherwise — a {@link ValidationError} for an unrecognized provider or malformed remote URL,
-   *   {@link RepositoryUnreachableError}/{@link AuthenticationFailedError} when the clone fails, or
+   *   `RepositoryUnreachableError`/`AuthenticationFailedError` when the clone fails, or
    *   a {@link GitCommandFailedError} for any other failure (including the pre-allocated rows
    *   being missing).
    */
   async execute(input: ImportRepositoryInput): Promise<Result<ImportRepositoryResult, DomainError>> {
-    const identity = resolveGitCredentialIdentity(input.provider, input.accountUsername, input.serverUrl, input.remoteUrl);
+    const identity = resolveGitCredentialIdentity(input.provider, input.accountUsername, input.remoteUrl);
     if (!identity.success) return identity;
     const { provider } = identity.value;
 

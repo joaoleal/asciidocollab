@@ -19,10 +19,9 @@ import { GitCommitHorizontal, History, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useGitHistory } from '@/hooks/use-git-history';
 import { useScrollOffset } from '@/hooks/use-windowed-rows';
-import { formatRelativeTime } from '@/lib/format-relative-time';
 import { membersApi } from '@/lib/api/members';
 import type { CommitDto } from '@asciidocollab/shared';
-import { CommitAuthor } from './commit-author';
+import { CommitAuthor, CommitDate } from './commit-author';
 
 /** Height of one commit row, in CSS pixels. Fixed, so a row's offset is `index * COMMIT_ROW_HEIGHT`. */
 export const COMMIT_ROW_HEIGHT = 60;
@@ -45,6 +44,7 @@ type FilterField = 'message' | 'author';
 /** The subset of a project member this panel needs to resolve a commit's author. */
 interface AuthorLookup {
   displayName: string;
+  avatarKey: string | null;
 }
 
 /**
@@ -110,11 +110,12 @@ function CommitRow({
       <span className="flex items-center justify-between gap-2 pl-5">
         <CommitAuthor
           memberDisplayName={commit.authorUserId === undefined ? undefined : membersByUserId[commit.authorUserId]?.displayName}
+          memberAvatarKey={commit.authorUserId === undefined ? null : membersByUserId[commit.authorUserId]?.avatarKey}
           authorName={commit.authorName}
         />
         <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
           <span className="font-mono">{commit.hash.slice(0, 7)}</span>
-          <span>{formatRelativeTime(commit.authoredAt)}</span>
+          <CommitDate authoredAt={commit.authoredAt} />
         </span>
       </span>
     </div>
@@ -193,7 +194,7 @@ export function HistoryPanel({ projectId, open, onOpenChange, path, limit, onSel
         if (!active) return;
         const map: Record<string, AuthorLookup> = {};
         for (const member of response.data.members) {
-          map[member.userId] = { displayName: member.displayName };
+          map[member.userId] = { displayName: member.displayName, avatarKey: member.avatarKey ?? null };
         }
         setMembersByUserId(map);
       })

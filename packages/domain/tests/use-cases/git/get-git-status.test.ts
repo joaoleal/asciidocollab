@@ -1,4 +1,5 @@
 import { GetGitStatusUseCase } from '../../../src/use-cases/git/get-git-status';
+import { WorkingTreeMissingError } from '../../../src/errors/git/working-tree-missing';
 import { RepositoryNotConnectedError } from '../../../src/errors/git/repository-not-connected';
 import { GitCommandFailedError } from '../../../src/errors/git/git-command-failed';
 import { GitRepository } from '../../../src/entities/git-repository';
@@ -135,8 +136,28 @@ describe('GetGitStatusUseCase', () => {
     expect(result).toEqual({ success: false, error: failure });
   });
 
+  test('a connected project with no working tree is reported as needing re-attachment', async () => {
+    const gitRepositoryRepo = new InMemoryGitRepositoryRepository();
+    await gitRepositoryRepo.save(
+      new GitRepository(
+        GitRepositoryId.create('550e8400-e29b-41d4-a716-446655440099'),
+        PROJECT_ID,
+        GitProvider.create('github'),
+        'https://github.com/example/repo.git',
+        PROJECT_ID.value,
+      ),
+    );
+    const commandRunner = new InMemoryGitCommandRunner();
+    commandRunner.seedStatusFailure(PROJECT_ID, new WorkingTreeMissingError());
+
+    const result = await new GetGitStatusUseCase(gitRepositoryRepo, commandRunner).execute({ projectId: PROJECT_ID });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(WorkingTreeMissingError);
+  });
+
   describe('ignored paths', () => {
-    const IGNORED = { paths: ['build/', 'notes.log'], truncated: false };
+    const IGNORED = { paths: ['build/', 'notes.log'], truncated: false, totalCount: 2 };
 
     test('are not requested, and not returned, unless the caller asks for them', async () => {
       const commandRunner = new InMemoryGitCommandRunner();

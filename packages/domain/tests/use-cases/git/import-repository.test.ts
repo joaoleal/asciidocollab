@@ -288,7 +288,6 @@ describe('ImportRepositoryUseCase', () => {
       remoteUrl: dataCenterRemote,
       token: TOKEN,
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.corp.example:7990/bb',
     });
 
     expect(result.success).toBe(true);
@@ -301,7 +300,7 @@ describe('ImportRepositoryUseCase', () => {
     );
   });
 
-  test('refuses a Bitbucket Data Center import with no server URL before cloning', async () => {
+  test('refuses a Bitbucket Data Center import whose URL is not an /scm/ clone URL before cloning', async () => {
     const harness = buildHarness();
     const projectId = ProjectId.create(randomUUID());
     await seedPendingImport(harness, projectId, OWNER_ID);
@@ -310,7 +309,7 @@ describe('ImportRepositoryUseCase', () => {
       actorId: OWNER_ID,
       projectId,
       provider: 'bitbucket-datacenter',
-      remoteUrl: 'https://bitbucket.corp.example/scm/PROJ/repo.git',
+      remoteUrl: 'https://bitbucket.corp.example/projects/PROJ/repos/repo',
       token: TOKEN,
     });
 

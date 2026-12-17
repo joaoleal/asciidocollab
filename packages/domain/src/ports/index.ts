@@ -55,6 +55,9 @@ export type {
   GitPushError,
   GitInitializeInput,
   GitInitializeOutcome,
+  GitAttachInput,
+  GitAttachOutcome,
+  GitAttachError,
   GitInitializeError,
   GitFetchInput,
   GitFetchResult,
@@ -95,6 +98,10 @@ export type {
 } from './git/git-command-runner';
 export type { RepositoryWebhookRepository } from './git/repository-webhook-repository';
 export type {
+  PendingWebhookDeregistration,
+  PendingWebhookDeregistrationRepository,
+} from './git/pending-webhook-deregistration-repository';
+export type {
   RepositoryWebhookRegistrar,
   RepositoryWebhookRegistrarRegistry,
   RepositoryWebhookDeregistrar,
@@ -104,6 +111,10 @@ export type {
   WebhookDeregistrationRequest,
   WebhookRegistrationOutcome,
   WebhookDeregistrationOutcome,
+  WebhookLookupRequest,
+  WebhookLookupOutcome,
+  WebhookVerificationRequest,
+  WebhookVerificationOutcome,
 } from './git/repository-webhook-registrar';
 export type {
   WebhookDelivery,

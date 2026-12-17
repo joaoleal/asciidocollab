@@ -18,6 +18,8 @@
  */
 import { StateEffect, StateField, type Extension, type Transaction } from '@codemirror/state';
 import { GutterMarker, gutter } from '@codemirror/view';
+import { buildAvatarSvg } from '@/lib/avatar-svg';
+import { formatRelativeTime } from '@/lib/format-relative-time';
 
 /** Whether a blame line's author is known — a tokenized style, never a literal color. */
 export interface BlameAuthorStyle {
@@ -26,22 +28,49 @@ export interface BlameAuthorStyle {
 }
 
 /**
- * Maps whether a blame line's author resolved to a known project member to its style. Kept
- * JSX-free and pure so it is directly unit-testable (including for the no-hardcoded-color rule)
- * independent of the gutter marker that applies it.
+ * Maps whether a blame line's author resolved to a known project member to the style of the author's
+ * name. Both are in the foreground colour — never the muted one the date beside it uses, so the two
+ * never look alike; a member's name is set a little heavier, and anyone else is told apart by the
+ * neutral initial in place of an avatar. Kept JSX-free and pure so it is directly unit-testable
+ * (including for the no-hardcoded-color rule) independent of the gutter marker that applies it.
  */
 export function blameAuthorStyle(hasAuthor: boolean): BlameAuthorStyle {
-  return hasAuthor ? { className: 'text-foreground' } : { className: 'text-muted-foreground italic' };
+  return hasAuthor ? { className: 'font-medium text-foreground' } : { className: 'text-foreground' };
+}
+
+/** The date beside the author: smaller, muted, fixed-width digits — the commit views' date style. */
+const BLAME_DATE_CLASS = 'shrink-0 text-[10px] tabular-nums text-muted-foreground';
+
+/** Edge of the avatar (or initial) beside each blamed line, in px — fits the editor's line height. */
+const BLAME_AVATAR_SIZE = 14;
+
+/** Distinct per marker, so the same author's avatar drawn on many lines never shares SVG element ids. */
+let blameAvatarCount = 0;
+
+/**
+ * The gutter's per-line date label: how long ago the line was authored ("3d ago") — the same wording
+ * the history and a commit's header use (`CommitDate`), so a date reads the same everywhere. The
+ * exact time is in the tooltip (see {@link formatBlameAbsoluteDate}).
+ *
+ * @param authoredAt - ISO 8601 authoring time.
+ * @param now - The reference point for "how long ago"; defaults to now. Injectable for tests.
+ * @returns The relative label, or an empty string for an unparseable input.
+ */
+export function formatBlameDate(authoredAt: string, now?: Date): string {
+  if (Number.isNaN(Date.parse(authoredAt))) return '';
+  return formatRelativeTime(authoredAt, now);
 }
 
 /**
- * Reduces an ISO 8601 timestamp to its compact calendar-date portion (`YYYY-MM-DD`) for the
- * gutter's per-line date label — deterministic (no locale/timezone-dependent formatting) and still
- * recognizably ISO 8601. Returns an empty string for an unparseable input.
+ * The exact local time behind a blame line's relative label, for its tooltip — what `CommitDate`
+ * shows on hover.
+ *
+ * @param authoredAt - ISO 8601 authoring time.
+ * @returns The localized date and time, or an empty string for an unparseable input.
  */
-export function formatBlameDate(authoredAt: string): string {
-  const match = /^\d{4}-\d{2}-\d{2}/.exec(authoredAt);
-  return match ? match[0] : '';
+export function formatBlameAbsoluteDate(authoredAt: string): string {
+  const time = Date.parse(authoredAt);
+  return Number.isNaN(time) ? '' : new Date(time).toLocaleString();
 }
 
 /**
@@ -72,7 +101,12 @@ export interface BlameLineInfo {
   authorLabel: string;
   /** Whether `authorLabel` names an actual resolved project member. */
   hasAuthor: boolean;
-  /** The line's compact authored-at date label (see {@link formatBlameDate}). */
+  /**
+   * The member's configured avatar (`style` or `style:variant`, null for the default style), drawn
+   * beside the name; only meaningful when `hasAuthor` is true.
+   */
+  avatarKey?: string | null;
+  /** How long ago the line was authored (see {@link formatBlameDate}); the exact time is in `tooltip`. */
   dateLabel: string;
   /** The subject/summary line of the commit that last touched this line (may be empty). */
   message: string;
@@ -187,9 +221,9 @@ export const blameLinesField = StateField.define<BlameLines>({
   },
 });
 
-/** Builds the tooltip string for one blame line: author · date · short hash · message. */
-export function blameTooltip(authorLabel: string, dateLabel: string, hash: string, message: string): string {
-  const parts = [authorLabel, dateLabel, hash.slice(0, 7)];
+/** Builds the tooltip string for one blame line: author · exact date · short hash · message. */
+export function blameTooltip(authorLabel: string, exactDate: string, hash: string, message: string): string {
+  const parts = [authorLabel, exactDate, hash.slice(0, 7)];
   if (message.length > 0) parts.push(message);
   return parts.join(' · ');
 }
@@ -206,13 +240,14 @@ class BlameGutterMarker extends GutterMarker {
       other.info.authorLabel === this.info.authorLabel &&
       other.info.dateLabel === this.info.dateLabel &&
       other.info.tooltip === this.info.tooltip &&
+      other.info.avatarKey === this.info.avatarKey &&
       other.info.commit?.hash === this.info.commit?.hash
     );
   }
 
   override toDOM(): Node {
     const wrapper = document.createElement('span');
-    wrapper.className = `flex items-center gap-1.5 px-1.5 text-xs ${blameAuthorStyle(this.info.hasAuthor).className}`;
+    wrapper.className = 'flex items-center gap-1.5 px-1.5 text-xs';
     wrapper.title = this.info.tooltip;
     if (this.info.commit) {
       // Opened by the gutter's mousedown handler; marked as a link so it reads as one.
@@ -222,15 +257,37 @@ class BlameGutterMarker extends GutterMarker {
     }
 
     const author = document.createElement('span');
-    author.className = 'max-w-[8rem] truncate';
+    author.className = `cm-blame-author max-w-[8rem] truncate ${blameAuthorStyle(this.info.hasAuthor).className}`;
     author.textContent = this.info.authorLabel;
 
     const date = document.createElement('span');
-    date.className = 'shrink-0 text-muted-foreground';
+    date.className = `cm-blame-date ${BLAME_DATE_CLASS}`;
     date.textContent = this.info.dateLabel;
 
-    wrapper.append(author, date);
+    wrapper.append(this.avatarDOM(), author, date);
     return wrapper;
+  }
+
+  /**
+   * A member's configured avatar — the same DiceBear identity their presence marker and review
+   * comments show — or, for anyone else, the neutral initial the commit views use.
+   */
+  private avatarDOM(): HTMLElement {
+    const holder = document.createElement('span');
+    holder.setAttribute('aria-hidden', 'true');
+    holder.style.width = `${BLAME_AVATAR_SIZE}px`;
+    holder.style.height = `${BLAME_AVATAR_SIZE}px`;
+    if (this.info.hasAuthor) {
+      holder.className = 'cm-blame-avatar inline-block shrink-0 overflow-hidden rounded-full';
+      blameAvatarCount += 1;
+      // nosemgrep: javascript.browser.security.insecure-document-method.insecure-document-method -- SVG is DiceBear-generated from a fixed first-party style registry, not user HTML
+      holder.innerHTML = buildAvatarSvg(this.info.avatarKey ?? null, this.info.authorLabel, `blame-${blameAvatarCount}`);
+      return holder;
+    }
+    holder.className =
+      'cm-blame-initial flex shrink-0 items-center justify-center rounded-full bg-muted text-[9px] font-semibold uppercase text-muted-foreground';
+    holder.textContent = this.info.authorLabel.trim().charAt(0) || '—';
+    return holder;
   }
 }
 

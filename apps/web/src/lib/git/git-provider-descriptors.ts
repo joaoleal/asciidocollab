@@ -1,8 +1,8 @@
 /**
  * Everything the git connect/import/initialize/rotate forms need to know about one hosting provider,
  * kept in a single per-provider descriptor rather than in parallel maps scattered across the dialogs:
- * its display name, brand mark, URL placeholder, token guide, whether it takes an account username,
- * and how to recognize one of its remote URLs. Adding a provider means adding one descriptor here.
+ * its display name, brand mark, URL placeholder, token guide, which kinds of token it issues (and
+ * which of them need the owner's username), and how to recognize and check one of its remote URLs. Adding a provider means adding one descriptor here.
  *
  * This is the presentation counterpart of the domain's provider strategy (which owns the credential
  * username git authenticates with); the web never imports the domain, so the two agree through the
@@ -18,29 +18,29 @@ export interface GitProviderTokenGuide {
   readonly label: string;
 }
 
-/** The optional account-username field a provider shows next to its token. */
-export interface GitProviderAccountUsernameField {
-  /** The field's visible label. */
+/** One kind of token a provider issues, as offered in the form's "Token type" choice. */
+export interface GitProviderTokenKind {
+  /** The radio's value; also what the forms keep as the selected kind. */
+  readonly value: string;
+  /** The radio's visible label. */
   readonly label: string;
-  /** One sentence under the field saying when to fill it in and when to leave it blank. */
-  readonly hint: string;
+  /** Whether git must sign in with the token owner's username for this kind (asked for, and required). */
+  readonly asksAccountUsername: boolean;
 }
 
-/** The server base URL field a self-hosted provider shows, since its server can live anywhere. */
-export interface GitProviderServerUrlField {
-  /** The field's visible label. */
-  readonly label: string;
-  /** One sentence under the field saying what to enter. */
-  readonly hint: string;
-  /** An example base URL in the provider's own shape. */
-  readonly placeholder: string;
-  /**
-   * Reads the server base out of a typed clone URL, to pre-fill the field.
-   *
-   * @param remoteUrl - The remote URL as typed.
-   * @returns The base URL the clone URL sits under, or null when it is not a clone URL of this shape.
-   */
-  readonly suggestFromRemoteUrl: (remoteUrl: string) => string | null;
+/**
+ * The explicit "which token do you hold" choice for a provider whose tokens sign in differently by
+ * kind — so the form asks a closed question instead of a hint the user must read and act on.
+ */
+export interface GitProviderTokenKinds {
+  /** The radio group's legend. */
+  readonly legend: string;
+  /** Every kind, in the order offered. */
+  readonly kinds: readonly GitProviderTokenKind[];
+  /** The kind selected when the form opens: the one most users hold. */
+  readonly defaultKind: string;
+  /** The label of the username field a kind that asks for one reveals. */
+  readonly accountUsernameLabel: string;
 }
 
 /** A remote URL broken into the two parts provider recognition looks at. */
@@ -65,10 +65,17 @@ export interface GitProviderDescriptor {
   readonly tokenPlaceholder: string;
   /** Where to create that token. */
   readonly tokenGuide: GitProviderTokenGuide;
-  /** The account-username field, or null when git needs no username from the user for this provider. */
-  readonly accountUsername: GitProviderAccountUsernameField | null;
-  /** The server base URL field, or null for a provider whose server is fixed. */
-  readonly serverUrl: GitProviderServerUrlField | null;
+  /** The token-type choice, or null when every token of this provider signs in the same way. */
+  readonly tokenKinds: GitProviderTokenKinds | null;
+  /**
+   * What is wrong with a typed remote URL that cannot work for this provider, checked in the
+   * browser so the user is told beside the field before anything is sent. Only a self-hosted
+   * provider has a shape to check here: its server is read from the URL.
+   *
+   * @param remoteUrl - The remote URL as typed, already trimmed and non-empty.
+   * @returns One sentence saying what a valid URL looks like, or null when this one is fine.
+   */
+  readonly remoteUrlProblem: (remoteUrl: string) => string | null;
   /**
    * One sentence naming what a token and account need for the server to register a push webhook on
    * this provider — shown when live updates fell back to polling for lack of permission.
@@ -108,24 +115,29 @@ function looksLikeDataCenterClonePath(location: RemoteLocation, publicHosts: Rea
   return scmIndex !== -1 && location.segments.length - scmIndex - 1 >= 2;
 }
 
+/** What a Data Center remote URL that is not a clone URL is told. */
+const DATA_CENTER_CLONE_URL_SHAPE =
+  'A Bitbucket Data Center clone URL looks like https://bitbucket.example.com/scm/PROJECT/repo.git — copy it from the repository’s Clone button.';
+
 /**
- * The base a Data Center HTTPS clone URL sits under: everything before its `/scm/<project>/<repo>`
- * tail, with the default port and the user info dropped — the same value the server derives and
- * checks, so a pre-filled field is one the server accepts.
+ * Whether a typed URL is a Data Center HTTPS clone URL — `https://<server>/scm/<project>/<repo>` —
+ * the shape the server reads the Data Center server from (everything before `/scm/`).
  */
-function dataCenterServerUrlFromCloneUrl(remoteUrl: string): string | null {
+function dataCenterCloneUrlProblem(remoteUrl: string): string | null {
   let url: URL;
   try {
-    url = new URL(remoteUrl.trim());
+    url = new URL(remoteUrl);
   } catch {
-    return null;
+    return DATA_CENTER_CLONE_URL_SHAPE;
   }
-  if (url.protocol !== 'https:' || url.hostname === '') return null;
   const segments = url.pathname.split('/').filter((segment) => segment.length > 0);
-  const scmIndex = segments.lastIndexOf('scm');
-  if (scmIndex === -1 || segments.length - scmIndex - 1 !== 2) return null;
-  const contextPath = segments.slice(0, scmIndex).map((segment) => `/${segment}`).join('');
-  return `https://${url.host}${contextPath}`;
+  const isCloneUrl = url.protocol === 'https:' && url.hostname !== '' && segments.length >= 3 && segments.at(-3) === 'scm';
+  return isCloneUrl ? null : DATA_CENTER_CLONE_URL_SHAPE;
+}
+
+/** The check of a provider whose server is fixed: its URL shape is the server's to judge. */
+function noRemoteUrlProblem(): null {
+  return null;
 }
 
 /**
@@ -149,8 +161,8 @@ export const GIT_PROVIDER_DESCRIPTORS: Readonly<Record<GitProvider, GitProviderD
       href: 'https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens',
       label: "GitHub's guide",
     },
-    accountUsername: null,
-    serverUrl: null,
+    tokenKinds: null,
+    remoteUrlProblem: noRemoteUrlProblem,
     webhookPermissionHint:
       'Live updates need admin rights on the repository and a token that can manage its webhooks: a classic token with the admin:repo_hook scope, or a fine-grained token with Webhooks read and write access.',
     publicHost: 'github.com',
@@ -167,8 +179,8 @@ export const GIT_PROVIDER_DESCRIPTORS: Readonly<Record<GitProvider, GitProviderD
       href: 'https://docs.gitlab.com/user/profile/personal_access_tokens/',
       label: "GitLab's guide",
     },
-    accountUsername: null,
-    serverUrl: null,
+    tokenKinds: null,
+    remoteUrlProblem: noRemoteUrlProblem,
     webhookPermissionHint:
       'Live updates need the Maintainer or Owner role on the project and a token with the api scope.',
     publicHost: 'gitlab.com',
@@ -184,10 +196,10 @@ export const GIT_PROVIDER_DESCRIPTORS: Readonly<Record<GitProvider, GitProviderD
       href: 'https://support.atlassian.com/bitbucket-cloud/docs/create-an-api-token/',
       label: "Bitbucket Cloud's guide",
     },
-    accountUsername: null,
-    serverUrl: null,
+    tokenKinds: null,
+    remoteUrlProblem: noRemoteUrlProblem,
     webhookPermissionHint:
-      'Live updates need a repository or workspace access token with the Webhooks read and write permission; API tokens tied to your Atlassian account are not used for webhooks.',
+      'Live updates need admin rights on the repository and a token that can manage its webhooks: an API token with the read:webhook:bitbucket, write:webhook:bitbucket and delete:webhook:bitbucket scopes, or a repository or workspace access token with the Webhooks read and write permission.',
     publicHost: 'bitbucket.org',
     recognizes: onPublicHost('bitbucket.org'),
   },
@@ -201,16 +213,18 @@ export const GIT_PROVIDER_DESCRIPTORS: Readonly<Record<GitProvider, GitProviderD
       href: 'https://confluence.atlassian.com/bitbucketserver/http-access-tokens-939515499.html',
       label: "Bitbucket Data Center's guide",
     },
-    accountUsername: {
-      label: 'Account username',
-      hint: 'Your Bitbucket username, for a personal HTTP access token. Leave blank for a project or repository token.',
+    tokenKinds: {
+      legend: 'Token type',
+      kinds: [
+        { value: 'personal', label: 'Personal token (mine)', asksAccountUsername: true },
+        { value: 'project', label: 'Project or repository token', asksAccountUsername: false },
+      ],
+      // Anyone can create a personal HTTP access token; project and repository tokens need admin
+      // rights on that project or repository, so most people connecting hold a personal one.
+      defaultKind: 'personal',
+      accountUsernameLabel: 'Your Bitbucket username',
     },
-    serverUrl: {
-      label: 'Data Center server URL',
-      hint: 'The HTTPS address of your Bitbucket server, including any context path. The repository URL must sit under it.',
-      placeholder: 'https://bitbucket.example.com',
-      suggestFromRemoteUrl: dataCenterServerUrlFromCloneUrl,
-    },
+    remoteUrlProblem: dataCenterCloneUrlProblem,
     webhookPermissionHint: 'Live updates need an HTTP access token with repository admin permission.',
     publicHost: null,
     recognizes: looksLikeDataCenterClonePath,
@@ -252,43 +266,59 @@ export function detectGitProviderFromRemoteUrl(remoteUrl: string): GitProvider |
   return matches.length === 1 && only !== undefined ? only.provider : null;
 }
 
+/** Whether the selected token kind of a provider makes git sign in with the owner's username. */
+function kindAsksAccountUsername(provider: GitProvider, tokenKind: string): boolean {
+  return GIT_PROVIDER_DESCRIPTORS[provider].tokenKinds?.kinds.find((kind) => kind.value === tokenKind)?.asksAccountUsername ?? false;
+}
+
 /**
- * The account username to send for a provider: the trimmed value when the provider takes one and it
- * is not blank, otherwise nothing — so a value typed before switching to a provider that takes no
- * username is never sent.
+ * The token kind a form starts on for a provider, or the empty string for a provider with no choice.
  *
  * @param provider - The selected provider.
+ * @returns The provider's default token kind.
+ */
+export function defaultTokenKind(provider: GitProvider): string {
+  return GIT_PROVIDER_DESCRIPTORS[provider].tokenKinds?.defaultKind ?? '';
+}
+
+/**
+ * The account username to send: the trimmed value when the selected token kind signs in as its owner
+ * and it is not blank, otherwise nothing — so a value typed before switching to another token kind or
+ * provider is never sent.
+ *
+ * @param provider - The selected provider.
+ * @param tokenKind - The selected token kind (ignored for a provider with no choice).
  * @param accountUsername - The username field's value.
  * @returns The username to send, or undefined to leave it out of the request.
  */
-export function normalizedAccountUsername(provider: GitProvider, accountUsername: string): string | undefined {
-  if (GIT_PROVIDER_DESCRIPTORS[provider].accountUsername === null) return undefined;
+export function normalizedAccountUsername(provider: GitProvider, tokenKind: string, accountUsername: string): string | undefined {
+  if (!kindAsksAccountUsername(provider, tokenKind)) return undefined;
   const trimmed = accountUsername.trim();
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
 /**
- * The server base URL to send for a provider: the trimmed value when the provider names its server
- * and it is not blank, otherwise nothing — so a value typed before switching providers is never sent.
+ * Whether the form still lacks a username the selected token kind requires — a personal Data Center
+ * token cannot sign in without its owner's name, so neither the check nor the submit may run yet.
  *
  * @param provider - The selected provider.
- * @param serverUrl - The server URL field's value.
- * @returns The URL to send, or undefined to leave it out of the request.
+ * @param tokenKind - The selected token kind.
+ * @param accountUsername - The username field's value.
+ * @returns True when a required username is blank.
  */
-export function normalizedServerUrl(provider: GitProvider, serverUrl: string): string | undefined {
-  if (GIT_PROVIDER_DESCRIPTORS[provider].serverUrl === null) return undefined;
-  const trimmed = serverUrl.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
+export function accountUsernameMissing(provider: GitProvider, tokenKind: string, accountUsername: string): boolean {
+  return kindAsksAccountUsername(provider, tokenKind) && accountUsername.trim().length === 0;
 }
 
 /**
- * The server base URL a typed clone URL implies for a provider that names its server, used to
- * pre-fill the field until the user edits it.
+ * What is wrong with a typed remote URL for a provider, if anything the browser can tell.
  *
  * @param provider - The selected provider.
  * @param remoteUrl - The remote URL as typed.
- * @returns The implied server base URL, or null when the provider names none or the URL implies none.
+ * @returns One sentence describing a valid URL, or null when the URL is empty or fine.
  */
-export function serverUrlSuggestedByRemoteUrl(provider: GitProvider, remoteUrl: string): string | null {
-  return GIT_PROVIDER_DESCRIPTORS[provider].serverUrl?.suggestFromRemoteUrl(remoteUrl) ?? null;
+export function remoteUrlProblem(provider: GitProvider, remoteUrl: string): string | null {
+  const trimmed = remoteUrl.trim();
+  if (trimmed.length === 0) return null;
+  return GIT_PROVIDER_DESCRIPTORS[provider].remoteUrlProblem(trimmed);
 }

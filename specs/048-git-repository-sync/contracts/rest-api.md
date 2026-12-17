@@ -28,12 +28,13 @@ credential, remote-branches). It is stored beside the encrypted token (plaintext
 secret, but it is redacted from request logs) and replaced, never merged, by a credential rotation.
 A value over the limit or containing control characters is refused with `400`/`422` validation.
 
-`serverUrl` (≤ 2048 chars) is **required for `bitbucket-datacenter`** on connect, initialize,
-import and remote-branches, and ignored for every other provider. It is the Data Center server base
-`https://host[:port][/context]`. The `remoteUrl` must be `<serverUrl>/scm/<PROJECT>/<repo>[.git]`
-under that exact host, port and context. A missing, non-HTTPS or mismatched value, or one with user
-info, query, fragment, percent-encoding or dot segments, is refused with `400`. It is stored with the
-credential, kept unchanged by a rotation (the credential body takes none), and named back read-only
+No request body carries a server URL. For `bitbucket-datacenter` the server is **derived from
+`remoteUrl`**: everything before its `/scm/<PROJECT>/<repo>[.git]` tail
+(`https://host[:port][/context]`). A Data Center `remoteUrl` that is not HTTPS, has no
+`/scm/<PROJECT>/<repo>` tail, or carries user info, query, fragment, percent-encoding or dot segments
+is refused with `400` ("A Bitbucket Data Center repository URL must look like
+https://<server>/scm/<PROJECT>/<repository>.git"); a `serverUrl` field sent anyway is ignored. The
+derived server is stored with the credential, kept unchanged by a rotation, and named back read-only
 by `GET …/git/status` as `serverUrl`. The worker contacts that server without it being on the egress
 allowlist, unless the administrator disabled this (`ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS`), with
 three extra refusals, all `422`:
@@ -50,16 +51,17 @@ The same codes are a queued import, initialize, pull, push or fetch's `errorCode
 
 | Method & path | Body | Success | Errors |
 |---|---|---|---|
-| `POST /projects/:projectId/git/connect` | `{ provider, remoteUrl, token, accountUsername?, serverUrl?, branch? }` | `200 { repository }` | 403 role, 401 auth-to-remote, 409 already-connected, 422 validation |
-| `POST /projects/:projectId/git/initialize` | `{ provider, remoteUrl, token, accountUsername?, serverUrl?, branch? }` | `202 { operationId }` (initial commit+push) | 403, 409 remote-not-empty, 401, 429 |
+| `POST /projects/:projectId/git/connect` | `{ provider, remoteUrl, token, accountUsername?, branch? }` | `201 { repository }` — links the project to `branch` (default: the remote's own default branch, `main` for an empty remote) by giving it a working tree on that branch. Nothing is pushed and no project file is changed: whatever differs from the branch reads as changes to commit and push, and a branch the remote lacks starts unborn and is created by the first push | 403 role, 401 auth-to-remote, 409 already-connected, 422 validation |
+| `POST /projects/:projectId/git/initialize` | `{ provider, remoteUrl, token, accountUsername?, branch? }` | `202 { operationId }` (initial commit+push) | 403, 409 remote-not-empty, 401, 429 |
 | `POST /projects/:projectId/git/disconnect` | `{ }` | `200 { ok: true }` (files kept, credential deleted) | 403, 404 not-connected, 429 |
 | `PUT  /projects/:projectId/git/credential` | `{ token, accountUsername? }` | `200 { tokenHint }` (the new token is checked against the remote first, with the connected provider's username) | 403, 401, 429 |
 | `POST /projects/:projectId/git/oauth/:provider/start` | `{ remoteUrl, branch? }` | `200 { authorizeUrl }` — its `scope` is the provider's configured `..._SCOPES`, which by default include webhook management so the connection gets live updates (`repo` · `read_repository write_repository api` · `repository repository:write webhook`) | 400 for a provider without guided OAuth — including `bitbucket-datacenter`, whose OAuth tokens Atlassian documents for REST only, not git over HTTPS |
 
 ## Import into a NEW project (any authenticated user → becomes OWNER)
 
-| `POST /git/import` | `{ provider, remoteUrl, token, accountUsername?, serverUrl?, branch? }` | `202 { operationId, projectId }` | 401 auth, 409 import-already-in-progress, 422, 429 |
-| `POST /git/remote-branches` | `{ provider, remoteUrl, token, accountUsername?, serverUrl? }` — `provider` is **required**, because it decides the username git signs in with | `200 { defaultBranch, branches[] }` (a pre-submit credential check; nothing stored) | 401 `authentication_failed`; 422 `remote_access_denied` / `remote_repository_not_found` / `remote_host_not_allowed` / `remote_address_not_permitted` / `not_bitbucket_datacenter_server` / `datacenter_servers_disabled` / `repository_unreachable` (also an untrusted TLS certificate); 429 |
+| `GET /git/providers` | — | `200 { providers: [{ provider, available, reason }] }`, one entry per provider in `GIT_PROVIDERS` order, so a form can offer only providers that can work before anything is typed. `reason` is null, or for `bitbucket-datacenter` with `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled` (read by the API too): `datacenter_servers_disabled` (`available: false`) when `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` holds no host beyond the hosted providers', otherwise `datacenter_approved_servers_only` (`available: true`). Never names a host | 401 unauthenticated |
+| `POST /git/import` | `{ provider, remoteUrl, token, accountUsername?, branch? }` | `202 { operationId, projectId }` | 401 auth, 409 import-already-in-progress, 422, 429 |
+| `POST /git/remote-branches` | `{ provider, remoteUrl, token, accountUsername? }` — `provider` is **required**, because it decides the username git signs in with | `200 { defaultBranch, branches[] }` (a pre-submit credential check; nothing stored) | 401 `authentication_failed`; 422 `remote_access_denied` / `remote_repository_not_found` / `remote_host_not_allowed` / `remote_address_not_permitted` / `not_bitbucket_datacenter_server` / `datacenter_servers_disabled` / `repository_unreachable` (also an untrusted TLS certificate); 429 |
 
 ## Status, tree decoration, history, diff (VIEWER+)
 
@@ -83,7 +85,7 @@ if a content-changing op (import/pull/checkout) is active (see internal-collab.m
 
 | `POST /projects/:projectId/git/stage` | `{ paths[] }` | `200 { staged[] }` | 403, 409 op-in-progress |
 | `POST /projects/:projectId/git/unstage` | `{ paths[] }` | `200 { staged[] }` | 403, 409 op-in-progress |
-| `POST /projects/:projectId/git/commit` | `{ message }` (commits **staged only**; author = current user) | `200 { commit }` | 403, 409 op-in-progress, 409 nothing-staged, 422 empty-message, 409 live-flush-failed→abort |
+| `POST /projects/:projectId/git/commit` | `{ message }` (commits **staged only**; author = current user) | `200 { commit }` | 403, 409 op-in-progress, 409 nothing-staged, 422 empty-message, 409 live-flush-failed→abort, 422 `commit_hook_rejected` with `details.hookMessage` (the refusing hook's first output line, control characters removed, ≤ 200 chars), 500 `git_command_failed` |
 | `POST /projects/:projectId/git/push` | `{ }` | `202 { operationId }` | 403, 409 non-fast-forward (pull first), 401 |
 | `POST /projects/:projectId/git/discard` | `{ paths[] }` \| restore `{ path, commit }` | `200 { ok }` | 403, 409 op-in-progress |
 | `POST /projects/:projectId/git/amend` | `{ message? }` (unpushed only) | `200 { commit }` | 403, 409 op-in-progress, 409 already-pushed |

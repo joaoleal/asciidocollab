@@ -9,6 +9,7 @@
  * single flagged retry (see `BranchSwitchDialog`) acknowledges them together, exactly like
  * `PullConfirmForm` retries the pull.
  */
+import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readBranchSwitchConfirmCodes, type BranchDto } from '@asciidocollab/shared';
 import { describeCheckoutFailure } from '@/components/git/branch-switch-dialog';
@@ -159,6 +160,8 @@ export function useBranches(projectId: string, onSucceeded: () => void, onPaused
   }, [load]);
 
   const refetch = useCallback(() => load(() => true), [load]);
+  // Someone else's branch switch changes the current branch, and may bring branches with it.
+  useFileTreeEvents(projectId, { onTreeChanged: () => void refetch() });
 
   const createBranch = useCallback(
     async (name: string) => {

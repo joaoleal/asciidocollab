@@ -21,11 +21,14 @@ export class GitWorkerTransportError extends Error {
 
 /**
  * The worker's own response envelope, reflected as-is: a domain success carries `data`; a domain
- * refusal carries the domain error's stable `name` (plus `path` for a `LiveContentFlushFailedError`).
+ * refusal carries the domain error's stable `name` (plus `path` for a `LiveContentFlushFailedError`,
+ * and `hookMessage` — the hook's sanitized first output line — for a `CommitHookRejectedError`).
  * This is NOT thrown — a domain refusal is a normal outcome the caller inspects via `.ok`. Contrast
  * with {@link GitWorkerTransportError}, which IS thrown, for a transport-level failure.
  */
-export type GitWorkerResult<T> = { ok: true; data: T } | { ok: false; error: string; path?: string };
+export type GitWorkerResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string; path?: string; hookMessage?: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -54,7 +57,10 @@ export function parseEnvelope<T>(body: unknown): GitWorkerResult<T> {
   if (typeof body.error !== 'string') {
     throw new GitWorkerTransportError('git-worker response was not a recognised envelope');
   }
-  const result: GitWorkerResult<T> = { ok: false, error: body.error };
-  if (typeof body.path === 'string') return { ...result, path: body.path };
-  return result;
+  return {
+    ok: false,
+    error: body.error,
+    ...(typeof body.path === 'string' ? { path: body.path } : {}),
+    ...(typeof body.hookMessage === 'string' ? { hookMessage: body.hookMessage } : {}),
+  };
 }

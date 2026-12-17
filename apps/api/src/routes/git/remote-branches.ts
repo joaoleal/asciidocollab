@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
-import { GIT_ACCOUNT_USERNAME_MAX_LENGTH, GIT_SERVER_URL_MAX_LENGTH, GIT_PROVIDERS, type RemoteBranchListDto } from '@asciidocollab/shared';
+import { GIT_ACCOUNT_USERNAME_MAX_LENGTH, GIT_PROVIDERS, type RemoteBranchListDto } from '@asciidocollab/shared';
 import { sendGitErrorResponse, sendGitWorkerUnavailableResponse } from '../../lib/git-error-response';
 
 /** Body accepted by `POST /api/git/remote-branches`. */
@@ -13,11 +13,6 @@ interface GitRemoteBranchesBody {
   token: string;
   /** The account username a Bitbucket Data Center personal token belongs to. Never echoed back or logged. */
   accountUsername?: string;
-  /**
-   * The Bitbucket Data Center server base URL the remote lives under (`https://host[/context]`);
-   * required for `bitbucket-datacenter`, ignored for every other provider.
-   */
-  serverUrl?: string;
 }
 
 /**
@@ -64,13 +59,12 @@ export async function gitRemoteBranchesRoutes(app: FastifyInstance): Promise<voi
             remoteUrl: { type: 'string', minLength: 1 },
             token: { type: 'string', minLength: 1 },
             accountUsername: { type: 'string', maxLength: GIT_ACCOUNT_USERNAME_MAX_LENGTH },
-            serverUrl: { type: 'string', minLength: 1, maxLength: GIT_SERVER_URL_MAX_LENGTH },
           },
         },
       },
     },
     async (request, reply) => {
-      const { provider, remoteUrl, token, accountUsername, serverUrl } = request.body;
+      const { provider, remoteUrl, token, accountUsername } = request.body;
       if (!VALID_REMOTE_URL_PATTERN.test(remoteUrl)) {
         return sendGitErrorResponse(reply, 'ValidationError');
       }
@@ -82,7 +76,6 @@ export async function gitRemoteBranchesRoutes(app: FastifyInstance): Promise<voi
           remoteUrl,
           token,
           ...(accountUsername === undefined ? {} : { accountUsername }),
-          ...(serverUrl === undefined ? {} : { serverUrl }),
         });
       } catch (error) {
         if (error instanceof GitWorkerTransportError) {

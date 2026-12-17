@@ -13,10 +13,6 @@ import { requireGitRole } from './git-role-guard';
 import { HistoryCommit } from './get-history';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
-// Referenced only from this file's own JSDoc @link tag (never thrown directly here) — raised inside
-// GitCommandRunner.previewPush; kept imported so the link resolves to a real symbol.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { GitCommandFailedError } from '../../errors/git/git-command-failed';
 
 /** Everything `PreviewPushUseCase.execute` needs to preview what pushing a project's current branch would send out. */
 export interface PreviewPushInput {

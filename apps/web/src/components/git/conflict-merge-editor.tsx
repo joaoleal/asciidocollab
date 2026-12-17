@@ -19,14 +19,35 @@
  * On save, the result pane's text becomes the caller's `mergedContent`; this component never calls
  * `resolve` itself, so the panel decides what resolution that content is saved under.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowRight,
+  ArrowRightLeft,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+  Save,
+  type LucideIcon,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { GitDialogError } from '@/components/git/git-dialog-error';
+import {
+  drawConnectorGutter,
+  MergeConnectorGutter,
+  type ConnectorHunk,
+  type ConnectorRegion,
+} from '@/components/git/merge-connector-gutter';
+import { DEFAULT_CONFLICT_SIDE_LABELS, type ConflictSideLabels } from '@/lib/git/conflict-side-labels';
+import { createFrameScheduler } from '@/lib/codemirror/merge-connectors';
 import { getConflictStages } from '@/lib/api/git';
 import { computeThreeWayMerge, nextConflictIndex, type ThreeWayMerge } from '@/lib/git/three-way-merge';
+import { createWordDiffMemo } from '@/lib/git/word-diff';
 import { fileHighlightingExtensions, loadFileLanguage } from '@/lib/codemirror/file-language';
 import {
   alignmentSegments,
@@ -34,6 +55,7 @@ import {
   getActiveHunk,
   getMergeHunks,
   mergeResultExtension,
+  mergeTone,
   mergeSideExtension,
   setActiveHunkEffect,
   setSideHunksEffect,
@@ -44,21 +66,21 @@ import {
 import { syncMergeScroll } from '@/lib/codemirror/merge-scroll-sync';
 import type { ConflictStagesDto } from '@asciidocollab/shared';
 
-/** Pane name used when the caller has no branch-specific label for "ours". */
-const DEFAULT_OURS_LABEL = 'Ours (current)';
-/** Pane name used when the caller has no branch-specific label for "theirs". */
-const DEFAULT_THEIRS_LABEL = 'Theirs (incoming)';
-
 /** Props for {@link ConflictMergeEditor}. */
 export interface ConflictMergeEditorProperties {
   /** The project the conflicting file belongs to. */
   projectId: string;
   /** The conflicting file's project-relative path; its extension picks the syntax highlighting. */
   path: string;
-  /** Heading for the left ("ours") pane, e.g. the local branch name. */
-  oursLabel?: string;
-  /** Heading for the right ("theirs") pane, e.g. the incoming branch name. */
-  theirsLabel?: string;
+  /** Whose version each side pane holds; git's own names when omitted. */
+  sideLabels?: ConflictSideLabels;
+  /**
+   * Told whenever the result starts or stops differing from what the merge produced, so the caller
+   * can warn before throwing unsaved work away.
+   *
+   * @param dirty - Whether there is unsaved work.
+   */
+  onDirtyChange?: (dirty: boolean) => void;
   /**
    * Called with the result pane's full text once Save is clicked (and, with conflicts still
    * unresolved, confirmed).
@@ -127,14 +149,99 @@ function paneExtensions(path: string, language: Compartment, ariaLabel: string):
 
 const READ_ONLY: Extension = [EditorState.readOnly.of(true), EditorView.editable.of(false)];
 
-/** The toolbar's per-conflict actions, in display order. */
-const TOOLBAR_ACTIONS: ReadonlyArray<{ action: ResolverAction; label: string; title: string }> = [
-  { action: 'ours', label: 'Accept left', title: 'Replace the conflict with the left version' },
-  { action: 'theirs', label: 'Accept right', title: 'Replace the conflict with the right version' },
-  { action: 'ours-then-theirs', label: 'Left then right', title: 'Keep both versions, left first' },
-  { action: 'theirs-then-ours', label: 'Right then left', title: 'Keep both versions, right first' },
-  { action: 'ignore', label: 'Ignore', title: 'Keep the result as it is and mark the conflict resolved' },
+/** Which toolbar labels collapse to their icon first as the toolbar narrows. */
+type ToolbarLabelPriority = 'primary' | 'secondary';
+
+/**
+ * Container-query classes (on the toolbar's own width, not the viewport's) that hide a label but keep
+ * it as the button's accessible name, and drop the icon's gap once it stands alone. Below the wider
+ * breakpoint the secondary actions show only their icon; below the narrower one, every action does.
+ * The tooltip still says what each one does. Full class strings, so Tailwind's scanner finds them.
+ */
+const TOOLBAR_LABEL_CLASSES: Readonly<Record<ToolbarLabelPriority, { label: string; icon: string }>> = {
+  secondary: { label: '@max-[68rem]:sr-only', icon: 'mr-1 h-3.5 w-3.5 @max-[68rem]:mr-0' },
+  primary: { label: '@max-[50rem]:sr-only', icon: 'mr-1 h-3.5 w-3.5 @max-[50rem]:mr-0' },
+};
+
+/** One toolbar action: what it does, its icon, and its label and tooltip for the given side names. */
+interface ToolbarAction {
+  action: ResolverAction;
+  icon: LucideIcon;
+  /** Secondary labels give way to their icon first when the toolbar is narrow; primary ones last. */
+  priority: ToolbarLabelPriority;
+  label: (labels: ConflictSideLabels) => string;
+  title: (labels: ConflictSideLabels) => string;
+}
+
+/**
+ * The toolbar's per-conflict actions, in display order. Side actions say which pane they take from
+ * by its own short name, and the tooltip names the pane in full with where it sits; the arrow points
+ * from that pane into the result, like the gutter arrows.
+ */
+const TOOLBAR_ACTIONS: readonly ToolbarAction[] = [
+  {
+    action: 'ours',
+    priority: 'primary',
+    icon: ArrowRight,
+    label: (labels) => `Use ${labels.oursShort}`,
+    title: (labels) => `Replace the conflict with ${labels.ours} (left pane)`,
+  },
+  {
+    action: 'theirs',
+    priority: 'primary',
+    icon: ArrowLeft,
+    label: (labels) => `Use ${labels.theirsShort}`,
+    title: (labels) => `Replace the conflict with ${labels.theirs} (right pane)`,
+  },
+  {
+    action: 'ours-then-theirs',
+    priority: 'secondary',
+    icon: ArrowRightLeft,
+    label: (labels) => `Both, ${labels.oursShort} first`,
+    title: (labels) => `Keep both versions: ${labels.ours} (left pane), then ${labels.theirs} (right pane)`,
+  },
+  {
+    action: 'theirs-then-ours',
+    priority: 'secondary',
+    icon: ArrowLeftRight,
+    label: (labels) => `Both, ${labels.theirsShort} first`,
+    title: (labels) => `Keep both versions: ${labels.theirs} (right pane), then ${labels.ours} (left pane)`,
+  },
+  {
+    action: 'reset',
+    priority: 'secondary',
+    icon: RotateCcw,
+    label: () => 'Reset',
+    title: () => 'Put back the text the conflict started with and mark it unresolved again',
+  },
+  {
+    action: 'mark-resolved',
+    priority: 'primary',
+    icon: Check,
+    label: () => 'Mark resolved',
+    title: () => "Keep the result's text for the conflict as it is (edit it first if you like) and mark it resolved",
+  },
 ];
+
+/** Compact sizing shared by the toolbar's buttons, so the whole row fits beside the file list. */
+const TOOLBAR_BUTTON = 'h-8 px-2 text-xs';
+
+/** The regions the gutters draw, read from the result pane's state. */
+function readConnectors(state: EditorState): ConnectorHunk[] {
+  const active = getActiveHunk(state);
+  return getMergeHunks(state).map((hunk, index) => ({
+    index,
+    conflictNumber: hunk.conflictNumber,
+    tone: mergeTone(hunk.conflictNumber),
+    active: index === active,
+    unresolved: !hunk.resolved,
+  }));
+}
+
+/** A cheap identity for a connector list, so an unchanged one does not re-render the gutters. */
+function connectorsKey(connectors: readonly ConnectorHunk[]): string {
+  return connectors.map((hunk) => `${hunk.tone ?? '-'}${hunk.active ? 'a' : ''}${hunk.unresolved ? 'u' : ''}`).join(',');
+}
 
 /** The three mounted panes, kept together so actions and navigation can reach any of them. */
 interface Panes {
@@ -149,88 +256,165 @@ interface ThreePaneResolverProperties {
   merge: ThreeWayMerge;
   ours: string;
   theirs: string;
-  oursLabel: string;
-  theirsLabel: string;
+  labels: ConflictSideLabels;
+  onDirtyChange?: (dirty: boolean) => void;
   onSave: (mergedContent: string) => void | Promise<void>;
   onCancel: () => void;
 }
 
-function ThreePaneResolver({ path, merge, ours, theirs, oursLabel, theirsLabel, onSave, onCancel }: ThreePaneResolverProperties) {
+function ThreePaneResolver({ path, merge, ours, theirs, labels, onDirtyChange, onSave, onCancel }: ThreePaneResolverProperties) {
   const oursReference = useRef<HTMLDivElement>(null);
   const resultReference = useRef<HTMLDivElement>(null);
   const theirsReference = useRef<HTMLDivElement>(null);
+  const leftGutterReference = useRef<HTMLDivElement>(null);
+  const rightGutterReference = useRef<HTMLDivElement>(null);
+  const gridReference = useRef<HTMLDivElement>(null);
   const panesReference = useRef<Panes | null>(null);
+  const scheduleReference = useRef<() => void>(() => undefined);
+  const dirtyReference = useRef(false);
+  const onDirtyChangeReference = useRef(onDirtyChange);
+  onDirtyChangeReference.current = onDirtyChange;
   const [status, setStatus] = useState<ResolverStatus>(EMPTY_STATUS);
+  const [connectors, setConnectors] = useState<ConnectorHunk[]>([]);
   const [saving, setSaving] = useState(false);
   const [confirmingUnresolved, setConfirmingUnresolved] = useState(false);
 
   useEffect(() => {
     if (!oursReference.current || !resultReference.current || !theirsReference.current) return;
     const language = new Compartment();
+    let panes: Panes | null = null;
+
+    // Every trigger in a frame (three panes scrolling together, a resize, an edit) costs one redraw,
+    // and none can fire once the resolver is gone.
+    const scheduler = createFrameScheduler(() => {
+      if (!panes) return;
+      const { ours: oursPane, result, theirs: theirsPane } = panes;
+      const hunks = getMergeHunks(result.state);
+      const region = (pick: (hunk: (typeof hunks)[number]) => ConnectorRegion) => (index: number) => {
+        const hunk = hunks[index];
+        return hunk ? pick(hunk) : undefined;
+      };
+      if (leftGutterReference.current) {
+        drawConnectorGutter(leftGutterReference.current, 'left', oursPane, result, region((hunk) => ({ left: hunk.ours, right: hunk })));
+      }
+      if (rightGutterReference.current) {
+        drawConnectorGutter(rightGutterReference.current, 'right', result, theirsPane, region((hunk) => ({ left: hunk, right: hunk.theirs })));
+      }
+    }, globalThis);
+    scheduleReference.current = () => scheduler.schedule();
+    const redrawOnLayout = EditorView.updateListener.of((update) => {
+      if (update.docChanged || update.geometryChanged || update.viewportChanged || update.heightChanged) scheduler.schedule();
+    });
+
     const oursView = new EditorView({
       parent: oursReference.current,
       state: EditorState.create({
         doc: ours,
-        extensions: [paneExtensions(path, language, `${oursLabel} (ours, read-only)`), READ_ONLY, mergeSideExtension()],
+        extensions: [
+          paneExtensions(path, language, `${labels.ours} — left pane, read-only`),
+          READ_ONLY,
+          mergeSideExtension(),
+          redrawOnLayout,
+        ],
       }),
     });
     const theirsView = new EditorView({
       parent: theirsReference.current,
       state: EditorState.create({
         doc: theirs,
-        extensions: [paneExtensions(path, language, `${theirsLabel} (theirs, read-only)`), READ_ONLY, mergeSideExtension()],
+        extensions: [
+          paneExtensions(path, language, `${labels.theirs} — right pane, read-only`),
+          READ_ONLY,
+          mergeSideExtension(),
+          redrawOnLayout,
+        ],
       }),
     });
+    const initialUnresolved = merge.hunks.filter((hunk) => hunk.kind === 'conflict').length;
+    // One memo per side pane: a keystroke re-diffs only the region it edits, not all of them.
+    const oursWords = createWordDiffMemo();
+    const theirsWords = createWordDiffMemo();
     const pushToSides = (state: EditorState) => {
-      oursView.dispatch({ effects: setSideHunksEffect.of(sideHunksFor(state, 'ours')) });
-      theirsView.dispatch({ effects: setSideHunksEffect.of(sideHunksFor(state, 'theirs')) });
+      oursView.dispatch({ effects: setSideHunksEffect.of(sideHunksFor(state, 'ours', oursWords)) });
+      theirsView.dispatch({ effects: setSideHunksEffect.of(sideHunksFor(state, 'theirs', theirsWords)) });
       setStatus(readStatus(state));
+      const next = readConnectors(state);
+      setConnectors((current) => (connectorsKey(current) === connectorsKey(next) ? current : next));
+      const dirty = state.doc.toString() !== merge.result || unresolvedConflictCount(state) !== initialUnresolved;
+      if (dirty !== dirtyReference.current) {
+        dirtyReference.current = dirty;
+        onDirtyChangeReference.current?.(dirty);
+      }
+      scheduler.schedule();
     };
     const resultView = new EditorView({
       parent: resultReference.current,
       state: EditorState.create({
         doc: merge.result,
         extensions: [
-          paneExtensions(path, language, 'Result (editable)'),
+          paneExtensions(path, language, 'Result — middle pane, editable'),
           history(),
           keymap.of([...defaultKeymap, ...historyKeymap]),
           highlightActiveLine(),
           mergeResultExtension(merge.hunks),
+          redrawOnLayout,
           EditorView.updateListener.of((update) => {
             if (update.transactions.length > 0) pushToSides(update.state);
           }),
         ],
       }),
     });
+    panes = { ours: oursView, result: resultView, theirs: theirsView };
+    panesReference.current = panes;
     pushToSides(resultView.state);
-    panesReference.current = { ours: oursView, result: resultView, theirs: theirsView };
 
     const stopScrollSync = syncMergeScroll(resultView, [
       { view: oursView, segments: () => alignmentSegments(resultView.state, oursView.state.doc, 'ours') },
       { view: theirsView, segments: () => alignmentSegments(resultView.state, theirsView.state.doc, 'theirs') },
     ]);
+    const views = [oursView, resultView, theirsView];
+    const redraw = () => scheduler.schedule();
+    for (const view of views) view.scrollDOM.addEventListener('scroll', redraw, { passive: true });
+    const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(redraw) : null;
+    if (gridReference.current) resizeObserver?.observe(gridReference.current);
 
     let mounted = true;
     void loadFileLanguage(path).then((support) => {
       if (!mounted) return;
-      for (const view of [oursView, resultView, theirsView]) view.dispatch({ effects: language.reconfigure(support) });
+      for (const view of views) view.dispatch({ effects: language.reconfigure(support) });
     });
 
     return () => {
       mounted = false;
+      scheduler.cancel();
+      scheduleReference.current = () => undefined;
+      resizeObserver?.disconnect();
+      for (const view of views) view.scrollDOM.removeEventListener('scroll', redraw);
       stopScrollSync();
       panesReference.current = null;
-      for (const view of [oursView, resultView, theirsView]) view.destroy();
+      panes = null;
+      for (const view of views) view.destroy();
     };
-  }, [path, merge, ours, theirs, oursLabel, theirsLabel]);
+  }, [path, merge, ours, theirs, labels.ours, labels.theirs]);
 
-  const runAction = useCallback((action: ResolverAction) => {
+  // New ribbons and arrows (a conflict decided, the active one moved) are positioned on the next frame.
+  useLayoutEffect(() => {
+    scheduleReference.current();
+  }, [connectors]);
+
+  const runAction = useCallback((action: ResolverAction, index?: number) => {
     const result = panesReference.current?.result;
     if (!result) return;
-    const active = getActiveHunk(result.state);
-    if (active === null) return;
-    result.dispatch(applyHunkAction(result.state, active, action));
+    const target = index ?? getActiveHunk(result.state);
+    if (target === null) return;
+    result.dispatch(applyHunkAction(result.state, target, action));
     setConfirmingUnresolved(false);
+  }, []);
+
+  const activate = useCallback((index: number) => {
+    const result = panesReference.current?.result;
+    if (!result) return;
+    result.dispatch({ effects: setActiveHunkEffect.of(index) });
   }, []);
 
   const navigate = useCallback((direction: 1 | -1) => {
@@ -252,10 +436,10 @@ function ThreePaneResolver({ path, merge, ours, theirs, oursLabel, theirsLabel, 
     try {
       await onSave(result.state.doc.toString());
     } catch {
-      // The parent surfaces a resolve failure as a per-file message beside this editor, so there is
-      // nothing to display here — the editor only needs to re-enable its controls (via `finally`
-      // below) so the author can retry or adjust the merge. Awaiting still matters: it keeps the
-      // Save button disabled until the resolve network call settles, whether it succeeds or fails.
+      // The parent surfaces a resolve failure in its error region, so there is nothing to display
+      // here — the editor only needs to re-enable its controls (via `finally` below) so the author
+      // can retry or adjust the merge. Awaiting still matters: it keeps the Save button disabled until
+      // the resolve network call settles, whether it succeeds or fails.
     } finally {
       setSaving(false);
     }
@@ -275,71 +459,106 @@ function ThreePaneResolver({ path, merge, ours, theirs, oursLabel, theirsLabel, 
 
   return (
     // Fills whatever height the panel gives it; only the panes scroll, inside themselves.
-    <div className="mt-2 flex min-h-0 flex-1 flex-col gap-2 rounded-md border p-2">
-      <div
-        role="toolbar"
-        aria-label="Conflict resolution"
-        className="flex flex-wrap items-center gap-2 border-b pb-2 text-sm"
-      >
-        <span className="font-medium" aria-live="polite">
-          {remainingText(status)}
-        </span>
-        {status.activeConflictNumber !== null && (
-          <span className="text-muted-foreground">
-            Conflict {status.activeConflictNumber} of {status.conflictTotal}
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
+      {/* The toolbar's labels collapse on its own width, which is what the panel's layout decides. */}
+      <div className="@container">
+        <div
+          role="toolbar"
+          aria-label="Conflict resolution"
+          className="flex flex-wrap items-center gap-1 rounded-md border bg-muted/40 p-1 text-sm"
+        >
+          <span className="px-1 text-xs font-medium" aria-live="polite">
+            {remainingText(status)}
           </span>
-        )}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-label="Previous conflict"
-          title="Previous unresolved conflict"
-          disabled={status.unresolved === 0}
-          onClick={() => navigate(-1)}
-        >
-          <ChevronUp className="h-4 w-4" aria-hidden="true" />
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-label="Next conflict"
-          title="Next unresolved conflict"
-          disabled={status.unresolved === 0}
-          onClick={() => navigate(1)}
-        >
-          <ChevronDown className="h-4 w-4" aria-hidden="true" />
-        </Button>
-        <span className="mx-1 h-5 w-px bg-border" aria-hidden="true" />
-        {TOOLBAR_ACTIONS.map(({ action, label, title }) => (
+          <span className="mx-0.5 h-5 w-px bg-border" aria-hidden="true" />
+          {/* The counter between the arrows labels them, the way a find bar's "3 of 12" does. */}
           <Button
-            key={action}
             type="button"
-            variant="ghost"
+            variant="outline"
             size="sm"
-            title={title}
-            disabled={actionsDisabled}
-            onClick={() => runAction(action)}
+            className="h-8 w-8 px-0"
+            aria-label="Previous conflict"
+            title="Previous unresolved conflict"
+            disabled={status.unresolved === 0}
+            onClick={() => navigate(-1)}
           >
-            {label}
+            <ChevronUp className="h-4 w-4" aria-hidden="true" />
           </Button>
-        ))}
+          <span className="min-w-[6.5rem] text-center text-xs tabular-nums text-muted-foreground">
+            {status.activeConflictNumber === null
+              ? `${plural(status.conflictTotal, 'conflict')}`
+              : `Conflict ${status.activeConflictNumber} of ${status.conflictTotal}`}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 w-8 px-0"
+            aria-label="Next conflict"
+            title="Next unresolved conflict"
+            disabled={status.unresolved === 0}
+            onClick={() => navigate(1)}
+          >
+            <ChevronDown className="h-4 w-4" aria-hidden="true" />
+          </Button>
+          <span className="mx-0.5 h-5 w-px bg-border" aria-hidden="true" />
+          {TOOLBAR_ACTIONS.map(({ action, icon: Icon, priority, label, title }) => (
+            <Button
+              key={action}
+              type="button"
+              variant="outline"
+              size="sm"
+              className={TOOLBAR_BUTTON}
+              aria-label={label(labels)}
+              title={title(labels)}
+              disabled={actionsDisabled}
+              onClick={() => runAction(action)}
+            >
+              <Icon className={TOOLBAR_LABEL_CLASSES[priority].icon} aria-hidden="true" />
+              <span data-toolbar-label={priority} className={TOOLBAR_LABEL_CLASSES[priority].label}>
+                {label(labels)}
+              </span>
+            </Button>
+          ))}
+        </div>
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-3 grid-rows-[auto_minmax(0,1fr)] gap-2">
-        <h3 className="truncate text-xs font-semibold text-muted-foreground" title={oursLabel}>
-          {oursLabel} <span className="font-normal">· read-only</span>
+      <div
+        ref={gridReference}
+        className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_28px_minmax(0,1fr)_28px_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-y-1"
+      >
+        <h3 className="truncate text-xs font-semibold text-foreground" title={labels.ours}>
+          {labels.ours} <span className="font-normal text-muted-foreground">· left · read-only</span>
         </h3>
-        <h3 className="truncate text-xs font-semibold text-muted-foreground">
-          Result <span className="font-normal">· editable — saved as the merged file</span>
+        <span aria-hidden="true" />
+        <h3 className="truncate text-xs font-semibold text-foreground">
+          Result <span className="font-normal text-muted-foreground">· editable — saved as the merged file</span>
         </h3>
-        <h3 className="truncate text-xs font-semibold text-muted-foreground" title={theirsLabel}>
-          {theirsLabel} <span className="font-normal">· read-only</span>
+        <span aria-hidden="true" />
+        <h3 className="truncate text-xs font-semibold text-foreground" title={labels.theirs}>
+          {labels.theirs} <span className="font-normal text-muted-foreground">· right · read-only</span>
         </h3>
-        <div ref={oursReference} className="min-h-40 min-w-0 overflow-hidden rounded border" />
-        <div ref={resultReference} className="min-h-40 min-w-0 overflow-hidden rounded border border-primary/50" />
-        <div ref={theirsReference} className="min-h-40 min-w-0 overflow-hidden rounded border" />
+        <div ref={oursReference} className="min-h-40 min-w-0 overflow-hidden rounded-md border" />
+        <MergeConnectorGutter
+          side="left"
+          hunks={connectors}
+          sideName={labels.oursShort}
+          sideHeading={labels.ours}
+          containerRef={leftGutterReference}
+          onActivate={activate}
+          onTake={(index) => runAction('ours', index)}
+        />
+        <div ref={resultReference} className="min-h-40 min-w-0 overflow-hidden rounded-md border border-primary/60" />
+        <MergeConnectorGutter
+          side="right"
+          hunks={connectors}
+          sideName={labels.theirsShort}
+          sideHeading={labels.theirs}
+          containerRef={rightGutterReference}
+          onActivate={activate}
+          onTake={(index) => runAction('theirs', index)}
+        />
+        <div ref={theirsReference} className="min-h-40 min-w-0 overflow-hidden rounded-md border" />
       </div>
 
       {showUnresolvedWarning && (
@@ -368,6 +587,7 @@ function ThreePaneResolver({ path, merge, ours, theirs, oursLabel, theirsLabel, 
           Cancel
         </Button>
         <Button type="button" size="sm" onClick={handleSave} disabled={saving || showUnresolvedWarning}>
+          <Save className="mr-1.5 h-4 w-4" aria-hidden="true" />
           {saving ? 'Saving…' : 'Save merge'}
         </Button>
       </div>
@@ -383,8 +603,8 @@ function ThreePaneResolver({ path, merge, ours, theirs, oursLabel, theirsLabel, 
 export function ConflictMergeEditor({
   projectId,
   path,
-  oursLabel = DEFAULT_OURS_LABEL,
-  theirsLabel = DEFAULT_THEIRS_LABEL,
+  sideLabels = DEFAULT_CONFLICT_SIDE_LABELS,
+  onDirtyChange,
   onSave,
   onCancel,
 }: ConflictMergeEditorProperties) {
@@ -420,23 +640,19 @@ export function ConflictMergeEditor({
   }, [stages]);
 
   if (loading) {
-    return <p className="mt-2 text-sm text-muted-foreground">Loading merge editor…</p>;
+    return <p className="text-sm text-muted-foreground">Loading merge editor…</p>;
   }
 
   if (error) {
-    return (
-      <div role="alert" className="mt-2 rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-        {error}
-      </div>
-    );
+    return <GitDialogError message={error} />;
   }
 
   if (!stages) return null;
 
   if (stages.isBinary) {
     return (
-      <p className="mt-2 text-sm text-muted-foreground">
-        This is a binary file — use Keep ours or Take theirs above.
+      <p className="text-sm text-muted-foreground">
+        This is a binary file — use one side for the whole file instead.
       </p>
     );
   }
@@ -445,8 +661,8 @@ export function ConflictMergeEditor({
   // line-level merge: like a binary conflict it falls back to the panel's whole-file actions.
   if (stages.ours === null || stages.theirs === null || !merge) {
     return (
-      <p className="mt-2 text-sm text-muted-foreground">
-        This file was modified on one side and deleted on the other — use Keep ours or Take theirs above.
+      <p className="text-sm text-muted-foreground">
+        This file was modified on one side and deleted on the other — use one side for the whole file instead.
       </p>
     );
   }
@@ -457,8 +673,8 @@ export function ConflictMergeEditor({
       merge={merge}
       ours={stages.ours}
       theirs={stages.theirs}
-      oursLabel={oursLabel}
-      theirsLabel={theirsLabel}
+      labels={sideLabels}
+      onDirtyChange={onDirtyChange}
       onSave={onSave}
       onCancel={onCancel}
     />

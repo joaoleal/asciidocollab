@@ -42,15 +42,38 @@ export interface ReviewItemsChangedEventDto {
 }
 
 /**
+ * Emitted via SSE when a git operation may have rewritten the project's files in one go: a pull, a
+ * branch switch, a discard, an undo, or a settled conflict. It deliberately names no file. Such an
+ * operation can touch hundreds of them, so the client re-reads the whole tree (and the git state
+ * shown beside it) once instead of applying one structural event per file.
+ */
+export interface TreeChangedEventDto {
+  /** Discriminator identifying this as a whole-tree change signal. */
+  type: 'tree-changed';
+}
+
+/**
+ * Emitted via SSE when someone committed or amended a commit. No file changed, only what git knows
+ * about them, so the client re-reads the git status and the per-file badges but not the tree.
+ */
+export interface GitStateChangedEventDto {
+  /** Discriminator identifying this as a git-only state change. */
+  type: 'git-state-changed';
+}
+
+/**
  * The discriminated union of every event carried by the per-project SSE stream
  * (`GET /projects/:projectId/events`). Consumers discriminate on `type`: existing
  * structural changes ({@link FileTreeEventDto}), content changes
  * ({@link ContentChangedEventDto}), main-file-setting changes
- * ({@link MainFileChangedEventDto}), and review-item changes
- * ({@link ReviewItemsChangedEventDto}) share one transport.
+ * ({@link MainFileChangedEventDto}), review-item changes
+ * ({@link ReviewItemsChangedEventDto}), whole-tree changes ({@link TreeChangedEventDto}), and
+ * git-only changes ({@link GitStateChangedEventDto}) share one transport.
  */
 export type ProjectEventDto =
   | FileTreeEventDto
   | ContentChangedEventDto
   | MainFileChangedEventDto
-  | ReviewItemsChangedEventDto;
+  | ReviewItemsChangedEventDto
+  | TreeChangedEventDto
+  | GitStateChangedEventDto;

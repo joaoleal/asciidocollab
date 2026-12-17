@@ -1,5 +1,11 @@
 import type { User } from '../../entities/user';
 import type { EditorPreferences } from '../../entities/editor-preferences';
+import type { UserId } from '../../value-objects/ids/user-id';
+import type { UserRepository } from '../../ports/user/user.repository';
+import type { EditorPreferencesRepository } from '../../ports/user/editor-preferences.repository';
+import type { GitCommitAuthor } from '../../ports/git/git-command-runner';
+import { GitCommandFailedError } from '../../errors/git/git-command-failed';
+import type { Result } from '../../types/result';
 
 /**
  * Fixed noreply domain a privacy-preserving commit email is minted under. Not a real, reachable
@@ -29,4 +35,29 @@ export function resolveCommitAuthorEmail(user: User, preferences: EditorPreferen
     return `${user.id.value}@${PRIVATE_COMMIT_EMAIL_DOMAIN}`;
   }
   return user.email.value;
+}
+
+/**
+ * Builds the author every commit a member causes is recorded under: their display name, and the
+ * address {@link resolveCommitAuthorEmail} picks for their preferences.
+ *
+ * A missing user row is a data-integrity fault, not a normal refusal — the caller has already passed
+ * a role gate that needed a member record — so it fails without disclosing internals.
+ *
+ * @param userRepo - Loads the acting user.
+ * @param editorPreferencesRepo - Loads the user's commit-email preference.
+ * @param actorId - The user whose action produces the commit.
+ * @returns The author, or a {@link GitCommandFailedError} when the user cannot be found.
+ */
+export async function resolveCommitAuthor(
+  userRepo: UserRepository,
+  editorPreferencesRepo: EditorPreferencesRepository,
+  actorId: UserId,
+): Promise<Result<GitCommitAuthor, GitCommandFailedError>> {
+  const user = await userRepo.findById(actorId);
+  if (user === null) {
+    return { success: false, error: new GitCommandFailedError('The commit author could not be resolved') };
+  }
+  const preferences = await editorPreferencesRepo.findByUserId(actorId);
+  return { success: true, value: { name: user.displayName, email: resolveCommitAuthorEmail(user, preferences) } };
 }

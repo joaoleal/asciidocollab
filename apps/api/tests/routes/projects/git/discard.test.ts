@@ -33,6 +33,7 @@ function buildHarness(options: HarnessOptions = {}) {
     return clientResult;
   });
   const auditSave = jest.fn();
+  const emit = jest.fn();
 
   const app = Fastify();
   app.setErrorHandler(errorHandler);
@@ -46,13 +47,14 @@ function buildHarness(options: HarnessOptions = {}) {
       },
       auditLog: { save: auditSave },
     } as never);
+    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { discardChanges } } as never);
     await app.register(gitDiscardRoutes);
     await app.ready();
     return app;
   };
 
-  return { build, discardChanges, auditSave };
+  return { build, discardChanges, auditSave, emit };
 }
 
 function discard(app: FastifyInstance, projectId: string, payload: Record<string, unknown>) {
@@ -119,6 +121,21 @@ describe('POST /projects/:projectId/git/discard', () => {
     });
 
     await app.close();
+  });
+
+  it('tells every client of the project to re-read the tree once it landed, and only then', async () => {
+    const landed = buildHarness();
+    const refused = buildHarness({ clientResult: { ok: false, error: 'GitOperationInProgressError' } });
+
+    const landedApp = await landed.build();
+    await discard(landedApp, PROJECT_ID, { paths: ['a.adoc'] });
+    const refusedApp = await refused.build();
+    await discard(refusedApp, PROJECT_ID, { paths: ['a.adoc'] });
+
+    expect(landed.emit.mock.calls).toEqual([[PROJECT_ID, { type: 'tree-changed' }]]);
+    expect(refused.emit).not.toHaveBeenCalled();
+    await landedApp.close();
+    await refusedApp.close();
   });
 
   it('restores a single file from a commit, normalizing {path, commit} to {paths: [path], fromCommit: commit}', async () => {
@@ -200,6 +217,7 @@ describe('POST /projects/:projectId/git/discard', () => {
       projectMember: { findByCompositeKey: jest.fn(async () => ({ role: { value: 'editor' } })) },
       auditLog: { save: auditSave },
     } as never);
+    app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { discardChanges } } as never);
     await app.register(gitDiscardRoutes);
     await app.ready();

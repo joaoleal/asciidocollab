@@ -1,4 +1,5 @@
 import { execFile as execFileCallback } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -157,4 +158,106 @@ export async function createPushedRepoPair(): Promise<{
   await pushToOrigin(workingTree, remotePath);
 
   return { workingTree, remotePath, remoteProjectRoot: path.join(remotePath, '..') };
+}
+
+/** A remote whose history tracks one file with Git LFS, and the object the LFS server must serve. */
+export interface PushedLfsRepoPair {
+  /** The bare remote's project-root directory (its parent, for `GIT_PROJECT_ROOT`). */
+  readonly remoteProjectRoot: string;
+  /** The LFS-tracked path, relative to the repository root. */
+  readonly lfsPath: string;
+  /** The tracked file's real content — what a smudged working tree must hold. */
+  readonly content: Buffer;
+  /** The pointer text committed in its place — what must never be left in a working tree. */
+  readonly pointer: string;
+  /**
+   * The object's SHA-256 oid, mapped to its content, for `startGitHttpServer`'s `lfsObjects`. Mutable
+   * so a test that later pushes another LFS object to the remote ({@link pushLfsCommit}) can make the
+   * running server serve it too.
+   */
+  readonly lfsObjects: Map<string, Buffer>;
+  /** The bare remote repository itself. */
+  readonly remotePath: string;
+}
+
+/**
+ * Builds a remote whose `main` tracks `assets/diagram.bin` with Git LFS: `.gitattributes` declares
+ * the filter and the commit holds the pointer file, written directly so the fixture needs no LFS
+ * server of its own. The object itself exists only in the returned map, which the test serves.
+ *
+ * @returns The remote, the tracked path, its content and pointer, and the object map.
+ */
+export async function createPushedLfsRepoPair(): Promise<PushedLfsRepoPair> {
+  const workingTree = await createTemporaryWorkingTree();
+  const remotePath = await createTemporaryBareRemote();
+  const content = Buffer.from(`binary diagram bytes ${'\u0000\u00FF'.repeat(64)}\n`, 'latin1');
+  const oid = createHash('sha256').update(content).digest('hex');
+  const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${content.length}\n`;
+  const lfsPath = 'assets/diagram.bin';
+
+  await writeFile(path.join(workingTree, '.gitattributes'), '*.bin filter=lfs diff=lfs merge=lfs -text\n');
+  await writeFile(path.join(workingTree, 'index.adoc'), '= Handbook\n');
+  await mkdir(path.join(workingTree, 'assets'), { recursive: true });
+  await writeFile(path.join(workingTree, lfsPath), pointer);
+  // Without the developer's global/system config: an installed git-lfs would otherwise run its
+  // filter and pre-push hook here and try to upload an object this fixture never stores.
+  await gitWithoutUserConfig(workingTree, ['add', '-A']);
+  await gitWithoutUserConfig(workingTree, ['commit', '-q', '-m', 'track a diagram with LFS']);
+  await gitWithoutUserConfig(workingTree, ['push', '-q', remotePath, 'HEAD:refs/heads/main']);
+  await git(remotePath, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+
+  return {
+    remoteProjectRoot: path.join(remotePath, '..'),
+    lfsPath,
+    content,
+    pointer,
+    lfsObjects: new Map([[oid, content]]),
+    remotePath,
+  };
+}
+
+/** The LFS pointer text for `content`, and the oid it names. */
+function lfsPointerFor(content: Buffer): { oid: string; pointer: string } {
+  const oid = createHash('sha256').update(content).digest('hex');
+  return { oid, pointer: `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${content.length}\n` };
+}
+
+/**
+ * Adds one commit to `branch` of an LFS fixture's remote that writes `filePath` as an LFS pointer to
+ * `content`, branching from `main` when `branch` does not exist yet, and registers the object in the
+ * fixture's map so a server started with it serves the new object as well.
+ *
+ * @param fixture - The remote built by {@link createPushedLfsRepoPair}.
+ * @param branch - The remote branch to commit on.
+ * @param filePath - The LFS-tracked path to write (must match the fixture's `*.bin` pattern).
+ * @param content - The file's real content; only its pointer is committed.
+ * @returns The new object's oid.
+ */
+export async function pushLfsCommit(
+  fixture: PushedLfsRepoPair,
+  branch: string,
+  filePath: string,
+  content: Buffer,
+): Promise<string> {
+  const scratch = await createTestTemporaryDirectory('git-worker-test-lfs-commit-');
+  await gitWithoutUserConfig(scratch, ['clone', '-q', '--no-checkout', fixture.remotePath, 'tree']);
+  const tree = path.join(scratch, 'tree');
+  const remoteBranches = await execFile('git', ['branch', '-r'], { cwd: tree });
+  const start = remoteBranches.stdout.includes(`origin/${branch}`) ? `origin/${branch}` : 'origin/main';
+  await gitWithoutUserConfig(tree, ['checkout', '-q', '-B', branch, start]);
+  const { oid, pointer } = lfsPointerFor(content);
+  await mkdir(path.dirname(path.join(tree, filePath)), { recursive: true });
+  await writeFile(path.join(tree, filePath), pointer);
+  await gitWithoutUserConfig(tree, ['add', '-A']);
+  await gitWithoutUserConfig(tree, [
+    '-c', 'user.name=Remote Author', '-c', 'user.email=remote@example.com', 'commit', '-q', '-m', `add ${filePath}`,
+  ]);
+  await gitWithoutUserConfig(tree, ['push', '-q', 'origin', `HEAD:refs/heads/${branch}`]);
+  fixture.lfsObjects.set(oid, content);
+  return oid;
+}
+
+/** Plain `git` that reads neither the global nor the system config (so no LFS filter or hook). */
+async function gitWithoutUserConfig(cwd: string, arguments_: string[]): Promise<void> {
+  await execFile('git', arguments_, { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
 }

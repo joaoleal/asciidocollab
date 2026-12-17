@@ -27,7 +27,8 @@ export type GitErrorCode =
   | 'remote_repository_not_found'
   | 'remote_address_not_permitted'
   | 'datacenter_servers_disabled'
-  | 'not_bitbucket_datacenter_server';
+  | 'not_bitbucket_datacenter_server'
+  | 'needs_reattach';
 
 /** The exhaustive, stable set of typed git-sync error codes. */
 export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
@@ -52,6 +53,7 @@ export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
   'remote_address_not_permitted',
   'datacenter_servers_disabled',
   'not_bitbucket_datacenter_server',
+  'needs_reattach',
 ];
 
 /** Narrows an arbitrary string to a {@link GitErrorCode}. */

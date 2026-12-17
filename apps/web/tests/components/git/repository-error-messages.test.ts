@@ -342,6 +342,14 @@ describe('Data Center server refusals', () => {
     ['datacenter_servers_disabled', /administrator has turned off/],
   ];
 
+  it('sends the user to the remote URL, since the server is read from it and has no field of its own', () => {
+    expect(DATA_CENTER_SERVER_REFUSAL_MESSAGES.not_bitbucket_datacenter_server).toMatch(/Check the remote URL\./);
+    expect(DATA_CENTER_SERVER_REFUSAL_MESSAGES.remote_address_not_permitted).toMatch(/Check the remote URL/);
+    for (const message of Object.values(DATA_CENTER_SERVER_REFUSAL_MESSAGES)) {
+      expect(message).not.toMatch(/server URL/i);
+    }
+  });
+
   it('words exactly the three refusals the server sends for a named Data Center server', () => {
     expect(Object.keys(DATA_CENTER_SERVER_REFUSAL_MESSAGES).toSorted()).toEqual(CASES.map(([code]) => code).toSorted());
   });

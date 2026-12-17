@@ -96,13 +96,91 @@ export function anomalyAuditMetadata(anomalies: readonly GitReconcileAnomaly[]):
   };
 }
 
+/**
+ * The git action a change-set comes from. It decides how a drift message is worded (a discard is never
+ * called a pull) and which mismatches are expected rather than anomalous (see {@link GitChangeReconciler.apply}).
+ */
+export type GitLandingOperation = 'pull' | 'branch-switch' | 'conflict-resolution' | 'undo' | 'discard';
+
+/** How a landing operation's drift messages start: before a change, and before a piece of content. */
+interface LandingWords {
+  /** Opens "… a change to …", "… a removal of …". */
+  readonly verb: string;
+  /** Opens "… content for …", "… file …". */
+  readonly adjective: string;
+}
+
+const LANDING_WORDS: Readonly<Record<GitLandingOperation, LandingWords>> = {
+  pull: { verb: 'Pulled', adjective: 'Pulled' },
+  'branch-switch': { verb: 'The branch switch brought', adjective: 'Incoming' },
+  'conflict-resolution': { verb: 'The resolved merge brought', adjective: 'Incoming' },
+  undo: { verb: 'The undo brought', adjective: 'Restored' },
+  discard: { verb: 'The discard brought', adjective: 'Restored' },
+};
+
+/**
+ * Mismatches that are the normal case for an operation, so they are neither logged nor reported. A
+ * discard brings back files whose deletion removed their node, and drops files git sees but the
+ * project tree never had; both leave no matching node by definition.
+ */
+const EXPECTED_MISMATCHES: Readonly<Partial<Record<GitLandingOperation, readonly GitReconcileAnomalyKind[]>>> = {
+  discard: ['modified_missing_node', 'removed_missing_node'],
+};
+
+/** How many affected paths the one drift log line names; the counts cover the rest. */
+const LOGGED_PATH_SAMPLE = 10;
+
+/**
+ * Collects the drift of one landing run: the anomalies reported to the caller, and one summary log
+ * line for the whole run, so a change-set of a thousand mismatches never writes a thousand lines.
+ */
+class LandingDrift {
+  /** Message openings for the operation being landed. */
+  readonly words: LandingWords;
+  /** The anomalies recorded so far, in order. */
+  readonly anomalies: GitReconcileAnomaly[] = [];
+  private readonly deferredDemotions: string[] = [];
+
+  constructor(private readonly operation: GitLandingOperation) {
+    this.words = LANDING_WORDS[operation];
+  }
+
+  /** Records an anomaly, unless it is an expected mismatch for this operation. */
+  push(anomaly: GitReconcileAnomaly): void {
+    if (EXPECTED_MISMATCHES[this.operation]?.includes(anomaly.kind)) return;
+    this.anomalies.push(anomaly);
+  }
+
+  /** Notes an open document whose new name is not a document's; it keeps its live row until closed. */
+  deferDemotion(path: string): void {
+    this.deferredDemotions.push(path);
+  }
+
+  /** Writes the run's one summary line; a run without drift writes nothing. */
+  logSummary(projectId: ProjectId, logger: Logger | undefined): void {
+    const paths = [...this.anomalies.map((anomaly) => anomaly.path), ...this.deferredDemotions];
+    if (paths.length === 0) return;
+    const countsByKind: Record<string, number> = {};
+    for (const { kind } of this.anomalies) countsByKind[kind] = (countsByKind[kind] ?? 0) + 1;
+    if (this.deferredDemotions.length > 0) countsByKind.open_document_demotion_deferred = this.deferredDemotions.length;
+    logger?.warn('Git changes did not line up with the project file tree', {
+      projectId: projectId.value,
+      operation: this.operation,
+      total: paths.length,
+      droppedCount: this.anomalies.filter((anomaly) => !anomaly.applied).length,
+      countsByKind,
+      samplePaths: paths.slice(0, LOGGED_PATH_SAMPLE),
+    });
+  }
+}
+
 /** What a successful reconcile hands back: every workspace-relative path it touched, and any drift anomalies. */
 export interface GitChangeReconcileResult {
   /** Workspace-relative POSIX paths (no leading slash) of every file this run created, changed, moved, or removed. */
   readonly changedPaths: readonly string[];
   /**
    * Drift anomalies surfaced while landing the change-set, in the order they occurred. Empty on a
-   * clean apply. Each is also logged; reporting them here lets the pull flow record them to the audit
+   * clean apply. The run also logs one summary line; reporting them here lets the pull flow record them to the audit
    * log and surface a count to the user.
    */
   readonly anomalies: readonly GitReconcileAnomaly[];
@@ -135,7 +213,8 @@ export interface GitChangeReconcileResult {
  * A merge change-set is expected to line up with the project's `FileNode` tree, but this service never
  * throws on drift: a pull must not half-apply and then crash. A `modified`/`renamed` change whose node
  * is missing is materialized fresh at its target (as though it were `added`); a `removed` change whose
- * node is missing is a no-op. Each such anomaly is logged and the batch continues.
+ * node is missing is a no-op. Each such anomaly is reported, the run logs one summary of them, and the
+ * batch continues. For a discard, a change without a node is the expected case and reported nowhere.
  *
  * A git-sourced rename is applied exactly as received — the path/name change is reconciled directly
  * against the repositories and the store. No cross-file reference rewrite runs here: the reference
@@ -167,12 +246,27 @@ export class GitChangeReconciler {
    *
    * @param projectId - The project the change-set lands in.
    * @param changes - The clean-merge file changes to apply.
+   * @param operation - The git action the changes come from; words the drift messages and decides
+   *   which mismatches are expected.
    * @returns The workspace-relative paths touched on success; a typed failure when routing merged
    *   content into a live document could not be delivered.
    */
   async apply(
     projectId: ProjectId,
     changes: readonly GitMergeFileChange[],
+    operation: GitLandingOperation = 'pull',
+  ): Promise<Result<GitChangeReconcileResult, DomainError>> {
+    const drift = new LandingDrift(operation);
+    const landed = await this.landChanges(projectId, changes, drift);
+    drift.logSummary(projectId, this.logger);
+    return landed;
+  }
+
+  /** Lands every change in order, recording mismatches on `drift`. */
+  private async landChanges(
+    projectId: ProjectId,
+    changes: readonly GitMergeFileChange[],
+    drift: LandingDrift,
   ): Promise<Result<GitChangeReconcileResult, DomainError>> {
     // A single working view of the tree, keyed by leading-slash absolute path, kept current as the
     // batch proceeds so a folder created for an early `added` is visible to a later change.
@@ -186,7 +280,6 @@ export class GitChangeReconciler {
     const activeDocumentIds = new Set(activeDocumentIdList.map((id) => id.value));
 
     const changedPaths: string[] = [];
-    const anomalies: GitReconcileAnomaly[] = [];
 
     for (const change of changes) {
       switch (change.type) {
@@ -203,23 +296,19 @@ export class GitChangeReconciler {
             // the optimistic "updated in place" `added_path_occupied` anomaly ONLY when the content was
             // actually applied; pushing it up front would double-count a dropped change and
             // pair it with a second, contradictory `applied` flag while the bytes never landed.
-            const landed = await this.landContent(projectId, existing, change.content, activeDocumentIds, anomalies);
+            const landed = await this.landContent(projectId, existing, change.content, activeDocumentIds, drift);
             if (!landed.success) return landed;
             if (landed.value) {
-              this.logger?.warn('Pulled an added change for a path that already has a file node; updating it', {
-                path: change.path,
-                change: 'added',
-              });
-              anomalies.push({
+              drift.push({
                 path: change.path,
                 kind: 'added_path_occupied',
                 applied: true,
-                message: `Pulled a new file "${change.path}", but that path already existed here; its content was updated in place.`,
+                message: `${drift.words.verb} a new file "${change.path}", but that path already existed here; its content was updated in place.`,
               });
               changedPaths.push(change.path);
             }
           } else {
-            const created = await this.materializeFile(projectId, change.path, change.content, change.mimeType, nodesByPath, anomalies);
+            const created = await this.materializeFile(projectId, change.path, change.content, change.mimeType, nodesByPath, drift);
             if (created) changedPaths.push(change.path);
           }
           break;
@@ -227,7 +316,7 @@ export class GitChangeReconciler {
         case 'modified': {
           const node = nodesByPath.get(toAbsolute(change.path));
           if (node) {
-            const landed = await this.landContent(projectId, node, change.content, activeDocumentIds, anomalies);
+            const landed = await this.landContent(projectId, node, change.content, activeDocumentIds, drift);
             if (!landed.success) return landed;
             if (landed.value) changedPaths.push(change.path);
           } else {
@@ -235,17 +324,13 @@ export class GitChangeReconciler {
             // applied:false anomaly); only when it actually created the file is this a "created a new
             // file" repair, so the modified_missing_node anomaly is pushed on that outcome alone —
             // never paired with a contradictory collision anomaly for the same change.
-            const created = await this.materializeFile(projectId, change.path, change.content, change.mimeType, nodesByPath, anomalies);
+            const created = await this.materializeFile(projectId, change.path, change.content, change.mimeType, nodesByPath, drift);
             if (created) {
-              this.logger?.warn('Pulled a change to a file with no matching node; treating it as a new file', {
-                path: change.path,
-                change: 'modified',
-              });
-              anomalies.push({
+              drift.push({
                 path: change.path,
                 kind: 'modified_missing_node',
                 applied: true,
-                message: `Pulled a change to "${change.path}", which did not exist here; it was created as a new file.`,
+                message: `${drift.words.verb} a change to "${change.path}", which did not exist here; it was created as a new file.`,
               });
               changedPaths.push(change.path);
             }
@@ -255,26 +340,22 @@ export class GitChangeReconciler {
         case 'removed': {
           const node = nodesByPath.get(toAbsolute(change.path));
           if (!node) {
-            this.logger?.warn('Pulled a removal for a file with no matching node; nothing to remove', {
-              path: change.path,
-              change: 'removed',
-            });
-            anomalies.push({
+            drift.push({
               path: change.path,
               kind: 'removed_missing_node',
               applied: true,
-              message: `Pulled a removal of "${change.path}", which was already gone here; nothing to remove.`,
+              message: `${drift.words.verb} a removal of "${change.path}", which was already gone here; nothing to remove.`,
             });
             break;
           }
-          const removed = await this.removeFile(projectId, node, nodesByPath, anomalies);
+          const removed = await this.removeFile(projectId, node, nodesByPath, drift);
           if (removed) changedPaths.push(change.path);
           break;
         }
         case 'renamed': {
           const node = nodesByPath.get(toAbsolute(change.fromPath));
           if (node) {
-            const landed = await this.applyRename(projectId, node, change, activeDocumentIds, nodesByPath, anomalies);
+            const landed = await this.applyRename(projectId, node, change, activeDocumentIds, nodesByPath, drift);
             if (!landed.success) return landed;
             if (landed.value) changedPaths.push(change.toPath);
           } else {
@@ -293,19 +374,14 @@ export class GitChangeReconciler {
               // anomaly ONLY when the content was actually applied; pushing it up front would
               // double-count a dropped change and pair it with a second, contradictory
               // `applied` flag while the bytes never landed.
-              const landed = await this.landContent(projectId, existingAtDestination, change.content, activeDocumentIds, anomalies);
+              const landed = await this.landContent(projectId, existingAtDestination, change.content, activeDocumentIds, drift);
               if (!landed.success) return landed;
               if (landed.value) {
-                this.logger?.warn('Pulled a rename whose source has no node but whose destination exists; updating it', {
-                  fromPath: change.fromPath,
-                  toPath: change.toPath,
-                  change: 'renamed',
-                });
-                anomalies.push({
+                drift.push({
                   path: change.toPath,
                   kind: 'renamed_source_missing_dest_exists',
                   applied: true,
-                  message: `Pulled a rename to "${change.toPath}", whose original was missing but whose destination already existed; its content was updated in place.`,
+                  message: `${drift.words.verb} a rename to "${change.toPath}", whose original was missing but whose destination already existed; its content was updated in place.`,
                 });
                 changedPaths.push(change.toPath);
               }
@@ -313,18 +389,13 @@ export class GitChangeReconciler {
               // As with the modified-missing branch, an ancestor collision can drop the materialize
               // (recording its own applied:false anomaly); push the renamed_source_missing repair only
               // when the file was actually created, so the change is never double-counted.
-              const created = await this.materializeFile(projectId, change.toPath, change.content, change.mimeType, nodesByPath, anomalies);
+              const created = await this.materializeFile(projectId, change.toPath, change.content, change.mimeType, nodesByPath, drift);
               if (created) {
-                this.logger?.warn('Pulled a rename whose source file has no matching node; treating it as a new file', {
-                  fromPath: change.fromPath,
-                  toPath: change.toPath,
-                  change: 'renamed',
-                });
-                anomalies.push({
+                drift.push({
                   path: change.toPath,
                   kind: 'renamed_source_missing',
                   applied: true,
-                  message: `Pulled a rename of "${change.fromPath}", which did not exist here; "${change.toPath}" was created as a new file.`,
+                  message: `${drift.words.verb} a rename of "${change.fromPath}", which did not exist here; "${change.toPath}" was created as a new file.`,
                 });
                 changedPaths.push(change.toPath);
               }
@@ -335,7 +406,7 @@ export class GitChangeReconciler {
       }
     }
 
-    return { success: true, value: { changedPaths, anomalies } };
+    return { success: true, value: { changedPaths, anomalies: drift.anomalies } };
   }
 
   /**
@@ -354,11 +425,11 @@ export class GitChangeReconciler {
     content: Buffer,
     mimeType: string,
     nodesByPath: Map<string, FileNode>,
-    anomalies: GitReconcileAnomaly[],
+    drift: LandingDrift,
   ): Promise<boolean> {
     const segments = path.split('/').filter((segment) => segment.length > 0);
     const fileName = segments.at(-1)!;
-    const parentId = await this.ensureFolder(projectId, segments.slice(0, -1), nodesByPath, anomalies, path);
+    const parentId = await this.ensureFolder(projectId, segments.slice(0, -1), nodesByPath, drift, path);
     if (parentId === null) return false;
 
     const fileNodeId = FileNodeId.create(randomUUID());
@@ -401,7 +472,7 @@ export class GitChangeReconciler {
     node: FileNode,
     content: Buffer,
     activeDocumentIds: Set<string>,
-    anomalies: GitReconcileAnomaly[],
+    drift: LandingDrift,
   ): Promise<Result<boolean, DomainError>> {
     const gitPath = node.path.value.replace(/^\/+/, '');
     if (node.type.value !== 'file') {
@@ -409,14 +480,11 @@ export class GitChangeReconciler {
       // path would corrupt the tree, so skip the landing and warn rather than overwrite it — the same
       // never-throw-on-drift posture the missing-node branches take. Unlike those, this DROPS the
       // pulled bytes (they have nowhere safe to land), so it is reported with `applied: false`.
-      this.logger?.warn('Pulled content targets a path held by a non-file node; skipping to avoid corrupting the tree', {
-        path: node.path.value,
-      });
-      anomalies.push({
+      drift.push({
         path: gitPath,
         kind: 'content_dropped_folder_occupies_path',
         applied: false,
-        message: `Pulled content for "${gitPath}" could not be applied because a folder occupies that path; the change was dropped. Remove or rename the folder to recover the change.`,
+        message: `${drift.words.adjective} content for "${gitPath}" could not be applied because a folder occupies that path; the change was dropped. Remove or rename the folder to recover the change.`,
       });
       return { success: true, value: false };
     }
@@ -431,7 +499,7 @@ export class GitChangeReconciler {
       // Binary content cannot land in a path held by an OPEN live document: the room owns that file and
       // its next writeback would clobber any bytes written here, and nothing re-applies them once the
       // room closes. DROP the change — write nothing — and tell the user how to recover it.
-      this.recordBinaryOpenDocumentDrop(anomalies, gitPath);
+      this.recordBinaryOpenDocumentDrop(drift, gitPath);
       return { success: true, value: false };
     }
 
@@ -491,16 +559,13 @@ export class GitChangeReconciler {
     return document !== null && activeDocumentIds.has(document.id.value);
   }
 
-  /** Logs and records the one truthful `content_dropped_binary_open_document` anomaly for `gitPath`. */
-  private recordBinaryOpenDocumentDrop(anomalies: GitReconcileAnomaly[], gitPath: string): void {
-    this.logger?.warn('Pulled binary content targets an open collaborative document; dropping rather than writing bytes the room would clobber', {
-      path: gitPath,
-    });
-    anomalies.push({
+  /** Records the one truthful `content_dropped_binary_open_document` anomaly for `gitPath`. */
+  private recordBinaryOpenDocumentDrop(drift: LandingDrift, gitPath: string): void {
+    drift.push({
       path: gitPath,
       kind: 'content_dropped_binary_open_document',
       applied: false,
-      message: `Pulled binary content for "${gitPath}" could not be applied because a document is open in the editor at that path; the change was dropped. Close the document to recover the content.`,
+      message: `${drift.words.adjective} binary content for "${gitPath}" could not be applied because a document is open in the editor at that path; the change was dropped. Close the document to recover the content.`,
     });
   }
 
@@ -522,7 +587,7 @@ export class GitChangeReconciler {
     change: Extract<GitMergeFileChange, { type: 'renamed' }>,
     activeDocumentIds: Set<string>,
     nodesByPath: Map<string, FileNode>,
-    anomalies: GitReconcileAnomaly[],
+    drift: LandingDrift,
   ): Promise<Result<boolean, DomainError>> {
     const segments = change.toPath.split('/').filter((segment) => segment.length > 0);
     const newName = segments.at(-1)!;
@@ -533,11 +598,11 @@ export class GitChangeReconciler {
     // persisted tree and the reported result cannot disagree.
     const sourceDocument = await this.documentRepo.findByFileNodeId(node.id);
     if (this.wouldDropBinaryIntoOpenDocument(newName, change.toPath, sourceDocument, activeDocumentIds)) {
-      this.recordBinaryOpenDocumentDrop(anomalies, change.toPath);
+      this.recordBinaryOpenDocumentDrop(drift, change.toPath);
       return { success: true, value: false };
     }
 
-    const parentId = await this.ensureFolder(projectId, segments.slice(0, -1), nodesByPath, anomalies, change.toPath);
+    const parentId = await this.ensureFolder(projectId, segments.slice(0, -1), nodesByPath, drift, change.toPath);
     // A file node on an ancestor of the destination cannot hold a child; ensureFolder has recorded the
     // one accurate applied:false collision anomaly, so drop the rename before mutating anything.
     if (parentId === null) return { success: true, value: false };
@@ -555,9 +620,9 @@ export class GitChangeReconciler {
     // whether the file is a co-editable Document or an opaque Asset. The node keeps its id but its row
     // type must follow the new name — otherwise a pulled .adoc stays a non-editable Asset (or a .png
     // keeps a stale Document), unlike the same file arriving through import/materialize.
-    await this.reconcileRowClassification(newName, change.toPath, node.id, change.content, change.mimeType, activeDocumentIds);
+    await this.reconcileRowClassification(newName, change.toPath, node.id, change.content, change.mimeType, activeDocumentIds, drift);
 
-    return this.landContent(projectId, movedNode, change.content, activeDocumentIds, anomalies);
+    return this.landContent(projectId, movedNode, change.content, activeDocumentIds, drift);
   }
 
   /**
@@ -581,6 +646,7 @@ export class GitChangeReconciler {
     content: Buffer,
     mimeType: string,
     activeDocumentIds: Set<string>,
+    drift: LandingDrift,
   ): Promise<void> {
     const shouldBeDocument = isAsciiDocumentFileName(fileName) || isThemeFilePath(gitPath);
     const existingDocument = await this.documentRepo.findByFileNodeId(fileNodeId);
@@ -588,10 +654,7 @@ export class GitChangeReconciler {
 
     if (existingDocument && activeDocumentIds.has(existingDocument.id.value)) {
       // The demotion target is a live document; keep its row so open editors are not orphaned.
-      this.logger?.warn('Pulled a rename demotes an open document to a non-document; keeping the live document row', {
-        path: gitPath,
-        documentId: existingDocument.id.value,
-      });
+      drift.deferDemotion(gitPath);
       return;
     }
 
@@ -626,18 +689,15 @@ export class GitChangeReconciler {
     projectId: ProjectId,
     node: FileNode,
     nodesByPath: Map<string, FileNode>,
-    anomalies: GitReconcileAnomaly[],
+    drift: LandingDrift,
   ): Promise<boolean> {
     if (node.type.value !== 'file') {
       const gitPath = node.path.value.replace(/^\/+/, '');
-      this.logger?.warn('Pulled a removal for a path held by a folder node; skipping to avoid deleting the folder and its contents', {
-        path: node.path.value,
-      });
-      anomalies.push({
+      drift.push({
         path: gitPath,
         kind: 'removed_path_occupied_by_folder',
         applied: true,
-        message: `Pulled a removal of "${gitPath}", but a folder occupies that path locally; the removal was skipped to avoid deleting the folder and its contents.`,
+        message: `${drift.words.verb} a removal of "${gitPath}", but a folder occupies that path locally; the removal was skipped to avoid deleting the folder and its contents.`,
       });
       return false;
     }
@@ -672,7 +732,7 @@ export class GitChangeReconciler {
     projectId: ProjectId,
     segments: readonly string[],
     nodesByPath: Map<string, FileNode>,
-    anomalies: GitReconcileAnomaly[],
+    drift: LandingDrift,
     targetPath: string,
   ): Promise<FileNodeId | null> {
     const path = `/${segments.join('/')}`;
@@ -684,15 +744,11 @@ export class GitChangeReconciler {
         // posture landContent takes when a folder occupies a leaf path — with one accurate applied:false
         // anomaly. Counts stay correct: callers push no anomaly of their own for a null (dropped) result.
         const ancestorPath = path.replace(/^\/+/, '');
-        this.logger?.warn('Pulled a file whose ancestor path is held by a file node; skipping to avoid corrupting the tree', {
-          path: targetPath,
-          ancestorPath,
-        });
-        anomalies.push({
+        drift.push({
           path: ancestorPath,
           kind: 'content_dropped_file_occupies_ancestor_path',
           applied: false,
-          message: `Pulled file "${targetPath}" could not be created because "${ancestorPath}" is a file, not a folder; the change was dropped. Remove or rename that file to recover the change.`,
+          message: `${drift.words.adjective} file "${targetPath}" could not be created because "${ancestorPath}" is a file, not a folder; the change was dropped. Remove or rename that file to recover the change.`,
         });
         return null;
       }
@@ -709,7 +765,7 @@ export class GitChangeReconciler {
       throw new GitCommandFailedError('Cannot land the pulled change: the project has no root folder.');
     }
 
-    const parentId = await this.ensureFolder(projectId, segments.slice(0, -1), nodesByPath, anomalies, targetPath);
+    const parentId = await this.ensureFolder(projectId, segments.slice(0, -1), nodesByPath, drift, targetPath);
     if (parentId === null) return null;
     const folderId = FileNodeId.create(randomUUID());
     const name = segments.at(-1)!;

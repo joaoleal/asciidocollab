@@ -11,7 +11,15 @@ import {
   Role,
   UserId,
 } from '@asciidocollab/domain';
-import type { DomainError, FileChangeReconciler, GitMergeFileChange, GitReconcileAnomaly, Result } from '@asciidocollab/domain';
+import { RepositoryUnreachableError } from '@asciidocollab/domain';
+import type {
+  DomainError,
+  FileChangeReconciler,
+  GitFetchInput,
+  GitMergeFileChange,
+  GitReconcileAnomaly,
+  Result,
+} from '@asciidocollab/domain';
 import {
   createSwitchBranchHandler,
   SWITCH_BRANCH_MISSING_ERROR_CODE,
@@ -25,6 +33,7 @@ import { InMemoryGitOperationRepository } from '../helpers/in-memory-git-operati
 import { InMemoryFileNodeRepository } from '../helpers/in-memory-file-node-repository.js';
 import { InMemoryDocumentRepository } from '../helpers/in-memory-document-repository.js';
 import { InMemoryCollaborationSessionRepository } from '../helpers/in-memory-collaboration-session-repository.js';
+import { FakePushCredentialSource } from '../helpers/fake-push-credential-source.js';
 
 const ACTOR_ID = UserId.create('550e8400-e29b-41d4-a716-446655440001');
 const REMOTE_URL = 'https://github.com/example/handbook.git';
@@ -52,6 +61,20 @@ class StubReconciler implements FileChangeReconciler {
   }
 }
 
+/** Records every large-file download it is asked for, and how many checkouts had already run by then. */
+class RecordingLargeFilePrefetcher {
+  readonly calls: Array<{ projectId: ProjectId; input: GitFetchInput; checkoutsBefore: number }> = [];
+  /** The outcome the next call reports. */
+  result: Result<void, DomainError> = { success: true, value: undefined };
+
+  constructor(private readonly checkoutsSoFar: () => number) {}
+
+  async fetchLargeFilesForBranch(projectId: ProjectId, input: GitFetchInput): Promise<Result<void, DomainError>> {
+    this.calls.push({ projectId, input, checkoutsBefore: this.checkoutsSoFar() });
+    return this.result;
+  }
+}
+
 function buildHarness() {
   const projectMemberRepository = new InMemoryProjectMemberRepository();
   const gitRepositoryRepository = new InMemoryGitRepositoryRepository();
@@ -67,6 +90,8 @@ function buildHarness() {
     },
   };
   const reconciler = new StubReconciler();
+  const credentialSource = new FakePushCredentialSource();
+  const largeFiles = new RecordingLargeFilePrefetcher(() => commandRunner.checkoutCalls.length);
 
   const handler = createSwitchBranchHandler({
     projectMemberRepository,
@@ -79,9 +104,20 @@ function buildHarness() {
     collaborativeContentReader,
     collaborationSessionRepository,
     reconciler,
+    credentialSource,
+    largeFiles,
   });
 
-  return { handler, projectMemberRepository, gitRepositoryRepository, gitOperationRepository, commandRunner, reconciler };
+  return {
+    handler,
+    projectMemberRepository,
+    gitRepositoryRepository,
+    gitOperationRepository,
+    commandRunner,
+    reconciler,
+    credentialSource,
+    largeFiles,
+  };
 }
 
 /** Builds the `GitOperation` the run loop would have claimed for an enqueued switch. */
@@ -198,5 +234,69 @@ describe('createSwitchBranchHandler', () => {
 
     expect(outcome).toEqual({ kind: 'failed', errorCode: SWITCH_BRANCH_MISSING_ERROR_CODE });
     expect(harness.commandRunner.checkoutCalls).toHaveLength(0);
+  });
+
+  test('downloads the target branch’s large files with the stored credential before checking it out', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingSwitch(harness, projectId);
+    harness.credentialSource.seed(projectId, 'switch-token-DO-NOT-LEAK');
+    harness.commandRunner.seedCheckout(projectId, { status: 'switched', headCommit: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2', changes: [] });
+
+    const outcome = await harness.handler(buildSwitchOperation(projectId, TARGET_BRANCH));
+
+    expect(outcome).toEqual({ kind: 'succeeded' });
+    expect(harness.largeFiles.calls).toEqual([
+      {
+        projectId,
+        input: {
+          remoteUrl: REMOTE_URL,
+          token: 'switch-token-DO-NOT-LEAK',
+          username: GitProvider.create('github').credentialUsername(null),
+          serverUrl: null,
+          branch: TARGET_BRANCH,
+        },
+        checkoutsBefore: 0,
+      },
+    ]);
+    expect(harness.commandRunner.checkoutCalls).toHaveLength(1);
+  });
+
+  test('fails without checking out when the large files cannot be downloaded', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingSwitch(harness, projectId);
+    harness.credentialSource.seed(projectId, 'switch-token');
+    harness.largeFiles.result = { success: false, error: new RepositoryUnreachableError() };
+
+    const outcome = await harness.handler(buildSwitchOperation(projectId, TARGET_BRANCH));
+
+    expect(outcome).toEqual({ kind: 'failed', errorCode: 'repository_unreachable' });
+    expect(harness.commandRunner.checkoutCalls).toHaveLength(0);
+  });
+
+  test('a large-file download failing for another reason fails with the stable switch code', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingSwitch(harness, projectId);
+    harness.credentialSource.seed(projectId, 'switch-token');
+    harness.largeFiles.result = { success: false, error: new GitCommandFailedError('objects missing') };
+
+    const outcome = await harness.handler(buildSwitchOperation(projectId, TARGET_BRANCH));
+
+    expect(outcome).toEqual({ kind: 'failed', errorCode: SWITCH_FAILED_ERROR_CODE });
+    expect(harness.commandRunner.checkoutCalls).toHaveLength(0);
+  });
+
+  test('downloads nothing when already on the target branch', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingSwitch(harness, projectId);
+    harness.credentialSource.seed(projectId, 'switch-token');
+
+    const outcome = await harness.handler(buildSwitchOperation(projectId, CURRENT_BRANCH));
+
+    expect(outcome).toEqual({ kind: 'succeeded' });
+    expect(harness.largeFiles.calls).toEqual([]);
   });
 });

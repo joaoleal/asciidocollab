@@ -36,6 +36,7 @@ function buildHarness(options: HarnessOptions = {}) {
     return clientResult;
   });
   const auditSave = jest.fn();
+  const emit = jest.fn();
 
   const app = Fastify();
   app.setErrorHandler(errorHandler);
@@ -49,13 +50,14 @@ function buildHarness(options: HarnessOptions = {}) {
       },
       auditLog: { save: auditSave },
     } as never);
+    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { commitChanges } } as never);
     await app.register(gitCommitRoutes);
     await app.ready();
     return app;
   };
 
-  return { build, commitChanges, auditSave };
+  return { build, commitChanges, auditSave, emit };
 }
 
 function commit(app: FastifyInstance, projectId: string, message: string) {
@@ -63,6 +65,21 @@ function commit(app: FastifyInstance, projectId: string, message: string) {
 }
 
 describe('POST /projects/:projectId/git/commit', () => {
+  it('tells every client of the project to re-read the git state once it landed, and only then', async () => {
+    const landed = buildHarness();
+    const refused = buildHarness({ clientResult: { ok: false, error: 'GitOperationInProgressError' } });
+
+    const landedApp = await landed.build();
+    await commit(landedApp, PROJECT_ID, 'Fix typo');
+    const refusedApp = await refused.build();
+    await commit(refusedApp, PROJECT_ID, 'Fix typo');
+
+    expect(landed.emit.mock.calls).toEqual([[PROJECT_ID, { type: 'git-state-changed' }]]);
+    expect(refused.emit).not.toHaveBeenCalled();
+    await landedApp.close();
+    await refusedApp.close();
+  });
+
   it('returns 200 with the commit, stamping authorUserId from the actor (no displayName resolution)', async () => {
     const { build, commitChanges } = buildHarness();
     const app = await build();
@@ -173,6 +190,33 @@ describe('POST /projects/:projectId/git/commit', () => {
     await app.close();
   });
 
+  it('maps CommitHookRejectedError to 422 and surfaces the hook message in the body', async () => {
+    const { build } = buildHarness({
+      clientResult: { ok: false, error: 'CommitHookRejectedError', hookMessage: 'Missing ticket number' },
+    });
+    const app = await build();
+
+    const response = await commit(app, PROJECT_ID, 'Fix typo');
+
+    expect(response.statusCode).toBe(422);
+    expect(response.json().error.code).toBe('commit_hook_rejected');
+    expect(response.json().error.details.hookMessage).toBe('Missing ticket number');
+
+    await app.close();
+  });
+
+  it('maps a plain GitCommandFailedError from a commit to 500 git_command_failed', async () => {
+    const { build } = buildHarness({ clientResult: { ok: false, error: 'GitCommandFailedError' } });
+    const app = await build();
+
+    const response = await commit(app, PROJECT_ID, 'Fix typo');
+
+    expect(response.statusCode).toBe(500);
+    expect(response.json().error.code).toBe('git_command_failed');
+
+    await app.close();
+  });
+
   it('maps GitOperationInProgressError to 409', async () => {
     const { build } = buildHarness({ clientResult: { ok: false, error: 'GitOperationInProgressError' } });
     const app = await build();
@@ -205,6 +249,7 @@ describe('POST /projects/:projectId/git/commit', () => {
       projectMember: { findByCompositeKey: jest.fn(async () => ({ role: { value: 'editor' } })) },
       auditLog: { save: auditSave },
     } as never);
+    app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { commitChanges } } as never);
     await app.register(gitCommitRoutes);
     await app.ready();
@@ -234,6 +279,7 @@ describe('POST /projects/:projectId/git/commit', () => {
       projectMember: { findByCompositeKey: jest.fn() },
       auditLog: { save: jest.fn() },
     } as never);
+    app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { commitChanges: jest.fn() } } as never);
     await app.register(gitCommitRoutes);
     await app.ready();

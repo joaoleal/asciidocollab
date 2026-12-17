@@ -4,6 +4,7 @@ import type {
   CollaborativeContentReader,
   DocumentRepository,
   DomainError,
+  EditorPreferencesRepository,
   FileChangeReconciler,
   FileNodeRepository,
   GitCommandRunner,
@@ -13,6 +14,7 @@ import type {
   Logger,
   ProjectId,
   ProjectMemberRepository,
+  UserRepository,
 } from '@asciidocollab/domain';
 import { AuthenticationFailedError, PullChangesUseCase, RepositoryUnreachableError, buildGitDriftSummary } from '@asciidocollab/domain';
 import type { GitErrorCode } from '@asciidocollab/shared';
@@ -69,6 +71,10 @@ export interface PullHandlerDeps {
   collaborationSessionRepository: CollaborationSessionRepository;
   /** Lands a clean merge's change-set into the project. */
   reconciler: FileChangeReconciler;
+  /** Loads the triggering user, the author of any commit the operation records. */
+  userRepository: UserRepository;
+  /** Tells whether that user commits under a private email address. */
+  editorPreferencesRepository: EditorPreferencesRepository;
   /** Decrypts the stored credential at execution time — never the domain port's ciphertext-only `load()`. */
   credentialSource: PullCredentialSource;
   /** Optional sink for best-effort failures that must stay visible. Never receives the decrypted token. */
@@ -122,6 +128,8 @@ export function createPullHandler(deps: PullHandlerDeps): (operation: GitOperati
     deps.collaborativeContentReader,
     deps.collaborationSessionRepository,
     deps.reconciler,
+    deps.userRepository,
+    deps.editorPreferencesRepository,
     deps.logger,
   );
 

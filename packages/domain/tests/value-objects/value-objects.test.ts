@@ -372,43 +372,45 @@ describe('Value Objects', () => {
       });
 
       test.each([
-        ['https://bitbucket.corp.example:7990/context/', 'https://bitbucket.corp.example:7990/context/scm/PROJ/repo.git', 'https://bitbucket.corp.example:7990/context'],
-        ['https://bitbucket.corp.example', 'https://bitbucket.corp.example/scm/PROJ/repo.git', 'https://bitbucket.corp.example'],
-        ['  https://Bitbucket.Corp.Example:443  ', 'https://bitbucket.corp.example/scm/PROJ/repo', 'https://bitbucket.corp.example'],
-        ['https://10.1.2.3:8443', 'https://10.1.2.3:8443/scm/~jsmith/my_repo-1.git', 'https://10.1.2.3:8443'],
-        ['https://bb.corp/a/b', 'https://bb.corp/a/b/scm/P1/r.x.git', 'https://bb.corp/a/b'],
-      ])('normalizes server %j for remote %j', (server, remote, expected) => {
-        expect(dataCenter.serverUrlFor(server, remote)).toBe(expected);
+        ['https://bitbucket.corp.example:7990/context/scm/PROJ/repo.git', 'https://bitbucket.corp.example:7990/context'],
+        ['https://bitbucket.corp.example/scm/PROJ/repo.git', 'https://bitbucket.corp.example'],
+        ['https://Bitbucket.Corp.Example:443/scm/PROJ/repo', 'https://bitbucket.corp.example'],
+        ['https://10.1.2.3:8443/scm/~jsmith/my_repo-1.git', 'https://10.1.2.3:8443'],
+        ['https://bb.corp/a/b/scm/P1/r.x.git', 'https://bb.corp/a/b'],
+        ['https://bb.corp/scm/scm/P/r.git', 'https://bb.corp/scm'],
+        ['  https://bb.corp/ctx/scm/P/r.git  ', 'https://bb.corp/ctx'],
+      ])('derives the server of remote %j from everything before /scm/', (remote, expected) => {
+        expect(dataCenter.serverUrlFor(remote)).toBe(expected);
       });
 
       test.each([
-        ['a missing server', undefined, 'https://bb.corp/scm/P/r.git'],
-        ['a blank server', '   ', 'https://bb.corp/scm/P/r.git'],
-        ['a plain-HTTP server', 'http://bb.corp', 'http://bb.corp/scm/P/r.git'],
-        ['an HTTPS server with a plain-HTTP remote', 'https://bb.corp', 'http://bb.corp/scm/P/r.git'],
-        ['credentials in the server URL', 'https://user:pw@bb.corp', 'https://bb.corp/scm/P/r.git'],
-        ['credentials in the remote URL', 'https://bb.corp', 'https://user@bb.corp/scm/P/r.git'],
-        ['a query string', 'https://bb.corp?x=1', 'https://bb.corp/scm/P/r.git'],
-        ['a fragment', 'https://bb.corp#x', 'https://bb.corp/scm/P/r.git'],
-        ['a remote on another host', 'https://bb.corp', 'https://evil.example/scm/P/r.git'],
-        ['a remote on another port', 'https://bb.corp:7990', 'https://bb.corp:7991/scm/P/r.git'],
-        ['a remote outside the context path', 'https://bb.corp/ctx', 'https://bb.corp/scm/P/r.git'],
-        ['a remote that is not an /scm/ clone URL', 'https://bb.corp', 'https://bb.corp/projects/P/repos/r'],
-        ['a remote with extra path segments', 'https://bb.corp', 'https://bb.corp/scm/P/r.git/extra'],
-        ['a scp-style remote', 'https://bb.corp', 'git@bb.corp:P/r.git'],
-        ['a dot segment in the context', 'https://bb.corp/a/../b', 'https://bb.corp/b/scm/P/r.git'],
-        ['a dot segment in the remote', 'https://bb.corp/ctx', 'https://bb.corp/ctx/../scm/P/r.git'],
-        ['a percent-encoded remote', 'https://bb.corp', 'https://bb.corp/scm/P/%2e%2e.git'],
-        ['a backslash', String.raw`https://bb.corp\@evil`, 'https://bb.corp/scm/P/r.git'],
-        ['a non-URL server', 'bitbucket', 'https://bb.corp/scm/P/r.git'],
-        ['an oversized server URL', `https://bb.corp/${'a'.repeat(2048)}`, 'https://bb.corp/scm/P/r.git'],
-      ])('rejects %s', (_label, server, remote) => {
-        expect(() => dataCenter.serverUrlFor(server, remote)).toThrow(ValidationError);
+        ['a plain-HTTP remote', 'http://bb.corp/scm/P/r.git'],
+        ['credentials in the remote URL', 'https://user@bb.corp/scm/P/r.git'],
+        ['a query string', 'https://bb.corp/scm/P/r.git?x=1'],
+        ['a fragment', 'https://bb.corp/scm/P/r.git#x'],
+        ['a remote with no /scm/ segment', 'https://bb.corp/projects/P/repos/r'],
+        ['a remote with extra path segments', 'https://bb.corp/scm/P/r.git/extra'],
+        ['a remote missing the repository', 'https://bb.corp/scm/P'],
+        ['a scp-style remote', 'git@bb.corp:P/r.git'],
+        ['a dot segment in the context', 'https://bb.corp/a/../scm/P/r.git'],
+        ['a percent-encoded remote', 'https://bb.corp/scm/P/%2e%2e.git'],
+        ['a backslash', String.raw`https://bb.corp\@evil/scm/P/r.git`],
+        ['a non-URL remote', 'bitbucket'],
+        ['a blank remote', '   '],
+        ['an oversized remote', `https://bb.corp/${'a'.repeat(2048)}/scm/P/r.git`],
+      ])('rejects %s', (_label, remote) => {
+        expect(() => dataCenter.serverUrlFor(remote)).toThrow(ValidationError);
       });
 
-      test('ignores a server URL for every provider that does not take one', () => {
+      test('names the expected clone URL shape when a remote has no /scm/ segment', () => {
+        expect(() => dataCenter.serverUrlFor('https://bb.corp/projects/P/repos/r')).toThrow(
+          'A Bitbucket Data Center repository URL must look like https://<server>/scm/<PROJECT>/<repository>.git',
+        );
+      });
+
+      test('derives no server for every provider that does not take one', () => {
         for (const name of ['github', 'gitlab', 'bitbucket']) {
-          expect(GitProvider.create(name).serverUrlFor('https://bb.corp', 'https://github.com/o/r.git')).toBeNull();
+          expect(GitProvider.create(name).serverUrlFor('https://github.com/o/r.git')).toBeNull();
         }
       });
     });

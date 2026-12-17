@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { GitProvider, type RepositoryWebhookRegistrar } from '@asciidocollab/domain';
 import { createProviderApiClient } from '../../src/webhooks/provider-api-client.js';
 import { createWebhookRegistrarRegistry } from '../../src/webhooks/webhook-registrar-registry.js';
+import { MAX_HOOK_LISTING_PAGES } from '../../src/webhooks/provider-webhook-registrar.js';
 import { RemoteEgressGuard } from '../../src/git/remote-egress-guard.js';
 import type { PinnedHttpsRequest, PinnedHttpsResponse } from '../../src/git/pinned-https.js';
 import type { HostAddressResolver } from '../../src/git/egress-allowlist.js';
@@ -27,6 +28,8 @@ interface ScriptedResponse {
 class FakeProvider {
   readonly received: ReceivedRequest[] = [];
   next: ScriptedResponse = { status: 201, body: { id: 1 } };
+  /** Answers given in order before falling back to {@link next}. */
+  readonly queue: ScriptedResponse[] = [];
   private readonly server = http.createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -38,9 +41,10 @@ class FakeProvider {
         headers: request.headers,
         body: text.length > 0 ? JSON.parse(text) : undefined,
       });
-      if (this.next.hang) return;
-      response.writeHead(this.next.status, { 'content-type': 'application/json', ...this.next.headers });
-      response.end(this.next.body === undefined ? '' : JSON.stringify(this.next.body));
+      const answer = this.queue.shift() ?? this.next;
+      if (answer.hang) return;
+      response.writeHead(answer.status, { 'content-type': 'application/json', ...answer.headers });
+      response.end(answer.body === undefined ? '' : JSON.stringify(answer.body));
     });
   });
 
@@ -92,6 +96,11 @@ function registrarFor(
   const registrar = registry.forProvider(GitProvider.create(name));
   if (registrar === undefined) throw new Error(`no registrar for ${name}`);
   return registrar;
+}
+
+/** The fake provider's own origin, for next-page links that stay on it. */
+function origin(): string {
+  return `http://127.0.0.1:${provider.port}`;
 }
 
 function gitlabRemoteUrl(): string {
@@ -445,5 +454,237 @@ describe('Bitbucket Data Center webhook registrar on the server a connection nam
 
     expect(outcome).toEqual({ ok: false, reason: 'host_not_allowed' });
     expect(sent).toEqual([]);
+  });
+});
+
+describe('finding the hooks that deliver to a callback URL', () => {
+  const OTHER = 'https://elsewhere.example.com/hook';
+
+  it.each([
+    [
+      'github',
+      'https://github.com/acme/handbook.git',
+      '/repos/acme/handbook/hooks?per_page=100',
+      [{ id: 1, config: { url: OTHER } }, { id: 2, config: { url: CALLBACK } }, { id: 3, config: { url: CALLBACK } }],
+      ['2', '3'],
+    ],
+    [
+      'gitlab',
+      '',
+      '/api/v4/projects/group%2Fsubgroup%2Fproject/hooks?per_page=100',
+      [{ id: 7, url: CALLBACK }, { id: 8, url: OTHER }],
+      ['7'],
+    ],
+    [
+      'bitbucket',
+      'https://bitbucket.org/workspace/handbook.git',
+      '/2.0/repositories/workspace/handbook/hooks?pagelen=100',
+      { values: [{ uuid: '{a}', url: OTHER }, { uuid: '{b}', url: CALLBACK }], pagelen: 100 },
+      ['{b}'],
+    ],
+    [
+      'bitbucket-datacenter',
+      '',
+      '/bitbucket/rest/api/latest/projects/DOCS/repos/handbook/webhooks?limit=100',
+      { values: [{ id: 10, url: CALLBACK }, { id: 11, url: OTHER }], isLastPage: true },
+      ['10'],
+    ],
+  ])('lists %s hooks at the largest page size and keeps those whose URL is exactly the callback', async (name, remote, path, body, expected) => {
+    const remoteUrl = remote || (name === 'gitlab' ? gitlabRemoteUrl() : dataCenterRemoteUrl());
+    provider.next = { status: 200, body };
+
+    const outcome = await registrarFor(name).findHooks({ remoteUrl, callbackUrl: CALLBACK, credential: CREDENTIAL });
+
+    expect(outcome).toEqual({ ok: true, providerHookIds: expected });
+    const request = onlyRequest();
+    expect(request.method).toBe('GET');
+    expect(request.path).toBe(path);
+    expect(request.headers.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('reports a refused listing with the same reason a refused registration has', async () => {
+    provider.next = { status: 403, body: { message: 'Must have admin rights to Repository.' } };
+    const outcome = await registrarFor('github').findHooks({
+      remoteUrl: 'https://github.com/acme/handbook.git',
+      callbackUrl: CALLBACK,
+      credential: CREDENTIAL,
+    });
+    expect(outcome).toEqual({ ok: false, reason: 'insufficient_permission' });
+  });
+
+  it('treats an answer that is not a hook list as a rejection, never as "no hooks"', async () => {
+    provider.next = { status: 200, body: { unexpected: true } };
+    const outcome = await registrarFor('github').findHooks({
+      remoteUrl: 'https://github.com/acme/handbook.git',
+      callbackUrl: CALLBACK,
+      credential: CREDENTIAL,
+    });
+    expect(outcome).toEqual({ ok: false, reason: 'provider_rejected' });
+  });
+});
+
+describe('finding the hooks across every page of the listing', () => {
+  const OTHER = 'https://elsewhere.example.com/hook';
+
+  it('follows GitHub’s Link header to the next page', async () => {
+    const nextPage = `${origin()}/repos/acme/handbook/hooks?per_page=100&page=2`;
+    provider.queue.push(
+      {
+        status: 200,
+        body: [{ id: 1, config: { url: OTHER } }],
+        headers: { link: `<${nextPage}>; rel="next", <${nextPage}>; rel="last"` },
+      },
+      { status: 200, body: [{ id: 2, config: { url: CALLBACK } }], headers: { link: `<${origin()}/repos/acme/handbook/hooks?per_page=100&page=1>; rel="first"` } },
+    );
+
+    const outcome = await registrarFor('github').findHooks({
+      remoteUrl: 'https://github.com/acme/handbook.git',
+      callbackUrl: CALLBACK,
+      credential: CREDENTIAL,
+    });
+
+    expect(outcome).toEqual({ ok: true, providerHookIds: ['2'] });
+    expect(provider.received.map((request) => request.path)).toEqual([
+      '/repos/acme/handbook/hooks?per_page=100',
+      '/repos/acme/handbook/hooks?per_page=100&page=2',
+    ]);
+    expect(provider.received.every((request) => request.headers.authorization === `Bearer ${TOKEN}`)).toBe(true);
+  });
+
+  it('follows GitLab’s x-next-page header when no Link header is sent', async () => {
+    provider.queue.push(
+      { status: 200, body: [{ id: 7, url: OTHER }], headers: { 'x-next-page': '2' } },
+      { status: 200, body: [{ id: 8, url: CALLBACK }], headers: { 'x-next-page': '' } },
+    );
+
+    const outcome = await registrarFor('gitlab').findHooks({ remoteUrl: gitlabRemoteUrl(), callbackUrl: CALLBACK, credential: CREDENTIAL });
+
+    expect(outcome).toEqual({ ok: true, providerHookIds: ['8'] });
+    expect(provider.received.map((request) => request.path)).toEqual([
+      '/api/v4/projects/group%2Fsubgroup%2Fproject/hooks?per_page=100',
+      '/api/v4/projects/group%2Fsubgroup%2Fproject/hooks?per_page=100&page=2',
+    ]);
+  });
+
+  it('follows Bitbucket Cloud’s next link', async () => {
+    provider.queue.push(
+      {
+        status: 200,
+        body: { values: [{ uuid: '{a}', url: OTHER }], next: `${origin()}/2.0/repositories/workspace/handbook/hooks?pagelen=100&page=2` },
+      },
+      { status: 200, body: { values: [{ uuid: '{b}', url: CALLBACK }] } },
+    );
+
+    const outcome = await registrarFor('bitbucket').findHooks({
+      remoteUrl: 'https://bitbucket.org/workspace/handbook.git',
+      callbackUrl: CALLBACK,
+      credential: CREDENTIAL,
+    });
+
+    expect(outcome).toEqual({ ok: true, providerHookIds: ['{b}'] });
+    expect(provider.received.map((request) => request.path)).toEqual([
+      '/2.0/repositories/workspace/handbook/hooks?pagelen=100',
+      '/2.0/repositories/workspace/handbook/hooks?pagelen=100&page=2',
+    ]);
+  });
+
+  it('follows Bitbucket Data Center’s nextPageStart until the last page', async () => {
+    provider.queue.push(
+      { status: 200, body: { values: [{ id: 10, url: OTHER }], isLastPage: false, nextPageStart: 100 } },
+      { status: 200, body: { values: [{ id: 11, url: CALLBACK }], isLastPage: true } },
+    );
+
+    const outcome = await registrarFor('bitbucket-datacenter').findHooks({
+      remoteUrl: dataCenterRemoteUrl(),
+      callbackUrl: CALLBACK,
+      credential: CREDENTIAL,
+    });
+
+    expect(outcome).toEqual({ ok: true, providerHookIds: ['11'] });
+    expect(provider.received.map((request) => request.path)).toEqual([
+      '/bitbucket/rest/api/latest/projects/DOCS/repos/handbook/webhooks?limit=100',
+      '/bitbucket/rest/api/latest/projects/DOCS/repos/handbook/webhooks?limit=100&start=100',
+    ]);
+  });
+
+  it('stops at the page cap and reports the listing as too long rather than "no hooks"', async () => {
+    let start = 0;
+    for (let page = 0; page < MAX_HOOK_LISTING_PAGES + 2; page += 1) {
+      start += 100;
+      provider.queue.push({ status: 200, body: { values: [{ id: page, url: OTHER }], isLastPage: false, nextPageStart: start } });
+    }
+
+    const outcome = await registrarFor('bitbucket-datacenter').findHooks({
+      remoteUrl: dataCenterRemoteUrl(),
+      callbackUrl: CALLBACK,
+      credential: CREDENTIAL,
+    });
+
+    expect(outcome).toEqual({ ok: false, reason: 'too_many_hooks' });
+    expect(provider.received).toHaveLength(MAX_HOOK_LISTING_PAGES);
+  });
+
+  it('refuses a next-page link that leaves the hook collection, without following it', async () => {
+    provider.queue.push({
+      status: 200,
+      body: [{ id: 1, config: { url: OTHER } }],
+      headers: { link: '<http://169.254.169.254/latest/meta-data/>; rel="next"' },
+    });
+
+    const outcome = await registrarFor('github').findHooks({
+      remoteUrl: 'https://github.com/acme/handbook.git',
+      callbackUrl: CALLBACK,
+      credential: CREDENTIAL,
+    });
+
+    expect(outcome).toEqual({ ok: false, reason: 'provider_rejected' });
+    expect(provider.received).toHaveLength(1);
+  });
+
+  it('a failed later page fails the whole lookup', async () => {
+    provider.queue.push(
+      { status: 200, body: [{ id: 7, url: OTHER }], headers: { 'x-next-page': '2' } },
+      { status: 503 },
+    );
+
+    const outcome = await registrarFor('gitlab').findHooks({ remoteUrl: gitlabRemoteUrl(), callbackUrl: CALLBACK, credential: CREDENTIAL });
+
+    expect(outcome).toEqual({ ok: false, reason: 'provider_unreachable' });
+  });
+});
+
+describe('verifying a registered hook still exists', () => {
+  const remoteUrl = 'https://github.com/acme/handbook.git';
+
+  it('reads the one hook and reports it present', async () => {
+    provider.next = { status: 200, body: { id: 5, config: { url: CALLBACK } } };
+    expect(await registrarFor('github').verify({ remoteUrl, providerHookId: '5', credential: CREDENTIAL })).toEqual({ ok: true, exists: true });
+    expect(onlyRequest()).toMatchObject({ method: 'GET', path: '/repos/acme/handbook/hooks/5' });
+  });
+
+  it('reports a hook the provider answers 404 for as gone', async () => {
+    provider.next = { status: 404, body: { message: 'Not Found' } };
+    expect(await registrarFor('github').verify({ remoteUrl, providerHookId: '5', credential: CREDENTIAL })).toEqual({ ok: true, exists: false });
+  });
+
+  it('reports a refused or failed read as a failure, not as a missing hook', async () => {
+    provider.next = { status: 401, body: { message: 'Bad credentials' } };
+    expect(await registrarFor('github').verify({ remoteUrl, providerHookId: '5', credential: CREDENTIAL })).toEqual({
+      ok: false,
+      reason: 'insufficient_permission',
+    });
+    provider.next = { status: 503 };
+    expect(await registrarFor('github').verify({ remoteUrl, providerHookId: '5', credential: CREDENTIAL })).toEqual({
+      ok: false,
+      reason: 'provider_unreachable',
+    });
+  });
+
+  it('reads Bitbucket Data Center webhooks by id under the server context path', async () => {
+    provider.next = { status: 200, body: { id: 10 } };
+    expect(
+      await registrarFor('bitbucket-datacenter').verify({ remoteUrl: dataCenterRemoteUrl(), providerHookId: '10', credential: CREDENTIAL }),
+    ).toEqual({ ok: true, exists: true });
+    expect(onlyRequest()).toMatchObject({ method: 'GET', path: '/bitbucket/rest/api/latest/projects/DOCS/repos/handbook/webhooks/10' });
   });
 });

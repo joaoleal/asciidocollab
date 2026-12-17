@@ -23,11 +23,6 @@ import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_PULL_UNDONE } from '../../audit-actions';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
-// Referenced only from this file's own JSDoc @link tags; kept imported so the links resolve.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { InsufficientRoleError } from '../../errors/git/insufficient-role';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { GitOperationInProgressError } from '../../errors/git/git-operation-in-progress';
 
 /** Everything `UndoPullUseCase.execute` needs to undo a project's most recent pull. */
 export interface UndoPullInput {
@@ -117,11 +112,11 @@ export class UndoPullUseCase {
    * @param input - The acting user and the project.
    * @returns The undone operation's id and the commit the tree was restored to on success; a typed
    *   refusal otherwise —
-   *   {@link InsufficientRoleError} when the actor is not at least an EDITOR,
+   *   `InsufficientRoleError` when the actor is not at least an EDITOR,
    *   {@link RepositoryNotConnectedError} when the project has no connected repository,
    *   {@link NothingToUndoError} when no pull/switch is `AWAITING_CONFLICT` and no prior pull's
    *   pre-operation snapshot is still retained,
-   *   {@link GitOperationInProgressError} when another operation is active and is not the
+   *   `GitOperationInProgressError` when another operation is active and is not the
    *   `AWAITING_CONFLICT` pull/switch this undoes, or a {@link GitCommandFailedError} when restoring
    *   the snapshot or reverting the change-set fails.
    */
@@ -188,7 +183,7 @@ export class UndoPullUseCase {
       return restored;
     }
 
-    const reverted = await this.reconciler.apply(input.projectId, restored.value.changes);
+    const reverted = await this.reconciler.apply(input.projectId, restored.value.changes, 'undo');
     if (!reverted.success) {
       await this.gitOperationRepo.transition(operationId, 'AWAITING_CONFLICT');
       return reverted;
@@ -261,7 +256,7 @@ export class UndoPullUseCase {
     });
     if (!restored.success) return restored;
 
-    const reverted = await this.reconciler.apply(input.projectId, restored.value.changes);
+    const reverted = await this.reconciler.apply(input.projectId, restored.value.changes, 'undo');
     if (!reverted.success) return reverted;
 
     // Undoing a cleanly-succeeded BRANCH_SWITCH returns `HEAD` to the SOURCE branch (the restore

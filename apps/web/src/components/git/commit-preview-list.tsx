@@ -7,14 +7,14 @@
  */
 import { useEffect, useState } from 'react';
 import { GitCommitHorizontal } from 'lucide-react';
-import { formatRelativeTime } from '@/lib/format-relative-time';
 import { membersApi } from '@/lib/api/members';
 import type { CommitDto } from '@asciidocollab/shared';
-import { CommitAuthor } from './commit-author';
+import { CommitAuthor, CommitDate } from './commit-author';
 
 /** The subset of a project member this list needs to resolve a commit's author. */
 interface AuthorLookup {
   displayName: string;
+  avatarKey: string | null;
 }
 
 /** One commit's row: short hash, message, author, and authored-at. Not interactive — previews only display. */
@@ -35,11 +35,12 @@ function CommitPreviewRow({
         <span className="flex items-center justify-between gap-2 pl-5">
           <CommitAuthor
             memberDisplayName={commit.authorUserId === undefined ? undefined : membersByUserId[commit.authorUserId]?.displayName}
+            memberAvatarKey={commit.authorUserId === undefined ? null : membersByUserId[commit.authorUserId]?.avatarKey}
             authorName={commit.authorName}
           />
           <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
             <span className="font-mono">{commit.hash.slice(0, 7)}</span>
-            <span>{formatRelativeTime(commit.authoredAt)}</span>
+            <CommitDate authoredAt={commit.authoredAt} />
           </span>
         </span>
       </div>
@@ -75,7 +76,7 @@ export function CommitPreviewList({ projectId, enabled, commits, changedPaths }:
         if (!active) return;
         const map: Record<string, AuthorLookup> = {};
         for (const member of response.data.members) {
-          map[member.userId] = { displayName: member.displayName };
+          map[member.userId] = { displayName: member.displayName, avatarKey: member.avatarKey ?? null };
         }
         setMembersByUserId(map);
       })

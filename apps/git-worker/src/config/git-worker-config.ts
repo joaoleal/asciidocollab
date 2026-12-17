@@ -218,6 +218,12 @@ export interface GitWorkerConfig {
   /** The least time between two failed webhook registration attempts for one repository. */
   webhookRegistrationRetryIntervalMs: number;
 
+  /**
+   * The least time between two checks that an active webhook still exists on its provider. A hook
+   * someone deleted there is re-registered on the next sweep after the check finds it gone.
+   */
+  webhookVerifyIntervalMs: number;
+
   /** Timeout for each provider REST call made to register or delete a webhook. */
   webhookProviderTimeoutMs: number;
 
@@ -418,6 +424,12 @@ export function createGitWorkerConfig() {
       format: positiveInt,
       default: 3_600_000,
       env: 'ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_REGISTRATION_RETRY_INTERVAL_MS',
+    },
+    webhookVerifyIntervalMs: {
+      doc: 'Milliseconds between two checks that an active push webhook still exists on its provider; a deleted one is registered again.',
+      format: positiveInt,
+      default: 3_600_000,
+      env: 'ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_VERIFY_INTERVAL_MS',
     },
     webhookProviderTimeoutMs: {
       doc: 'Timeout in milliseconds for each provider REST call that registers or deletes a push webhook.',

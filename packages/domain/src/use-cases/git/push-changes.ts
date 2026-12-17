@@ -11,16 +11,6 @@ import { RepositoryNotConnectedError } from '../../errors/git/repository-not-con
 import { requireGitRole } from './git-role-guard';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
-// Referenced only from this file's own JSDoc @link tags (never thrown directly here) — each is
-// raised inside GitCommandRunner.push; kept imported so the links resolve to real symbols.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { NonFastForwardError } from '../../errors/git/non-fast-forward';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { RepositoryUnreachableError } from '../../errors/git/repository-unreachable';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { AuthenticationFailedError } from '../../errors/git/authentication-failed';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { GitCommandFailedError } from '../../errors/git/git-command-failed';
 import { serverUrlField } from './git-credential-identity';
 
 /**
@@ -97,9 +87,9 @@ export class PushChangesUseCase {
    * @returns The remote branch's new tip commit on success; a typed refusal otherwise —
    *   {@link InsufficientRoleError} when the actor is not at least an EDITOR,
    *   {@link RepositoryNotConnectedError} when the project has no connected repository,
-   *   {@link NonFastForwardError} when the remote has commits this branch does not,
-   *   {@link RepositoryUnreachableError}/{@link AuthenticationFailedError} when the remote could not
-   *   be reached or rejected the credential, or a {@link GitCommandFailedError} for any other
+   *   `NonFastForwardError` when the remote has commits this branch does not,
+   *   `RepositoryUnreachableError`/`AuthenticationFailedError` when the remote could not
+   *   be reached or rejected the credential, or a `GitCommandFailedError` for any other
    *   failure. Every failure leaves the project's `GitRepository` link untouched.
    */
   async execute(input: PushChangesInput): Promise<Result<PushChangesResult, DomainError>> {

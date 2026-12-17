@@ -28,6 +28,22 @@ export interface PinnedHttpsResponse {
   readonly status: number;
   /** The response body, or empty when it was larger than the limit. */
   readonly bodyText: string;
+  /** The response headers, names in lower case (a repeated header's values joined with `, `). */
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
+/**
+ * Flattens Node's response headers to one string per lower-cased name.
+ *
+ * @param headers - The headers Node parsed.
+ * @returns Each header's value, repeated values joined with `, `.
+ */
+function flattenHeaders(headers: Readonly<Record<string, string | string[] | undefined>>): Record<string, string> {
+  const flat: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (value !== undefined) flat[name.toLowerCase()] = Array.isArray(value) ? value.join(', ') : value;
+  }
+  return flat;
 }
 
 /** Sends one {@link PinnedHttpsRequest}; rejects on any transport or TLS failure. */
@@ -108,7 +124,11 @@ export function createPinnedHttpsTransport(trustedCertificates: readonly string[
             chunks.push(chunk);
           });
           const finish = (): void =>
-            resolve({ status: response.statusCode ?? 0, bodyText: oversized ? '' : Buffer.concat(chunks).toString('utf8') });
+            resolve({
+              status: response.statusCode ?? 0,
+              bodyText: oversized ? '' : Buffer.concat(chunks).toString('utf8'),
+              headers: flattenHeaders(response.headers),
+            });
           response.on('end', finish);
           response.on('close', finish);
           response.on('error', reject);

@@ -28,8 +28,8 @@ const mockMembers = [
   { userId: { value: TARGET_USER_ID }, role: { value: 'editor' }, joinedAt: new Date('2024-01-02') },
 ];
 const mockUsers = [
-  { id: { value: SESSION_USER_ID }, email: { value: 'owner@example.com' }, displayName: 'Owner' },
-  { id: { value: TARGET_USER_ID }, email: { value: 'editor@example.com' }, displayName: 'Editor' },
+  { id: { value: SESSION_USER_ID }, email: { value: 'owner@example.com' }, displayName: 'Owner', avatarKey: 'bottts:3' },
+  { id: { value: TARGET_USER_ID }, email: { value: 'editor@example.com' }, displayName: 'Editor', avatarKey: null },
 ];
 
 function buildTestServer() {
@@ -61,6 +61,18 @@ describe('GET /api/projects/:id/members', () => {
     const body = JSON.parse(response.body);
     expect(body.data.members).toHaveLength(2);
     expect(body.data.members[0].role).toBe('owner');
+  });
+
+  it("carries each member's configured avatar, so every view draws the same avatar for them", async () => {
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: `/api/projects/${PROJECT_ID}/members` });
+    expect(response.statusCode).toBe(200);
+    const members: Array<{ userId: string; avatarKey: string | null }> = response.json().data.members;
+    expect(members.map(({ userId, avatarKey }) => ({ userId, avatarKey }))).toEqual([
+      { userId: SESSION_USER_ID, avatarKey: 'bottts:3' },
+      { userId: TARGET_USER_ID, avatarKey: null },
+    ]);
+    await app.close();
   });
 
   it('returns 403 when caller is not a member', async () => {

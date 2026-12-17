@@ -1,5 +1,6 @@
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
 import { GitCommandFailedError } from '../../../src/errors/git/git-command-failed';
+import { WorkingTreeMissingError } from '../../../src/errors/git/working-tree-missing';
 import { RepositoryUnreachableError } from '../../../src/errors/git/repository-unreachable';
 import { AuthenticationFailedError } from '../../../src/errors/git/authentication-failed';
 import {
@@ -31,6 +32,9 @@ import {
   GitInitializeError,
   GitInitializeInput,
   GitInitializeOutcome,
+  GitAttachError,
+  GitAttachInput,
+  GitAttachOutcome,
   GitLogEntry,
   GitLogOptions,
   GitLogPage,
@@ -58,7 +62,7 @@ import { Result } from '../../../src/types/result';
 /** In-memory implementation of GitCommandRunner for use in tests. */
 export class InMemoryGitCommandRunner implements GitCommandRunner {
   private readonly statuses = new Map<string, GitWorkingTreeStatus>();
-  private readonly statusFailures = new Map<string, GitCommandFailedError>();
+  private readonly statusFailures = new Map<string, GitCommandFailedError | WorkingTreeMissingError>();
   private readonly remoteAccessFailures = new Map<
     string,
     RepositoryUnreachableError | AuthenticationFailedError
@@ -207,7 +211,7 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   }
 
   /** Configures `getStatus` to fail for a project, taking priority over any seeded status. */
-  seedStatusFailure(projectId: ProjectId, error: GitCommandFailedError): void {
+  seedStatusFailure(projectId: ProjectId, error: GitCommandFailedError | WorkingTreeMissingError): void {
     this.statusFailures.set(projectId.value, error);
   }
 
@@ -218,7 +222,7 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   async getStatus(
     projectId: ProjectId,
     options?: GitStatusOptions,
-  ): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError>> {
+  ): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError | WorkingTreeMissingError>> {
     this.statusCalls.push(projectId);
     const includeIgnored = options?.includeIgnored === true;
     this.statusOptionCalls.push({ includeIgnored });
@@ -529,6 +533,27 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     }
 
     return { success: true, value: outcome };
+  }
+
+  /** Every call made to `attachToRemote`, in call order, for asserting the remote, credential and branch. */
+  readonly attachToRemoteCalls: { projectId: ProjectId; input: GitAttachInput }[] = [];
+
+  private readonly attachToRemoteFailures = new Map<string, GitAttachError>();
+
+  /** Configures `attachToRemote` to fail for a project with one of its typed refusals. */
+  seedAttachToRemoteFailure(projectId: ProjectId, error: GitAttachError): void {
+    this.attachToRemoteFailures.set(projectId.value, error);
+  }
+
+  /**
+   * Records the call and attaches the project to the requested branch with no remote tip (as an empty
+   * remote would), unless a failure was seeded for the project.
+   */
+  async attachToRemote(projectId: ProjectId, input: GitAttachInput): Promise<Result<GitAttachOutcome, GitAttachError>> {
+    this.attachToRemoteCalls.push({ projectId, input });
+    const failure = this.attachToRemoteFailures.get(projectId.value);
+    if (failure) return { success: false, error: failure };
+    return { success: true, value: { branch: input.branch ?? 'main', remoteHead: null } };
   }
 
   /** Configures the `GitFetchResult` `fetch` returns for a project on success. */

@@ -30,15 +30,18 @@ export function OpenDocumentsNotice({ documents, loading }: OpenDocumentsNoticeP
   }
   if (documents.length === 0) return null;
   return (
-    <ul aria-label="Documents open for live editing" className="space-y-0.5 text-xs">
-      {documents.map((document) => (
-        <li key={document.path ?? '(unresolved)'} className="flex min-w-0 gap-1">
-          <span className="truncate font-mono" title={document.path ?? undefined}>
-            {document.path ?? 'other documents'}
-          </span>
-          <span className="shrink-0 text-muted-foreground">— open by {describeOpenBy(document.openBy)}</span>
-        </li>
-      ))}
-    </ul>
+    <div className="space-y-0.5 text-xs">
+      <p className="font-medium text-foreground">Open right now</p>
+      <ul aria-label="Documents open for live editing" className="space-y-0.5">
+        {documents.map((document) => (
+          <li key={document.path ?? '(unresolved)'} className="flex min-w-0 gap-1">
+            <span className="truncate font-mono" title={document.path ?? undefined}>
+              {document.path ?? 'other documents'}
+            </span>
+            <span className="shrink-0 text-muted-foreground">— open by {describeOpenBy(document.openBy)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

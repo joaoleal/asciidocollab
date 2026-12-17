@@ -41,6 +41,41 @@ describe('useGitStatus', () => {
     expect(result.current.status).toBeNull();
     expect(result.current.connected).toBe(false);
     expect(result.current.error).toBeNull();
+    expect(result.current.needsReattach).toBe(false);
+  });
+
+  it('reports a connection whose working tree is missing as needing re-attachment, not as an error, and does not retry', async () => {
+    jest.useFakeTimers();
+    try {
+      mockGetGitStatus.mockRejectedValue(new ApiError(409, 'needs_reattach', 'The repository needs to be re-attached'));
+      const { result } = renderHook(() => useGitStatus('proj1'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.needsReattach).toBe(true);
+      expect(result.current.connected).toBe(false);
+      expect(result.current.status).toBeNull();
+      expect(result.current.error).toBeNull();
+
+      await act(async () => {
+        jest.advanceTimersByTime(10_000);
+      });
+      expect(mockGetGitStatus).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('clears the re-attachment state once the status loads again', async () => {
+    mockGetGitStatus.mockRejectedValueOnce(new ApiError(409, 'needs_reattach', 'The repository needs to be re-attached'));
+    const { result } = renderHook(() => useGitStatus('proj1'));
+    await waitFor(() => expect(result.current.needsReattach).toBe(true));
+
+    mockGetGitStatus.mockResolvedValueOnce(STATUS);
+    await act(async () => {
+      await result.current.refetch();
+    });
+
+    expect(result.current.needsReattach).toBe(false);
+    expect(result.current.connected).toBe(true);
   });
 
   it('surfaces a genuinely unexpected failure as an error, not connected', async () => {

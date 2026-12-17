@@ -3,11 +3,14 @@ import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { history, undo } from '@codemirror/commands';
 import { computeThreeWayMerge } from '@/lib/git/three-way-merge';
+import { createWordDiffMemo, diffWords } from '@/lib/git/word-diff';
 import {
   alignmentSegments,
   applyHunkAction,
   getMergeHunks,
   getActiveHunk,
+  MERGE_TONES,
+  mergeTone,
   mergeResultExtension,
   mergeSideExtension,
   setActiveHunkEffect,
@@ -97,9 +100,9 @@ describe('applyHunkAction', () => {
     expect(next.doc.toString()).toBe(file('title', ...expected.trimEnd().split('\n'), 'middle', 'tail', 'theirs appended'));
   });
 
-  it('ignores a conflict by keeping the result text and marking it resolved', () => {
+  it('marks a conflict resolved keeping the result text as it is', () => {
     const state = resultState();
-    const next = state.update(applyHunkAction(state, 0, 'ignore')).state;
+    const next = state.update(applyHunkAction(state, 0, 'mark-resolved')).state;
     expect(next.doc.toString()).toBe(state.doc.toString());
     expect(getMergeHunks(next)[0].resolved).toBe(true);
   });
@@ -113,6 +116,29 @@ describe('applyHunkAction', () => {
 
     expect(regionText(view.state, 0)).toBe('base line\n');
     expect(unresolvedConflictCount(view.state)).toBe(1);
+  });
+
+  it('resets a decided conflict to its original text and makes it unresolved again', () => {
+    const state = resultState();
+    const decided = state.update(applyHunkAction(state, 0, 'theirs')).state;
+    const edited = decided.update({ changes: { from: getMergeHunks(decided)[0].from, insert: 'typed ' } }).state;
+
+    const reset = edited.update(applyHunkAction(edited, 0, 'reset')).state;
+
+    expect(regionText(reset, 0)).toBe('base line\n');
+    expect(getMergeHunks(reset)[0].resolved).toBe(false);
+    expect(unresolvedConflictCount(reset)).toBe(1);
+    expect(getActiveHunk(reset)).toBe(0);
+  });
+
+  it('resets a change that merged on its own to its merged text, which needs no decision', () => {
+    const state = resultState();
+    const edited = state.update({ changes: { from: getMergeHunks(state)[1].from, insert: 'typed ' } }).state;
+
+    const reset = edited.update(applyHunkAction(edited, 1, 'reset')).state;
+
+    expect(regionText(reset, 1)).toBe('theirs appended\n');
+    expect(getMergeHunks(reset)[1].resolved).toBe(true);
   });
 
   it('does nothing for an index with no hunk', () => {
@@ -149,35 +175,119 @@ describe('result decorations', () => {
     expect(view.dom.querySelector('.cm-merge-chunk-merged')).toHaveTextContent('theirs appended');
   });
 
-  it('shows per-conflict action buttons that apply to that conflict', () => {
-    const view = mount(resultState());
-    const actions = view.dom.querySelector('.cm-merge-chunk-actions');
-    expect(actions).not.toBeNull();
-    const acceptLeft = [...(actions?.querySelectorAll('button') ?? [])].find((button) => button.textContent === 'Accept left');
-    acceptLeft?.click();
+  it('gives each conflict its own colour, numbered in document order, and none to a change that merged on its own', () => {
+    const merge = computeThreeWayMerge(file('a', 'b', 'c', 'd', 'e'), file('A1', 'b', 'c', 'd', 'E1'), file('A2', 'b', 'c', 'd', 'E2'));
+    const state = EditorState.create({ doc: merge.result, extensions: [mergeResultExtension(merge.hunks)] });
+    expect(getMergeHunks(state).map((hunk) => hunk.conflictNumber)).toEqual([1, 2]);
+    expect(getMergeHunks(state).map((hunk) => mergeTone(hunk.conflictNumber))).toEqual([0, 1]);
+    expect(getMergeHunks(resultState()).map((hunk) => hunk.conflictNumber)).toEqual([1, null]);
+    expect(mergeTone(null)).toBeNull();
+    expect(mergeTone(MERGE_TONES.length + 1)).toBe(0);
 
-    expect(regionText(view.state, 0)).toBe('ours line\n');
-    expect(view.dom.querySelector('.cm-merge-chunk-actions')).toBeNull();
-    expect(view.dom.querySelector('.cm-merge-chunk-resolved')).toHaveTextContent('ours line');
+    const view = mount(state);
+    const lines = [...view.dom.querySelectorAll('.cm-merge-chunk')];
+    expect(lines[0]).toHaveClass('cm-merge-tone-0');
+    expect(lines[1]).toHaveClass('cm-merge-tone-1');
+  });
+
+  it('colours each conflict from the theme tokens only, never a literal colour', () => {
+    for (const token of MERGE_TONES) expect(token).toMatch(/^--[a-z-]+$/);
+  });
+
+  it('marks the words of a region that differ from either side, not only its lines', () => {
+    const merge = computeThreeWayMerge(
+      file('The quick brown fox.'),
+      file('The quick red fox.'),
+      file('The slow brown fox.'),
+    );
+    const view = mount(EditorState.create({ doc: merge.result, extensions: [mergeResultExtension(merge.hunks)] }));
+
+    const marked = [...view.dom.querySelectorAll('.cm-merge-word')].map((element) => element.textContent);
+    expect(marked).toEqual(['quick', 'brown']);
+    expect(view.dom.querySelector('.cm-merge-word')).toHaveClass('cm-merge-word-changed');
+  });
+
+  it('marks words a side adds as added, apart from changed ones', () => {
+    const merge = computeThreeWayMerge(file('Open the file.'), file('Open the shared file.'), file('Open a file.'));
+    const view = mount(EditorState.create({ doc: merge.result, extensions: [mergeResultExtension(merge.hunks)] }));
+
+    // The base (the result's text) lacks "shared " (added on one side) and has "the" where theirs has "a".
+    expect(view.dom.querySelector('.cm-merge-word-changed')).toHaveTextContent('the');
+    expect(view.dom.querySelector('.cm-merge-word-added')).toBeNull();
+
+    const sides = mount(EditorState.create({ doc: file('Open the shared file.'), extensions: [mergeSideExtension()] }));
+    sides.dispatch({ effects: setSideHunksEffect.of(sideHunksFor(view.state, 'ours')) });
+    expect(sides.dom.querySelector('.cm-merge-word-added')).toHaveTextContent('shared');
+  });
+});
+
+/** Two conflicts; a keystroke in the first must not re-diff the second, however large it is. */
+function twoConflicts() {
+  return computeThreeWayMerge(file('a', 'b', 'c', 'd', 'e'), file('A1', 'b', 'c', 'd', 'E1'), file('A2', 'b', 'c', 'd', 'E2'));
+}
+
+describe('word diffs per keystroke', () => {
+  it('re-diffs only the result region a keystroke edits', () => {
+    const merge = twoConflicts();
+    const compute = jest.fn(diffWords);
+    let state = EditorState.create({
+      doc: merge.result,
+      extensions: [mergeResultExtension(merge.hunks, createWordDiffMemo(compute))],
+    });
+    state.facet(EditorView.decorations);
+    // Each region is diffed against both sides.
+    expect(compute).toHaveBeenCalledTimes(4);
+
+    compute.mockClear();
+    state = state.update({ changes: { from: getMergeHunks(state)[0].from, insert: 'x' } }).state;
+    state.facet(EditorView.decorations);
+    expect(compute).toHaveBeenCalledTimes(2);
+    expect(compute.mock.calls.every(([, resultText]) => resultText.startsWith('x'))).toBe(true);
+  });
+
+  it('re-diffs only the side region whose result text a keystroke changed', () => {
+    const merge = twoConflicts();
+    const compute = jest.fn(diffWords);
+    const memo = createWordDiffMemo(compute);
+    let state = EditorState.create({ doc: merge.result, extensions: [mergeResultExtension(merge.hunks)] });
+    const before = sideHunksFor(state, 'ours', memo);
+    expect(compute).toHaveBeenCalledTimes(2);
+
+    compute.mockClear();
+    state = state.update({ changes: { from: getMergeHunks(state)[0].from, insert: 'x' } }).state;
+    const after = sideHunksFor(state, 'ours', memo);
+    expect(compute).toHaveBeenCalledTimes(1);
+    expect(after[1].words).toEqual(before[1].words);
+    expect(after).toEqual(sideHunksFor(state, 'ours'));
   });
 });
 
 describe('side panes', () => {
-  it('derives each side region with its status against the current result', () => {
+  it('derives each side region with its status, colour and differing words against the current result', () => {
     const state = resultState();
+    const oursFrom = OURS.indexOf('ours line');
     expect(sideHunksFor(state, 'ours')).toEqual([
-      { from: OURS.indexOf('ours line'), to: OURS.indexOf('middle'), status: 'conflict', active: true },
-      { from: OURS.length, to: OURS.length, status: 'differs', active: false },
+      {
+        from: oursFrom,
+        to: OURS.indexOf('middle'),
+        status: 'conflict',
+        active: true,
+        tone: 0,
+        words: [{ from: oursFrom, to: oursFrom + 'ours'.length, kind: 'changed' }],
+      },
+      { from: OURS.length, to: OURS.length, status: 'differs', active: false, tone: null, words: [] },
     ]);
     expect(sideHunksFor(state, 'theirs')[1]).toEqual({
       from: THEIRS.indexOf('theirs appended'),
       to: THEIRS.length,
       status: 'same',
       active: false,
+      tone: null,
+      words: [],
     });
 
     const resolved = state.update(applyHunkAction(state, 0, 'ours')).state;
-    expect(sideHunksFor(resolved, 'ours')[0].status).toBe('same');
+    expect(sideHunksFor(resolved, 'ours')[0]).toMatchObject({ status: 'same', words: [] });
     expect(sideHunksFor(resolved, 'theirs')[0].status).toBe('differs');
   });
 
@@ -190,6 +300,8 @@ describe('side panes', () => {
     const line = view.dom.querySelector('.cm-merge-side-conflict');
     expect(line).toHaveTextContent('ours line');
     expect(line).toHaveClass('cm-merge-chunk-active');
+    expect(line).toHaveClass('cm-merge-tone-0');
+    expect(view.dom.querySelector('.cm-merge-word-changed')).toHaveTextContent('ours');
   });
 });
 

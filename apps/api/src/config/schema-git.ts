@@ -66,6 +66,12 @@ export interface GitConfig {
     allowedHosts: string[];
   };
   /**
+   * Whether a Bitbucket Data Center connection may reach the server it names without that host being
+   * on the egress allowlist. The git-worker enforces it; the API reads the same setting only to tell
+   * the web, before anything is typed, whether Data Center can be used here.
+   */
+  userDataCenterServers: 'enabled' | 'disabled';
+  /**
    * Base64-encoded 32-byte AES-256-GCM key used to encrypt stored git credential
    * tokens at rest. A dedicated key, separate from `auth.session.encryptionKey` — it
    * isolates credential blast radius from session data.
@@ -234,6 +240,12 @@ export const gitSchema: convict.Schema<GitConfig> = {
       default: DEFAULT_ALLOWED_GIT_HOSTS,
       env: 'ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS',
     },
+  },
+  userDataCenterServers: {
+    doc: 'Whether a Bitbucket Data Center connection may reach the server it names without its host being on the egress allowlist. The git-worker enforces this; the API reads the same variable so the connect and import dialogs can say up front whether Data Center is available. Set it to the same value on both.',
+    format: ['enabled', 'disabled'],
+    default: 'enabled',
+    env: 'ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS',
   },
   credentialEncryptionKey: {
     doc: 'AES-256-GCM key (base64, 32 bytes) for encrypting stored git credential tokens at rest. Dedicated key, distinct from auth.session.encryptionKey (e.g. openssl rand -base64 32).',

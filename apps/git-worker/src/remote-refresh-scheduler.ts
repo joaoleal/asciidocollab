@@ -1,4 +1,4 @@
-import { GitOperationInProgressError } from '@asciidocollab/domain';
+import { GitOperationInProgressError, ProjectNotFoundError, RepositoryNotConnectedError } from '@asciidocollab/domain';
 import type {
   GitOperation,
   GitOperationKind,
@@ -102,6 +102,22 @@ export interface RemoteRefreshSchedulerDeps {
    * when there is nothing to do. Its failures are logged per repository and never stop the sweep.
    */
   webhookReconciler?: WebhookReconciler;
+  /**
+   * Deletes the provider hooks deleted projects left behind (see
+   * `SweepPendingWebhookDeregistrationsUseCase`). Run once per sweep, before the repositories are
+   * visited; its failures are logged and never stop the sweep.
+   */
+  webhookCleanup?: WebhookCleanup;
+}
+
+/** Works off the provider hooks deleted projects left behind — see `webhooks/webhook-cleanup.ts`. */
+export interface WebhookCleanup {
+  /**
+   * Attempts every pending deregistration that is due.
+   *
+   * @returns Resolves once this round of attempts is over.
+   */
+  sweep(): Promise<void>;
 }
 
 /** Keeps a repository's push webhook registered when possible — see `webhooks/webhook-reconciler.ts`. */
@@ -149,6 +165,15 @@ const FAILURE_STREAK_LOOKBACK = 12;
  * production refresh interval the sweep still lands often enough to bound straggler lifetime.
  */
 const UNDO_SWEEP_EVERY_CYCLES = 10;
+
+/**
+ * Whether a repository's step failed only because its project was deleted, or the repository
+ * disconnected, after the sweep listed it. The sweep then skips it quietly: there is nothing left to
+ * refresh and nothing for an operator to look into.
+ */
+function isRepositoryGone(error: unknown): boolean {
+  return error instanceof ProjectNotFoundError || error instanceof RepositoryNotConnectedError;
+}
 
 /** A periodic background remote-refresh scheduler. Its lifecycle mirrors the git-worker run loop's. */
 export interface RemoteRefreshScheduler {
@@ -342,6 +367,7 @@ export function createRemoteRefreshScheduler(deps: RemoteRefreshSchedulerDeps): 
     try {
       await deps.webhookReconciler.reconcile(repository);
     } catch (error) {
+      if (isRepositoryGone(error)) return;
       deps.logger.error(
         { projectId: repository.projectId.value, err: error },
         'remote-refresh: unexpected failure reconciling a repository webhook',
@@ -349,7 +375,17 @@ export function createRemoteRefreshScheduler(deps: RemoteRefreshSchedulerDeps): 
     }
   }
 
+  async function cleanUpDeletedProjectWebhooks(): Promise<void> {
+    if (deps.webhookCleanup === undefined) return;
+    try {
+      await deps.webhookCleanup.sweep();
+    } catch (error) {
+      deps.logger.error({ err: error }, 'remote-refresh: unexpected failure deleting deleted projects\' webhooks');
+    }
+  }
+
   async function sweep(): Promise<void> {
+    await cleanUpDeletedProjectWebhooks();
     const repositories = await deps.gitRepositoryRepository.findAllConnected();
 
     // Decide ONCE per cycle whether this pass also runs the undo-ref sweep — every
@@ -388,6 +424,7 @@ export function createRemoteRefreshScheduler(deps: RemoteRefreshSchedulerDeps): 
         try {
           await enqueueRefresh(repository);
         } catch (error) {
+          if (isRepositoryGone(error)) continue;
           // Swallow so one repo's unexpected failure never stops the sweep.
           deps.logger.error(
             { projectId: repository.projectId.value, err: error },

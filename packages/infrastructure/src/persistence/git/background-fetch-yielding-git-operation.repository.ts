@@ -28,6 +28,14 @@ export interface BackgroundFetchYieldingOptions {
   /** How often the project's active operation is re-read while waiting. Default 250 ms. */
   pollMs?: number;
   /**
+   * How long a refusal with NO visible active operation is retried before it stands. That state is
+   * the project's guard lease being held by someone with no row to show for it yet: the background
+   * refresher inserting its `FETCH` (its `enqueue` holds the lease across the insert), or another
+   * short synchronous action. Both let go within moments; a longer hold is a real reason to refuse.
+   * Default 2000 ms, capped by `maxWaitMs`.
+   */
+  leaseGraceMs?: number;
+  /**
    * Pauses between re-reads. Defaults to a `setTimeout` promise; overridden only by tests.
    *
    * @param ms - How long to wait, in milliseconds.
@@ -40,6 +48,10 @@ export interface BackgroundFetchYieldingOptions {
 
 const DEFAULT_MAX_WAIT_MS = 15_000;
 const DEFAULT_POLL_MS = 250;
+const DEFAULT_LEASE_GRACE_MS = 2000;
+
+/** What a refused caller should do next: try again at once, or let the refusal stand. */
+type YieldDecision = 'retry' | 'refuse';
 
 /**
  * A {@link GitOperationRepository} decorator that makes a member's git action wait for a background
@@ -54,6 +66,11 @@ const DEFAULT_POLL_MS = 250;
  * waited for: an operation another member started — a pull, a push, a conflict awaiting resolution —
  * is a real reason to refuse, and still is, immediately.
  *
+ * A refusal with no active operation visible at all is retried for a short grace
+ * ({@link BackgroundFetchYieldingOptions.leaseGraceMs}): the refresher holds the project's guard
+ * lease across its own `FETCH` insert, so for that instant a member's commit was refused by a
+ * refresh nobody could see yet — and, without the grace, refused for good.
+ *
  * Applies to {@link enqueue} for every kind except `FETCH` itself (a refresh never waits for another
  * refresh; single-flight simply skips it) and to {@link withGuard}. Every other method delegates
  * unchanged.
@@ -61,6 +78,7 @@ const DEFAULT_POLL_MS = 250;
 export class BackgroundFetchYieldingGitOperationRepository implements GitOperationRepository {
   private readonly maxWaitMs: number;
   private readonly pollMs: number;
+  private readonly leaseGraceMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
 
@@ -74,6 +92,7 @@ export class BackgroundFetchYieldingGitOperationRepository implements GitOperati
   ) {
     this.maxWaitMs = options.maxWaitMs ?? DEFAULT_MAX_WAIT_MS;
     this.pollMs = options.pollMs ?? DEFAULT_POLL_MS;
+    this.leaseGraceMs = options.leaseGraceMs ?? DEFAULT_LEASE_GRACE_MS;
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.now = options.now ?? Date.now;
   }
@@ -88,13 +107,13 @@ export class BackgroundFetchYieldingGitOperationRepository implements GitOperati
    */
   async enqueue(input: EnqueueGitOperationInput): Promise<GitOperation> {
     if (input.kind === 'FETCH') return this.inner.enqueue(input);
-    const deadline = this.now() + this.maxWaitMs;
+    const deadlines = this.deadlines();
     for (;;) {
       try {
         return await this.inner.enqueue(input);
       } catch (error) {
         if (!(error instanceof GitOperationInProgressError)) throw error;
-        if (!(await this.waitedForFetch(input.projectId, deadline))) throw error;
+        if ((await this.afterRefusal(input.projectId, deadlines)) === 'refuse') throw error;
       }
     }
   }
@@ -113,32 +132,48 @@ export class BackgroundFetchYieldingGitOperationRepository implements GitOperati
     action: () => Promise<T>,
     excludeOperationId?: GitOperationId,
   ): Promise<Result<T, GitOperationInProgressError>> {
-    const deadline = this.now() + this.maxWaitMs;
+    const deadlines = this.deadlines();
     for (;;) {
       const result = await this.inner.withGuard(projectId, action, excludeOperationId);
       if (result.success) return result;
-      if (!(await this.waitedForFetch(projectId, deadline))) return result;
+      if ((await this.afterRefusal(projectId, deadlines)) === 'refuse') return result;
     }
+  }
+
+  /** The overall wait's deadline, and the shorter one for a lease held with nothing visible. */
+  private deadlines(): { overall: number; lease: number } {
+    const start = this.now();
+    return { overall: start + this.maxWaitMs, lease: start + Math.min(this.leaseGraceMs, this.maxWaitMs) };
   }
 
   /**
-   * When the project's active operation is a `FETCH`, waits until it is gone (or `deadline` passes).
+   * Decides what a refused caller does next, from what holds the project's slot:
    *
-   * @returns True when a `FETCH` was holding the slot and has since let go of it — the caller should
-   *   try again; false when something else holds it, or the `FETCH` outlasted the deadline.
+   * - a `FETCH` — wait until it is gone (up to the overall deadline), then retry;
+   * - nothing visible — the lease is held by an insert or a short action still in flight (the
+   *   refresher's `enqueue` holds the lease across its insert, so its `FETCH` is invisible for that
+   *   instant): pause once and retry, until the shorter lease deadline;
+   * - anything else — another member's operation, a real reason to refuse.
+   *
+   * @returns `retry` when the caller should try again now; `refuse` when the refusal stands.
    */
-  private async waitedForFetch(projectId: ProjectId, deadline: number): Promise<boolean> {
-    if (!(await this.isFetchActive(projectId))) return false;
-    while (this.now() < deadline) {
-      await this.sleep(this.pollMs);
-      if (!(await this.isFetchActive(projectId))) return true;
-    }
-    return false;
-  }
-
-  private async isFetchActive(projectId: ProjectId): Promise<boolean> {
+  private async afterRefusal(
+    projectId: ProjectId,
+    deadlines: { overall: number; lease: number },
+  ): Promise<YieldDecision> {
     const active = await this.inner.findActiveOperation(projectId);
-    return active !== null && active.kind === 'FETCH';
+    if (active === null) {
+      if (this.now() >= deadlines.lease) return 'refuse';
+      await this.sleep(this.pollMs);
+      return 'retry';
+    }
+    if (active.kind !== 'FETCH') return 'refuse';
+    while (this.now() < deadlines.overall) {
+      await this.sleep(this.pollMs);
+      const current = await this.inner.findActiveOperation(projectId);
+      if (current === null || current.kind !== 'FETCH') return 'retry';
+    }
+    return 'refuse';
   }
 
   /**

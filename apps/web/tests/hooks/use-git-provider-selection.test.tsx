@@ -35,4 +35,34 @@ describe('useGitProviderSelection', () => {
     act(() => result.current.noteRemoteUrl('https://github.com/acme/handbook.git'));
     expect(result.current.provider).toBe('bitbucket-datacenter');
   });
+
+  it('never follows a pasted URL to a provider this server has turned off', () => {
+    const { result } = renderHook(() =>
+      useGitProviderSelection({ 'bitbucket-datacenter': { provider: 'bitbucket-datacenter', available: false, reason: 'datacenter_servers_disabled' } }),
+    );
+
+    act(() => result.current.noteRemoteUrl('https://bitbucket.example.com/scm/docs/handbook.git'));
+    expect(result.current.provider).toBe('github');
+  });
+
+  it('starts each provider on its most common token type, and keeps the one the user picks', () => {
+    const { result } = renderHook(() => useGitProviderSelection());
+    expect(result.current.tokenKind).toBe('');
+
+    act(() => result.current.chooseProvider('bitbucket-datacenter'));
+    expect(result.current.tokenKind).toBe('personal');
+
+    act(() => result.current.chooseTokenKind('project'));
+    expect(result.current.tokenKind).toBe('project');
+
+    act(() => result.current.chooseProvider('github'));
+    act(() => result.current.chooseProvider('bitbucket-datacenter'));
+    expect(result.current.tokenKind).toBe('personal');
+  });
+
+  it('starts a URL-suggested provider on its default token type too', () => {
+    const { result } = renderHook(() => useGitProviderSelection());
+    act(() => result.current.noteRemoteUrl('https://bitbucket.example.com/scm/docs/handbook.git'));
+    expect(result.current.tokenKind).toBe('personal');
+  });
 });

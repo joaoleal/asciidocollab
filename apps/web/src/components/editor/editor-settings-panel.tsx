@@ -142,17 +142,16 @@ export function EditorSettingsPanel({
             </label>
           )}
           {setBlameEnabled !== undefined && (
-            <button
-              type="button"
-              aria-pressed={blameEnabled}
-              onClick={() => setBlameEnabled(!blameEnabled)}
-              className={`flex items-center gap-1.5 rounded border px-1.5 py-0.5 cursor-pointer ${
-                blameEnabled ? 'border-primary bg-primary/10 text-foreground' : 'hover:bg-muted'
-              }`}
-            >
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={blameEnabled}
+                onChange={(event) => setBlameEnabled(event.target.checked)}
+                className="h-4 w-4 rounded border"
+              />
               <UserRoundSearch className="h-3.5 w-3.5" aria-hidden="true" />
               Blame
-            </button>
+            </label>
           )}
         </div>
       )}

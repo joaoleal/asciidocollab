@@ -18,6 +18,7 @@ import { InMemoryGitCredentialStore } from '../../ports/git/in-memory-git-creden
 import { InMemoryGitCommandRunner } from '../../ports/git/in-memory-git-command-runner';
 import { InMemoryGitOperationRepository } from '../../ports/git/in-memory-git-operation-repository';
 import { GitOperationInProgressError } from '../../../src/errors/git/git-operation-in-progress';
+import { GitCommandFailedError } from '../../../src/errors/git/git-command-failed';
 import type { Logger } from '../../../src/ports/observability/logger';
 
 const PROJECT_ID = ProjectId.create('550e8400-e29b-41d4-a716-446655440000');
@@ -148,7 +149,6 @@ describe('ConnectRepositoryUseCase', () => {
       remoteUrl,
       token: TOKEN,
       accountUsername: '  jsmith ',
-      serverUrl: 'https://Bitbucket.example.com:8443/bitbucket/',
     });
 
     expect(result.success).toBe(true);
@@ -167,10 +167,9 @@ describe('ConnectRepositoryUseCase', () => {
   });
 
   test.each([
-    ['no server URL', undefined, 'https://bitbucket.example.com/scm/PROJ/repo.git'],
-    ['a repository outside the server', 'https://bitbucket.example.com', 'https://other.example.com/scm/PROJ/repo.git'],
-    ['a plain-HTTP server', 'http://bitbucket.example.com', 'http://bitbucket.example.com/scm/PROJ/repo.git'],
-  ])('a Bitbucket Data Center connection with %s is refused before the remote is contacted', async (_label, serverUrl, remoteUrl) => {
+    ['a repository URL with no /scm/ segment', 'https://bitbucket.example.com/projects/PROJ/repos/repo'],
+    ['a plain-HTTP repository URL', 'http://bitbucket.example.com/scm/PROJ/repo.git'],
+  ])('a Bitbucket Data Center connection with %s is refused before the remote is contacted', async (_label, remoteUrl) => {
     const harness = await buildHarness('owner');
 
     const result = await harness.useCase.execute({
@@ -179,7 +178,6 @@ describe('ConnectRepositoryUseCase', () => {
       provider: 'bitbucket-datacenter',
       remoteUrl,
       token: TOKEN,
-      serverUrl,
     });
 
     expect(result.success).toBe(false);
@@ -198,7 +196,6 @@ describe('ConnectRepositoryUseCase', () => {
       provider: 'bitbucket-datacenter',
       remoteUrl,
       token: TOKEN,
-      serverUrl: 'https://bitbucket.example.com',
     });
 
     expect(harness.commandRunner.remoteAccessCalls).toEqual([
@@ -218,7 +215,6 @@ describe('ConnectRepositoryUseCase', () => {
       remoteUrl,
       token: TOKEN,
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.org',
     });
 
     expect(harness.commandRunner.remoteAccessCalls).toEqual([{ remoteUrl, token: TOKEN, username: 'x-token-auth' }]);
@@ -236,13 +232,95 @@ describe('ConnectRepositoryUseCase', () => {
       remoteUrl: 'https://bitbucket.example.com/scm/PROJ/repo.git',
       token: TOKEN,
       accountUsername: 'js\nmith',
-      serverUrl: 'https://bitbucket.example.com',
     });
 
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
     expect(harness.commandRunner.remoteAccessCalls).toHaveLength(0);
     expect(await harness.credentialStore.load(PROJECT_ID)).toBeNull();
+  });
+
+  test('connecting gives the project a working tree on the chosen branch of the remote, so status can be read at once', async () => {
+    const harness = await buildHarness('owner');
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'github',
+      remoteUrl: REMOTE_URL,
+      token: TOKEN,
+      branch: 'docs',
+    });
+
+    expect(result.success).toBe(true);
+    expect(harness.commandRunner.attachToRemoteCalls).toEqual([
+      { projectId: PROJECT_ID, input: { remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: 'docs' } },
+    ]);
+    const stored = await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID);
+    expect(stored?.currentBranch).toBe('docs');
+  });
+
+  test("with no branch chosen the working tree tracks the remote's own default, and the link records the branch attached", async () => {
+    const harness = await buildHarness('owner');
+
+    await harness.useCase.execute({ actorId: OWNER_ID, projectId: PROJECT_ID, provider: 'github', remoteUrl: REMOTE_URL, token: TOKEN });
+
+    expect(harness.commandRunner.attachToRemoteCalls[0]?.input).toEqual({ remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token' });
+    const stored = await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID);
+    expect(stored?.currentBranch).toBe('main');
+  });
+
+  test('a Bitbucket Data Center working tree is attached through the server derived from the repository URL', async () => {
+    const harness = await buildHarness('owner');
+    const remoteUrl = 'https://bitbucket.example.com/ctx/scm/PROJ/repo.git';
+
+    await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'bitbucket-datacenter',
+      remoteUrl,
+      token: TOKEN,
+    });
+
+    expect(harness.commandRunner.attachToRemoteCalls[0]?.input).toEqual({
+      remoteUrl,
+      token: TOKEN,
+      username: 'x-token-auth',
+      serverUrl: 'https://bitbucket.example.com/ctx',
+    });
+  });
+
+  test('a working tree that cannot be attached fails the connect, and nothing is stored', async () => {
+    const harness = await buildHarness('owner');
+    harness.commandRunner.seedAttachToRemoteFailure(PROJECT_ID, new GitCommandFailedError('fetch failed'));
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'github',
+      remoteUrl: REMOTE_URL,
+      token: TOKEN,
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(GitCommandFailedError);
+    expect(await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID)).toBeNull();
+    expect(await harness.credentialStore.load(PROJECT_ID)).toBeNull();
+  });
+
+  test('a refused remote check never attaches a working tree', async () => {
+    const harness = await buildHarness('owner');
+    harness.commandRunner.seedRemoteAccessFailure(REMOTE_URL, new AuthenticationFailedError());
+
+    await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'github',
+      remoteUrl: REMOTE_URL,
+      token: TOKEN,
+    });
+
+    expect(harness.commandRunner.attachToRemoteCalls).toHaveLength(0);
   });
 
   test('a non-OWNER (editor) is denied with InsufficientRoleError and nothing is created or stored', async () => {

@@ -32,24 +32,47 @@ class SingleSlotRepository implements GitOperationRepository {
   active: GitOperation | null = null;
   /** After this many `findActiveOperation` reads the active operation finishes (Infinity: never). */
   finishAfterReads = Number.POSITIVE_INFINITY;
+  /**
+   * Models the project's guard lease being held with no active row visible yet: the background
+   * refresher's own `enqueue` holds the lease across its insert, so for that instant a caller is
+   * refused while `findActiveOperation` still reads null. The insert lands (the `FETCH` becomes the
+   * active operation) on the next read.
+   */
+  fetchInsertInFlight = false;
+  /** How many more guard/enqueue attempts the lease refuses with no row ever appearing (another short guard). */
+  leaseHeldAttempts = 0;
   readonly calls: string[] = [];
   private reads = 0;
 
+  private slotBusy(): boolean {
+    if (this.leaseHeldAttempts > 0) {
+      this.leaseHeldAttempts -= 1;
+      return true;
+    }
+    return this.fetchInsertInFlight || this.active !== null;
+  }
+
   async enqueue(input: EnqueueGitOperationInput): Promise<GitOperation> {
     this.calls.push(`enqueue:${input.kind}`);
-    if (this.active !== null) throw new GitOperationInProgressError();
+    if (this.slotBusy()) throw new GitOperationInProgressError();
     this.active = operation(input.kind, 'QUEUED');
     return this.active;
   }
 
   async withGuard<T>(_projectId: ProjectId, action: () => Promise<T>): Promise<Result<T, GitOperationInProgressError>> {
     this.calls.push('withGuard');
-    if (this.active !== null) return { success: false, error: new GitOperationInProgressError() };
+    if (this.slotBusy()) return { success: false, error: new GitOperationInProgressError() };
     return { success: true, value: await action() };
   }
 
   async findActiveOperation(): Promise<GitOperation | null> {
     this.reads += 1;
+    if (this.fetchInsertInFlight) {
+      // The refresher's insert has not committed yet: nothing is visible on this read.
+      this.fetchInsertInFlight = false;
+      this.active = operation('FETCH', 'QUEUED');
+      return null;
+    }
     if (this.reads > this.finishAfterReads) this.active = null;
     return this.active;
   }
@@ -154,6 +177,17 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
       expect(sleeps.reduce((total, ms) => total + ms, 0)).toBe(500);
     });
 
+    it('waits out a refresh whose insert is still in flight when the enqueue is refused', async () => {
+      const inner = new SingleSlotRepository();
+      inner.fetchInsertInFlight = true;
+      inner.finishAfterReads = 3;
+      const { repository } = yielding(inner);
+
+      const queued = await repository.enqueue({ projectId: PROJECT, kind: 'PULL', triggeredByUserId: USER });
+
+      expect(queued.kind).toBe('PULL');
+    });
+
     it('never makes a refresh wait for another refresh', async () => {
       const inner = new SingleSlotRepository();
       inner.active = operation('FETCH');
@@ -213,6 +247,42 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
 
       expect(result.success).toBe(false);
       expect(action).not.toHaveBeenCalled();
+    });
+
+    it('waits out a refresh whose insert is still in flight when the guard is refused', async () => {
+      const inner = new SingleSlotRepository();
+      inner.fetchInsertInFlight = true;
+      inner.finishAfterReads = 3;
+      const { repository } = yielding(inner);
+      const action = jest.fn(async () => 'committed');
+
+      const result = await repository.withGuard(PROJECT, action);
+
+      expect(result).toEqual({ success: true, value: 'committed' });
+      expect(action).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs once a briefly held lease is released, though no operation was ever visible', async () => {
+      const inner = new SingleSlotRepository();
+      inner.leaseHeldAttempts = 2;
+      const { repository } = yielding(inner);
+
+      expect(await repository.withGuard(PROJECT, async () => 'committed')).toEqual({ success: true, value: 'committed' });
+    });
+
+    it('refuses after a short grace, not the whole wait, when the lease stays held with nothing visible', async () => {
+      const inner = new SingleSlotRepository();
+      inner.leaseHeldAttempts = Number.POSITIVE_INFINITY;
+      const { repository, sleeps } = yielding(inner, 10_000);
+      const action = jest.fn(async () => 'committed');
+
+      const result = await repository.withGuard(PROJECT, action);
+
+      expect(result.success).toBe(false);
+      expect(action).not.toHaveBeenCalled();
+      const waited = sleeps.reduce((total, ms) => total + ms, 0);
+      expect(waited).toBeGreaterThan(0);
+      expect(waited).toBeLessThan(10_000);
     });
 
     it('runs straight away when the project is free', async () => {

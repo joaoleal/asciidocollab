@@ -45,9 +45,26 @@ describe('classifyUserServerAddress', () => {
     expect(classifyUserServerAddress(address, [])).toBe('refused');
   });
 
-  it('cannot tell a cloud IPv6 metadata address (ULA) from a corporate ULA network, so a deny CIDR fences it off', () => {
-    expect(classifyUserServerAddress('fd00:ec2::254', [])).toBe('private');
-    expect(classifyUserServerAddress('fd00:ec2::254', cidrs('fd00:ec2::/32'))).toBe('refused');
+  it.each([
+    ['fd00:ec2::254', 'the AWS IPv6 instance metadata service'],
+    ['fd00:0ec2:0:0:0:0:0:0254', 'the AWS IPv6 metadata service written out'],
+    ['fd00:ec2::253', 'the AWS IPv6 DNS resolver'],
+    ['fd20:ce::254', 'the GCP IPv6 metadata server'],
+    ['fd00:c1::a9fe:a9fe', 'the Oracle Cloud IPv6 metadata service'],
+    ['168.63.129.16', 'the Azure WireServer (a public-looking address)'],
+    ['::ffff:168.63.129.16', 'an IPv4-mapped Azure WireServer'],
+    ['100.100.100.200', 'the Alibaba Cloud metadata service (inside CGNAT space)'],
+    ['64:ff9b::6464:64c8', 'a NAT64-embedded Alibaba Cloud metadata service'],
+    ['2002:6464:64c8::1', 'a 6to4-embedded Alibaba Cloud metadata service'],
+  ])('always refuses the cloud host service address %s (%s)', (address) => {
+    expect(classifyUserServerAddress(address, [])).toBe('refused');
+  });
+
+  it('still reaches the unique-local and CGNAT networks those metadata addresses sit in', () => {
+    expect(classifyUserServerAddress('fd00:ec2::1', [])).toBe('private');
+    expect(classifyUserServerAddress('fd20:ce::1', [])).toBe('private');
+    expect(classifyUserServerAddress('100.100.100.201', [])).toBe('private');
+    expect(classifyUserServerAddress('168.63.129.17', [])).toBe('public');
   });
 
   it.each([

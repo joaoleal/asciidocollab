@@ -13,14 +13,6 @@ import { requireGitRole } from './git-role-guard';
 import { HistoryCommit } from './get-history';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
-// Referenced only from this file's own JSDoc @link tags (never thrown directly here) — each is
-// raised inside GitCommandRunner.previewPull; kept imported so the links resolve to real symbols.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { RepositoryUnreachableError } from '../../errors/git/repository-unreachable';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { AuthenticationFailedError } from '../../errors/git/authentication-failed';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { GitCommandFailedError } from '../../errors/git/git-command-failed';
 import { serverUrlField } from './git-credential-identity';
 
 /**
@@ -104,8 +96,8 @@ export class PreviewPullUseCase {
    * @returns The incoming commits and changed paths on success; a typed refusal otherwise —
    *   {@link InsufficientRoleError} when the actor is not at least an EDITOR,
    *   {@link RepositoryNotConnectedError} when the project has no connected repository,
-   *   {@link RepositoryUnreachableError}/{@link AuthenticationFailedError} when the fetch could not
-   *   reach the remote or the credential was rejected, or a {@link GitCommandFailedError} for any
+   *   `RepositoryUnreachableError`/`AuthenticationFailedError` when the fetch could not
+   *   reach the remote or the credential was rejected, or a `GitCommandFailedError` for any
    *   other failure.
    */
   async execute(input: PreviewPullInput): Promise<Result<PreviewPullResult, DomainError>> {

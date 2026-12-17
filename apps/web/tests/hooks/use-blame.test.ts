@@ -48,9 +48,13 @@ const BLAME: BlameDto = {
   ],
 };
 
+afterEach(() => {
+  jest.useRealTimers();
+});
+
 beforeEach(() => {
   jest.clearAllMocks();
-  mockMembersList.mockResolvedValue({ data: { members: [member()] } });
+  mockMembersList.mockResolvedValue({ data: { members: [member({ avatarKey: 'bottts-neutral:4' })] } });
 });
 
 describe('useBlame', () => {
@@ -65,7 +69,12 @@ describe('useBlame', () => {
     expect(mockGetBlame).not.toHaveBeenCalled();
   });
 
-  test('resolves each line to author label, date, and a tooltip carrying the commit message', async () => {
+  test('resolves each line to author label, a relative date, and a tooltip with the exact date and commit message', async () => {
+    // Only the clock is faked, so "how long ago" is fixed while promises and timers still run.
+    jest.useFakeTimers({
+      now: new Date('2026-08-27T10:00:00.000Z'),
+      doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask', 'nextTick', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'hrtime', 'requestIdleCallback', 'cancelIdleCallback'],
+    });
     mockGetBlame.mockResolvedValue(BLAME);
     const { result } = renderHook(() => useBlame({ projectId: 'proj1', path: 'doc.adoc', enabled: true }));
 
@@ -76,16 +85,18 @@ describe('useBlame', () => {
     expect(map.get(1)).toMatchObject({
       authorLabel: 'Ada Lovelace',
       hasAuthor: true,
-      dateLabel: '2026-08-24',
+      dateLabel: '3d ago',
       message: 'Add the intro',
-      tooltip: 'Ada Lovelace · 2026-08-24 · aaaaaaa · Add the intro',
+      tooltip: `Ada Lovelace · ${new Date('2026-08-24T10:00:00.000Z').toLocaleString()} · aaaaaaa · Add the intro`,
     });
+    expect(map.get(1)?.avatarKey).toBe('bottts-neutral:4');
     // Line 2 maps to no member → the name git recorded, styled as not a project member.
     expect(map.get(2)).toMatchObject({
       authorLabel: 'Grace Hopper',
       hasAuthor: false,
+      dateLabel: '8mo ago',
       message: 'Blank line',
-      tooltip: 'Grace Hopper · 2026-01-02 · bbbbbbb · Blank line',
+      tooltip: `Grace Hopper · ${new Date('2026-01-02T00:00:00.000Z').toLocaleString()} · bbbbbbb · Blank line`,
     });
   });
 

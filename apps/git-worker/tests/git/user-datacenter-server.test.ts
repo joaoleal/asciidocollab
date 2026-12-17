@@ -11,7 +11,10 @@ import { configureGitCaBundle } from '../../src/git/run-git-command.js';
 import { createBitbucketServerProbe } from '../../src/git/bitbucket-server-probe.js';
 import { createPinnedHttpsTransport, loadTrustedCertificates } from '../../src/git/pinned-https.js';
 import type { UserDataCenterServerPolicy } from '../../src/git/remote-egress-guard.js';
-import { createPushedRepoPair } from '../helpers/temporary-git-repo.js';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { ProjectId } from '@asciidocollab/domain';
+import { createPushedLfsRepoPair, createPushedRepoPair } from '../helpers/temporary-git-repo.js';
 import { startGitHttpServer, type GitHttpServer } from '../helpers/git-http-server.js';
 import { withArgvCapturingGit } from '../helpers/argv-capturing-git.js';
 import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
@@ -105,7 +108,6 @@ describe('a user-named Bitbucket Data Center server', () => {
       provider: 'bitbucket-datacenter',
       remoteUrl: `${running.url}/scm/DOCS/repo.git`,
       token: TOKEN,
-      serverUrl: running.url,
       ...(accountUsername === undefined ? {} : { accountUsername }),
     });
   }
@@ -217,5 +219,77 @@ describe('a user-named Bitbucket Data Center server', () => {
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(UserDataCenterServersDisabledError);
     expect(running.requestPathsSeen).toEqual([]);
+  });
+});
+
+/**
+ * Large File Storage through a user-named Data Center server. git-lfs is a separate program with
+ * its own resolver that ignores git's `http.curloptResolve` pin; the server's name resolves nowhere,
+ * so an LFS transfer can only reach it through the worker's pinned CONNECT proxy — a transfer that
+ * resolved the name itself would fail (and, against a real server, could be steered elsewhere by a
+ * second DNS answer).
+ */
+describe('Large File Storage on a user-named Bitbucket Data Center server', () => {
+  let authority: TestCertificateAuthority;
+  let server: GitHttpServer | undefined;
+
+  beforeAll(async () => {
+    authority = await createTestCertificateAuthority(SERVER_HOST);
+    configureGitCaBundle(authority.caPath);
+  });
+
+  afterAll(() => {
+    configureGitCaBundle(null);
+  });
+
+  afterEach(async () => {
+    await server?.close();
+    server = undefined;
+  });
+
+  it('smudges the tracked file on import, at the vetted address only, even when DNS answers differently later', async () => {
+    const fixture = await createPushedLfsRepoPair();
+    server = await startGitHttpServer({
+      projectRoot: fixture.remoteProjectRoot,
+      requireAuth: { username: 'x-token-auth', password: TOKEN },
+      tls: { key: authority.serverKey, cert: authority.serverCertificate },
+      urlHost: SERVER_HOST,
+      stripPathPrefix: '/scm/DOCS',
+      applicationProperties: BITBUCKET_ANSWER,
+      lfsObjects: fixture.lfsObjects,
+    });
+    const answers: string[] = [];
+    const rebinding: HostAddressResolver = async () => {
+      const address = answers.length === 0 ? '127.0.0.1' : '169.254.169.254';
+      answers.push(address);
+      return [{ address }];
+    };
+    const policy: UserDataCenterServerPolicy = {
+      enabled: true,
+      denyCidrs: [],
+      probe: createBitbucketServerProbe({
+        transport: createPinnedHttpsTransport(await loadTrustedCertificates(authority.caPath)),
+      }),
+    };
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-datacenter-lfs-');
+    const runner = new RealGitCommandRunner(storageRoot, [], rebinding, undefined, 500, 10_485_760, undefined, [SERVER_HOST], policy);
+    const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440071');
+
+    const result = await runner.clone({
+      projectId,
+      remoteUrl: `${server.url}/scm/DOCS/repo.git`,
+      serverUrl: server.url,
+      token: TOKEN,
+      username: 'x-token-auth',
+    });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    const imported = result.value.entries.find((entry) => entry.path === fixture.lfsPath);
+    expect(imported?.content.equals(fixture.content)).toBe(true);
+    const onDisk = await readFile(path.join(storageRoot, projectId.value, fixture.lfsPath));
+    expect(onDisk.equals(fixture.content)).toBe(true);
+    expect(server.lfsObjectsServed).toEqual([...fixture.lfsObjects.keys()]);
+    expect(answers).toEqual(['127.0.0.1']);
   });
 });

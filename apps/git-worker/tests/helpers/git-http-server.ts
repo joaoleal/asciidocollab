@@ -37,6 +37,15 @@ export interface GitHttpServerOptions {
    * stand-in for a Bitbucket Data Center server's unauthenticated identity endpoint.
    */
   readonly applicationProperties?: { readonly status: number; readonly body: string };
+  /**
+   * If set, the server also speaks the Git LFS batch API for these objects, keyed by their SHA-256
+   * oid: `POST …/info/lfs/objects/batch` (behind `requireAuth`, like git itself) answers a download
+   * with hrefs on this same server and `GET /lfs-objects/<oid>` serves the bytes; an upload is
+   * answered with `PUT /lfs-objects/<oid>` hrefs for the objects it does not hold, and each object
+   * received is recorded on {@link GitHttpServer.lfsObjectsReceived}. Lock verification answers that
+   * nothing is locked.
+   */
+  readonly lfsObjects?: ReadonlyMap<string, Buffer>;
 }
 
 /** A running instance of the test git-HTTP server. */
@@ -49,6 +58,10 @@ export interface GitHttpServer {
   readonly requestPathsSeen: string[];
   /** Whether any application-properties probe carried an `Authorization` header. */
   readonly probeCarriedAuthorization: () => boolean;
+  /** The oid of every LFS object this server sent, in order. */
+  readonly lfsObjectsServed: string[];
+  /** The oid of every LFS object uploaded to this server, in order. */
+  readonly lfsObjectsReceived: string[];
   /**
    * Stops the server and releases its port.
    *
@@ -66,10 +79,15 @@ export interface GitHttpServer {
 export async function startGitHttpServer(options: GitHttpServerOptions): Promise<GitHttpServer> {
   const authorizationHeadersSeen: string[] = [];
   const requestPathsSeen: string[] = [];
+  const lfsObjectsServed: string[] = [];
+  const lfsObjectsReceived: string[] = [];
   let probeAuthorized = false;
+  let baseUrl = '';
 
   const handler = (request: IncomingMessage, response: ServerResponse): void => {
     requestPathsSeen.push(request.url ?? '');
+    if (options.lfsObjects && serveLfsObject(request, response, options.lfsObjects, lfsObjectsServed)) return;
+    if (options.lfsObjects && receiveLfsObject(request, response, lfsObjectsReceived)) return;
     if (options.applicationProperties && (request.url ?? '').startsWith('/rest/api/1.0/application-properties')) {
       if (request.headers.authorization) probeAuthorized = true;
       response.writeHead(options.applicationProperties.status, { 'Content-Type': 'application/json' });
@@ -97,6 +115,17 @@ export async function startGitHttpServer(options: GitHttpServerOptions): Promise
     if (options.answerAuthenticatedWith !== undefined) {
       response.writeHead(options.answerAuthenticatedWith);
       response.end();
+      return;
+    }
+
+    if (options.lfsObjects && (request.url ?? '').endsWith('/info/lfs/locks/verify')) {
+      response.writeHead(200, { 'Content-Type': 'application/vnd.git-lfs+json' });
+      response.end(JSON.stringify({ ours: [], theirs: [] }));
+      return;
+    }
+
+    if (options.lfsObjects && (request.url ?? '').endsWith('/info/lfs/objects/batch')) {
+      answerLfsBatch(request, response, options.lfsObjects, baseUrl);
       return;
     }
 
@@ -159,11 +188,85 @@ export async function startGitHttpServer(options: GitHttpServerOptions): Promise
   const address = server.address();
   const port = typeof address === 'object' && address !== null ? address.port : 0;
 
+  baseUrl = `${options.tls ? 'https' : 'http'}://${options.urlHost ?? '127.0.0.1'}:${port}`;
   return {
-    url: `${options.tls ? 'https' : 'http'}://${options.urlHost ?? '127.0.0.1'}:${port}`,
+    url: baseUrl,
     authorizationHeadersSeen,
     requestPathsSeen,
     probeCarriedAuthorization: () => probeAuthorized,
+    lfsObjectsServed,
+    lfsObjectsReceived,
     close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
   };
+}
+
+const LFS_OBJECT_PATH = '/lfs-objects/';
+
+/** Serves `GET /lfs-objects/<oid>`; reports whether the request was one. */
+function serveLfsObject(
+  request: IncomingMessage,
+  response: ServerResponse,
+  objects: ReadonlyMap<string, Buffer>,
+  served: string[],
+): boolean {
+  const url = request.url ?? '';
+  if (request.method !== 'GET' || !url.startsWith(LFS_OBJECT_PATH)) return false;
+  const oid = url.slice(LFS_OBJECT_PATH.length);
+  const content = objects.get(oid);
+  if (content === undefined) {
+    response.writeHead(404);
+    response.end();
+    return true;
+  }
+  served.push(oid);
+  response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(content.length) });
+  response.end(content);
+  return true;
+}
+
+/** Accepts `PUT /lfs-objects/<oid>`, recording the oid once the body has arrived; reports whether the request was one. */
+function receiveLfsObject(request: IncomingMessage, response: ServerResponse, received: string[]): boolean {
+  const url = request.url ?? '';
+  if (request.method !== 'PUT' || !url.startsWith(LFS_OBJECT_PATH)) return false;
+  request.on('data', () => undefined);
+  request.on('end', () => {
+    received.push(url.slice(LFS_OBJECT_PATH.length));
+    response.writeHead(200);
+    response.end();
+  });
+  return true;
+}
+
+/**
+ * Answers an LFS batch request: a download gets an href on this server for every known object, an
+ * upload gets one for every object this server does not hold yet.
+ */
+function answerLfsBatch(
+  request: IncomingMessage,
+  response: ServerResponse,
+  objects: ReadonlyMap<string, Buffer>,
+  baseUrl: string,
+): void {
+  const chunks: Buffer[] = [];
+  request.on('data', (chunk: Buffer) => chunks.push(chunk));
+  request.on('end', () => {
+    const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const requested = typeof parsed === 'object' && parsed !== null && 'objects' in parsed && Array.isArray(parsed.objects)
+      ? parsed.objects
+      : [];
+    const upload = typeof parsed === 'object' && parsed !== null && 'operation' in parsed && parsed.operation === 'upload';
+    const answered = requested.map((entry: unknown) => {
+      const oid = typeof entry === 'object' && entry !== null && 'oid' in entry && typeof entry.oid === 'string' ? entry.oid : '';
+      if (upload) {
+        const size = typeof entry === 'object' && entry !== null && 'size' in entry && typeof entry.size === 'number' ? entry.size : 0;
+        if (objects.has(oid)) return { oid, size };
+        return { oid, size, actions: { upload: { href: `${baseUrl}${LFS_OBJECT_PATH}${oid}` } } };
+      }
+      const content = objects.get(oid);
+      if (content === undefined) return { oid, size: 0, error: { code: 404, message: 'Object does not exist' } };
+      return { oid, size: content.length, actions: { download: { href: `${baseUrl}${LFS_OBJECT_PATH}${oid}` } } };
+    });
+    response.writeHead(200, { 'Content-Type': 'application/vnd.git-lfs+json' });
+    response.end(JSON.stringify({ transfer: 'basic', objects: answered }));
+  });
 }

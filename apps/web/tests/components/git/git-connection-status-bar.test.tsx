@@ -535,6 +535,38 @@ describe('GitConnectionStatusBar "Check for updates"', () => {
     render(<GitConnectionStatusBar {...barProperties()} />);
     expect(screen.queryByRole('menuitem', { name: /check/i })).not.toBeInTheDocument();
   });
+
+  test('makes the sync readout itself a button that checks the remote, named for what it does', () => {
+    const onCheckForUpdates = jest.fn();
+    render(<GitConnectionStatusBar {...barProperties({ onCheckForUpdates })} />);
+
+    const button = screen.getByRole('button', { name: 'Up to date — check for remote changes' });
+    expect(button).toBe(readout());
+    expect(button).toHaveTextContent('Up to date');
+    // It looks like a control: an outline, a hover and a keyboard focus ring.
+    expect(button.className).toMatch(/border/);
+    expect(button.className).toMatch(/hover:bg-accent/);
+    expect(button.className).toMatch(/focus-visible:ring-2/);
+    fireEvent.click(button);
+    expect(onCheckForUpdates).toHaveBeenCalledTimes(1);
+  });
+
+  test('disables the readout button while a check is running', () => {
+    const onCheckForUpdates = jest.fn();
+    render(<GitConnectionStatusBar {...barProperties({ onCheckForUpdates, checkingForUpdates: true })} />);
+
+    const button = screen.getByRole('button', { name: /check for remote changes/i });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onCheckForUpdates).not.toHaveBeenCalled();
+  });
+
+  test('leaves the readout as plain text when nothing can be checked', () => {
+    render(<GitConnectionStatusBar {...barProperties()} />);
+
+    expect(readout().tagName).not.toBe('BUTTON');
+    expect(screen.queryByRole('button', { name: /check for remote changes/i })).not.toBeInTheDocument();
+  });
 });
 
 describe('choosePrimaryGitAction', () => {

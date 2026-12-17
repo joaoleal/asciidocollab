@@ -6,7 +6,6 @@ import { BranchSwitchDialog } from '@/components/git/branch-switch-dialog';
 import { HistoryPanelWithDiff } from '@/components/git/history-panel-with-diff';
 import { DiscardDialog } from '@/components/git/discard-dialog';
 import { ConflictPanel } from '@/components/git/conflict-panel';
-import { conflictSideLabels } from '@/lib/git/conflict-side-labels';
 import { useOpenDocuments } from '@/hooks/use-open-documents';
 import type { ParticipantPresence } from '@/hooks/use-collab-presence';
 import type { useProjectGit } from './use-project-git';
@@ -76,6 +75,7 @@ export function GitDialogs({ git, projectId, presenceByFile, ownOpenFile }: GitD
         open={git.discardDialogOpen}
         onOpenChange={git.setDiscardDialogOpen}
         paths={git.discardablePaths}
+        entries={git.discardableEntries}
         onDone={() => {
           git.handlePullSucceeded();
           // A discard is a new git action superseding whatever pull/switch the affordance offered to
@@ -96,7 +96,7 @@ export function GitDialogs({ git, projectId, presenceByFile, ownOpenFile }: GitD
         undo={git.conflicts.undo}
         completing={git.conflicts.completing}
         message={git.conflicts.message}
-        sideLabels={conflictSideLabels(git.activeGitOperation?.kind, git.gitStatus?.branch)}
+        sideLabels={git.conflictLabels}
       />
     </>
   );

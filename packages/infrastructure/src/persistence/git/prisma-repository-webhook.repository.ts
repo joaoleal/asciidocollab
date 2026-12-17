@@ -1,14 +1,17 @@
-import type { GitProvider as GitProviderColumn, GitRepositoryWebhookStatus } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import { Prisma, type GitProvider as GitProviderColumn, type GitRepositoryWebhookStatus } from '@prisma/client';
 import {
   GitRepositoryId,
   ProjectId,
   REPOSITORY_WEBHOOK_FAILURE_REASONS,
+  RepositoryNotConnectedError,
   RepositoryWebhook,
   RepositoryWebhookId,
   type RepositoryWebhookFailureReason,
   type RepositoryWebhookRepository,
 } from '@asciidocollab/domain';
 import { SessionEncryption } from '../../services/session-encryption';
+import { isForeignKeyViolation } from './prisma-constraint-errors';
 import { fromGitProviderColumn, toGitProviderColumn } from './git-provider-column';
 
 /** One `GitRepositoryWebhook` row, as read back. */
@@ -35,12 +38,18 @@ export interface RepositoryWebhookRow {
   lastDeliveryAt: Date | null;
   /** When a push last asked for a refresh. */
   refreshRequestedAt: Date | null;
+  /** When the provider last confirmed the hook still exists. */
+  lastVerifiedAt: Date | null;
+  /** The token of the registration claim currently held, or null/absent. */
+  claimToken?: string | null;
+  /** When the held claim lapses, or null/absent. */
+  claimExpiresAt?: Date | null;
 }
 
 /** The writable state columns — everything but the keys, the secret and the delivery timestamps. */
 type RepositoryWebhookStateColumns = Pick<
   RepositoryWebhookRow,
-  'gitRepositoryId' | 'projectId' | 'provider' | 'status' | 'providerHookId' | 'failureReason' | 'lastAttemptAt'
+  'gitRepositoryId' | 'projectId' | 'provider' | 'status' | 'providerHookId' | 'failureReason' | 'lastAttemptAt' | 'lastVerifiedAt'
 >;
 
 /** Selects one row by its id or by its project. */
@@ -59,12 +68,30 @@ export interface RepositoryWebhookRowUpsert {
   update: RepositoryWebhookStateColumns & { encryptedSecret?: string };
 }
 
-/** Rewrites the delivery timestamps of the row with the given id, if it still exists. */
-export interface RepositoryWebhookDeliveryUpdate {
-  /** The row's id. */
-  where: { id: string };
-  /** The delivery timestamps to write. */
-  data: { lastDeliveryAt: Date; refreshRequestedAt?: Date };
+/** Creates one row — how a registration claim creates the record it claims. */
+export interface RepositoryWebhookRowCreate {
+  /** The new row's columns, its claim included. */
+  data: RepositoryWebhookStateColumns & { id: string; claimToken: string; claimExpiresAt: Date };
+}
+
+/**
+ * Which row a conditional update matches: by id alone (a delivery, which must survive a concurrent
+ * registration save), by id when its claim is free or lapsed (taking a claim), or by id and claim
+ * token (releasing one's own claim).
+ */
+export type RepositoryWebhookRowFilter =
+  | { id: string }
+  | { id: string; OR: [{ claimExpiresAt: null }, { claimExpiresAt: { lt: Date } }] }
+  | { id: string; claimToken: string };
+
+/** Rewrites some columns of the row matching a filter, if it still matches. */
+export interface RepositoryWebhookRowUpdate {
+  /** The row and the condition it must meet. */
+  where: RepositoryWebhookRowFilter;
+  /** The delivery timestamps, or the claim columns, to write. */
+  data:
+    | { lastDeliveryAt: Date; refreshRequestedAt?: Date }
+    | { claimToken: string | null; claimExpiresAt: Date | null };
 }
 
 /** Deletes a project's rows. */
@@ -93,12 +120,20 @@ export interface RepositoryWebhookRowStore {
    */
   upsert(command: RepositoryWebhookRowUpsert): Promise<unknown>;
   /**
-   * Writes the delivery timestamps of a row that may have been deleted meanwhile.
+   * Creates one row; a second row for the same id, project or repository fails with Prisma's
+   * unique-constraint error (`P2002`).
    *
-   * @param command - The row and the delivery timestamps to write.
+   * @param command - The row to create.
+   * @returns The created row (unused).
+   */
+  create(command: RepositoryWebhookRowCreate): Promise<unknown>;
+  /**
+   * Conditionally rewrites columns of a row that may have changed or been deleted meanwhile.
+   *
+   * @param command - The row, the condition, and the columns to write.
    * @returns How many rows were updated.
    */
-  updateMany(command: RepositoryWebhookDeliveryUpdate): Promise<{ count: number }>;
+  updateMany(command: RepositoryWebhookRowUpdate): Promise<{ count: number }>;
   /**
    * Deletes rows.
    *
@@ -113,7 +148,18 @@ function toFailureReason(stored: string | null): RepositoryWebhookFailureReason 
   return REPOSITORY_WEBHOOK_FAILURE_REASONS.find((reason) => reason === stored) ?? null;
 }
 
-function toDomain(row: RepositoryWebhookRow): RepositoryWebhook {
+/** True when `error` is the unique-constraint violation a concurrent creation of the same row fails with. */
+function isUniqueConflict(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+}
+
+/**
+ * Reads a stored webhook row back as the domain entity.
+ *
+ * @param row - The stored row.
+ * @returns The webhook it records.
+ */
+export function repositoryWebhookFromRow(row: RepositoryWebhookRow): RepositoryWebhook {
   const failureReason = toFailureReason(row.failureReason);
   // A row whose stored reason the domain no longer recognizes is still a failed registration.
   const reason = row.status === 'FAILED' ? (failureReason ?? 'provider_rejected') : failureReason;
@@ -128,7 +174,22 @@ function toDomain(row: RepositoryWebhookRow): RepositoryWebhook {
     row.lastAttemptAt,
     row.lastDeliveryAt,
     row.refreshRequestedAt,
+    row.lastVerifiedAt,
   );
+}
+
+/** The registration-state columns a webhook is written with. */
+function stateColumnsOf(webhook: RepositoryWebhook): RepositoryWebhookStateColumns {
+  return {
+    gitRepositoryId: webhook.gitRepositoryId.value,
+    projectId: webhook.projectId.value,
+    provider: toGitProviderColumn(webhook.provider),
+    status: webhook.status,
+    providerHookId: webhook.providerHookId,
+    failureReason: webhook.failureReason,
+    lastAttemptAt: webhook.lastAttemptAt,
+    lastVerifiedAt: webhook.lastVerifiedAt,
+  };
 }
 
 /**
@@ -154,7 +215,7 @@ export class PrismaRepositoryWebhookRepository implements RepositoryWebhookRepos
    */
   async findById(id: RepositoryWebhookId): Promise<RepositoryWebhook | null> {
     const row = await this.rows.findUnique({ where: { id: id.value } });
-    return row ? toDomain(row) : null;
+    return row ? repositoryWebhookFromRow(row) : null;
   }
 
   /**
@@ -165,7 +226,7 @@ export class PrismaRepositoryWebhookRepository implements RepositoryWebhookRepos
    */
   async findByProjectId(projectId: ProjectId): Promise<RepositoryWebhook | null> {
     const row = await this.rows.findUnique({ where: { projectId: projectId.value } });
-    return row ? toDomain(row) : null;
+    return row ? repositoryWebhookFromRow(row) : null;
   }
 
   /**
@@ -175,23 +236,22 @@ export class PrismaRepositoryWebhookRepository implements RepositoryWebhookRepos
    * @param webhook - The webhook to persist.
    * @param secret - A secret to encrypt and store; omitted keeps the stored one.
    * @returns Resolves once persisted.
+   * @throws {RepositoryNotConnectedError} When the repository link is gone (disconnected, or its
+   *   project deleted).
    */
   async save(webhook: RepositoryWebhook, secret?: string): Promise<void> {
-    const state: RepositoryWebhookStateColumns = {
-      gitRepositoryId: webhook.gitRepositoryId.value,
-      projectId: webhook.projectId.value,
-      provider: toGitProviderColumn(webhook.provider),
-      status: webhook.status,
-      providerHookId: webhook.providerHookId,
-      failureReason: webhook.failureReason,
-      lastAttemptAt: webhook.lastAttemptAt,
-    };
+    const state = stateColumnsOf(webhook);
     const encryptedSecret = secret === undefined ? {} : { encryptedSecret: this.encryption.encrypt(secret) };
-    await this.rows.upsert({
-      where: { id: webhook.id.value },
-      create: { id: webhook.id.value, ...state, ...encryptedSecret },
-      update: { ...state, ...encryptedSecret },
-    });
+    try {
+      await this.rows.upsert({
+        where: { id: webhook.id.value },
+        create: { id: webhook.id.value, ...state, ...encryptedSecret },
+        update: { ...state, ...encryptedSecret },
+      });
+    } catch (error) {
+      if (isForeignKeyViolation(error)) throw new RepositoryNotConnectedError();
+      throw error;
+    }
   }
 
   /**
@@ -219,6 +279,52 @@ export class PrismaRepositoryWebhookRepository implements RepositoryWebhookRepos
       where: { id: id.value },
       data: refreshRequested ? { lastDeliveryAt: receivedAt, refreshRequestedAt: receivedAt } : { lastDeliveryAt: receivedAt },
     });
+  }
+
+  /**
+   * Takes the cross-process registration claim: creates the record with the claim when the project
+   * has none (a concurrent creation loses on the unique keys), otherwise a conditional update that
+   * matches only while no unexpired claim is held. Two contenders for a lapsed claim cannot both win:
+   * Postgres re-evaluates the second update's condition against the first's committed row.
+   *
+   * @param webhook - The webhook to claim; written as is when no record exists.
+   * @param until - When the claim lapses.
+   * @param now - The current time.
+   * @returns The claim's token, or null when another holder has it.
+   * @throws {RepositoryNotConnectedError} When the repository link is gone (disconnected, or its
+   *   project deleted).
+   */
+  async claimRegistration(webhook: RepositoryWebhook, until: Date, now: Date): Promise<string | null> {
+    const claimToken = randomUUID();
+    const existing = await this.rows.findUnique({ where: { projectId: webhook.projectId.value } });
+    if (existing === null) {
+      try {
+        await this.rows.create({
+          data: { id: webhook.id.value, ...stateColumnsOf(webhook), claimToken, claimExpiresAt: until },
+        });
+        return claimToken;
+      } catch (error) {
+        if (isUniqueConflict(error)) return null;
+        if (isForeignKeyViolation(error)) throw new RepositoryNotConnectedError();
+        throw error;
+      }
+    }
+    const taken = await this.rows.updateMany({
+      where: { id: existing.id, OR: [{ claimExpiresAt: null }, { claimExpiresAt: { lt: now } }] },
+      data: { claimToken, claimExpiresAt: until },
+    });
+    return taken.count === 1 ? claimToken : null;
+  }
+
+  /**
+   * Releases a claim, only if it is still this holder's.
+   *
+   * @param id - The claimed webhook.
+   * @param claimToken - The token the claim was taken with.
+   * @returns Resolves once released.
+   */
+  async releaseRegistration(id: RepositoryWebhookId, claimToken: string): Promise<void> {
+    await this.rows.updateMany({ where: { id: id.value, claimToken }, data: { claimToken: null, claimExpiresAt: null } });
   }
 
   /**

@@ -7,6 +7,7 @@ import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
 import { FilesystemConflictStageStore } from '../../src/git/filesystem-conflict-stage-store.js';
 import { commitAll, createTemporaryStorageRootWithProject } from '../helpers/temporary-git-repo.js';
 import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
+import { COMMIT_AUTHOR } from '../helpers/commit-author.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -95,6 +96,7 @@ describe('MergeConflictOps retention (one undo point per project)', () => {
     // First content op: a pull carrying a live edit. It flush-commits and pins its moved work under
     // its own backup ref, and records an undo snapshot.
     const first = await runner.merge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       flush: [{ path: 'live.adoc', content: 'live one\n' }],
       operationId: FIRST_OPERATION_ID,
@@ -105,6 +107,7 @@ describe('MergeConflictOps retention (one undo point per project)', () => {
     // Second content op in the SAME project repo. Its initial snapshot write triggers the inline
     // prune of every OTHER undo point — the first op's.
     const second = await runner.merge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       flush: [{ path: 'live.adoc', content: 'live two\n' }],
       operationId: SECOND_OPERATION_ID,
@@ -131,6 +134,7 @@ describe('MergeConflictOps retention (one undo point per project)', () => {
     // A conflicted pull that also flushed a live edit: the flush commit is pinned under the backup
     // ref, and the op is left AWAITING_CONFLICT with a recorded snapshot.
     const merged = await runner.merge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       flush: [{ path: 'live.adoc', content: 'live edit\n' }],
       operationId: FIRST_OPERATION_ID,
@@ -141,6 +145,7 @@ describe('MergeConflictOps retention (one undo point per project)', () => {
 
     // Completing the resolution must NOT remove the undo point — resolveMerge never touches it.
     const resolved = await runner.resolveMerge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       operationId: FIRST_OPERATION_ID,
       resolutions: [{ path: 'base.adoc', resolution: 'theirs' }],
@@ -165,6 +170,7 @@ describe('MergeConflictOps retention (one undo point per project)', () => {
     // A clean pull carrying a live edit establishes the project's one undo point: it flush-commits,
     // pins its moved work under a backup ref, and records a snapshot.
     const pull = await runner.merge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       flush: [{ path: 'live.adoc', content: 'live one\n' }],
       operationId: FIRST_OPERATION_ID,
@@ -204,6 +210,7 @@ describe('MergeConflictOps retention (one undo point per project)', () => {
     // pins a backup ref, then the merge command fails with NO unmerged path — a genuine FAILURE, not
     // an AWAITING_CONFLICT conflict.
     const failed = await runner.merge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'no-such-remote-branch',
       flush: [{ path: 'live.adoc', content: 'live edit\n' }],
       operationId: FIRST_OPERATION_ID,

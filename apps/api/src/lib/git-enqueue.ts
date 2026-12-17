@@ -20,9 +20,12 @@ import {
  * `500 INTERNAL_ERROR` instead of the `409 git_operation_in_progress` its synchronous siblings
  * answer for the identical refusal, and the web client had no `409` to react to.
  *
+ * An operation that changes project files is then watched, so every client of the project hears when
+ * it is over (see `plugins/git-operation-watcher.ts`).
+ *
  * Every other error is rethrown untouched: a genuine storage failure is still a 500.
  *
- * @param request - The current Fastify request (source of the git-operation repository).
+ * @param request - The current Fastify request (source of the git-operation repository and watcher).
  * @param input - The operation to enqueue.
  * @returns `{ success: true, value: operation }` on success, or `{ success: false, error }` carrying
  *   a `GitOperationInProgressError` when the project already has an active operation.
@@ -33,6 +36,7 @@ export async function enqueueGitOperation(
 ): Promise<Result<GitOperation, GitOperationInProgressError>> {
   try {
     const operation = await request.server.repos.gitOperation.enqueue(input);
+    request.server.gitOperationWatcher.watch(operation);
     return { success: true, value: operation };
   } catch (error) {
     if (error instanceof GitOperationInProgressError) {

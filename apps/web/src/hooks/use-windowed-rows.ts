@@ -63,6 +63,15 @@ export interface WindowedRows extends RowWindow {
    * @param event - The scroll event, read for the container's new offset.
    */
   onScroll: (event: React.UIEvent<HTMLElement>) => void;
+  /** The container's scroll offset the window was computed from, in px. */
+  scrollTop: number;
+  /**
+   * Records an offset the caller moved the container to itself (keyboard navigation revealing a
+   * row), so the window follows without waiting for the scroll event.
+   *
+   * @param top - The new offset, in px.
+   */
+  setScrollTop: (top: number) => void;
 }
 
 /** A scroll container's offset, kept current by a handler that renders in the scroll's own frame. */
@@ -111,6 +120,6 @@ export function useScrollOffset(): ScrollOffset {
  * @returns The window to render and the scroll handler to attach.
  */
 export function useWindowedRows({ count, rowHeight, viewportHeight, overscan = 8 }: WindowedRowsOptions): WindowedRows {
-  const { scrollTop, onScroll } = useScrollOffset();
-  return { ...computeRowWindow(scrollTop, viewportHeight, rowHeight, count, overscan), onScroll };
+  const { scrollTop, setScrollTop, onScroll } = useScrollOffset();
+  return { ...computeRowWindow(scrollTop, viewportHeight, rowHeight, count, overscan), onScroll, scrollTop, setScrollTop };
 }

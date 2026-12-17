@@ -1,5 +1,6 @@
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { GitCommandFailedError } from '../../errors/git/git-command-failed';
+import { WorkingTreeMissingError } from '../../errors/git/working-tree-missing';
 import { RepositoryUnreachableError } from '../../errors/git/repository-unreachable';
 import { AuthenticationFailedError } from '../../errors/git/authentication-failed';
 import { RepositoryTooLargeError } from '../../errors/git/repository-too-large';
@@ -22,6 +23,9 @@ import type {
   GitInitializeInput,
   GitInitializeOutcome,
   GitInitializeError,
+  GitAttachInput,
+  GitAttachOutcome,
+  GitAttachError,
   GitFetchInput,
   GitFetchResult,
   GitPublishedFetchResult,
@@ -77,6 +81,9 @@ export type {
   GitInitializeInput,
   GitInitializeOutcome,
   GitInitializeError,
+  GitAttachInput,
+  GitAttachOutcome,
+  GitAttachError,
   GitFetchInput,
   GitFetchResult,
   GitPublishedFetchResult,
@@ -128,13 +135,14 @@ export interface GitReadPort {
    *
    * @param projectId - The project whose working tree to inspect.
    * @param options - Optional extras to include; `includeIgnored` also lists the ignored paths.
-   * @returns The current branch and pending changes, or a `GitCommandFailedError` when
-   *   the working tree cannot be read (for example, it has not been initialized yet).
+   * @returns The current branch and pending changes; a `WorkingTreeMissingError` when the project
+   *   has no git working tree at all (it must be re-attached), or a `GitCommandFailedError` when
+   *   the working tree cannot be read.
    */
   getStatus(
     projectId: ProjectId,
     options?: GitStatusOptions,
-  ): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError>>;
+  ): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError | WorkingTreeMissingError>>;
 
   /**
    * Verifies that a remote can be reached and that the given token authenticates against it,
@@ -635,7 +643,8 @@ export interface GitRemotePort {
    * 2. Otherwise: `git init` the project's own working tree (not a scratch directory — this project
    *    was never git-managed before this call).
    * 3. `git remote add origin <input.remoteUrl>` (no credential in this step — the URL alone).
-   * 4. Stage and commit every file currently in the working tree as the project's initial commit.
+   * 4. Stage and commit every file currently in the working tree as the project's initial commit,
+   *    authored by `input.author`.
    * 5. `git push` that commit to `input.branch` (defaulting to the project's current branch, or
    *    `'main'` when that too is unset), authenticating out-of-band with `input.token` — never via
    *    argv, config, or logs, the same convention {@link clone} and {@link push} follow.
@@ -645,8 +654,8 @@ export interface GitRemotePort {
    * adapter's own responsibility, not something the caller can undo from the outside.
    *
    * @param projectId - The project whose working tree to initialize and publish.
-   * @param input - The remote URL, the plaintext token to authenticate with, and the branch to
-   *   publish under.
+   * @param input - The remote URL, the plaintext token to authenticate with, the branch to publish
+   *   under, and the initial commit's author.
    * @returns The initial commit's hash and the branch it was published under; a
    *   {@link RemoteAlreadyInitializedError} when the remote already has commits, a
    *   {@link RepositoryUnreachableError}/{@link AuthenticationFailedError} on the same terms as
@@ -656,6 +665,28 @@ export interface GitRemotePort {
     projectId: ProjectId,
     input: GitInitializeInput,
   ): Promise<Result<GitInitializeOutcome, GitInitializeError>>;
+
+  /**
+   * Gives an existing project a git working tree attached to a branch of an existing remote, without
+   * changing any of the project's files: the repository is created (or, for a project that was
+   * connected before, re-pointed at the new remote), the branch is fetched, and the local branch is
+   * set to the remote's tip with the index reset to its tree — so the project's current files read
+   * as uncommitted changes against that branch, ready to be reviewed, committed and pushed. A branch
+   * the remote does not have (an empty repository, or a new branch) starts unborn, every file
+   * untracked. The managed `.gitignore` is written so platform-internal files never show up as
+   * changes. Authenticates out-of-band with `input.token`, the same convention {@link clone} and
+   * {@link push} follow.
+   *
+   * On failure, a repository this call created is removed again, so the project is left exactly as
+   * it was.
+   *
+   * @param projectId - The project whose files the working tree is created around.
+   * @param input - The remote URL, the credential, and the branch to track.
+   * @returns The tracked branch and the remote tip it was attached at; a
+   *   {@link RepositoryUnreachableError}/{@link AuthenticationFailedError} on the same terms as
+   *   {@link checkRemoteAccess}, or a {@link GitCommandFailedError} for any other failure.
+   */
+  attachToRemote(projectId: ProjectId, input: GitAttachInput): Promise<Result<GitAttachOutcome, GitAttachError>>;
 
   /**
    * Fetches a remote branch, updating only the local remote-tracking ref (`origin/<branch>`) — the

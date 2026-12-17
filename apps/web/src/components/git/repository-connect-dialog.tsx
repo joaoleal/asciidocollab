@@ -24,11 +24,17 @@ import {
 } from '@/lib/api/git';
 import { navigateTo } from '@/lib/navigate';
 import { remoteLookupBlocksSubmit, useRemoteBranchLookup, type RemoteBranchLookup } from '@/hooks/use-remote-branch-lookup';
-import { useGitProviderSelection } from '@/hooks/use-git-provider-selection';
-import { useServerUrlField } from '@/hooks/use-server-url-field';
-import { GIT_PROVIDER_DESCRIPTORS, normalizedAccountUsername, normalizedServerUrl } from '@/lib/git/git-provider-descriptors';
+import { useGitProviderAvailability } from '@/hooks/use-git-provider-availability';
+import { useGitProviderSelection, type GitProviderAvailabilityMap } from '@/hooks/use-git-provider-selection';
+import {
+  GIT_PROVIDER_DESCRIPTORS,
+  accountUsernameMissing,
+  normalizedAccountUsername,
+  remoteUrlProblem,
+} from '@/lib/git/git-provider-descriptors';
 import type { GitOperationState, GitOperationStatusDto, GitProvider } from '@asciidocollab/shared';
-import { AccountUsernameField, GitProviderPicker, ServerUrlField } from './provider-picker';
+import { GitDialogError } from './git-dialog-error';
+import { GitProviderPicker, TokenTypeField } from './provider-picker';
 import { RemoteBranchField } from './remote-branch-field';
 import { TokenDocLink } from './token-doc-link';
 import {
@@ -36,6 +42,7 @@ import {
   describeInitializeStartFailure,
   describeOAuthStartFailure,
   describeOperationFailure,
+  describeRemoteLookupFailure,
 } from './repository-error-messages';
 
 /** How often a queued initialize's status is re-read while it runs. */
@@ -50,12 +57,13 @@ const STATE_LABELS: Partial<Record<GitOperationState, string>> = {
 
 const REMOTE_URL_FIELD_ID_BASE = 'repository-remote-url';
 const TOKEN_FIELD_ID_BASE = 'repository-token';
-const ACCOUNT_USERNAME_FIELD_ID_BASE = 'repository-account-username';
-const SERVER_URL_FIELD_ID_BASE = 'repository-server-url';
+const PROVIDER_FIELD_ID_BASE = 'repository-provider';
 const BRANCH_FIELD_ID_BASE = 'repository-branch';
 
 /** The shared connect/initialize form's editable state, lifted so the dialog can read and submit it. */
 interface ConnectionFormState {
+  /** Which providers this server offers, read once per dialog. */
+  availability: GitProviderAvailabilityMap;
   provider: GitProvider;
   /**
    * Selects the provider the user picked; a typed URL no longer changes it afterwards.
@@ -72,37 +80,38 @@ interface ConnectionFormState {
   setRemoteUrl: (value: string) => void;
   token: string;
   setToken: (value: string) => void;
+  /** The selected token type, for a provider whose tokens sign in differently by kind. */
+  tokenKind: string;
+  chooseTokenKind: (tokenKind: string) => void;
   accountUsername: string;
   setAccountUsername: (value: string) => void;
-  /** The Data Center server base URL: typed, or pre-filled from the remote URL until edited. */
-  serverUrl: string;
-  setServerUrl: (value: string) => void;
   branch: string;
   setBranch: (value: string) => void;
 }
 
 function useConnectionFormState(): ConnectionFormState {
-  const { provider, chooseProvider, noteRemoteUrl } = useGitProviderSelection();
+  const availability = useGitProviderAvailability();
+  const { provider, chooseProvider, noteRemoteUrl, tokenKind, chooseTokenKind } = useGitProviderSelection(availability);
   const [remoteUrl, setRemoteUrlValue] = useState('');
   const [token, setToken] = useState('');
   const [accountUsername, setAccountUsername] = useState('');
   const [branch, setBranch] = useState('');
-  const { serverUrl, setServerUrl } = useServerUrlField(provider, remoteUrl);
   const setRemoteUrl = (value: string) => {
     setRemoteUrlValue(value);
     noteRemoteUrl(value);
   };
   return {
+    availability,
     provider,
     chooseProvider,
     remoteUrl,
     setRemoteUrl,
     token,
     setToken,
+    tokenKind,
+    chooseTokenKind,
     accountUsername,
     setAccountUsername,
-    serverUrl,
-    setServerUrl,
     branch,
     setBranch,
   };
@@ -114,6 +123,9 @@ interface RepositoryConnectionFieldsProperties {
   pending: boolean;
   lookup: RemoteBranchLookup;
   onCredentialsBlur: () => void;
+  /** What is wrong with the typed remote URL, once the user has left the field; null otherwise. */
+  remoteUrlProblemShown: string | null;
+  onRemoteUrlBlur: () => void;
 }
 
 /**
@@ -121,17 +133,30 @@ interface RepositoryConnectionFieldsProperties {
  * differ only in which submit action runs and whether that action completes synchronously, not in
  * what they ask for.
  */
-function RepositoryConnectionFields({ mode, form, pending, lookup, onCredentialsBlur }: RepositoryConnectionFieldsProperties) {
+function RepositoryConnectionFields({
+  mode,
+  form,
+  pending,
+  lookup,
+  onCredentialsBlur,
+  remoteUrlProblemShown,
+  onRemoteUrlBlur,
+}: RepositoryConnectionFieldsProperties) {
   const remoteUrlFieldId = `${mode}-${REMOTE_URL_FIELD_ID_BASE}`;
+  const remoteUrlProblemId = `${remoteUrlFieldId}-problem`;
   const tokenFieldId = `${mode}-${TOKEN_FIELD_ID_BASE}`;
   const branchFieldId = `${mode}-${BRANCH_FIELD_ID_BASE}`;
-  const accountUsernameFieldId = `${mode}-${ACCOUNT_USERNAME_FIELD_ID_BASE}`;
-  const serverUrlFieldId = `${mode}-${SERVER_URL_FIELD_ID_BASE}`;
   const descriptor = GIT_PROVIDER_DESCRIPTORS[form.provider];
 
   return (
     <>
-      <GitProviderPicker value={form.provider} onChange={form.chooseProvider} disabled={pending} />
+      <GitProviderPicker
+        id={`${mode}-${PROVIDER_FIELD_ID_BASE}`}
+        value={form.provider}
+        onChange={form.chooseProvider}
+        disabled={pending}
+        availability={form.availability}
+      />
 
       <div className="space-y-2">
         <Label htmlFor={remoteUrlFieldId}>Remote URL</Label>
@@ -139,21 +164,22 @@ function RepositoryConnectionFields({ mode, form, pending, lookup, onCredentials
           id={remoteUrlFieldId}
           value={form.remoteUrl}
           onChange={(event) => form.setRemoteUrl(event.target.value)}
-          onBlur={onCredentialsBlur}
+          onBlur={() => {
+            onRemoteUrlBlur();
+            onCredentialsBlur();
+          }}
           placeholder={descriptor.remoteUrlPlaceholder}
           autoComplete="off"
+          aria-invalid={remoteUrlProblemShown !== null}
+          aria-describedby={remoteUrlProblemShown === null ? undefined : remoteUrlProblemId}
           disabled={pending}
         />
+        {remoteUrlProblemShown !== null && (
+          <p id={remoteUrlProblemId} className="text-xs text-destructive">
+            {remoteUrlProblemShown}
+          </p>
+        )}
       </div>
-
-      <ServerUrlField
-        id={serverUrlFieldId}
-        provider={form.provider}
-        value={form.serverUrl}
-        onChange={form.setServerUrl}
-        onBlur={onCredentialsBlur}
-        disabled={pending}
-      />
 
       <div className="space-y-2">
         <Label htmlFor={tokenFieldId}>Access token</Label>
@@ -170,11 +196,13 @@ function RepositoryConnectionFields({ mode, form, pending, lookup, onCredentials
         <TokenDocLink provider={form.provider} />
       </div>
 
-      <AccountUsernameField
-        id={accountUsernameFieldId}
+      <TokenTypeField
+        idBase={mode}
         provider={form.provider}
-        value={form.accountUsername}
-        onChange={form.setAccountUsername}
+        tokenKind={form.tokenKind}
+        onTokenKindChange={form.chooseTokenKind}
+        accountUsername={form.accountUsername}
+        onAccountUsernameChange={form.setAccountUsername}
         onBlur={onCredentialsBlur}
         disabled={pending}
       />
@@ -185,7 +213,6 @@ function RepositoryConnectionFields({ mode, form, pending, lookup, onCredentials
         lookup={lookup}
         value={form.branch}
         onChange={form.setBranch}
-        remoteUrl={form.remoteUrl}
         disabled={pending}
       />
     </>
@@ -194,7 +221,7 @@ function RepositoryConnectionFields({ mode, form, pending, lookup, onCredentials
 
 /**
  * Where the connect/initialize flow stands. A failed or aborted initialize goes back to `form`
- * with the reason shown above it, rather than to a dead end. `remoteUrl` is the URL the polled
+ * with the reason in its error region, rather than to a dead end. `remoteUrl` is the URL the polled
  * initialize was started with, so its failure can name the host.
  */
 type Phase =
@@ -218,7 +245,8 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
   const form = useConnectionFormState();
   const [pending, setPending] = useState(false);
   // Why the last attempt failed — a refused request, or a queued initialize that ended
-  // FAILED/ABORTED. Shown above the still-filled-in form, so a typo is fixed and resubmitted in place.
+  // FAILED/ABORTED. Shown in the dialog's error region of the still-filled-in form, so a typo is fixed
+  // and resubmitted in place.
   const [failure, setFailure] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: 'form' });
   // Providers with the guided OAuth connect flow available; null while still loading (the button
@@ -255,13 +283,13 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
 
   // Lists the typed remote's branches once the URL and token look complete — pre-selecting the
   // default branch for a connect — and reports a bad token before anything is submitted.
-  const { lookup, lookUpNow } = useRemoteBranchLookup(
+  const { lookup, lookUpNow, settle } = useRemoteBranchLookup(
     {
       remoteUrl: form.remoteUrl,
       token: form.token,
       provider: form.provider,
+      tokenKind: form.tokenKind,
       accountUsername: form.accountUsername,
-      serverUrl: form.serverUrl,
     },
     {
       onLoaded: (listing) => {
@@ -275,18 +303,38 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
   );
 
   const trimmedRemoteUrl = form.remoteUrl.trim();
-  // The token check holds the submit while it runs and after it refused exactly this input; editing
-  // any looked-up field releases it. The OAuth route below sends no token, so it is not held.
+  // A remote URL that cannot work for the provider is said beside the field once the user leaves it
+  // (or tries to submit), not while it is still being typed.
+  const [remoteUrlLeft, setRemoteUrlLeft] = useState(false);
+  const urlProblem = remoteUrlProblem(form.provider, form.remoteUrl);
+  const remoteUrlProblemShown = remoteUrlLeft ? urlProblem : null;
+  // A token check that refused exactly this input holds the submit; editing any looked-up field
+  // releases it. A check still running never disables the button: the submit waits for it instead,
+  // so a click made right after typing is never lost. The OAuth route below sends no token, so it is
+  // not held.
   const canSubmit =
     trimmedRemoteUrl.length > 0 && form.token.length > 0 && !pending && !remoteLookupBlocksSubmit(lookup);
+  const lookupFailure = lookup.status === 'failed' ? describeRemoteLookupFailure(lookup.error, trimmedRemoteUrl) : null;
   const canStartOAuth = mode === 'connect' && trimmedRemoteUrl.length > 0 && !pending;
   const oauthAvailableForProvider = mode === 'connect' && (oauthProviders?.includes(form.provider) ?? false);
 
   const handleSubmit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canSubmit) return;
+    if (urlProblem !== null) {
+      setRemoteUrlLeft(true);
+      return;
+    }
+    if (accountUsernameMissing(form.provider, form.tokenKind, form.accountUsername)) return;
     setPending(true);
     setFailure(null);
+    const settled = await settle();
+    if (!onScreen.current) return;
+    if (remoteLookupBlocksSubmit(settled)) {
+      // The refusal is already on screen (the lookup state carries it); nothing is sent.
+      setPending(false);
+      return;
+    }
     const trimmedBranch = form.branch.trim();
     const input: RepositoryConnectionInput = {
       provider: form.provider,
@@ -294,10 +342,8 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
       token: form.token,
       branch: trimmedBranch.length > 0 ? trimmedBranch : undefined,
     };
-    const accountUsername = normalizedAccountUsername(form.provider, form.accountUsername);
+    const accountUsername = normalizedAccountUsername(form.provider, form.tokenKind, form.accountUsername);
     if (accountUsername !== undefined) input.accountUsername = accountUsername;
-    const serverUrl = normalizedServerUrl(form.provider, form.serverUrl);
-    if (serverUrl !== undefined) input.serverUrl = serverUrl;
     try {
       if (mode === 'connect') {
         await connectRepository(projectId, input);
@@ -372,7 +418,7 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
             return;
           }
           // Back to the form, still holding everything that was submitted (the token included), with
-          // the reason above it — so the owner corrects and resubmits rather than retyping anything.
+          // the reason in its error region — so the owner corrects and resubmits rather than retyping anything.
           setFailure(
             status.state === 'FAILED'
               ? describeOperationFailure(status.errorCode, { remoteUrl })
@@ -407,7 +453,7 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
   const title = mode === 'connect' ? 'Connect a remote repository' : 'Initialize a new repository';
   const description =
     mode === 'connect'
-      ? 'Attaches this project to an existing remote repository, publishing its current files there.'
+      ? 'Links this project to a branch of an existing remote repository. The project’s files stay as they are: whatever differs from the branch shows as changes you can commit and push.'
       : 'Publishes this project as the initial commit of a brand-new, currently empty remote repository.';
 
   return (
@@ -420,17 +466,14 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
 
       {phase.kind === 'form' && (
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-          {failure && (
-            <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-              {failure}
-            </div>
-          )}
           <RepositoryConnectionFields
             mode={mode}
             form={form}
             pending={pending}
             lookup={lookup}
             onCredentialsBlur={lookUpNow}
+            remoteUrlProblemShown={remoteUrlProblemShown}
+            onRemoteUrlBlur={() => setRemoteUrlLeft(true)}
           />
 
           {oauthAvailableForProvider && (
@@ -444,6 +487,8 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
               {pending ? 'Connecting…' : `Connect with ${GIT_PROVIDER_DESCRIPTORS[form.provider].label}`}
             </Button>
           )}
+
+          <GitDialogError message={failure ?? lookupFailure} />
 
           <div className="flex justify-end gap-3 pt-2">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

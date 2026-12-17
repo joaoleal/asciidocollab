@@ -86,7 +86,7 @@ describe('bucketStatus (pure helper)', () => {
 
   test('carries the ignored listing only when the worker sent one', () => {
     expect(bucketStatus(statusData())).not.toHaveProperty('ignored');
-    const ignored = { paths: ['build/', 'x.log'], truncated: true };
+    const ignored = { paths: ['build/', 'x.log'], truncated: true, totalCount: 5 };
     expect(bucketStatus(statusData({ ignored })).ignored).toEqual(ignored);
   });
 });
@@ -207,7 +207,7 @@ describe('GET /projects/:projectId/git/status', () => {
   });
 
   test('asks the worker for the ignored paths only when the query includes them', async () => {
-    const ignored = { paths: ['build/'], truncated: false };
+    const ignored = { paths: ['build/'], truncated: false, totalCount: 1 };
     const getStatusMock = mockGetStatus({ ok: true, data: statusData({ ignored }) });
     const instance = await register(buildServer({ role: 'viewer', client: { getStatus: getStatusMock } }));
 
@@ -268,6 +268,22 @@ describe('GET /projects/:projectId/git/status', () => {
 
     expect(response.statusCode).toBe(404);
     expect(response.json().error.code).toBe('repository_not_connected');
+
+    await instance.close();
+  });
+
+  test('answers 409 needs_reattach for a connection whose working tree is missing, instead of a 500', async () => {
+    const instance = await register(
+      buildServer({
+        role: 'viewer',
+        client: { getStatus: mockGetStatus({ ok: false, error: 'WorkingTreeMissingError' }) },
+      }),
+    );
+
+    const response = await getStatus(instance, PROJECT_ID);
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error.code).toBe('needs_reattach');
 
     await instance.close();
   });

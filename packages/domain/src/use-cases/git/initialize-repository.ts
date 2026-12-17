@@ -7,29 +7,19 @@ import { GitRemotePort } from '../../ports/git/git-command-runner';
 import { GitOperationRepository } from '../../ports/git/git-operation-repository';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
+import { UserRepository } from '../../ports/user/user.repository';
+import { EditorPreferencesRepository } from '../../ports/user/editor-preferences.repository';
 import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { ValidationError } from '../../errors/common/validation-error';
 import { GitCommandFailedError } from '../../errors/git/git-command-failed';
 import { requireGitRole } from './git-role-guard';
+import { resolveCommitAuthor } from './resolve-commit-author-email';
 import { GitCredentialIdentity, resolveGitCredentialIdentity, serverUrlField } from './git-credential-identity';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
 import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_REPOSITORY_CONNECTED } from '../../audit-actions';
-// Referenced only from this file's own JSDoc @link tags (never thrown directly here) — all five
-// are raised inside GitCommandRunner.initializeAndPublish, GitOperationRepository.withGuard, or
-// requireGitRole; kept imported so the links resolve.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { GitOperationInProgressError } from '../../errors/git/git-operation-in-progress';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { InsufficientRoleError } from '../../errors/git/insufficient-role';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { RemoteAlreadyInitializedError } from '../../errors/git/remote-already-initialized';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { RepositoryUnreachableError } from '../../errors/git/repository-unreachable';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { AuthenticationFailedError } from '../../errors/git/authentication-failed';
 
 /**
  * A remote URL this use case will accept, identical to `ConnectRepository`'s own check (a
@@ -59,8 +49,6 @@ export interface InitializeRepositoryInput {
   readonly token: string;
   /** The account username stored with the credential (Bitbucket Data Center personal tokens); null/omitted otherwise. */
   readonly accountUsername?: string | null;
-  /** The Bitbucket Data Center server base URL stored with the credential; required for that provider, ignored otherwise. */
-  readonly serverUrl?: string | null;
   /** The branch to publish under. Defaults to `'main'` when omitted. */
   readonly branch?: string;
   /** Request origin, captured into audit metadata. */
@@ -76,7 +64,7 @@ export interface InitializeRepositoryResult {
 /**
  * Runs an already-enqueued initialize to completion: initializes git on an existing (previously
  * non-git) project's working tree and publishes it to a fresh, empty remote — an initial commit of
- * the project's current files, pushed to the given remote. Refuses outright — never overwriting
+ * the project's current files, authored by the user who asked for it, pushed to the given remote. Refuses outright — never overwriting
  * remote history — when the remote already has any commits; the caller is expected to guide the
  * user to import/pull that remote's existing content instead (`ImportRepositoryUseCase`).
  *
@@ -109,6 +97,8 @@ export class InitializeRepositoryUseCase {
    * @param gitOperationRepo - Single-flight guard so an initialize cannot race another git action.
    * @param projectMemberRepo - Resolves the actor's role for the authorization check.
    * @param auditLogRepo - Records the authorization denial and the successful publish.
+   * @param userRepo - Resolves the triggering user as the initial commit's author.
+   * @param editorPreferencesRepo - Resolves whether that user commits under a private email address.
    * @param logger - Optional sink for best-effort audit-write failures.
    */
   constructor(
@@ -117,6 +107,8 @@ export class InitializeRepositoryUseCase {
     private readonly gitOperationRepo: GitOperationRepository,
     private readonly projectMemberRepo: ProjectMemberRepository,
     private readonly auditLogRepo: AuditLogRepository,
+    private readonly userRepo: UserRepository,
+    private readonly editorPreferencesRepo: EditorPreferencesRepository,
     private readonly logger?: Logger,
   ) {}
 
@@ -127,13 +119,13 @@ export class InitializeRepositoryUseCase {
    *   remote/provider are expected to match the pre-created row's own fields — the worker handler
    *   reads them off that row and passes them straight through).
    * @returns The updated repository link on success; a typed refusal otherwise —
-   *   {@link InsufficientRoleError} when the actor is not the project's OWNER, a
+   *   `InsufficientRoleError` when the actor is not the project's OWNER, a
    *   {@link ValidationError} for an unrecognized provider or malformed remote URL, a
    *   {@link GitCommandFailedError} when no pre-created repository link exists for the project (a
    *   route/enqueue bug) or for any other git-command failure,
-   *   {@link RemoteAlreadyInitializedError} when the remote already has commits,
-   *   {@link RepositoryUnreachableError}/{@link AuthenticationFailedError} when the publish fails to
-   *   reach or authenticate against the remote, or {@link GitOperationInProgressError} when another
+   *   `RemoteAlreadyInitializedError` when the remote already has commits,
+   *   `RepositoryUnreachableError`/`AuthenticationFailedError` when the publish fails to
+   *   reach or authenticate against the remote, or `GitOperationInProgressError` when another
    *   git action is already in flight for this project.
    */
   async execute(
@@ -152,7 +144,7 @@ export class InitializeRepositoryUseCase {
     );
     if (!roleCheck.success) return roleCheck;
 
-    const identity = resolveGitCredentialIdentity(input.provider, input.accountUsername, input.serverUrl, input.remoteUrl);
+    const identity = resolveGitCredentialIdentity(input.provider, input.accountUsername, input.remoteUrl);
     if (!identity.success) return identity;
 
     if (!VALID_REMOTE_URL_PATTERN.test(input.remoteUrl)) {
@@ -199,12 +191,16 @@ export class InitializeRepositoryUseCase {
     existing: GitRepository,
   ): Promise<Result<InitializeRepositoryResult, DomainError>> {
     const { provider } = identity;
+    const author = await resolveCommitAuthor(this.userRepo, this.editorPreferencesRepo, input.actorId);
+    if (!author.success) return author;
+
     const publishResult = await this.commandRunner.initializeAndPublish(input.projectId, {
       remoteUrl: input.remoteUrl,
       token: input.token,
       username: identity.username,
       ...serverUrlField(identity.serverUrl),
       branch: input.branch,
+      author: author.value,
     });
     if (!publishResult.success) return publishResult;
 

@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describeDiscardFailure, DiscardDialog } from '@/components/git/discard-dialog';
+import { CHANGES_VIEW_STORAGE_KEY } from '@/components/git/file-list';
 import { ApiError } from '@/lib/api/transport';
 
 /** Placeholder for a deferred handle before its promise executor assigns the real one. */
@@ -131,6 +132,56 @@ describe('DiscardDialog discard mode', () => {
     renderDiscard({ paths: ['a.adoc', 'b.adoc'] });
     expect(screen.getByText('a.adoc')).toBeInTheDocument();
     expect(screen.getByText('b.adoc')).toBeInTheDocument();
+  });
+});
+
+describe('DiscardDialog file list', () => {
+  beforeEach(() => localStorage.clear());
+
+  test('shows the changes in the shared file list, each with its file icon and status badge', () => {
+    render(
+      <DiscardDialog
+        projectId="proj1"
+        open
+        onOpenChange={jest.fn()}
+        paths={['docs/new.adoc', 'docs/old.adoc', 'guide.adoc']}
+        entries={[
+          { path: 'docs/new.adoc', previousPath: 'docs/old.adoc', kind: 'renamed' },
+          { path: 'guide.adoc', kind: 'modified' },
+        ]}
+      />,
+    );
+
+    const list = screen.getByRole('tree', { name: 'Files to discard' });
+    expect(within(list).getByTitle('Renamed')).toBeInTheDocument();
+    expect(within(list).getByTitle('Modified')).toBeInTheDocument();
+    expect(within(list).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Discard changes to 3 files?' })).toBeInTheDocument();
+  });
+
+  test('switches between the flat list and the folder tree', () => {
+    renderDiscard({ paths: ['docs/a.adoc', 'docs/b.adoc'] });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Folder tree' }));
+
+    expect(within(screen.getByRole('tree', { name: 'Files to discard' })).getByRole('button', { name: 'Collapse docs' })).toBeInTheDocument();
+  });
+
+  test('opens in the layout last chosen for the changes list, which the commit dialog shares', () => {
+    localStorage.setItem(CHANGES_VIEW_STORAGE_KEY, 'tree');
+    renderDiscard({ paths: ['docs/a.adoc', 'docs/b.adoc'] });
+
+    expect(within(screen.getByRole('tree', { name: 'Files to discard' })).getByRole('button', { name: 'Collapse docs' })).toBeInTheDocument();
+  });
+
+  test('scales to thousands of changes: only a window of rows is mounted and the dialog is capped at the viewport', () => {
+    const paths = Array.from({ length: 5000 }, (_, index) => `chapters/part-${String(index).padStart(4, '0')}.adoc`);
+    renderDiscard({ paths });
+
+    const list = screen.getByRole('tree', { name: 'Files to discard' });
+    expect(within(list).getAllByRole('treeitem').length).toBeLessThan(40);
+    expect(screen.getByRole('dialog').className).toMatch(/max-h-\[calc\(100dvh-2rem\)\]/);
+    expect(screen.getByRole('heading', { name: 'Discard changes to 5000 files?' })).toBeInTheDocument();
   });
 });
 

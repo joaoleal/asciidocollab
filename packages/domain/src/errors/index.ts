@@ -41,6 +41,7 @@ export { ReviewOperationInvalidError } from './review/review-operation-invalid';
 export { ReviewCountConflictError } from './review/review-count-conflict';
 export { GitOperationInProgressError } from './git/git-operation-in-progress';
 export { GitCommandFailedError } from './git/git-command-failed';
+export { CommitHookRejectedError } from './git/commit-hook-rejected';
 export { IllegalGitOperationTransitionError } from './git/illegal-git-operation-transition';
 export { InsufficientRoleError } from './git/insufficient-role';
 export { RepositoryUnreachableError } from './git/repository-unreachable';
@@ -54,6 +55,7 @@ export { RemoteRepositoryNotFoundError } from './git/remote-repository-not-found
 export { RepositoryAlreadyConnectedError } from './git/repository-already-connected';
 export { RemoteAlreadyInitializedError } from './git/remote-already-initialized';
 export { RepositoryNotConnectedError } from './git/repository-not-connected';
+export { WorkingTreeMissingError } from './git/working-tree-missing';
 export { EmptyCommitMessageError } from './git/empty-commit-message';
 export { NothingStagedError } from './git/nothing-staged';
 export { CommitAlreadyPushedError } from './git/commit-already-pushed';

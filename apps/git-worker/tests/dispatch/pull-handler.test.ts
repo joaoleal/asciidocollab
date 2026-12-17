@@ -29,6 +29,7 @@ import { InMemoryFileNodeRepository } from '../helpers/in-memory-file-node-repos
 import { InMemoryDocumentRepository } from '../helpers/in-memory-document-repository.js';
 import { InMemoryCollaborationSessionRepository } from '../helpers/in-memory-collaboration-session-repository.js';
 import { FakePushCredentialSource } from '../helpers/fake-push-credential-source.js';
+import { commitAuthorRepositories } from '../helpers/commit-author.js';
 
 const ACTOR_ID = UserId.create('550e8400-e29b-41d4-a716-446655440001');
 const REMOTE_URL = 'https://github.com/example/handbook.git';
@@ -102,6 +103,7 @@ function buildHarness() {
   const logger = new SpyLogger();
 
   const handler = createPullHandler({
+    ...commitAuthorRepositories(),
     projectMemberRepository,
     auditLogRepository,
     gitRepositoryRepository,

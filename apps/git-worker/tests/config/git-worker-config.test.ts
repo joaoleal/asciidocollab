@@ -33,6 +33,7 @@ describe('createGitWorkerConfig', () => {
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_SAFETY_NET_INTERVAL_MS;
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_REGISTRATION_RETRY_INTERVAL_MS;
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_PROVIDER_TIMEOUT_MS;
+    delete process.env.ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_VERIFY_INTERVAL_MS;
     delete process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_GITHUB_API_URL;
     delete process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_BITBUCKET_API_URL;
   });
@@ -89,6 +90,16 @@ describe('createGitWorkerConfig', () => {
     expect(config.get('webhookProviderTimeoutMs')).toBe(5000);
     expect(config.get('webhookGithubApiUrl')).toBe('https://github.example.com/api/v3');
     expect(config.get('webhookBitbucketCloudApiUrl')).toBe('https://bitbucket-api.example.com/2.0');
+  });
+
+  it('checks active webhooks still exist hourly by default, and reads the interval from its env var', () => {
+    expect(createGitWorkerConfig().get('webhookVerifyIntervalMs')).toBe(3_600_000);
+
+    process.env.ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_VERIFY_INTERVAL_MS = '900000';
+    const config = createGitWorkerConfig();
+    config.validate({ allowed: 'strict' });
+
+    expect(config.get('webhookVerifyIntervalMs')).toBe(900_000);
   });
 
   it('defaults the extra git CA bundle to none, so only the system trust store is used', () => {

@@ -15,6 +15,7 @@ import {
   EmptyCommitMessageError,
   NothingStagedError,
   LiveContentFlushFailedError,
+  CommitHookRejectedError,
   ValidationError,
   GitCommandFailedError,
   UnresolvedConflictsError,
@@ -23,6 +24,7 @@ import {
   GitConflictNotFoundError,
   InvalidResolutionError,
   CommitAlreadyPushedError,
+  WorkingTreeMissingError,
 } from '@asciidocollab/domain';
 import {
   GIT_STATUS_PATH,
@@ -33,6 +35,7 @@ import {
   GIT_CONNECT_PATH,
   GIT_REMOTE_BRANCHES_PATH,
   GIT_ROTATE_CREDENTIAL_PATH,
+  GIT_REATTACH_PATH,
   GIT_WEBHOOK_DEREGISTER_PATH,
   GIT_BRANCHES_PATH,
   GIT_BRANCH_CREATE_PATH,
@@ -155,6 +158,7 @@ interface HandlerDoubles {
   previewPull: jest.Mock;
   previewPush: jest.Mock;
   deregisterWebhook: jest.Mock;
+  reattach: jest.Mock;
   logger: { info: jest.Mock; error: jest.Mock };
   secret?: string;
 }
@@ -202,6 +206,7 @@ function handlerDoubles(): HandlerDoubles {
       success: true,
       value: {
         operationId: '990e8400-e29b-41d4-a716-446655440012',
+        operationKind: 'PULL',
         files: [{ path: 'chapters/intro.adoc', isBinary: false, resolved: false }],
       },
     })),
@@ -267,6 +272,7 @@ function handlerDoubles(): HandlerDoubles {
       },
     })),
     deregisterWebhook: jest.fn(async () => ({ success: true, value: { deregistered: true } })),
+    reattach: jest.fn(async () => ({ success: true, value: { reattached: true, branch: 'main' } })),
     logger: fakeLogger(),
   };
 }
@@ -437,17 +443,16 @@ describe('parseConnectBody', () => {
       provider: 'bitbucket-datacenter',
       remoteUrl: 'https://bitbucket.example.com:7990/scm/PROJ/repo.git',
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.example.com:7990',
     };
     expect(parseConnectBody(JSON.stringify(dataCenter))).toEqual(dataCenter);
   });
 
-  it('rejects a non-string account username', () => {
-    expect(parseConnectBody(JSON.stringify({ ...valid, accountUsername: 7 }))).toBeNull();
+  it('drops a server URL a caller still sends: the server is derived from the remote URL', () => {
+    expect(parseConnectBody(JSON.stringify({ ...valid, serverUrl: 'https://elsewhere.example' }))).toEqual(valid);
   });
 
-  it('rejects a non-string server URL', () => {
-    expect(parseConnectBody(JSON.stringify({ ...valid, serverUrl: ['https://x'] }))).toBeNull();
+  it('rejects a non-string account username', () => {
+    expect(parseConnectBody(JSON.stringify({ ...valid, accountUsername: 7 }))).toBeNull();
   });
 
   it('rejects malformed JSON and a JSON null body', () => {
@@ -504,9 +509,9 @@ describe('parseRemoteBranchesBody', () => {
       remoteUrl: 'https://bitbucket.example.com/scm/PROJ/repo.git',
       token: 'tok',
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.example.com',
     };
     expect(parseRemoteBranchesBody(JSON.stringify(body))).toEqual(body);
+    expect(parseRemoteBranchesBody(JSON.stringify({ ...body, serverUrl: 'https://elsewhere.example' }))).toEqual(body);
   });
 
   it.each([
@@ -520,10 +525,6 @@ describe('parseRemoteBranchesBody', () => {
     [
       'a non-string account username',
       JSON.stringify({ provider: 'github', remoteUrl: 'https://github.com/a/b.git', token: 'tok', accountUsername: [] }),
-    ],
-    [
-      'a non-string server URL',
-      JSON.stringify({ provider: 'github', remoteUrl: 'https://github.com/a/b.git', token: 'tok', serverUrl: 1 }),
     ],
   ])('rejects %s', (_label, raw) => {
     expect(parseRemoteBranchesBody(raw)).toBeNull();
@@ -1161,6 +1162,43 @@ describe('createGitOpsRequestHandler', () => {
     expect(JSON.parse(response.body!)).toEqual({ ok: false, error: 'AuthenticationFailedError' });
   });
 
+  it('answers reattach with whether a working tree was created', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(
+      doubles,
+      fakeRequest('POST', GIT_REATTACH_PATH),
+      recordingResponse(),
+      JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID }),
+    );
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body!)).toEqual({ ok: true, data: { reattached: true, branch: 'main' } });
+    expect(doubles.reattach).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID });
+  });
+
+  it('answers 400 for reattach on a non-UUID project id, without calling the op fn', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(
+      doubles,
+      fakeRequest('POST', GIT_REATTACH_PATH),
+      recordingResponse(),
+      JSON.stringify({ projectId: 'nope', actorId: ACTOR_ID }),
+    );
+    expect(response.statusCode).toBe(400);
+    expect(doubles.reattach).not.toHaveBeenCalled();
+  });
+
+  it('names a missing working tree in the status envelope, so the API can offer re-attaching', async () => {
+    const doubles = handlerDoubles();
+    doubles.getStatus = jest.fn(async () => ({ success: false, error: new WorkingTreeMissingError() }));
+    const response = await handle(
+      doubles,
+      fakeRequest('POST', GIT_STATUS_PATH),
+      recordingResponse(),
+      JSON.stringify({ projectId: PROJECT_ID, actorId: ACTOR_ID }),
+    );
+    expect(JSON.parse(response.body!)).toEqual({ ok: false, error: 'WorkingTreeMissingError' });
+  });
+
   it('answers webhook-deregister with whether the provider hook was deleted', async () => {
     const doubles = handlerDoubles();
     const response = await handle(
@@ -1281,6 +1319,7 @@ describe('createGitOpsRequestHandler', () => {
       ok: true,
       data: {
         operationId: '990e8400-e29b-41d4-a716-446655440012',
+        operationKind: 'PULL',
         files: [{ path: 'chapters/intro.adoc', isBinary: false, resolved: false }],
       },
     });
@@ -1475,6 +1514,17 @@ describe('createGitOpsRequestHandler', () => {
     doubles.commit = jest.fn(async () => ({ success: false, error: new LiveContentFlushFailedError('chapters/intro.adoc') }));
     const response = await handle(doubles, fakeRequest('POST', GIT_COMMIT_PATH), recordingResponse(), commitBody);
     expect(JSON.parse(response.body!)).toEqual({ ok: false, error: 'LiveContentFlushFailedError', path: 'chapters/intro.adoc' });
+  });
+
+  it('answers {ok:false,error,hookMessage} for CommitHookRejectedError, carrying only the sanitized first line', async () => {
+    const doubles = handlerDoubles();
+    doubles.commit = jest.fn(async () => ({
+      success: false,
+      error: new CommitHookRejectedError('Ticket number missing\n/home/worker/.git/hooks/pre-commit line 4'),
+    }));
+    const response = await handle(doubles, fakeRequest('POST', GIT_COMMIT_PATH), recordingResponse(), commitBody);
+    expect(JSON.parse(response.body!)).toEqual({ ok: false, error: 'CommitHookRejectedError', hookMessage: 'Ticket number missing' });
+    expect(response.body).not.toContain('/home/worker');
   });
 
   const historyBody = JSON.stringify({
@@ -1964,6 +2014,7 @@ describe('internal git server (HTTP)', () => {
       previewPull: doubles.previewPull,
       previewPush: doubles.previewPush,
       deregisterWebhook: doubles.deregisterWebhook,
+      reattach: doubles.reattach,
       ...options,
     });
     await waitListening(server);
@@ -2017,6 +2068,7 @@ describe('internal git server (HTTP)', () => {
       ok: true,
       data: {
         operationId: '990e8400-e29b-41d4-a716-446655440012',
+        operationKind: 'PULL',
         files: [{ path: 'chapters/intro.adoc', isBinary: false, resolved: false }],
       },
     });
@@ -2056,6 +2108,7 @@ describe('internal git server (HTTP)', () => {
         previewPull: doubles.previewPull,
         previewPush: doubles.previewPush,
         deregisterWebhook: doubles.deregisterWebhook,
+        reattach: doubles.reattach,
       }),
     ).rejects.toMatchObject({ code: 'EADDRINUSE' });
   });
@@ -2102,6 +2155,7 @@ describe('startInternalGitServer wiring', () => {
       previewPull: doubles.previewPull,
       previewPush: doubles.previewPush,
       deregisterWebhook: doubles.deregisterWebhook,
+      reattach: doubles.reattach,
     });
     listening = server;
     expect(logger.info).toHaveBeenCalledWith(

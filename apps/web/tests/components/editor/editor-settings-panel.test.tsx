@@ -218,12 +218,12 @@ describe('EditorSettingsPanel', () => {
     expect(mockSetMinimapEnabled).toHaveBeenCalledWith(true);
   });
 
-  // Blame toggle (aria-pressed button, shown only when blame is available)
-  test('blame toggle is absent without a setter and reflects the pressed state when present', () => {
+  // Blame toggle (a checkbox like its sibling toggles, shown only when blame is available)
+  test('blame toggle is absent without a setter and reflects the checked state when present', () => {
     const { rerender } = render(
       <EditorSettingsPanel fontSize={14} theme="default" setFontSize={mockSetFontSize} setTheme={mockSetTheme} />
     );
-    expect(screen.queryByRole('button', { name: /blame/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: /blame/i })).not.toBeInTheDocument();
 
     rerender(
       <EditorSettingsPanel
@@ -235,7 +235,27 @@ describe('EditorSettingsPanel', () => {
         setBlameEnabled={jest.fn()}
       />
     );
-    expect(screen.getByRole('button', { name: /blame/i })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('checkbox', { name: /blame/i })).toBeChecked();
+  });
+
+  test('the blame toggle is the same kind of control as Soft Wrap and Text preview', () => {
+    render(
+      <EditorSettingsPanel
+        fontSize={14}
+        theme="default"
+        setFontSize={mockSetFontSize}
+        setTheme={mockSetTheme}
+        softWrap
+        setSoftWrap={jest.fn()}
+        minimapEnabled
+        setMinimapEnabled={jest.fn()}
+        blameEnabled
+        setBlameEnabled={jest.fn()}
+      />
+    );
+    const toggles = screen.getAllByRole('checkbox').map((box) => box.closest('label')?.textContent?.trim());
+    expect(toggles).toEqual(expect.arrayContaining(['Soft Wrap', 'Text preview', 'Blame']));
+    expect(screen.queryByRole('button', { name: /blame/i })).not.toBeInTheDocument();
   });
 
   test('clicking the blame toggle fires setBlameEnabled with the negated value', () => {
@@ -250,8 +270,8 @@ describe('EditorSettingsPanel', () => {
         setBlameEnabled={mockSetBlameEnabled}
       />
     );
-    const toggle = screen.getByRole('button', { name: /blame/i });
-    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    const toggle = screen.getByRole('checkbox', { name: /blame/i });
+    expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
     expect(mockSetBlameEnabled).toHaveBeenCalledWith(true);
   });

@@ -2,63 +2,17 @@
 
 import { useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { FolderTree, GitCommitHorizontal, List, type LucideIcon } from 'lucide-react';
+import { GitCommitHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
-import { cn } from '@/lib/utilities';
 import { commitChanges, getGitStatus } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
+import { GitDialogError } from './git-dialog-error';
 import { IgnoredFilesSection } from './ignored-files-section';
-import { PendingChangesList, type ChangesViewMode } from './pending-changes-list';
+import { CHANGES_VIEW_STORAGE_KEY, FileList, FileListViewToggle, useRememberedFileListView } from './file-list';
 import { toChangeEntries, type ChangeEntry } from './pending-changes-model';
 
 const MESSAGE_FIELD_ID = 'commit-dialog-message';
-
-/** Where the changes list's flat/tree choice is remembered, per browser. */
-export const CHANGES_VIEW_STORAGE_KEY = 'asciidocollab.commitDialog.changesView';
-
-/** Reads the remembered flat/tree choice; a flat list when none is stored or storage is unavailable. */
-function readChangesView(): ChangesViewMode {
-  try {
-    return localStorage.getItem(CHANGES_VIEW_STORAGE_KEY) === 'tree' ? 'tree' : 'list';
-  } catch {
-    return 'list';
-  }
-}
-
-/** Remembers the flat/tree choice; a no-op when storage is unavailable. */
-function rememberChangesView(view: ChangesViewMode): void {
-  try {
-    localStorage.setItem(CHANGES_VIEW_STORAGE_KEY, view);
-  } catch {
-    // Storage unavailable (private mode, quota) — the choice just lasts for this dialog.
-  }
-}
-
-/** The flat-list / folder-tree switch above the changes list. */
-function ChangesViewToggle({ view, onChange }: { view: ChangesViewMode; onChange: (view: ChangesViewMode) => void }) {
-  const option = (value: ChangesViewMode, label: string, Icon: LucideIcon) => (
-    <button
-      type="button"
-      aria-pressed={view === value}
-      aria-label={label}
-      title={label}
-      onClick={() => onChange(value)}
-      className={cn(
-        'rounded-sm p-1 text-muted-foreground hover:bg-accent hover:text-foreground',
-        view === value && 'bg-accent text-foreground',
-      )}
-    >
-      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-    </button>
-  );
-  return (
-    <div role="group" aria-label="Show changes as" className="flex items-center gap-0.5">
-      {option('list', 'Flat list', List)}
-      {option('tree', 'Folder tree', FolderTree)}
-    </div>
-  );
-}
 
 /** Said when a commit is refused for a reason with no more specific wording of its own. */
 const GENERIC_COMMIT_FAILURE = "Couldn't create the commit.";
@@ -92,6 +46,16 @@ function describeCommitFailure(caught: unknown): string {
     case 'git_worker_unavailable': {
       return 'The git service is unavailable. Try again shortly.';
     }
+    case 'commit_hook_rejected': {
+      // The server already reduced the hook's output to one sanitized, length-capped line.
+      const hookMessage = typeof caught.details?.hookMessage === 'string' ? caught.details.hookMessage.trim() : '';
+      return hookMessage.length > 0
+        ? `A repository hook refused the commit: ${hookMessage}`
+        : 'A repository hook refused the commit.';
+    }
+    case 'git_command_failed': {
+      return "Git couldn't create the commit. Nothing was committed; try again, and if it keeps failing ask an administrator to check the git service log.";
+    }
     default: {
       return GENERIC_COMMIT_FAILURE;
     }
@@ -113,7 +77,7 @@ interface CommitFormProperties {
 function CommitForm({ projectId, open, onOpenChange, onCommitted }: CommitFormProperties) {
   const [committable, setCommittable] = useState<ChangeEntry[]>([]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
-  const [view, setView] = useState<ChangesViewMode>(readChangesView);
+  const [view, changeView] = useRememberedFileListView(CHANGES_VIEW_STORAGE_KEY, 'list');
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
@@ -158,11 +122,6 @@ function CommitForm({ projectId, open, onOpenChange, onCommitted }: CommitFormPr
   const canSubmit = trimmedMessage.length > 0 && selected.size > 0 && !pending;
   const allSelected = selected.size === committable.length;
 
-  const changeView = (next: ChangesViewMode) => {
-    setView(next);
-    rememberChangesView(next);
-  };
-
   const handleSubmit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canSubmit) return;
@@ -195,39 +154,37 @@ function CommitForm({ projectId, open, onOpenChange, onCommitted }: CommitFormPr
         Enter a message to commit your changes.
       </Dialog.Description>
 
-      <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-        {error && (
-          <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-            {error}
-          </div>
-        )}
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-medium">Changes to commit</span>
-            {!loadingStatus && committable.length > 0 && (
-              <span className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground">
-                  {selected.size} of {committable.length} selected
+      <form onSubmit={handleSubmit} className="mt-4 flex min-h-0 flex-1 flex-col gap-4">
+        {/* Only the lists scroll: the title, the message and the buttons stay put, and the dialog never
+            grows past the viewport, whatever the number of changes or ignored entries. */}
+        <div data-testid="commit-dialog-body" className="min-h-0 flex-1 overflow-y-auto px-0.5">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium">Changes to commit</span>
+              {!loadingStatus && committable.length > 0 && (
+                <span className="flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground">
+                    {selected.size} of {committable.length} selected
+                  </span>
+                  <FileListViewToggle view={view} onChange={changeView} />
                 </span>
-                <ChangesViewToggle view={view} onChange={changeView} />
-              </span>
+              )}
+            </div>
+            {loadingStatus && <p className="text-sm text-muted-foreground">Loading changes…</p>}
+            {!loadingStatus && committable.length === 0 && (
+              <p className="text-sm text-muted-foreground">Nothing to commit.</p>
             )}
+            {!loadingStatus && committable.length > 0 && (
+              <FileList
+                entries={committable}
+                view={view}
+                label="Changes to commit"
+                selection={{ selected, onChange: setSelected, disabled: pending }}
+                testId="pending-changes-list"
+              />
+            )}
+            {!loadingStatus && <IgnoredFilesSection projectId={projectId} view={view} />}
           </div>
-          {loadingStatus && <p className="text-sm text-muted-foreground">Loading changes…</p>}
-          {!loadingStatus && committable.length === 0 && (
-            <p className="text-sm text-muted-foreground">Nothing to commit.</p>
-          )}
-          {!loadingStatus && committable.length > 0 && (
-            <PendingChangesList
-              entries={committable}
-              selected={selected}
-              onSelectedChange={setSelected}
-              view={view}
-              disabled={pending}
-            />
-          )}
-          {!loadingStatus && <IgnoredFilesSection projectId={projectId} />}
         </div>
 
         <div className="space-y-2">
@@ -243,7 +200,9 @@ function CommitForm({ projectId, open, onOpenChange, onCommitted }: CommitFormPr
           />
         </div>
 
-        <div className="flex justify-end gap-3 pt-2">
+        <GitDialogError message={error} />
+
+        <div className="flex shrink-0 justify-end gap-3">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
             Cancel
           </Button>
@@ -283,7 +242,7 @@ export function CommitDialog({ projectId, open, onOpenChange, onCommitted }: Com
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
         <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-2xl rounded-lg bg-background p-6 shadow-lg"
+          className="fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-background p-6 shadow-lg"
           onPointerDownOutside={(event) => event.preventDefault()}
           onEscapeKeyDown={(event) => event.preventDefault()}
         >

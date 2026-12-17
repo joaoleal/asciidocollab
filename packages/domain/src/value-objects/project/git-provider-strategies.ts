@@ -1,4 +1,4 @@
-import { normalizeDataCenterServerUrl } from './data-center-server-url';
+import { dataCenterServerUrlFromRemoteUrl } from './data-center-server-url';
 
 /**
  * Everything the domain knows that differs between git hosting providers, gathered per provider in
@@ -26,16 +26,14 @@ export interface GitProviderStrategy {
    */
   readonly requiresServerUrl: boolean;
   /**
-   * Validates and normalizes the server base URL a connection supplied.
+   * Derives the server base URL a connection's repository lives on from its clone URL.
    *
-   * @param rawServerUrl - The server base URL as entered, or absent.
-   * @param remoteUrl - The repository URL the connection uses; must live under the server.
-   * @returns The normalized server base URL, or null for a provider that takes none (any value
-   *   supplied is ignored).
-   * @throws {ValidationError} When a provider that requires one gets a missing or malformed server
-   *   URL, or a repository URL outside it.
+   * @param remoteUrl - The repository URL the connection uses.
+   * @returns The normalized server base URL, or null for a provider whose server is fixed.
+   * @throws {ValidationError} When a provider that requires one gets a repository URL its server
+   *   cannot be read off.
    */
-  serverUrlFor(rawServerUrl: string | null | undefined, remoteUrl: string): string | null;
+  serverUrlFor(remoteUrl: string): string | null;
 }
 
 /**
@@ -74,8 +72,8 @@ const BITBUCKET_CLOUD: GitProviderStrategy = fixedUsernameStrategy('bitbucket', 
 /**
  * Bitbucket Data Center (self-hosted). A project or repository HTTP access token must be presented
  * with the username `x-token-auth`; a PERSONAL HTTP access token stands in for its owner's password,
- * so it is presented with that account's username. Every connection names its server's base URL,
- * and the repository must be an `/scm/` clone URL under it.
+ * so it is presented with that account's username. The server's base URL is read off the repository's
+ * `/scm/` clone URL: everything before `/scm/`.
  */
 const BITBUCKET_DATA_CENTER: GitProviderStrategy = {
   name: 'bitbucket-datacenter',
@@ -83,7 +81,7 @@ const BITBUCKET_DATA_CENTER: GitProviderStrategy = {
   acceptsAccountUsername: true,
   credentialUsername: (accountUsername) => accountUsername ?? 'x-token-auth',
   requiresServerUrl: true,
-  serverUrlFor: normalizeDataCenterServerUrl,
+  serverUrlFor: dataCenterServerUrlFromRemoteUrl,
 };
 
 /** Every supported provider's strategy, in the order providers are offered. */

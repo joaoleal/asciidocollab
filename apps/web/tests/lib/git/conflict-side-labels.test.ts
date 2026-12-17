@@ -1,23 +1,85 @@
-import { conflictSideLabels } from '@/lib/git/conflict-side-labels';
+import { conflictSideLabels, DEFAULT_CONFLICT_SIDE_LABELS } from '@/lib/git/conflict-side-labels';
 
 describe('conflictSideLabels', () => {
   it('names a paused pull\'s sides as your branch and the incoming remote branch', () => {
-    expect(conflictSideLabels('PULL', 'main')).toEqual({ ours: 'Yours — main', theirs: 'Incoming — main on the remote' });
+    expect(conflictSideLabels('PULL', 'main')).toMatchObject({
+      ours: 'Yours — main',
+      theirs: 'Incoming — main on the remote',
+      oursShort: 'yours',
+      theirsShort: 'incoming',
+    });
   });
 
   it('names a paused branch switch\'s sides as the target branch and your moved changes', () => {
-    expect(conflictSideLabels('BRANCH_SWITCH', 'feature')).toEqual({
+    expect(conflictSideLabels('BRANCH_SWITCH', 'feature')).toMatchObject({
       ours: 'feature — the branch you switched to',
-      theirs: 'Your uncommitted changes',
+      theirs: 'Your changes (uncommitted)',
+      oursShort: 'branch',
+      theirsShort: 'your changes',
     });
   });
 
   it('falls back to generic names without a branch or a known operation', () => {
-    expect(conflictSideLabels('PULL', null)).toEqual({ ours: 'Yours (local)', theirs: 'Incoming (remote)' });
-    expect(conflictSideLabels('BRANCH_SWITCH', undefined)).toEqual({
-      ours: 'The branch you switched to',
-      theirs: 'Your uncommitted changes',
+    expect(conflictSideLabels('PULL', null)).toMatchObject({
+      ours: 'Yours (local)',
+      theirs: 'Incoming (remote)',
+      oursShort: 'yours',
+      theirsShort: 'incoming',
     });
-    expect(conflictSideLabels(null, 'main')).toEqual({ ours: 'Ours (current)', theirs: 'Theirs (incoming)' });
+    expect(conflictSideLabels('BRANCH_SWITCH', undefined)).toMatchObject({
+      ours: 'The branch you switched to',
+      theirs: 'Your changes (uncommitted)',
+    });
+    expect(conflictSideLabels(null, 'main')).toEqual(DEFAULT_CONFLICT_SIDE_LABELS);
+    expect(DEFAULT_CONFLICT_SIDE_LABELS).toMatchObject({
+      ours: 'Ours (current)',
+      theirs: 'Theirs (incoming)',
+      oursShort: 'ours',
+      theirsShort: 'theirs',
+    });
+  });
+
+  it('keeps each short name a word of its pane heading, so a "Use …" button points at the pane it takes from', () => {
+    for (const labels of [
+      conflictSideLabels('PULL', 'main'),
+      conflictSideLabels('PULL', null),
+      conflictSideLabels('BRANCH_SWITCH', 'feature'),
+      DEFAULT_CONFLICT_SIDE_LABELS,
+    ]) {
+      expect(labels.ours.toLowerCase()).toContain(labels.oursShort);
+      expect(labels.theirs.toLowerCase()).toContain(labels.theirsShort);
+    }
+  });
+
+  it('words a paused pull\'s actions and instructions as a pull', () => {
+    expect(conflictSideLabels('PULL', 'main')).toMatchObject({
+      operation: 'pull',
+      undoAction: 'Undo pull',
+      completeAction: 'Complete pull',
+      instructions:
+        'Resolve each conflicting file, then complete the pull. Undo the pull to go back to how things were before it started.',
+    });
+  });
+
+  it('words a paused branch switch\'s actions and instructions as a switch, never as a pull', () => {
+    const labels = conflictSideLabels('BRANCH_SWITCH', 'feature');
+    expect(labels).toMatchObject({
+      operation: 'branch switch',
+      undoAction: 'Undo switch',
+      completeAction: 'Complete switch',
+      instructions:
+        'Resolve each conflicting file, then complete the switch. Undo the switch to go back to the branch you were on, with your changes as they were.',
+    });
+    expect(JSON.stringify(labels)).not.toMatch(/pull/i);
+  });
+
+  it('words an unknown paused operation neutrally', () => {
+    expect(DEFAULT_CONFLICT_SIDE_LABELS).toMatchObject({
+      operation: 'operation',
+      undoAction: 'Undo',
+      completeAction: 'Complete',
+      instructions:
+        'Resolve each conflicting file, then complete the operation. Undo it to go back to how things were before it started.',
+    });
   });
 });

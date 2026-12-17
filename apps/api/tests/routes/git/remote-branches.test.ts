@@ -80,16 +80,16 @@ describe('POST /api/git/remote-branches', () => {
       remoteUrl,
       token: TOKEN,
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.example.com:7990/bitbucket',
+      serverUrl: 'https://elsewhere.example',
     });
 
     expect(response.statusCode).toBe(200);
+    // The worker derives the server from the clone URL; a server URL a client still sends is dropped.
     expect(listRemoteBranches).toHaveBeenCalledWith({
       provider: 'bitbucket-datacenter',
       remoteUrl,
       token: TOKEN,
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.example.com:7990/bitbucket',
     });
 
     await app.close();
@@ -119,8 +119,6 @@ describe('POST /api/git/remote-branches', () => {
     ['an unknown provider', { ...VALID_BODY, provider: 'gitea' }],
     ['an over-long account username', { ...VALID_BODY, accountUsername: 'x'.repeat(256) }],
     ['an account username that is not text', { ...VALID_BODY, accountUsername: { name: 'jsmith' } }],
-    ['an over-long server URL', { ...VALID_BODY, serverUrl: `https://bitbucket.example.com/${'a'.repeat(2048)}` }],
-    ['a server URL that is not text', { ...VALID_BODY, serverUrl: { host: 'bitbucket.example.com' } }],
   ])('answers 400 for %s without contacting the worker', async (_label, payload) => {
     const { app, listRemoteBranches } = await buildHarness();
 

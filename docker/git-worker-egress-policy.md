@@ -46,12 +46,16 @@ contains the connection as follows:
   link-local (`169.254/16`, which holds the cloud metadata endpoint, and `fe80::/10`), unspecified,
   multicast and reserved addresses are always refused.
 - **Admin deny list.** Ranges in `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS` are refused even
-  though they are private, for example the subnets of your databases, Kubernetes API or
-  `fd00:ec2::254/128` (the AWS IPv6 metadata endpoint, which is unique-local).
+  though they are private, for example the subnets of your databases or Kubernetes API. The cloud
+  host-service addresses inside private ranges (AWS `fd00:ec2::254`/`fd00:ec2::253`, GCP
+  `fd20:ce::254`, Oracle `fd00:c1::a9fe:a9fe`, Azure `168.63.129.16`, Alibaba `100.100.100.200`) are
+  refused without being listed.
 - **Pinned address.** The vetted address is pinned for the whole operation. git gets
-  `-c http.curloptResolve=host:port:address`, and the probe and webhook calls connect to that address
-  directly, with SNI and certificate checks on the host name. A DNS answer that changes in between
-  (DNS rebinding) cannot redirect the connection.
+  `-c http.curloptResolve=host:port:address` and `-c http.proxy=` a loopback CONNECT proxy inside
+  the worker that tunnels only to that server, at that address (git-lfs ignores the curl option but
+  honours `http.proxy`); inherited proxy variables are dropped for these calls. The probe and webhook
+  calls connect to that address directly, with SNI and certificate checks on the host name. A DNS
+  answer that changes in between (DNS rebinding) cannot redirect the connection.
 - **HTTPS only, verified.** No plain HTTP, no redirects, TLS verification always on (a private CA is
   trusted through `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH`).
 - **It must be Bitbucket.** Before git, or any token, is sent to the server, the worker calls the
@@ -63,7 +67,7 @@ contains the connection as follows:
 - **Audited.** Connect, import, initialize and credential rotation record the server URL in the
   audit log.
 
-Set `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled` on the worker to turn this off. Every Data
+Set `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled` on the worker to turn this off (and on the API too, so the web dialogs show Data Center as turned off instead of letting a user fill in a connection the worker will refuse). Every Data
 Center connection then has to pass the allowlist (route 2), and a refused one reports
 `datacenter_servers_disabled`.
 
@@ -74,10 +78,11 @@ there answers HTTPS, and whether it looks like Bitbucket (`remote_address_not_pe
 `repository_unreachable` or `not_bitbucket_datacenter_server`): a coarse internal port scan. The
 probe is a fingerprint, not an authentication: a server the user controls on the internal network
 can answer like Bitbucket and then receive git traffic. It only ever receives the token the same
-user typed for it. git-lfs does not honour `http.curloptResolve`, so LFS object transfers resolve the
-host again, and DNS rebinding remains possible on that path. Behind an HTTP(S) forward proxy, the
-proxy resolves the host itself, so the pin does not apply. The probe and webhook calls to a
-user-named server connect directly and ignore `HTTPS_PROXY`. The network layer below therefore
+user typed for it. git, git-lfs, the probe and the webhook calls to a user-named server all connect
+directly (through the worker's own pinning proxy for git and git-lfs) and ignore `HTTPS_PROXY`, so
+the worker needs a direct route to those servers. An LFS object smudged by a later local checkout
+(a pull or branch switch downloading an object the worker did not fetch first) carries neither the
+pin nor a credential. The network layer below therefore
 decides what the worker can reach in the end. If users must not reach some internal range, deny it
 there as well as in `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS`.
 

@@ -7,6 +7,7 @@ import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
 import { FilesystemConflictStageStore } from '../../src/git/filesystem-conflict-stage-store.js';
 import { commitAll, createTemporaryStorageRootWithProject } from '../helpers/temporary-git-repo.js';
 import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
+import { COMMIT_AUTHOR } from '../helpers/commit-author.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -136,6 +137,7 @@ describe('RealGitCommandRunner.merge (never-lose-work backup ref)', () => {
     // A pull carrying a live edit shelves it before merging; that shelved commit is the pull's moved
     // work and must be ref-pinned like a branch switch's shelved edits.
     const result = await runner.merge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       flush: [{ path: 'live.adoc', content: 'live edit\n' }],
       operationId: OPERATION_ID,
@@ -177,7 +179,7 @@ describe('RealGitCommandRunner.merge (snapshot⇔ref stays 1:1 with no local edi
     // First clean pull: local main fast-forwards to origin/main. No flush, so there is no moved work
     // — but the snapshot it records must still get a backup ref, or ref-driven retention could never
     // list (and thus never reclaim) it.
-    const first = await runner.merge(projectId, { branch: 'main', flush: [], operationId: firstOperationId });
+    const first = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: firstOperationId });
     expect(first.success).toBe(true);
     const firstReference = `refs/adc/undo/${firstOperationId.value}`;
     expect(await readReferenceOrNull(cwd, firstReference)).not.toBeNull();
@@ -187,7 +189,7 @@ describe('RealGitCommandRunner.merge (snapshot⇔ref stays 1:1 with no local edi
 
     // Second clean pull (already up to date): again no flush. Its snapshot⇔ref pair is recorded, and
     // its inline prune reclaims the FIRST pull's now-superseded undo point — leaving exactly one.
-    const second = await runner.merge(projectId, { branch: 'main', flush: [], operationId: secondOperationId });
+    const second = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: secondOperationId });
     expect(second.success).toBe(true);
 
     const secondReference = `refs/adc/undo/${secondOperationId.value}`;
@@ -221,6 +223,7 @@ describe('RealGitCommandRunner.merge (inline prune never delete-all guard)', () 
     // No store passed (4th arg omitted): writeUndoSnapshot is a no-op that still reports success.
     const runner = new RealGitCommandRunner(storageRoot, []);
     const result = await runner.merge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       flush: [{ path: 'live.adoc', content: 'live edit\n' }],
       operationId: OPERATION_ID,
@@ -241,7 +244,7 @@ describe('RealGitCommandRunner.merge (modify/delete conflict capture)', () => {
     const store = await createTemporaryConflictStageStore();
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, store);
 
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     // The absent "ours" index stage must NOT turn the whole merge into a hard `GitCommandFailedError`
     // — the conflict has to SURFACE so the awaiting-conflict resolution flow can be reached.
@@ -263,7 +266,7 @@ describe('RealGitCommandRunner.merge (modify/delete conflict capture)', () => {
     const store = await createTemporaryConflictStageStore();
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, store);
 
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     expect(result.success).toBe(true);
     if (!result.success) throw new Error('expected the merge to succeed with a conflicted outcome');
@@ -286,6 +289,7 @@ describe('RealGitCommandRunner.resolveMerge (modify/delete conflict resolution)'
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, store);
 
     const result = await runner.resolveMerge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       operationId: OPERATION_ID,
       resolutions: [{ path: 'base.adoc', resolution: 'ours' }],
@@ -307,6 +311,7 @@ describe('RealGitCommandRunner.resolveMerge (modify/delete conflict resolution)'
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, store);
 
     const result = await runner.resolveMerge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       operationId: OPERATION_ID,
       resolutions: [{ path: 'base.adoc', resolution: 'theirs' }],
@@ -317,6 +322,9 @@ describe('RealGitCommandRunner.resolveMerge (modify/delete conflict resolution)'
     expect(result.value.status).toBe('resolved');
     // Keeping the modified "theirs" side restores base.adoc with that side's content...
     expect(await readFile(path.join(cwd, 'base.adoc'), 'utf8')).toBe('theirs modified\n');
+    // ...records the merge as the person who completed it...
+    const people = await execFile('git', ['log', '-1', '--format=%an <%ae>|%cn <%ce>'], { cwd });
+    expect(people.stdout.trim()).toBe('Ada Editor <ada@example.com>|Ada Editor <ada@example.com>');
     // ...and leaves a fully-merged index (no unmerged path remains).
     expect(await readUnmergedIndex(cwd)).toBe('');
   });

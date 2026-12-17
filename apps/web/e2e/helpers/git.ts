@@ -134,20 +134,19 @@ export function requireEmptyRemote(label: string): GitTestRemoteConfig {
   return { ...config, remoteUrl: template.replaceAll('{name}', name) };
 }
 
-// ─── Provider radio group (shared by the import/connect/initialize dialogs) ─────────────────────
+// ─── Provider select + token type (shared by the import/connect/initialize dialogs) ──────────────
 
-/** Picks `provider` in a dialog's `role="radiogroup" aria-label="Git hosting provider"`. */
+/** Picks `provider` in a dialog's "Provider" select. */
 async function selectProviderInDialog(dialog: Locator, provider: GitProvider): Promise<void> {
-  await dialog
-    .getByRole('radiogroup', { name: 'Git hosting provider' })
-    .getByRole('radio', { name: GIT_PROVIDER_DESCRIPTORS[provider].label, exact: true })
-    .click();
+  await dialog.getByRole('combobox', { name: 'Provider', exact: true }).selectOption(provider);
 }
 
 /**
  * Fills a connect/initialize/import dialog's credential fields the way a user would: picks the
- * provider first (an explicit pick, so the URL typed next cannot re-select it), then the remote URL,
- * the token and — for a provider whose form asks for one — the account username.
+ * provider first (an explicit pick, so the URL typed next cannot re-select it), then the remote URL
+ * and the token. For a provider that asks which kind of token it is, the kind follows from the
+ * config: one that signs in as its owner (with the username filled in) when an account username is
+ * set, otherwise one that needs no username.
  *
  * @param dialog - The open dialog.
  * @param remote - The provider, URL, token and account username to enter.
@@ -156,10 +155,13 @@ export async function fillRemoteCredentialsInDialog(dialog: Locator, remote: Git
   await selectProviderInDialog(dialog, remote.provider);
   await dialog.getByLabel('Remote URL').fill(remote.remoteUrl);
   await dialog.getByLabel('Access token').fill(remote.token);
-  const usernameField = GIT_PROVIDER_DESCRIPTORS[remote.provider].accountUsername;
-  if (usernameField !== null && remote.accountUsername.length > 0) {
-    await dialog.getByLabel(usernameField.label, { exact: true }).fill(remote.accountUsername);
-  }
+  const tokenKinds = GIT_PROVIDER_DESCRIPTORS[remote.provider].tokenKinds;
+  if (tokenKinds === null) return;
+  const wantsUsername = remote.accountUsername.length > 0;
+  const kind = tokenKinds.kinds.find((candidate) => candidate.asksAccountUsername === wantsUsername);
+  if (kind === undefined) throw new Error(`No ${remote.provider} token type ${wantsUsername ? 'takes' : 'skips'} a username.`);
+  await dialog.getByRole('radio', { name: kind.label, exact: true }).check();
+  if (wantsUsername) await dialog.getByLabel(tokenKinds.accountUsernameLabel, { exact: true }).fill(remote.accountUsername);
 }
 
 // ─── Project / file creation ──────────────────────────────────────────────────────────────────────
@@ -536,19 +538,24 @@ export async function openConflictPanel(page: Page): Promise<Locator> {
   return panel;
 }
 
-/** The conflicting-file row (a plain `<li>`, no role of its own) whose path text matches `filePath`. */
-function conflictFileRow(panel: Locator, filePath: string): Locator {
-  return panel.locator('li').filter({ hasText: filePath });
+/**
+ * Opens `filePath` from the panel's conflicting-file list and returns its details region (named by
+ * the path), where the whole-file actions live.
+ */
+async function conflictFileDetails(panel: Locator, filePath: string): Promise<Locator> {
+  await panel.getByRole('tree', { name: 'Conflicting files' }).getByTitle(filePath, { exact: true }).click();
+  const details = panel.getByRole('region', { name: filePath, exact: true });
+  await expect(details).toBeVisible({ timeout: 10_000 });
+  return details;
 }
 
-/** Clicks `Keep ours` on the conflicting file's row matching `filePath`. */
-export async function keepOursViaUi(panel: Locator, filePath: string): Promise<void> {
-  await conflictFileRow(panel, filePath).getByRole('button', { name: 'Keep ours' }).click();
-}
-
-/** Clicks `Take theirs` on the conflicting file's row matching `filePath`. */
+/** Resolves `filePath` with the right ("theirs") side for the whole file. */
 export async function takeTheirsViaUi(panel: Locator, filePath: string): Promise<void> {
-  await conflictFileRow(panel, filePath).getByRole('button', { name: 'Take theirs' }).click();
+  // Both whole-file choices sit in the file's "Whole file" menu. The choice is named after the pane
+  // ("Use incoming …"), which varies by operation; its tooltip names the side.
+  const details = await conflictFileDetails(panel, filePath);
+  await details.getByRole('button', { name: 'Whole file' }).click();
+  await panel.page().getByRole('menuitem').and(panel.page().getByTitle(/\(the right side\)$/)).click();
 }
 
 /** Waits for `Complete` to become enabled (every file resolved), clicks it, and waits for the panel to close. */

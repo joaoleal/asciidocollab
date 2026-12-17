@@ -202,7 +202,7 @@ describe('POST /api/git/import', () => {
     await app.close();
   });
 
-  it('imports from a self-hosted Bitbucket Data Center server, storing the account username a personal token belongs to', async () => {
+  it('imports from a self-hosted Bitbucket Data Center server, storing the account username and the server derived from the clone URL', async () => {
     const { app, savedGitRepositories, savedCredentials } = await buildHarness();
     const remoteUrl = 'https://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git';
 
@@ -211,7 +211,6 @@ describe('POST /api/git/import', () => {
       remoteUrl,
       token: VALID_BODY.token,
       accountUsername: '  jsmith ',
-      serverUrl: 'https://bitbucket.example.com:7990/bitbucket/',
     });
 
     expect(response.statusCode).toBe(202);
@@ -227,21 +226,34 @@ describe('POST /api/git/import', () => {
     await app.close();
   });
 
+  it('derives the Data Center server from the clone URL even when a client still sends a server URL', async () => {
+    const { app, savedCredentials } = await buildHarness();
+
+    const response = await importRepo(app, {
+      provider: 'bitbucket-datacenter',
+      remoteUrl: 'https://bitbucket.example.com/scm/DOCS/handbook.git',
+      token: VALID_BODY.token,
+      serverUrl: 'https://internal.example',
+    });
+
+    expect(response.statusCode).toBe(202);
+    expect(savedCredentials[0]).toMatchObject({ serverUrl: 'https://bitbucket.example.com' });
+
+    await app.close();
+  });
+
   it.each([
-    ['no server URL', {}],
-    ['a plain-HTTP server URL', { serverUrl: 'http://bitbucket.example.com:7990/bitbucket' }],
-    ['a server URL the repository is not under', { serverUrl: 'https://other.example.com/bitbucket' }],
-    ['a server URL carrying credentials', { serverUrl: 'https://jsmith:secret@bitbucket.example.com:7990/bitbucket' }],
-    ['an over-long server URL', { serverUrl: `https://bitbucket.example.com/${'a'.repeat(2048)}` }],
-  ])('answers 400 for a Data Center import with %s, before anything is written', async (_label, extra) => {
+    ['a clone URL with no /scm/ segment', 'https://bitbucket.example.com/projects/DOCS/repos/handbook'],
+    ['a plain-HTTP clone URL', 'http://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git'],
+    ['a clone URL carrying credentials', 'https://jsmith:secret@bitbucket.example.com/scm/DOCS/handbook.git'],
+  ])('answers 400 for a Data Center import with %s, before anything is written', async (_label, remoteUrl) => {
     const { app, savedProjects, savedCredentials } = await buildHarness();
 
     const response = await importRepo(app, {
       provider: 'bitbucket-datacenter',
-      remoteUrl: 'https://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git',
+      remoteUrl,
       token: VALID_BODY.token,
       accountUsername: 'jsmith',
-      ...extra,
     });
 
     expect(response.statusCode).toBe(400);
@@ -251,7 +263,7 @@ describe('POST /api/git/import', () => {
     await app.close();
   });
 
-  it('stores no server URL for a provider that names none, even when one is sent', async () => {
+  it('stores no server URL for a provider whose server is fixed, even when one is sent', async () => {
     const { app, savedCredentials } = await buildHarness();
 
     const response = await importRepo(app, { ...VALID_BODY, serverUrl: 'https://internal.example' });

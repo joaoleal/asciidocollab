@@ -1,5 +1,5 @@
 import { execFile as execFileCallback } from 'node:child_process';
-import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -7,6 +7,7 @@ import {
   AuthenticationFailedError,
   GitCommandFailedError,
   RepositoryUnreachableError,
+  WorkingTreeMissingError,
   type GitBehindAhead,
   type GitBlameLine,
   type GitDiffInput,
@@ -26,18 +27,25 @@ import {
 } from '@asciidocollab/domain';
 import { type HostAddressResolver } from './egress-allowlist.js';
 import { RemoteEgressGuard } from './remote-egress-guard.js';
-import { locateIndexFile, staysInsideWorkingTree, toEgressRefusal, toFetchFailure } from './git-command-helpers.js';
+import {
+  lfsEndpointConfig,
+  locateIndexFile,
+  readUnbornBranch,
+  staysInsideWorkingTree,
+  toEgressRefusal,
+  toFetchFailure,
+} from './git-command-helpers.js';
 import { guessMimeType } from './guess-mime-type.js';
 import {
   LOG_FORMAT,
   parseBlameOutput,
   parseLogOutput,
-  parseIgnoredListing,
+  parseIgnoredStatus,
   parseNameOnlyOutput,
   parsePorcelainStatus,
   pairWorkingTreeRenames,
 } from './output-parsers.js';
-import { runGitCommand, runGitCommandForBytes } from './run-git-command.js';
+import { forbidPrompts, runGitCommand, runGitCommandForBytes } from './run-git-command.js';
 import { PROJECT_CONTENT_PATHSPECS, resolveWorkingTreePath } from './working-tree.js';
 
 const execFile = promisify(execFileCallback);
@@ -84,8 +92,9 @@ function isBoundedCount(value: number): boolean {
 
 /**
  * The most ignored paths {@link LocalReadOps.getStatus} lists. The listing is informational only,
- * and a wholly ignored folder is already one entry, so this caps only a pathological tree of
- * individually ignored files — the caller is told the listing was cut off.
+ * and a folder holding only ignored files is already one entry, so this caps only a pathological
+ * tree of individually ignored files — the caller is told the listing was cut off and how many
+ * entries there are in all.
  */
 const IGNORED_LISTING_LIMIT = 2000;
 
@@ -131,8 +140,10 @@ function hasStdoutText(value: unknown): value is { stdout: string } {
  */
 async function runNoIndexDiff(left: string, right: string): Promise<string> {
   try {
+    const environment: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', LC_ALL: 'C' };
+    forbidPrompts(environment);
     const { stdout } = await execFile('git', ['diff', '--no-index', '--end-of-options', left, right], {
-      env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', LC_ALL: 'C' },
+      env: environment,
       maxBuffer: NO_INDEX_DIFF_MAX_BUFFER_BYTES,
     });
     return stdout;
@@ -182,18 +193,24 @@ export class LocalReadOps {
    * `status.renames=copies` so a copy is reported as one (`git status` has no flag for that).
    * `-z` keeps every path verbatim; `--untracked-files=all` lists a new folder's files one by one,
    * so each can be committed — a bare `newdir/` entry maps to no file. When asked, the ignored
-   * paths are listed by a second, separate read (see {@link parseIgnoredListing}).
+   * paths are listed by a second, separate read (see {@link parseIgnoredStatus}).
    *
    * @param projectId - The project whose working tree to inspect.
    * @param options - Optional extras; `includeIgnored` also lists the ignored paths.
-   * @returns The current branch and pending changes, or a `GitCommandFailedError` when the
-   *   working tree cannot be read (for example, it has not been initialized yet).
+   * @returns The current branch and pending changes; a `WorkingTreeMissingError` when the project
+   *   has no repository on this worker at all (a connection that predates attaching, or lost
+   *   storage — it must be re-attached), or a `GitCommandFailedError` when the working tree cannot
+   *   be read.
    */
   async getStatus(
     projectId: ProjectId,
     options?: GitStatusOptions,
-  ): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError>> {
+  ): Promise<Result<GitWorkingTreeStatus, GitCommandFailedError | WorkingTreeMissingError>> {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
+    // Checked rather than inferred from git's failure: git would walk up from a directory with no
+    // `.git` and fail with text only, which a missing tree and a corrupt one would share.
+    const hasRepository = await stat(path.join(cwd, '.git')).then(() => true, () => false);
+    if (!hasRepository) return { success: false, error: new WorkingTreeMissingError() };
 
     let stdout: string;
     let ignoredStdout: string | null = null;
@@ -209,8 +226,10 @@ export class LocalReadOps {
       stdout = result.stdout;
       if (options?.includeIgnored === true) {
         const ignored = await runGitCommand(cwd, {
-          command: 'ls-files',
-          flags: ['-z', '--others', '--ignored', '--exclude-standard', '--directory'],
+          command: 'status',
+          flags: ['--porcelain=v2', '-z', '--no-renames', '--ignored=traditional', '--untracked-files=normal'],
+          // The platform's internal files are no business of the project's, ignored or not.
+          positionals: PROJECT_CONTENT_PATHSPECS,
         });
         ignoredStdout = ignored.stdout;
       }
@@ -233,7 +252,7 @@ export class LocalReadOps {
     }
     const status = await this.withWorkingTreeRenames(cwd, plainStatus);
     if (ignoredStdout === null) return { success: true, value: status };
-    return { success: true, value: { ...status, ignored: parseIgnoredListing(ignoredStdout, IGNORED_LISTING_LIMIT) } };
+    return { success: true, value: { ...status, ignored: parseIgnoredStatus(ignoredStdout, IGNORED_LISTING_LIMIT) } };
   }
 
   /**
@@ -326,6 +345,11 @@ export class LocalReadOps {
       const published = listed.stdout.split('\n').includes(trackingReference);
 
       if (!published) {
+        // The current branch before its first commit: nothing to push and nothing published yet.
+        // Any other branch that does not resolve is still a failure below.
+        if ((await readUnbornBranch(cwd)) === branch) {
+          return { success: true, value: { behind: 0, ahead: 0, published: false } };
+        }
         const { stdout } = await runGitCommand(cwd, {
           command: 'rev-list',
           flags: ['--count', '--not', '--remotes=origin', '--not'],
@@ -376,7 +400,10 @@ export class LocalReadOps {
 
     let pin: readonly string[];
     try {
-      pin = await this.egressGuard.admitGitRemote(input.remoteUrl, input.serverUrl);
+      pin = [
+        ...(await this.egressGuard.admitGitRemote(input.remoteUrl, input.serverUrl)),
+        ...lfsEndpointConfig(input.remoteUrl),
+      ];
     } catch (error) {
       return { success: false, error: toEgressRefusal(error) };
     }

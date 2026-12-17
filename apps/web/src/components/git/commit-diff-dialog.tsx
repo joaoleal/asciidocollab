@@ -1,12 +1,15 @@
 'use client';
 
 /**
- * A whole change in one view: every file a commit (or the uncommitted working tree) touched, listed
- * on the left with its change kind, and the selected file's diff on the right, drawn by
- * {@link FileDiffEditor} side by side or inline (the choice is remembered per browser).
+ * A whole change in one view: every file a commit (or the uncommitted working tree) touched, in the
+ * shared {@link FileList} on the left — a folder tree by default, or a flat list, with the project
+ * tree's icons and each file's change kind, windowed so a commit touching thousands of files stays
+ * fast — and the selected file's diff on the right, drawn by {@link FileDiffEditor} side by side or
+ * inline (both choices are remembered per browser).
  *
- * The commit's author, date, short hash and message share a single compact header row, and the
- * dialog takes nearly the whole viewport — a diff needs width far more than it needs chrome.
+ * The commit's author (with the avatar they configured, when they are a member), date, short hash
+ * and message share a single compact header row, and the dialog takes nearly the whole viewport — a
+ * diff needs width far more than it needs chrome.
  *
  * The file list and each file's texts are separate reads: the list arrives first, and a file's two
  * texts are fetched only when it is selected (and kept, so going back to it is instant). Opened with
@@ -18,13 +21,13 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { Columns2, GitCommitHorizontal, Rows2, X } from 'lucide-react';
 import type { ChangedFileDto, FileDiffDto, PendingChangeType } from '@asciidocollab/shared';
 import { Button } from '@/components/ui/button';
-import { FileIcon } from '@/components/file-tree/file-icon';
+import { CommitAuthor, CommitDate } from '@/components/git/commit-author';
 import { FileDiffEditor, type DiffLineFocus } from '@/components/git/file-diff-editor';
-import { CHANGE_KIND_STYLES, type ChangeKind } from '@/components/git/pending-changes-model';
+import { FileList, FileListViewToggle, useRememberedFileListView } from '@/components/git/file-list';
+import type { ChangeKind, FileListEntry } from '@/components/git/pending-changes-model';
 import { getFileDiff, listChangedFiles } from '@/lib/api/git';
 import { membersApi } from '@/lib/api/members';
 import { ApiError } from '@/lib/api/transport';
-import { formatBlameDate } from '@/lib/codemirror/blame-gutter';
 import { useDiffViewMode } from '@/hooks/use-diff-view-mode';
 
 /** What the header says about the commit being shown. */
@@ -69,8 +72,14 @@ export interface CommitDiffDialogProperties {
   focus?: CommitDiffFocus | null;
 }
 
-/** Shown in the header when the author is unknown. */
-const UNKNOWN_AUTHOR_LABEL = 'Unknown author';
+/** Where the changed-files pane's flat/tree choice is remembered, per browser. */
+export const COMMIT_FILES_VIEW_STORAGE_KEY = 'asciidocollab.commitDiff.filesView';
+
+/** A changed file as the file list shows it — keeping the file itself for opening its diff. */
+interface ChangedFileEntry extends FileListEntry {
+  /** The changed file the row stands for. */
+  file: ChangedFileDto;
+}
 
 /**
  * Turns a refused load into the sentence shown in its place, keyed by the backend's typed error code.
@@ -93,46 +102,6 @@ function kindOf(status: PendingChangeType): ChangeKind {
   return status === 'removed' ? 'deleted' : status;
 }
 
-/** Splits a path into its folder (with trailing slash) and file name, for a two-tone list row. */
-function splitPath(path: string): { folder: string; name: string } {
-  const slash = path.lastIndexOf('/');
-  return { folder: path.slice(0, slash + 1), name: path.slice(slash + 1) };
-}
-
-/** One row of the changed-files list. */
-function ChangedFileRow({
-  file,
-  selected,
-  onSelect,
-}: {
-  file: ChangedFileDto;
-  selected: boolean;
-  onSelect: (path: string) => void;
-}) {
-  const style = CHANGE_KIND_STYLES[kindOf(file.status)];
-  const { folder, name } = splitPath(file.path);
-  return (
-    <li>
-      <button
-        type="button"
-        aria-current={selected ? 'true' : undefined}
-        onClick={() => onSelect(file.path)}
-        title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
-        className={`flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-sm transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? 'bg-accent' : ''}`}
-      >
-        <span aria-label={style.label} title={style.label} className={`w-3 shrink-0 font-mono text-xs font-semibold ${style.className}`}>
-          {style.letter}
-        </span>
-        <FileIcon name={name} />
-        <span className={`min-w-0 flex-1 truncate ${file.status === 'removed' ? 'line-through' : ''}`}>
-          <span className={style.className}>{name}</span>
-          {folder && <span className="ml-1.5 text-xs text-muted-foreground">{folder}</span>}
-        </span>
-      </button>
-    </li>
-  );
-}
-
 /** Repository-relative form of a tree or repository path. */
 function relative(path: string): string {
   return path.replace(/^\/+/, '');
@@ -149,7 +118,8 @@ export function CommitDiffDialog({ projectId, open, onOpenChange, commit, focus 
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [diffs, setDiffs] = useState<ReadonlyMap<string, FileDiffDto>>(new Map());
   const [diffError, setDiffError] = useState<string | null>(null);
-  const [authorDisplayName, setAuthorDisplayName] = useState<string | null>(null);
+  const [authorMember, setAuthorMember] = useState<{ displayName: string; avatarKey: string | null } | null>(null);
+  const [filesView, setFilesView] = useRememberedFileListView(COMMIT_FILES_VIEW_STORAGE_KEY, 'tree');
   const loadingPaths = useRef(new Set<string>());
 
   const hash = commit?.hash;
@@ -181,14 +151,14 @@ export function CommitDiffDialog({ projectId, open, onOpenChange, commit, focus 
 
   const authorUserId = commit?.authorUserId;
   useEffect(() => {
-    setAuthorDisplayName(null);
+    setAuthorMember(null);
     if (!open || !authorUserId) return;
     let active = true;
     membersApi
       .list(projectId)
       .then((response) => {
         const member = response.data.members.find((candidate) => candidate.userId === authorUserId);
-        if (active && member) setAuthorDisplayName(member.displayName);
+        if (active && member) setAuthorMember({ displayName: member.displayName, avatarKey: member.avatarKey ?? null });
       })
       .catch(() => {
         // The git author name stays; a member name is a nicety, not a reason to fail the view.
@@ -235,7 +205,16 @@ export function CommitDiffDialog({ projectId, open, onOpenChange, commit, focus 
   }, [focus, focusPath, selectedPath]);
 
   const title = commit ? commit.message.split('\n', 1)[0] : 'Uncommitted changes';
-  const author = authorDisplayName ?? (commit?.authorName?.trim() || UNKNOWN_AUTHOR_LABEL);
+  const entries = useMemo<ChangedFileEntry[]>(
+    () =>
+      (files ?? []).map((file) => ({
+        path: file.path,
+        ...(file.oldPath === undefined ? {} : { previousPath: file.oldPath }),
+        kind: kindOf(file.status),
+        file,
+      })),
+    [files],
+  );
 
   const selectFile = (path: string) => {
     setDiffError(null);
@@ -256,11 +235,15 @@ export function CommitDiffDialog({ projectId, open, onOpenChange, commit, focus 
               {title}
             </Dialog.Title>
             {commit && (
-              <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
-                <span className="max-w-[14rem] truncate">{author}</span>
-                <time dateTime={commit.authoredAt} title={new Date(commit.authoredAt).toLocaleString()}>
-                  {formatBlameDate(commit.authoredAt)}
-                </time>
+              <span className="flex shrink-0 items-center gap-3 text-xs">
+                <span className="max-w-[14rem]">
+                  <CommitAuthor
+                    {...(authorMember === null ? {} : { memberDisplayName: authorMember.displayName })}
+                    memberAvatarKey={authorMember?.avatarKey ?? null}
+                    authorName={commit.authorName ?? ''}
+                  />
+                </span>
+                <CommitDate authoredAt={commit.authoredAt} />
                 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground" title={commit.hash}>
                   {commit.hash.slice(0, 7)}
                 </code>
@@ -301,30 +284,36 @@ export function CommitDiffDialog({ projectId, open, onOpenChange, commit, focus 
           </Dialog.Description>
 
           <div className="flex min-h-0 flex-1">
-            <aside className="w-72 shrink-0 overflow-y-auto border-r p-2">
-              {files === null && listError === null && (
-                <p className="px-2 text-sm text-muted-foreground">Loading changed files…</p>
-              )}
-              {listError !== null && (
-                <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-                  {listError}
-                </div>
-              )}
-              {files !== null && files.length === 0 && (
-                <p className="px-2 text-sm text-muted-foreground">No file changes.</p>
-              )}
-              {files !== null && files.length > 0 && (
-                <ul aria-label="Changed files" className="space-y-0.5">
-                  {files.map((file) => (
-                    <ChangedFileRow
-                      key={file.path}
-                      file={file}
-                      selected={file.path === selectedPath}
-                      onSelect={selectFile}
-                    />
-                  ))}
-                </ul>
-              )}
+            <aside className="flex w-80 shrink-0 flex-col border-r">
+              <div className="flex items-center justify-between gap-2 border-b px-2 py-1">
+                <span className="text-xs text-muted-foreground">
+                  {files === null ? 'Changed files' : `${files.length} changed file${files.length === 1 ? '' : 's'}`}
+                </span>
+                <FileListViewToggle view={filesView} onChange={setFilesView} />
+              </div>
+              <div className="min-h-0 flex-1 p-1">
+                {files === null && listError === null && (
+                  <p className="px-2 text-sm text-muted-foreground">Loading changed files…</p>
+                )}
+                {listError !== null && (
+                  <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
+                    {listError}
+                  </div>
+                )}
+                {files !== null && files.length === 0 && (
+                  <p className="px-2 text-sm text-muted-foreground">No file changes.</p>
+                )}
+                {files !== null && files.length > 0 && (
+                  <FileList
+                    entries={entries}
+                    view={filesView}
+                    label="Changed files"
+                    activePath={selectedPath}
+                    onActivate={(entry) => selectFile(entry.file.path)}
+                    fillHeight
+                  />
+                )}
+              </div>
             </aside>
 
             <section className="flex min-w-0 flex-1 flex-col">

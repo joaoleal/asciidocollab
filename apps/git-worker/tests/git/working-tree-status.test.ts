@@ -2,9 +2,14 @@ import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { ProjectId } from '@asciidocollab/domain';
+import { CommitHookRejectedError, GitCommandFailedError, ProjectId, WorkingTreeMissingError } from '@asciidocollab/domain';
 import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
-import { commitAll, createTemporaryStorageRootWithProject } from '../helpers/temporary-git-repo.js';
+import {
+  commitAll,
+  createTemporaryStorageRootWithProject,
+  createTemporaryStorageRootWithUninitializedProject,
+} from '../helpers/temporary-git-repo.js';
+import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -44,6 +49,26 @@ async function refuseEveryCommit(cwd: string): Promise<void> {
 const PARAGRAPHS = Array.from({ length: 12 }, (_, index) => `Paragraph ${index} with enough text to be similar.`).join('\n');
 
 describe('reading a project working tree status (real git)', () => {
+  it('reports a project directory holding files but no repository as needing re-attachment', async () => {
+    const storageRoot = await createTemporaryStorageRootWithUninitializedProject(PROJECT_ID.value, async (tree) => {
+      await writeFile(path.join(tree, 'guide.adoc'), 'guide\n');
+    });
+
+    const result = await new RealGitCommandRunner(storageRoot, []).getStatus(PROJECT_ID);
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(WorkingTreeMissingError);
+  });
+
+  it('reports a project with no directory at all as needing re-attachment', async () => {
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-storage-empty-');
+
+    const result = await new RealGitCommandRunner(storageRoot, []).getStatus(PROJECT_ID);
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(WorkingTreeMissingError);
+  });
+
   it('never lists the platform\'s internal files, even in a repository whose .gitignore does not ignore them', async () => {
     // An imported repository keeps its own .gitignore, which knows nothing of the Yjs blob store or
     // the file store's temp files: status must leave them out regardless.
@@ -121,8 +146,44 @@ describe('reading a project working tree status (real git)', () => {
     expect(withIgnored.success && withIgnored.value.ignored).toEqual({
       paths: expect.arrayContaining(['build/', 'debug run.log']),
       truncated: false,
+      totalCount: 2,
     });
     expect(withIgnored.success && withIgnored.value.ignored?.paths).toHaveLength(2);
+  });
+
+  it('lists a folder holding only ignored files as one entry, however many files it has', async () => {
+    // `*.log` ignores each file on its own, not the folder: a log folder or a dependency tree still
+    // has to come back as a single entry, or the listing grows with every file in it.
+    const { cwd, runner } = await projectWithHistory({ '.gitignore': '*.log\nnode_modules/\n', 'index.adoc': 'hello\n' });
+    await mkdir(path.join(cwd, 'logs', 'nightly'), { recursive: true });
+    await Promise.all(
+      Array.from({ length: 300 }, (_, index) => writeFile(path.join(cwd, 'logs', 'nightly', `run-${index}.log`), 'x')),
+    );
+    for (let index = 0; index < 50; index += 1) {
+      await mkdir(path.join(cwd, 'node_modules', `package-${index}`, 'lib'), { recursive: true });
+      await writeFile(path.join(cwd, 'node_modules', `package-${index}`, 'lib', 'index.js'), 'x');
+    }
+    await writeFile(path.join(cwd, 'notes.log'), 'x');
+
+    const result = await runner.getStatus(PROJECT_ID, { includeIgnored: true });
+
+    expect(result.success && result.value.ignored).toEqual({
+      paths: ['logs/', 'node_modules/', 'notes.log'],
+      truncated: false,
+      totalCount: 3,
+    });
+  });
+
+  it('never lists the platform\'s internal files as ignored', async () => {
+    const { cwd, runner } = await projectWithHistory({ '.gitignore': '.collab/\nbuild/\n', 'index.adoc': 'hello\n' });
+    await mkdir(path.join(cwd, '.collab'), { recursive: true });
+    await writeFile(path.join(cwd, '.collab', '6f1d2c3a-0000-4000-8000-000000000001'), 'yjs state');
+    await mkdir(path.join(cwd, 'build'), { recursive: true });
+    await writeFile(path.join(cwd, 'build', 'out.html'), 'x');
+
+    const result = await runner.getStatus(PROJECT_ID, { includeIgnored: true });
+
+    expect(result.success && result.value.ignored?.paths).toEqual(['build/']);
   });
 });
 
@@ -288,6 +349,54 @@ describe('a commit git refuses leaves the index exactly as it was (real git)', (
     expect(status.success && status.value.changes).toEqual([
       { path: 'first.adoc', changeType: 'added', state: 'untracked' },
     ]);
+  });
+});
+
+describe('a commit a repository hook refuses says why (real git)', () => {
+  it('reports the hook\'s first output line, without colour codes', async () => {
+    const { cwd, runner } = await projectWithHistory({ 'a.adoc': 'a\n' });
+    await writeFile(
+      path.join(cwd, '.git', 'hooks', 'pre-commit'),
+      '#!/bin/sh\necho\nprintf "\\033[31mCommit message must reference a ticket\\033[0m\\n" >&2\necho "second line" >&2\nexit 1\n',
+      { mode: 0o755 },
+    );
+    await writeFile(path.join(cwd, 'a.adoc'), 'a, edited\n');
+    await git(cwd, ['add', 'a.adoc']);
+
+    const result = await runner.commit(PROJECT_ID, { message: 'Edit', author: AUTHOR, flush: [] });
+
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error).toBeInstanceOf(CommitHookRejectedError);
+    expect(result.error instanceof CommitHookRejectedError && result.error.hookMessage).toBe(
+      'Commit message must reference a ticket',
+    );
+  });
+
+  it('reports a commit-msg hook refusal the same way', async () => {
+    const { cwd, runner } = await projectWithHistory({ 'a.adoc': 'a\n' });
+    await writeFile(path.join(cwd, '.git', 'hooks', 'commit-msg'), '#!/bin/sh\necho "Use the imperative mood"\nexit 1\n', {
+      mode: 0o755,
+    });
+    await writeFile(path.join(cwd, 'a.adoc'), 'a, edited\n');
+    await git(cwd, ['add', 'a.adoc']);
+
+    const result = await runner.commit(PROJECT_ID, { message: 'Edited', author: AUTHOR, flush: [] });
+
+    expect(!result.success && result.error instanceof CommitHookRejectedError && result.error.hookMessage).toBe(
+      'Use the imperative mood',
+    );
+  });
+
+  it('keeps a failure no hook caused a plain failed command', async () => {
+    const { runner } = await projectWithHistory({ 'a.adoc': 'a\n' });
+
+    const result = await runner.commit(PROJECT_ID, { message: 'Nothing staged', author: AUTHOR, flush: [] });
+
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error).toBeInstanceOf(GitCommandFailedError);
+    expect(result.error).not.toBeInstanceOf(CommitHookRejectedError);
   });
 });
 

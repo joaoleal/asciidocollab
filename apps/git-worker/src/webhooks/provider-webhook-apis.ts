@@ -1,4 +1,11 @@
-import { idMember, type ProviderWebhookApi } from './provider-webhook-registrar.js';
+import {
+  hooksFromListing,
+  idMember,
+  nextLinkFromHeader,
+  objectMember,
+  withQueryParameter,
+  type ProviderWebhookApi,
+} from './provider-webhook-registrar.js';
 import { locateRemote, pathSegment, withoutTrailingSlashes } from './remote-locator.js';
 
 /** The description each created webhook carries, so a repository admin can tell what it is for. */
@@ -35,6 +42,12 @@ export function githubWebhookApi(githubApiUrl: string): ProviderWebhookApi {
       config: { url: callbackUrl, content_type: 'json', secret, insecure_ssl: '0' },
     }),
     hookIdFrom: (body) => idMember(body, 'id'),
+    // `GET /repos/{owner}/{repo}/hooks`: an array; `per_page` is at most 100. The delivery URL is
+    // `config.url` (the top-level `url` is the hook's own API URL).
+    listUrl: (hooksUrl) => `${hooksUrl}?per_page=100`,
+    listedHooks: (body) => hooksFromListing(body, 'id', (hook) => objectMember(objectMember(hook, 'config'), 'url')),
+    // Further pages are announced in the `Link` header's `rel="next"`.
+    nextListUrl: (_currentUrl, page) => nextLinkFromHeader(page.headers),
     headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': GITHUB_API_VERSION },
   };
 }
@@ -68,15 +81,30 @@ export function gitlabWebhookApi(): ProviderWebhookApi {
       description: WEBHOOK_DESCRIPTION,
     }),
     hookIdFrom: (body) => idMember(body, 'id'),
+    // `GET /projects/:id/hooks`: an array of hooks, each with `id` and `url`.
+    listUrl: (hooksUrl) => `${hooksUrl}?per_page=100`,
+    listedHooks: (body) => hooksFromListing(body, 'id', (hook) => objectMember(hook, 'url')),
+    // The `Link` header's `rel="next"`, or — when a large listing omits it — the `x-next-page` number
+    // (empty on the last page).
+    nextListUrl(currentUrl, page) {
+      const linked = nextLinkFromHeader(page.headers);
+      if (linked !== null) return linked;
+      const nextPage = page.headers['x-next-page'] ?? '';
+      return /^[1-9]\d*$/.test(nextPage) ? withQueryParameter(currentUrl, 'page', nextPage) : null;
+    },
   };
 }
 
 /**
  * Bitbucket Cloud: `POST /2.0/repositories/{workspace}/{repo_slug}/hooks` subscribed to
  * `repo:push`, with the secret Bitbucket signs deliveries with; the answer's `uuid` deletes it via
- * `DELETE …/hooks/{uid}`. Needs the `webhook` scope (API tokens: `read:webhook:bitbucket`,
- * `write:webhook:bitbucket`, and `delete:webhook:bitbucket` to remove it) and a token sent as a
- * Bearer token — a repository, project or workspace access token, or an OAuth token.
+ * `DELETE …/hooks/{uid}`. Needs the `webhook` scope (API tokens: `read:webhook:bitbucket` to list
+ * and look hooks up, `write:webhook:bitbucket` to create them, `delete:webhook:bitbucket` to remove
+ * them). Every token kind is sent as a Bearer token: repository, project and workspace access tokens
+ * and OAuth tokens only take Bearer, and Atlassian account API tokens accept it too — "Bearer
+ * authentication removes the need to provide the Atlassian email tied to the API token"
+ * (https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/) — so no account email is
+ * ever needed or stored.
  *
  * @param bitbucketApiUrl - The API base for bitbucket.org remotes.
  * @returns Bitbucket Cloud's webhook API description.
@@ -98,6 +126,15 @@ export function bitbucketCloudWebhookApi(bitbucketApiUrl: string): ProviderWebho
       secret,
     }),
     hookIdFrom: (body) => idMember(body, 'uuid'),
+    // `GET …/hooks`: a `paginated_webhook_subscriptions` page, hooks in `values` (`uuid`, `url`);
+    // `pagelen` is at most 100.
+    listUrl: (hooksUrl) => `${hooksUrl}?pagelen=100`,
+    listedHooks: (body) => hooksFromListing(body, 'uuid', (hook) => objectMember(hook, 'url')),
+    // Every page but the last carries the absolute URL of the next one in `next`.
+    nextListUrl(_currentUrl, page) {
+      const next = objectMember(page.body, 'next');
+      return typeof next === 'string' && next.length > 0 ? next : null;
+    },
   };
 }
 
@@ -131,5 +168,16 @@ export function bitbucketDataCenterWebhookApi(): ProviderWebhookApi {
       configuration: { secret },
     }),
     hookIdFrom: (body) => idMember(body, 'id'),
+    // `GET …/webhooks`: a paged answer, hooks in `values` (`id`, `url`); `limit` sets the page size.
+    listUrl: (hooksUrl) => `${hooksUrl}?limit=100`,
+    listedHooks: (body) => hooksFromListing(body, 'id', (hook) => objectMember(hook, 'url')),
+    // `isLastPage: false` with the offset of the next page in `nextPageStart`, asked for as `start`.
+    nextListUrl(currentUrl, page) {
+      if (objectMember(page.body, 'isLastPage') !== false) return null;
+      const start = objectMember(page.body, 'nextPageStart');
+      return typeof start === 'number' && Number.isSafeInteger(start) && start >= 0
+        ? withQueryParameter(currentUrl, 'start', String(start))
+        : null;
+    },
   };
 }

@@ -5,6 +5,8 @@
  * separate from `@asciidocollab/domain` result types rather than reused from there.
  */
 
+import type { GitOperationKind } from '@asciidocollab/shared';
+
 /** The kind of working-tree change a pending change represents, as reported over the wire. */
 export type GitWorkerChangeType = 'added' | 'modified' | 'removed' | 'renamed' | 'copied';
 
@@ -59,6 +61,8 @@ export interface GitWorkerIgnoredListing {
   readonly paths: readonly string[];
   /** True when the worker capped the listing. */
   readonly truncated: boolean;
+  /** How many ignored entries there are in all, listed or not. */
+  readonly totalCount: number;
 }
 
 /** Input for {@link GitWorkerClient.getStatus}. */
@@ -142,6 +146,14 @@ export interface GitWorkerRotateCredentialData {
   readonly tokenHint: string | null;
 }
 
+/** Wire shape of the reattach endpoint's `data` field. */
+export interface GitWorkerReattachData {
+  /** True when a working tree was created; false when one was already there and nothing was done. */
+  readonly reattached: boolean;
+  /** The branch the working tree tracks. */
+  readonly branch: string;
+}
+
 /** Wire shape of the webhook-deregister endpoint's `data` field. */
 export interface GitWorkerDeregisterWebhookData {
   /** True when the provider confirmed the hook is gone; false when it was only forgotten locally. */
@@ -179,6 +191,8 @@ export interface GitWorkerConflictSummaryData {
 export interface GitWorkerConflictListData {
   /** The awaiting operation these conflicts belong to. */
   readonly operationId: string;
+  /** Which operation paused (`PULL` or `BRANCH_SWITCH`). */
+  readonly operationKind: GitOperationKind;
   /** Every conflicting file, in recorded order. */
   readonly files: readonly GitWorkerConflictSummaryData[];
 }
@@ -378,8 +392,6 @@ export interface GitWorkerConnectInput extends GitWorkerRequestInput {
   readonly token: string;
   /** The account username a Bitbucket Data Center personal token belongs to. Never logged. */
   readonly accountUsername?: string;
-  /** The Bitbucket Data Center server base URL the remote lives on; required for that provider. */
-  readonly serverUrl?: string;
   /** The branch to check out initially. Defaults to `'main'` when omitted. */
   readonly branch?: string;
 }
@@ -398,8 +410,6 @@ export interface GitWorkerRemoteBranchesInput {
   readonly token: string;
   /** The account username a Bitbucket Data Center personal token belongs to. Never logged. */
   readonly accountUsername?: string;
-  /** The Bitbucket Data Center server base URL the remote lives on; required for that provider. */
-  readonly serverUrl?: string;
 }
 
 /** Input for {@link GitWorkerClient.rotateCredential}. */

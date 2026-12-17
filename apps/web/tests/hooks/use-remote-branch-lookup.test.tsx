@@ -33,8 +33,8 @@ interface LookupInput {
   remoteUrl: string;
   token: string;
   provider?: GitProvider;
+  tokenKind?: string;
   accountUsername?: string;
-  serverUrl?: string;
 }
 
 function renderLookup(initial: LookupInput, onLoaded = jest.fn()) {
@@ -44,8 +44,8 @@ function renderLookup(initial: LookupInput, onLoaded = jest.fn()) {
         remoteUrl: properties.remoteUrl,
         token: properties.token,
         provider: properties.provider ?? 'github',
+        tokenKind: properties.tokenKind ?? 'personal',
         accountUsername: properties.accountUsername ?? '',
-        ...(properties.serverUrl === undefined ? {} : { serverUrl: properties.serverUrl }),
       },
       { onLoaded },
     ),
@@ -145,44 +145,46 @@ describe('useRemoteBranchLookup', () => {
     );
   });
 
-  it('looks up again when the provider or the username changes, since either changes who git signs in as', async () => {
-    const { rerender } = renderLookup({ remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git', token: 'dc_x', provider: 'bitbucket-datacenter' });
+  it('looks up again when the provider, the token type or the username changes, since each changes who git signs in as', async () => {
+    const dataCenterUrl = 'https://bitbucket.example.com/scm/docs/handbook.git';
+    const { rerender } = renderLookup({ remoteUrl: dataCenterUrl, token: 'dc_x', provider: 'bitbucket-datacenter', tokenKind: 'project' });
     await elapse();
-    rerender({ remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git', token: 'dc_x', provider: 'bitbucket-datacenter', accountUsername: 'jsmith' });
+    rerender({ remoteUrl: dataCenterUrl, token: 'dc_x', provider: 'bitbucket-datacenter', tokenKind: 'personal', accountUsername: 'jsmith' });
     await elapse();
-    rerender({ remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git', token: 'dc_x', provider: 'bitbucket', accountUsername: 'jsmith' });
+    rerender({ remoteUrl: dataCenterUrl, token: 'dc_x', provider: 'bitbucket', accountUsername: 'jsmith' });
     await elapse();
 
     expect(mockListRemoteBranches).toHaveBeenCalledTimes(3);
     expect(mockListRemoteBranches.mock.calls.map((call) => call[0])).toEqual([
-      { provider: 'bitbucket-datacenter', remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git', token: 'dc_x' },
-      { provider: 'bitbucket-datacenter', remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git', token: 'dc_x', accountUsername: 'jsmith' },
-      { provider: 'bitbucket', remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git', token: 'dc_x' },
+      { provider: 'bitbucket-datacenter', remoteUrl: dataCenterUrl, token: 'dc_x' },
+      { provider: 'bitbucket-datacenter', remoteUrl: dataCenterUrl, token: 'dc_x', accountUsername: 'jsmith' },
+      { provider: 'bitbucket', remoteUrl: dataCenterUrl, token: 'dc_x' },
     ]);
   });
 
-  it('sends the trimmed server URL of a provider that names its server, and looks up again when it changes', async () => {
-    const dataCenter: LookupInput & { provider: GitProvider } = {
+  it('waits for the username a personal Data Center token requires before checking anything', async () => {
+    const { result } = renderLookup({
       remoteUrl: 'https://bitbucket.example.com/scm/docs/handbook.git',
       token: 'dc_x',
       provider: 'bitbucket-datacenter',
-    };
-    const { rerender } = renderLookup({ ...dataCenter, serverUrl: ' https://bitbucket.example.com ' });
-    await elapse();
-    rerender({ ...dataCenter, serverUrl: 'https://bitbucket.example.com:443' });
+      tokenKind: 'personal',
+    });
     await elapse();
 
-    expect(mockListRemoteBranches.mock.calls.map((call) => call[0])).toEqual([
-      { ...dataCenter, serverUrl: 'https://bitbucket.example.com' },
-      { ...dataCenter, serverUrl: 'https://bitbucket.example.com:443' },
-    ]);
+    expect(mockListRemoteBranches).not.toHaveBeenCalled();
+    expect(result.current.lookup).toEqual({ status: 'idle' });
   });
 
-  it('leaves out a server URL the selected provider does not take', async () => {
-    renderLookup({ remoteUrl: URL_A, token: 'ghp_x', provider: 'github', serverUrl: 'https://internal.example' });
+  it('checks nothing for a Data Center URL that is not a clone URL, since the server could not be read from it', async () => {
+    renderLookup({
+      remoteUrl: 'https://bitbucket.example.com/projects/DOCS/repos/handbook',
+      token: 'dc_x',
+      provider: 'bitbucket-datacenter',
+      tokenKind: 'project',
+    });
     await elapse();
 
-    expect(mockListRemoteBranches).toHaveBeenCalledWith({ provider: 'github', remoteUrl: URL_A, token: 'ghp_x' }, expect.any(AbortSignal));
+    expect(mockListRemoteBranches).not.toHaveBeenCalled();
   });
 
   it('shows loading while the lookup is in flight', async () => {
@@ -272,6 +274,64 @@ describe('useRemoteBranchLookup', () => {
     expect(mockListRemoteBranches).not.toHaveBeenCalled();
   });
 
+  it('lets a submit wait for the check in flight and act on its answer', async () => {
+    let resolveLookup: ((value: unknown) => void) | undefined;
+    mockListRemoteBranches.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveLookup = resolve;
+      }),
+    );
+    const { result } = renderLookup({ remoteUrl: URL_A, token: 'ghp_x' });
+    await elapse();
+
+    let settled: unknown;
+    await act(async () => {
+      const pending = result.current.settle();
+      resolveLookup?.(LISTING);
+      settled = await pending;
+    });
+
+    expect(settled).toEqual({ status: 'loaded', defaultBranch: 'main', branches: ['develop', 'main'] });
+  });
+
+  it('starts the pending check at once when a submit asks before the pause ends', async () => {
+    const refusal = new ApiError(401, 'authentication_failed', 'nope');
+    mockListRemoteBranches.mockRejectedValue(refusal);
+    const { result } = renderLookup({ remoteUrl: URL_A, token: 'bad' });
+
+    let settled: unknown;
+    await act(async () => {
+      settled = await result.current.settle();
+    });
+
+    expect(mockListRemoteBranches).toHaveBeenCalledTimes(1);
+    expect(settled).toEqual({ status: 'failed', error: refusal });
+  });
+
+  it('answers a submit at once with the check already made for this input', async () => {
+    const { result } = renderLookup({ remoteUrl: URL_A, token: 'ghp_x' });
+    await elapse();
+
+    let settled: unknown;
+    await act(async () => {
+      settled = await result.current.settle();
+    });
+
+    expect(mockListRemoteBranches).toHaveBeenCalledTimes(1);
+    expect(settled).toEqual({ status: 'loaded', defaultBranch: 'main', branches: ['develop', 'main'] });
+  });
+
+  it('answers a submit with idle when there is nothing to check', async () => {
+    const { result } = renderLookup({ remoteUrl: URL_A, token: '' });
+
+    let settled: unknown;
+    await act(async () => {
+      settled = await result.current.settle();
+    });
+
+    expect(settled).toEqual({ status: 'idle' });
+  });
+
   it('aborts the in-flight lookup on unmount', async () => {
     mockListRemoteBranches.mockReturnValue(new Promise(() => undefined));
     const { unmount } = renderLookup({ remoteUrl: URL_A, token: 'ghp_x' });
@@ -285,8 +345,8 @@ describe('useRemoteBranchLookup', () => {
 });
 
 describe('remoteLookupBlocksSubmit', () => {
-  test('holds the submit while the check is in flight', () => {
-    expect(remoteLookupBlocksSubmit({ status: 'loading' })).toBe(true);
+  test('never holds the submit while the check is in flight: the submit waits for it instead', () => {
+    expect(remoteLookupBlocksSubmit({ status: 'loading' })).toBe(false);
   });
 
   test('leaves the submit alone before any check and after a successful one', () => {

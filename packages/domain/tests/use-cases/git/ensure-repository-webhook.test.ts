@@ -7,9 +7,13 @@ import { ProjectId } from '../../../src/value-objects/ids/project-id';
 import { GitProvider } from '../../../src/value-objects/project/git-provider';
 import type {
   RepositoryWebhookRegistrar,
+  WebhookDeregistrationRequest,
+  WebhookLookupOutcome,
+  WebhookLookupRequest,
   WebhookProviderCredential,
   WebhookRegistrationOutcome,
   WebhookRegistrationRequest,
+  WebhookVerificationOutcome,
 } from '../../../src/ports/git/repository-webhook-registrar';
 import { InMemoryRepositoryWebhookRepository } from '../../ports/git/in-memory-repository-webhook-repository';
 
@@ -25,7 +29,12 @@ const REPOSITORY = new GitRepository(REPOSITORY_ID, PROJECT_ID, GitProvider.crea
 /** A registrar fake that records every request and answers with a scripted outcome. */
 class RecordingRegistrar implements RepositoryWebhookRegistrar {
   readonly requests: WebhookRegistrationRequest[] = [];
+  readonly lookups: WebhookLookupRequest[] = [];
+  readonly verifications: WebhookDeregistrationRequest[] = [];
+  readonly deletions: WebhookDeregistrationRequest[] = [];
   secretStoredBeforeCall: string | null = null;
+  lookupOutcome: WebhookLookupOutcome = { ok: true, providerHookIds: [] };
+  verificationOutcome: WebhookVerificationOutcome = { ok: true, exists: true };
   constructor(
     private readonly outcome: WebhookRegistrationOutcome | Error,
     private readonly onRegister?: () => Promise<void>,
@@ -36,8 +45,17 @@ class RecordingRegistrar implements RepositoryWebhookRegistrar {
     if (this.outcome instanceof Error) throw this.outcome;
     return this.outcome;
   }
-  async deregister(): Promise<{ ok: true }> {
+  async deregister(request: WebhookDeregistrationRequest): Promise<{ ok: true }> {
+    this.deletions.push(request);
     return { ok: true };
+  }
+  async findHooks(request: WebhookLookupRequest): Promise<WebhookLookupOutcome> {
+    this.lookups.push(request);
+    return this.lookupOutcome;
+  }
+  async verify(request: WebhookDeregistrationRequest): Promise<WebhookVerificationOutcome> {
+    this.verifications.push(request);
+    return this.verificationOutcome;
   }
 }
 
@@ -45,6 +63,7 @@ function build(options: {
   registrar?: RepositoryWebhookRegistrar;
   enabled?: boolean;
   webhooks?: InMemoryRepositoryWebhookRepository;
+  verifyIntervalMs?: number;
 }) {
   const webhooks = options.webhooks ?? new InMemoryRepositoryWebhookRepository();
   const useCase = new EnsureRepositoryWebhookUseCase(
@@ -56,6 +75,7 @@ function build(options: {
           ? null
           : (provider, id) => `https://collab.example.com/api/git/webhooks/${provider.value}/${id.value}`,
       retryIntervalMs: RETRY_MS,
+      ...(options.verifyIntervalMs === undefined ? {} : { verifyIntervalMs: options.verifyIntervalMs }),
     },
     () => 'generated-secret',
     () => WEBHOOK_ID,
@@ -64,6 +84,30 @@ function build(options: {
 }
 
 const loadCredential = async () => CREDENTIAL;
+
+/** A provider call held open until the test answers it. */
+function heldOpen(): { answered: Promise<void>; answer: () => void } {
+  const resolvers: (() => void)[] = [];
+  const answered = new Promise<void>((resolve) => {
+    resolvers.push(resolve);
+  });
+  return {
+    answered,
+    answer: () => {
+      for (const resolve of resolvers) resolve();
+    },
+  };
+}
+
+/** A webhook store holding one active webhook (provider hook `5`, registered at {@link NOW}). */
+async function activeWebhooks(): Promise<InMemoryRepositoryWebhookRepository> {
+  const webhooks = new InMemoryRepositoryWebhookRepository();
+  await webhooks.save(
+    RepositoryWebhook.pending(WEBHOOK_ID, PROJECT_ID, REPOSITORY_ID, GitProvider.create('github')).activated('5', NOW),
+    'kept-secret',
+  );
+  return webhooks;
+}
 
 describe('EnsureRepositoryWebhookUseCase', () => {
   it('registers a webhook for a repository that has none and records it active', async () => {
@@ -128,6 +172,23 @@ describe('EnsureRepositoryWebhookUseCase', () => {
     expect(registrar.requests).toHaveLength(0);
     const recorded3 = await webhooks.findByProjectId(PROJECT_ID);
     expect(recorded3?.failureReason).toBe('webhooks_disabled');
+  });
+
+  it('records webhooks as disabled once when a connection and a sweep get there together', async () => {
+    const webhooks = new InMemoryRepositoryWebhookRepository();
+    // The real table refuses a second record for the project; a save would surface that as a failure.
+    const save = jest.spyOn(webhooks, 'save');
+    const { useCase } = build({ enabled: false, webhooks });
+
+    await Promise.all([
+      useCase.execute({ repository: REPOSITORY, loadCredential, now: NOW }),
+      useCase.execute({ repository: REPOSITORY, loadCredential, now: NOW }),
+    ]);
+
+    expect(save).not.toHaveBeenCalled();
+    const recorded = await webhooks.findByProjectId(PROJECT_ID);
+    expect(recorded?.failureReason).toBe('webhooks_disabled');
+    expect(webhooks.isClaimed(WEBHOOK_ID)).toBe(false);
   });
 
   it('leaves an already-disabled or active webhook untouched while the server has no public URL', async () => {
@@ -200,5 +261,163 @@ describe('EnsureRepositoryWebhookUseCase', () => {
     expect(registrar.requests).toHaveLength(0);
     const recorded6 = await webhooks.findByProjectId(PROJECT_ID);
     expect(recorded6?.failureReason).toBe('credential_missing');
+  });
+
+  describe('single-flight registration', () => {
+    const CALLBACK = `https://collab.example.com/api/git/webhooks/github/${WEBHOOK_ID.value}`;
+
+    it('creates one hook when two sweeps register the same repository at once', async () => {
+      const webhooks = new InMemoryRepositoryWebhookRepository();
+      const provider = heldOpen();
+      const registrar = new RecordingRegistrar({ ok: true, providerHookId: '77' }, () => provider.answered);
+      const first = build({ registrar, webhooks }).useCase;
+      const second = build({ registrar, webhooks }).useCase;
+
+      const running = first.execute({ repository: REPOSITORY, loadCredential, now: NOW });
+      await new Promise((resolve) => setImmediate(resolve));
+      const concurrent = await second.execute({ repository: REPOSITORY, loadCredential, now: NOW });
+      provider.answer();
+      await running;
+
+      expect(registrar.requests).toHaveLength(1);
+      expect(concurrent.success && concurrent.value.status).toBe('PENDING');
+      const stored = await webhooks.findByProjectId(PROJECT_ID);
+      expect(stored?.status).toBe('ACTIVE');
+    });
+
+    it('releases its claim once the registration is recorded, whatever the outcome', async () => {
+      for (const outcome of [{ ok: true as const, providerHookId: '1' }, { ok: false as const, reason: 'provider_rejected' as const }, new Error('boom')]) {
+        const { useCase, webhooks } = build({ registrar: new RecordingRegistrar(outcome) });
+        await useCase.execute({ repository: REPOSITORY, loadCredential, now: NOW });
+        expect(webhooks.claimsTaken).toHaveLength(1);
+        expect(webhooks.isClaimed(WEBHOOK_ID)).toBe(false);
+      }
+    });
+
+    it('looks for a hook already delivering to its callback URL before creating one', async () => {
+      const registrar = new RecordingRegistrar({ ok: true, providerHookId: '1' });
+      const { useCase } = build({ registrar });
+
+      await useCase.execute({ repository: REPOSITORY, loadCredential, now: NOW });
+
+      expect(registrar.lookups).toEqual([{ remoteUrl: REMOTE_URL, callbackUrl: CALLBACK, credential: CREDENTIAL }]);
+      expect(registrar.requests).toHaveLength(1);
+    });
+
+    it('adopts a hook an earlier, crashed attempt created instead of creating another, and deletes extra strays', async () => {
+      const webhooks = new InMemoryRepositoryWebhookRepository();
+      await webhooks.save(RepositoryWebhook.pending(WEBHOOK_ID, PROJECT_ID, REPOSITORY_ID, GitProvider.create('github')), 'kept-secret');
+      const registrar = new RecordingRegistrar({ ok: true, providerHookId: 'never' });
+      registrar.lookupOutcome = { ok: true, providerHookIds: ['41', '42'] };
+      const { useCase } = build({ registrar, webhooks });
+
+      const result = await useCase.execute({ repository: REPOSITORY, loadCredential, now: NOW });
+
+      expect(registrar.requests).toHaveLength(0);
+      expect(result.success && result.value.providerHookId).toBe('41');
+      expect(result.success && result.value.status).toBe('ACTIVE');
+      expect(registrar.deletions).toEqual([{ remoteUrl: REMOTE_URL, providerHookId: '42', credential: CREDENTIAL }]);
+      expect(await webhooks.loadSecret(WEBHOOK_ID)).toBe('kept-secret');
+    });
+
+    it('records why the hooks could not be listed, and creates nothing', async () => {
+      const registrar = new RecordingRegistrar({ ok: true, providerHookId: '1' });
+      registrar.lookupOutcome = { ok: false, reason: 'insufficient_permission' };
+      const { useCase, webhooks } = build({ registrar });
+
+      await useCase.execute({ repository: REPOSITORY, loadCredential, now: NOW });
+
+      expect(registrar.requests).toHaveLength(0);
+      const stored = await webhooks.findByProjectId(PROJECT_ID);
+      expect(stored?.failureReason).toBe('insufficient_permission');
+    });
+    it('creates nothing when the provider has more hooks than can be checked for a duplicate', async () => {
+      const registrar = new RecordingRegistrar({ ok: true, providerHookId: '1' });
+      registrar.lookupOutcome = { ok: false, reason: 'too_many_hooks' };
+      const { useCase, webhooks } = build({ registrar });
+
+      await useCase.execute({ repository: REPOSITORY, loadCredential, now: NOW });
+
+      expect(registrar.requests).toHaveLength(0);
+      const stored = await webhooks.findByProjectId(PROJECT_ID);
+      expect(stored?.failureReason).toBe('too_many_hooks');
+      expect(stored?.liveUpdateMode).toEqual({ mode: 'polling', reason: 'too_many_hooks' });
+    });
+  });
+
+  describe('verifying an active hook still exists', () => {
+    const VERIFY_MS = 3_600_000;
+
+    it('does not ask the provider before the verification interval has passed', async () => {
+      const registrar = new RecordingRegistrar({ ok: true, providerHookId: '6' });
+      const { useCase } = build({ registrar, webhooks: await activeWebhooks(), verifyIntervalMs: VERIFY_MS });
+
+      await useCase.execute({ repository: REPOSITORY, loadCredential, now: new Date(NOW.getTime() + VERIFY_MS - 1) });
+
+      expect(registrar.verifications).toHaveLength(0);
+    });
+
+    it('records the check when the provider still has the hook, and registers nothing', async () => {
+      const webhooks = await activeWebhooks();
+      const registrar = new RecordingRegistrar({ ok: true, providerHookId: '6' });
+      const { useCase } = build({ registrar, webhooks, verifyIntervalMs: VERIFY_MS });
+      const later = new Date(NOW.getTime() + VERIFY_MS);
+
+      await useCase.execute({ repository: REPOSITORY, loadCredential, now: later });
+
+      expect(registrar.verifications).toEqual([{ remoteUrl: REMOTE_URL, providerHookId: '5', credential: CREDENTIAL }]);
+      expect(registrar.requests).toHaveLength(0);
+      const stored = await webhooks.findByProjectId(PROJECT_ID);
+      expect(stored?.status).toBe('ACTIVE');
+      expect(stored?.lastVerifiedAt).toEqual(later);
+      expect(webhooks.isClaimed(WEBHOOK_ID)).toBe(false);
+    });
+
+    it('marks a hook deleted on the provider as missing, then registers a new one on the next sweep', async () => {
+      const webhooks = await activeWebhooks();
+      const registrar = new RecordingRegistrar({ ok: true, providerHookId: '6' });
+      registrar.verificationOutcome = { ok: true, exists: false };
+      const { useCase } = build({ registrar, webhooks, verifyIntervalMs: VERIFY_MS });
+      const later = new Date(NOW.getTime() + VERIFY_MS);
+
+      const checked = await useCase.execute({ repository: REPOSITORY, loadCredential, now: later });
+      expect(checked.success && checked.value.failureReason).toBe('hook_missing');
+      expect(checked.success && checked.value.liveUpdateMode).toEqual({ mode: 'polling', reason: 'hook_missing' });
+      expect(registrar.requests).toHaveLength(0);
+
+      await useCase.execute({ repository: REPOSITORY, loadCredential, now: new Date(later.getTime() + 1) });
+      expect(registrar.requests.map((request) => request.secret)).toEqual(['kept-secret']);
+      const stored = await webhooks.findByProjectId(PROJECT_ID);
+      expect(stored?.providerHookId).toBe('6');
+    });
+
+    it('leaves the hook active when the provider cannot be asked, and waits a full interval before asking again', async () => {
+      const webhooks = await activeWebhooks();
+      const registrar = new RecordingRegistrar({ ok: true, providerHookId: '6' });
+      registrar.verificationOutcome = { ok: false, reason: 'provider_unreachable' };
+      const { useCase } = build({ registrar, webhooks, verifyIntervalMs: VERIFY_MS });
+      const later = new Date(NOW.getTime() + VERIFY_MS);
+
+      await useCase.execute({ repository: REPOSITORY, loadCredential, now: later });
+      await useCase.execute({ repository: REPOSITORY, loadCredential, now: new Date(later.getTime() + 1) });
+
+      expect(registrar.verifications).toHaveLength(1);
+      const stored = await webhooks.findByProjectId(PROJECT_ID);
+      expect(stored?.status).toBe('ACTIVE');
+    });
+
+    it('skips the check while another process holds the claim', async () => {
+      const webhooks = await activeWebhooks();
+      const stored = await webhooks.findByProjectId(PROJECT_ID);
+      if (stored === null) throw new Error('seeded webhook missing');
+      const later = new Date(NOW.getTime() + VERIFY_MS);
+      await webhooks.claimRegistration(stored, new Date(later.getTime() + 60_000), later);
+      const registrar = new RecordingRegistrar({ ok: true, providerHookId: '6' });
+      const { useCase } = build({ registrar, webhooks, verifyIntervalMs: VERIFY_MS });
+
+      await useCase.execute({ repository: REPOSITORY, loadCredential, now: later });
+
+      expect(registrar.verifications).toHaveLength(0);
+    });
   });
 });

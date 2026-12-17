@@ -8,12 +8,15 @@
  * that commit. Both are irreversible, so this follows the destructive-dialog pattern used by
  * `RepositorySection`'s disconnect confirmation exactly.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { discardChanges } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
+import { GitDialogError } from './git-dialog-error';
+import { CHANGES_VIEW_STORAGE_KEY, FileList, FileListViewToggle, useRememberedFileListView } from './file-list';
+import type { FileListEntry } from './pending-changes-model';
 
 /** Said when a refused discard/restore has no more specific wording of its own, keyed by mode. */
 const GENERIC_FAILURE: Record<'discard' | 'restore', string> = {
@@ -74,6 +77,11 @@ export interface DiscardModeProperties extends DiscardDialogCommonProperties {
   mode?: 'discard';
   /** The paths whose uncommitted changes are discarded. */
   paths: string[];
+  /**
+   * The same changes as the list shows them — one entry per change, with its kind, so a rename is
+   * one row (both of its paths are in `paths`). Omitted to list `paths` as they are, unbadged.
+   */
+  entries?: readonly FileListEntry[];
 }
 
 /** Restore mode: restores one file's content from a given commit. */
@@ -99,6 +107,13 @@ function DiscardForm(properties: DiscardDialogProperties) {
   const mode: 'discard' | 'restore' = properties.mode === 'restore' ? 'restore' : 'discard';
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [view, changeView] = useRememberedFileListView(CHANGES_VIEW_STORAGE_KEY, 'list');
+  const discardPaths = properties.mode === 'restore' ? null : properties.paths;
+  const discardEntries = properties.mode === 'restore' ? undefined : properties.entries;
+  const listed = useMemo<readonly FileListEntry[]>(
+    () => discardEntries ?? (discardPaths ?? []).map((path) => ({ path })),
+    [discardEntries, discardPaths],
+  );
 
   // Whether this form is still on screen, so a request that settles after the dialog was
   // dismissed never touches state on its way out.
@@ -155,24 +170,20 @@ function DiscardForm(properties: DiscardDialogProperties) {
       </Dialog.Title>
       <Dialog.Description className="mt-2 text-sm text-muted-foreground">{description}</Dialog.Description>
 
-      <div className="mt-4 space-y-4">
-        {error && (
-          <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-            {error}
+      <div className="mt-4 flex min-h-0 flex-1 flex-col gap-4">
+        {mode === 'discard' && listed.length > 0 && (
+          <div className="flex min-h-0 flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium">Files to discard</span>
+              <FileListViewToggle view={view} onChange={changeView} />
+            </div>
+            <FileList entries={listed} view={view} label="Files to discard" />
           </div>
         )}
 
-        {properties.mode !== 'restore' && properties.paths.length > 0 && (
-          <ul className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-input p-2">
-            {properties.paths.map((path) => (
-              <li key={path} className="truncate font-mono text-sm">
-                {path}
-              </li>
-            ))}
-          </ul>
-        )}
+        <GitDialogError message={error} />
 
-        <div className="flex justify-end gap-3 pt-2">
+        <div className="flex shrink-0 justify-end gap-3">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
             Cancel
           </Button>
@@ -200,7 +211,7 @@ export function DiscardDialog(properties: DiscardDialogProperties) {
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
         <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-md rounded-lg bg-background p-6 shadow-lg"
+          className="fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-background p-6 shadow-lg"
           onPointerDownOutside={(event) => event.preventDefault()}
           onEscapeKeyDown={(event) => event.preventDefault()}
         >

@@ -24,12 +24,25 @@ describe('ListConflictsUseCase', () => {
       success: true,
       value: {
         operationId: enqueued.id,
+        operationKind: 'PULL',
         files: [
           { path: 'chapters/intro.adoc', isBinary: false, resolved: true },
           { path: 'assets/logo.png', isBinary: true, resolved: false },
         ],
       },
     });
+  });
+
+  test('names the kind of operation that paused, so a branch switch is worded as one', async () => {
+    const gitOperationRepo = new InMemoryGitOperationRepository();
+    const enqueued = await gitOperationRepo.enqueue({ projectId: PROJECT_ID, kind: 'BRANCH_SWITCH', triggeredByUserId: ACTOR_ID });
+    const claimed = await gitOperationRepo.claimNextQueued(30_000);
+    await gitOperationRepo.transition(claimed!.id, 'AWAITING_CONFLICT');
+    await gitOperationRepo.createConflict({ operationId: enqueued.id, path: 'chapters/intro.adoc', isBinary: false });
+
+    const result = await new ListConflictsUseCase(gitOperationRepo).execute({ projectId: PROJECT_ID });
+
+    expect(result.success && result.value.operationKind).toBe('BRANCH_SWITCH');
   });
 
   test('no operation awaiting conflict refuses with NoConflictInProgressError', async () => {

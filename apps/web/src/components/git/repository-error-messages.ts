@@ -62,9 +62,9 @@ const NOT_FOUND_MESSAGE =
  */
 export const DATA_CENTER_SERVER_REFUSAL_MESSAGES: Readonly<Record<string, string>> = {
   not_bitbucket_datacenter_server:
-    "The server at that address didn't identify itself as Bitbucket Data Center. Check the server URL.",
+    "The server at that address didn't identify itself as Bitbucket Data Center. Check the remote URL.",
   remote_address_not_permitted:
-    "The server's address is not one this service may reach (only private-network addresses are allowed). Check the server URL, or ask an administrator.",
+    "The server's address is not one this service may reach (only private-network addresses are allowed). Check the remote URL, or ask an administrator.",
   datacenter_servers_disabled:
     'An administrator has turned off connecting to Bitbucket Data Center servers by URL. Ask them to allow this server.',
 };

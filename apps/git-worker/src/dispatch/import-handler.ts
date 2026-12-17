@@ -152,7 +152,6 @@ export function createImportHandler(deps: ImportHandlerDeps): (operation: GitOpe
       remoteUrl: gitRepository.remoteUrl,
       token: credential.token,
       accountUsername: credential.accountUsername,
-      serverUrl: credential.serverUrl,
       branch: operation.branch ?? undefined,
     });
 

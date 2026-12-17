@@ -16,27 +16,22 @@ import { DocumentRepository } from '../../ports/file-tree/document.repository';
 import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { CollaborativeContentReader } from '../../ports/storage/collaborative-content-reader';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
+import { UserRepository } from '../../ports/user/user.repository';
+import { EditorPreferencesRepository } from '../../ports/user/editor-preferences.repository';
 import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { RepositoryNotConnectedError } from '../../errors/git/repository-not-connected';
 import { LiveContentFlushFailedError } from '../../errors/git/live-content-flush-failed';
 import { requireGitRole } from './git-role-guard';
+import { resolveCommitAuthor } from './resolve-commit-author-email';
 import { deriveSyncStatus } from './derive-sync-status';
 import { resolveDownloadContentSource } from '../project/download-content-source';
 import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_PULL_PARTIALLY_APPLIED } from '../../audit-actions';
-import { GitChangeReconcileResult, GitReconcileAnomaly, anomalyAuditMetadata } from './git-change-reconciler';
+import { GitChangeReconcileResult, GitLandingOperation, GitReconcileAnomaly, anomalyAuditMetadata } from './git-change-reconciler';
 import { GitSyncStatus } from '../../types/git-sync-status';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
-// Referenced only from this file's own JSDoc @link tags — raised inside GitCommandRunner.fetch;
-// kept imported so the links resolve to real symbols.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { RepositoryUnreachableError } from '../../errors/git/repository-unreachable';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { AuthenticationFailedError } from '../../errors/git/authentication-failed';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { GitCommandFailedError } from '../../errors/git/git-command-failed';
 import { serverUrlField } from './git-credential-identity';
 
 /**
@@ -52,11 +47,13 @@ export interface FileChangeReconciler {
    *
    * @param projectId - The project the changes land into.
    * @param changes - The merge's landed file changes, in the order they should be applied.
+   * @param operation - The git action the changes come from.
    * @returns The reconciliation outcome on success; a `DomainError` when landing a change fails.
    */
   apply(
     projectId: ProjectId,
     changes: readonly GitMergeFileChange[],
+    operation: GitLandingOperation,
   ): Promise<Result<GitChangeReconcileResult, DomainError>>;
 }
 
@@ -148,6 +145,8 @@ export class PullChangesUseCase {
    * @param collaborativeContentReader - Reads a document's current live text.
    * @param collaborationSessionRepo - Names the documents with an active collaborative session to flush.
    * @param reconciler - Lands a clean merge's change-set into the project.
+   * @param userRepo - Resolves the pulling user as the author of a merge commit the pull needs.
+   * @param editorPreferencesRepo - Resolves whether that user commits under a private email address.
    * @param logger - Optional sink for best-effort audit-write failures.
    */
   constructor(
@@ -161,6 +160,8 @@ export class PullChangesUseCase {
     private readonly collaborativeContentReader: CollaborativeContentReader,
     private readonly collaborationSessionRepo: CollaborationSessionRepository,
     private readonly reconciler: FileChangeReconciler,
+    private readonly userRepo: UserRepository,
+    private readonly editorPreferencesRepo: EditorPreferencesRepository,
     private readonly logger?: Logger,
   ) {}
 
@@ -174,8 +175,8 @@ export class PullChangesUseCase {
    *   {@link RepositoryNotConnectedError} when the project has no connected repository,
    *   {@link LiveContentFlushFailedError} when an open document's live content could not be read (the
    *   pull is aborted before any fetch or merge),
-   *   {@link RepositoryUnreachableError}/{@link AuthenticationFailedError} when the fetch could not
-   *   reach the remote or the credential was rejected, or a {@link GitCommandFailedError} for any
+   *   `RepositoryUnreachableError`/`AuthenticationFailedError` when the fetch could not
+   *   reach the remote or the credential was rejected, or a `GitCommandFailedError` for any
    *   other fetch/merge failure or a failure landing the clean change-set.
    */
   async execute(input: PullChangesInput): Promise<Result<PullChangesResult, DomainError>> {
@@ -200,6 +201,9 @@ export class PullChangesUseCase {
     const flush = await this.buildFlush(input.projectId);
     if (!flush.success) return flush;
 
+    const author = await resolveCommitAuthor(this.userRepo, this.editorPreferencesRepo, input.actorId);
+    if (!author.success) return author;
+
     const fetchResult = await this.commandRunner.fetch(input.projectId, {
       remoteUrl: gitRepository.remoteUrl,
       token: input.token,
@@ -213,6 +217,7 @@ export class PullChangesUseCase {
       branch: gitRepository.currentBranch,
       flush: flush.value,
       operationId: input.operationId,
+      author: author.value,
     });
     if (!merge.success) return merge;
 
@@ -236,7 +241,7 @@ export class PullChangesUseCase {
       };
     }
 
-    const landed = await this.reconciler.apply(input.projectId, merge.value.changes);
+    const landed = await this.reconciler.apply(input.projectId, merge.value.changes, 'pull');
     if (!landed.success) return landed;
 
     // A clean merge folds the fetched remote-tracking ref into the local branch, so afterwards the

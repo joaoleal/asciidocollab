@@ -8,9 +8,11 @@ const mockDisconnectRepository = jest.fn();
 const mockRotateGitCredential = jest.fn();
 const mockGetGitOperation = jest.fn();
 const mockGetOAuthProviders = jest.fn();
+const mockGetGitProviders = jest.fn();
 const mockStartGitOAuth = jest.fn();
 const mockNavigateTo = jest.fn();
 const mockGetGitLiveUpdates = jest.fn();
+const mockReattachRepository = jest.fn();
 
 jest.mock('@/lib/navigate', () => ({
   navigateTo: (...parameters: unknown[]) => mockNavigateTo(...parameters),
@@ -72,8 +74,10 @@ jest.mock('@/lib/api/git', () => ({
   rotateGitCredential: (...parameters: unknown[]) => mockRotateGitCredential(...parameters),
   getGitOperation: (...parameters: unknown[]) => mockGetGitOperation(...parameters),
   getOAuthProviders: (...parameters: unknown[]) => mockGetOAuthProviders(...parameters),
+  getGitProviders: (...parameters: unknown[]) => mockGetGitProviders(...parameters),
   startGitOAuth: (...parameters: unknown[]) => mockStartGitOAuth(...parameters),
   getGitLiveUpdates: (...parameters: unknown[]) => mockGetGitLiveUpdates(...parameters),
+  reattachRepository: (...parameters: unknown[]) => mockReattachRepository(...parameters),
 }));
 
 const mockRefetch = jest.fn();
@@ -82,7 +86,6 @@ interface FakeGitStatus {
   branch: string;
   syncStatus: string;
   provider?: string;
-  serverUrl?: string;
   ahead: number;
   behind: number;
   lastSyncAt: string | null;
@@ -94,12 +97,14 @@ const gitStatus: {
   connected: boolean;
   loading: boolean;
   error: string | null;
+  needsReattach: boolean;
   refetch: typeof mockRefetch;
 } = {
   status: null,
   connected: false,
   loading: false,
   error: null,
+  needsReattach: false,
   refetch: mockRefetch,
 };
 
@@ -131,12 +136,14 @@ beforeEach(() => {
   gitStatus.connected = false;
   gitStatus.loading = false;
   gitStatus.error = null;
+  gitStatus.needsReattach = false;
   mockConnectRepository.mockResolvedValue({ repository: {} });
   mockInitializeRepository.mockResolvedValue({ operationId: 'op1', projectId: PROJECT_ID });
   mockDisconnectRepository.mockResolvedValue({ ok: true });
   mockRotateGitCredential.mockResolvedValue({ tokenHint: '…a1b2' });
   mockGetGitOperation.mockResolvedValue({ id: 'op1', kind: 'INITIALIZE', state: 'QUEUED', progress: 0, errorCode: null, driftSummary: null });
   mockGetOAuthProviders.mockResolvedValue({ providers: [] });
+  mockGetGitProviders.mockResolvedValue({ providers: [] });
   mockStartGitOAuth.mockResolvedValue({ authorizeUrl: 'https://github.com/login/oauth/authorize?mock=1' });
   mockGetGitLiveUpdates.mockResolvedValue({ mode: 'webhook', reason: null, provider: 'github' });
 });
@@ -284,7 +291,7 @@ describe('RepositorySection — guided OAuth connect', () => {
     fireEvent.click(screen.getByRole('button', { name: /connect to a remote/i }));
     await screen.findByRole('button', { name: /connect with github/i });
 
-    fireEvent.click(screen.getByRole('radio', { name: /gitlab/i }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Provider' }), { target: { value: 'gitlab' } });
 
     expect(screen.queryByRole('button', { name: /connect with/i })).not.toBeInTheDocument();
   });
@@ -411,15 +418,38 @@ describe('RepositorySection — connected', () => {
     expect(screen.queryByText(syncStatus)).not.toBeInTheDocument();
   });
 
-  test('rotating shows the returned token hint and clears the field', async () => {
+  test('a verified rotation closes the dialog and confirms it without blocking, naming only the hint', async () => {
     renderSection();
     fireEvent.click(screen.getByRole('button', { name: /rotate credential/i }));
     fireEvent.change(screen.getByLabelText(/new access token/i), { target: { value: 'ghp_new_secret_value' } });
     fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
 
     await waitFor(() => expect(mockRotateGitCredential).toHaveBeenCalledWith(PROJECT_ID, { token: 'ghp_new_secret_value' }));
-    expect(await screen.findByText(/ends in …a1b2/i)).toBeInTheDocument();
+    expect(await screen.findByRole('status')).toHaveTextContent('Credential updated — the new token ends in …a1b2.');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByDisplayValue('ghp_new_secret_value')).not.toBeInTheDocument();
+  });
+
+  test('says the hint is unknown when the server returned none', async () => {
+    mockRotateGitCredential.mockResolvedValueOnce({ tokenHint: null });
+    renderSection();
+    fireEvent.click(screen.getByRole('button', { name: /rotate credential/i }));
+    fireEvent.change(screen.getByLabelText(/new access token/i), { target: { value: 'ghp_new_secret_value' } });
+    fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('ends in an unknown value');
+  });
+
+  test('drops the last confirmation when another rotation starts', async () => {
+    renderSection();
+    fireEvent.click(screen.getByRole('button', { name: /rotate credential/i }));
+    fireEvent.change(screen.getByLabelText(/new access token/i), { target: { value: 'ghp_new_secret_value' } });
+    fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
+    await screen.findByRole('status');
+
+    fireEvent.click(screen.getByRole('button', { name: /rotate credential/i }));
+
+    expect(screen.queryByText(/credential updated/i)).not.toBeInTheDocument();
   });
 
   test.each([
@@ -427,35 +457,12 @@ describe('RepositorySection — connected', () => {
     ['gitlab', false],
     ['bitbucket', false],
     ['bitbucket-datacenter', true],
-  ])('the rotate dialog for a %s connection offers an account username: %s', (provider, offered) => {
+  ])('the rotate dialog for a %s connection asks which token it is: %s', (provider, offered) => {
     gitStatus.status = { branch: 'main', syncStatus: 'UP_TO_DATE', provider, ahead: 0, behind: 0, lastSyncAt: null };
     renderSection();
     fireEvent.click(screen.getByRole('button', { name: /rotate credential/i }));
 
-    expect(screen.queryByLabelText(/account username/i) !== null).toBe(offered);
-  });
-
-  test('the rotate dialog shows the Data Center server the status names', () => {
-    gitStatus.status = {
-      branch: 'main',
-      syncStatus: 'UP_TO_DATE',
-      provider: 'bitbucket-datacenter',
-      serverUrl: 'https://bitbucket.corp.example',
-      ahead: 0,
-      behind: 0,
-      lastSyncAt: null,
-    };
-    renderSection();
-    fireEvent.click(screen.getByRole('button', { name: /rotate credential/i }));
-
-    expect(screen.getByLabelText('Data Center server URL')).toHaveValue('https://bitbucket.corp.example');
-  });
-
-  test('the rotate dialog still offers the account username when the status names no provider', () => {
-    renderSection();
-    fireEvent.click(screen.getByRole('button', { name: /rotate credential/i }));
-
-    expect(screen.getByLabelText(/account username/i)).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Token type' }) !== null).toBe(offered);
   });
 
   test('shows the mapped error for a rejected rotation', async () => {
@@ -622,5 +629,21 @@ describe('RepositorySection — token secrecy', () => {
     logSpy.mockRestore();
     warnSpy.mockRestore();
     errorSpy.mockRestore();
+  });
+});
+
+describe('RepositorySection — a connection whose working tree is missing', () => {
+  it('offers re-attaching instead of connecting again, and re-reads the status once it is done', async () => {
+    gitStatus.needsReattach = true;
+    mockReattachRepository.mockResolvedValue({ reattached: true, branch: 'main' });
+    renderSection();
+
+    expect(screen.getByText('Repository needs to be re-attached')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /connect to a remote/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Re-attach' }));
+
+    await waitFor(() => expect(mockRefetch).toHaveBeenCalled());
+    expect(mockReattachRepository).toHaveBeenCalledWith(PROJECT_ID);
   });
 });

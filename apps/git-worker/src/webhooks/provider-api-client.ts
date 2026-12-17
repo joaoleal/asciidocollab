@@ -12,7 +12,7 @@ import {
 /** One provider REST call a registrar makes. */
 export interface ProviderApiRequest {
   /** The HTTP method. */
-  readonly method: 'POST' | 'DELETE';
+  readonly method: 'GET' | 'POST' | 'DELETE';
   /** The absolute API URL. */
   readonly url: string;
   /**
@@ -39,7 +39,13 @@ export interface ProviderApiRequest {
  * `refused` and `unreachable` carry the failure reason the caller records.
  */
 export type ProviderApiResponse =
-  | { readonly kind: 'answered'; readonly status: number; readonly body: unknown }
+  | {
+      readonly kind: 'answered';
+      readonly status: number;
+      readonly body: unknown;
+      /** The response headers, names in lower case; absent when the transport reported none. */
+      readonly headers?: Readonly<Record<string, string>>;
+    }
   | { readonly kind: 'failed'; readonly reason: WebhookProviderFailureReason };
 
 /** Sends provider REST calls under the worker's egress allowlist and SSRF guard. */
@@ -74,8 +80,11 @@ export interface ProviderApiClientOptions {
 /** The identifying User-Agent every provider call carries (GitHub rejects calls without one). */
 const USER_AGENT = 'asciidocollab-git-worker';
 
-/** Responses larger than this are not parsed — no registration answer comes close. */
-const MAX_RESPONSE_BYTES = 1024 * 1024;
+/**
+ * Responses larger than this are not parsed — no registration answer comes close, and a full page of
+ * a hundred hooks stays well under it.
+ */
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 async function readJson(response: Response): Promise<unknown> {
   return parseJsonText(await response.text());
@@ -140,7 +149,12 @@ export function createProviderApiClient(options: ProviderApiClientOptions): Prov
           redirect: 'manual',
           signal: AbortSignal.timeout(options.timeoutMs),
         });
-        return { kind: 'answered', status: response.status, body: await readJson(response) };
+        return {
+          kind: 'answered',
+          status: response.status,
+          body: await readJson(response),
+          headers: Object.fromEntries(response.headers.entries()),
+        };
       } catch {
         return { kind: 'failed', reason: 'provider_unreachable' };
       }
@@ -190,7 +204,12 @@ async function sendToUserServer(
       ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
       timeoutMs: options.timeoutMs,
     });
-    return { kind: 'answered', status: response.status, body: parseJsonText(response.bodyText) };
+    return {
+      kind: 'answered',
+      status: response.status,
+      body: parseJsonText(response.bodyText),
+      ...(response.headers === undefined ? {} : { headers: response.headers }),
+    };
   } catch {
     return { kind: 'failed', reason: 'provider_unreachable' };
   }

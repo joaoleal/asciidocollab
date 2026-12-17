@@ -5,7 +5,7 @@ import { GitRepositoryId } from '../../value-objects/ids/git-repository-id';
 import { GitRepository } from '../../entities/git-repository';
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
 import { GitCredentialStore } from '../../ports/git/git-credential-store';
-import { GitReadPort } from '../../ports/git/git-command-runner';
+import { GitReadPort, GitRemotePort } from '../../ports/git/git-command-runner';
 import { GitOperationRepository } from '../../ports/git/git-operation-repository';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
@@ -13,17 +13,6 @@ import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { ValidationError } from '../../errors/common/validation-error';
 import { RepositoryAlreadyConnectedError } from '../../errors/git/repository-already-connected';
-// Referenced only from this file's own JSDoc @link tags (never thrown directly here) — each is
-// raised inside GitCommandRunner.checkRemoteAccess, GitOperationRepository.withGuard, or
-// requireGitRole; kept imported so the links resolve to real symbols.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { RepositoryUnreachableError } from '../../errors/git/repository-unreachable';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { AuthenticationFailedError } from '../../errors/git/authentication-failed';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { GitOperationInProgressError } from '../../errors/git/git-operation-in-progress';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { InsufficientRoleError } from '../../errors/git/insufficient-role';
 import { requireGitRole } from './git-role-guard';
 import { GitCredentialIdentity, resolveGitCredentialIdentity, serverUrlField } from './git-credential-identity';
 import { Result } from '../../types/result';
@@ -58,12 +47,7 @@ export interface ConnectRepositoryInput {
    * for every provider that does not take one; blank means a project/repository token.
    */
   readonly accountUsername?: string | null;
-  /**
-   * The Bitbucket Data Center server base URL the repository lives on. Required for
-   * `bitbucket-datacenter` (the remote must be an `/scm/` URL under it); ignored otherwise.
-   */
-  readonly serverUrl?: string | null;
-  /** The branch to check out initially. Defaults to `'main'` when omitted. */
+  /** The branch to track. Defaults to the remote's own default branch (`main` for an empty remote). */
   readonly branch?: string;
   /** Request origin, captured into audit metadata. */
   readonly context?: RequestContext;
@@ -77,7 +61,9 @@ export interface ConnectRepositoryResult {
 
 /**
  * Connects a project to an external Git remote: validates the provider and remote URL,
- * authenticates against the remote, stores the encrypted access credential, and creates the
+ * authenticates against the remote, gives the project a working tree tracking the chosen branch
+ * (the project's files are left as they are and read as changes against that branch, published by
+ * the user's next commit and push), stores the encrypted access credential, and creates the
  * project's `GitRepository` link.
  *
  * OWNER-gated (data-model.md's git authorization matrix) — connecting a remote grants every future
@@ -89,7 +75,8 @@ export class ConnectRepositoryUseCase {
    * @param gitRepositoryRepo - Persists the project's `GitRepository` link.
    * @param credentialStore - Encrypts and persists the access credential; takes the plaintext
    *   token and never hands it back.
-   * @param commandRunner - Runs the connectivity/authentication check against the remote.
+   * @param commandRunner - Runs the connectivity/authentication check against the remote and
+   *   attaches the project's working tree to it.
    * @param gitOperationRepo - Single-flight guard so a connect cannot race another git action.
    * @param projectMemberRepo - Resolves the actor's role for the authorization check.
    * @param auditLogRepo - Records the authorization denial and the successful connection.
@@ -98,7 +85,7 @@ export class ConnectRepositoryUseCase {
   constructor(
     private readonly gitRepositoryRepo: GitRepositoryRepository,
     private readonly credentialStore: GitCredentialStore,
-    private readonly commandRunner: GitReadPort,
+    private readonly commandRunner: GitReadPort & Pick<GitRemotePort, 'attachToRemote'>,
     private readonly gitOperationRepo: GitOperationRepository,
     private readonly projectMemberRepo: ProjectMemberRepository,
     private readonly auditLogRepo: AuditLogRepository,
@@ -110,12 +97,12 @@ export class ConnectRepositoryUseCase {
    *
    * @param input - The acting user, the project, and the remote/credential to connect.
    * @returns The created repository link on success; a typed refusal otherwise —
-   *   {@link InsufficientRoleError} when the actor is not the project's OWNER, a
+   *   `InsufficientRoleError` when the actor is not the project's OWNER, a
    *   {@link ValidationError} for an unrecognized provider, an unusable account username, or a
    *   malformed remote URL,
    *   {@link RepositoryAlreadyConnectedError} when the project already has a repository link,
-   *   {@link RepositoryUnreachableError}/{@link AuthenticationFailedError} when the remote check
-   *   fails, or {@link GitOperationInProgressError} when another git action is already in flight
+   *   `RepositoryUnreachableError`/`AuthenticationFailedError` when the remote check
+   *   fails, or `GitOperationInProgressError` when another git action is already in flight
    *   for this project.
    */
   async execute(
@@ -134,7 +121,7 @@ export class ConnectRepositoryUseCase {
     );
     if (!roleCheck.success) return roleCheck;
 
-    const identity = resolveGitCredentialIdentity(input.provider, input.accountUsername, input.serverUrl, input.remoteUrl);
+    const identity = resolveGitCredentialIdentity(input.provider, input.accountUsername, input.remoteUrl);
     if (!identity.success) return identity;
 
     if (!VALID_REMOTE_URL_PATTERN.test(input.remoteUrl)) {
@@ -178,6 +165,18 @@ export class ConnectRepositoryUseCase {
     });
     if (!accessCheck.success) return accessCheck;
 
+    // Without a working tree every later git read (status first of all) has nothing to run against,
+    // so the connection is only recorded once the project's files sit in a repository tracking the
+    // remote branch. Nothing in the project changes: its files read as changes against that branch.
+    const attached = await this.commandRunner.attachToRemote(input.projectId, {
+      remoteUrl: input.remoteUrl,
+      token: input.token,
+      username: identity.username,
+      ...serverUrlField(identity.serverUrl),
+      ...(input.branch === undefined ? {} : { branch: input.branch }),
+    });
+    if (!attached.success) return attached;
+
     // The store encrypts this internally and derives its own display hint — the plaintext
     // token is never held here beyond this call, and never appears in what gets persisted.
     await this.credentialStore.save(input.projectId, {
@@ -196,7 +195,7 @@ export class ConnectRepositoryUseCase {
       // The credential store is keyed by projectId (one credential per project), so the
       // project id itself is the reference the repository link needs to find it back.
       input.projectId.value,
-      input.branch ?? 'main',
+      attached.value.branch,
       // syncStatus, defaultBranch, and lastKnownRemoteHead all take their entity defaults: a
       // freshly connected repository starts UP_TO_DATE with neither observed yet.
       undefined,

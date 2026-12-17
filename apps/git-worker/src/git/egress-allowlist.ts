@@ -141,6 +141,54 @@ function parseIPv4Octets(address: string): [number, number, number, number] | nu
   return [octets[0], octets[1], octets[2], octets[3]];
 }
 
+/**
+ * Cloud host-service addresses a virtual machine reaches without leaving its host: instance metadata
+ * (which hands out the machine's cloud credentials), the provider's DNS resolver, and Azure's
+ * WireServer. Each is listed from the provider's own documentation:
+ *
+ * - `169.254.169.254` — AWS, GCP, Azure, Oracle Cloud and most others (already link-local);
+ * - `fd00:ec2::254` — the AWS instance metadata service over IPv6, and `fd00:ec2::253` the AWS
+ *   (Route 53) DNS resolver over IPv6;
+ * - `fd20:ce::254` — the GCP metadata server on IPv6-only instances;
+ * - `fd00:c1::a9fe:a9fe` — the Oracle Cloud metadata service on IPv6-only VNICs;
+ * - `168.63.129.16` — Azure's WireServer, a "virtual public IP address" in every region;
+ * - `100.100.100.200` — the Alibaba Cloud ECS metadata service.
+ *
+ * The IPv6 ones sit inside unique-local space and the Alibaba one inside CGNAT space, both of which a
+ * user-named Data Center server may legitimately use; and the WireServer looks public. So no range
+ * rule refuses them, and they are refused by exact address instead — in every IPv6 form that embeds
+ * an IPv4 one too.
+ */
+const CLOUD_HOST_SERVICE_ADDRESSES: readonly string[] = [
+  'fd00:ec2::254',
+  'fd00:ec2::253',
+  'fd20:ce::254',
+  'fd00:c1::a9fe:a9fe',
+  '168.63.129.16',
+  '100.100.100.200',
+];
+
+/** Whether two 16-byte addresses are the same. */
+function sameBytes(left: readonly number[], right: readonly number[]): boolean {
+  return left.length === right.length && left.every((byte, index) => byte === right[index]);
+}
+
+/**
+ * Whether an address is one of the {@link CLOUD_HOST_SERVICE_ADDRESSES}, directly or embedded in an
+ * IPv6 translation form (IPv4-mapped, NAT64, IPv4-compatible, 6to4).
+ *
+ * @param address - A resolved IPv4 or IPv6 literal.
+ * @returns True when the address reaches a cloud host service.
+ */
+export function isCloudHostServiceAddress(address: string): boolean {
+  const bytes = toSixteenBytes(address);
+  if (bytes === null) return false;
+  const hextets = parseIPv4Octets(address) === null ? parseIPv6Hextets(address) : null;
+  const embedded = hextets === null ? null : embeddedIPv4(hextets);
+  const candidates = embedded === null ? [bytes] : [bytes, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, ...embedded]];
+  return CLOUD_HOST_SERVICE_BYTES.some((service) => candidates.some((candidate) => sameBytes(service, candidate)));
+}
+
 /** Reports whether an IPv4 address (given as its four octets) is private, loopback, or link-local. */
 function isPrivateOrLinkLocalIPv4([a, b]: readonly [number, number, number, number]): boolean {
   if (a === 0) return true; // "this network" (RFC 791)
@@ -236,6 +284,7 @@ export function isRecognizableIpLiteral(address: string): boolean {
  * @returns True if the address is private/link-local/loopback/unspecified.
  */
 export function isPrivateOrLinkLocalAddress(address: string): boolean {
+  if (isCloudHostServiceAddress(address)) return true;
   const ipv4Octets = parseIPv4Octets(address);
   if (ipv4Octets) return isPrivateOrLinkLocalIPv4(ipv4Octets);
 
@@ -312,6 +361,12 @@ function toSixteenBytes(address: string): number[] | null {
   if (!hextets) return null;
   return hextets.flatMap((hextet) => [(hextet >> 8) & 0xFF, hextet & 0xFF]);
 }
+
+/** {@link CLOUD_HOST_SERVICE_ADDRESSES} as 16-byte addresses; every entry is a valid literal. */
+const CLOUD_HOST_SERVICE_BYTES: readonly (readonly number[])[] = CLOUD_HOST_SERVICE_ADDRESSES.flatMap((address) => {
+  const bytes = toSixteenBytes(address);
+  return bytes === null ? [] : [bytes];
+});
 
 /** Whether `bytes` falls inside `block`. */
 function cidrContains(block: CidrBlock, bytes: readonly number[]): boolean {
@@ -394,7 +449,7 @@ export function classifyUserServerAddress(address: string, denyCidrs: readonly C
   const denied = denyCidrs.some(
     (block) => cidrContains(block, bytes) || (embeddedBytes !== null && cidrContains(block, embeddedBytes)),
   );
-  if (denied) return 'refused';
+  if (denied || isCloudHostServiceAddress(address)) return 'refused';
   if (ipv4) return classifyUserServerIPv4(ipv4);
   if (hextets === null) return 'refused';
 

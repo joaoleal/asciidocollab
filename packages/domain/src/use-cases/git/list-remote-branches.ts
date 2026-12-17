@@ -15,8 +15,6 @@ export interface ListRemoteBranchesInput {
   readonly token: string;
   /** The account username a Bitbucket Data Center personal token belongs to; ignored by other providers. */
   readonly accountUsername?: string | null;
-  /** The Bitbucket Data Center server base URL the remote lives on; required for that provider, ignored otherwise. */
-  readonly serverUrl?: string | null;
 }
 
 /**
@@ -48,7 +46,7 @@ export class ListRemoteBranchesUseCase {
     if (input.token.length === 0) {
       return { success: false, error: new ValidationError('An access token is required') };
     }
-    const identity = resolveGitCredentialIdentity(input.provider, input.accountUsername, input.serverUrl, input.remoteUrl);
+    const identity = resolveGitCredentialIdentity(input.provider, input.accountUsername, input.remoteUrl);
     if (!identity.success) return identity;
     return this.commandRunner.listRemoteBranches({
       remoteUrl: input.remoteUrl,

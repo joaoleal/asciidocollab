@@ -71,17 +71,8 @@ type MountOptions = Parameters<typeof useEditorMount>[0];
 /** The hook's returned shape, captured by the harness so tests can assert against the live view. */
 type MountResult = ReturnType<typeof useEditorMount>;
 
-// CodeMirror measures layout via Range.getClientRects during its rAF cycle; jsdom implements
-// neither getClientRects on Range nor a layout engine, so we provide empty-rect stubs. This lets
-// the view mount, dispatch (incl. scrollIntoView) and measure without throwing — the hook logic
-// under test never depends on real geometry.
-const emptyRectList = Object.assign([], { item: () => null }) as unknown as DOMRectList;
-if (typeof Range.prototype.getClientRects !== 'function') {
-  Range.prototype.getClientRects = () => emptyRectList;
-}
-if (typeof Range.prototype.getBoundingClientRect !== 'function') {
-  Range.prototype.getBoundingClientRect = () => new DOMRect();
-}
+// `Range.getClientRects` / `getBoundingClientRect`, which CodeMirror measures with, are stubbed for
+// every suite in `tests/jest-setup.ts`.
 
 // The spell-check source fetches its Hunspell dictionary from `/dictionaries/*` and returns no
 // diagnostics (skipping the per-user ignore accessor) when that fetch fails — which it always does

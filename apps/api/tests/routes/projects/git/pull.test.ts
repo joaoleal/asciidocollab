@@ -31,6 +31,7 @@ function buildHarness(options: HarnessOptions = {}) {
   const { role = 'editor', activeDocumentIds = [], singleActiveOperation = false } = options;
   const enqueuedOperations: EnqueueGitOperationInput[] = [];
   const auditSave = jest.fn();
+  const watch = jest.fn();
   const findActiveDocumentIds = jest.fn(async () => activeDocumentIds);
 
   const enqueue = jest.fn(async (input: EnqueueGitOperationInput) => {
@@ -53,6 +54,7 @@ function buildHarness(options: HarnessOptions = {}) {
 
   const build = async (): Promise<FastifyInstance> => {
     await app.register(rateLimit, { global: false });
+    app.decorate('gitOperationWatcher', { watch, watchActive: jest.fn() });
     app.decorate('config', { git: { rateLimitMax: 20, rateLimitWindow: 60_000 } } as never);
     app.decorate('repos', {
       projectMember: {
@@ -67,7 +69,7 @@ function buildHarness(options: HarnessOptions = {}) {
     return app;
   };
 
-  return { build, enqueue, enqueuedOperations, auditSave, findActiveDocumentIds };
+  return { build, watch, enqueue, enqueuedOperations, auditSave, findActiveDocumentIds };
 }
 
 function pull(app: FastifyInstance, projectId: string, body: Record<string, unknown> = {}) {
@@ -76,7 +78,7 @@ function pull(app: FastifyInstance, projectId: string, body: Record<string, unkn
 
 describe('POST /projects/:projectId/git/pull', () => {
   it('enqueues a PULL operation for an editor with no active sessions and answers 202', async () => {
-    const { build, enqueuedOperations } = buildHarness();
+    const { build, watch, enqueuedOperations } = buildHarness();
     const app = await build();
 
     const response = await pull(app, PROJECT_ID);
@@ -93,6 +95,9 @@ describe('POST /projects/:projectId/git/pull', () => {
       triggeredByUserId: expect.objectContaining({ value: ACTOR_ID }),
       branch: null,
     });
+
+    // Every client of the project hears when it is over.
+    expect(watch).toHaveBeenCalledWith(expect.objectContaining({ kind: enqueuedOperations[0].kind }));
 
     await app.close();
   });
@@ -176,6 +181,7 @@ describe('POST /projects/:projectId/git/pull', () => {
     const app = Fastify();
     app.setErrorHandler(errorHandler);
     await app.register(rateLimit, { global: false });
+    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn() });
     app.decorate('config', { git: { rateLimitMax: 1, rateLimitWindow: 60_000 } } as never);
     app.decorate('repos', {
       projectMember: { findByCompositeKey: jest.fn(async () => ({ role: { value: 'editor' } })) },
@@ -202,6 +208,7 @@ describe('POST /projects/:projectId/git/pull', () => {
     const app = Fastify();
     app.setErrorHandler(errorHandler);
     await app.register(rateLimit, { global: false });
+    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn() });
     app.decorate('config', { git: { rateLimitMax: 20, rateLimitWindow: 60_000 } } as never);
     app.addHook('preHandler', async (request) => {
       (request as unknown as { session: Record<string, unknown> }).session = {};

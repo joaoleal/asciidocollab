@@ -4,9 +4,12 @@ import { FileTree } from '@/components/file-tree/file-tree';
 import type { FileTreeEventDto } from '@asciidocollab/shared';
 import type { FileTreeNode } from '@/components/file-tree/types';
 
+let latestStreamHandlers: { onReconnect?: () => void; onConnected?: () => void; onTreeChanged?: () => void } = {};
+
 // Mock dependencies
 jest.mock('@/hooks/use-file-tree-events', () => ({
-  useFileTreeEvents: jest.fn((_projectId: string, handlers: { onFileTreeEvent?: (event: FileTreeEventDto) => void; onReconnect?: () => void }) => {
+  useFileTreeEvents: jest.fn((_projectId: string, handlers: { onFileTreeEvent?: (event: FileTreeEventDto) => void; onReconnect?: () => void; onConnected?: () => void; onTreeChanged?: () => void }) => {
+    latestStreamHandlers = handlers;
     // expose for test use
     (globalThis as unknown as Record<string, unknown>).__lastOnEvent = handlers.onFileTreeEvent;
     (globalThis as unknown as Record<string, unknown>).__lastOnReconnect = handlers.onReconnect;
@@ -380,6 +383,81 @@ describe('FileTree', () => {
     });
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+
+  it('re-reads the tree when a git operation changed it as a whole', async () => {
+    const renamed: FileTreeNode = { ...rootNode, children: [{ ...rootNode.children[0], id: 'file-9', name: 'pulled.adoc', type: 'file', path: '/pulled.adoc' }] };
+    globalThis.fetch = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(rootNode) })
+      .mockResolvedValue({ ok: true, json: () => Promise.resolve(renamed) });
+    render(<FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId={null} />);
+    await waitFor(() => screen.getByTestId('node-doc.adoc'));
+
+    await act(async () => latestStreamHandlers.onTreeChanged?.());
+
+    await waitFor(() => expect(screen.getByTestId('node-pulled.adoc')).toBeInTheDocument());
+    expect(screen.queryByTestId('node-doc.adoc')).not.toBeInTheDocument();
+  });
+
+  it('never lets a slow older answer replace a newer tree', async () => {
+    const newer: FileTreeNode = { ...rootNode, children: [{ ...rootNode.children[0], id: 'file-9', name: 'pulled.adoc', type: 'file', path: '/pulled.adoc' }] };
+    const older = Promise.withResolvers<unknown>();
+    globalThis.fetch = jest
+      .fn()
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValue({ ok: true, json: () => Promise.resolve(newer) });
+    render(<FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId={null} />);
+    await act(async () => latestStreamHandlers.onTreeChanged?.());
+    await waitFor(() => screen.getByTestId('node-pulled.adoc'));
+
+    await act(async () => older.resolve({ ok: true, json: () => Promise.resolve(rootNode) }));
+
+    expect(screen.getByTestId('node-pulled.adoc')).toBeInTheDocument();
+    expect(screen.queryByTestId('node-doc.adoc')).not.toBeInTheDocument();
+  });
+
+  it('reads the tree again once a dropped stream is back, but not on the first connection', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(rootNode) });
+    globalThis.fetch = fetchMock;
+    render(<FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId={null} />);
+    await waitFor(() => screen.getByTestId('node-doc.adoc'));
+
+    await act(async () => latestStreamHandlers.onConnected?.());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => latestStreamHandlers.onReconnect?.());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await act(async () => latestStreamHandlers.onConnected?.());
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await act(async () => latestStreamHandlers.onConnected?.());
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('re-reads the tree when the refresh signal changes, and not on the first render', async () => {
+    const restored: FileTreeNode = {
+      ...rootNode,
+      children: [
+        ...rootNode.children,
+        { id: 'folder-ref', name: 'reference', type: 'folder', path: '/reference', parentId: 'root-1', children: [] },
+      ],
+    };
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(rootNode) } as Response)
+      .mockResolvedValue({ ok: true, json: () => Promise.resolve(restored) } as Response);
+    globalThis.fetch = fetchMock;
+
+    const { rerender } = render(
+      <FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId={null} refreshSignal={0} />,
+    );
+    await waitFor(() => screen.getByTestId('node-doc.adoc'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    rerender(<FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId={null} refreshSignal={1} />);
+
+    await waitFor(() => expect(screen.getByTestId('node-reference')).toBeInTheDocument());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   // BUG: tree does not update after file creation because onUpdate is () => {}

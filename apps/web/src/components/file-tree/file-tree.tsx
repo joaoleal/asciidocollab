@@ -57,6 +57,12 @@ interface Properties {
   // so it never overrides a restored selection. Once the tree has loaded the node is selected once;
   // thereafter the user's own navigation is remembered and restored instead.
   autoSelectNodeId?: string | null;
+  /**
+   * Re-reads the whole tree whenever this value changes (not on the first render). Git operations
+   * rewrite the project's files outside the API's file-tree events, so the caller bumps it when one
+   * lands.
+   */
+  refreshSignal?: number;
 }
 
 function applyEvent(tree: FileTreeNodeType | null, event: FileTreeEventDto): FileTreeNodeType | null {
@@ -164,7 +170,7 @@ function findNodeByPath(node: FileTreeNodeType, path: string): FileTreeNodeType 
 }
 
 /** Renders the full file tree for a project, with real-time SSE updates and keyboard shortcut support. */
-export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, presenceByFile, statusByFileNodeId, onCollapse, openPathRequest, autoSelectNodeId }: Properties) {
+export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, presenceByFile, statusByFileNodeId, onCollapse, openPathRequest, autoSelectNodeId, refreshSignal }: Properties) {
   const [tree, setTree] = useState<FileTreeNodeType | null>(null);
   const [fetchError, setFetchError] = useState(false);
   const [draggedNodeId, setDraggedNodeId] = useState<string | null>(null);
@@ -214,24 +220,36 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
     }, 0);
   }, [selectedNodeId, revealSelected]);
 
+  // Several triggers can ask for the tree at nearly the same moment (a git operation's own callback
+  // and its event). Only the latest request may write, so a slow older answer can't bring back files.
+  const fetchSequence = useRef(0);
   const fetchTree = useCallback(async () => {
+    const sequence = ++fetchSequence.current;
+    const isLatest = () => sequence === fetchSequence.current;
     try {
       setFetchError(false);
       const response = await fetch(`${API_BASE_URL}/projects/${projectId}/files`, { credentials: 'include' });
       if (response.ok) {
         const data = await response.json();
-        setTree(sortChildren(data));
-      } else {
+        if (isLatest()) setTree(sortChildren(data));
+      } else if (isLatest()) {
         setFetchError(true);
       }
     } catch {
-      setFetchError(true);
+      if (isLatest()) setFetchError(true);
     }
   }, [projectId]);
 
   useEffect(() => {
     fetchTree();
   }, [fetchTree]);
+
+  const lastRefreshSignalReference = useRef(refreshSignal);
+  useEffect(() => {
+    if (refreshSignal === lastRefreshSignalReference.current) return;
+    lastRefreshSignalReference.current = refreshSignal;
+    fetchTree();
+  }, [refreshSignal, fetchTree]);
 
   useEffect(() => {
     if (tree && !autoExpandedReference.current) {
@@ -294,11 +312,20 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
     setTree((previous) => applyEvent(previous, event));
   }, []);
 
+  // Events sent while the stream was down are lost, so the tree is read again when it drops and once
+  // more when it is back: only the second read is certain to include what happened in between.
+  const streamDroppedReference = useRef(false);
   const onReconnect = useCallback(() => {
+    streamDroppedReference.current = true;
+    fetchTree();
+  }, [fetchTree]);
+  const onConnected = useCallback(() => {
+    if (!streamDroppedReference.current) return;
+    streamDroppedReference.current = false;
     fetchTree();
   }, [fetchTree]);
 
-  useFileTreeEvents(projectId, { onFileTreeEvent: onEvent, onReconnect });
+  useFileTreeEvents(projectId, { onFileTreeEvent: onEvent, onTreeChanged: fetchTree, onReconnect, onConnected });
 
   // Resolve a Ctrl+click navigation request (project-relative path) to a node and select it.
   // Selecting a file updates `selectedNodeId`, which drives the auto-reveal/scroll effect above.

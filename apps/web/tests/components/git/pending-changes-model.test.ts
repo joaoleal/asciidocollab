@@ -2,11 +2,14 @@ import type { GitStatusDto } from '@asciidocollab/shared';
 import {
   buildChangeTree,
   CHANGE_KIND_STYLES,
+  FILE_STATUS_STYLES,
   folderSelection,
   pathsUnder,
   toChangeEntries,
+  treeOrder,
   visibleRows,
   type ChangeEntry,
+  type FileListEntry,
 } from '@/components/git/pending-changes-model';
 
 function status(overrides: Partial<GitStatusDto>): GitStatusDto {
@@ -113,6 +116,45 @@ describe('buildChangeTree', () => {
   });
 });
 
+describe('a whole-folder entry (a path ending in /)', () => {
+  const IGNORED: FileListEntry[] = [
+    { path: 'node_modules/', kind: 'ignored' },
+    { path: 'docs/build/', kind: 'ignored' },
+    { path: 'docs/notes.log', kind: 'ignored' },
+  ];
+
+  test('is one leaf in the tree, under its parent folder, never expanded into its contents', () => {
+    const tree = buildChangeTree(IGNORED);
+    const rows = visibleRows(tree, new Set()).map((row) => `${row.depth}:${row.node.name}:${row.node.path}`);
+
+    expect(rows).toEqual(['0:docs:docs', '1:build:docs/build/', '1:notes.log:docs/notes.log', '0:node_modules:node_modules/']);
+    const nodeModules = tree.find((node) => node.path === 'node_modules/');
+    expect(nodeModules?.type === 'file' && nodeModules.directory).toBe(true);
+    const documents = tree[0];
+    expect(documents.type === 'folder' && documents.fileCount).toBe(2);
+  });
+
+  test('sorts beside the folders of its level', () => {
+    const tree = buildChangeTree<FileListEntry>([
+      { path: 'a.log', kind: 'ignored' },
+      { path: 'build/', kind: 'ignored' },
+    ]);
+
+    expect(tree.map((node) => node.name)).toEqual(['build', 'a.log']);
+  });
+});
+
+describe('FILE_STATUS_STYLES', () => {
+  test('covers every change kind plus ignored, conflicted and resolved, each with its own letter', () => {
+    const letters = Object.values(FILE_STATUS_STYLES).map((style) => style.letter);
+    expect(new Set(letters).size).toBe(letters.length);
+    expect(FILE_STATUS_STYLES.modified).toBe(CHANGE_KIND_STYLES.modified);
+    expect(FILE_STATUS_STYLES.ignored.label).toBe('Ignored');
+    expect(FILE_STATUS_STYLES.conflicted.label).toBe('Conflicted');
+    expect(FILE_STATUS_STYLES.resolved).toEqual({ letter: '✓', label: 'Resolved', className: 'text-[hsl(var(--success))]' });
+  });
+});
+
 describe('visibleRows', () => {
   test('lists folders and files depth-first, skipping the contents of a collapsed folder', () => {
     const tree = buildChangeTree(ENTRIES);
@@ -145,5 +187,24 @@ describe('folder selection', () => {
     expect(folderSelection(book, new Set())).toBe('none');
     expect(folderSelection(book, new Set(['book/ch2.adoc']))).toBe('some');
     expect(pathsUnder(book).toSorted()).toEqual(['book/ch1/images/fig.png', 'book/ch1/intro.adoc', 'book/ch2.adoc']);
+  });
+});
+
+describe('treeOrder', () => {
+  test('orders the entries as the folder tree shows them: depth-first, folders before files, by name', () => {
+    const entries: FileListEntry[] = [
+      { path: 'z.adoc', kind: 'conflicted' },
+      { path: 'docs/b.adoc', kind: 'conflicted' },
+      { path: 'a.adoc', kind: 'resolved' },
+      { path: 'docs/a/x.adoc', kind: 'conflicted' },
+      { path: 'docs/a.adoc', kind: 'conflicted' },
+    ];
+    expect(treeOrder(entries)).toEqual([
+      entries[3],
+      entries[4],
+      entries[1],
+      entries[2],
+      entries[0],
+    ]);
   });
 });

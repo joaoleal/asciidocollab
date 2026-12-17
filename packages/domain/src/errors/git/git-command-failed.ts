@@ -9,7 +9,9 @@ import { DomainError } from '../domain-error';
  * as those are introduced by the story task that needs them.
  */
 export class GitCommandFailedError extends DomainError {
-  readonly name = 'GitCommandFailedError';
+  // Typed `string` rather than the literal so {@link CommitHookRejectedError} — a narrower kind of
+  // failed command — can carry its own stable name onto the wire.
+  readonly name: string = 'GitCommandFailedError';
 
   /** @param message - A safe, human-readable description of the failure. */
   constructor(message: string) {

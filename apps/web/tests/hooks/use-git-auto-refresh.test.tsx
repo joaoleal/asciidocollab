@@ -56,6 +56,31 @@ describe('useGitAutoRefresh — content changes', () => {
     expect(capturedProjectId).toBe('proj1');
   });
 
+  test('refreshes at once when a git operation finished, and on return when the tab was hidden', () => {
+    const onRefresh = jest.fn();
+    renderHook(() => useGitAutoRefresh({ projectId: 'proj1', enabled: true, onRefresh }));
+    act(() => capturedHandlers?.onTreeChanged?.({ type: 'tree-changed' }));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      setVisibility('hidden');
+      capturedHandlers?.onTreeChanged?.({ type: 'tree-changed' });
+    });
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    act(() => {
+      setVisibility('visible');
+      jest.advanceTimersByTime(GIT_REFRESH_FOCUS_DELAY_MS);
+    });
+    expect(onRefresh).toHaveBeenCalledTimes(2);
+  });
+
+  test('refreshes at once when anyone committed', () => {
+    const onRefresh = jest.fn();
+    renderHook(() => useGitAutoRefresh({ projectId: 'proj1', enabled: true, onRefresh }));
+    act(() => capturedHandlers?.onGitStateChanged?.({ type: 'git-state-changed' }));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
   test('refreshes once the edits have settled, not on every keystroke', () => {
     const onRefresh = jest.fn();
     renderHook(() => useGitAutoRefresh({ projectId: 'proj1', enabled: true, onRefresh }));

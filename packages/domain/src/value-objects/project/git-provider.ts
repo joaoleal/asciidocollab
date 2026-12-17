@@ -90,17 +90,17 @@ export class GitProvider {
   }
 
   /**
-   * Validates and normalizes the server base URL a connection supplied, against its repository URL.
+   * Derives the server base URL a connection's repository lives on from its clone URL — for Bitbucket
+   * Data Center, everything before `/scm/`.
    *
-   * @param raw - The server base URL as the caller typed it, or absent.
    * @param remoteUrl - The repository URL of the connection.
    * @returns The normalized server base URL when this provider {@link GitProvider.requiresServerUrl};
-   *   null otherwise (a provider that takes none stores none).
-   * @throws {ValidationError} When the provider requires a server URL and it is missing, malformed,
-   *   not HTTPS, or the repository URL is not an `/scm/` clone URL under it.
+   *   null otherwise (a provider whose server is fixed stores none).
+   * @throws {ValidationError} When the provider requires a server URL and the repository URL is not
+   *   an HTTPS `/scm/<PROJECT>/<repository>` clone URL it can be read off.
    */
-  serverUrlFor(raw: string | null | undefined, remoteUrl: string): string | null {
-    return this._strategy.serverUrlFor(raw, remoteUrl);
+  serverUrlFor(remoteUrl: string): string | null {
+    return this._strategy.serverUrlFor(remoteUrl);
   }
 
   /**

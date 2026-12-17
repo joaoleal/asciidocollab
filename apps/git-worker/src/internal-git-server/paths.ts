@@ -86,6 +86,12 @@ export const GIT_REMOTE_BRANCHES_PATH = '/internal/git/remote-branches';
 export const GIT_ROTATE_CREDENTIAL_PATH = '/internal/git/credential/rotate';
 
 /**
+ * Path of the internal endpoint the API calls to give a connected project with no working tree a new
+ * one, attached to its remote with the stored credential.
+ */
+export const GIT_REATTACH_PATH = '/internal/git/reattach';
+
+/**
  * Path of the internal endpoint the API calls while disconnecting a project, to delete the
  * repository's push webhook from its provider before the credential that authorizes it is removed.
  */

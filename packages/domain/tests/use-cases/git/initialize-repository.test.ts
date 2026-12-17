@@ -19,6 +19,7 @@ import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-lo
 import { InMemoryGitRepositoryRepository } from '../../ports/project/in-memory-git-repository.repository';
 import { InMemoryGitCommandRunner } from '../../ports/git/in-memory-git-command-runner';
 import { InMemoryGitOperationRepository } from '../../ports/git/in-memory-git-operation-repository';
+import { COMMIT_AUTHOR, seedCommitAuthor } from './commit-author-fixture';
 
 const PROJECT_ID = ProjectId.create('550e8400-e29b-41d4-a716-446655440010');
 const OWNER_ID = UserId.create('550e8400-e29b-41d4-a716-446655440011');
@@ -48,12 +49,17 @@ interface Harness {
   memberRepo: InMemoryProjectMemberRepository;
 }
 
-async function buildHarness(role: string | null = 'owner'): Promise<Harness> {
+async function buildHarness(
+  role: string | null = 'owner',
+  authorOptions: Parameters<typeof seedCommitAuthor>[1] = {},
+): Promise<Harness> {
   const memberRepo = await memberRepoWithRole(role);
   const auditRepo = new InMemoryAuditLogRepository();
   const gitRepositoryRepo = new InMemoryGitRepositoryRepository();
   const commandRunner = new InMemoryGitCommandRunner();
   const gitOperationRepo = new InMemoryGitOperationRepository();
+
+  const { userRepo, editorPreferencesRepo } = await seedCommitAuthor(OWNER_ID, authorOptions);
 
   const useCase = new InitializeRepositoryUseCase(
     gitRepositoryRepo,
@@ -61,6 +67,8 @@ async function buildHarness(role: string | null = 'owner'): Promise<Harness> {
     gitOperationRepo,
     memberRepo,
     auditRepo,
+    userRepo,
+    editorPreferencesRepo,
   );
 
   return { useCase, gitRepositoryRepo, commandRunner, gitOperationRepo, auditRepo, memberRepo };
@@ -162,7 +170,43 @@ describe('InitializeRepositoryUseCase', () => {
       token: TOKEN,
       username: 'x-access-token',
       branch: 'trunk',
+      author: COMMIT_AUTHOR,
     });
+  });
+
+  test('authors the initial commit as the publishing user, under their private address when they chose one', async () => {
+    const harness = await buildHarness('owner', { privateEmail: true });
+    await seedPlaceholderRepository(harness.gitRepositoryRepo);
+    seedSuccess(harness.commandRunner);
+
+    await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      operationId: OPERATION_ID,
+      provider: 'github',
+      remoteUrl: REMOTE_URL,
+      token: TOKEN,
+    });
+
+    expect(harness.commandRunner.initializeAndPublishCalls[0].input.author).toEqual({ name: COMMIT_AUTHOR.name, email: `${OWNER_ID.value}@users.noreply.asciidocollab.invalid` });
+  });
+
+  test('publishes nothing when the publishing user cannot be found', async () => {
+    const harness = await buildHarness('owner', { known: false });
+    await seedPlaceholderRepository(harness.gitRepositoryRepo);
+    seedSuccess(harness.commandRunner);
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      operationId: OPERATION_ID,
+      provider: 'github',
+      remoteUrl: REMOTE_URL,
+      token: TOKEN,
+    });
+
+    expect(!result.success && result.error).toBeInstanceOf(GitCommandFailedError);
+    expect(harness.commandRunner.initializeAndPublishCalls).toHaveLength(0);
   });
 
   const DATA_CENTER_SERVER = 'https://bitbucket.corp.example';
@@ -187,7 +231,6 @@ describe('InitializeRepositoryUseCase', () => {
       remoteUrl: dataCenter ? DATA_CENTER_REMOTE : REMOTE_URL,
       token: TOKEN,
       accountUsername,
-      serverUrl: DATA_CENTER_SERVER,
     });
 
     expect(harness.commandRunner.initializeAndPublishCalls.map((call) => call.input.username)).toEqual([expected]);
@@ -196,7 +239,7 @@ describe('InitializeRepositoryUseCase', () => {
     ]);
   });
 
-  test('refuses a Bitbucket Data Center remote outside the named server before publishing', async () => {
+  test('refuses a Bitbucket Data Center remote that is not an /scm/ clone URL before publishing', async () => {
     const harness = await buildHarness('owner');
     await seedPlaceholderRepository(harness.gitRepositoryRepo);
     seedSuccess(harness.commandRunner);
@@ -206,9 +249,8 @@ describe('InitializeRepositoryUseCase', () => {
       projectId: PROJECT_ID,
       operationId: OPERATION_ID,
       provider: 'bitbucket-datacenter',
-      remoteUrl: 'https://elsewhere.example/scm/PROJ/repo.git',
+      remoteUrl: 'https://elsewhere.example/projects/PROJ/repos/repo',
       token: TOKEN,
-      serverUrl: DATA_CENTER_SERVER,
     });
 
     expect(result.success).toBe(false);

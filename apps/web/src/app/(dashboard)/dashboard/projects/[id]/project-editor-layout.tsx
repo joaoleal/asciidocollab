@@ -538,6 +538,7 @@ export function ProjectEditorLayout({
                 openPathRequest={openPathRequest}
                 // Only on a genuine first open (nothing remembered) — never override a restored selection.
                 autoSelectNodeId={isFirstOpen ? mainFileNodeId : null}
+                refreshSignal={git.treeRevision}
               />
             }
             outlineSlot={

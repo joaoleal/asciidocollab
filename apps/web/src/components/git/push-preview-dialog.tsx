@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { CommitPreviewList } from '@/components/git/commit-preview-list';
 import { getPushPreview } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
+import { GitDialogError } from './git-dialog-error';
 import type { PushPreviewDto } from '@asciidocollab/shared';
 
 /** Said when the preview fetch fails for a reason with no more specific wording of its own. */
@@ -104,12 +105,6 @@ export function PushPreviewDialog({ projectId, open, onOpenChange }: PushPreview
           <div className="mt-4 space-y-4">
             {loading && <p className="text-sm text-muted-foreground">Loading push preview…</p>}
 
-            {!loading && error && (
-              <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-                {error}
-              </div>
-            )}
-
             {!loading && !error && preview && preview.outgoingCommits.length === 0 && (
               <p className="text-sm text-muted-foreground">Nothing to push.</p>
             )}
@@ -122,6 +117,8 @@ export function PushPreviewDialog({ projectId, open, onOpenChange }: PushPreview
                 changedPaths={preview.changedPaths}
               />
             )}
+
+            <GitDialogError message={loading ? null : error} />
 
             <div className="flex justify-end pt-2">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

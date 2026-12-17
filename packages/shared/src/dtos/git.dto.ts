@@ -17,6 +17,31 @@ export type GitProvider = 'github' | 'gitlab' | 'bitbucket' | 'bitbucket-datacen
 export const GIT_PROVIDERS: readonly GitProvider[] = ['github', 'gitlab', 'bitbucket', 'bitbucket-datacenter'];
 
 /**
+ * Why a provider is limited or unavailable on this server, set by its administrator:
+ * `datacenter_servers_disabled` — users may not name their own Bitbucket Data Center server and no
+ * Data Center host is approved, so the provider cannot be used at all;
+ * `datacenter_approved_servers_only` — users may not name their own server, but some approved host
+ * may be one, so the provider works for those servers only.
+ */
+export type GitProviderAvailabilityReason = 'datacenter_servers_disabled' | 'datacenter_approved_servers_only';
+
+/** One provider as `GET /api/git/providers` offers it. */
+export interface GitProviderAvailabilityDto {
+  /** The provider. */
+  provider: GitProvider;
+  /** Whether a connection to it can work on this server at all. */
+  available: boolean;
+  /** Why it is limited or unavailable, or null when it is offered without restriction. */
+  reason: GitProviderAvailabilityReason | null;
+}
+
+/** `GET /api/git/providers` — every provider, in {@link GIT_PROVIDERS} order. */
+export interface GitProvidersDto {
+  /** One entry per provider. */
+  providers: GitProviderAvailabilityDto[];
+}
+
+/**
  * Providers whose connection may carry the ACCOUNT username alongside the token. Mirrors the
  * domain's `GitProvider.acceptsAccountUsername`: a Bitbucket Data Center personal HTTP access token
  * must be presented with its owner's username (a project/repository token takes none).
@@ -25,12 +50,6 @@ export const GIT_PROVIDERS_ACCEPTING_ACCOUNT_USERNAME: readonly GitProvider[] = 
 
 /** Longest account username a credential may carry — generous for any provider's username or slug. */
 export const GIT_ACCOUNT_USERNAME_MAX_LENGTH = 255;
-
-/**
- * Longest Bitbucket Data Center server base URL a connection may name. Mirrors the domain's
- * `DATA_CENTER_SERVER_URL_MAX_LENGTH`, so the request schema refuses what the domain would.
- */
-export const GIT_SERVER_URL_MAX_LENGTH = 2048;
 
 /** Narrows an arbitrary string to a {@link GitProvider}. */
 export function isGitProvider(value: string): value is GitProvider {
@@ -259,6 +278,8 @@ export interface IgnoredPathsDto {
   paths: string[];
   /** True when the listing was capped, so `paths` is not every ignored path. */
   truncated: boolean;
+  /** How many ignored entries there are in all — `paths.length` unless the listing was capped. */
+  totalCount: number;
 }
 
 /**
@@ -315,7 +336,9 @@ export type GitLiveUpdatesReason =
   | 'provider_unreachable'
   | 'host_not_allowed'
   | 'unsupported_remote'
-  | 'credential_missing';
+  | 'credential_missing'
+  | 'hook_missing'
+  | 'too_many_hooks';
 
 /**
  * How remote changes reach a connected project: pushed to it by a provider webhook (`webhook`, with
@@ -491,6 +514,8 @@ export interface ConflictSummaryDto {
 export interface ConflictListDto {
   /** The awaiting operation these conflicts belong to. */
   operationId: string;
+  /** Which operation paused (`PULL` or `BRANCH_SWITCH`), so its labels are right from the first render. */
+  operationKind: GitOperationKind;
   /** Every conflicting file, in the order they were recorded. */
   files: ConflictSummaryDto[];
 }
@@ -653,4 +678,15 @@ export interface PushPreviewDto {
   readonly outgoingCommits: CommitDto[];
   /** Every path those commits touch. */
   readonly changedPaths: string[];
+}
+
+/**
+ * Body of `POST /projects/:projectId/git/reattach`: the repair offered when a connected project has
+ * no working tree (status answers `409 needs_reattach`).
+ */
+export interface GitReattachResultDto {
+  /** True when a working tree was created; false when one was already there and nothing was done. */
+  reattached: boolean;
+  /** The branch the working tree tracks. */
+  branch: string;
 }

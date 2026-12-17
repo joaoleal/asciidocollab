@@ -9,12 +9,14 @@ const noop = () => undefined;
 const mockImportRepository = jest.fn();
 const mockGetGitOperation = jest.fn();
 const mockListRemoteBranches = jest.fn();
+const mockGetGitProviders = jest.fn();
 
 jest.mock('@/lib/api/git', () => ({
   ...jest.requireActual('@/lib/api/git'),
   importRepository: (...parameters: unknown[]) => mockImportRepository(...parameters),
   getGitOperation: (...parameters: unknown[]) => mockGetGitOperation(...parameters),
   listRemoteBranches: (...parameters: unknown[]) => mockListRemoteBranches(...parameters),
+  getGitProviders: (...parameters: unknown[]) => mockGetGitProviders(...parameters),
 }));
 
 const mockPush = jest.fn();
@@ -44,9 +46,10 @@ function deferred(): { promise: Promise<unknown>; resolve: (value: unknown) => v
   return { promise, resolve, reject };
 }
 
-const providerRadio = (name: RegExp) => screen.getByRole('radio', { name });
+const providerSelect = () => screen.getByRole('combobox', { name: 'Provider' });
+const chooseProvider = (provider: string) => fireEvent.change(providerSelect(), { target: { value: provider } });
 const remoteUrlField = () => screen.getByLabelText(/remote url/i);
-const tokenField = () => screen.getByLabelText(/token/i);
+const tokenField = () => screen.getByLabelText(/^access token$/i);
 const submitButton = () => screen.getByRole('button', { name: /^(Start import|Starting…)$/ });
 
 /** Fills the required fields with a valid GitHub import and returns them for reuse. */
@@ -63,6 +66,7 @@ beforeEach(() => {
   mockGetGitOperation.mockResolvedValue(QUEUED_STATUS);
   // An empty remote by default, so the branch field stays free text unless a test lists branches.
   mockListRemoteBranches.mockResolvedValue({ defaultBranch: null, branches: [] });
+  mockGetGitProviders.mockResolvedValue({ providers: [] });
 });
 
 afterEach(() => {
@@ -72,10 +76,13 @@ afterEach(() => {
 describe('ImportRepositoryDialog form', () => {
   test('defaults to GitHub selected among the four providers', () => {
     renderDialog();
-    expect(providerRadio(/github/i)).toHaveAttribute('aria-checked', 'true');
-    expect(providerRadio(/gitlab/i)).toHaveAttribute('aria-checked', 'false');
-    expect(providerRadio(/bitbucket cloud/i)).toHaveAttribute('aria-checked', 'false');
-    expect(providerRadio(/bitbucket data center/i)).toHaveAttribute('aria-checked', 'false');
+    expect(providerSelect()).toHaveValue('github');
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'GitHub',
+      'GitLab',
+      'Bitbucket Cloud',
+      'Bitbucket Data Center',
+    ]);
   });
 
   test('renders the token field as a password input', () => {
@@ -92,11 +99,18 @@ describe('ImportRepositoryDialog form', () => {
     expect(submitButton()).toBeEnabled();
   });
 
-  test('switching provider selects it and deselects the others', () => {
+  test('switching provider selects it', () => {
     renderDialog();
-    fireEvent.click(providerRadio(/gitlab/i));
-    expect(providerRadio(/gitlab/i)).toHaveAttribute('aria-checked', 'true');
-    expect(providerRadio(/github/i)).toHaveAttribute('aria-checked', 'false');
+    chooseProvider('gitlab');
+    expect(providerSelect()).toHaveValue('gitlab');
+  });
+
+  test('offers a provider this server turned off only as a disabled option saying why', async () => {
+    mockGetGitProviders.mockResolvedValue({
+      providers: [{ provider: 'bitbucket-datacenter', available: false, reason: 'datacenter_servers_disabled' }],
+    });
+    renderDialog();
+    expect(await screen.findByRole('option', { name: 'Bitbucket Data Center (turned off on this server)' })).toBeDisabled();
   });
 });
 
@@ -430,7 +444,7 @@ async function failPolledOperation(errorCode: string | null, state: 'FAILED' | '
 }
 
 describe('ImportRepositoryDialog retry after a failed import', () => {
-  test('returns to the form with the failure above it instead of a dead end', async () => {
+  test('returns to the form with the failure in its error region instead of a dead end', async () => {
     renderDialog();
     fillValidForm();
     fireEvent.click(submitButton());
@@ -444,14 +458,14 @@ describe('ImportRepositoryDialog retry after a failed import', () => {
 
   test('keeps the provider, remote URL and branch that were submitted', async () => {
     renderDialog();
-    fireEvent.click(providerRadio(/gitlab/i));
+    chooseProvider('gitlab');
     fillValidForm();
     fireEvent.change(screen.getByLabelText(/branch/i), { target: { value: 'develop' } });
     fireEvent.click(submitButton());
     await failPolledOperation('repository_unreachable');
 
     await screen.findByRole('alert');
-    expect(providerRadio(/gitlab/i)).toHaveAttribute('aria-checked', 'true');
+    expect(providerSelect()).toHaveValue('gitlab');
     expect(remoteUrlField()).toHaveValue('https://github.com/acme/handbook.git');
     expect(screen.getByLabelText(/branch/i)).toHaveValue('develop');
   });
@@ -575,7 +589,7 @@ describe('ImportRepositoryDialog branch lookup', () => {
     fillValidForm();
     await settleLookup();
 
-    expect(await screen.findByText(/doesn't have access to this repository/i)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/doesn't have access to this repository/i);
     expect(mockImportRepository).not.toHaveBeenCalled();
   });
 
@@ -585,12 +599,12 @@ describe('ImportRepositoryDialog branch lookup', () => {
     fillValidForm();
     await settleLookup();
 
-    expect(await screen.findByText(/no repository was found at this url/i)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/no repository was found at this url/i);
   });
 });
 
 describe('ImportRepositoryDialog token pre-check gate', () => {
-  test('holds Start import while the token check is in flight, and releases it once the check succeeds', async () => {
+  test('keeps Start import enabled while the token check runs, and a click then waits for the answer', async () => {
     const pending = deferred();
     mockListRemoteBranches.mockReturnValue(pending.promise);
     renderDialog();
@@ -598,13 +612,43 @@ describe('ImportRepositoryDialog token pre-check gate', () => {
     await settleLookup();
 
     expect(screen.getByText(/checking the token/i)).toBeInTheDocument();
-    expect(submitButton()).toBeDisabled();
+    expect(submitButton()).toBeEnabled();
+    fireEvent.click(submitButton());
+    await act(async () => {
+      jest.advanceTimersByTime(0);
+    });
+    expect(mockImportRepository).not.toHaveBeenCalled();
 
     await act(async () => {
       pending.resolve({ defaultBranch: 'main', branches: ['main'] });
     });
 
-    expect(submitButton()).toBeEnabled();
+    await waitFor(() => expect(mockImportRepository).toHaveBeenCalledTimes(1));
+  });
+
+  test('a click on Start import right after typing the token is never swallowed', async () => {
+    renderDialog();
+    fillValidForm();
+    fireEvent.blur(tokenField());
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(mockImportRepository).toHaveBeenCalledTimes(1));
+  });
+
+  test('a click that waited for a check which then refused starts nothing and says why', async () => {
+    const pending = deferred();
+    mockListRemoteBranches.mockReturnValue(pending.promise);
+    renderDialog();
+    fillValidForm();
+    fireEvent.click(submitButton());
+
+    await act(async () => {
+      pending.reject(new ApiError(401, 'authentication_failed', 'nope'));
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The token was rejected');
+    expect(mockImportRepository).not.toHaveBeenCalled();
+    expect(submitButton()).toBeDisabled();
   });
 
   test.each([
@@ -626,7 +670,7 @@ describe('ImportRepositoryDialog token pre-check gate', () => {
   test.each([
     ['the remote URL', () => fireEvent.change(remoteUrlField(), { target: { value: 'https://github.com/acme/manual.git' } })],
     ['the token', () => fireEvent.change(tokenField(), { target: { value: 'ghp_corrected_token' } })],
-    ['the provider', () => fireEvent.click(providerRadio(/gitlab/i))],
+    ['the provider', () => chooseProvider('gitlab')],
   ])('re-enables Start import as soon as %s is edited after a refused check', async (_label, edit) => {
     mockListRemoteBranches.mockRejectedValue(new ApiError(401, 'authentication_failed', 'nope'));
     renderDialog();
@@ -642,13 +686,14 @@ describe('ImportRepositoryDialog token pre-check gate', () => {
   test('re-enables Start import as soon as the account username is edited after a refused check', async () => {
     mockListRemoteBranches.mockRejectedValue(new ApiError(401, 'authentication_failed', 'nope'));
     renderDialog();
-    fireEvent.click(providerRadio(/bitbucket data center/i));
+    chooseProvider('bitbucket-datacenter');
     fireEvent.change(remoteUrlField(), { target: { value: 'https://bitbucket.example.com/scm/docs/handbook.git' } });
     fireEvent.change(tokenField(), { target: { value: 'dc_secret' } });
+    fireEvent.change(screen.getByLabelText('Your Bitbucket username'), { target: { value: 'jsmith' } });
     await settleLookup();
     expect(submitButton()).toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText(/account username/i), { target: { value: 'jsmith' } });
+    fireEvent.change(screen.getByLabelText('Your Bitbucket username'), { target: { value: 'jsmith2' } });
 
     expect(submitButton()).toBeEnabled();
   });
@@ -662,7 +707,7 @@ describe('ImportRepositoryDialog token pre-check gate', () => {
 
     expect(submitButton()).toBeDisabled();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(providerRadio(/github/i)).toHaveAttribute('aria-checked', 'true');
+    expect(providerSelect()).toHaveValue('github');
     expect(remoteUrlField()).toHaveValue('https://github.com/acme/handbook.git');
     expect(tokenField()).toHaveValue('ghp_super_secret_token');
     expect(screen.getByLabelText(/branch/i)).toHaveValue('release');
@@ -763,11 +808,11 @@ describe('ImportRepositoryDialog Bitbucket Cloud and Data Center', () => {
   test('imports from Data Center with the username behind a personal token', async () => {
     renderDialog();
     fireEvent.change(remoteUrlField(), { target: { value: DATA_CENTER_URL } });
-    expect(providerRadio(/bitbucket data center/i)).toHaveAttribute('aria-checked', 'true');
+    expect(providerSelect()).toHaveValue('bitbucket-datacenter');
     expect(remoteUrlField()).toHaveAttribute('placeholder', expect.stringContaining('/scm/'));
 
     fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'dc_secret' } });
-    fireEvent.change(screen.getByLabelText(/account username/i), { target: { value: 'jsmith' } });
+    fireEvent.change(screen.getByLabelText('Your Bitbucket username'), { target: { value: 'jsmith' } });
     fireEvent.click(submitButton());
 
     await waitFor(() =>
@@ -776,36 +821,49 @@ describe('ImportRepositoryDialog Bitbucket Cloud and Data Center', () => {
         remoteUrl: DATA_CENTER_URL,
         token: 'dc_secret',
         accountUsername: 'jsmith',
-        serverUrl: 'https://bitbucket.example.com',
         branch: undefined,
       }),
     );
   });
 
-  test('pre-fills the Data Center server URL from the pasted clone URL and sends what the user edits it to', async () => {
+  test('imports from Data Center without a username for a project or repository token', async () => {
     renderDialog();
-    fireEvent.change(remoteUrlField(), {
-      target: { value: 'https://git.corp.example:7990/bitbucket/scm/DOCS/handbook.git' },
-    });
-    const serverField = screen.getByLabelText('Data Center server URL');
-    expect(serverField).toHaveValue('https://git.corp.example:7990/bitbucket');
-
-    fireEvent.change(serverField, { target: { value: 'https://git.corp.example:7990/bitbucket/' } });
+    fireEvent.change(remoteUrlField(), { target: { value: DATA_CENTER_URL } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Project or repository token' }));
     fireEvent.change(tokenField(), { target: { value: 'dc_secret' } });
     fireEvent.click(submitButton());
 
     await waitFor(() =>
-      expect(mockImportRepository).toHaveBeenCalledWith(
-        expect.objectContaining({ serverUrl: 'https://git.corp.example:7990/bitbucket/' }),
-      ),
+      expect(mockImportRepository).toHaveBeenCalledWith({
+        provider: 'bitbucket-datacenter',
+        remoteUrl: DATA_CENTER_URL,
+        token: 'dc_secret',
+        branch: undefined,
+      }),
     );
   });
 
-  test('asks for no server URL for a provider whose server is fixed', () => {
+  test('asks for no server URL: the server is read from the clone URL', () => {
     renderDialog();
-    fireEvent.change(remoteUrlField(), { target: { value: 'https://bitbucket.org/workspace/repo.git' } });
+    fireEvent.change(remoteUrlField(), { target: { value: DATA_CENTER_URL } });
 
-    expect(screen.queryByLabelText('Data Center server URL')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/server url/i)).not.toBeInTheDocument();
+  });
+
+  test('says beside the URL field that a Data Center URL must be a clone URL, and starts nothing', async () => {
+    renderDialog();
+    chooseProvider('bitbucket-datacenter');
+    fireEvent.click(screen.getByRole('radio', { name: 'Project or repository token' }));
+    fireEvent.change(remoteUrlField(), { target: { value: 'https://bitbucket.example.com/projects/DOCS/repos/handbook' } });
+    fireEvent.change(tokenField(), { target: { value: 'dc_secret' } });
+    fireEvent.click(submitButton());
+    await act(async () => {
+      jest.advanceTimersByTime(REMOTE_BRANCH_LOOKUP_DEBOUNCE_MS);
+    });
+
+    expect(remoteUrlField()).toHaveAccessibleDescription(/Bitbucket Data Center clone URL looks like/);
+    expect(mockImportRepository).not.toHaveBeenCalled();
+    expect(mockListRemoteBranches).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -815,6 +873,7 @@ describe('ImportRepositoryDialog Bitbucket Cloud and Data Center', () => {
   ])('explains a Data Center import that failed with %s', async (code, wording) => {
     renderDialog();
     fireEvent.change(remoteUrlField(), { target: { value: DATA_CENTER_URL } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Project or repository token' }));
     fireEvent.change(tokenField(), { target: { value: 'dc_secret' } });
     fireEvent.click(submitButton());
     await waitFor(() => expect(mockGetGitOperation).toHaveBeenCalledTimes(1));
@@ -830,8 +889,8 @@ describe('ImportRepositoryDialog Bitbucket Cloud and Data Center', () => {
   test('imports from Bitbucket Cloud, detected from the URL, without asking for a username', async () => {
     renderDialog();
     fireEvent.change(remoteUrlField(), { target: { value: 'https://bitbucket.org/workspace/repo.git' } });
-    expect(providerRadio(/bitbucket cloud/i)).toHaveAttribute('aria-checked', 'true');
-    expect(screen.queryByLabelText(/account username/i)).not.toBeInTheDocument();
+    expect(providerSelect()).toHaveValue('bitbucket');
+    expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /bitbucket cloud/i })).toHaveAttribute(
       'href',
       'https://support.atlassian.com/bitbucket-cloud/docs/create-an-api-token/',
@@ -852,10 +911,10 @@ describe('ImportRepositoryDialog Bitbucket Cloud and Data Center', () => {
 
   test('keeps a provider the user picked when a URL suggests another', () => {
     renderDialog();
-    fireEvent.click(providerRadio(/gitlab/i));
+    chooseProvider('gitlab');
     fireEvent.change(remoteUrlField(), { target: { value: DATA_CENTER_URL } });
 
-    expect(providerRadio(/gitlab/i)).toHaveAttribute('aria-checked', 'true');
+    expect(providerSelect()).toHaveValue('gitlab');
   });
 
   test('looks the branches up with the selected provider', async () => {

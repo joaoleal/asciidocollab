@@ -127,6 +127,7 @@ export async function gitDiscardRoutes(app: FastifyInstance): Promise<void> {
         return sendGitErrorResponse(reply, result.error, result.path);
       }
 
+      request.server.fileTreeEventBus.emit(projectId.value, { type: 'tree-changed' });
       return reply.status(200).send({ ok: true });
     },
   );

@@ -36,6 +36,7 @@ function buildHarness(options: HarnessOptions = {}) {
     return clientResult;
   });
   const auditSave = jest.fn();
+  const emit = jest.fn();
 
   const app = Fastify();
   app.setErrorHandler(errorHandler);
@@ -49,13 +50,14 @@ function buildHarness(options: HarnessOptions = {}) {
       },
       auditLog: { save: auditSave },
     } as never);
+    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { amendCommit } } as never);
     await app.register(gitAmendRoutes);
     await app.ready();
     return app;
   };
 
-  return { build, amendCommit, auditSave };
+  return { build, amendCommit, auditSave, emit };
 }
 
 function amend(app: FastifyInstance, projectId: string, payload: Record<string, unknown> = {}) {
@@ -63,6 +65,21 @@ function amend(app: FastifyInstance, projectId: string, payload: Record<string, 
 }
 
 describe('POST /projects/:projectId/git/amend', () => {
+  it('tells every client of the project to re-read the git state once it landed, and only then', async () => {
+    const landed = buildHarness();
+    const refused = buildHarness({ clientResult: { ok: false, error: 'GitOperationInProgressError' } });
+
+    const landedApp = await landed.build();
+    await amend(landedApp, PROJECT_ID);
+    const refusedApp = await refused.build();
+    await amend(refusedApp, PROJECT_ID);
+
+    expect(landed.emit.mock.calls).toEqual([[PROJECT_ID, { type: 'git-state-changed' }]]);
+    expect(refused.emit).not.toHaveBeenCalled();
+    await landedApp.close();
+    await refusedApp.close();
+  });
+
   it('returns 200 with the amended commit, stamping authorUserId from the actor', async () => {
     const { build, amendCommit } = buildHarness();
     const app = await build();
@@ -156,6 +173,7 @@ describe('POST /projects/:projectId/git/amend', () => {
       projectMember: { findByCompositeKey: jest.fn(async () => ({ role: { value: 'editor' } })) },
       auditLog: { save: auditSave },
     } as never);
+    app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { amendCommit } } as never);
     await app.register(gitAmendRoutes);
     await app.ready();

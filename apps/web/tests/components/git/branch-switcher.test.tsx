@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { BranchSwitcher, describeBranchFailure } from '@/components/git/branch-switcher';
 import { BranchSwitchDialog, describeCheckoutFailure } from '@/components/git/branch-switch-dialog';
 import { ApiError } from '@/lib/api/transport';
@@ -362,8 +362,25 @@ describe('BranchSwitchDialog accessibility', () => {
     const describedById = dialog.getAttribute('aria-describedby');
     expect(describedById).toBeTruthy();
     const description = document.querySelector(`#${describedById}`);
-    expect(description).toHaveTextContent(/every document open for live editing changes to its content on dev, live/i);
-    expect(description).toHaveTextContent(/Undo, offered right after the switch/i);
+    expect(description).toHaveTextContent(/open documents switch for everyone/i);
+    expect(description).toHaveTextContent(/sees dev's version right away/i);
+    expect(description).toHaveTextContent(/you can undo this/i);
+  });
+
+  test('says each consequence as a short point with a plain title, not one dense paragraph', () => {
+    renderConfirmDialog({ branchName: 'dev', codes: ['uncommitted_changes', 'open_files_need_confirm'] });
+
+    const points = within(screen.getByRole('list', { name: 'What happens when you switch' })).getAllByRole('listitem');
+    expect(points.map((point) => point.querySelector('strong')?.textContent)).toEqual([
+      'Your uncommitted changes come with you.',
+      'Open documents switch for everyone.',
+      'You can undo this.',
+    ]);
+    for (const point of points) {
+      // One title sentence plus at most two short detail sentences.
+      expect((point.textContent ?? '').split(/(?<=\.)\s/).length).toBeLessThanOrEqual(3);
+    }
+    expect(screen.getByRole('heading')).toHaveTextContent('Switch to dev?');
   });
 
   test('the open-files warning names each open document and who has it open', () => {
@@ -378,7 +395,8 @@ describe('BranchSwitchDialog accessibility', () => {
         openDocuments={{ loading: false, documents: [{ path: 'intro.adoc', openBy: ['you', 'Alice'] }] }}
       />,
     );
-    expect(screen.getByRole('listitem')).toHaveTextContent('intro.adoc— open by you and Alice');
+    const documents = screen.getByRole('list', { name: 'Documents open for live editing' });
+    expect(within(documents).getByRole('listitem')).toHaveTextContent('intro.adoc— open by you and Alice');
   });
 
   test('the uncommitted-changes warning does not list open documents', () => {
@@ -393,7 +411,7 @@ describe('BranchSwitchDialog accessibility', () => {
         openDocuments={{ loading: false, documents: [{ path: 'intro.adoc', openBy: ['Alice'] }] }}
       />,
     );
-    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Documents open for live editing' })).not.toBeInTheDocument();
   });
 
   test('renders a real Dialog.Description for the uncommitted-changes warning', () => {
@@ -402,19 +420,20 @@ describe('BranchSwitchDialog accessibility', () => {
     const describedById = dialog.getAttribute('aria-describedby');
     expect(describedById).toBeTruthy();
     const description = document.querySelector(`#${describedById}`);
-    expect(description).toHaveTextContent(/uncommitted local changes/i);
-    expect(description).toHaveTextContent(/shelved, pinned to an undo point and reapplied on dev/i);
+    expect(description).toHaveTextContent(/your uncommitted changes come with you/i);
+    expect(description).toHaveTextContent(/saved first, so nothing is lost/i);
+    expect(description).toHaveTextContent(/if one clashes with dev, you choose what to keep, file by file/i);
   });
 
   test('one warning covers both open files and uncommitted changes when both need confirming', () => {
     renderConfirmDialog({ branchName: 'dev', codes: ['uncommitted_changes', 'open_files_need_confirm'] });
     const dialog = screen.getByRole('dialog');
     const description = document.querySelector(`#${dialog.getAttribute('aria-describedby')}`);
-    expect(description).toHaveTextContent(/uncommitted local changes/i);
-    expect(description).toHaveTextContent(/shelved, pinned to an undo point and reapplied on dev/i);
-    expect(description).toHaveTextContent(/every document open for live editing changes to its content on dev, live/i);
-    expect(description).toHaveTextContent(/Undo, offered right after the switch/i);
-    expect(screen.getByRole('heading')).toHaveTextContent(/open files and uncommitted changes/i);
+    expect(description).toHaveTextContent(/your uncommitted changes come with you/i);
+    expect(description).toHaveTextContent(/saved first, so nothing is lost/i);
+    expect(description).toHaveTextContent(/open documents switch for everyone/i);
+    expect(description).toHaveTextContent(/you can undo this/i);
+    expect(screen.getByRole('heading')).toHaveTextContent('Switch to dev?');
   });
 
   test('stays open on Escape', () => {
@@ -527,7 +546,10 @@ describe('BranchSwitchDialog confirmation', () => {
     expect(alert).toHaveTextContent(/uncommitted local changes/i);
     expect(alert).not.toHaveTextContent("Couldn't switch branches.");
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
-    expect(screen.getByRole('heading')).toHaveTextContent(/open files and uncommitted changes/i);
+    // The warning widens: its points now cover the uncommitted changes as well as the open files.
+    const points = screen.getByRole('list', { name: 'What happens when you switch' });
+    expect(points).toHaveTextContent('Your uncommitted changes come with you.');
+    expect(points).toHaveTextContent('Open documents switch for everyone.');
 
     fireEvent.click(confirmButton());
     await waitFor(() =>

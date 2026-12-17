@@ -75,7 +75,6 @@ describe('ListRemoteBranchesUseCase', () => {
       remoteUrl,
       token: TOKEN,
       accountUsername: ' jsmith ',
-      serverUrl: 'https://bitbucket.example.com:7990/bitbucket',
     });
 
     expect(result.success).toBe(true);
@@ -97,7 +96,7 @@ describe('ListRemoteBranchesUseCase', () => {
   it.each([
     ['an unknown provider', { provider: 'gitea' }],
     ['an account username with a line break', { provider: 'bitbucket-datacenter', accountUsername: 'a\nb' }],
-    ['a Data Center remote with no server URL', { provider: 'bitbucket-datacenter', remoteUrl: 'https://bb.corp/scm/P/r.git' }],
+    ['a Data Center remote that is not an /scm/ clone URL', { provider: 'bitbucket-datacenter', remoteUrl: 'https://bb.corp/projects/P/repos/r' }],
   ])('refuses %s without contacting the remote', async (_label, overrides) => {
     const runner = new InMemoryGitCommandRunner();
     const useCase = new ListRemoteBranchesUseCase(runner);

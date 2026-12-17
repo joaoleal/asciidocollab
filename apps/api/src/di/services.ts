@@ -15,6 +15,7 @@ import {
   InMemoryActiveCloneRegistry,
   PrismaGitCredentialStore,
   PrismaRepositoryWebhookRepository,
+  PrismaPendingWebhookDeregistrationRepository,
   createWebhookProviderAdapterRegistry,
 } from '@asciidocollab/infrastructure';
 import type { EmailSender } from '@asciidocollab/domain';
@@ -101,6 +102,13 @@ export function createServices(input: CreateServicesInput): AppContainer['servic
     ? new PrismaRepositoryWebhookRepository(prisma.gitRepositoryWebhook, gitCredentialEncryption)
     : undefined;
 
+  // A deleted project's provider hook is deleted by the git-worker (the one process that may call a
+  // provider). This process only copies what that needs — still encrypted — before the deletion
+  // cascades it away; it never decrypts it.
+  const pendingWebhookDeregistrations = prisma
+    ? new PrismaPendingWebhookDeregistrationRepository(prisma, gitCredentialEncryption)
+    : undefined;
+
   const webhookProviderAdapters = createWebhookProviderAdapterRegistry();
 
   // Another dedicated instance, keyed with git.oauth.stateEncryptionKey — encrypts/decrypts the
@@ -160,6 +168,7 @@ export function createServices(input: CreateServicesInput): AppContainer['servic
     gitCredentialStore,
     gitOAuthStateEncryption,
     repositoryWebhookRepository,
+    pendingWebhookDeregistrations,
     webhookProviderAdapters,
   };
 }

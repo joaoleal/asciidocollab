@@ -28,6 +28,7 @@ import type { GitOperation } from '../../../src/entities/git-operation';
 import type { GitOperationTransitionTarget } from '../../../src/ports/git/git-operation-repository';
 import { IllegalGitOperationTransitionError } from '../../../src/errors/git/illegal-git-operation-transition';
 import type { Result } from '../../../src/types/result';
+import { COMMIT_AUTHOR, seedCommitAuthor } from './commit-author-fixture';
 
 /** Stage store whose captured-stage reads always fail, standing in for an unreadable blob store. */
 class UnreadableStagesStore extends InMemoryConflictStageStore {
@@ -92,6 +93,7 @@ interface Harness {
 }
 
 interface HarnessOptions {
+  author?: Parameters<typeof seedCommitAuthor>[1];
   role?: string | null;
   connected?: boolean;
   kind?: 'PULL' | 'BRANCH_SWITCH';
@@ -117,6 +119,7 @@ interface HarnessOptions {
 
 async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
   const {
+    author = {},
     role = 'editor',
     connected = true,
     kind = 'PULL',
@@ -189,6 +192,8 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
     }
   }
 
+  const { userRepo, editorPreferencesRepo } = await seedCommitAuthor(ACTOR_ID, author);
+
   const useCase = new CompleteMergeUseCase(
     memberRepo,
     auditRepo,
@@ -197,6 +202,8 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
     commandRunner,
     conflictStageStore,
     reconciler,
+    userRepo,
+    editorPreferencesRepo,
   );
 
   return {
@@ -234,13 +241,14 @@ describe('CompleteMergeUseCase', () => {
     const call = harness.commandRunner.resolveMergeCalls[0];
     expect(call.input.branch).toBe(CURRENT_BRANCH);
     expect(call.input.operationId).toBe(harness.operationId);
+    expect(call.input.author).toEqual(COMMIT_AUTHOR);
     const sortedResolutions = call.input.resolutions.toSorted((a, b) => a.path.localeCompare(b.path));
     expect(sortedResolutions).toEqual([
       { path: CONFLICT_PATH, resolution: 'ours' },
       { path: OTHER_PATH, resolution: 'theirs' },
     ]);
 
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, RESOLVED_CHANGES);
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, RESOLVED_CHANGES, 'conflict-resolution');
 
     const operation = await harness.gitOperationRepo.findById(harness.operationId);
     expect(operation?.state).toBe('SUCCEEDED');
@@ -589,5 +597,16 @@ describe('CompleteMergeUseCase', () => {
     for (const change of changes) {
       expect(change.type === 'modified' && change.mimeType).toBe('application/octet-stream');
     }
+  });
+
+  test('keeps the conflict open for another try when the completing user cannot be found', async () => {
+    const harness = await buildHarness({ author: { known: false } });
+
+    const result = await harness.useCase.execute(completeInput());
+
+    expect(!result.success && result.error).toBeInstanceOf(GitCommandFailedError);
+    expect(harness.commandRunner.resolveMergeCalls).toHaveLength(0);
+    const operation = await harness.gitOperationRepo.findById(harness.operationId);
+    expect(operation?.state).toBe('AWAITING_CONFLICT');
   });
 });

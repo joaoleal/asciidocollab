@@ -93,6 +93,7 @@ function buildHarness(options: HarnessOptions = {}) {
     const app = Fastify();
     app.setErrorHandler(errorHandler);
     await app.register(rateLimit, { global: false });
+    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn() });
     app.decorate('config', { git: { rateLimitMax: 20, rateLimitWindow: 60_000 } } as never);
     app.decorate('repos', {
       projectMember: {
@@ -166,7 +167,7 @@ describe('POST /projects/:projectId/git/initialize', () => {
     await app.close();
   });
 
-  it('initializes onto a self-hosted Bitbucket Data Center server, storing the account username with the token', async () => {
+  it('initializes onto a self-hosted Bitbucket Data Center server, storing the account username and the server derived from the clone URL', async () => {
     const { build, savedGitRepositories, savedCredentials } = buildHarness();
     const app = await build();
     const remoteUrl = 'https://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git';
@@ -176,7 +177,6 @@ describe('POST /projects/:projectId/git/initialize', () => {
       remoteUrl,
       token: VALID_BODY.token,
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.example.com:7990/bitbucket',
     });
 
     expect(response.statusCode).toBe(202);
@@ -191,20 +191,17 @@ describe('POST /projects/:projectId/git/initialize', () => {
   });
 
   it.each([
-    ['no server URL', {}],
-    ['a server URL the repository is not under', { serverUrl: 'https://bitbucket.example.com:7990/other' }],
-    ['a server URL that is not text', { serverUrl: { host: 'bitbucket.example.com' } }],
-    ['a server URL that is not a URL', { serverUrl: 'bitbucket.example.com' }],
-  ])('answers 400 for a Data Center initialize with %s, before anything is written', async (_label, extra) => {
+    ['a clone URL with no /scm/ segment', 'https://bitbucket.example.com/projects/DOCS/repos/handbook'],
+    ['a plain-HTTP clone URL', 'http://bitbucket.example.com/scm/DOCS/handbook.git'],
+  ])('answers 400 for a Data Center initialize with %s, before anything is written', async (_label, remoteUrl) => {
     const { build, save, credentialSave, enqueue } = buildHarness();
     const app = await build();
 
     const response = await initialize(app, PROJECT_ID, {
       provider: 'bitbucket-datacenter',
-      remoteUrl: 'https://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git',
+      remoteUrl,
       token: VALID_BODY.token,
       accountUsername: 'jsmith',
-      ...extra,
     });
 
     expect(response.statusCode).toBe(400);

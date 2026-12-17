@@ -224,7 +224,7 @@ describe('SwitchBranchUseCase', () => {
 
     // The reconciler received the checkout's own change-set.
     expect(harness.reconciler.apply).toHaveBeenCalledTimes(1);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, SWITCH_CHANGES);
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, SWITCH_CHANGES, 'branch-switch');
 
     // The row is refreshed: current branch is now the target, UP_TO_DATE, remote head cleared,
     // lastSyncAt untouched (a local switch is not a remote sync).

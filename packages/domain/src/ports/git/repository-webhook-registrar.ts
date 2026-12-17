@@ -9,7 +9,7 @@ import type { RepositoryWebhookFailureReason } from '../../types/repository-webh
  */
 export type WebhookProviderFailureReason = Exclude<
   RepositoryWebhookFailureReason,
-  'webhooks_disabled' | 'credential_missing'
+  'webhooks_disabled' | 'credential_missing' | 'hook_missing'
 >;
 
 /** The decrypted credential a registrar authenticates to the provider's API with. Never logged. */
@@ -48,6 +48,32 @@ export interface WebhookDeregistrationRequest {
   readonly credential: WebhookProviderCredential;
 }
 
+/** Everything a registrar needs to find the hooks already delivering to one callback URL. */
+export interface WebhookLookupRequest {
+  /** The repository's remote URL. */
+  readonly remoteUrl: string;
+  /** The delivery URL to match exactly against each hook's configured URL. */
+  readonly callbackUrl: string;
+  /** The credential to authenticate the API call with. */
+  readonly credential: WebhookProviderCredential;
+}
+
+/** Everything a registrar needs to check that one hook still exists. */
+export type WebhookVerificationRequest = WebhookDeregistrationRequest;
+
+/**
+ * The hooks found delivering to a callback URL (possibly none), or why the provider could not be
+ * asked. Only the first page of the repository's hooks is read, at the provider's largest page size.
+ */
+export type WebhookLookupOutcome =
+  | { readonly ok: true; readonly providerHookIds: readonly string[] }
+  | { readonly ok: false; readonly reason: WebhookProviderFailureReason };
+
+/** Whether the provider still has a hook, or why it could not be asked. */
+export type WebhookVerificationOutcome =
+  | { readonly ok: true; readonly exists: boolean }
+  | { readonly ok: false; readonly reason: WebhookProviderFailureReason };
+
 /** The outcome of a registration: the provider's hook id, or why there is none. */
 export type WebhookRegistrationOutcome =
   | { readonly ok: true; readonly providerHookId: string }
@@ -80,6 +106,24 @@ export interface RepositoryWebhookRegistrar {
    * @returns Success (including a hook already gone), or why it could not be deleted.
    */
   deregister(request: WebhookDeregistrationRequest): Promise<WebhookDeregistrationOutcome>;
+
+  /**
+   * Lists the repository's hooks whose delivery URL is exactly the callback URL — how a registration
+   * adopts a hook an earlier attempt created but never recorded (a crash between the provider call
+   * and the save), and how a deleted project's hooks are found without their ids.
+   *
+   * @param request - Which callback URL to look for, and with which credential.
+   * @returns The matching hooks' ids, or why the provider could not be asked.
+   */
+  findHooks(request: WebhookLookupRequest): Promise<WebhookLookupOutcome>;
+
+  /**
+   * Asks the provider whether a registered hook still exists.
+   *
+   * @param request - Which hook to look up, and with which credential.
+   * @returns Whether it exists (a 404 means it does not), or why the provider could not be asked.
+   */
+  verify(request: WebhookVerificationRequest): Promise<WebhookVerificationOutcome>;
 }
 
 /**

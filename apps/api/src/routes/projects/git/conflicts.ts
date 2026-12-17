@@ -14,6 +14,7 @@ import { sendGitErrorResponse, sendGitWorkerUnavailableResponse } from '../../..
 export function toConflictListDto(data: GitWorkerConflictListData): ConflictListDto {
   return {
     operationId: data.operationId,
+    operationKind: data.operationKind,
     files: data.files.map((file) => ({ path: file.path, isBinary: file.isBinary, resolved: file.resolved })),
   };
 }

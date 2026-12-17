@@ -17,6 +17,7 @@ import type {
   GitOperationRepository,
   GitCredentialStore,
   RepositoryWebhookRepository,
+  PendingWebhookDeregistrationRepository,
   WebhookProviderAdapterRegistry,
   TemplateRepository,
   AssetRepository,
@@ -61,6 +62,7 @@ import { createServices } from './di/services';
 import { registerPlugins } from './di/plugins';
 import { registerRoutes } from './di/routes';
 import { createInternalServer } from './internal-server';
+import { createShutdown } from './lib/graceful-shutdown';
 import { provisionDemoProject } from './bootstrap/demo-project';
 
 /** Dependency container passed to `buildServer` to wire repositories and services. */
@@ -180,6 +182,11 @@ export interface AppContainer {
      * when no Prisma client is configured.
      */
     repositoryWebhookRepository: RepositoryWebhookRepository | undefined;
+    /**
+     * Records a deleted project's provider webhook for the git-worker to delete, before the deletion
+     * cascades away the rows that deletion needs. Undefined when no Prisma client is configured.
+     */
+    pendingWebhookDeregistrations: PendingWebhookDeregistrationRepository | undefined;
     /** Per-provider signature verification and payload parsing for inbound webhook deliveries. */
     webhookProviderAdapters: WebhookProviderAdapterRegistry;
   };
@@ -305,9 +312,12 @@ async function start() {
     host: appConfig.collab.internalHost,
   });
 
-  const shutdown = async () => {
-    await internalServer.close();
-  };
+  const shutdown = createShutdown({
+    servers: [app, internalServer],
+    disconnect: () => prisma.$disconnect(),
+    logger: app.log,
+    exit: (code) => process.exit(code),
+  });
 
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
@@ -378,6 +388,7 @@ declare module 'fastify' {
       gitCredentialStore: GitCredentialStore | undefined;
       gitOAuthStateEncryption: SessionEncryption;
       repositoryWebhookRepository: RepositoryWebhookRepository | undefined;
+      pendingWebhookDeregistrations: PendingWebhookDeregistrationRepository | undefined;
       webhookProviderAdapters: WebhookProviderAdapterRegistry;
     };
   }

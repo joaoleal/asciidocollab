@@ -10,10 +10,13 @@ import {
   RepositoryWebhookId,
   type RepositoryWebhookRegistrar,
   type WebhookDeregistrationOutcome,
+  type WebhookLookupOutcome,
   type WebhookRegistrationOutcome,
+  type WebhookVerificationOutcome,
   type WebhookRegistrationRequest,
 } from '@asciidocollab/domain';
 import { createWebhookReconciler } from '../../src/webhooks/webhook-reconciler.js';
+import { createWebhookCleanup } from '../../src/webhooks/webhook-cleanup.js';
 import { createDeregisterWebhookOpFunction, withWebhookRearmedOnRotation } from '../../src/webhooks/webhook-op-functions.js';
 import { InMemoryRepositoryWebhookRepository } from '../helpers/in-memory-repository-webhook-repository.js';
 import { InMemoryGitRepositoryRepository } from '../helpers/in-memory-git-repository-repository.js';
@@ -40,6 +43,12 @@ class RecordingRegistrar implements RepositoryWebhookRegistrar {
   async deregister(request: { providerHookId: string }): Promise<WebhookDeregistrationOutcome> {
     this.deregistrations.push(request.providerHookId);
     return { ok: true };
+  }
+  async findHooks(): Promise<WebhookLookupOutcome> {
+    return { ok: true, providerHookIds: [] };
+  }
+  async verify(): Promise<WebhookVerificationOutcome> {
+    return { ok: true, exists: true };
   }
 }
 
@@ -190,5 +199,24 @@ describe('re-arming a failed webhook after a credential rotation', () => {
     await rotate(request);
 
     expect(await webhooks.findByProjectId(PROJECT_ID)).toBe(active);
+  });
+});
+
+describe('deleted-project webhook cleanup', () => {
+  it('runs the pending-deregistration sweep at the current time', async () => {
+    const at: Date[] = [];
+    const cleanup = createWebhookCleanup({
+      sweep: {
+        async execute(now) {
+          at.push(now);
+          return { success: true, value: { deleted: 0, postponed: 0, dropped: 0 } };
+        },
+      },
+      now: () => AT,
+    });
+
+    await cleanup.sweep();
+
+    expect(at).toEqual([AT]);
   });
 });

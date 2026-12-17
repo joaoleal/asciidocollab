@@ -14,6 +14,7 @@ import { ProjectName } from '../../../src/value-objects/project/project-name';
 import { Role } from '../../../src/value-objects/identity/role';
 import { PermissionDeniedError } from '../../../src/errors/common/permission-denied';
 import { ProjectNotFoundError } from '../../../src/errors/project/project-not-found';
+import { InMemoryPendingWebhookDeregistrationRepository } from '../../ports/git/in-memory-pending-webhook-deregistration-repository';
 
 describe('DeleteProjectUseCase', () => {
   let projectRepo: InMemoryProjectRepository;
@@ -139,5 +140,63 @@ describe('DeleteProjectUseCase with storage cleanup', () => {
     await useCase.execute(ownerId, projectId);
     const state = await yjsStateStore.load(projectId, yjsId);
     expect(state).toBeNull();
+  });
+});
+
+const CLEANUP_OWNER_ID = UserId.create('550e8400-e29b-41d4-a716-446655440000');
+const CLEANUP_EDITOR_ID = UserId.create('550e8400-e29b-41d4-a716-446655440001');
+const CLEANUP_PROJECT_ID = ProjectId.create('660e8400-e29b-41d4-a716-446655440001');
+
+/** A deletable project with an owner and an editor, and the use case wired to a cleanup recorder. */
+async function projectWithWebhookCleanup(pending: InMemoryPendingWebhookDeregistrationRepository, now: Date) {
+  const projectRepo = new InMemoryProjectRepository();
+  const projectMemberRepo = new InMemoryProjectMemberRepository();
+  await projectRepo.save(new Project(CLEANUP_PROJECT_ID, ProjectName.create('Connected'), null, [], null));
+  await projectMemberRepo.addMember(new ProjectMember(CLEANUP_PROJECT_ID, CLEANUP_OWNER_ID, Role.create('owner')));
+  await projectMemberRepo.addMember(new ProjectMember(CLEANUP_PROJECT_ID, CLEANUP_EDITOR_ID, Role.create('editor')));
+  const useCase = new DeleteProjectUseCase(
+    projectRepo, projectMemberRepo, new InMemoryAuditLogRepository(), undefined, undefined, undefined, pending, () => now,
+  );
+  return { useCase, projectRepo };
+}
+
+describe('DeleteProjectUseCase provider webhook cleanup', () => {
+  test('records the project webhook for deregistration while the project still exists, before deleting it', async () => {
+    const pending = new InMemoryPendingWebhookDeregistrationRepository();
+    const now = new Date('2026-12-01T10:00:00Z');
+    const { useCase, projectRepo } = await projectWithWebhookCleanup(pending, now);
+    let projectExistedWhenRecorded = false;
+    const recordForProject = pending.recordForProject.bind(pending);
+    pending.recordForProject = async (id, at) => {
+      projectExistedWhenRecorded = (await projectRepo.findById(id)) !== null;
+      return recordForProject(id, at);
+    };
+
+    const result = await useCase.execute(CLEANUP_OWNER_ID, CLEANUP_PROJECT_ID);
+
+    expect(result.success).toBe(true);
+    expect(pending.recordedProjects).toEqual([{ projectId: CLEANUP_PROJECT_ID.value, at: now }]);
+    expect(projectExistedWhenRecorded).toBe(true);
+    expect(await projectRepo.findById(CLEANUP_PROJECT_ID)).toBeNull();
+  });
+
+  test('still deletes the project when recording the webhook for deregistration fails', async () => {
+    const pending = new InMemoryPendingWebhookDeregistrationRepository();
+    pending.failRecording = true;
+    const { useCase, projectRepo } = await projectWithWebhookCleanup(pending, new Date());
+
+    const result = await useCase.execute(CLEANUP_OWNER_ID, CLEANUP_PROJECT_ID);
+
+    expect(result.success).toBe(true);
+    expect(await projectRepo.findById(CLEANUP_PROJECT_ID)).toBeNull();
+  });
+
+  test('records nothing when the caller may not delete the project', async () => {
+    const pending = new InMemoryPendingWebhookDeregistrationRepository();
+    const { useCase } = await projectWithWebhookCleanup(pending, new Date());
+
+    await useCase.execute(CLEANUP_EDITOR_ID, CLEANUP_PROJECT_ID);
+
+    expect(pending.recordedProjects).toEqual([]);
   });
 });

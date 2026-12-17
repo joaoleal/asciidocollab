@@ -12,10 +12,10 @@ import { RemoteHostNotAllowedError as EgressRefusal, isEgressPolicyRefusal } fro
 import { GitProcessError, runGitCommand } from './run-git-command.js';
 
 /**
- * The fixed, non-personal identity attributed to the automated commits the runner records (a
- * pre-merge flush snapshot and any merge commit a non-fast-forward merge produces). A merge carries
- * no triggering author the way a user-initiated commit does, so a stable service identity is used
- * rather than any real person's name/email — flagged for review.
+ * The fixed, non-personal identity of the runner's internal bookkeeping commits: the uncommitted
+ * work it shelves under a private backup ref around a pull or branch switch. Those never reach a
+ * branch. Every commit a member can see in the history — a commit, the initial publish, a merge —
+ * carries that member's identity instead.
  */
 export const SERVICE_COMMIT_IDENTITY = { name: 'AsciiDoc Collab', email: 'noreply@asciidocollab.invalid' } as const;
 
@@ -116,6 +116,23 @@ export function deriveLfsEndpoint(remoteUrl: string): string {
 }
 
 /**
+ * The command-line config that fixes where git-lfs may transfer objects for one remote operation:
+ * the endpoint derived from the remote (see {@link deriveLfsEndpoint}) for downloads AND uploads
+ * (`lfs.pushurl` outranks `lfs.url` for an upload, so both are pinned), with HTTP Basic access on it.
+ * Command-line `-c` outranks every other source git-lfs reads, `.lfsconfig` included, and git-lfs
+ * consults `lfs.url`/`lfs.pushurl` before any `remote.<name>.lfsurl`/`lfspushurl`, so a repository
+ * cannot send a transfer, or the credential that rides with it, anywhere else; pinning the
+ * endpoint's `access` keeps a repository from switching its authentication mode either.
+ *
+ * @param remoteUrl - The remote URL the operation has already been admitted to contact.
+ * @returns The `key=value` entries to pass as {@link GitCommandSpec.config}.
+ */
+export function lfsEndpointConfig(remoteUrl: string): readonly string[] {
+  const endpoint = deriveLfsEndpoint(remoteUrl);
+  return [`lfs.url=${endpoint}`, `lfs.pushurl=${endpoint}`, `lfs.${endpoint}.access=basic`];
+}
+
+/**
  * Extracts `git rev-parse`'s answer from its stdout, discarding the literal `--end-of-options`
  * line it echoes back verbatim as an unrecognized argument.
  *
@@ -135,6 +152,26 @@ export function readRevParseAnswer(stdout: string): string {
     .map((line) => line.trim())
     .find((line) => line.length > 0 && line !== '--end-of-options');
   return answer ?? '';
+}
+
+/**
+ * Names the branch HEAD points at when that branch has no commit yet — the state a project is left
+ * in by connecting it to an empty remote, until its first commit. Such a branch is real (it is what
+ * the first commit and push will create) but nothing that resolves `HEAD` or the branch name as a
+ * revision can see it: `rev-parse HEAD` and `rev-list <branch>` both fail.
+ *
+ * @param cwd - The working tree.
+ * @returns The unborn branch's short name; null when HEAD is detached, its branch has a commit, or
+ *   `cwd` is not a repository.
+ */
+export async function readUnbornBranch(cwd: string): Promise<string | null> {
+  const symbolic = await runGitCommand(cwd, { command: 'symbolic-ref', flags: ['-q', 'HEAD'] }).catch(() => null);
+  const reference = symbolic === null ? '' : readRevParseAnswer(symbolic.stdout);
+  if (!reference.startsWith('refs/heads/')) return null;
+  const resolves = await runGitCommand(cwd, { command: 'rev-parse', flags: ['-q', '--verify'], positionals: [reference] })
+    .then(() => true)
+    .catch(() => false);
+  return resolves ? null : reference.slice('refs/heads/'.length);
 }
 
 /**

@@ -12,6 +12,7 @@ import { useGitAutoRefresh } from '@/hooks/use-git-auto-refresh';
 import { useRemoteRefresh } from '@/hooks/use-remote-refresh';
 import { undoPull, type StartPullResult } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
+import { toChangeEntries } from '@/components/git/pending-changes-model';
 
 interface UseProjectGitOptions {
   projectId: string;
@@ -94,7 +95,14 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   const { statusByFileNodeId, refetch: refetchGitTreeStatus } = useGitTreeStatus(projectId);
   // Branch/sync/last-sync readout for the header's connection status bar. Same not-connected
   // convention as the tree-status hook above: a 404 means `connected:false`, not an error.
-  const { status: gitStatus, connected: gitConnected, refetch: refetchGitStatus } = useGitStatus(projectId);
+  // A connected project whose working tree is missing reads as `needsReattach`, not connected: the
+  // toolbar offers the one-click repair in place of the sync readout.
+  const {
+    status: gitStatus,
+    connected: gitConnected,
+    needsReattach: gitNeedsReattach,
+    refetch: refetchGitStatus,
+  } = useGitStatus(projectId);
 
   // The transient "✓ Pulled — Undo" / "✓ Switched to <branch> — Undo" affordance: set ONLY by a
   // clean pull's or clean branch switch's own success callback below (never by the shared
@@ -172,11 +180,19 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   // A pull refetches the same three git read models a commit does, so its badges/counts/status all
   // move together once it lands. It also dismisses a lingering push error (e.g. a stale
   // `non_fast_forward` "pull first" alert) now that the condition it warned about may be gone.
+  //
+  // It also advances `treeRevision`. A pull, a branch switch, a discard, an undo and a settled
+  // conflict run in the git worker, which writes the project's file nodes directly, so there is no
+  // file-tree event per file. Every client re-reads the tree on the `tree-changed` event the API sends
+  // once such an operation is over; this signal does the same for the tab that started it, right
+  // when it learns of the outcome and even while its event stream is down.
+  const [treeRevision, setTreeRevision] = useState(0);
   const handlePullSucceeded = useCallback(() => {
     refetchGitTreeStatus();
     refetchGitStatus();
     void refetchBehindAhead();
     pushClearReference.current();
+    setTreeRevision((revision) => revision + 1);
   }, [refetchGitTreeStatus, refetchGitStatus, refetchBehindAhead]);
 
   // A pull or branch switch that PAUSES in `AWAITING_CONFLICT` never reaches a success callback, yet
@@ -304,6 +320,13 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   // same way a pull does, so it reuses the same refresh callback — and additionally closes the panel,
   // since there is nothing left to resolve once it succeeds.
   const [conflictPanelOpen, setConflictPanelOpen] = useState(false);
+  // Collaboration-facing "git activity" signal: lets a member notice that ANOTHER member's (or the
+  // system's) whole-project git operation is running, purely from polling the same `GitOperation`
+  // row the progress read uses — no separate awareness channel. Its kind words the conflict panel
+  // only until the conflict list arrives, which names the paused operation itself (see `useConflicts`).
+  const { activeOperation: activeGitOperation } = useGitActivity(projectId, gitConnected);
+  const activeKind = activeGitOperation?.kind;
+  const branchName = gitStatus?.branch;
   const clearPullMessage = pullInternal.clearMessage;
   const clearSwitchMessage = branchesInternal.clearSwitchMessage;
   const handleConflictsResolved = useCallback(() => {
@@ -321,7 +344,13 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   // here unconditionally, it must not fetch until the panel is actually shown — and it must reload
   // on every re-open, since the editor usually mounts against a healthy repository (`getConflicts`
   // 404s, the list settles empty) long before the pull that pauses on conflicts even starts.
-  const conflicts = useConflicts(projectId, handleConflictsResolved, { enabled: conflictPanelOpen });
+  const conflicts = useConflicts(projectId, handleConflictsResolved, {
+    enabled: conflictPanelOpen,
+    operationKind: activeKind,
+    branch: branchName,
+  });
+  // A paused branch switch is never called a pull: one object serves the panel and its hook.
+  const conflictLabels = conflicts.labels;
 
   // Undoes the last clean pull/switch via the SAME route the conflict panel's Undo uses
   // (`POST .../git/undo-pull`) — that route already covers both "abandon a paused pull/switch" AND
@@ -387,17 +416,29 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
       ),
     [gitStatus],
   );
+  // The same changes as the discard dialog lists them: one entry per change, with its kind.
+  const discardableEntries = useMemo(
+    () => (gitStatus ? toChangeEntries({ ...gitStatus, staged: [], conflicted: [] }) : []),
+    [gitStatus],
+  );
 
-  // Collaboration-facing "git activity" signal: lets a member notice that ANOTHER member's (or the
-  // system's) whole-project git operation is running, purely from polling the same `GitOperation`
-  // row the progress read uses — no separate awareness channel.
-  const { activeOperation: activeGitOperation } = useGitActivity(projectId, gitConnected);
+  // Re-attaching gives the project a working tree again: every git read model changes with it.
+  const refetchBranches = branches.refetch;
+  const handleReattached = useCallback(() => {
+    void refetchGitStatus();
+    refetchGitTreeStatus();
+    void refetchBehindAhead();
+    void refetchBranches();
+  }, [refetchGitStatus, refetchGitTreeStatus, refetchBehindAhead, refetchBranches]);
 
   return {
+    projectId,
     statusByFileNodeId,
     refetchGitTreeStatus,
     gitStatus,
     gitConnected,
+    gitNeedsReattach,
+    handleReattached,
     refetchGitStatus,
     commitDialogOpen: commitDialogOpenState,
     setCommitDialogOpen,
@@ -405,6 +446,7 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
     refetchBehindAhead,
     remoteRefresh,
     handlePullSucceeded,
+    treeRevision,
     pull,
     canPull,
     pushPreviewOpen,
@@ -426,6 +468,8 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
     discardDialogOpen: discardDialogOpenState,
     setDiscardDialogOpen,
     discardablePaths,
+    discardableEntries,
     activeGitOperation,
+    conflictLabels,
   };
 }

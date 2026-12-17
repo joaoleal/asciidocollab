@@ -13,12 +13,13 @@
  * endpoint to read provider/remoteUrl/tokenHint from after the fact. The connected view therefore
  * shows only a plain connected state plus whatever `useGitStatus` already carries (branch, sync
  * status); a credential rotation's `tokenHint` is shown only once, straight from that call's own
- * response.
+ * response, as a status line under the section once the rotate dialog has closed.
  */
 import { useState } from 'react';
 import { GitBranch, KeyRound, Link2, Unplug } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useGitStatus } from '@/hooks/use-git-status';
+import { ReattachRepositoryNotice } from '@/components/git/reattach-repository-notice';
 import { ConnectOrInitializeDialog } from './repository-connect-dialog';
 import { RotateCredentialDialog } from './repository-rotate-dialog';
 import { DisconnectDialog } from './repository-disconnect-dialog';
@@ -71,19 +72,31 @@ export interface RepositorySectionProperties {
 
 /**
  * The project settings page's "Git Repository" section. Reads {@link useGitStatus} and branches on
- * its `connected` boolean: disconnected offers Connect/Initialize, connected offers Rotate
- * credential/Disconnect (plus whatever branch/sync info `useGitStatus` already carries). Every
+ * its `connected` boolean: disconnected offers Connect/Initialize, a connection whose working tree is
+ * missing offers Re-attach, connected offers Rotate credential/Disconnect (plus whatever branch/sync info `useGitStatus` already carries). Every
  * action reloads that same status afterward so the section re-derives which view to show — no
  * separate poll of the status endpoint is added beyond the one initialize-operation poll.
  */
 export function RepositorySection({ projectId }: RepositorySectionProperties) {
-  const { status, connected, loading, refetch } = useGitStatus(projectId);
+  const { status, connected, loading, needsReattach, refetch } = useGitStatus(projectId);
   const [openDialog, setOpenDialog] = useState<OpenDialog>(null);
+  // The last rotation's confirmation: undefined until one succeeds, then the hint it returned (or null).
+  const [rotatedHint, setRotatedHint] = useState<string | null | undefined>(undefined);
 
   const closeDialog = () => setOpenDialog(null);
 
   if (loading) {
     return <p className="text-sm text-muted-foreground">Loading repository connection…</p>;
+  }
+
+  if (needsReattach) {
+    // Connected, but the working tree is missing: connecting again would be refused as already
+    // connected, so the repair is offered instead.
+    return (
+      <div className="space-y-4">
+        <ReattachRepositoryNotice projectId={projectId} canReattach onReattached={() => void refetch()} />
+      </div>
+    );
   }
 
   if (!connected) {
@@ -145,7 +158,13 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
       <GitLiveUpdatesIndicator projectId={projectId} />
 
       <div className="flex gap-3">
-        <Button variant="outline" onClick={() => setOpenDialog('rotate')}>
+        <Button
+          variant="outline"
+          onClick={() => {
+            setRotatedHint(undefined);
+            setOpenDialog('rotate');
+          }}
+        >
           <KeyRound className="mr-2 h-4 w-4" aria-hidden="true" />
           Rotate credential
         </Button>
@@ -155,14 +174,20 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
         </Button>
       </div>
 
+      {rotatedHint !== undefined && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Credential updated — the new token ends in {rotatedHint ?? 'an unknown value'}.
+        </p>
+      )}
+
       <RotateCredentialDialog
         projectId={projectId}
         provider={status?.provider ?? null}
-        serverUrl={status?.serverUrl ?? null}
         open={openDialog === 'rotate'}
         onOpenChange={(open) => {
           if (!open) closeDialog();
         }}
+        onRotated={setRotatedHint}
       />
       <DisconnectDialog
         projectId={projectId}

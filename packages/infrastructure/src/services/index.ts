@@ -70,6 +70,7 @@ export {
   type GitWorkerBranchListData,
   type GitWorkerRemoteBranchListData,
   type GitWorkerRotateCredentialData,
+  type GitWorkerReattachData,
   type GitWorkerDeregisterWebhookData,
   type GitWorkerDeregisterWebhookInput,
   GIT_WORKER_WEBHOOK_DEREGISTER_PATH,

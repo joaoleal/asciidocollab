@@ -10,6 +10,7 @@ import {
   DisconnectRepositoryUseCase,
   GitOperationRepository,
   GitOperationInProgressError,
+  ProjectNotFoundError,
   GitProvider,
   Role,
   UserRepository,
@@ -163,6 +164,15 @@ describe('PrismaGitOperationRepository', () => {
 
     it('returns null when there is nothing to claim', async () => {
       expect(await repo.claimNextQueued(30_000)).toBeNull();
+    });
+
+    it('reports a project deleted before the operation was queued as not found', async () => {
+      const { owner } = await setupProjectAndUser();
+      const gone = createTestProject();
+
+      await expect(repo.enqueue({ projectId: gone.id, kind: 'FETCH', triggeredByUserId: owner.id })).rejects.toBeInstanceOf(
+        ProjectNotFoundError,
+      );
     });
 
     it('two concurrent claimers never receive the same queued operation (SKIP LOCKED)', async () => {

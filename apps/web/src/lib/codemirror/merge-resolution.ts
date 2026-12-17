@@ -1,10 +1,13 @@
 /**
  * CodeMirror state for the three-pane conflict resolver: the editable RESULT pane tracks every
  * merge hunk's region as the author edits (mapped through each change, so a region keeps pointing at
- * its own text), records which conflicts are settled, and draws the regions plus per-conflict action
- * buttons; the two read-only SIDE panes ("ours" left, "theirs" right) only draw the regions they are
- * handed. All merge rules live in `@/lib/git/three-way-merge`; this module only adapts them to
- * editor state, decorations and transactions.
+ * its own text), records which conflicts are settled, and draws the regions; the two read-only SIDE
+ * panes ("ours" left, "theirs" right) only draw the regions they are handed. Every conflict has its
+ * own colour (a theme token, the same in all three panes and on the connectors between them), and
+ * inside each region the words that differ are marked, not just the lines. All merge rules live in
+ * `@/lib/git/three-way-merge`; this module only adapts them to editor state, decorations and
+ * transactions. The per-conflict actions live outside the editor (the resolver's toolbar and the
+ * connector gutters), so they can carry the app's icons.
  */
 import {
   EditorState,
@@ -16,9 +19,11 @@ import {
   type TransactionSpec,
 } from '@codemirror/state';
 import { invertedEffects } from '@codemirror/commands';
-import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
+import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
+import { createWordDiffMemo, unionWordRanges, type WordDiffMemo, type WordRange } from '@/lib/git/word-diff';
 import {
   hunkReplacement,
+  initialResultText,
   rangeToLineSpan,
   resultHunkStatus,
   sideHunkStatus,
@@ -48,6 +53,25 @@ export interface TrackedHunk {
   to: number;
   /** Whether the region needs no further decision (always true for a non-conflicting change). */
   resolved: boolean;
+  /** The region's text as the merge first produced it, which `reset` restores. */
+  initialText: string;
+  /** 1-based position among the merge's conflicts, or null for a change that merged on its own. */
+  conflictNumber: number | null;
+}
+
+/**
+ * The theme tokens conflicts are coloured with, in turn: conflict 1 takes the first, conflict 2 the
+ * second, and so on, wrapping. Hues the merge does not otherwise use for meaning — never the
+ * destructive red or success green that mark a region unresolved or resolved.
+ */
+export const MERGE_TONES: readonly string[] = ['--syntax-link', '--syntax-keyword', '--syntax-attr', '--syntax-callout'];
+
+/**
+ * @param conflictNumber - A conflict's 1-based number, or null for a change that is not a conflict.
+ * @returns Its index into {@link MERGE_TONES}, or null when it is not a conflict.
+ */
+export function mergeTone(conflictNumber: number | null): number | null {
+  return conflictNumber === null ? null : (conflictNumber - 1) % MERGE_TONES.length;
 }
 
 /** Everything the result pane tracks. */
@@ -57,8 +81,12 @@ interface MergeResultState {
   active: number | null;
 }
 
-/** What a resolver action does to a hunk: take side text, or `ignore` (keep the result as it is). */
-export type ResolverAction = HunkAction | 'ignore';
+/**
+ * What a resolver action does to a hunk: take side text; `mark-resolved` (keep the result's text as
+ * it is and stop counting the conflict); or `reset` (put back the text the merge first produced, and
+ * the conflict's unresolved state).
+ */
+export type ResolverAction = HunkAction | 'mark-resolved' | 'reset';
 
 /** Sets one hunk's resolved flag; dispatched with an action and inverted on undo. */
 const setResolvedEffect = StateEffect.define<{ index: number; resolved: boolean }>();
@@ -112,47 +140,6 @@ const invertResolved = invertedEffects.of((transaction) => {
     });
 });
 
-/** Per-conflict buttons drawn above an unresolved conflict's region in the result pane. */
-class HunkActionsWidget extends WidgetType {
-  constructor(private readonly index: number) {
-    super();
-  }
-
-  override eq(other: HunkActionsWidget): boolean {
-    return other.index === this.index;
-  }
-
-  override toDOM(view: EditorView): HTMLElement {
-    const bar = document.createElement('div');
-    bar.className = 'cm-merge-chunk-actions';
-    bar.setAttribute('role', 'group');
-    bar.setAttribute('aria-label', `Conflict ${this.index + 1} actions`);
-    const actions: Array<[ResolverAction, string, string]> = [
-      ['ours', 'Accept left', 'Replace this conflict with the left version'],
-      ['theirs', 'Accept right', 'Replace this conflict with the right version'],
-      ['ours-then-theirs', 'Left then right', 'Keep both versions, left first'],
-      ['theirs-then-ours', 'Right then left', 'Keep both versions, right first'],
-      ['ignore', 'Ignore', 'Keep the result as it is and mark this conflict resolved'],
-    ];
-    for (const [action, label, title] of actions) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = label;
-      button.title = title;
-      button.addEventListener('mousedown', (event) => event.preventDefault());
-      button.addEventListener('click', () => {
-        view.dispatch(applyHunkAction(view.state, this.index, action));
-      });
-      bar.append(button);
-    }
-    return bar;
-  }
-
-  override ignoreEvent(): boolean {
-    return true;
-  }
-}
-
 /** Line classes for every line a region covers; an empty region marks the line it sits before. */
 function regionLineDecorations(document: Text, range: TextRange, className: string): Range<Decoration>[] {
   const span = rangeToLineSpan(document, range);
@@ -167,49 +154,84 @@ function regionLineDecorations(document: Text, range: TextRange, className: stri
   return ranges;
 }
 
-function buildResultDecorations(state: EditorState): DecorationSet {
+/** The tone class a conflict's lines carry; empty for a change that is not a conflict. */
+function toneClass(tone: number | null): string {
+  return tone === null ? '' : ` cm-merge-tone-${tone}`;
+}
+
+/** Mark decorations for word runs, offset into the document by `base`. */
+function wordDecorations(words: readonly WordRange[], base = 0): Range<Decoration>[] {
+  return words
+    .filter((word) => word.to > word.from)
+    .map((word) =>
+      Decoration.mark({ class: `cm-merge-word cm-merge-word-${word.kind}` }).range(base + word.from, base + word.to),
+    );
+}
+
+/** The words of a result region that differ from either side's text for it. */
+function resultWords(memo: WordDiffMemo, index: number, hunk: TrackedHunk, resultText: string): WordRange[] {
+  return unionWordRanges([
+    memo.diff(`${index}:ours`, hunk.oursText, resultText).b,
+    memo.diff(`${index}:theirs`, hunk.theirsText, resultText).b,
+  ]);
+}
+
+function buildResultDecorations(state: EditorState, memo: WordDiffMemo): DecorationSet {
   const { hunks, active } = state.field(mergeResultField);
   const ranges: Range<Decoration>[] = [];
   for (const [index, hunk] of hunks.entries()) {
     const status = resultHunkStatus(hunk);
-    if (status === 'unresolved') {
-      const lineStart = state.doc.lineAt(hunk.from).from;
-      ranges.push(Decoration.widget({ widget: new HunkActionsWidget(index), block: true, side: -1 }).range(lineStart));
-    }
-    const className = `cm-merge-chunk cm-merge-chunk-${status}${index === active ? ' cm-merge-chunk-active' : ''}`;
+    const className = `cm-merge-chunk cm-merge-chunk-${status}${toneClass(mergeTone(hunk.conflictNumber))}${
+      index === active ? ' cm-merge-chunk-active' : ''
+    }`;
     ranges.push(...regionLineDecorations(state.doc, hunk, className));
+    if (hunk.to > hunk.from) {
+      ranges.push(...wordDecorations(resultWords(memo, index, hunk, state.doc.sliceString(hunk.from, hunk.to)), hunk.from));
+    }
   }
   return Decoration.set(ranges, true);
 }
 
-/** Colors from the app's design tokens, so the resolver follows light/dark like the editor. */
+/** Per-tone colour variables: everything else reads `--merge-tone`, so one class sets a region's hue. */
+const toneVariables = Object.fromEntries(
+  MERGE_TONES.map((token, tone) => [`.cm-merge-tone-${tone}`, { '--merge-tone': `var(${token})` }]),
+);
+
+/**
+ * Colours from the app's design tokens, so the resolver follows light/dark like the editor. A
+ * region's background is its conflict's tone (`--merge-tone`; the info colour for a change that merged
+ * on its own) and its left edge says where it stands: red while undecided, green once resolved.
+ * Marked words take a stronger wash of the same tone; added words are also underlined.
+ */
 const mergeTheme = EditorView.baseTheme({
-  '.cm-merge-chunk-unresolved, .cm-merge-side-conflict': { backgroundColor: 'hsl(var(--destructive) / 0.14)' },
-  '.cm-merge-chunk-resolved, .cm-merge-side-same': { backgroundColor: 'hsl(var(--success) / 0.12)' },
-  '.cm-merge-chunk-merged, .cm-merge-side-differs': { backgroundColor: 'hsl(var(--info) / 0.12)' },
-  '.cm-merge-chunk-empty': { backgroundColor: 'transparent', boxShadow: 'inset 0 2px 0 hsl(var(--info))' },
+  '.cm-merge-chunk, [class*="cm-merge-side-"]': { '--merge-tone': 'var(--info)' },
+  ...toneVariables,
+  '.cm-merge-chunk-merged, .cm-merge-side-same, .cm-merge-side-differs': {
+    backgroundColor: 'hsl(var(--merge-tone) / 0.10)',
+  },
+  '.cm-merge-chunk-unresolved, .cm-merge-side-conflict': {
+    backgroundColor: 'hsl(var(--merge-tone) / 0.16)',
+    boxShadow: 'inset 3px 0 0 hsl(var(--destructive))',
+  },
+  '.cm-merge-chunk-resolved': {
+    backgroundColor: 'hsl(var(--merge-tone) / 0.10)',
+    boxShadow: 'inset 3px 0 0 hsl(var(--success))',
+  },
+  '.cm-merge-chunk-empty': { backgroundColor: 'transparent', boxShadow: 'inset 0 2px 0 hsl(var(--merge-tone))' },
   '.cm-merge-chunk-unresolved.cm-merge-chunk-empty, .cm-merge-side-conflict.cm-merge-chunk-empty': {
     boxShadow: 'inset 0 2px 0 hsl(var(--destructive))',
   },
-  '.cm-merge-chunk-active': { outline: '1px solid hsl(var(--ring))', outlineOffset: '-1px' },
-  '.cm-merge-chunk-actions': {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: '4px',
-    padding: '2px 4px',
-    fontFamily: 'inherit',
-    fontSize: '11px',
-    backgroundColor: 'hsl(var(--destructive) / 0.08)',
+  '.cm-merge-chunk-active': {
+    backgroundColor: 'hsl(var(--merge-tone) / 0.26)',
+    outline: '1px solid hsl(var(--merge-tone))',
+    outlineOffset: '-1px',
   },
-  '.cm-merge-chunk-actions button': {
-    border: '1px solid hsl(var(--border))',
-    borderRadius: '4px',
-    padding: '0 6px',
-    background: 'hsl(var(--background))',
-    color: 'hsl(var(--foreground))',
-    cursor: 'pointer',
-    // The pane wraps long lines; a button label must not wrap with them.
-    whiteSpace: 'nowrap',
+  '.cm-merge-word': { borderRadius: '2px' },
+  '.cm-merge-word-changed': { backgroundColor: 'hsl(var(--merge-tone) / 0.38)' },
+  '.cm-merge-word-added': {
+    backgroundColor: 'hsl(var(--merge-tone) / 0.30)',
+    textDecoration: 'underline 2px hsl(var(--merge-tone))',
+    textUnderlineOffset: '3px',
   },
 });
 
@@ -218,11 +240,15 @@ const mergeTheme = EditorView.baseTheme({
  * The first unresolved conflict (if any) starts active.
  *
  * @param hunks - The hunks of the merge whose `result` text the pane's document starts as.
+ * @param memo - Remembers each region's word diffs, so a keystroke re-diffs only the region it edits.
  * @returns The extension to add to the result pane.
  */
-export function mergeResultExtension(hunks: readonly MergeHunk[]): Extension {
+export function mergeResultExtension(hunks: readonly MergeHunk[], memo: WordDiffMemo = createWordDiffMemo()): Extension {
+  let conflicts = 0;
   const tracked: TrackedHunk[] = hunks.map((hunk) => ({
     kind: hunk.kind,
+    initialText: initialResultText(hunk),
+    conflictNumber: hunk.kind === 'conflict' ? ++conflicts : null,
     ours: hunk.ours,
     theirs: hunk.theirs,
     oursText: hunk.oursText,
@@ -235,7 +261,7 @@ export function mergeResultExtension(hunks: readonly MergeHunk[]): Extension {
   return [
     mergeResultField.init(() => ({ hunks: tracked, active: firstConflict === -1 ? null : firstConflict })),
     invertResolved,
-    EditorView.decorations.compute(['doc', mergeResultField], buildResultDecorations),
+    EditorView.decorations.compute(['doc', mergeResultField], (state) => buildResultDecorations(state, memo)),
     mergeTheme,
   ];
 }
@@ -277,10 +303,12 @@ export function unresolvedConflictCount(state: EditorState): number {
 export function applyHunkAction(state: EditorState, index: number, action: ResolverAction): TransactionSpec {
   const hunk = getMergeHunks(state)[index];
   if (!hunk) return {};
-  const effects = [setResolvedEffect.of({ index, resolved: true }), setActiveHunkEffect.of(index)];
-  if (action === 'ignore') return { effects };
+  const resolved = action !== 'reset' || hunk.kind !== 'conflict';
+  const effects = [setResolvedEffect.of({ index, resolved }), setActiveHunkEffect.of(index)];
+  if (action === 'mark-resolved') return { effects };
+  const insert = action === 'reset' ? hunk.initialText : hunkReplacement(hunk, action);
   return {
-    changes: { from: hunk.from, to: hunk.to, insert: hunkReplacement(hunk, action) },
+    changes: { from: hunk.from, to: hunk.to, insert },
     effects,
     userEvent: 'input.merge',
   };
@@ -296,6 +324,10 @@ export interface SideHunk {
   status: SideHunkStatus;
   /** Whether this is the active hunk. */
   active: boolean;
+  /** The conflict's colour (see {@link mergeTone}), or null for a change that is not a conflict. */
+  tone: number | null;
+  /** The words of the side's text that differ from the result's text there, in side offsets. */
+  words: WordRange[];
 }
 
 /** Which side pane, by the conflict stage it shows. */
@@ -307,18 +339,29 @@ export type MergeSide = 'ours' | 'theirs';
  *
  * @param state - The result pane's state.
  * @param side - Which side pane.
+ * @param memo - Remembers each region's word diff between calls, so only the regions whose result text
+ *   changed are diffed again; pass the same one for every call that feeds one side pane.
  * @returns The regions for {@link setSideHunksEffect}.
  */
-export function sideHunksFor(state: EditorState, side: MergeSide): SideHunk[] {
+export function sideHunksFor(
+  state: EditorState,
+  side: MergeSide,
+  memo: WordDiffMemo = createWordDiffMemo(),
+): SideHunk[] {
   const active = getActiveHunk(state);
   return getMergeHunks(state).map((hunk, index) => {
     const range = side === 'ours' ? hunk.ours : hunk.theirs;
     const sideText = side === 'ours' ? hunk.oursText : hunk.theirsText;
+    const resultText = state.doc.sliceString(hunk.from, hunk.to);
     return {
       from: range.from,
       to: range.to,
-      status: sideHunkStatus(hunk, sideText, state.doc.sliceString(hunk.from, hunk.to)),
+      status: sideHunkStatus(hunk, sideText, resultText),
       active: index === active,
+      tone: mergeTone(hunk.conflictNumber),
+      words: memo
+        .diff(String(index), sideText, resultText)
+        .a.map((word) => ({ ...word, from: word.from + range.from, to: word.to + range.from })),
     };
   });
 }
@@ -336,13 +379,14 @@ const sideHunksField = StateField.define<SideHunk[]>({
 });
 
 function buildSideDecorations(state: EditorState): DecorationSet {
-  const ranges = state.field(sideHunksField).flatMap((hunk) =>
-    regionLineDecorations(
+  const ranges = state.field(sideHunksField).flatMap((hunk) => [
+    ...regionLineDecorations(
       state.doc,
       hunk,
-      `cm-merge-side-${hunk.status}${hunk.active ? ' cm-merge-chunk-active' : ''}`,
+      `cm-merge-side-${hunk.status}${toneClass(hunk.tone)}${hunk.active ? ' cm-merge-chunk-active' : ''}`,
     ),
-  );
+    ...wordDecorations(hunk.words.filter((word) => word.to <= state.doc.length)),
+  ]);
   return Decoration.set(ranges, true);
 }
 

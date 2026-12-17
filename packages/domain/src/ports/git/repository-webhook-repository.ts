@@ -32,6 +32,8 @@ export interface RepositoryWebhookRepository {
    * @param secret - The shared secret to store with it, encrypted by the adapter. When omitted the
    *   stored secret, if any, is kept.
    * @returns Resolves once persisted.
+   * @throws {RepositoryNotConnectedError} When the repository link is gone (disconnected, or its
+   *   project deleted).
    */
   save(webhook: RepositoryWebhook, secret?: string): Promise<void>;
 
@@ -54,6 +56,33 @@ export interface RepositoryWebhookRepository {
    * @returns Resolves once recorded; a webhook deleted meanwhile is left absent.
    */
   recordDelivery(id: RepositoryWebhookId, receivedAt: Date, refreshRequested: boolean): Promise<void>;
+
+  /**
+   * Takes the right to call the provider for this webhook, across every process: a registration
+   * or a verification runs only while holding it, so two workers (or two sweeps) never create two
+   * hooks for one repository. Creates the record (as given) when there is none yet — a concurrent
+   * creation for the same project then loses — and otherwise succeeds only when no unexpired claim
+   * is held. Never waits.
+   *
+   * @param webhook - The webhook to claim; written as is when no record exists yet.
+   * @param until - When the claim lapses if its holder never releases it (it crashed).
+   * @param now - The current time, against which an earlier claim's expiry is compared.
+   * @returns A token naming this claim when it was taken; null when another holder has it.
+   * @throws {RepositoryNotConnectedError} When the repository link is gone (disconnected, or its
+   *   project deleted).
+   */
+  claimRegistration(webhook: RepositoryWebhook, until: Date, now: Date): Promise<string | null>;
+
+  /**
+   * Gives up a claim {@link RepositoryWebhookRepository.claimRegistration} took. A no-op when the
+   * record is gone or the claim has since lapsed and been taken by another holder — a holder only
+   * ever releases its own claim.
+   *
+   * @param id - The claimed webhook.
+   * @param claimToken - The token the claim was taken with.
+   * @returns Resolves once released.
+   */
+  releaseRegistration(id: RepositoryWebhookId, claimToken: string): Promise<void>;
 
   /**
    * Removes a project's webhook record. A no-op when it has none.

@@ -1,20 +1,34 @@
 /**
- * The commit dialog's view of a working tree's pending changes: one entry per path, classified by
- * the kind of change it is relative to the last commit, plus the folder tree and the windowed row
- * list the dialog renders it through. Pure — no React, no I/O — so every rule here is unit-testable
- * and stays linear in the number of changed files.
+ * The model behind every list of project paths the git dialogs show (`FileList`): one entry per
+ * path, optionally classified by its status (a kind of change, ignored, conflicted), plus the folder
+ * tree and the windowed row list it renders through. The commit dialog's pending changes are the
+ * first user; the discard dialog, a commit's changed files and the ignored listing use the same
+ * shapes. Pure — no React, no I/O — so every rule here is unit-testable and stays linear in the
+ * number of paths.
  */
 import type { GitStatusDto, PendingChangeDto } from '@asciidocollab/shared';
 
 /** What a pending path is relative to the last commit. `untracked` is a file git has never seen. */
 export type ChangeKind = 'added' | 'modified' | 'deleted' | 'renamed' | 'copied' | 'untracked';
 
-/** One committable path, as the changes list shows it. */
-export interface ChangeEntry {
-  /** Project-relative path, no leading slash. */
+/** Every status a listed path can carry: a kind of change, or a state outside the commit flow. */
+export type FileStatusKind = ChangeKind | 'ignored' | 'conflicted' | 'resolved';
+
+/**
+ * One path in a file list. A path ending in `/` is a whole folder listed as one entry — an ignored
+ * `node_modules/`, say — shown as a single node that is never expanded into its contents.
+ */
+export interface FileListEntry {
+  /** Project-relative path, no leading slash; a trailing `/` marks a whole-folder entry. */
   path: string;
   /** For a rename or copy, the path it came from. */
   previousPath?: string;
+  /** The status badge to draw; omitted when the list has none to show. */
+  kind?: FileStatusKind;
+}
+
+/** One committable path, as the changes list shows it. */
+export interface ChangeEntry extends FileListEntry {
   /** What the path is relative to the last commit. */
   kind: ChangeKind;
 }
@@ -40,6 +54,17 @@ export const CHANGE_KIND_STYLES: Readonly<Record<ChangeKind, ChangeKindStyle>> =
   renamed: { letter: 'R', label: 'Renamed', className: 'text-[hsl(var(--syntax-keyword))]' },
   copied: { letter: 'C', label: 'Copied', className: 'text-primary' },
   untracked: { letter: 'U', label: 'Untracked', className: 'text-[hsl(var(--info))]' },
+};
+
+/**
+ * Badge letters and colours for every {@link FileStatusKind}: the change kinds, plus ignored, and the
+ * conflict resolver's conflicted and resolved.
+ */
+export const FILE_STATUS_STYLES: Readonly<Record<FileStatusKind, ChangeKindStyle>> = {
+  ...CHANGE_KIND_STYLES,
+  ignored: { letter: 'I', label: 'Ignored', className: 'text-muted-foreground' },
+  conflicted: { letter: '!', label: 'Conflicted', className: 'text-destructive' },
+  resolved: { letter: '✓', label: 'Resolved', className: 'text-[hsl(var(--success))]' },
 };
 
 /** Orders two strings by UTF-16 code unit, the way git itself orders paths. */
@@ -82,20 +107,24 @@ export function toChangeEntries(status: GitStatusDto): ChangeEntry[] {
   return [...byPath.values()].toSorted((left, right) => compareCodeUnits(left.path, right.path));
 }
 
-/** A changed file in the tree. */
-export interface ChangeFileNode {
-  /** Discriminates a file from a folder. */
+/**
+ * A listed entry in the tree — a leaf: a file, or a whole folder listed as one entry (`directory`).
+ */
+export interface ChangeFileNode<Entry extends FileListEntry = ChangeEntry> {
+  /** Discriminates a leaf from a folder that groups other entries. */
   type: 'file';
-  /** The file's own name (last path segment). */
+  /** The entry's own name (last path segment, without a trailing `/`). */
   name: string;
-  /** The file's full project-relative path. */
+  /** The entry's full project-relative path, exactly as listed (a whole folder keeps its `/`). */
   path: string;
-  /** The change itself. */
-  entry: ChangeEntry;
+  /** True for a whole folder listed as one entry: drawn as a folder, never expanded. */
+  directory: boolean;
+  /** The listed entry itself. */
+  entry: Entry;
 }
 
-/** A folder holding changed files, somewhere beneath it. */
-export interface ChangeFolderNode {
+/** A folder holding listed entries, somewhere beneath it. */
+export interface ChangeFolderNode<Entry extends FileListEntry = ChangeEntry> {
   /** Discriminates a folder from a file. */
   type: 'folder';
   /** The folder's own name (last path segment). */
@@ -103,19 +132,25 @@ export interface ChangeFolderNode {
   /** The folder's full project-relative path, no trailing slash. */
   path: string;
   /** Sub-folders first, then files, each alphabetically. */
-  children: ChangeTreeNode[];
-  /** How many changed files sit beneath this folder, at any depth. */
+  children: ChangeTreeNode<Entry>[];
+  /** How many listed entries sit beneath this folder, at any depth. */
   fileCount: number;
 }
 
 /** A node of the changes tree. */
-export type ChangeTreeNode = ChangeFileNode | ChangeFolderNode;
+export type ChangeTreeNode<Entry extends FileListEntry = ChangeEntry> = ChangeFileNode<Entry> | ChangeFolderNode<Entry>;
+
+/** Whether a node draws as a folder: a grouping folder, or a whole folder listed as one entry. */
+function drawsAsFolder(node: ChangeTreeNode<FileListEntry>): boolean {
+  return node.type === 'folder' || node.directory;
+}
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 /** Folders before files; within each, by name as a person would order them (numbers numerically). */
-function compareNodes(left: ChangeTreeNode, right: ChangeTreeNode): number {
-  if (left.type !== right.type) return left.type === 'folder' ? -1 : 1;
+function compareNodes(left: ChangeTreeNode<FileListEntry>, right: ChangeTreeNode<FileListEntry>): number {
+  const leftFolder = drawsAsFolder(left);
+  if (leftFolder !== drawsAsFolder(right)) return leftFolder ? -1 : 1;
   return collator.compare(left.name, right.name);
 }
 
@@ -123,7 +158,7 @@ function compareNodes(left: ChangeTreeNode, right: ChangeTreeNode): number {
  * Orders a level folders-first, then by name, recursively — once, after the tree is complete —
  * filling in every folder's file count on the way.
  */
-function sortTree(nodes: readonly ChangeTreeNode[]): ChangeTreeNode[] {
+function sortTree<Entry extends FileListEntry>(nodes: readonly ChangeTreeNode<Entry>[]): ChangeTreeNode<Entry>[] {
   const sorted = nodes.toSorted(compareNodes);
   for (const node of sorted) {
     if (node.type === 'folder') {
@@ -135,18 +170,22 @@ function sortTree(nodes: readonly ChangeTreeNode[]): ChangeTreeNode[] {
 }
 
 /**
- * Builds the folder tree of the changed files. Each folder is found through a path-keyed map, so
+ * Builds the folder tree of the listed paths. Each folder is found through a path-keyed map, so
  * the build is linear in the total number of path segments rather than quadratic in the entries.
+ * A whole-folder entry (`build/`) becomes one leaf under its parent, drawn as a folder.
  *
- * @param entries - The changed files.
+ * @param entries - The listed paths.
  * @returns The top-level nodes: folders first, then files, each alphabetically.
  */
-export function buildChangeTree(entries: readonly ChangeEntry[]): ChangeTreeNode[] {
-  const roots: ChangeTreeNode[] = [];
-  const folders = new Map<string, ChangeFolderNode>();
+export function buildChangeTree<Entry extends FileListEntry = ChangeEntry>(
+  entries: readonly Entry[],
+): ChangeTreeNode<Entry>[] {
+  const roots: ChangeTreeNode<Entry>[] = [];
+  const folders = new Map<string, ChangeFolderNode<Entry>>();
 
   for (const entry of entries) {
-    const segments = entry.path.split('/');
+    const directory = entry.path.endsWith('/');
+    const segments = (directory ? entry.path.slice(0, -1) : entry.path).split('/');
     let siblings = roots;
     let folderPath = '';
     for (let index = 0; index < segments.length - 1; index += 1) {
@@ -159,16 +198,35 @@ export function buildChangeTree(entries: readonly ChangeEntry[]): ChangeTreeNode
       }
       siblings = folder.children;
     }
-    siblings.push({ type: 'file', name: segments.at(-1) ?? entry.path, path: entry.path, entry });
+    siblings.push({ type: 'file', name: segments.at(-1) ?? entry.path, path: entry.path, directory, entry });
   }
 
   return sortTree(roots);
 }
 
+/**
+ * The entries in the order the folder tree shows them with every folder expanded: depth-first,
+ * folders before files, by name. What "next" means while the list is drawn as a tree.
+ *
+ * @param entries - The listed paths, in any order.
+ * @returns The same entries, reordered.
+ */
+export function treeOrder<Entry extends FileListEntry>(entries: readonly Entry[]): Entry[] {
+  const ordered: Entry[] = [];
+  const walk = (nodes: readonly ChangeTreeNode<Entry>[]) => {
+    for (const node of nodes) {
+      if (node.type === 'folder') walk(node.children);
+      else ordered.push(node.entry);
+    }
+  };
+  walk(buildChangeTree(entries));
+  return ordered;
+}
+
 /** One rendered row of the tree: a node and how deeply it is indented. */
-export interface ChangeTreeRow {
+export interface ChangeTreeRow<Entry extends FileListEntry = ChangeEntry> {
   /** The folder or file on this row. */
-  node: ChangeTreeNode;
+  node: ChangeTreeNode<Entry>;
   /** Nesting depth; top-level nodes are 0. */
   depth: number;
 }
@@ -182,9 +240,12 @@ export interface ChangeTreeRow {
  * @param collapsed - Paths of the folders the user has collapsed.
  * @returns The visible rows, in display order.
  */
-export function visibleRows(tree: readonly ChangeTreeNode[], collapsed: ReadonlySet<string>): ChangeTreeRow[] {
-  const rows: ChangeTreeRow[] = [];
-  const walk = (nodes: readonly ChangeTreeNode[], depth: number) => {
+export function visibleRows<Entry extends FileListEntry>(
+  tree: readonly ChangeTreeNode<Entry>[],
+  collapsed: ReadonlySet<string>,
+): ChangeTreeRow<Entry>[] {
+  const rows: ChangeTreeRow<Entry>[] = [];
+  const walk = (nodes: readonly ChangeTreeNode<Entry>[], depth: number) => {
     for (const node of nodes) {
       rows.push({ node, depth });
       if (node.type === 'folder' && !collapsed.has(node.path)) walk(node.children, depth + 1);
@@ -200,9 +261,9 @@ export function visibleRows(tree: readonly ChangeTreeNode[], collapsed: Readonly
  * @param folder - The folder to collect from.
  * @returns The paths, in tree order.
  */
-export function pathsUnder(folder: ChangeFolderNode): string[] {
+export function pathsUnder<Entry extends FileListEntry>(folder: ChangeFolderNode<Entry>): string[] {
   const paths: string[] = [];
-  const walk = (nodes: readonly ChangeTreeNode[]) => {
+  const walk = (nodes: readonly ChangeTreeNode<Entry>[]) => {
     for (const node of nodes) {
       if (node.type === 'file') paths.push(node.path);
       else walk(node.children);
@@ -223,12 +284,12 @@ export type FolderSelection = 'all' | 'some' | 'none';
  * @param selected - The selected file paths.
  * @returns Selected-file counts keyed by folder path.
  */
-export function selectedCountsByFolder(
-  tree: readonly ChangeTreeNode[],
+export function selectedCountsByFolder<Entry extends FileListEntry>(
+  tree: readonly ChangeTreeNode<Entry>[],
   selected: ReadonlySet<string>,
 ): Map<string, number> {
   const counts = new Map<string, number>();
-  const walk = (nodes: readonly ChangeTreeNode[]): number => {
+  const walk = (nodes: readonly ChangeTreeNode<Entry>[]): number => {
     let total = 0;
     for (const node of nodes) {
       if (node.type === 'file') {
@@ -252,7 +313,7 @@ export function selectedCountsByFolder(
  * @param selected - The selected file paths.
  * @returns `all`, `some`, or `none`.
  */
-export function folderSelection(folder: ChangeFolderNode, selected: ReadonlySet<string>): FolderSelection {
+export function folderSelection<Entry extends FileListEntry>(folder: ChangeFolderNode<Entry>, selected: ReadonlySet<string>): FolderSelection {
   const count = selectedCountsByFolder([folder], selected).get(folder.path) ?? 0;
   return selectionFromCount(count, folder.fileCount);
 }

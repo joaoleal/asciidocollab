@@ -26,6 +26,10 @@ export {
   type RepositoryWebhookRow,
   type RepositoryWebhookRowStore,
 } from './persistence/git/prisma-repository-webhook.repository';
+export {
+  PrismaPendingWebhookDeregistrationRepository,
+  type PendingWebhookDeregistrationStore,
+} from './persistence/git/prisma-pending-webhook-deregistration.repository';
 export { createWebhookProviderAdapterRegistry } from './services/git-webhooks/webhook-provider-adapter-registry';
 export { PrismaCollaborationSessionRepository } from './persistence/project/prisma-collaboration-session-repository';
 export { PrismaProjectRenderConfigRepository } from './persistence/project/prisma-project-render-config.repository';

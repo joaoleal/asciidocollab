@@ -25,6 +25,7 @@ describe('git error codes', () => {
       'remote_address_not_permitted',
       'datacenter_servers_disabled',
       'not_bitbucket_datacenter_server',
+      'needs_reattach',
     ]);
   });
 

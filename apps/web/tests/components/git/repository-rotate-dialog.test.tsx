@@ -27,12 +27,13 @@ function deferred(): { promise: Promise<unknown>; resolve: (value: unknown) => v
   return { promise, resolve, reject };
 }
 
-function renderDialog(provider: GitProvider | null = 'github', serverUrl: string | null = null) {
+function renderDialog(provider: GitProvider | null = 'github') {
   const onOpenChange = jest.fn();
+  const onRotated = jest.fn();
   const view = render(
-    <RotateCredentialDialog projectId={PROJECT_ID} provider={provider} serverUrl={serverUrl} open onOpenChange={onOpenChange} />,
+    <RotateCredentialDialog projectId={PROJECT_ID} provider={provider} open onOpenChange={onOpenChange} onRotated={onRotated} />,
   );
-  return { onOpenChange, unmount: view.unmount, rerender: view.rerender };
+  return { onOpenChange, onRotated, unmount: view.unmount, rerender: view.rerender };
 }
 
 const tokenField = () => screen.getByLabelText(/new access token/i);
@@ -43,25 +44,44 @@ beforeEach(() => {
 });
 
 describe('RotateCredentialDialog submission', () => {
-  test('rotates and shows the returned hint rather than the token', async () => {
-    renderDialog();
+  test('on a verified rotation, closes and hands the returned hint (never the token) to the page', async () => {
+    const { onOpenChange, onRotated } = renderDialog();
     fireEvent.change(tokenField(), { target: { value: 'ghp_new_secret_value' } });
     fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
 
     await waitFor(() =>
       expect(mockRotateGitCredential).toHaveBeenCalledWith(PROJECT_ID, { token: 'ghp_new_secret_value' }),
     );
-    expect(await screen.findByText(/ends in …a1b2/i)).toBeInTheDocument();
-    expect(screen.queryByDisplayValue('ghp_new_secret_value')).not.toBeInTheDocument();
+    await waitFor(() => expect(onRotated).toHaveBeenCalledWith('…a1b2'));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  test('names the hint as unknown when the server returns none', async () => {
+  test('passes on a missing hint as null', async () => {
     mockRotateGitCredential.mockResolvedValue({ tokenHint: null });
-    renderDialog();
+    const { onRotated } = renderDialog();
     fireEvent.change(tokenField(), { target: { value: 'ghp_new_secret_value' } });
     fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
 
-    expect(await screen.findByText(/ends in an unknown value/i)).toBeInTheDocument();
+    await waitFor(() => expect(onRotated).toHaveBeenCalledWith(null));
+  });
+
+  test("names the kind of token the connected provider issues in the token field's placeholder", () => {
+    renderDialog('bitbucket-datacenter');
+    expect(tokenField()).toHaveAttribute('placeholder', 'HTTP access token');
+  });
+
+  test.each<[GitProvider, string]>([
+    ['github', 'Personal access token'],
+    ['gitlab', 'Personal access token'],
+    ['bitbucket', 'API token or access token'],
+  ])('uses the %s token wording', (provider, placeholder) => {
+    renderDialog(provider);
+    expect(tokenField()).toHaveAttribute('placeholder', placeholder);
+  });
+
+  test('uses a neutral placeholder while the provider is unknown', () => {
+    renderDialog(null);
+    expect(tokenField()).toHaveAttribute('placeholder', 'Access token');
   });
 
   test('sends nothing when the form is submitted with an empty token', async () => {
@@ -88,7 +108,7 @@ describe('RotateCredentialDialog submission', () => {
 
   test('keeps the form usable after a refusal so the token can be corrected and resubmitted', async () => {
     mockRotateGitCredential.mockRejectedValueOnce(new ApiError(404, 'repository_not_connected', 'nope'));
-    renderDialog();
+    const { onRotated } = renderDialog();
     fireEvent.change(tokenField(), { target: { value: 'ghp_typo' } });
     fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
     await screen.findByRole('alert');
@@ -98,7 +118,7 @@ describe('RotateCredentialDialog submission', () => {
     fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
 
     await waitFor(() => expect(mockRotateGitCredential).toHaveBeenLastCalledWith(PROJECT_ID, { token: 'ghp_corrected' }));
-    expect(await screen.findByText(/ends in …a1b2/i)).toBeInTheDocument();
+    await waitFor(() => expect(onRotated).toHaveBeenCalledWith('…a1b2'));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
@@ -113,7 +133,6 @@ describe('RotateCredentialDialog submission', () => {
     );
     expect(tokenField()).toHaveValue('ghp_expired_token');
     expect(screen.getByRole('button', { name: /^rotate credential$/i })).toBeEnabled();
-    expect(screen.queryByText(/ends in/i)).not.toBeInTheDocument();
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
@@ -151,10 +170,10 @@ describe('RotateCredentialDialog submission', () => {
 });
 
 describe('RotateCredentialDialog rotations that settle after dismissal', () => {
-  test('a rotation that resolves after dismissal shows no hint', async () => {
+  test('a rotation that resolves after dismissal reports nothing', async () => {
     const pending = deferred();
     mockRotateGitCredential.mockReturnValue(pending.promise);
-    const { unmount } = renderDialog();
+    const { unmount, onRotated } = renderDialog();
     fireEvent.change(tokenField(), { target: { value: 'ghp_new_secret_value' } });
     fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
     await waitFor(() => expect(mockRotateGitCredential).toHaveBeenCalled());
@@ -164,7 +183,7 @@ describe('RotateCredentialDialog rotations that settle after dismissal', () => {
       pending.resolve({ tokenHint: '…a1b2' });
     });
 
-    expect(screen.queryByText(/ends in/i)).not.toBeInTheDocument();
+    expect(onRotated).not.toHaveBeenCalled();
   });
 
   test('a rotation refused after dismissal shows no error', async () => {
@@ -193,34 +212,33 @@ describe('RotateCredentialDialog dismissal', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  test('stays open when Escape is pressed or a pointer goes down outside it', async () => {
+  test('stays open when Escape is pressed or a pointer goes down outside it, keeping what was typed', async () => {
     const { onOpenChange } = renderDialog();
     fireEvent.change(tokenField(), { target: { value: 'ghp_new_secret_value' } });
-    fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
-    expect(await screen.findByText(/ends in …a1b2/i)).toBeInTheDocument();
 
     fireEvent.keyDown(document.body, { key: 'Escape' });
     fireEvent.pointerDown(document.body, { button: 0, ctrlKey: false });
 
-    expect(screen.getByText(/ends in …a1b2/i)).toBeInTheDocument();
+    expect(tokenField()).toHaveValue('ghp_new_secret_value');
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   test('renders nothing while closed', () => {
     render(
-      <RotateCredentialDialog projectId={PROJECT_ID} provider="github" serverUrl={null} open={false} onOpenChange={jest.fn()} />,
+      <RotateCredentialDialog projectId={PROJECT_ID} provider="github" open={false} onOpenChange={jest.fn()} onRotated={jest.fn()} />,
     );
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
 
-describe('RotateCredentialDialog account username', () => {
+describe('RotateCredentialDialog token type', () => {
   test.each<GitProvider>(['github', 'gitlab', 'bitbucket'])(
-    'offers no account username for a %s connection, whose tokens take none',
+    'asks no token type and no username for a %s connection, whose tokens all sign in alike',
     async (provider) => {
       renderDialog(provider);
-      expect(screen.queryByLabelText(/account username/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: 'Token type' })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
 
       fireEvent.change(tokenField(), { target: { value: 'new_secret' } });
       fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
@@ -229,17 +247,17 @@ describe('RotateCredentialDialog account username', () => {
     },
   );
 
-  test("offers the provider's own account-username field for a Bitbucket Data Center connection", () => {
+  test('asks a Data Center connection which token it is, with the same control as the connect dialogs', () => {
     renderDialog('bitbucket-datacenter');
-    const field = screen.getByLabelText(/^account username$/i);
-    expect(field).toHaveValue('');
-    expect(field).toHaveAccessibleDescription(/personal http access token/i);
+    expect(screen.getByRole('group', { name: 'Token type' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Personal token (mine)' })).toBeChecked();
+    expect(screen.getByLabelText('Your Bitbucket username')).toBeRequired();
   });
 
-  test('sends the trimmed account username with the new token', async () => {
+  test('sends the trimmed username with a personal token', async () => {
     renderDialog('bitbucket-datacenter');
     fireEvent.change(tokenField(), { target: { value: 'dc_new_secret' } });
-    fireEvent.change(screen.getByLabelText(/account username/i), { target: { value: ' jsmith ' } });
+    fireEvent.change(screen.getByLabelText('Your Bitbucket username'), { target: { value: ' jsmith ' } });
     fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
 
     await waitFor(() =>
@@ -247,57 +265,41 @@ describe('RotateCredentialDialog account username', () => {
     );
   });
 
-  test('leaves the username out when the field is blank', async () => {
+  test('sends nothing for a personal token until its username is given', async () => {
     renderDialog('bitbucket-datacenter');
     fireEvent.change(tokenField(), { target: { value: 'dc_new_secret' } });
-    fireEvent.change(screen.getByLabelText(/account username/i), { target: { value: '   ' } });
-    fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
+    });
 
-    await waitFor(() => expect(mockRotateGitCredential).toHaveBeenCalledWith(PROJECT_ID, { token: 'dc_new_secret' }));
+    expect(mockRotateGitCredential).not.toHaveBeenCalled();
   });
 
-  test('falls back to an optional username, explaining when it applies, when the provider is unknown', async () => {
-    renderDialog(null);
-    const field = screen.getByLabelText(/account username/i);
-    expect(field).toHaveAccessibleDescription(/bitbucket data center personal/i);
-
-    fireEvent.change(tokenField(), { target: { value: 'dc_new_secret' } });
-    fireEvent.change(field, { target: { value: ' jsmith ' } });
-    fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
-
-    await waitFor(() =>
-      expect(mockRotateGitCredential).toHaveBeenCalledWith(PROJECT_ID, { token: 'dc_new_secret', accountUsername: 'jsmith' }),
-    );
-  });
-});
-
-describe('RotateCredentialDialog stored Data Center server', () => {
-  test('shows the stored server read-only and never sends it, since a rotation keeps it', async () => {
-    renderDialog('bitbucket-datacenter', 'https://bitbucket.corp.example/bitbucket');
-    const field = screen.getByLabelText('Data Center server URL');
-    expect(field).toHaveValue('https://bitbucket.corp.example/bitbucket');
-    expect(field).toHaveAttribute('readonly');
-    expect(field).toHaveAccessibleDescription(/disconnect and connect again/i);
-
+  test('sends no username for a project or repository token, even one typed before switching', async () => {
+    renderDialog('bitbucket-datacenter');
+    fireEvent.change(screen.getByLabelText('Your Bitbucket username'), { target: { value: 'jsmith' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Project or repository token' }));
     fireEvent.change(tokenField(), { target: { value: 'dc_new_secret' } });
     fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
 
     await waitFor(() => expect(mockRotateGitCredential).toHaveBeenCalledWith(PROJECT_ID, { token: 'dc_new_secret' }));
   });
 
-  test('shows no server field for a connection that stores none', () => {
-    renderDialog('github', null);
-    expect(screen.queryByLabelText('Data Center server URL')).not.toBeInTheDocument();
+  test('shows no server field: the server is the one the repository URL names', () => {
+    renderDialog('bitbucket-datacenter');
+    expect(screen.queryByLabelText(/server url/i)).not.toBeInTheDocument();
   });
 
-  test('explains a rotation refused because the stored server is not Bitbucket, keeping the credential', async () => {
+  test('explains a rotation refused because the server is not Bitbucket, keeping the credential', async () => {
     mockRotateGitCredential.mockRejectedValue(new ApiError(422, 'not_bitbucket_datacenter_server', 'prose'));
-    renderDialog('bitbucket-datacenter', 'https://bitbucket.corp.example');
+    renderDialog('bitbucket-datacenter');
+    fireEvent.click(screen.getByRole('radio', { name: 'Project or repository token' }));
     fireEvent.change(tokenField(), { target: { value: 'dc_new_secret' } });
     fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/didn't identify itself as Bitbucket Data Center/);
     expect(alert).toHaveTextContent('The current credential is unchanged.');
+    expect(alert.nextElementSibling).toContainElement(screen.getByRole('button', { name: /^rotate credential$/i }));
   });
 });

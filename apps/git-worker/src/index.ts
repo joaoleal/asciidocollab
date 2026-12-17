@@ -36,6 +36,7 @@ async function main() {
     connect: app.connect,
     listRemoteBranches: app.listRemoteBranches,
     rotateCredential: app.rotateCredential,
+    reattach: app.reattach,
     getBranches: app.getBranches,
     createBranch: app.createBranch,
     completePull: app.completePull,

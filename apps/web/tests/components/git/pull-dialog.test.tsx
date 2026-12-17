@@ -112,7 +112,7 @@ describe('PullDialog preview', () => {
     });
     renderDialog();
 
-    const caution = await screen.findByText(/update live in every editor that has them open/i);
+    const caution = await screen.findByText(/sees the pulled changes right away/i);
     // The caution banner must carry the `border` width utility, not just a border color — without it
     // the border renders zero-width (invisible) under Tailwind v4.
     expect(caution.closest('div.border')).toBeInTheDocument();
@@ -123,8 +123,10 @@ describe('PullDialog preview', () => {
     renderDialog();
 
     const caution = await screen.findByRole('note', { name: 'What pulling does to open documents' });
-    expect(caution).toHaveTextContent(/uncommitted edits are kept: they are set aside, pinned to an undo point/i);
-    expect(caution).toHaveTextContent(/Undo, offered right after the pull, restores the exact previous content/i);
+    expect(caution).toHaveTextContent(/your uncommitted changes are kept/i);
+    expect(caution).toHaveTextContent(/saved first and put back on top of the pulled changes/i);
+    expect(caution).toHaveTextContent(/you can undo this/i);
+    expect(caution).toHaveTextContent(/undo appears right after the pull and puts everything back as it is now/i);
   });
 
   test('the open-files caution names each open document and who has it open', async () => {

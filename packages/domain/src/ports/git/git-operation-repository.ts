@@ -94,6 +94,7 @@ export interface GitOperationRepository {
    * @returns The persisted operation, with its assigned id and creation time.
    * @throws {GitOperationInProgressError} When the project already has an active operation, or a
    *   synchronous {@link withGuard} action is in flight for it.
+   * @throws {ProjectNotFoundError} When the project does not exist (any more).
    */
   enqueue(input: EnqueueGitOperationInput): Promise<GitOperation>;
 

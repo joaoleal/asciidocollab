@@ -1,6 +1,6 @@
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -40,6 +40,28 @@ const SECURE_GLOBAL_CONFIG: readonly string[] = [
   '-c', 'credential.helper=',
   '-c', 'core.quotePath=false',
   '-c', 'core.symlinks=false',
+];
+
+/**
+ * The LFS endpoint every call that names none of its own gets: a `file://` location that does not
+ * exist, so git-lfs fails at once without touching the network. Only a remote operation — admitted by
+ * the egress guard, carrying its credential and pin — names a real endpoint (`lfs.url`, see
+ * `lfsEndpointConfig`). Every other call is local: a checkout, merge, stash pop or `read-tree -u`
+ * smudges LFS files from the local store, which the pull or switch filled beforehand with the
+ * credential and pin; if an object is missing anyway the call fails rather than reaching a server
+ * with no credential and an unpinned name.
+ */
+const OFFLINE_LFS_ENDPOINT = 'file:///nonexistent/asciidocollab-lfs-offline';
+
+/** The `-c` entries keeping a call that named no LFS endpoint off the network (see {@link OFFLINE_LFS_ENDPOINT}). */
+function offlineLfsConfig(config: readonly string[]): readonly string[] {
+  if (config.some((entry) => entry.startsWith('lfs.url='))) return [];
+  return ['-c', `lfs.url=${OFFLINE_LFS_ENDPOINT}`, '-c', `lfs.pushurl=${OFFLINE_LFS_ENDPOINT}`];
+}
+
+/** Every environment variable git or git-lfs reads a proxy (or a proxy exemption) from. */
+const PROXY_ENVIRONMENT_VARIABLES: readonly string[] = [
+  'NO_PROXY', 'no_proxy', 'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy',
 ];
 
 /** The extra CA bundle git trusts for HTTPS remotes, or null for the system trust store alone. */
@@ -137,6 +159,13 @@ export interface GitCommandSpec {
   /** Overrides {@link DEFAULT_TIMEOUT_MS} for this invocation. */
   readonly timeoutMs?: number;
   /**
+   * Keeps what the process printed on {@link GitProcessError.failureOutput} when it fails. Off by
+   * default — a failure carries no process output — and turned on only by a caller that needs to
+   * show part of it (a commit a repository hook refused shows the hook's own explanation), which is
+   * then responsible for sanitizing what it shows.
+   */
+  readonly keepFailureOutput?: boolean;
+  /**
    * An alternate index file for this invocation only (`GIT_INDEX_FILE`), so a read can stage into
    * a throwaway copy without touching the repository's real index. Code-authored paths only.
    */
@@ -159,7 +188,9 @@ export interface GitCommandResult {
  * scrubbing. The one exception is {@link networkFailureKind}: a coarse, pre-computed
  * classification (never the stderr text itself) that a network-operation caller may use to choose
  * between typed domain errors, for example unreachable versus rejected credential, without ever
- * touching raw process output.
+ * touching raw process output. The process output itself is kept only when a caller explicitly
+ * asked for it ({@link GitCommandSpec.keepFailureOutput}), on {@link failureOutput} — never in the
+ * message.
  */
 export class GitProcessError extends Error {
   /**
@@ -172,12 +203,15 @@ export class GitProcessError extends Error {
    * @param remoteRefusalKind - A finer reading of why a reached remote refused, for the callers
    *   that can advise better than "unreachable"/"rejected" (see {@link classifyRemoteRefusal}), or
    *   undefined when the text shows neither a permission refusal nor a missing repository.
+   * @param failureOutput - The process's stderr followed by its stdout, kept only when the call
+   *   asked for it ({@link GitCommandSpec.keepFailureOutput}); undefined otherwise.
    */
   constructor(
     message: string,
     readonly exitCode: number | null,
     readonly networkFailureKind?: NetworkFailureKind,
     readonly remoteRefusalKind?: RemoteRefusalKind,
+    readonly failureOutput?: string,
   ) {
     super(message);
     this.name = 'GitProcessError';
@@ -194,6 +228,12 @@ function hasNumericExitCode(value: unknown): value is { code: number } {
 function hasStderrText(value: unknown): value is { stderr: string } {
   if (typeof value !== 'object' || value === null || !('stderr' in value)) return false;
   return typeof value.stderr === 'string';
+}
+
+/** Narrows an unknown value to one carrying the string `stdout` Node attaches to a failed `execFile`. */
+function hasStdoutText(value: unknown): value is { stdout: string } {
+  if (typeof value !== 'object' || value === null || !('stdout' in value)) return false;
+  return typeof value.stdout === 'string';
 }
 
 /**
@@ -319,6 +359,64 @@ export function classifyRemoteRefusal(stderr: string): RemoteRefusalKind | undef
   return undefined;
 }
 
+/**
+ * Environment variables that point git at a repository other than the one in `cwd`. Inherited from
+ * the worker's own environment they would silently redirect every invocation, so they are dropped.
+ */
+const REPOSITORY_REDIRECTING_VARIABLES: readonly string[] = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_INDEX_FILE',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_NAMESPACE',
+  'GIT_DISCOVERY_ACROSS_FILESYSTEM',
+];
+
+/**
+ * Pins git's repository discovery to `cwd` itself: drops every inherited variable that names another
+ * repository and sets `GIT_CEILING_DIRECTORIES` to `cwd`'s parent, so git looks for `.git` in `cwd`
+ * and never walks up. Without this, a project directory that has no `.git` — one never connected, or
+ * whose repository was removed — resolves to whatever repository encloses the storage root (in
+ * development, the application's own checkout), and a status, add or commit would run against THAT
+ * repository. With it, such a directory fails cleanly as "not a git repository".
+ *
+ * The ceiling is the parent of `cwd`'s real path: git compares ceilings against the physical
+ * directory it walks, so a symlinked storage root must not let it slip past.
+ *
+ * @param cwd - The directory the invocation runs in.
+ * @param environment - The child's environment, modified in place.
+ */
+async function pinRepositoryDiscovery(cwd: string, environment: NodeJS.ProcessEnv): Promise<void> {
+  for (const name of REPOSITORY_REDIRECTING_VARIABLES) delete environment[name];
+  const physical = await realpath(cwd).catch(() => path.resolve(cwd));
+  environment.GIT_CEILING_DIRECTORIES = path.dirname(physical);
+}
+
+/**
+ * The askpass program a call without a credential gets: it exits non-zero without printing, so git
+ * and git-lfs treat any credential request as refused instead of asking anyone.
+ */
+const REFUSING_ASKPASS = '/bin/false';
+
+/**
+ * Makes sure neither git nor any git-lfs it starts can ever ask a person for anything. The worker may
+ * run inside a desktop session (development) whose environment names a graphical askpass program
+ * (`SSH_ASKPASS`, which git falls back to when `GIT_ASKPASS` is unset) and a display: an LFS smudge
+ * on a checkout that needs a credential would then open a password dialog. The terminal prompt is
+ * off, the SSH askpass is dropped and refused, and `GIT_ASKPASS` is a program that refuses — replaced
+ * by the call's own helper when it carries a credential.
+ *
+ * @param environment - The child's environment, modified in place.
+ */
+export function forbidPrompts(environment: NodeJS.ProcessEnv): void {
+  environment.GIT_TERMINAL_PROMPT = '0';
+  delete environment.SSH_ASKPASS;
+  environment.SSH_ASKPASS_REQUIRE = 'never';
+  environment.GIT_ASKPASS = REFUSING_ASKPASS;
+}
+
 const ASKPASS_SCRIPT = [
   '#!/bin/sh',
   'case "$1" in',
@@ -353,6 +451,7 @@ export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<
   const arguments_ = [
     ...SECURE_GLOBAL_CONFIG,
     ...caBundleConfig(),
+    ...offlineLfsConfig(spec.config ?? []),
     ...perCallConfig,
     spec.command,
     ...(spec.flags ?? []),
@@ -373,6 +472,14 @@ export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<
   // An inherited `GIT_SSL_NO_VERIFY` would switch certificate verification off for this child
   // process regardless of the pinned `http.sslVerify=true`; verification is never optional here.
   delete environment.GIT_SSL_NO_VERIFY;
+  forbidPrompts(environment);
+  // A call pinned through the worker's own proxy (`http.proxy`, see `pinned-connect-proxy.ts`) must
+  // not let an inherited proxy setting win for any child: git-lfs reads the environment, and a
+  // `NO_PROXY` naming the server would send it straight to a fresh DNS answer.
+  if ((spec.config ?? []).some((entry) => entry.startsWith('http.proxy='))) {
+    for (const name of PROXY_ENVIRONMENT_VARIABLES) delete environment[name];
+  }
+  await pinRepositoryDiscovery(cwd, environment);
 
   let askpassDirectory: string | undefined;
 
@@ -407,11 +514,13 @@ export async function runGitCommand(cwd: string, spec: GitCommandSpec): Promise<
   } catch (error) {
     const exitCode = hasNumericExitCode(error) ? error.code : null;
     const stderrText = hasStderrText(error) ? error.stderr : '';
+    const stdoutText = hasStdoutText(error) ? error.stdout : '';
     throw new GitProcessError(
       `git ${spec.command} failed${exitCode === null ? '' : ` (exit code ${exitCode})`}`,
       exitCode,
       classifyNetworkFailure(stderrText),
       classifyRemoteRefusal(stderrText),
+      spec.keepFailureOutput === true ? `${stderrText}\n${stdoutText}` : undefined,
     );
   } finally {
     // Best-effort memory hygiene: drop every reference to the credential so it becomes eligible
@@ -448,6 +557,7 @@ export async function runGitCommandForBytes(cwd: string, spec: GitCommandSpec): 
   const positionals = spec.positionals ?? [];
   const arguments_ = [
     ...SECURE_GLOBAL_CONFIG,
+    ...offlineLfsConfig([]),
     spec.command,
     ...(spec.flags ?? []),
     ...(positionals.length > 0 ? ['--end-of-options', ...positionals] : []),
@@ -460,6 +570,8 @@ export async function runGitCommandForBytes(cwd: string, spec: GitCommandSpec): 
     GIT_CONFIG_GLOBAL: '/dev/null',
     LC_ALL: 'C',
   };
+  forbidPrompts(environment);
+  await pinRepositoryDiscovery(cwd, environment);
 
   return new Promise<Buffer>((resolve, reject) => {
     execFileCallback(

@@ -129,7 +129,7 @@ describe('POST /projects/:projectId/git/connect', () => {
       remoteUrl: dataCenterRepository.remoteUrl,
       token: TOKEN,
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.example.com:7990/bitbucket',
+      serverUrl: 'https://elsewhere.example',
     });
 
     expect(response.statusCode).toBe(201);
@@ -141,24 +141,10 @@ describe('POST /projects/:projectId/git/connect', () => {
       remoteUrl: dataCenterRepository.remoteUrl,
       token: TOKEN,
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.example.com:7990/bitbucket',
     });
-
-    await app.close();
-  });
-
-  it.each([
-    ['an over-long server URL', { serverUrl: `https://bitbucket.example.com/${'a'.repeat(2048)}` }],
-    ['an empty server URL', { serverUrl: '' }],
-    ['a server URL that is not text', { serverUrl: { host: 'bitbucket.example.com' } }],
-  ])('answers 400 for %s without calling the worker client', async (_label, extra) => {
-    const { build, connect } = buildHarness();
-    const app = await build();
-
-    const response = await connectRepository(app, PROJECT_ID, { ...VALID_BODY, ...extra });
-
-    expect(response.statusCode).toBe(400);
-    expect(connect).not.toHaveBeenCalled();
+    // The worker derives the Data Center server from the clone URL; a server URL a client still
+    // sends is dropped rather than forwarded.
+    expect(JSON.stringify(connect.mock.calls)).not.toContain('elsewhere.example');
 
     await app.close();
   });
@@ -175,7 +161,6 @@ describe('POST /projects/:projectId/git/connect', () => {
       provider: 'bitbucket-datacenter',
       remoteUrl: 'https://bitbucket.example.com:7990/bitbucket/scm/DOCS/handbook.git',
       token: TOKEN,
-      serverUrl: 'https://bitbucket.example.com:7990/bitbucket',
     });
 
     expect(response.statusCode).toBe(422);

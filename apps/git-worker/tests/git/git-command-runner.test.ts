@@ -8,6 +8,7 @@ import {
   AuthenticationFailedError,
   CommitAlreadyPushedError,
   GitCommandFailedError,
+  WorkingTreeMissingError,
   GitOperationId,
   NonFastForwardError,
   ProjectId,
@@ -34,6 +35,7 @@ import { startGitHttpServer, type GitHttpServer } from '../helpers/git-http-serv
 import { withArgvCapturingGit } from '../helpers/argv-capturing-git.js';
 import { withScriptedGit } from '../helpers/scripted-git.js';
 import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
+import { COMMIT_AUTHOR } from '../helpers/commit-author.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -81,20 +83,6 @@ async function unusedLoopbackPort(): Promise<number> {
 /** Stages exactly the given files (test setup helper — not the code under test). */
 async function stage(cwd: string, ...files: string[]): Promise<void> {
   await execFile('git', ['add', ...files], { cwd });
-}
-
-/**
- * Probes whether the `git-lfs` extension is installed, so an LFS round-trip test can branch to a
- * skip-with-log rather than fail when it is not (confirmed absent in this sandbox — see the
- * existing LFS-unavailable clone test above).
- */
-async function isGitLfsAvailable(): Promise<boolean> {
-  try {
-    await execFile('git', ['lfs', 'version']);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -339,7 +327,7 @@ describe('RealGitCommandRunner.merge', () => {
     const remoteTip = await readReference(cwd, 'refs/remotes/origin/main');
 
     const runner = new RealGitCommandRunner(path.dirname(cwd));
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     expect(result.success).toBe(true);
     if (!result.success) throw new Error('expected success');
@@ -381,7 +369,7 @@ describe('RealGitCommandRunner.merge', () => {
     await execFile('git', ['fetch', '-q', 'origin', 'main'], { cwd });
 
     const runner = new RealGitCommandRunner(path.dirname(cwd));
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     expect(result.success).toBe(true);
     if (!result.success) throw new Error('expected success');
@@ -412,7 +400,7 @@ describe('RealGitCommandRunner.merge', () => {
     const headBefore = await readReference(cwd, 'HEAD');
 
     const runner = new RealGitCommandRunner(path.dirname(cwd));
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     expect(result.success).toBe(true);
     if (!result.success) throw new Error('expected success');
@@ -431,6 +419,7 @@ describe('RealGitCommandRunner.merge', () => {
 
     const runner = new RealGitCommandRunner(path.dirname(cwd));
     const result = await runner.merge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       flush: [{ path: 'base.adoc', content: 'locally flushed\n' }],
       operationId: OPERATION_ID,
@@ -470,6 +459,7 @@ describe('RealGitCommandRunner.merge', () => {
     const conflictStageStore = await createTemporaryConflictStageStore();
     const runner = new RealGitCommandRunner(path.dirname(cwd), [], undefined, conflictStageStore);
     const result = await runner.merge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       // A NUL byte in the flushed text makes git treat pic.bin as binary on the local side too.
       flush: [
@@ -532,6 +522,7 @@ describe('RealGitCommandRunner.merge', () => {
     const conflictStageStore = await createTemporaryConflictStageStore();
     const runner = new RealGitCommandRunner(path.dirname(cwd), [], undefined, conflictStageStore);
     const result = await runner.merge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       // Also adds new.adoc locally — an add/add conflict, which has no common merge-base stage.
       flush: [
@@ -571,7 +562,7 @@ describe('RealGitCommandRunner.merge', () => {
 
     const conflictStageStore = await createTemporaryConflictStageStore();
     const runner = new RealGitCommandRunner(path.dirname(cwd), [], undefined, conflictStageStore);
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     expect(result.success).toBe(true);
     if (!result.success) throw new Error('expected success');
@@ -623,6 +614,7 @@ describe('RealGitCommandRunner.merge', () => {
     let result;
     try {
       result = await runner.merge(projectId, {
+      author: COMMIT_AUTHOR,
         branch: 'main',
         flush: [{ path: 'doc.adoc', content: 'local line\n' }],
         operationId: OPERATION_ID,
@@ -655,7 +647,7 @@ describe('RealGitCommandRunner.merge', () => {
     // Deliberately never populate refs/remotes/origin/main.
 
     const runner = new RealGitCommandRunner(storageRoot);
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     expect(result.success).toBe(false);
     if (result.success) throw new Error('expected failure');
@@ -671,6 +663,7 @@ describe('RealGitCommandRunner.merge', () => {
 
     const runner = new RealGitCommandRunner(path.dirname(cwd));
     const result = await runner.merge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       flush: [{ path: '../escaped-by-merge-test.adoc', content: 'pwned' }],
       operationId: OPERATION_ID,
@@ -711,7 +704,7 @@ describe('RealGitCommandRunner.resolveMerge', () => {
     await writeFile(path.join(cwd, 'mix.adoc'), 'local mix\n');
     await writeFile(path.join(cwd, 'keep.adoc'), 'local keep\n');
     await commitAll(cwd, 'local edits');
-    const conflicted = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const conflicted = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
     expect(conflicted.success).toBe(true);
     if (!conflicted.success) throw new Error('expected success');
     if (conflicted.value.status !== 'conflicted') throw new Error('expected conflicted');
@@ -724,6 +717,7 @@ describe('RealGitCommandRunner.resolveMerge', () => {
     await conflictStageStore.writeMerged(OPERATION_ID, 'mix.adoc', Buffer.from('merged mix\n'));
 
     const resolved = await runner.resolveMerge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       operationId: OPERATION_ID,
       resolutions: [
@@ -782,13 +776,14 @@ describe('RealGitCommandRunner.resolveMerge', () => {
     await writeFile(path.join(cwd, 'doc.adoc'), 'local line\n');
     await writeFile(path.join(cwd, 'other.adoc'), 'local other\n');
     await commitAll(cwd, 'local edits');
-    const conflicted = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const conflicted = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
     expect(conflicted.success).toBe(true);
     if (!conflicted.success) throw new Error('expected success');
     if (conflicted.value.status !== 'conflicted') throw new Error('expected conflicted');
 
     // Only 'doc.adoc' is resolved — 'other.adoc' is deliberately left unresolved.
     const resolved = await runner.resolveMerge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       operationId: OPERATION_ID,
       resolutions: [{ path: 'doc.adoc', resolution: 'theirs' }],
@@ -815,7 +810,7 @@ describe('RealGitCommandRunner.resolveMerge', () => {
 
     const conflictStageStore = await createTemporaryConflictStageStore();
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, conflictStageStore);
-    const result = await runner.resolveMerge(projectId, { branch: 'main', operationId: OPERATION_ID, resolutions: [] });
+    const result = await runner.resolveMerge(projectId, { author: COMMIT_AUTHOR, branch: 'main', operationId: OPERATION_ID, resolutions: [] });
 
     expect(result.success).toBe(false);
     if (result.success) throw new Error('expected failure');
@@ -1021,7 +1016,7 @@ describe('RealGitCommandRunner.getStatus', () => {
     expect(result).toEqual({ success: true, value: { currentBranch: '(detached)', changes: [] } });
   });
 
-  it('returns a GitCommandFailedError without throwing when the working tree does not exist', async () => {
+  it('reports a missing working tree as needing re-attachment, without throwing', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440055');
     const storageRoot = await createTestTemporaryDirectory('git-worker-test-empty-storage-');
     // Deliberately never create `<storageRoot>/<projectId>/` — an uninitialized project.
@@ -1031,8 +1026,22 @@ describe('RealGitCommandRunner.getStatus', () => {
 
     expect(result.success).toBe(false);
     if (result.success) throw new Error('expected failure');
-    expect(result.error).toBeInstanceOf(GitCommandFailedError);
+    expect(result.error).toBeInstanceOf(WorkingTreeMissingError);
     // Security constitution: no raw process output/stderr in the error surfaced to callers.
+    expect(result.error.message).not.toMatch(/fatal:|ENOENT/i);
+  });
+
+  it('returns a GitCommandFailedError without throwing when the repository cannot be read', async () => {
+    const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440058');
+    const storageRoot = await createTestTemporaryDirectory('git-worker-test-broken-storage-');
+    // A `.git` directory with nothing in it: there is a repository to read, and git cannot read it.
+    await mkdir(path.join(storageRoot, projectId.value, '.git'), { recursive: true });
+
+    const result = await new RealGitCommandRunner(storageRoot).getStatus(projectId);
+
+    expect(result.success).toBe(false);
+    if (result.success) throw new Error('expected failure');
+    expect(result.error).toBeInstanceOf(GitCommandFailedError);
     expect(result.error.message).not.toMatch(/fatal:|ENOENT/i);
   });
 
@@ -1298,11 +1307,8 @@ describe('RealGitCommandRunner.clone', () => {
     }
   });
 
-  it('fails safely with GitCommandFailedError when a repository declares LFS but git-lfs is unavailable', async () => {
-    // git-lfs is not installed in this sandbox (confirmed: `git lfs` exits "is not a git
-    // command"), so this exercises clone's real LFS-detection branch and its failure path —
-    // proof the branch is reached and fails safely, not proof of a successful smudge (see the
-    // skipped test below for that).
+  it('fails safely with GitCommandFailedError when a repository declares LFS but its objects cannot be downloaded', async () => {
+    // The pointer names an object the server does not have, so the download step itself fails.
     const workingTree = await createTemporaryWorkingTree();
     await writeFile(
       path.join(workingTree, '.gitattributes'),
@@ -1327,14 +1333,6 @@ describe('RealGitCommandRunner.clone', () => {
     }
   });
 
-  // git-lfs is not installed in this sandbox — there is no way here to prove an actual pointer
-  // gets smudged to real object bytes. Authored and structurally correct (the code path is
-  // exercised, minus a real smudge, by the passing test above); left skipped rather than deleted
-  // so it documents the intended behavior once git-lfs is available (e.g. in CI).
-  it.skip('smudges an LFS pointer to the real object bytes (requires git-lfs; unrunnable in this sandbox)', async () => {
-    expect(true).toBe(true);
-  });
-
   it('derives the LFS endpoint on the origin host, reproducing git-lfs\'s default for an https remote', () => {
     // Replicates git-lfs's own default so an honest repo's transfer is unchanged; the security
     // point is that the host is always the origin's, never anything a repo could supply.
@@ -1344,16 +1342,6 @@ describe('RealGitCommandRunner.clone', () => {
   });
 
   it('pins the LFS endpoint above a repo-supplied .lfsconfig, so git-lfs resolves the validated origin, not the attacker host', async () => {
-    if (!(await isGitLfsAvailable())) {
-      // git-lfs absent: the pin MECHANISM (the `-c lfs.url` the worker emits) is still proven
-      // deterministically by the run-git-command per-call config test. This check — that a
-      // command-line `-c lfs.url` actually OVERRIDES a hostile `.lfsconfig` in real git-lfs — runs
-      // wherever git-lfs is installed (e.g. CI); it is characterized, never faked, when it is not.
-      // eslint-disable-next-line no-console
-      console.info('[skipped] git-lfs not installed — `.lfsconfig` override check runs only where git-lfs is present.');
-      return;
-    }
-
     // A working tree exactly as a clone would leave it: an origin remote plus a tracked `.lfsconfig`
     // whose `lfs.url` tries to steer every LFS transfer at an internal metadata host (a classic SSRF
     // target). `git lfs env` resolves the effective endpoint WITHOUT any network I/O.
@@ -1651,18 +1639,6 @@ describe('RealGitCommandRunner.stage — Git LFS threshold', () => {
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, undefined, 500, 1024);
     const result = await runner.stage(projectId, ['big.bin']);
 
-    if (!(await isGitLfsAvailable())) {
-      // eslint-disable-next-line no-console
-      console.log(
-        'Skipping the LFS round-trip assertion: git-lfs is not installed in this environment; ' +
-          'asserting the safe-failure path instead (mirrors the clone-side LFS-unavailable test).',
-      );
-      expect(result.success).toBe(false);
-      if (result.success) throw new Error('expected failure');
-      expect(result.error).toBeInstanceOf(GitCommandFailedError);
-      return;
-    }
-
     expect(result).toEqual({ success: true, value: undefined });
 
     const gitattributesContent = await readFile(path.join(cwd, '.gitattributes'), 'utf8');
@@ -1958,6 +1934,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
     try {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
+      author: COMMIT_AUTHOR,
         remoteUrl: `${server.url}/repo.git`,
         token: 'unused', username: 'x-access-token',
       });
@@ -1990,6 +1967,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
     try {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
+      author: COMMIT_AUTHOR,
         remoteUrl: `${server.url}/repo.git`,
         token: 'unused', username: 'x-access-token',
         branch: 'trunk',
@@ -2022,6 +2000,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
     try {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
+      author: COMMIT_AUTHOR,
         remoteUrl: `${server.url}/repo.git`,
         token: 'unused', username: 'x-access-token',
       });
@@ -2052,6 +2031,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
     try {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
+      author: COMMIT_AUTHOR,
         remoteUrl: `${server.url}/repo.git`,
         token: 'unused', username: 'x-access-token',
       });
@@ -2093,6 +2073,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
     try {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
+      author: COMMIT_AUTHOR,
         remoteUrl: `${server.url}/repo.git`,
         token: 'unused', username: 'x-access-token',
       });
@@ -2123,6 +2104,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
     try {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
+      author: COMMIT_AUTHOR,
         remoteUrl: `${server.url}/repo.git`,
         token: 'unused', username: 'x-access-token',
       });
@@ -2153,6 +2135,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
 
     const capture = await withArgvCapturingGit(async (getCalls) => {
       const result = await runner.initializeAndPublish(projectId, {
+      author: COMMIT_AUTHOR,
         remoteUrl: 'https://not-allowed.example.com/org/repo.git',
         token: 'x', username: 'x-access-token',
       });
@@ -2182,7 +2165,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
 
       const capture = await withArgvCapturingGit(async (getCalls) => {
-        const result = await runner.initializeAndPublish(projectId, { remoteUrl: `${server.url}/repo.git`, token, username: 'x-access-token' });
+        const result = await runner.initializeAndPublish(projectId, { author: COMMIT_AUTHOR, remoteUrl: `${server.url}/repo.git`, token, username: 'x-access-token' });
         return { result, calls: await getCalls() };
       });
 
@@ -3127,6 +3110,7 @@ describe('RealGitCommandRunner network failure mapping', () => {
     try {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
+      author: COMMIT_AUTHOR,
         remoteUrl: repositoryUrl,
         token: 'unused', username: 'x-access-token',
         branch: 'not a valid branch',
@@ -3157,6 +3141,7 @@ describe('RealGitCommandRunner network failure mapping', () => {
     try {
       const runner = new RealGitCommandRunner(storageRoot, ['127.0.0.1'], fakePublicResolver);
       const result = await runner.initializeAndPublish(projectId, {
+      author: COMMIT_AUTHOR,
         remoteUrl: repositoryUrl,
         token: 'unused', username: 'x-access-token',
       });
@@ -3173,9 +3158,13 @@ describe('RealGitCommandRunner network failure mapping', () => {
 });
 
 describe('RealGitCommandRunner local read failures', () => {
-  it('reports a failure listing branches in a working tree that has no commits yet', async () => {
+  it('reports a failure listing branches in a project directory that is not a repository', async () => {
+    // A repository with no commits yet is NOT a failure: its unborn branch is the current one (a
+    // project connected to an empty remote is in exactly that state until its first commit).
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440165');
-    const storageRoot = await createTemporaryStorageRootWithProject(projectId.value);
+    const storageRoot = await createTemporaryStorageRootWithUninitializedProject(projectId.value, async (tree) => {
+      await writeFile(path.join(tree, 'existing.adoc'), 'not under version control\n');
+    });
 
     const runner = new RealGitCommandRunner(storageRoot);
     const result = await runner.listBranches(projectId);
@@ -3384,7 +3373,7 @@ describe('RealGitCommandRunner conflict-stage-store failures', () => {
     const store = await FailingConflictStageStore.create('writeSnapshot');
 
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, store);
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     expect(result.success).toBe(false);
     if (result.success) throw new Error('expected failure');
@@ -3401,7 +3390,7 @@ describe('RealGitCommandRunner conflict-stage-store failures', () => {
     const { storageRoot, cwd } = await setupContentConflict(projectId.value);
 
     const runner = new RealGitCommandRunner(storageRoot);
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     expect(result.success).toBe(true);
     if (!result.success) throw new Error('expected success');
@@ -3417,7 +3406,7 @@ describe('RealGitCommandRunner conflict-stage-store failures', () => {
     const store = await FailingConflictStageStore.create('writeStages');
 
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, store);
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     expect(result.success).toBe(false);
     if (result.success) throw new Error('expected failure');
@@ -3449,6 +3438,7 @@ describe('RealGitCommandRunner.resolveMerge failures', () => {
 
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, store);
     const result = await runner.resolveMerge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       operationId: OPERATION_ID,
       resolutions: [{ path: '../escaped.adoc', resolution: 'merged' }],
@@ -3468,6 +3458,7 @@ describe('RealGitCommandRunner.resolveMerge failures', () => {
 
     const runner = new RealGitCommandRunner(storageRoot);
     const result = await runner.resolveMerge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       operationId: OPERATION_ID,
       resolutions: [{ path: 'base.adoc', resolution: 'merged' }],
@@ -3486,6 +3477,7 @@ describe('RealGitCommandRunner.resolveMerge failures', () => {
 
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, store);
     const result = await runner.resolveMerge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       operationId: OPERATION_ID,
       resolutions: [{ path: 'base.adoc', resolution: 'merged' }],
@@ -3513,6 +3505,7 @@ describe('RealGitCommandRunner.resolveMerge failures', () => {
 
     const runner = new RealGitCommandRunner(path.dirname(cwd));
     const result = await runner.resolveMerge(projectId, {
+      author: COMMIT_AUTHOR,
       branch: 'main',
       operationId: OPERATION_ID,
       resolutions: [],
@@ -3560,7 +3553,7 @@ describe('RealGitCommandRunner.merge — binary classification across renames', 
 
     const store = await createTemporaryConflictStageStore();
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, store);
-    const result = await runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID });
+    const result = await runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID });
 
     expect(result.success).toBe(true);
     if (!result.success) throw new Error('expected success');
@@ -3582,11 +3575,6 @@ describe('RealGitCommandRunner.stage — Git LFS installation', () => {
 
     const runner = new RealGitCommandRunner(storageRoot, [], undefined, undefined, 500, 1024);
     const result = await runner.stage(projectId, ['first.bin', 'second.bin']);
-
-    if (!(await isGitLfsAvailable())) {
-      expect(result.success).toBe(false);
-      return;
-    }
 
     expect(result).toEqual({ success: true, value: undefined });
     const gitattributesContent = await readFile(path.join(cwd, '.gitattributes'), 'utf8');
@@ -3692,7 +3680,7 @@ describe('RealGitCommandRunner against unexpected git behavior', () => {
 
     const result = await withScriptedGit(
       [{ match: 'write-tree', stderr: 'fatal: unable to read index\n', exitCode: 128 }],
-      async () => runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID }),
+      async () => runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID }),
     );
 
     expect(result.success).toBe(false);
@@ -3708,7 +3696,7 @@ describe('RealGitCommandRunner against unexpected git behavior', () => {
 
     const result = await withScriptedGit(
       [{ match: 'diff --numstat -z', stdout: 'unusable-record\0-\t-\tbase.adoc\0' }],
-      async () => runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID }),
+      async () => runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID }),
     );
 
     expect(result.success).toBe(true);
@@ -3732,7 +3720,7 @@ describe('RealGitCommandRunner against unexpected git behavior', () => {
 
     const result = await withScriptedGit(
       [{ match: 'diff --name-status -M -z', stdout: 'C100\0old.adoc\0new.adoc\0' }],
-      async () => runner.merge(projectId, { branch: 'main', flush: [], operationId: OPERATION_ID }),
+      async () => runner.merge(projectId, { author: COMMIT_AUTHOR, branch: 'main', flush: [], operationId: OPERATION_ID }),
     );
 
     // The merge still lands; the unrecognized record simply contributes no change.
@@ -3761,7 +3749,7 @@ describe('RealGitCommandRunner against unexpected git behavior', () => {
             exitCode: 128,
           },
         ],
-        async () => runner.initializeAndPublish(projectId, { remoteUrl: repositoryUrl, token: 'unused', username: 'x-access-token' }),
+        async () => runner.initializeAndPublish(projectId, { author: COMMIT_AUTHOR, remoteUrl: repositoryUrl, token: 'unused', username: 'x-access-token' }),
       );
 
       expect(result.success).toBe(false);

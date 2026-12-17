@@ -9,6 +9,8 @@ import { GitRepositoryRepository } from '../../ports/project/git-repository.repo
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { ConflictStageStore } from '../../ports/git/conflict-stage-store';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
+import { UserRepository } from '../../ports/user/user.repository';
+import { EditorPreferencesRepository } from '../../ports/user/editor-preferences.repository';
 import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { RepositoryNotConnectedError } from '../../errors/git/repository-not-connected';
@@ -16,6 +18,7 @@ import { NoConflictInProgressError } from '../../errors/git/no-conflict-in-progr
 import { UnresolvedConflictsError } from '../../errors/git/unresolved-conflicts';
 import { GitCommandFailedError } from '../../errors/git/git-command-failed';
 import { requireGitRole } from './git-role-guard';
+import { resolveCommitAuthor } from './resolve-commit-author-email';
 import { deriveSyncStatus } from './derive-sync-status';
 import { FileChangeReconciler } from './pull-changes';
 import { anomalyAuditMetadata } from './git-change-reconciler';
@@ -24,9 +27,6 @@ import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_CONFLICTS_RESOLVED } from '../../audit-actions';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
-// Referenced only from this file's own JSDoc @link tags; kept imported so the links resolve.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { InsufficientRoleError } from '../../errors/git/insufficient-role';
 
 /** Everything `CompleteMergeUseCase.execute` needs to complete a project's currently conflicted operation. */
 export interface CompleteMergeInput {
@@ -80,6 +80,8 @@ export class CompleteMergeUseCase {
    *   pre-operation undo snapshot is deliberately NOT cleared on completion, so the completed
    *   resolution stays undoable; a later content op's prune/sweep removes it.
    * @param reconciler - Lands the completed change-set into the project's docs/live editors.
+   * @param userRepo - Resolves the completing user as the resolving merge commit's author.
+   * @param editorPreferencesRepo - Resolves whether that user commits under a private email address.
    * @param logger - Optional sink for best-effort audit-write failures.
    */
   constructor(
@@ -90,6 +92,8 @@ export class CompleteMergeUseCase {
     private readonly commandRunner: GitMutationPort,
     private readonly conflictStageStore: ConflictStageStore,
     private readonly reconciler: FileChangeReconciler,
+    private readonly userRepo: UserRepository,
+    private readonly editorPreferencesRepo: EditorPreferencesRepository,
     private readonly logger?: Logger,
   ) {}
 
@@ -99,7 +103,7 @@ export class CompleteMergeUseCase {
    * @param input - The acting user and the project.
    * @returns The completed operation's id and resolving commit (empty for a completed switch) on
    *   success; a typed refusal otherwise —
-   *   {@link InsufficientRoleError} when the actor is not at least an EDITOR,
+   *   `InsufficientRoleError` when the actor is not at least an EDITOR,
    *   {@link NoConflictInProgressError} when the project has no operation `AWAITING_CONFLICT`,
    *   {@link UnresolvedConflictsError} when at least one conflict still has no recorded resolution
    *   (no state change on this path),
@@ -142,7 +146,7 @@ export class CompleteMergeUseCase {
 
     const changesResult =
       operation.kind === 'PULL'
-        ? await this.resolvePull(gitRepository, operation.id, conflicts)
+        ? await this.resolvePull(gitRepository, operation.id, conflicts, input.actorId)
         : await this.resolveSwitch(operation.id, conflicts);
 
     if (!changesResult.success) {
@@ -150,7 +154,7 @@ export class CompleteMergeUseCase {
       return changesResult;
     }
 
-    const landed = await this.reconciler.apply(input.projectId, changesResult.value.changes);
+    const landed = await this.reconciler.apply(input.projectId, changesResult.value.changes, 'conflict-resolution');
     if (!landed.success) {
       await this.gitOperationRepo.transition(operation.id, 'AWAITING_CONFLICT');
       return landed;
@@ -204,7 +208,11 @@ export class CompleteMergeUseCase {
     gitRepository: GitRepository,
     operationId: GitOperationId,
     conflicts: readonly GitConflict[],
+    actorId: UserId,
   ): Promise<Result<{ headCommit: string; changes: readonly GitMergeFileChange[] }, DomainError>> {
+    const author = await resolveCommitAuthor(this.userRepo, this.editorPreferencesRepo, actorId);
+    if (!author.success) return author;
+
     const resolved = await this.commandRunner.resolveMerge(gitRepository.projectId, {
       branch: gitRepository.currentBranch,
       operationId,
@@ -213,6 +221,7 @@ export class CompleteMergeUseCase {
         // Every conflict is confirmed resolved before this runs — `resolution` is never null here.
         resolution: conflict.resolution!,
       })),
+      author: author.value,
     });
     if (!resolved.success) return resolved;
 

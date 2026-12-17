@@ -8,6 +8,13 @@ import type {
   RepositoryWebhookStatus,
 } from '../types/repository-webhook';
 
+/** The failure reasons recorded before any provider was called — no hook can exist behind them. */
+const REASONS_DECIDED_BEFORE_ANY_PROVIDER_CALL: ReadonlySet<RepositoryWebhookFailureReason> = new Set<RepositoryWebhookFailureReason>([
+  'webhooks_disabled',
+  'credential_missing',
+  'unsupported_remote',
+]);
+
 /**
  * The push webhook a connected repository's provider calls on every push, so the server fetches the
  * remote when something changed instead of polling it every few seconds. At most one per repository.
@@ -44,6 +51,8 @@ export class RepositoryWebhook {
     public readonly lastDeliveryAt: Date | null = null,
     /** When a verified push to the tracked branch last asked for a refresh, or null if none has. */
     public readonly refreshRequestedAt: Date | null = null,
+    /** When the provider last confirmed an active hook still exists, or null if never checked. */
+    public readonly lastVerifiedAt: Date | null = null,
   ) {
     if (status === 'ACTIVE' && (providerHookId === null || failureReason !== null)) {
       throw new Error('An active repository webhook needs a provider hook id and no failure reason');
@@ -90,6 +99,14 @@ export class RepositoryWebhook {
   }
 
   /**
+   * @param at - When the provider confirmed the hook still exists.
+   * @returns This webhook with the check recorded; nothing else changes.
+   */
+  verified(at: Date): RepositoryWebhook {
+    return this.with({ lastVerifiedAt: at });
+  }
+
+  /**
    * Makes a registration due at once — after a credential rotation, the new token may be allowed to
    * manage webhooks where the old one was not.
    *
@@ -119,7 +136,37 @@ export class RepositoryWebhook {
   isRegistrationDue(now: Date, retryIntervalMs: number): boolean {
     if (this.status === 'PENDING') return true;
     if (this.status === 'ACTIVE') return false;
+    // A hook someone deleted on the provider is replaced at once: nothing about it needs a pause.
+    if (this.failureReason === 'hook_missing') return true;
     return this.lastAttemptAt === null || now.getTime() - this.lastAttemptAt.getTime() >= retryIntervalMs;
+  }
+
+  /**
+   * Whether an active hook is due a check that it still exists on the provider — a hook deleted
+   * there sends nothing more, and without the check the repository would silently stop getting
+   * live updates while the server still believed it had them.
+   *
+   * @param now - The current time.
+   * @param verifyIntervalMs - The least time between two checks.
+   * @returns True for an active webhook last checked (or registered) at least `verifyIntervalMs` ago.
+   */
+  isVerificationDue(now: Date, verifyIntervalMs: number): boolean {
+    if (this.status !== 'ACTIVE') return false;
+    const since = this.lastVerifiedAt ?? this.lastAttemptAt;
+    return since === null || now.getTime() - since.getTime() >= verifyIntervalMs;
+  }
+
+  /**
+   * Whether the provider may hold a hook for this webhook: one is registered, a registration may be
+   * in flight (or crashed after the provider created the hook), or a failure came back from a
+   * provider call that may still have created one (a timeout, say). False only when no provider was
+   * ever asked — so deleting the project has nothing to clean up on the provider.
+   *
+   * @returns True unless the webhook failed before any provider call.
+   */
+  get mayExistOnProvider(): boolean {
+    if (this.status !== 'FAILED') return true;
+    return !REASONS_DECIDED_BEFORE_ANY_PROVIDER_CALL.has(this.failureReason ?? 'provider_rejected');
   }
 
   /**
@@ -147,6 +194,7 @@ export class RepositoryWebhook {
     lastAttemptAt?: Date | null;
     lastDeliveryAt?: Date | null;
     refreshRequestedAt?: Date | null;
+    lastVerifiedAt?: Date | null;
   }): RepositoryWebhook {
     return new RepositoryWebhook(
       this.id,
@@ -159,6 +207,7 @@ export class RepositoryWebhook {
       changes.lastAttemptAt === undefined ? this.lastAttemptAt : changes.lastAttemptAt,
       changes.lastDeliveryAt === undefined ? this.lastDeliveryAt : changes.lastDeliveryAt,
       changes.refreshRequestedAt === undefined ? this.refreshRequestedAt : changes.refreshRequestedAt,
+      changes.lastVerifiedAt === undefined ? this.lastVerifiedAt : changes.lastVerifiedAt,
     );
   }
 }

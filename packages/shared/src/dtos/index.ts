@@ -37,7 +37,7 @@ export type {
   UserRemovalPreviewDto,
 } from './admin.dto';
 export type { FileTreeEventDto } from './file-tree-event.dto';
-export type { ContentChangedEventDto, MainFileChangedEventDto, ReviewItemsChangedEventDto, ProjectEventDto } from './project-event.dto';
+export type { ContentChangedEventDto, MainFileChangedEventDto, ReviewItemsChangedEventDto, GitStateChangedEventDto, TreeChangedEventDto, ProjectEventDto } from './project-event.dto';
 export type { KeyBindingDto } from './key-binding.dto';
 export type { EditorPreferencesDto, SpellcheckLanguageDto } from './editor-preferences.dto';
 export type { AuditLogDto, AuditLogPageDto } from './audit-log.dto';
@@ -70,6 +70,7 @@ export type {
   PendingChangeDto,
   IgnoredPathsDto,
   GitStatusDto,
+  GitReattachResultDto,
   BehindAheadDto,
   DiffDto,
   ChangedFileDto,
@@ -92,12 +93,14 @@ export type {
   PushPreviewDto,
   GitLiveUpdatesDto,
   GitLiveUpdatesReason,
+  GitProviderAvailabilityReason,
+  GitProviderAvailabilityDto,
+  GitProvidersDto,
 } from './git.dto';
 export {
   GIT_PROVIDERS,
   GIT_PROVIDERS_ACCEPTING_ACCOUNT_USERNAME,
   GIT_ACCOUNT_USERNAME_MAX_LENGTH,
-  GIT_SERVER_URL_MAX_LENGTH,
   isGitProvider,
   GIT_SYNC_STATUSES,
   isGitSyncStatus,

@@ -4,6 +4,7 @@ describe('gitErrorResponse', () => {
   test.each([
     ['InsufficientRoleError', 403, 'insufficient_role'],
     ['RepositoryNotConnectedError', 404, 'repository_not_connected'],
+    ['WorkingTreeMissingError', 409, 'needs_reattach'],
     ['GitOperationInProgressError', 409, 'git_operation_in_progress'],
     ['NothingStagedError', 409, 'nothing_staged'],
     ['EmptyCommitMessageError', 422, 'empty_commit_message'],
@@ -31,6 +32,20 @@ describe('gitErrorResponse', () => {
     expect(result.body.error.code).toBe(code);
     expect(typeof result.body.error.message).toBe('string');
     expect(result.body.error.message.length).toBeGreaterThan(0);
+  });
+
+  test('carries a hook refusal\'s message as a detail, and leaves it out when the hook printed nothing', () => {
+    expect(gitErrorResponse('CommitHookRejectedError', undefined, 'Missing ticket number')).toEqual({
+      status: 422,
+      body: {
+        error: {
+          code: 'commit_hook_rejected',
+          message: 'A repository hook refused the commit',
+          details: { hookMessage: 'Missing ticket number' },
+        },
+      },
+    });
+    expect(gitErrorResponse('CommitHookRejectedError', undefined, '').body.error.details).toBeUndefined();
   });
 
   test('describes an egress-policy refusal without naming any host or address', () => {

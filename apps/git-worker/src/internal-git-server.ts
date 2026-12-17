@@ -17,6 +17,7 @@ import {
   type GitDiffResult,
   type GitRemoteBranchListing,
   type RotateGitCredentialResult,
+  type ReattachRepositoryResult,
   type ResolveConflictsResult,
   type Result,
   type StageChangesResult,
@@ -133,6 +134,7 @@ export {
   GIT_CONNECT_PATH,
   GIT_REMOTE_BRANCHES_PATH,
   GIT_ROTATE_CREDENTIAL_PATH,
+  GIT_REATTACH_PATH,
   GIT_BRANCHES_PATH,
   GIT_BRANCH_CREATE_PATH,
   GIT_PULL_COMPLETE_PATH,
@@ -244,6 +246,14 @@ export interface GitOpsHandlerDeps {
    * @returns The use case's own `Result` (the new token's display hint).
    */
   rotateCredential: (request: RotateCredentialRequest) => Promise<Result<RotateGitCredentialResult, DomainError>>;
+  /**
+   * Gives a connected project with no working tree a new one, attached to its remote with the
+   * stored credential; a project whose working tree is present is left alone.
+   *
+   * @param request - The validated status-shaped request (project and actor ids).
+   * @returns The use case's own `Result` (whether a tree was created, and its branch).
+   */
+  reattach: (request: GitStatusRequest) => Promise<Result<ReattachRepositoryResult, DomainError>>;
   /**
    * Lists a project's local branches and the one currently checked out.
    *
@@ -462,6 +472,8 @@ export interface InternalGitServerOptions {
   listRemoteBranches: GitOpsHandlerDeps['listRemoteBranches'];
   /** Rotates a connected project's stored credential after verifying the new token. */
   rotateCredential: GitOpsHandlerDeps['rotateCredential'];
+  /** Re-attaches a connected project's missing working tree. */
+  reattach: GitOpsHandlerDeps['reattach'];
   /** Lists a project's local branches and the one currently checked out. */
   getBranches: GitOpsHandlerDeps['getBranches'];
   /** Creates a new branch from the working tree's current branch tip. */
@@ -518,6 +530,7 @@ export function startInternalGitServer(options: InternalGitServerOptions): Promi
     connect: options.connect,
     listRemoteBranches: options.listRemoteBranches,
     rotateCredential: options.rotateCredential,
+    reattach: options.reattach,
     getBranches: options.getBranches,
     createBranch: options.createBranch,
     completePull: options.completePull,

@@ -12,58 +12,43 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { rotateGitCredential, type RotateGitCredentialInput } from '@/lib/api/git';
-import { GIT_PROVIDER_DESCRIPTORS, type GitProviderAccountUsernameField } from '@/lib/git/git-provider-descriptors';
+import {
+  GIT_PROVIDER_DESCRIPTORS,
+  accountUsernameMissing,
+  defaultTokenKind,
+  normalizedAccountUsername,
+} from '@/lib/git/git-provider-descriptors';
 import type { GitProvider } from '@asciidocollab/shared';
+import { GitDialogError } from './git-dialog-error';
+import { TokenTypeField } from './provider-picker';
 import { describeRotateFailure } from './repository-error-messages';
 
 const ROTATE_TOKEN_FIELD_ID = 'repository-rotate-token';
-const ROTATE_ACCOUNT_USERNAME_FIELD_ID = 'repository-rotate-account-username';
-const ROTATE_ACCOUNT_USERNAME_HINT_ID = 'repository-rotate-account-username-hint';
-const ROTATE_SERVER_URL_FIELD_ID = 'repository-rotate-server-url';
-const ROTATE_SERVER_URL_HINT_ID = 'repository-rotate-server-url-hint';
 
-/**
- * The username field offered when the connected provider is not known (a status that named none):
- * the field stays available, worded for the one provider that uses it, and the server ignores it for
- * any provider whose tokens take no account username.
- */
-const UNKNOWN_PROVIDER_ACCOUNT_USERNAME: GitProviderAccountUsernameField = {
-  label: 'Account username (optional)',
-  hint: 'Only for a Bitbucket Data Center personal HTTP access token: the username it belongs to. Leave blank for any other token.',
-};
-
-/**
- * The account-username field to show for the connected provider, or null when its tokens take none.
- *
- * @param provider - The connected provider, or null when the status did not name one.
- * @returns The field's wording, or null to hide it.
- */
-function accountUsernameFieldFor(provider: GitProvider | null): GitProviderAccountUsernameField | null {
-  return provider === null ? UNKNOWN_PROVIDER_ACCOUNT_USERNAME : GIT_PROVIDER_DESCRIPTORS[provider].accountUsername;
-}
+/** The token placeholder while the connected provider is not known yet. */
+const UNKNOWN_PROVIDER_TOKEN_PLACEHOLDER = 'Access token';
 
 interface RotateCredentialFormProperties {
   projectId: string;
   provider: GitProvider | null;
-  serverUrl: string | null;
-  open: boolean;
   onOpenChange: (open: boolean) => void;
+  onRotated: (tokenHint: string | null) => void;
 }
 
 /**
- * The rotate-credential dialog's interactive body: submits a new token and, on success, shows the
- * server-returned hint rather than the token itself — the panel never displays a raw token, only
- * what `PUT …/git/credential` hands back. The server checks the token against the repository before
- * saving it; a refused token leaves the dialog open with the token still in the field and the reason
- * above it, so it can be corrected and resubmitted.
+ * The rotate-credential dialog's interactive body. The server checks the token against the
+ * repository before saving it. A verified token closes the dialog and hands the server-returned hint
+ * (never the token) to the page, which confirms the change without blocking; a refused token leaves
+ * the dialog open with everything still typed and the reason in its error region, so it can be
+ * corrected and resubmitted. The form remounts on every open (Radix unmounts the portal on close), so
+ * nothing typed lingers into the next one.
  */
-function RotateCredentialForm({ projectId, provider, serverUrl, open, onOpenChange }: RotateCredentialFormProperties) {
+function RotateCredentialForm({ projectId, provider, onOpenChange, onRotated }: RotateCredentialFormProperties) {
   const [token, setToken] = useState('');
-  const accountUsernameField = accountUsernameFieldFor(provider);
+  const [tokenKind, setTokenKind] = useState(() => (provider === null ? '' : defaultTokenKind(provider)));
   const [accountUsername, setAccountUsername] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tokenHint, setTokenHint] = useState<string | null | undefined>(undefined);
 
   const onScreen = useRef(true);
   useEffect(() => {
@@ -73,34 +58,23 @@ function RotateCredentialForm({ projectId, provider, serverUrl, open, onOpenChan
     };
   }, []);
 
-  // A fresh open starts clean: a previous rotation's hint/error never lingers into this one.
-  useEffect(() => {
-    if (open) {
-      setError(null);
-      setTokenHint(undefined);
-      setToken('');
-      setAccountUsername('');
-    }
-  }, [open]);
-
+  const tokenPlaceholder = provider === null ? UNKNOWN_PROVIDER_TOKEN_PLACEHOLDER : GIT_PROVIDER_DESCRIPTORS[provider].tokenPlaceholder;
   const canSubmit = token.length > 0 && !pending;
 
   const handleSubmit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canSubmit) return;
+    if (provider !== null && accountUsernameMissing(provider, tokenKind, accountUsername)) return;
     setPending(true);
     setError(null);
     try {
       const input: RotateGitCredentialInput = { token };
-      // A hidden field is never sent, even if it held a value before the provider became known.
-      const trimmedAccountUsername = accountUsernameField === null ? '' : accountUsername.trim();
-      if (trimmedAccountUsername.length > 0) input.accountUsername = trimmedAccountUsername;
+      const sentAccountUsername = provider === null ? undefined : normalizedAccountUsername(provider, tokenKind, accountUsername);
+      if (sentAccountUsername !== undefined) input.accountUsername = sentAccountUsername;
       const result = await rotateGitCredential(projectId, input);
       if (!onScreen.current) return;
-      // Verified and stored: the token has done its job, so it leaves component state now. A refusal
-      // (below) keeps it in the field instead, ready to be corrected.
-      setToken('');
-      setTokenHint(result.tokenHint);
+      onRotated(result.tokenHint);
+      onOpenChange(false);
     } catch (caughtError) {
       if (!onScreen.current) return;
       setError(describeRotateFailure(caughtError));
@@ -121,66 +95,32 @@ function RotateCredentialForm({ projectId, provider, serverUrl, open, onOpenChan
       </Dialog.Description>
 
       <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-        {error && (
-          <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-            {error}
-          </div>
-        )}
-
-        {tokenHint !== undefined && (
-          <p className="text-sm text-muted-foreground">
-            Credential updated — new token ends in {tokenHint ?? 'an unknown value'}.
-          </p>
-        )}
-
-        {serverUrl !== null && (
-          <div className="space-y-2">
-            <Label htmlFor={ROTATE_SERVER_URL_FIELD_ID}>Data Center server URL</Label>
-            <Input
-              id={ROTATE_SERVER_URL_FIELD_ID}
-              value={serverUrl}
-              readOnly
-              aria-describedby={ROTATE_SERVER_URL_HINT_ID}
-            />
-            <p id={ROTATE_SERVER_URL_HINT_ID} className="text-xs text-muted-foreground">
-              The new token is checked against this server. To use a different server, disconnect and connect again.
-            </p>
-          </div>
-        )}
-
         <div className="space-y-2">
           <Label htmlFor={ROTATE_TOKEN_FIELD_ID}>New access token</Label>
           <Input
             id={ROTATE_TOKEN_FIELD_ID}
             type="password"
             value={token}
-            onChange={(event) => {
-              setToken(event.target.value);
-              setTokenHint(undefined);
-            }}
-            placeholder="Personal access token"
+            onChange={(event) => setToken(event.target.value)}
+            placeholder={tokenPlaceholder}
             autoComplete="off"
             disabled={pending}
           />
         </div>
 
-        {accountUsernameField !== null && (
-          <div className="space-y-2">
-            <Label htmlFor={ROTATE_ACCOUNT_USERNAME_FIELD_ID}>{accountUsernameField.label}</Label>
-            <Input
-              id={ROTATE_ACCOUNT_USERNAME_FIELD_ID}
-              value={accountUsername}
-              onChange={(event) => setAccountUsername(event.target.value)}
-              aria-describedby={ROTATE_ACCOUNT_USERNAME_HINT_ID}
-              autoComplete="off"
-              spellCheck={false}
-              disabled={pending}
-            />
-            <p id={ROTATE_ACCOUNT_USERNAME_HINT_ID} className="text-xs text-muted-foreground">
-              {accountUsernameField.hint}
-            </p>
-          </div>
+        {provider !== null && (
+          <TokenTypeField
+            idBase="repository-rotate"
+            provider={provider}
+            tokenKind={tokenKind}
+            onTokenKindChange={setTokenKind}
+            accountUsername={accountUsername}
+            onAccountUsernameChange={setAccountUsername}
+            disabled={pending}
+          />
         )}
+
+        <GitDialogError message={error} />
 
         <div className="flex justify-end gap-3 pt-2">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
@@ -198,30 +138,25 @@ function RotateCredentialForm({ projectId, provider, serverUrl, open, onOpenChan
 interface RotateCredentialDialogProperties {
   projectId: string;
   /**
-   * The connected repository's provider, which decides whether an account username is offered; null
-   * when the status did not name one, in which case the optional field is shown for every provider.
+   * The connected repository's provider, which decides the token wording and whether a token type is
+   * asked; null while the status has not named one.
    */
   provider: GitProvider | null;
-  /**
-   * The Bitbucket Data Center server the connection named, shown read-only: a rotation keeps it, so
-   * the user sees which server the new token is checked against. Null for every other provider.
-   */
-  serverUrl: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /**
+   * Called once a new token was verified and stored, just before the dialog closes.
+   *
+   * @param tokenHint - The display-safe hint the server derived from the new token, or null.
+   */
+  onRotated: (tokenHint: string | null) => void;
 }
 
 /**
  * Rotates the connected repository's stored access credential. Escape and outside clicks never
- * dismiss it, same as the other dialogs here, so a shown token hint is never lost to a stray click.
+ * dismiss it, same as the other dialogs here, so a half-typed token is never lost to a stray click.
  */
-export function RotateCredentialDialog({
-  projectId,
-  provider,
-  serverUrl,
-  open,
-  onOpenChange,
-}: RotateCredentialDialogProperties) {
+export function RotateCredentialDialog({ projectId, provider, open, onOpenChange, onRotated }: RotateCredentialDialogProperties) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -231,13 +166,7 @@ export function RotateCredentialDialog({
           onPointerDownOutside={(event) => event.preventDefault()}
           onEscapeKeyDown={(event) => event.preventDefault()}
         >
-          <RotateCredentialForm
-            projectId={projectId}
-            provider={provider}
-            serverUrl={serverUrl}
-            open={open}
-            onOpenChange={onOpenChange}
-          />
+          <RotateCredentialForm projectId={projectId} provider={provider} onOpenChange={onOpenChange} onRotated={onRotated} />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

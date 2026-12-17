@@ -216,6 +216,18 @@ drafting the plan are resolved below. Each entry: **Decision / Rationale / Alter
 - **Rationale**: Keeps large binaries usable without bloating pack history; LFS is the standard
   mechanism and needs no bespoke code.
 - **Alternatives considered**: store large assets in-repo (rejected: repo bloat, slow clones).
+- **Attaching to an LFS remote** (connect, re-attach): attach never writes the working tree, so it
+  cannot leave pointer text there. When the branch tip's `.gitattributes` declares `filter=lfs`, it
+  installs the filter locally (so status compares a project file with the object through the clean
+  filter and a commit stores a pointer) and runs `git lfs fetch` with the pin and a command-line
+  `lfs.url`, so a later checkout of a tracked file smudges from the local store. A failed download
+  fails the attach and removes what it created. Tested with real git-lfs.
+- **Re-attaching drops no commits**: when an attach moves an existing local branch whose tip the
+  remote's history does not contain, the old tip is first pinned as `refs/adc/undo/<uuid>` — a
+  recovery handle in the backup-ref namespace's terms (no snapshot, never elected as an undo point),
+  retired by the next content operation's inline prune. Refusing to re-attach over unpushed commits
+  was the alternative; it was rejected because re-pointing usually happens precisely when the old
+  remote is gone, leaving nowhere to push them.
 
 ## D13. Delivery phasing
 
@@ -308,14 +320,26 @@ drafting the plan are resolved below. Each entry: **Decision / Rationale / Alter
   keeps it). The worker's `RemoteEgressGuard` re-validates it on every use, then:
   - resolves the host once;
   - refuses loopback, link-local (metadata), unspecified, multicast and reserved addresses, IPv4
-    embedded in IPv6, and the administrator's `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS`;
+    embedded in IPv6, the administrator's `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS`, and the
+    cloud host-service addresses that sit inside otherwise-allowed ranges, by exact address: AWS
+    `fd00:ec2::254` (IMDS) and `fd00:ec2::253` (DNS), GCP `fd20:ce::254`, Oracle
+    `fd00:c1::a9fe:a9fe`, Azure WireServer `168.63.129.16`, Alibaba `100.100.100.200` (each taken
+    from its provider's documentation; AWS's IPv6 time-sync address was not confirmed and is not
+    listed);
   - allows private (RFC 1918, CGNAT, ULA) and public addresses;
   - probes the unauthenticated `GET <server>/rest/api/1.0/application-properties` ("No authentication
     is required to call this resource", [REST docs 7.21](https://docs.atlassian.com/bitbucket-server/rest/7.21.0/bitbucket-rest.html))
     and requires the documented shape: a dotted `version`, a `buildNumber` and a `displayName`
     containing "Bitbucket";
-  - pins the vetted address: `http.curloptResolve` for git (git ≥ 2.37), and a pinned `lookup` with
-    SNI on the host name for the probe and webhook REST calls.
+  - pins the vetted address: `http.curloptResolve` for git (git ≥ 2.37), a pinned `lookup` with
+    SNI on the host name for the probe and webhook REST calls, and — for git-lfs, a Go program with
+    its own resolver that ignores the curl option — a loopback HTTP CONNECT proxy inside the worker
+    (`pinned-connect-proxy.ts`), handed to git as `http.proxy`, which both git and git-lfs honour.
+    The proxy tunnels only to an admitted `host:port` and connects to the vetted address, never
+    resolving a name; TLS stays end to end. Inherited `HTTPS_PROXY`/`NO_PROXY`/`ALL_PROXY` are
+    dropped from those calls so the environment cannot route git-lfs around it. Tested with git-lfs
+    3.7.1 importing an LFS repository from a server whose name resolves nowhere: it fails without the
+    proxy entry and succeeds with it, at the first DNS answer even when later answers differ.
 
   Refusals carry fixed codes (`remote_address_not_permitted`, `not_bitbucket_datacenter_server`,
   `datacenter_servers_disabled`) and never echo the server's answer.
@@ -326,9 +350,11 @@ drafting the plan are resolved below. Each entry: **Decision / Rationale / Alter
   - a user can reach any internal HTTPS host and port outside the deny list, and the error codes act
     as a coarse port scan;
   - the probe is a fingerprint, not an authentication;
-  - git-lfs ignores `curloptResolve`;
-  - a forward proxy resolves for itself;
-  - `fd00:ec2::254` is unique-local.
+  - a user-named server is reached through the worker's own proxy, never a deployment forward
+    proxy, so the network layer must allow direct egress to it;
+  - an LFS object smudged by a later local checkout (pull, switch) carries no pin and no
+    credential — certificate verification still applies, and a private server refuses it;
+  - only the cloud host-service addresses listed above are refused by exact address.
 
   Alternatives rejected:
   - an admin allowlist of private hosts (the user asked for no per-server env edits);
@@ -412,6 +438,29 @@ the limit is 5 000 requests an hour, and a mutating request costs 5 points
   recorded with its reason and retried after `webhookRegistrationRetryIntervalMs` (default 1 h); a
   credential rotation re-arms a failed registration immediately. Disconnect asks the worker to delete
   the hook (best-effort, before the credential is deleted).
+- **Single-flight registration**: two worker processes sweeping the same repository must not both
+  create a hook. Registration first takes a claim on the webhook row (`claimToken`/`claimExpiresAt`,
+  a conditional update or a create whose unique conflict means "lost"; lease 5 min, released by
+  token). Under the claim the worker lists the repository's hooks (GitHub `?per_page=100`, GitLab
+  `?per_page=100`, Bitbucket Cloud `?pagelen=100` — `paginated_webhook_subscriptions` with
+  `values`/`url`/`uuid`, read from the swagger — and Data Center `?limit=100`), adopts the first one
+  whose URL is exactly this repository's callback URL and deletes the others; only when none matches
+  does it create one. A crash between the provider call and saving its id therefore never leaves a
+  second hook. Only the first page is read: a repository with more than 100 hooks may miss a match
+  and create one more.
+- **Project deletion**: the project row cascades away the repository, webhook and credential rows,
+  so the provider hook would be orphaned. `DeleteProjectUseCase` records a `GitWebhookDeregistration`
+  tombstone (no foreign key to the project; it copies the encrypted credential, provider, remote,
+  hook id) **before** the delete, best-effort — a failure is logged and deletion goes on, never
+  blocked by a provider. The worker's sweep (`SweepPendingWebhookDeregistrationsUseCase`, once per
+  scheduler sweep) drops a tombstone whose project still exists, otherwise lists hooks by callback
+  URL plus the recorded id and deletes them, backing off (doubling, 24 h cap, 10 attempts) on failure.
+- **Verification**: an `ACTIVE` hook is checked with a provider `GET` of its id every
+  `webhookVerifyIntervalMs` (default 1 h): 2xx keeps it, 404 marks it `FAILED` with `hook_missing`,
+  which is due for registration on the next sweep; any other answer records nothing and is retried
+  at the next interval. A provider ping was considered and not relied on: GitHub alone has a ping
+  endpoint, and a missing delivery is already covered by the safety-net fetch; the `GET` answers the
+  one question that matters (does the hook still exist) on all four providers.
 - **Delivery** (`POST /api/git/webhooks/:provider/:webhookId`, public): raw-body verification, a body
   cap, a per-IP rate limit, and one uniform `401` for every refusal so webhook ids cannot be probed.
   A verified push to the tracked branch (or with unknown refs) records `refreshRequestedAt`; it does
@@ -427,9 +476,14 @@ the limit is 5 000 requests an hour, and a mutating request costs 5 points
   GitLab's signed deliveries (deferred: GA only in 19.1, and self-managed instances lag — the
   shared token over HTTPS is accepted for now); a GitHub App instead of per-repository hooks
   (rejected for now: needs an app registration per deployment).
-- **Not verified against a real provider**: everything here was exercised against fakes. Open
-  points: Bitbucket Cloud user API tokens authenticate REST calls with Basic auth (email + token),
-  not Bearer, so those connections fall back to polling with `insufficient_permission`.
+- **Not verified against a real provider**: everything here was exercised against fakes. Bitbucket
+  Cloud user API tokens are sent as `Authorization: Bearer`: "Bearer authentication removes the need
+  to provide the Atlassian email tied to the API token"
+  ([Using API tokens](https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/)); Basic
+  with email and token also works but would need an email the worker does not hold, so it is not
+  used. The token needs `read:webhook:bitbucket`, `write:webhook:bitbucket` and
+  `delete:webhook:bitbucket`. The Data Center list response's field names were taken from a summary
+  of the REST documentation, not read verbatim.
 - **OAuth scopes (decided: request webhook management)**: guided-OAuth connections ask for the
   scope that lets the worker register the push webhook, so they get live updates instead of
   polling. Per provider, from the providers' documentation:

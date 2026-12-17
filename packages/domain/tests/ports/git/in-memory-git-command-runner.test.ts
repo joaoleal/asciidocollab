@@ -205,6 +205,7 @@ describe('InMemoryGitCommandRunner', () => {
       branch: 'main',
       flush: [{ path: 'docs/intro.adoc', content: 'live text' }],
       operationId: GitOperationId.create('550e8400-e29b-41d4-a716-446655440040'),
+      author: { name: 'Ada Editor', email: 'ada@example.com' },
     };
 
     it('returns the seeded merged outcome with its changes', async () => {

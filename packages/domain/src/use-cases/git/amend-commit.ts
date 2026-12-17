@@ -22,10 +22,9 @@ import { DomainError } from '../../errors/domain-error';
 import { RepositoryNotConnectedError } from '../../errors/git/repository-not-connected';
 import { EmptyCommitMessageError } from '../../errors/git/empty-commit-message';
 import { LiveContentFlushFailedError } from '../../errors/git/live-content-flush-failed';
-import { GitCommandFailedError } from '../../errors/git/git-command-failed';
 import { requireGitRole } from './git-role-guard';
 import { withIndexRestoredOnFailure } from './with-index-restored-on-failure';
-import { resolveCommitAuthorEmail } from './resolve-commit-author-email';
+import { resolveCommitAuthor } from './resolve-commit-author-email';
 import { resolveDownloadContentSource } from '../project/download-content-source';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
@@ -207,17 +206,8 @@ export class AmendCommitUseCase {
       }
     }
 
-    const user = await this.userRepo.findById(input.actorId);
-    if (user === null) {
-      // The actor cleared the editor role gate, so a member record exists; a missing user row is a
-      // data-integrity fault rather than a normal refusal. Report it without disclosing internals.
-      return {
-        success: false,
-        error: new GitCommandFailedError('The commit author could not be resolved'),
-      };
-    }
-
-    const preferences = await this.editorPreferencesRepo.findByUserId(input.actorId);
+    const author = await resolveCommitAuthor(this.userRepo, this.editorPreferencesRepo, input.actorId);
+    if (!author.success) return author;
 
     // The live-content flush re-stages files before git decides whether to record the amend. Capture
     // the index first so an amend that fails — a refusing hook, git itself — leaves the index exactly
@@ -227,7 +217,7 @@ export class AmendCommitUseCase {
       () =>
         this.commandRunner.amendCommit(input.projectId, {
           message: input.message,
-          author: { name: user.displayName, email: resolveCommitAuthorEmail(user, preferences) },
+          author: author.value,
           flush,
         }),
     );
@@ -253,7 +243,7 @@ export class AmendCommitUseCase {
         commit: {
           hash: amendResult.value.hash,
           message: amendResult.value.message,
-          authorName: user.displayName,
+          authorName: author.value.name,
           authoredAt: amendResult.value.authoredAt,
         },
       },

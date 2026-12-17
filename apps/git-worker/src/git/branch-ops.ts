@@ -6,9 +6,15 @@ import {
   type ProjectId,
   type Result,
 } from '@asciidocollab/domain';
-import { readRevParseAnswer } from './git-command-helpers.js';
+import { readRevParseAnswer, readUnbornBranch } from './git-command-helpers.js';
 import { runGitCommand } from './run-git-command.js';
 import { resolveWorkingTreePath } from './working-tree.js';
+
+/** `git rev-parse --abbrev-ref HEAD`: the checked-out branch's short name, or `HEAD` when detached. */
+async function readCheckedOutReference(cwd: string): Promise<string> {
+  const output = await runGitCommand(cwd, { command: 'rev-parse', flags: ['--abbrev-ref', 'HEAD'] });
+  return readRevParseAnswer(output.stdout);
+}
 
 /**
  * Local branch-management git operations: enumerating a project's local branches and creating a new
@@ -25,7 +31,8 @@ export class BranchOps {
    * Lists the project's local branches and which one is currently checked out. Touches no network.
    *
    * `git for-each-ref --format=%(refname:short) refs/heads` yields one local branch name per line;
-   * `git rev-parse --abbrev-ref HEAD` names the checked-out branch. `refs/heads` is a fixed,
+   * `git rev-parse --abbrev-ref HEAD` names the checked-out branch, or, while that branch has no
+   * commit yet, HEAD's symbolic ref does (and the branch is added to the list). `refs/heads` is a fixed,
    * code-authored ref pattern, never caller input.
    *
    * @param projectId - The project whose working tree to list branches for.
@@ -36,8 +43,10 @@ export class BranchOps {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
 
     try {
-      const currentResult = await runGitCommand(cwd, { command: 'rev-parse', flags: ['--abbrev-ref', 'HEAD'] });
-      const current = readRevParseAnswer(currentResult.stdout);
+      // A branch with no commit yet (a project connected to an empty remote) is still the current
+      // branch, and listed as one, although `rev-parse HEAD` cannot resolve it.
+      const unborn = await readUnbornBranch(cwd);
+      const current = unborn ?? (await readCheckedOutReference(cwd));
 
       const listResult = await runGitCommand(cwd, {
         command: 'for-each-ref',
@@ -47,6 +56,7 @@ export class BranchOps {
         .split('\n')
         .map((line) => line.trim())
         .filter((line) => line.length > 0);
+      if (unborn !== null && !branches.includes(unborn)) branches.push(unborn);
 
       return { success: true, value: { current, branches } };
     } catch {

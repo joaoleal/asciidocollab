@@ -7,6 +7,7 @@ import {
   GitOperationId,
   GitConflictId,
   GitOperationInProgressError,
+  ProjectNotFoundError,
   IllegalGitOperationTransitionError,
 } from '@asciidocollab/domain';
 import { PrismaGitOperationRepository } from '../../../src/persistence/git/prisma-git-operation.repository';
@@ -290,6 +291,21 @@ describe('PrismaGitOperationRepository', () => {
         GitOperationInProgressError,
       );
     });
+
+    it.each(['gitProjectLock', 'gitOperation'] as const)(
+      'reports a project deleted meanwhile as not found when the %s insert has no project to refer to',
+      async (table) => {
+        const { client, fake } = fakePrismaClient();
+        fake[table].create.mockRejectedValueOnce(
+          new Prisma.PrismaClientKnownRequestError('Foreign key constraint violated', { code: 'P2003', clientVersion: '7.9.1' }),
+        );
+        const repo = new PrismaGitOperationRepository(client);
+
+        await expect(repo.enqueue({ projectId: projA, kind: 'FETCH', triggeredByUserId: user })).rejects.toBeInstanceOf(
+          ProjectNotFoundError,
+        );
+      },
+    );
 
     it('re-throws an unrelated Prisma error from enqueue rather than treating it as an in-progress conflict', async () => {
       const { client } = fakePrismaClient();

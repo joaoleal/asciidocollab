@@ -918,12 +918,12 @@ export class MergeConflictOps {
 
       const remoteReference = `refs/remotes/origin/${input.branch}`;
       try {
-        // A non-fast-forward merge records a merge commit, which needs a committer identity.
+        // A non-fast-forward merge records a merge commit: the pulling user's, like any commit they make.
         await runGitCommand(cwd, {
           command: 'merge',
           flags: ['--no-edit'],
           positionals: [remoteReference],
-          identity: SERVICE_COMMIT_IDENTITY,
+          identity: input.author,
         });
       } catch (error) {
         const conflicts = await readMergeConflicts(cwd);
@@ -1418,7 +1418,7 @@ export class MergeConflictOps {
    * 3. `git merge --no-edit <remote>`. When that reproduces the original conflict, each resolution
    *    is applied (`ours`/`theirs` via `git checkout --ours/--theirs` + `git add`, the deleted side via
    *    `git rm`, `merged` via the bytes {@link ConflictStageStore.readMerged} recorded) and the
-   *    resolving merge commit is taken under {@link SERVICE_COMMIT_IDENTITY}; a path still unmerged
+   *    resolving merge commit is taken under `input.author`; a path still unmerged
    *    returns `stillConflicted`. A clean merge (the remote resolved itself) needs nothing applied.
    * 4. Re-apply the shelved work. Paths where it overlaps the remote are resolved from the same
    *    choices, with "ours" meaning the user's own version (see `captureConflictStages`'s
@@ -1473,7 +1473,7 @@ export class MergeConflictOps {
           command: 'merge',
           flags: ['--no-edit'],
           positionals: [remoteReference],
-          identity: SERVICE_COMMIT_IDENTITY,
+          identity: input.author,
         });
       } catch (error) {
         const conflicts = await readMergeConflicts(cwd);
@@ -1492,7 +1492,7 @@ export class MergeConflictOps {
           return { success: true, value: stillConflicted };
         }
 
-        await runGitCommand(cwd, { command: 'commit', flags: ['--no-edit'], identity: SERVICE_COMMIT_IDENTITY });
+        await runGitCommand(cwd, { command: 'commit', flags: ['--no-edit'], identity: input.author });
       }
 
       const headCommitResult = await runGitCommand(cwd, { command: 'rev-parse', flags: ['HEAD'] });

@@ -89,8 +89,11 @@ export async function gitCommitRoutes(app: FastifyInstance): Promise<void> {
       }
 
       if (!result.ok) {
-        return sendGitErrorResponse(reply, result.error, result.path);
+        return sendGitErrorResponse(reply, result.error, result.path, result.hookMessage);
       }
+
+      // Nobody else's page knows the files it marks as changed were just committed.
+      request.server.fileTreeEventBus.emit(projectId.value, { type: 'git-state-changed' });
 
       const commit: CommitDto = {
         hash: result.data.commit.hash,

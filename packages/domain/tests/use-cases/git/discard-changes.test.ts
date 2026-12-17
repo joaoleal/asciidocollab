@@ -136,7 +136,7 @@ describe('DiscardChangesUseCase', () => {
     expect(result.value).toEqual({ restoredPaths: RESTORED_PATHS });
 
     expect(harness.reconciler.apply).toHaveBeenCalledTimes(1);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, CHANGE_SET);
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, CHANGE_SET, 'discard');
 
     expect(harness.commandRunner.discardChangesCalls).toHaveLength(1);
     expect(harness.commandRunner.discardChangesCalls[0].input).toEqual({

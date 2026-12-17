@@ -248,7 +248,7 @@ describe('UndoPullUseCase', () => {
     expect(harness.commandRunner.restoreToSnapshotCalls).toEqual([
       { projectId: PROJECT_ID, input: { operationId, landed: false } },
     ]);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES);
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES, 'undo');
 
     const operation = await harness.gitOperationRepo.findById(operationId);
     expect(operation?.state).toBe('ABORTED');
@@ -278,7 +278,7 @@ describe('UndoPullUseCase', () => {
     expect(harness.commandRunner.restoreToSnapshotCalls).toEqual([
       { projectId: PROJECT_ID, input: { operationId, landed: false } },
     ]);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES);
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES, 'undo');
 
     const operation = await harness.gitOperationRepo.findById(operationId);
     expect(operation?.kind).toBe('BRANCH_SWITCH');
@@ -374,7 +374,7 @@ describe('UndoPullUseCase', () => {
     expect(harness.commandRunner.restoreToSnapshotCalls).toEqual([
       { projectId: PROJECT_ID, input: { operationId, landed: true } },
     ]);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES);
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES, 'undo');
 
     // No synthetic UNDO_PULL row is minted; the original pull operation stays SUCCEEDED.
     const operation = await harness.gitOperationRepo.findById(operationId);
@@ -406,7 +406,7 @@ describe('UndoPullUseCase', () => {
     expect(harness.commandRunner.restoreToSnapshotCalls).toEqual([
       { projectId: PROJECT_ID, input: { operationId, landed: true } },
     ]);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES);
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES, 'undo');
 
     // No synthetic row is minted; the original switch operation stays SUCCEEDED, its snapshot cleared.
     const operation = await harness.gitOperationRepo.findById(operationId);
@@ -441,7 +441,7 @@ describe('UndoPullUseCase', () => {
     expect(harness.commandRunner.restoreToSnapshotCalls).toEqual([
       { projectId: PROJECT_ID, input: { operationId: pullOperationId, landed: true } },
     ]);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES);
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES, 'undo');
     expect(harness.conflictStageStore.clearedOperationIds).toContainEqual(pullOperationId);
   });
 

@@ -1,10 +1,13 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import type { GitProvider } from '@asciidocollab/shared';
-import { detectGitProviderFromRemoteUrl } from '@/lib/git/git-provider-descriptors';
+import type { GitProvider, GitProviderAvailabilityDto } from '@asciidocollab/shared';
+import { defaultTokenKind, detectGitProviderFromRemoteUrl } from '@/lib/git/git-provider-descriptors';
 
-/** The provider a git form has selected, and the two ways it changes. */
+/** What this server says about the providers it lets a connection use; a provider left out is available. */
+export type GitProviderAvailabilityMap = Readonly<Partial<Record<GitProvider, GitProviderAvailabilityDto>>>;
+
+/** The provider and token type a git form has selected, and the ways they change. */
 export interface GitProviderSelection {
   /** The provider currently selected. */
   provider: GitProvider;
@@ -16,37 +19,63 @@ export interface GitProviderSelection {
   chooseProvider: (provider: GitProvider) => void;
   /**
    * Lets a typed or pasted remote URL suggest the provider: applied only while the user has not
-   * picked one, and only when the URL unmistakably belongs to a single provider.
+   * picked one, only when the URL unmistakably belongs to a single provider, and never to a provider
+   * this server has turned off.
    *
    * @param remoteUrl - The remote URL field's new value.
    */
   noteRemoteUrl: (remoteUrl: string) => void;
+  /** The selected token type, or the empty string for a provider whose tokens all sign in alike. */
+  tokenKind: string;
+  /**
+   * Selects the kind of token the user holds.
+   *
+   * @param tokenKind - One of the provider's token kinds.
+   */
+  chooseTokenKind: (tokenKind: string) => void;
 }
 
 /**
  * Holds a git form's provider selection, starting on GitHub. A pasted `bitbucket.org` URL selects
  * Bitbucket Cloud and a `/scm/` URL on another host selects Bitbucket Data Center, until the user
- * picks a provider — an explicit choice always wins over a guess.
+ * picks a provider — an explicit choice always wins over a guess. Every change of provider resets the
+ * token type to that provider's most common one.
  *
- * @returns The selection and its two setters.
+ * @param availability - Which providers this server offers; a URL never suggests an unavailable one.
+ * @returns The selection and its setters.
  */
-export function useGitProviderSelection(): GitProviderSelection {
-  const [provider, setProvider] = useState<GitProvider>('github');
+export function useGitProviderSelection(availability: GitProviderAvailabilityMap = {}): GitProviderSelection {
+  const [selection, setSelection] = useState<{ provider: GitProvider; tokenKind: string }>(() => ({
+    provider: 'github',
+    tokenKind: defaultTokenKind('github'),
+  }));
   const [chosenExplicitly, setChosenExplicitly] = useState(false);
 
-  const chooseProvider = useCallback((picked: GitProvider) => {
-    setChosenExplicitly(true);
-    setProvider(picked);
+  const select = useCallback((next: GitProvider) => {
+    setSelection((current) => (current.provider === next ? current : { provider: next, tokenKind: defaultTokenKind(next) }));
   }, []);
+
+  const chooseTokenKind = useCallback((tokenKind: string) => {
+    setSelection((current) => ({ ...current, tokenKind }));
+  }, []);
+
+  const chooseProvider = useCallback(
+    (picked: GitProvider) => {
+      setChosenExplicitly(true);
+      select(picked);
+    },
+    [select],
+  );
 
   const noteRemoteUrl = useCallback(
     (remoteUrl: string) => {
       if (chosenExplicitly) return;
       const detected = detectGitProviderFromRemoteUrl(remoteUrl);
-      if (detected !== null) setProvider(detected);
+      if (detected === null || availability[detected]?.available === false) return;
+      select(detected);
     },
-    [chosenExplicitly],
+    [chosenExplicitly, availability, select],
   );
 
-  return { provider, chooseProvider, noteRemoteUrl };
+  return { provider: selection.provider, chooseProvider, noteRemoteUrl, tokenKind: selection.tokenKind, chooseTokenKind };
 }

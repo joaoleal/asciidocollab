@@ -104,6 +104,43 @@ describe('useFileTreeEvents', () => {
     expect(onFileTreeEvent).not.toHaveBeenCalled();
   });
 
+  it('routes a tree-changed event to onTreeChanged only', () => {
+    const onTreeChanged = jest.fn();
+    renderHook(() => useFileTreeEvents(projectId, { ...handlers, onTreeChanged }));
+    act(() => triggerMessage({ type: 'project-event', event: { type: 'tree-changed' } }));
+    expect(onTreeChanged).toHaveBeenCalledWith({ type: 'tree-changed' });
+    expect(onFileTreeEvent).not.toHaveBeenCalled();
+  });
+
+  it('routes a git-state-changed event to onGitStateChanged only', () => {
+    const onGitStateChanged = jest.fn();
+    const onTreeChanged = jest.fn();
+    renderHook(() => useFileTreeEvents(projectId, { ...handlers, onGitStateChanged, onTreeChanged }));
+    act(() => triggerMessage({ type: 'project-event', event: { type: 'git-state-changed' } }));
+    expect(onGitStateChanged).toHaveBeenCalledWith({ type: 'git-state-changed' });
+    expect(onTreeChanged).not.toHaveBeenCalled();
+    expect(onFileTreeEvent).not.toHaveBeenCalled();
+  });
+
+  it('ignores an event type it does not know instead of treating it as a file-tree change', () => {
+    renderHook(() => useFileTreeEvents(projectId, handlers));
+    act(() => triggerMessage({ type: 'project-event', event: { type: 'added-by-a-newer-server' } }));
+    expect(onFileTreeEvent).not.toHaveBeenCalled();
+  });
+
+  it('keeps the shared subscription until the last listener on the page is gone', () => {
+    const first = renderHook(() => useFileTreeEvents(projectId, handlers));
+    const second = renderHook(() => useFileTreeEvents(projectId, handlers));
+    expect(mockPort.postMessage).toHaveBeenCalledTimes(1);
+
+    second.unmount();
+    expect(mockPort.postMessage).not.toHaveBeenCalledWith({ type: 'unsubscribe', projectId });
+
+    first.unmount();
+    expect(mockPort.postMessage).toHaveBeenCalledTimes(2);
+    expect(mockPort.postMessage).toHaveBeenLastCalledWith({ type: 'unsubscribe', projectId });
+  });
+
   it('drops every event type when no handler is registered for it', () => {
     renderHook(() => useFileTreeEvents(projectId, {}));
 

@@ -28,7 +28,7 @@ import {
  * `requireEmptyRemote()` below skips this test (not fails it) when those are unset, exactly like the
  * gated tests in the other six git specs.
  *
- * Screenshots land in `process.env.DEMO_SHOT_DIR` (falls back to a fixed local scratch directory),
+ * Screenshots land in `process.env.DEMO_SHOT_DIR` (falls back to `apps/web/test-results/git-sync-demo-shots`, gitignored),
  * named zero-padded and kebab-case in journey order (`01-dashboard.png`, …). The base URL for the
  * driven app comes from `process.env.DEMO_BASE_URL` (falls back to `http://localhost:3100`), which
  * this spec sets for itself via `test.use` rather than the shared `playwright.config.ts`.
@@ -41,7 +41,7 @@ import {
  * `git-conflicts.spec.ts` already; this demo stays a single coherent story instead.
  */
 
-const shotDirectory = process.env.DEMO_SHOT_DIR ?? '/home/joao/.claude/jobs/2e5cded3/tmp/shots';
+const shotDirectory = process.env.DEMO_SHOT_DIR ?? path.resolve(__dirname, '../test-results/git-sync-demo-shots');
 const demoBaseUrl = process.env.DEMO_BASE_URL ?? 'http://localhost:3100';
 
 test.use({ baseURL: demoBaseUrl });
@@ -356,10 +356,10 @@ test.describe('Git repository sync — demo journey', () => {
     // Blame is an inline CodeMirror gutter, toggled from the editor settings panel rather than a
     // dialog of its own — open the settings surface, then flip the "Blame" toggle on.
     await page.getByRole('button', { name: 'Editor settings' }).click();
-    const blameToggle = page.getByRole('button', { name: 'Blame' });
+    const blameToggle = page.getByRole('checkbox', { name: 'Blame' });
     await expect(blameToggle).toBeVisible({ timeout: 10_000 });
-    await blameToggle.click();
-    await expect(blameToggle).toHaveAttribute('aria-pressed', 'true');
+    await blameToggle.check();
+    await expect(blameToggle).toBeChecked();
     await expect(page.locator('.cm-blame-gutter').first()).toBeVisible({ timeout: 15_000 });
     await shot(page, '14-blame-view');
 

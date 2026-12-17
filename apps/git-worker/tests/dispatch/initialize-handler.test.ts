@@ -27,6 +27,7 @@ import { InMemoryGitOperationRepository } from '../helpers/in-memory-git-operati
 import { InMemoryGitCommandRunner } from '../helpers/in-memory-git-command-runner.js';
 import { InMemoryAuditLogRepository } from '../helpers/in-memory-audit-log-repository.js';
 import { FakeInitializeCredentialSource } from '../helpers/fake-initialize-credential-source.js';
+import { COMMIT_AUTHOR, commitAuthorRepositories } from '../helpers/commit-author.js';
 
 const OWNER_ID = UserId.create('550e8400-e29b-41d4-a716-446655440001');
 const REMOTE_URL = 'https://github.com/example/handbook.git';
@@ -75,6 +76,7 @@ function buildHarness() {
   const logger = new SpyLogger();
 
   const handler = createInitializeHandler({
+    ...commitAuthorRepositories(),
     gitRepositoryRepository,
     commandRunner,
     gitOperationRepository,
@@ -169,7 +171,7 @@ describe('createInitializeHandler', () => {
     expect(repository?.defaultBranch).toBe(PUBLISH_OUTCOME.defaultBranch);
 
     expect(harness.commandRunner.initializeAndPublishCalls).toEqual([
-      { projectId, input: { remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: undefined } },
+      { projectId, input: { remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: undefined, author: COMMIT_AUTHOR } },
     ]);
     // Nothing was deleted on a successful run.
     expect(harness.credentialSource.deleteCalls).toHaveLength(0);
@@ -306,7 +308,7 @@ describe('createInitializeHandler', () => {
     await harness.handler(buildInitializeOperation(projectId, 'trunk'));
 
     expect(harness.commandRunner.initializeAndPublishCalls).toEqual([
-      { projectId, input: { remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: 'trunk' } },
+      { projectId, input: { remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: 'trunk', author: COMMIT_AUTHOR } },
     ]);
   });
 });

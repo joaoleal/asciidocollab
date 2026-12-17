@@ -16,6 +16,12 @@ jest.mock('@/lib/api/members', () => ({
   membersApi: { list: jest.fn() },
 }));
 
+// Real DiceBear needs structuredClone, which jsdom lacks; the stub keeps the chosen style queryable.
+jest.mock('@/lib/avatar-svg', () => ({
+  buildAvatarSvg: (avatarKey: string | null, name: string) =>
+    `<svg data-testid="stub-avatar" data-key="${avatarKey ?? ''}" data-name="${name}"></svg>`,
+}));
+
 const mockList = jest.mocked(listChangedFiles);
 const mockFileDiff = jest.mocked(getFileDiff);
 const mockMembers = jest.mocked(membersApi.list);
@@ -73,7 +79,46 @@ describe('CommitDiffDialog', () => {
     expect(within(header).getByRole('heading', { name: 'Rewrite the introduction' })).toBeInTheDocument();
     expect(within(header).getByText('a94a8fe')).toBeInTheDocument();
     expect(within(header).getByText('Jane Doe')).toBeInTheDocument();
-    expect(within(header).getByText('2026-03-04')).toBeInTheDocument();
+    const date = within(header).getByRole('time');
+    expect(date).toHaveAttribute('dateTime', COMMIT.authoredAt);
+    expect(date).toHaveAttribute('title', new Date(COMMIT.authoredAt).toLocaleString());
+    // The date is muted and smaller; the author's name is not — the two never look alike.
+    expect(date.className).toMatch(/text-muted-foreground/);
+    expect(within(header).getByText('Jane Doe').className).toMatch(/text-foreground/);
+    expect(within(header).getByText('Jane Doe').className).not.toMatch(/text-muted-foreground/);
+  });
+
+  test("draws a member author with the avatar they configured", async () => {
+    mockMembers.mockResolvedValue({
+      data: {
+        members: [
+          {
+            userId: 'u1',
+            email: 'jane@example.com',
+            displayName: 'Jane (member)',
+            avatarKey: 'pixel-art',
+            role: 'editor',
+            joinedAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+      },
+    });
+
+    render(<CommitDiffDialog projectId="p1" open onOpenChange={jest.fn()} commit={{ ...COMMIT, authorUserId: 'u1' }} />);
+
+    const header = await screen.findByTestId('commit-diff-header');
+    await within(header).findByText('Jane (member)');
+    const avatar = within(header).getByTestId('stub-avatar');
+    expect(avatar).toHaveAttribute('data-key', 'pixel-art');
+    expect(avatar).toHaveAttribute('data-name', 'Jane (member)');
+  });
+
+  test('draws an author who is not a member with the neutral initial', async () => {
+    render(<CommitDiffDialog projectId="p1" open onOpenChange={jest.fn()} commit={COMMIT} />);
+
+    const header = await screen.findByTestId('commit-diff-header');
+    expect(within(header).getByText('J')).toBeInTheDocument();
+    expect(within(header).queryByTestId('stub-avatar')).not.toBeInTheDocument();
   });
 
   test("prefers the project member's display name over the git author name", async () => {
@@ -105,21 +150,24 @@ describe('CommitDiffDialog', () => {
     expect(screen.getByText('Jane Doe')).toBeInTheDocument();
   });
 
-  test("lists the commit's files with their change kinds and opens the first one", async () => {
+  test("lists the commit's files as a folder tree with their change kinds and opens the first one", async () => {
     render(<CommitDiffDialog projectId="p1" open onOpenChange={jest.fn()} commit={COMMIT} />);
 
-    const list = await screen.findByRole('list', { name: 'Changed files' });
-    const rows = within(list).getAllByRole('button');
+    const list = await screen.findByRole('tree', { name: 'Changed files' });
+    expect(within(list).getByRole('button', { name: 'Collapse chapters' })).toBeInTheDocument();
+    const rows = within(list)
+      .getAllByRole('treeitem')
+      .filter((row) => !row.hasAttribute('aria-expanded'));
     expect(rows.map((row) => row.textContent)).toEqual([
       expect.stringContaining('intro.adoc'),
       expect.stringContaining('new.adoc'),
       expect.stringContaining('gone.adoc'),
       expect.stringContaining('renamed.adoc'),
     ]);
-    expect(within(list).getByLabelText('Modified')).toBeInTheDocument();
-    expect(within(list).getByLabelText('Added')).toBeInTheDocument();
-    expect(within(list).getByLabelText('Deleted')).toBeInTheDocument();
-    expect(within(list).getByLabelText('Renamed')).toBeInTheDocument();
+    expect(within(list).getByTitle('Modified')).toBeInTheDocument();
+    expect(within(list).getByTitle('Added')).toBeInTheDocument();
+    expect(within(list).getByTitle('Deleted')).toBeInTheDocument();
+    expect(within(list).getByTitle('Renamed')).toBeInTheDocument();
     expect(mockList).toHaveBeenCalledWith('p1', { commit: COMMIT.hash });
 
     await waitFor(() =>
@@ -131,10 +179,10 @@ describe('CommitDiffDialog', () => {
 
   test("opens a selected file's diff, passing a rename's previous path, and reuses it when reselected", async () => {
     render(<CommitDiffDialog projectId="p1" open onOpenChange={jest.fn()} commit={COMMIT} />);
-    const list = await screen.findByRole('list', { name: 'Changed files' });
+    const list = await screen.findByRole('tree', { name: 'Changed files' });
     await waitFor(() => expect(mockFileDiff).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(within(list).getByRole('button', { name: /renamed\.adoc/ }));
+    fireEvent.click(within(list).getByRole('treeitem', { name: /renamed\.adoc/ }));
     await waitFor(() =>
       expect(mockFileDiff).toHaveBeenCalledWith('p1', {
         path: 'renamed.adoc',
@@ -144,9 +192,24 @@ describe('CommitDiffDialog', () => {
     );
     expect(await screen.findByText(/renamed from original\.adoc/i)).toBeInTheDocument();
 
-    fireEvent.click(within(list).getByRole('button', { name: /intro\.adoc/ }));
-    await waitFor(() => expect(within(list).getByRole('button', { name: /intro\.adoc/ })).toHaveAttribute('aria-current', 'true'));
+    fireEvent.click(within(list).getByRole('treeitem', { name: /intro\.adoc/ }));
+    await waitFor(() => expect(within(list).getByRole('treeitem', { name: /intro\.adoc/ })).toHaveAttribute('aria-current', 'true'));
     expect(mockFileDiff).toHaveBeenCalledTimes(2);
+  });
+
+  test('switches the changed files between the folder tree and a flat list, remembering the choice', async () => {
+    const { unmount } = render(<CommitDiffDialog projectId="p1" open onOpenChange={jest.fn()} commit={COMMIT} />);
+    const list = await screen.findByRole('tree', { name: 'Changed files' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Flat list' }));
+
+    expect(within(list).queryByRole('button', { name: 'Collapse chapters' })).not.toBeInTheDocument();
+    expect(within(list).getAllByRole('treeitem')).toHaveLength(4);
+    unmount();
+
+    render(<CommitDiffDialog projectId="p1" open onOpenChange={jest.fn()} commit={COMMIT} />);
+    await screen.findByRole('tree', { name: 'Changed files' });
+    expect(screen.getByRole('button', { name: 'Flat list' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('opens on the focused file and marks the focused line', async () => {
@@ -168,7 +231,7 @@ describe('CommitDiffDialog', () => {
       expect(mockFileDiff).toHaveBeenCalledWith('p1', { path: 'chapters/new.adoc', commit: COMMIT.hash }),
     );
     await waitFor(() => expect(dialog().querySelector('.cm-diff-focus-line')?.textContent).toBe('second'));
-    expect(screen.getByRole('button', { name: /chapters\/new\.adoc|new\.adoc/ })).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('treeitem', { name: /new\.adoc/ })).toHaveAttribute('aria-current', 'true');
   });
 
   test('falls back to the first file when the focused file is not part of the commit', async () => {
@@ -242,7 +305,7 @@ describe('CommitDiffDialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't read this file's versions");
     expect(screen.queryByText(/loading diff/i)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /new\.adoc/ }));
+    fireEvent.click(screen.getByRole('treeitem', { name: /new\.adoc/ }));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 

@@ -29,6 +29,12 @@ class RecordingRegistrar implements RepositoryWebhookRegistrar {
     this.requests.push(request);
     return this.outcome;
   }
+  async findHooks(): Promise<never> {
+    throw new Error('not expected');
+  }
+  async verify(): Promise<never> {
+    throw new Error('not expected');
+  }
 }
 
 const DEREGISTERED: WebhookDeregistrationOutcome = { ok: true };

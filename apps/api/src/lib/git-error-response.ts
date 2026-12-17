@@ -2,12 +2,14 @@ import type { FastifyReply } from 'fastify';
 
 /**
  * Shared response envelope a git route sends for a domain refusal: the repo-standard
- * `{ error: { code, message } }` shape (matches `file-tree-errors.ts`), plus an optional
- * `error.details.path` naming the file a `LiveContentFlushFailedError` could not read.
+ * `{ error: { code, message } }` shape (matches `file-tree-errors.ts`), plus optional details:
+ * `error.details.path` naming the file a `LiveContentFlushFailedError` could not read, and
+ * `error.details.hookMessage` — the sanitized first line a repository hook printed — for a
+ * `CommitHookRejectedError`.
  */
 export interface GitErrorResponseBody {
-  /** The wire error envelope: a stable machine-readable `code`, a user-facing `message`, and an optional `details.path`. */
-  error: { code: string; message: string; details?: { path?: string } };
+  /** The wire error envelope: a stable machine-readable `code`, a user-facing `message`, and optional details. */
+  error: { code: string; message: string; details?: { path?: string; hookMessage?: string } };
 }
 
 /** The HTTP status and response body a git route should send for a mapped domain refusal. */
@@ -35,6 +37,11 @@ const GIT_ERROR_TABLE: Readonly<Record<string, GitErrorTableEntry>> = {
     status: 404,
     code: 'repository_not_connected',
     message: 'This project has no connected Git repository',
+  },
+  WorkingTreeMissingError: {
+    status: 409,
+    code: 'needs_reattach',
+    message: 'The repository needs to be re-attached',
   },
   RepositoryAlreadyConnectedError: {
     status: 409,
@@ -65,6 +72,11 @@ const GIT_ERROR_TABLE: Readonly<Record<string, GitErrorTableEntry>> = {
     status: 500,
     code: 'git_command_failed',
     message: 'The git command failed to complete',
+  },
+  CommitHookRejectedError: {
+    status: 422,
+    code: 'commit_hook_rejected',
+    message: 'A repository hook refused the commit',
   },
   UnresolvedConflictsError: {
     status: 409,
@@ -166,10 +178,11 @@ const GIT_ERROR_TABLE: Readonly<Record<string, GitErrorTableEntry>> = {
  *
  * @param errorName - The domain error's stable `name` (e.g. `'RepositoryNotConnectedError'`).
  * @param path - For `LiveContentFlushFailedError`, the file whose live content could not be read.
+ * @param hookMessage - For `CommitHookRejectedError`, the hook's sanitized first output line.
  * @returns The status and body to send. An unrecognised name maps to a generic `500 internal_error`
  *   — never assume every possible error name is in the table.
  */
-export function gitErrorResponse(errorName: string, path?: string): GitErrorResponse {
+export function gitErrorResponse(errorName: string, path?: string, hookMessage?: string): GitErrorResponse {
   if (errorName === 'LiveContentFlushFailedError') {
     const message = path
       ? `Could not read the current collaborative content for "${path}"; the commit was aborted, so no changes were written`
@@ -188,15 +201,16 @@ export function gitErrorResponse(errorName: string, path?: string): GitErrorResp
 
   const entry = GIT_ERROR_TABLE[errorName];
   if (entry) {
-    return { status: entry.status, body: { error: { code: entry.code, message: entry.message } } };
+    const details = hookMessage !== undefined && hookMessage.length > 0 ? { details: { hookMessage } } : {};
+    return { status: entry.status, body: { error: { code: entry.code, message: entry.message, ...details } } };
   }
 
   return { status: 500, body: { error: { code: 'internal_error', message: 'An unexpected error occurred' } } };
 }
 
-/** Sends {@link gitErrorResponse}'s mapped status/body for the given domain error name (+ optional path). */
-export function sendGitErrorResponse(reply: FastifyReply, errorName: string, path?: string) {
-  const { status, body } = gitErrorResponse(errorName, path);
+/** Sends {@link gitErrorResponse}'s mapped status/body for the given domain error name (+ optional path or hook message). */
+export function sendGitErrorResponse(reply: FastifyReply, errorName: string, path?: string, hookMessage?: string) {
+  const { status, body } = gitErrorResponse(errorName, path, hookMessage);
   return reply.status(status).send(body);
 }
 

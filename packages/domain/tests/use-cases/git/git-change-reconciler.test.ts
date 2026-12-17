@@ -991,4 +991,67 @@ describe('GitChangeReconciler', () => {
       expect(file!.parentId!.value).toBe(oddRoot.id.value);
     });
   });
+
+  describe('drift logging', () => {
+    const manyPaths = Array.from({ length: 1500 }, (_, index) => `chapters/part-${index}.adoc`);
+
+    it('lands a discard that restores deleted files without logging or reporting anything', async () => {
+      const h = await makeHarness();
+
+      const result = await h.reconciler.apply(
+        PROJECT_ID,
+        [...manyPaths.map((path) => modified(path, '= Back\n')), removed('never-in-the-tree.txt')],
+        'discard',
+      );
+
+      expect(result.success && result.value.changedPaths).toHaveLength(manyPaths.length);
+      expect(result.success && result.value.anomalies).toEqual([]);
+      expect(h.logger.warn).not.toHaveBeenCalled();
+    });
+
+    it('logs one summary line for a pull, however many files had no matching node', async () => {
+      const h = await makeHarness();
+
+      const result = await h.reconciler.apply(
+        PROJECT_ID,
+        [...manyPaths.map((path) => modified(path, '= New\n')), removed('gone.adoc')],
+        'pull',
+      );
+
+      expect(result.success && result.value.anomalies).toHaveLength(manyPaths.length + 1);
+      expect(h.logger.warn).toHaveBeenCalledTimes(1);
+      expect(h.logger.warn).toHaveBeenCalledWith('Git changes did not line up with the project file tree', {
+        projectId: PROJECT_ID.value,
+        operation: 'pull',
+        total: manyPaths.length + 1,
+        droppedCount: 0,
+        countsByKind: { modified_missing_node: manyPaths.length, removed_missing_node: 1 },
+        samplePaths: manyPaths.slice(0, 10),
+      });
+    });
+
+    it('still reports a discard that could not restore a file, without calling it a pull', async () => {
+      const h = await makeHarness();
+      await seedDocument(h, 'chapters', 'a file where a folder is needed');
+
+      const result = await h.reconciler.apply(PROJECT_ID, [modified('chapters/intro.adoc', '= Intro\n')], 'discard');
+
+      expect(result.success && result.value.anomalies).toMatchObject([
+        { kind: 'content_dropped_file_occupies_ancestor_path', applied: false },
+      ]);
+      expect(result.success && result.value.anomalies[0]?.message).not.toMatch(/pull/i);
+      expect(h.logger.warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('logs the drift of a run that then fails part-way', async () => {
+      const h = await makeHarness();
+      await seedDocument(h, 'open.adoc', '= Old\n');
+      h.writer.failNext(new Error('collaboration server unreachable'));
+
+      const result = await h.reconciler.apply(PROJECT_ID, [removed('gone.adoc'), modified('open.adoc', '= New\n')], 'pull');
+
+      expect(result.success).toBe(false);
+      expect(h.logger.warn).toHaveBeenCalledTimes(1);
+    });
+  });
 });

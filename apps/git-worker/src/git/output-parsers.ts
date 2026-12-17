@@ -359,19 +359,29 @@ export function pairWorkingTreeRenames(
   return { ...status, changes };
 }
 
+/** The porcelain record prefix of an ignored path. */
+const IGNORED_RECORD_PREFIX = '! ';
+
 /**
- * Parses `git ls-files -z --others --ignored --exclude-standard --directory` output into the
- * port's ignored listing, keeping at most `limit` paths. `--directory` already collapses a wholly
- * ignored directory into a single `dir/` entry, so the cap only bites on a tree with very many
- * individually ignored files.
+ * Parses `git status --porcelain=v2 -z --no-renames --ignored=traditional --untracked-files=normal`
+ * output into the port's ignored listing, keeping at most `limit` paths but counting them all.
+ * Only `!` records are read; the untracked (`?`) and tracked records the same read reports are
+ * skipped. `traditional` mode reports a directory holding nothing but ignored files as ONE `dir/`
+ * record — whether a pattern names the directory (`node_modules/`) or only its files (`*.log`) — so
+ * a dependency tree or a build folder is one entry, and the cap only bites on a folder that mixes
+ * very many individually ignored files with project content. `--no-renames` keeps every record a
+ * single NUL-terminated field.
  *
- * @param stdout - The raw NUL-terminated `git ls-files` output.
+ * @param stdout - The raw NUL-terminated `git status` output.
  * @param limit - The most paths to keep.
- * @returns The ignored paths (at most `limit`), and whether any were cut off.
+ * @returns The ignored paths (at most `limit`), whether any were cut off, and how many there are.
  */
-export function parseIgnoredListing(stdout: string, limit: number): GitIgnoredListing {
-  const all = stdout.split('\0').filter((entry) => entry.length > 0);
-  return { paths: all.slice(0, limit), truncated: all.length > limit };
+export function parseIgnoredStatus(stdout: string, limit: number): GitIgnoredListing {
+  const all = stdout
+    .split('\0')
+    .filter((record) => record.startsWith(IGNORED_RECORD_PREFIX))
+    .map((record) => record.slice(IGNORED_RECORD_PREFIX.length));
+  return { paths: all.slice(0, limit), truncated: all.length > limit, totalCount: all.length };
 }
 
 /** The namespace a remote's branches live under in `ls-remote` output. */

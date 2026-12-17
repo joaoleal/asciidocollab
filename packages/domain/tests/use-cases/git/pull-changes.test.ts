@@ -32,6 +32,7 @@ import { InMemoryGitOperationRepository } from '../../ports/git/in-memory-git-op
 import { InMemoryFileNodeRepository } from '../../ports/file-tree/in-memory-file-node.repository';
 import { InMemoryDocumentRepository } from '../../ports/file-tree/in-memory-document.repository';
 import { InMemoryCollaborationSessionRepository } from '../../ports/project/in-memory-collaboration-session-repository';
+import { COMMIT_AUTHOR, seedCommitAuthor } from './commit-author-fixture';
 
 const PROJECT_ID = ProjectId.create('550e8400-e29b-41d4-a716-446655440000');
 const ACTOR_ID = UserId.create('550e8400-e29b-41d4-a716-446655440001');
@@ -120,6 +121,7 @@ interface Harness {
 }
 
 interface HarnessOptions {
+  author?: Parameters<typeof seedCommitAuthor>[1];
   role?: string | null;
   connected?: boolean;
   reader?: CollaborativeContentReader;
@@ -133,6 +135,7 @@ interface HarnessOptions {
 
 async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
   const {
+    author = {},
     role = 'editor',
     connected = true,
     reader = makeReader({ success: true, value: LIVE_TEXT }),
@@ -182,6 +185,8 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
     );
   }
 
+  const { userRepo, editorPreferencesRepo } = await seedCommitAuthor(ACTOR_ID, author);
+
   const useCase = new PullChangesUseCase(
     memberRepo,
     auditRepo,
@@ -193,6 +198,8 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
     reader,
     collaborationSessionRepo,
     reconciler,
+    userRepo,
+    editorPreferencesRepo,
   );
 
   return { useCase, commandRunner, gitRepositoryRepo, gitOperationRepo, auditRepo, reconciler };
@@ -219,7 +226,7 @@ describe('PullChangesUseCase', () => {
 
     // The reconciler received the merge's own change-set.
     expect(harness.reconciler.apply).toHaveBeenCalledTimes(1);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, MERGE_CHANGES);
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, MERGE_CHANGES, 'pull');
 
     // The row is refreshed: AHEAD (a just-flushed local commit still needs pushing — not hidden as
     // UP_TO_DATE), remote head from the FETCH, lastSyncAt stamped.
@@ -485,5 +492,28 @@ describe('PullChangesUseCase', () => {
 
     expect(result.success).toBe(true);
     expect(harness.commandRunner.mergeCalls[0].input.flush).toEqual([]);
+  });
+
+  test.each([
+    ['their account address', {}, COMMIT_AUTHOR],
+    ['their private address', { privateEmail: true }, { name: COMMIT_AUTHOR.name, email: `${ACTOR_ID.value}@users.noreply.asciidocollab.invalid` }],
+  ])('a merge the pull needs is authored by the pulling user, under %s', async (_label, author, expected) => {
+    const harness = await buildHarness({ author });
+    harness.commandRunner.seedFetch(PROJECT_ID, { remoteHead: REMOTE_HEAD });
+    harness.commandRunner.seedMerge(PROJECT_ID, MERGED_OUTCOME);
+
+    await harness.useCase.execute(pullInput());
+
+    expect(harness.commandRunner.mergeCalls[0].input.author).toEqual(expected);
+  });
+
+  test('fails before touching the remote when the pulling user cannot be found', async () => {
+    const harness = await buildHarness({ author: { known: false } });
+
+    const result = await harness.useCase.execute(pullInput());
+
+    expect(!result.success && result.error).toBeInstanceOf(GitCommandFailedError);
+    expect(harness.commandRunner.fetchCalls).toHaveLength(0);
+    expect(harness.commandRunner.mergeCalls).toHaveLength(0);
   });
 });

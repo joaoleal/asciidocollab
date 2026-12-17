@@ -246,9 +246,10 @@ describe('ConflictSummaryDto / ConflictListDto', () => {
     expect(summary.resolved).toBe(false);
   });
 
-  test('lists every conflicting file under its operation id', () => {
+  test('lists every conflicting file under its operation id and kind', () => {
     const list: ConflictListDto = {
       operationId: 'op-1',
+      operationKind: 'BRANCH_SWITCH',
       files: [
         { path: 'docs/intro.adoc', isBinary: false, resolved: false },
         { path: 'assets/logo.png', isBinary: true, resolved: true },
@@ -256,6 +257,7 @@ describe('ConflictSummaryDto / ConflictListDto', () => {
     };
     expect(list.files).toHaveLength(2);
     expect(list.files[1].isBinary).toBe(true);
+    expect(list.operationKind).toBe('BRANCH_SWITCH');
   });
 });
 

@@ -26,11 +26,6 @@ import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_BRANCH_SWITCH_PARTIALLY_APPLIED } from '../../audit-actions';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
-// Referenced only from this file's own JSDoc @link tags; kept imported so the links resolve.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { InsufficientRoleError } from '../../errors/git/insufficient-role';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- doc-only reference, see comment above.
-import type { GitCommandFailedError } from '../../errors/git/git-command-failed';
 
 /**
  * Everything `SwitchBranchUseCase.execute` needs to switch a project's working tree to another local
@@ -133,10 +128,10 @@ export class SwitchBranchUseCase {
    *   carry local edits across the switch.
    * @returns The switched result on a clean switch, or an awaiting-conflict result when the carried
    *   edits left files in conflict; a typed refusal otherwise —
-   *   {@link InsufficientRoleError} when the actor is not at least an EDITOR,
+   *   `InsufficientRoleError` when the actor is not at least an EDITOR,
    *   {@link RepositoryNotConnectedError} when the project has no connected repository,
    *   {@link LiveContentFlushFailedError} when an open document's live content could not be read (the
-   *   switch is aborted before any checkout), or a {@link GitCommandFailedError} for any checkout
+   *   switch is aborted before any checkout), or a `GitCommandFailedError` for any checkout
    *   failure (for example, an unknown branch) or a failure landing the clean change-set.
    */
   async execute(input: SwitchBranchInput): Promise<Result<SwitchBranchResult, DomainError>> {
@@ -195,7 +190,7 @@ export class SwitchBranchUseCase {
       };
     }
 
-    const landed = await this.reconciler.apply(input.projectId, checkout.value.changes);
+    const landed = await this.reconciler.apply(input.projectId, checkout.value.changes, 'branch-switch');
     if (!landed.success) return landed;
 
     await this.refreshRow(gitRepository, input.targetBranch, 'UP_TO_DATE');

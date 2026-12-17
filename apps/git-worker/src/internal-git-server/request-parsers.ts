@@ -81,8 +81,6 @@ export interface ConnectRequest {
   readonly token: string;
   /** The account username a Bitbucket Data Center personal token belongs to. Never logged. */
   readonly accountUsername?: string;
-  /** The Bitbucket Data Center server base URL the remote lives on; required for that provider. */
-  readonly serverUrl?: string;
   /** The branch to check out initially. Defaults to `'main'` when omitted. */
   readonly branch?: string;
 }
@@ -101,8 +99,6 @@ export interface RemoteBranchesRequest {
   readonly token: string;
   /** The account username a Bitbucket Data Center personal token belongs to. Never logged. */
   readonly accountUsername?: string;
-  /** The Bitbucket Data Center server base URL the remote lives on; required for that provider. */
-  readonly serverUrl?: string;
 }
 
 /** The raw (still-string) input for the credential-rotate endpoint, as parsed from the request body. */
@@ -345,14 +341,13 @@ export function parseStatusReadBody(raw: string): StatusReadRequest | null {
  * @returns The parsed request, or null if invalid.
  */
 export function parseConnectBody(raw: string): ConnectRequest | null {
-  return parseBody(raw, ({ projectId, actorId, provider, remoteUrl, token, accountUsername, serverUrl, branch }) => {
+  return parseBody(raw, ({ projectId, actorId, provider, remoteUrl, token, accountUsername, branch }) => {
     if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
     if (typeof actorId !== 'string' || !UUID_REGEX.test(actorId)) return null;
     if (typeof provider !== 'string' || provider.length === 0) return null;
     if (typeof remoteUrl !== 'string' || remoteUrl.length === 0) return null;
     if (typeof token !== 'string' || token.length === 0) return null;
     if (accountUsername !== undefined && typeof accountUsername !== 'string') return null;
-    if (serverUrl !== undefined && typeof serverUrl !== 'string') return null;
     if (branch !== undefined && typeof branch !== 'string') return null;
     return {
       projectId,
@@ -361,7 +356,6 @@ export function parseConnectBody(raw: string): ConnectRequest | null {
       remoteUrl,
       token,
       ...(accountUsername === undefined ? {} : { accountUsername }),
-      ...(serverUrl === undefined ? {} : { serverUrl }),
       ...(branch === undefined ? {} : { branch }),
     };
   });
@@ -369,25 +363,23 @@ export function parseConnectBody(raw: string): ConnectRequest | null {
 
 /**
  * Validates and normalises a remote-branches request body. Returns null unless `provider`,
- * `remoteUrl` and `token` are non-empty strings (and `accountUsername`/`serverUrl`, when present, strings); the
+ * `remoteUrl` and `token` are non-empty strings (and `accountUsername`, when present, a string — a Data Center server is derived from the remote URL, never sent); the
  * URL's shape and the provider's validity are the use case's own `ValidationError`.
  *
  * @param raw - The raw JSON request body.
  * @returns The parsed request, or null if invalid.
  */
 export function parseRemoteBranchesBody(raw: string): RemoteBranchesRequest | null {
-  return parseBody(raw, ({ provider, remoteUrl, token, accountUsername, serverUrl }) => {
+  return parseBody(raw, ({ provider, remoteUrl, token, accountUsername }) => {
     if (typeof provider !== 'string' || provider.length === 0) return null;
     if (typeof remoteUrl !== 'string' || remoteUrl.length === 0) return null;
     if (typeof token !== 'string' || token.length === 0) return null;
     if (accountUsername !== undefined && typeof accountUsername !== 'string') return null;
-    if (serverUrl !== undefined && typeof serverUrl !== 'string') return null;
     return {
       provider,
       remoteUrl,
       token,
       ...(accountUsername === undefined ? {} : { accountUsername }),
-      ...(serverUrl === undefined ? {} : { serverUrl }),
     };
   });
 }

@@ -177,7 +177,7 @@ describe('ProjectEvent DTOs', () => {
     expect(cleared.mainFileNodeId).toBeNull();
   });
 
-  test('ProjectEventDto unifies file-tree, content-changed, main-file-changed and review-items-changed and discriminates on type', () => {
+  test('ProjectEventDto unifies file-tree, content-changed, main-file-changed, review-items-changed, tree-changed and git-state-changed and discriminates on type', () => {
     const fileTree: FileTreeEventDto = {
       type: 'created',
       fileNodeId: '550e8400-e29b-41d4-a716-446655440003',
@@ -191,6 +191,8 @@ describe('ProjectEvent DTOs', () => {
       { type: 'content-changed', fileNodeId: '550e8400-e29b-41d4-a716-446655440004' },
       { type: 'main-file-changed', mainFileNodeId: null },
       { type: 'review-items-changed', documentId: null },
+      { type: 'tree-changed' },
+      { type: 'git-state-changed' },
     ];
 
     const types = events.map((event) => event.type);
@@ -199,6 +201,8 @@ describe('ProjectEvent DTOs', () => {
       'content-changed',
       'main-file-changed',
       'review-items-changed',
+      'tree-changed',
+      'git-state-changed',
     ]);
 
     for (const event of events) {
@@ -213,6 +217,11 @@ describe('ProjectEvent DTOs', () => {
         }
         case 'review-items-changed': {
           expect('documentId' in event).toBe(true);
+          break;
+        }
+        case 'tree-changed':
+        case 'git-state-changed': {
+          expect(Object.keys(event)).toEqual(['type']);
           break;
         }
         default: {

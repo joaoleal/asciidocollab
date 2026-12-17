@@ -9,6 +9,7 @@ import {
   GIT_WORKER_CONNECT_PATH,
   GIT_WORKER_REMOTE_BRANCHES_PATH,
   GIT_WORKER_ROTATE_CREDENTIAL_PATH,
+  GIT_WORKER_REATTACH_PATH,
   GIT_WORKER_BRANCHES_PATH,
   GIT_WORKER_BRANCH_CREATE_PATH,
   GIT_WORKER_PULL_COMPLETE_PATH,
@@ -248,13 +249,13 @@ describe('HttpGitWorkerClient', () => {
       token: 'bbdc-token',
     };
 
-    await client.connect({ ...base, accountUsername: 'jsmith', serverUrl: 'https://bitbucket.example.com' });
+    await client.connect({ ...base, accountUsername: 'jsmith' });
     await client.connect(base);
 
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).accountUsername).toBe('jsmith');
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body).serverUrl).toBe('https://bitbucket.example.com');
     expect(Object.prototype.hasOwnProperty.call(JSON.parse(fetchMock.mock.calls[1][1].body), 'accountUsername')).toBe(false);
-    expect(Object.prototype.hasOwnProperty.call(JSON.parse(fetchMock.mock.calls[1][1].body), 'serverUrl')).toBe(false);
+    // The worker derives the Data Center server from the remote URL; it is never sent separately.
+    expect(Object.prototype.hasOwnProperty.call(JSON.parse(fetchMock.mock.calls[0][1].body), 'serverUrl')).toBe(false);
   });
 
   it('surfaces RepositoryUnreachableError from connect as ok:false, without throwing', async () => {
@@ -326,7 +327,6 @@ describe('HttpGitWorkerClient', () => {
       remoteUrl: 'https://bitbucket.example.com/scm/PROJ/repo.git',
       token: 'tok',
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.example.com',
     });
 
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
@@ -334,7 +334,6 @@ describe('HttpGitWorkerClient', () => {
       remoteUrl: 'https://bitbucket.example.com/scm/PROJ/repo.git',
       token: 'tok',
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.example.com',
     });
   });
 
@@ -410,6 +409,20 @@ describe('HttpGitWorkerClient', () => {
       token: 'bbdc-new4321',
       accountUsername: 'jsmith',
     });
+  });
+
+  it('POSTs reattach with only the project and actor, and returns whether a working tree was created', async () => {
+    const calls: { url: string; body: unknown }[] = [];
+    const fetchImpl: typeof globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+      return Response.json({ ok: true, data: { reattached: true, branch: 'main' } }, { status: 200 });
+    };
+    const client = new HttpGitWorkerClient({ baseUrl: 'http://127.0.0.1:4010', fetch: fetchImpl });
+
+    const result = await client.reattach({ projectId, actorId });
+
+    expect(result).toEqual({ ok: true, data: { reattached: true, branch: 'main' } });
+    expect(calls).toEqual([{ url: `http://127.0.0.1:4010${GIT_WORKER_REATTACH_PATH}`, body: { projectId, actorId } }]);
   });
 
   it('surfaces a rejected token from rotateCredential as ok:false, without throwing', async () => {
@@ -933,6 +946,19 @@ describe('HttpGitWorkerClient', () => {
 
     const result = await client.commitChanges({ projectId, actorId, message: 'Fix typo' });
     expect(result).toEqual({ ok: false, error: 'LiveContentFlushFailedError', path: 'docs/broken.adoc' });
+  });
+
+  it('surfaces the hook message on a CommitHookRejectedError refusal', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(
+      Response.json({ ok: false, error: 'CommitHookRejectedError', hookMessage: 'Missing ticket number' }, { status: 200 }),
+    );
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    const result = await client.commitChanges({ projectId, actorId, message: 'Fix typo' });
+    expect(result).toEqual({ ok: false, error: 'CommitHookRejectedError', hookMessage: 'Missing ticket number' });
   });
 
   it('throws GitWorkerTransportError (not a domain refusal) on a 401 response', async () => {

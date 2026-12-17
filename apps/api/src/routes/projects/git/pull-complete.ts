@@ -69,6 +69,7 @@ export async function gitPullCompleteRoutes(app: FastifyInstance): Promise<void>
         return sendGitErrorResponse(reply, result.error, result.path);
       }
 
+      request.server.fileTreeEventBus.emit(projectId.value, { type: 'tree-changed' });
       return reply.status(202).send({ operationId: result.data.operationId });
     },
   );

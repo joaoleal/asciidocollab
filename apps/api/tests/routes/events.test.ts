@@ -24,6 +24,7 @@ async function buildTestServer(isMember: boolean) {
     openReplies.push(reply.raw);
   });
   await app.register(fileTreeEventBusPlugin);
+  decorateApp(app, 'gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn().mockResolvedValue(undefined) });
 
   // Mock repos
   decorateApp(app, 'repos', {
@@ -94,6 +95,10 @@ describe('GET /projects/:projectId/events', () => {
     await Promise.race([request, new Promise((resolve) => setTimeout(resolve, 100))]);
 
     expect(subscribeSpy).toHaveBeenCalledWith('770e8400-e29b-41d4-a716-446655440003', expect.any(Function));
+    // A git operation may already be under way when the client connects.
+    expect(app.gitOperationWatcher.watchActive).toHaveBeenCalledWith(
+      expect.objectContaining({ value: '770e8400-e29b-41d4-a716-446655440003' }),
+    );
     await app.close();
   });
 
@@ -126,5 +131,18 @@ describe('GET /projects/:projectId/events', () => {
 
     setIntervalSpy.mockRestore();
     await app.close();
+  });
+
+  it('ends open streams so the server can close while clients are still connected', async () => {
+    const app = await buildTestServer(true);
+    const address = await app.listen({ port: 0, host: '127.0.0.1' });
+    const response = await fetch(`${address}/projects/770e8400-e29b-41d4-a716-446655440003/events`);
+    expect(response.status).toBe(200);
+
+    const closed = app.close().then(() => 'closed');
+    const timedOut = new Promise((resolve) => setTimeout(() => resolve('still open'), 2000).unref());
+
+    expect(await Promise.race([closed, timedOut])).toBe('closed');
+    await expect(response.text()).resolves.toBe('');
   });
 });

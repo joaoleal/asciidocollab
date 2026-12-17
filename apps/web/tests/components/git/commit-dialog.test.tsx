@@ -194,6 +194,44 @@ describe('CommitDialog submission', () => {
     );
   });
 
+  test("shows the first line of a refusing repository hook's output", async () => {
+    mockCommitChanges.mockRejectedValueOnce(
+      new ApiError(422, 'commit_hook_rejected', 'A repository hook refused the commit', undefined, {
+        hookMessage: 'Commit message must reference a ticket',
+      }),
+    );
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+    fireEvent.change(messageField(), { target: { value: 'Fix typo' } });
+    fireEvent.click(submitButton());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'A repository hook refused the commit: Commit message must reference a ticket',
+    );
+  });
+
+  test('says a hook refused the commit even when the hook printed nothing', async () => {
+    mockCommitChanges.mockRejectedValueOnce(new ApiError(422, 'commit_hook_rejected', 'A repository hook refused the commit'));
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+    fireEvent.change(messageField(), { target: { value: 'Fix typo' } });
+    fireEvent.click(submitButton());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('A repository hook refused the commit.');
+  });
+
+  test('says git itself failed, and that nothing was committed, for a git command failure', async () => {
+    mockCommitChanges.mockRejectedValueOnce(new ApiError(500, 'git_command_failed', 'The git command failed to complete'));
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+    fireEvent.change(messageField(), { target: { value: 'Fix typo' } });
+    fireEvent.click(submitButton());
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent("Git couldn't create the commit. Nothing was committed");
+    expect(alert.nextElementSibling).toContainElement(submitButton());
+  });
+
   test('shows a generic message when the commit never reaches the server', async () => {
     mockCommitChanges.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     renderDialog();
@@ -372,7 +410,7 @@ const checkbox = (name: string) => screen.getByRole('checkbox', { name });
 
 /** The list row holding the checkbox of the given name. */
 function rowOf(name: string): HTMLElement {
-  const row = checkbox(name).closest('li');
+  const row = checkbox(name).closest<HTMLElement>('[role="treeitem"]');
   if (!row) throw new Error(`no row for ${name}`);
   return row;
 }
@@ -508,7 +546,7 @@ describe('CommitDialog with thousands of changes', () => {
     await screen.findByText('part-0000.adoc');
 
     const list = screen.getByTestId('pending-changes-list');
-    const mounted = within(list).getAllByTestId('pending-change-row');
+    const mounted = within(list).getAllByTestId('file-list-row');
     expect(mounted.length).toBeGreaterThan(5);
     expect(mounted.length).toBeLessThan(60);
     expect(screen.getByText('5000 of 5000 selected')).toBeInTheDocument();
@@ -519,87 +557,123 @@ describe('CommitDialog with thousands of changes', () => {
 
     expect(await screen.findByText('part-4999.adoc')).toBeInTheDocument();
     expect(screen.queryByText('part-0000.adoc')).not.toBeInTheDocument();
-    expect(within(list).getAllByTestId('pending-change-row').length).toBeLessThan(60);
+    expect(within(list).getAllByTestId('file-list-row').length).toBeLessThan(60);
   });
 });
 
 /** The "Ignored files" section's expand/collapse button. */
 const ignoredToggle = () => screen.getByRole('button', { name: /ignored files/i });
 
+/** Answers the main status read plainly and the ignored read (`includeIgnored`) with `ignored`. */
+function answerIgnoredWith(ignored: unknown): void {
+  mockGetGitStatus.mockImplementation(async (_projectId: string, options?: { includeIgnored?: boolean }) =>
+    options?.includeIgnored ? { ...STATUS_WITH_STAGED, ignored } : STATUS_WITH_STAGED,
+  );
+}
+
 describe('CommitDialog ignored files', () => {
-  test('stays collapsed and unread until opened', async () => {
+  test('stays collapsed, but already shows how many entries are ignored', async () => {
+    answerIgnoredWith({ paths: ['build/', 'debug.log'], truncated: false, totalCount: 2 });
     renderDialog();
     await screen.findByText('chapter-1.adoc');
 
+    await waitFor(() => expect(ignoredToggle()).toHaveTextContent('Ignored files (2)'));
     expect(ignoredToggle()).toHaveAttribute('aria-expanded', 'false');
-    expect(mockGetGitStatus).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('tree', { name: 'Ignored files' })).not.toBeInTheDocument();
     expect(mockGetGitStatus).toHaveBeenCalledWith('proj1');
+    expect(mockGetGitStatus).toHaveBeenCalledWith('proj1', { includeIgnored: true });
   });
 
-  test('reads the ignored paths on first opening and lists them, without any way to select them', async () => {
+  test('lists the ignored paths when opened, a wholly ignored folder as one folder row, without any way to select them', async () => {
+    answerIgnoredWith({ paths: ['build/', 'debug.log'], truncated: false, totalCount: 2 });
     renderDialog();
     await screen.findByText('chapter-1.adoc');
-    mockGetGitStatus.mockResolvedValueOnce({
-      ...STATUS_WITH_STAGED,
-      ignored: { paths: ['build/', 'debug.log'], truncated: false },
-    });
+    await waitFor(() => expect(ignoredToggle()).toHaveTextContent('(2)'));
 
     fireEvent.click(ignoredToggle());
 
-    const listing = await screen.findByRole('list', { name: 'Ignored files' });
-    expect(mockGetGitStatus).toHaveBeenLastCalledWith('proj1', { includeIgnored: true });
+    const listing = screen.getByRole('tree', { name: 'Ignored files' });
     expect(within(listing).getByText('build/')).toBeInTheDocument();
     expect(within(listing).getByText('debug.log')).toBeInTheDocument();
+    expect(within(listing).getAllByTitle('Ignored')).toHaveLength(2);
     expect(within(listing).queryByRole('checkbox')).not.toBeInTheDocument();
-    expect(ignoredToggle()).toHaveTextContent('Ignored files (2)');
+    expect(within(listing).queryByRole('button', { name: /expand build/i })).not.toBeInTheDocument();
 
     fireEvent.click(ignoredToggle());
     fireEvent.click(ignoredToggle());
     expect(mockGetGitStatus).toHaveBeenCalledTimes(2);
   });
 
-  test('says so when the listing was cut off', async () => {
+  test('keeps thousands of ignored entries windowed and says honestly how many are not listed', async () => {
+    const paths = Array.from({ length: 2000 }, (_, index) => `logs/run-${String(index).padStart(4, '0')}.log`);
+    answerIgnoredWith({ paths, truncated: true, totalCount: 4500 });
     renderDialog();
     await screen.findByText('chapter-1.adoc');
-    mockGetGitStatus.mockResolvedValueOnce({ ...STATUS_WITH_STAGED, ignored: { paths: ['a.log'], truncated: true } });
+    await waitFor(() => expect(ignoredToggle()).toHaveTextContent(`(${(4500).toLocaleString()})`));
 
     fireEvent.click(ignoredToggle());
 
-    expect(await screen.findByText(/showing the first 1/i)).toBeInTheDocument();
-    expect(ignoredToggle()).toHaveTextContent('Ignored files (1+)');
+    const listing = screen.getByRole('tree', { name: 'Ignored files' });
+    expect(within(listing).getAllByTestId('file-list-row').length).toBeLessThan(40);
+    expect(
+      screen.getByText(`Showing the first ${(2000).toLocaleString()}; ${(2500).toLocaleString()} more are not listed.`),
+    ).toBeInTheDocument();
+    // The changes list keeps its place above the opened section.
+    expect(screen.getByRole('tree', { name: 'Changes to commit' })).toBeInTheDocument();
+  });
+
+  test('shows ignored entries under their folders in the folder tree', async () => {
+    localStorage.clear();
+    answerIgnoredWith({ paths: ['docs/build/', 'docs/notes.log', 'node_modules/'], truncated: false, totalCount: 3 });
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+    fireEvent.click(screen.getByRole('button', { name: 'Folder tree' }));
+    await waitFor(() => expect(ignoredToggle()).toHaveTextContent('(3)'));
+
+    fireEvent.click(ignoredToggle());
+
+    const listing = screen.getByRole('tree', { name: 'Ignored files' });
+    expect(within(listing).getByRole('button', { name: 'Collapse docs' })).toBeInTheDocument();
+    expect(within(listing).getByText('node_modules/')).toBeInTheDocument();
+    localStorage.clear();
   });
 
   test('says there are none when nothing is ignored', async () => {
+    answerIgnoredWith({ paths: [], truncated: false, totalCount: 0 });
     renderDialog();
     await screen.findByText('chapter-1.adoc');
-    mockGetGitStatus.mockResolvedValueOnce({ ...STATUS_WITH_STAGED, ignored: { paths: [], truncated: false } });
+    await waitFor(() => expect(ignoredToggle()).toHaveTextContent('(0)'));
 
     fireEvent.click(ignoredToggle());
 
-    expect(await screen.findByText('No ignored files.')).toBeInTheDocument();
+    expect(screen.getByText('No ignored files.')).toBeInTheDocument();
   });
 
   test('reports a refused read without staying on loading, and retries on the next opening', async () => {
+    mockGetGitStatus.mockImplementation(async (_projectId: string, options?: { includeIgnored?: boolean }) => {
+      if (options?.includeIgnored) throw new ApiError(500, 'internal_error', 'boom');
+      return STATUS_WITH_STAGED;
+    });
     renderDialog();
     await screen.findByText('chapter-1.adoc');
-    mockGetGitStatus.mockRejectedValueOnce(new ApiError(500, 'internal_error', 'boom'));
-
     fireEvent.click(ignoredToggle());
 
     expect(await screen.findByText("Couldn't load the ignored files.")).toBeInTheDocument();
     expect(screen.queryByText(/loading ignored files/i)).not.toBeInTheDocument();
 
-    mockGetGitStatus.mockResolvedValueOnce({ ...STATUS_WITH_STAGED, ignored: { paths: ['x.log'], truncated: false } });
+    answerIgnoredWith({ paths: ['x.log'], truncated: false, totalCount: 1 });
     fireEvent.click(ignoredToggle());
     fireEvent.click(ignoredToggle());
     expect(await screen.findByText('x.log')).toBeInTheDocument();
   });
 
   test('reports a read that never reaches the server without staying on loading', async () => {
+    mockGetGitStatus.mockImplementation(async (_projectId: string, options?: { includeIgnored?: boolean }) => {
+      if (options?.includeIgnored) throw new TypeError('Failed to fetch');
+      return STATUS_WITH_STAGED;
+    });
     renderDialog();
     await screen.findByText('chapter-1.adoc');
-    mockGetGitStatus.mockRejectedValueOnce(new TypeError('Failed to fetch'));
-
     fireEvent.click(ignoredToggle());
 
     expect(await screen.findByText("Couldn't load the ignored files.")).toBeInTheDocument();
@@ -607,18 +681,33 @@ describe('CommitDialog ignored files', () => {
   });
 
   test('drops an ignored listing that arrives after dismissal', async () => {
+    const pending = deferred();
+    mockGetGitStatus.mockImplementation((_projectId: string, options?: { includeIgnored?: boolean }) =>
+      options?.includeIgnored ? pending.promise : Promise.resolve(STATUS_WITH_STAGED),
+    );
     const { unmount } = renderDialog();
     await screen.findByText('chapter-1.adoc');
-    const pending = deferred();
-    mockGetGitStatus.mockReturnValueOnce(pending.promise);
     fireEvent.click(ignoredToggle());
     expect(screen.getByText(/loading ignored files/i)).toBeInTheDocument();
 
     unmount();
     await act(async () => {
-      pending.resolve({ ...STATUS_WITH_STAGED, ignored: { paths: ['late.log'], truncated: false } });
+      pending.resolve({ ...STATUS_WITH_STAGED, ignored: { paths: ['late.log'], truncated: false, totalCount: 1 } });
     });
 
     expect(screen.queryByText('late.log')).not.toBeInTheDocument();
+  });
+});
+
+describe('CommitDialog size', () => {
+  test('is capped at the viewport height, with only the lists scrolling', async () => {
+    renderDialog();
+    await screen.findByText('chapter-1.adoc');
+
+    expect(screen.getByRole('dialog').className).toMatch(/max-h-\[calc\(100dvh-2rem\)\]/);
+    const body = screen.getByTestId('commit-dialog-body');
+    expect(body.className).toMatch(/overflow-y-auto/);
+    expect(within(body).getByRole('tree', { name: 'Changes to commit' })).toBeInTheDocument();
+    expect(within(body).queryByLabelText(/commit message/i)).not.toBeInTheDocument();
   });
 });

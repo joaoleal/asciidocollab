@@ -10,6 +10,7 @@ import {
   TERMINAL_GIT_OPERATION_STATES,
   GIT_OPERATION_LEGAL_TRANSITIONS,
   GitOperationInProgressError,
+  ProjectNotFoundError,
   IllegalGitOperationTransitionError,
   GitConflictNotFoundError,
 } from '@asciidocollab/domain';
@@ -27,6 +28,7 @@ import type {
   Result,
 } from '@asciidocollab/domain';
 import { PrismaGitProjectLock } from './prisma-git-project-lock';
+import { isForeignKeyViolation } from './prisma-constraint-errors';
 
 /**
  * Tuning for the per-project guard lease `withGuard` holds while a synchronous action runs (and
@@ -157,7 +159,8 @@ export class PrismaGitOperationRepository implements GitOperationRepository {
    * that specific violation to the same `GitOperationInProgressError` `withGuard` reports for an
    * in-progress operation, rather than letting the raw Prisma error escape. The insert also runs
    * while holding the project's guard lease, so it is refused the same way while a synchronous
-   * `withGuard` action holds that lease (see class docs).
+   * `withGuard` action holds that lease (see class docs). A project deleted meanwhile breaks the
+   * insert's only foreign key, which is reported as `ProjectNotFoundError`.
    */
   async enqueue(input: EnqueueGitOperationInput): Promise<GitOperation> {
     try {
@@ -177,6 +180,7 @@ export class PrismaGitOperationRepository implements GitOperationRepository {
       if (isUniqueConstraintViolation(error)) {
         throw new GitOperationInProgressError();
       }
+      if (isForeignKeyViolation(error)) throw new ProjectNotFoundError(input.projectId.value);
       throw error;
     }
   }

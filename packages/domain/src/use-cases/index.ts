@@ -36,6 +36,8 @@ export { InitializeRepositoryUseCase } from './git/initialize-repository';
 export type { InitializeRepositoryInput, InitializeRepositoryResult } from './git/initialize-repository';
 export { DisconnectRepositoryUseCase } from './git/disconnect-repository';
 export type { DisconnectRepositoryInput, DisconnectRepositoryResult } from './git/disconnect-repository';
+export { ReattachRepositoryUseCase } from './git/reattach-repository';
+export type { ReattachRepositoryInput, ReattachRepositoryResult } from './git/reattach-repository';
 export { RotateGitCredentialUseCase } from './git/rotate-git-credential';
 export type { RotateGitCredentialInput, RotateGitCredentialResult } from './git/rotate-git-credential';
 export { ListRemoteBranchesUseCase } from './git/list-remote-branches';
@@ -59,6 +61,7 @@ export type { SwitchBranchInput, SwitchBranchResult } from './git/switch-branch'
 export { GitChangeReconciler, anomalyAuditMetadata } from './git/git-change-reconciler';
 export type {
   GitChangeReconcileResult,
+  GitLandingOperation,
   GitReconcileAnomaly,
   GitReconcileAnomalyKind,
 } from './git/git-change-reconciler';
@@ -70,9 +73,15 @@ export type { ReceiveRepositoryWebhookInput, ReceiveRepositoryWebhookResult } fr
 export { GetLiveUpdateModeUseCase } from './git/get-live-update-mode';
 export type { GetLiveUpdateModeInput, GetLiveUpdateModeResult } from './git/get-live-update-mode';
 export { EnsureRepositoryWebhookUseCase } from './git/ensure-repository-webhook';
+export { DEFAULT_REGISTRATION_LEASE_MS } from './git/ensure-repository-webhook';
 export type { EnsureRepositoryWebhookInput, RepositoryWebhookSettings } from './git/ensure-repository-webhook';
 export { DeregisterRepositoryWebhookUseCase } from './git/deregister-repository-webhook';
 export type { DeregisterRepositoryWebhookInput, DeregisterRepositoryWebhookResult } from './git/deregister-repository-webhook';
+export { SweepPendingWebhookDeregistrationsUseCase } from './git/sweep-pending-webhook-deregistrations';
+export type {
+  PendingWebhookDeregistrationSettings,
+  PendingWebhookDeregistrationSweep,
+} from './git/sweep-pending-webhook-deregistrations';
 export type { RefreshRemoteStatusInput, RefreshRemoteStatusResult } from './git/refresh-remote-status';
 export { ResolveConflictsUseCase } from './git/resolve-conflicts';
 export type { ResolveConflictsInput, ResolveConflictsResult } from './git/resolve-conflicts';

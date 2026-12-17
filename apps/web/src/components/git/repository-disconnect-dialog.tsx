@@ -10,6 +10,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { Unplug } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { disconnectRepository } from '@/lib/api/git';
+import { GitDialogError } from './git-dialog-error';
 import { describeDisconnectFailure } from './repository-error-messages';
 
 interface DisconnectConfirmFormProperties {
@@ -65,11 +66,7 @@ function DisconnectConfirmForm({ projectId, open, onOpenChange, onDisconnected }
       </Dialog.Description>
 
       <div className="mt-4 space-y-4">
-        {error && (
-          <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-            {error}
-          </div>
-        )}
+        <GitDialogError message={error} />
 
         <div className="flex justify-end gap-3 pt-2">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>

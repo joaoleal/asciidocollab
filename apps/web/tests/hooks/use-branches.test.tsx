@@ -15,6 +15,13 @@ jest.mock('@/lib/api/git', () => ({
   getGitOperation: (...parameters: unknown[]) => mockGetGitOperation(...parameters),
 }));
 
+let announceTreeChanged: (() => void) | undefined;
+jest.mock('@/hooks/use-file-tree-events', () => ({
+  useFileTreeEvents: (_projectId: string, handlers: { onTreeChanged?: () => void }) => {
+    announceTreeChanged = handlers.onTreeChanged;
+  },
+}));
+
 jest.useFakeTimers();
 
 const BRANCH_LIST = {
@@ -48,6 +55,16 @@ async function startSwitch(result: ReturnType<typeof renderHook<ReturnType<typeo
 }
 
 describe('useBranches list load', () => {
+  test('reloads the list when a git operation, anyone\'s, changed the project', async () => {
+    const { result } = renderHook(() => useBranches('proj1', jest.fn()));
+    await waitFor(() => expect(result.current.current).toBe('main'));
+
+    mockGetBranches.mockResolvedValue({ current: 'dev', branches: [{ name: 'dev', isCurrent: true }] });
+    act(() => announceTreeChanged?.());
+
+    await waitFor(() => expect(result.current.current).toBe('dev'));
+  });
+
   test('loads the branch list on mount', async () => {
     const { result } = renderHook(() => useBranches('proj1', jest.fn()));
 

@@ -171,10 +171,31 @@ CREATE TABLE "GitRepositoryWebhook" (
     "lastAttemptAt" TIMESTAMP(3),
     "lastDeliveryAt" TIMESTAMP(3),
     "refreshRequestedAt" TIMESTAMP(3),
+    "lastVerifiedAt" TIMESTAMP(3),
+    "claimToken" UUID,
+    "claimExpiresAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "GitRepositoryWebhook_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "GitWebhookDeregistration" (
+    "id" UUID NOT NULL,
+    "projectId" UUID NOT NULL,
+    "webhookId" UUID NOT NULL,
+    "provider" "GitProvider" NOT NULL,
+    "remoteUrl" TEXT NOT NULL,
+    "providerHookId" TEXT,
+    "encryptedToken" TEXT NOT NULL,
+    "accountUsername" TEXT,
+    "serverUrl" TEXT,
+    "attempts" INTEGER NOT NULL DEFAULT 0,
+    "nextAttemptAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "GitWebhookDeregistration_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -468,6 +489,9 @@ CREATE UNIQUE INDEX "GitRepositoryWebhook_gitRepositoryId_key" ON "GitRepository
 
 -- CreateIndex
 CREATE UNIQUE INDEX "GitRepositoryWebhook_projectId_key" ON "GitRepositoryWebhook"("projectId");
+
+-- CreateIndex
+CREATE INDEX "GitWebhookDeregistration_nextAttemptAt_idx" ON "GitWebhookDeregistration"("nextAttemptAt");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "GitCredential_projectId_key" ON "GitCredential"("projectId");

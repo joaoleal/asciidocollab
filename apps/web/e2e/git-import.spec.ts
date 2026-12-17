@@ -54,7 +54,7 @@ test.describe('Git import — a remote repository clones into a new project the 
     const dialog = page.getByRole('dialog').filter({ has: page.getByText('Import a repository') });
     await expect(dialog.getByText('Import a repository')).toBeVisible({ timeout: 10_000 });
 
-    await dialog.getByRole('radiogroup', { name: 'Git hosting provider' }).getByRole('radio', { name: 'GitHub' }).click();
+    await dialog.getByRole('combobox', { name: 'Provider', exact: true }).selectOption('github');
     await dialog.getByLabel('Remote URL').fill('https://example.invalid/definitely-not-a-real/repository.git');
     await dialog.getByLabel('Access token').fill('not-a-real-token');
     await dialog.getByRole('button', { name: 'Start import' }).click();

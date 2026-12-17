@@ -126,6 +126,9 @@ describe('isPrivateOrLinkLocalAddress', () => {
     ['::ffff:7f00:1', true], // IPv4-mapped loopback written as hex hextets (127.0.0.1)
     ['2001:4860:4860::8888', false],
     ['2606:4700:4700::1111', false], // public IPv6 stays public regardless of literal form
+    ['168.63.129.16', true], // Azure WireServer: a public-looking address only a VM's host answers on
+    ['::ffff:168.63.129.16', true], // the WireServer, IPv4-mapped
+    ['168.63.129.17', false],
   ])('classifies %s as private/link-local: %s', (address, expected) => {
     expect(isPrivateOrLinkLocalAddress(address)).toBe(expected);
   });

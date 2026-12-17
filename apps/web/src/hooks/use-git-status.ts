@@ -13,6 +13,10 @@ import type { GitStatusDto } from '@asciidocollab/shared';
 /** ApiError status codes that mean "this project has no connected git repository" — not a failure. */
 const NOT_CONNECTED_STATUSES: ReadonlySet<number> = new Set([404]);
 
+/** The status-read refusal for a connected project whose git working tree is missing. */
+const NEEDS_REATTACH_STATUS = 409;
+const NEEDS_REATTACH_CODE = 'needs_reattach';
+
 /**
  * Delay before retrying after a transient (non-404) load failure, matching the sibling
  * `useBehindAhead` poll cadence. Keeps retrying at this fixed spacing until a load succeeds, so the
@@ -33,6 +37,12 @@ export interface UseGitStatus {
    * an error — it simply resolves to `connected:false` — so this stays null in that case.
    */
   error: string | null;
+  /**
+   * True when the project is connected but its git working tree is missing (a connection that
+   * predates attaching, or lost worker storage): the status cannot be read until it is re-attached.
+   * Not an error and not retried — re-reading would answer the same until the repair runs.
+   */
+  needsReattach: boolean;
   /** Reloads the status — for use after a commit changes branch/sync state. */
   refetch: () => Promise<void>;
 }
@@ -43,6 +53,7 @@ export function useGitStatus(projectId: string): UseGitStatus {
   const [connected, setConnected] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [needsReattach, setNeedsReattach] = useState(false);
   // Monotonic id of the most recently STARTED load. A slower older request that resolves after a
   // newer one has already started must not be allowed to overwrite the newer result.
   const requestSeq = useRef(0);
@@ -81,6 +92,7 @@ export function useGitStatus(projectId: string): UseGitStatus {
         setStatus(result);
         setConnected(true);
         setError(null);
+        setNeedsReattach(false);
       }
     } catch (error_) {
       if (!isCurrent()) return;
@@ -91,6 +103,18 @@ export function useGitStatus(projectId: string): UseGitStatus {
         setStatus(null);
         setConnected(false);
         setError(null);
+        setNeedsReattach(false);
+      } else if (
+        error_ instanceof ApiError &&
+        error_.status === NEEDS_REATTACH_STATUS &&
+        error_.code === NEEDS_REATTACH_CODE
+      ) {
+        // Connected, but with no working tree to read: the bar offers the re-attach repair instead
+        // of an error. Not retried — the answer only changes once that repair has run.
+        setStatus(null);
+        setConnected(false);
+        setError(null);
+        setNeedsReattach(true);
       } else {
         // A transient failure (network hiccup, 5xx). Leave `status`/`connected` exactly as they
         // were — a previously-connected bar stays connected rather than flashing to "not
@@ -129,5 +153,5 @@ export function useGitStatus(projectId: string): UseGitStatus {
 
   const refetch = useCallback(() => load(() => mounted.current), [load]);
 
-  return { status, connected, loading, error, refetch };
+  return { status, connected, loading, error, needsReattach, refetch };
 }

@@ -2,9 +2,9 @@ import { GIT_PROVIDERS, GIT_PROVIDERS_ACCEPTING_ACCOUNT_USERNAME } from '@asciid
 import {
   GIT_PROVIDER_DESCRIPTORS,
   detectGitProviderFromRemoteUrl,
+  accountUsernameMissing,
   normalizedAccountUsername,
-  normalizedServerUrl,
-  serverUrlSuggestedByRemoteUrl,
+  remoteUrlProblem,
 } from '@/lib/git/git-provider-descriptors';
 
 describe('GIT_PROVIDER_DESCRIPTORS', () => {
@@ -17,15 +17,28 @@ describe('GIT_PROVIDER_DESCRIPTORS', () => {
     expect(GIT_PROVIDER_DESCRIPTORS['bitbucket-datacenter'].label).toBe('Bitbucket Data Center');
   });
 
-  it('asks for an account username exactly where the server accepts one', () => {
-    const asking = GIT_PROVIDERS.filter((provider) => GIT_PROVIDER_DESCRIPTORS[provider].accountUsername !== null);
+  it('offers a token type that asks for an account username exactly where the server accepts one', () => {
+    const asking = GIT_PROVIDERS.filter((provider) =>
+      (GIT_PROVIDER_DESCRIPTORS[provider].tokenKinds?.kinds ?? []).some((kind) => kind.asksAccountUsername),
+    );
     expect(asking).toEqual([...GIT_PROVIDERS_ACCEPTING_ACCOUNT_USERNAME]);
   });
 
-  it('asks for the server URL only for Bitbucket Data Center, the one provider that lives anywhere', () => {
-    const asking = GIT_PROVIDERS.filter((provider) => GIT_PROVIDER_DESCRIPTORS[provider].serverUrl !== null);
-    expect(asking).toEqual(['bitbucket-datacenter']);
-    expect(GIT_PROVIDER_DESCRIPTORS['bitbucket-datacenter'].serverUrl?.placeholder).toMatch(/^https:\/\//);
+  it('lets a Data Center user say which kind of HTTP access token they hold, defaulting to their own', () => {
+    const tokenKinds = GIT_PROVIDER_DESCRIPTORS['bitbucket-datacenter'].tokenKinds;
+    expect(tokenKinds?.legend).toBe('Token type');
+    expect(tokenKinds?.kinds.map((kind) => [kind.label, kind.asksAccountUsername])).toEqual([
+      ['Personal token (mine)', true],
+      ['Project or repository token', false],
+    ]);
+    expect(tokenKinds?.defaultKind).toBe('personal');
+    expect(tokenKinds?.accountUsernameLabel).toBe('Your Bitbucket username');
+  });
+
+  it('offers no token type where every token signs in the same way', () => {
+    expect(GIT_PROVIDER_DESCRIPTORS.github.tokenKinds).toBeNull();
+    expect(GIT_PROVIDER_DESCRIPTORS.gitlab.tokenKinds).toBeNull();
+    expect(GIT_PROVIDER_DESCRIPTORS.bitbucket.tokenKinds).toBeNull();
   });
 
   it('offers a URL placeholder shaped like each provider’s own clone URLs', () => {
@@ -50,6 +63,14 @@ describe('GIT_PROVIDER_DESCRIPTORS', () => {
     expect(GIT_PROVIDER_DESCRIPTORS.gitlab.webhookPermissionHint).toContain('api');
     expect(GIT_PROVIDER_DESCRIPTORS.bitbucket.webhookPermissionHint).toMatch(/webhook/i);
     expect(GIT_PROVIDER_DESCRIPTORS['bitbucket-datacenter'].webhookPermissionHint).toMatch(/admin/i);
+  });
+
+  it('tells Bitbucket Cloud API token holders which scopes give them live updates, rather than ruling API tokens out', () => {
+    const hint = GIT_PROVIDER_DESCRIPTORS.bitbucket.webhookPermissionHint;
+    for (const scope of ['read:webhook:bitbucket', 'write:webhook:bitbucket', 'delete:webhook:bitbucket']) {
+      expect(hint).toContain(scope);
+    }
+    expect(hint).not.toMatch(/not used for webhooks/i);
   });
 
   it('reuses the Bitbucket mark for Data Center rather than inventing one', () => {
@@ -89,56 +110,60 @@ describe('detectGitProviderFromRemoteUrl', () => {
 });
 
 describe('normalizedAccountUsername', () => {
-  it('keeps a trimmed username for a provider that takes one', () => {
-    expect(normalizedAccountUsername('bitbucket-datacenter', '  jsmith ')).toBe('jsmith');
+  it('keeps a trimmed username for a personal Data Center token', () => {
+    expect(normalizedAccountUsername('bitbucket-datacenter', 'personal', '  jsmith ')).toBe('jsmith');
   });
 
-  it('drops a blank username, so a project or repository token authenticates as itself', () => {
-    expect(normalizedAccountUsername('bitbucket-datacenter', '   ')).toBeUndefined();
+  it('drops a username typed before switching to a project or repository token, which authenticates as itself', () => {
+    expect(normalizedAccountUsername('bitbucket-datacenter', 'project', 'jsmith')).toBeUndefined();
+  });
+
+  it('drops a blank username', () => {
+    expect(normalizedAccountUsername('bitbucket-datacenter', 'personal', '   ')).toBeUndefined();
   });
 
   it('drops any username for a provider that takes none, even one left over from switching', () => {
-    expect(normalizedAccountUsername('bitbucket', 'jsmith')).toBeUndefined();
-    expect(normalizedAccountUsername('github', 'jsmith')).toBeUndefined();
+    expect(normalizedAccountUsername('bitbucket', 'personal', 'jsmith')).toBeUndefined();
+    expect(normalizedAccountUsername('github', 'personal', 'jsmith')).toBeUndefined();
   });
 });
 
-describe('normalizedServerUrl', () => {
-  it('keeps a trimmed server URL for a provider that names its server', () => {
-    expect(normalizedServerUrl('bitbucket-datacenter', '  https://bitbucket.corp.example ')).toBe('https://bitbucket.corp.example');
+describe('accountUsernameMissing', () => {
+  it('requires the username for a personal Data Center token', () => {
+    expect(accountUsernameMissing('bitbucket-datacenter', 'personal', ' ')).toBe(true);
+    expect(accountUsernameMissing('bitbucket-datacenter', 'personal', 'jsmith')).toBe(false);
   });
 
-  it('drops a blank server URL', () => {
-    expect(normalizedServerUrl('bitbucket-datacenter', '  ')).toBeUndefined();
-  });
-
-  it('drops a server URL left over from switching to a provider that names none', () => {
-    expect(normalizedServerUrl('github', 'https://bitbucket.corp.example')).toBeUndefined();
-    expect(normalizedServerUrl('bitbucket', 'https://bitbucket.corp.example')).toBeUndefined();
+  it('requires nothing for a project or repository token or a provider that takes no username', () => {
+    expect(accountUsernameMissing('bitbucket-datacenter', 'project', '')).toBe(false);
+    expect(accountUsernameMissing('github', 'personal', '')).toBe(false);
   });
 });
 
-describe('serverUrlSuggestedByRemoteUrl', () => {
+describe('remoteUrlProblem', () => {
   it.each([
-    ['https://bitbucket.corp.example/scm/DOCS/handbook.git', 'https://bitbucket.corp.example'],
-    ['https://bitbucket.corp.example:7990/bitbucket/scm/DOCS/handbook.git', 'https://bitbucket.corp.example:7990/bitbucket'],
-    ['  https://Bitbucket.Corp.Example:443/scm/~jsmith/notes.git ', 'https://bitbucket.corp.example'],
-    ['https://jsmith@bitbucket.corp.example/scm/DOCS/handbook.git', 'https://bitbucket.corp.example'],
-  ])('derives the server base from the Data Center clone URL %p', (remoteUrl, expected) => {
-    expect(serverUrlSuggestedByRemoteUrl('bitbucket-datacenter', remoteUrl)).toBe(expected);
+    'https://bitbucket.corp.example/scm/DOCS/handbook.git',
+    'https://bitbucket.corp.example:7990/bitbucket/scm/DOCS/handbook.git',
+    '  https://jsmith@Bitbucket.Corp.Example/scm/~jsmith/notes.git ',
+  ])('accepts the Data Center clone URL %p, whose server is read from it', (remoteUrl) => {
+    expect(remoteUrlProblem('bitbucket-datacenter', remoteUrl)).toBeNull();
   });
 
   it.each([
-    ['a URL with no /scm/ path', 'https://bitbucket.corp.example/projects/DOCS/repos/handbook'],
-    ['a plain-HTTP clone URL, which the server would refuse anyway', 'http://bitbucket.corp.example/scm/DOCS/handbook.git'],
-    ['an scp-style URL', 'git@bitbucket.corp.example:DOCS/handbook.git'],
-    ['a half-typed URL', 'https://bitb'],
+    ['a browse URL with no /scm/ path', 'https://bitbucket.corp.example/projects/DOCS/repos/handbook'],
     ['an /scm/ path missing its repository', 'https://bitbucket.corp.example/scm/DOCS'],
-  ])('suggests nothing for %s', (_label, remoteUrl) => {
-    expect(serverUrlSuggestedByRemoteUrl('bitbucket-datacenter', remoteUrl)).toBeNull();
+    ['an scp-style URL', 'git@bitbucket.corp.example:DOCS/handbook.git'],
+  ])('explains the clone URL shape for %s', (_label, remoteUrl) => {
+    expect(remoteUrlProblem('bitbucket-datacenter', remoteUrl)).toBe(
+      'A Bitbucket Data Center clone URL looks like https://bitbucket.example.com/scm/PROJECT/repo.git — copy it from the repository’s Clone button.',
+    );
   });
 
-  it('suggests nothing for a provider that names no server', () => {
-    expect(serverUrlSuggestedByRemoteUrl('github', 'https://bitbucket.corp.example/scm/DOCS/handbook.git')).toBeNull();
+  it('says nothing about an empty field', () => {
+    expect(remoteUrlProblem('bitbucket-datacenter', '  ')).toBeNull();
+  });
+
+  it('leaves the URL shape of a provider with a fixed server to the server', () => {
+    expect(remoteUrlProblem('github', 'https://github.com/org')).toBeNull();
   });
 });

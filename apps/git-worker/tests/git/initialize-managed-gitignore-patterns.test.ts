@@ -24,6 +24,7 @@ import {
 } from '../helpers/temporary-git-repo.js';
 import { startGitHttpServer, type GitHttpServer } from '../helpers/git-http-server.js';
 import { InMemoryProjectRepository } from '../helpers/in-memory-project-repository.js';
+import { COMMIT_AUTHOR } from '../helpers/commit-author.js';
 
 const execFile = promisify(execFileCallback);
 
@@ -92,6 +93,7 @@ describe('RealGitCommandRunner.initializeAndPublish (managed .gitignore user pat
       projectRepository,
     );
     const result = await runner.initializeAndPublish(projectId, {
+      author: COMMIT_AUTHOR,
       remoteUrl: `${server.url}/repo.git`,
       token: TOKEN, username: USERNAME,
       branch: 'main',
@@ -141,6 +143,7 @@ describe('RealGitCommandRunner.initializeAndPublish (managed .gitignore user pat
     // "unknown" state the hardcoded `null` used to be indistinguishable from.
     const runner = new RealGitCommandRunner(storageRoot, [LOOPBACK_HOST], resolveToPublicAddress);
     const result = await runner.initializeAndPublish(projectId, {
+      author: COMMIT_AUTHOR,
       remoteUrl: `${server.url}/repo.git`,
       token: TOKEN, username: USERNAME,
       branch: 'main',

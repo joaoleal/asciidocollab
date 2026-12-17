@@ -5,7 +5,7 @@
  * models are otherwise re-read only after a git action, so typing left the toolbar on "Up to date",
  * the tree without a change marker and "Discard changes" hidden until a page reload.
  *
- * Two triggers, both bounded so the status endpoints are never polled in a tight loop:
+ * Three triggers, both bounded so the status endpoints are never polled in a tight loop:
  *
  * - **Content and file-tree changes** from the project's SSE stream — a collaborator's (or the
  *   viewer's own) live edit, a save, or a create/rename/move/delete. The refresh waits until the
@@ -13,6 +13,8 @@
  *   collaboration server's write-back debounce, so the edit is on disk by the time git looks), but
  *   never longer than {@link GIT_REFRESH_MAX_WAIT_MS} from the first change of a burst, so someone
  *   typing without pause still sees the status move.
+ * - **A finished git operation or a commit**, whoever made it: refreshed at once, since its result is already on
+ *   disk and the branch, status and badges on screen are stale until then.
  * - **Returning to the tab** (window focus / the page becoming visible), coalesced into one refresh
  *   and throttled to {@link GIT_REFRESH_MIN_FOCUS_INTERVAL_MS} so alt-tabbing doesn't hammer the API.
  *
@@ -93,6 +95,8 @@ export function useGitAutoRefresh({ projectId, enabled, onRefresh }: UseGitAutoR
   useFileTreeEvents(projectId, {
     onContentChanged: scheduleAfterChange,
     onFileTreeEvent: scheduleAfterChange,
+    onTreeChanged: runRefresh,
+    onGitStateChanged: runRefresh,
   });
 
   useEffect(() => {

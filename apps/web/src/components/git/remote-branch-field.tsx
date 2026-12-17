@@ -5,7 +5,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type { RemoteBranchLookup } from '@/hooks/use-remote-branch-lookup';
 import { BranchCombobox } from './branch-combobox';
-import { describeRemoteLookupFailure } from './repository-error-messages';
 
 /** Props for {@link RemoteBranchField}. */
 export interface RemoteBranchFieldProperties {
@@ -26,8 +25,6 @@ export interface RemoteBranchFieldProperties {
    * @param value - The branch now in the field.
    */
   onChange: (value: string) => void;
-  /** The remote URL as typed, so an egress refusal can name its host. */
-  remoteUrl: string;
   /** Disables the field while a request is in flight. */
   disabled: boolean;
 }
@@ -37,13 +34,14 @@ export interface RemoteBranchFieldProperties {
  * remote's branches are known it becomes a searchable select pre-set to the default branch (or, for
  * an initialize, free text with the existing branches suggested); until then — and whenever the
  * lookup could not run — it stays a free-text field so the form can always be submitted. The
- * lookup's outcome is announced politely under the field: a wrong token or a missing repository
- * shows up here before anything is submitted.
+ * lookup's progress and success are announced politely under the field; a failed lookup (a wrong
+ * token, a missing repository) is an error, so the dialog shows it in its single error region
+ * (`GitDialogError`) instead, beside the submit button it holds back.
  *
  * @param properties - The field's id, purpose, lookup, value and handlers.
  * @returns The labelled branch field and its lookup status line.
  */
-export function RemoteBranchField({ id, purpose, lookup, value, onChange, remoteUrl, disabled }: RemoteBranchFieldProperties) {
+export function RemoteBranchField({ id, purpose, lookup, value, onChange, disabled }: RemoteBranchFieldProperties) {
   const statusId = `${id}-lookup-status`;
   const listing = lookup.status === 'loaded' ? lookup : null;
   const canSelect = listing !== null && listing.branches.length > 0;
@@ -75,22 +73,14 @@ export function RemoteBranchField({ id, purpose, lookup, value, onChange, remote
         />
       )}
       <p id={statusId} aria-live="polite" className="min-h-4 text-xs">
-        <LookupStatus purpose={purpose} lookup={lookup} remoteUrl={remoteUrl} />
+        <LookupStatus purpose={purpose} lookup={lookup} />
       </p>
     </div>
   );
 }
 
 /** The one-line status under the branch field for the current lookup state. */
-function LookupStatus({
-  purpose,
-  lookup,
-  remoteUrl,
-}: {
-  purpose: 'existing' | 'new';
-  lookup: RemoteBranchLookup;
-  remoteUrl: string;
-}) {
+function LookupStatus({ purpose, lookup }: { purpose: 'existing' | 'new'; lookup: RemoteBranchLookup }) {
   switch (lookup.status) {
     case 'idle': {
       return <span className="text-muted-foreground">Enter the remote URL and token to load its branches.</span>;
@@ -104,7 +94,8 @@ function LookupStatus({
       );
     }
     case 'failed': {
-      return <span className="text-destructive">{describeRemoteLookupFailure(lookup.error, remoteUrl)}</span>;
+      // Said in the dialog's error region; see the component's description.
+      return null;
     }
     case 'loaded': {
       if (lookup.branches.length === 0) {

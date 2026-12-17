@@ -15,7 +15,11 @@ export type RepositoryWebhookStatus = 'PENDING' | 'ACTIVE' | 'FAILED';
  * - `provider_unreachable` — the provider's API did not answer (network failure, timeout, 5xx);
  * - `host_not_allowed` — the provider's API host is refused by the egress allowlist or SSRF guard;
  * - `unsupported_remote` — the remote URL does not name a repository this provider's API can address;
- * - `credential_missing` — no stored credential to authenticate the registration with.
+ * - `credential_missing` — no stored credential to authenticate the registration with;
+ * - `hook_missing` — a registered hook is gone from the provider (deleted there by someone); it is
+ *   registered again on the next sweep;
+ * - `too_many_hooks` — the repository has more hooks than one lookup reads, so whether one of them
+ *   already delivers here is unknown and none is created (it would risk a duplicate).
  */
 export type RepositoryWebhookFailureReason =
   | 'webhooks_disabled'
@@ -24,7 +28,9 @@ export type RepositoryWebhookFailureReason =
   | 'provider_unreachable'
   | 'host_not_allowed'
   | 'unsupported_remote'
-  | 'credential_missing';
+  | 'credential_missing'
+  | 'hook_missing'
+  | 'too_many_hooks';
 
 /** Every {@link RepositoryWebhookFailureReason}, for validating a stored value read back. */
 export const REPOSITORY_WEBHOOK_FAILURE_REASONS: readonly RepositoryWebhookFailureReason[] = [
@@ -35,6 +41,8 @@ export const REPOSITORY_WEBHOOK_FAILURE_REASONS: readonly RepositoryWebhookFailu
   'host_not_allowed',
   'unsupported_remote',
   'credential_missing',
+  'hook_missing',
+  'too_many_hooks',
 ];
 
 /**

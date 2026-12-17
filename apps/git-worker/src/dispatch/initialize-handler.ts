@@ -1,6 +1,7 @@
 import type {
   AuditLogRepository,
   DomainError,
+  EditorPreferencesRepository,
   GitCommandRunner,
   GitOperation,
   GitOperationRepository,
@@ -8,6 +9,7 @@ import type {
   Logger,
   ProjectId,
   ProjectMemberRepository,
+  UserRepository,
 } from '@asciidocollab/domain';
 import {
   AuthenticationFailedError,
@@ -68,6 +70,10 @@ export interface InitializeHandlerDeps {
   projectMemberRepository: ProjectMemberRepository;
   /** Records the authorization denial and the successful publish. */
   auditLogRepository: AuditLogRepository;
+  /** Loads the triggering user, the author of any commit the operation records. */
+  userRepository: UserRepository;
+  /** Tells whether that user commits under a private email address. */
+  editorPreferencesRepository: EditorPreferencesRepository;
   /** Decrypts the stored credential at execution time, and removes it on a failed initialize. */
   credentialSource: InitializeCredentialSource;
   /** Optional sink for best-effort failures that must stay visible. Never receives the decrypted token. */
@@ -133,6 +139,8 @@ export function createInitializeHandler(
     deps.gitOperationRepository,
     deps.projectMemberRepository,
     deps.auditLogRepository,
+    deps.userRepository,
+    deps.editorPreferencesRepository,
     deps.logger,
   );
 
@@ -155,7 +163,6 @@ export function createInitializeHandler(
       remoteUrl: gitRepository.remoteUrl,
       token: credential.token,
       accountUsername: credential.accountUsername,
-      serverUrl: credential.serverUrl,
       branch: operation.branch ?? undefined,
     });
 

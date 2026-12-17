@@ -67,6 +67,50 @@ describe('RepositoryWebhook', () => {
       expect(failed.isRegistrationDue(new Date(AT.getTime() + retryMs - 1), retryMs)).toBe(false);
       expect(failed.isRegistrationDue(new Date(AT.getTime() + retryMs), retryMs)).toBe(true);
     });
+
+    it('is due at once after a registered hook was found missing on the provider', () => {
+      const missing = pending().activated('1', AT).failed('hook_missing', AT);
+      expect(missing.isRegistrationDue(AT, retryMs)).toBe(true);
+    });
+  });
+
+  describe('isVerificationDue', () => {
+    const verifyMs = 3_600_000;
+
+    it('is never due unless the webhook is active', () => {
+      const later = new Date(AT.getTime() + 10 * verifyMs);
+      expect(pending().isVerificationDue(later, verifyMs)).toBe(false);
+      expect(pending().failed('provider_rejected', AT).isVerificationDue(later, verifyMs)).toBe(false);
+    });
+
+    it('is due once the interval has passed since registration, then since the last check', () => {
+      const active = pending().activated('1', AT);
+      expect(active.isVerificationDue(new Date(AT.getTime() + verifyMs - 1), verifyMs)).toBe(false);
+      expect(active.isVerificationDue(new Date(AT.getTime() + verifyMs), verifyMs)).toBe(true);
+
+      const checkedAt = new Date(AT.getTime() + verifyMs);
+      const checked = active.verified(checkedAt);
+      expect(checked.lastVerifiedAt).toEqual(checkedAt);
+      expect(checked.status).toBe('ACTIVE');
+      expect(checked.isVerificationDue(new Date(checkedAt.getTime() + verifyMs - 1), verifyMs)).toBe(false);
+      expect(checked.isVerificationDue(new Date(checkedAt.getTime() + verifyMs), verifyMs)).toBe(true);
+    });
+  });
+
+  describe('mayExistOnProvider', () => {
+    it('is true for an active hook, a registration in flight, and a failure a provider call produced', () => {
+      expect(pending().mayExistOnProvider).toBe(true);
+      expect(pending().activated('1', AT).mayExistOnProvider).toBe(true);
+      expect(pending().failed('provider_unreachable', AT).mayExistOnProvider).toBe(true);
+      expect(pending().failed('provider_rejected', AT).mayExistOnProvider).toBe(true);
+      expect(pending().failed('hook_missing', AT).mayExistOnProvider).toBe(true);
+    });
+
+    it('is false when no provider was ever asked to create a hook', () => {
+      expect(pending().failed('webhooks_disabled', AT).mayExistOnProvider).toBe(false);
+      expect(pending().failed('credential_missing', AT).mayExistOnProvider).toBe(false);
+      expect(pending().failed('unsupported_remote', AT).mayExistOnProvider).toBe(false);
+    });
   });
 
   it('re-arms a failed webhook as pending with its attempt history cleared, keeping its id', () => {

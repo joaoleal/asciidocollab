@@ -79,6 +79,7 @@ function buildHarness(options: HarnessOptions = {}) {
     const app = Fastify();
     app.setErrorHandler(errorHandler);
     await app.register(rateLimit, { global: false });
+    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn() });
     app.decorate('config', { git: { rateLimitMax, rateLimitWindow: 60_000 } } as never);
     app.decorate('repos', {
       projectMember: {

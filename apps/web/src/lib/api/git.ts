@@ -14,6 +14,7 @@ import type {
   ChangedFilesDto,
   CommitDto,
   GitHistoryPageDto,
+  GitProvidersDto,
   ConflictListDto,
   ConflictResolution,
   ConflictStagesDto,
@@ -23,6 +24,7 @@ import type {
   GitProvider,
   GitRepositoryDto,
   GitStatusDto,
+  GitReattachResultDto,
   PullPreviewDto,
   PushPreviewDto,
 } from '@asciidocollab/shared';
@@ -65,11 +67,6 @@ export interface ImportRepositoryInput {
    * Center personal HTTP access token). Left out when not given; providers that take none ignore it.
    */
   accountUsername?: string;
-  /**
-   * The Bitbucket Data Center server base URL the remote sits under (`https://host[/context]`).
-   * Required for Data Center; left out when not given; providers whose server is fixed ignore it.
-   */
-  serverUrl?: string;
 }
 
 /** What starting an import hands back: the operation to poll and the project it will populate. */
@@ -420,6 +417,18 @@ export async function undoPull(projectId: string): Promise<UndoPullResult> {
   });
 }
 
+/**
+ * Re-attaches a connected project whose git working tree is missing — the repair for a status read
+ * refused with `409 needs_reattach`. The server uses the stored credential and leaves every project
+ * file as it is; a project whose working tree is present is left alone (`reattached: false`).
+ */
+export async function reattachRepository(projectId: string): Promise<GitReattachResultDto> {
+  return apiRequest(`/api/projects/${projectId}/git/reattach`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
 /** Request body shared by {@link connectRepository} and {@link initializeRepository}. */
 export interface RepositoryConnectionInput {
   /** The git hosting provider the remote lives on. */
@@ -441,11 +450,6 @@ export interface RepositoryConnectionInput {
    * Center personal HTTP access token). Left out when not given; providers that take none ignore it.
    */
   accountUsername?: string;
-  /**
-   * The Bitbucket Data Center server base URL the remote sits under (`https://host[/context]`).
-   * Required for Data Center; left out when not given; providers whose server is fixed ignore it.
-   */
-  serverUrl?: string;
 }
 
 /** What a successful connect hands back: the newly connected repository. */
@@ -455,9 +459,11 @@ export interface ConnectRepositoryResult {
 }
 
 /**
- * Attaches the project's current files to an EXISTING remote the caller already has, running a
- * connectivity/authentication preflight synchronously — this resolves only once that preflight (and
- * the connection itself) has actually succeeded (`201`), unlike {@link initializeRepository}.
+ * Links the project to an EXISTING remote branch, running a connectivity/authentication preflight
+ * synchronously — this resolves only once that preflight and the link (a working tree attached to
+ * the branch, the project's files left as they are) have succeeded (`201`), unlike
+ * {@link initializeRepository}. Nothing is pushed: whatever differs from the branch shows as changes
+ * to commit and push.
  */
 export async function connectRepository(
   projectId: string,
@@ -470,7 +476,6 @@ export async function connectRepository(
   };
   if (input.branch) body.branch = input.branch;
   if (input.accountUsername) body.accountUsername = input.accountUsername;
-  if (input.serverUrl) body.serverUrl = input.serverUrl;
   return apiRequest(`/api/projects/${projectId}/git/connect`, {
     method: 'POST',
     body: JSON.stringify(body),
@@ -484,6 +489,18 @@ export async function connectRepository(
  */
 export async function getOAuthProviders(): Promise<{ providers: GitProvider[] }> {
   return apiRequest('/api/git/oauth/providers');
+}
+
+/**
+ * Reads which git hosting providers this server lets a connection use, and why one is not — so a form
+ * can offer only the providers that can work before anything is typed. Bitbucket Data Center is the
+ * one that can be turned off: its server is named by the remote URL, and an administrator may refuse
+ * servers named that way.
+ *
+ * @returns Every provider with its availability and, when unavailable or restricted, the reason.
+ */
+export async function getGitProviders(): Promise<GitProvidersDto> {
+  return apiRequest('/api/git/providers');
 }
 
 /** Body accepted by {@link startGitOAuth}. */
@@ -544,7 +561,6 @@ export async function initializeRepository(
   };
   if (input.branch) body.branch = input.branch;
   if (input.accountUsername) body.accountUsername = input.accountUsername;
-  if (input.serverUrl) body.serverUrl = input.serverUrl;
   return apiRequest(`/api/projects/${projectId}/git/initialize`, {
     method: 'POST',
     body: JSON.stringify(body),
@@ -578,11 +594,6 @@ export interface ListRemoteBranchesInput {
    * Center personal HTTP access token). Left out when not given; providers that take none ignore it.
    */
   accountUsername?: string;
-  /**
-   * The Bitbucket Data Center server base URL the remote sits under (`https://host[/context]`).
-   * Required for Data Center; left out when not given; providers whose server is fixed ignore it.
-   */
-  serverUrl?: string;
 }
 
 /**
@@ -603,7 +614,6 @@ export async function listRemoteBranches(input: ListRemoteBranchesInput, signal?
       remoteUrl: input.remoteUrl,
       token: input.token,
       ...(input.accountUsername ? { accountUsername: input.accountUsername } : {}),
-      ...(input.serverUrl ? { serverUrl: input.serverUrl } : {}),
     }),
     ...(signal ? { signal } : {}),
   });

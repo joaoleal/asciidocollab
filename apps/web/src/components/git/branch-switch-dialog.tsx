@@ -15,6 +15,8 @@ import { AlertTriangle } from 'lucide-react';
 import { readBranchSwitchConfirmCodes } from '@asciidocollab/shared';
 import { Button } from '@/components/ui/button';
 import { OpenDocumentsNotice } from '@/components/git/open-documents-notice';
+import { ConsequencePoints, type ConsequencePoint } from '@/components/git/consequence-points';
+import { GitDialogError } from '@/components/git/git-dialog-error';
 import type { UseOpenDocuments } from '@/hooks/use-open-documents';
 import {
   checkoutBranch,
@@ -79,49 +81,41 @@ function describeNewlyReported(codes: readonly BranchSwitchConfirmCode[]): strin
   return `Since this warning opened, ${reasons}. Review the warning and confirm again.`;
 }
 
-/** The dialog's title and description for one set of conditions needing acknowledgement. */
+/** The dialog's title, one-sentence summary and points for one set of conditions needing acknowledgement. */
 interface ConfirmCopy {
   title: string;
-  description: string;
+  summary: string;
+  points: ConsequencePoint[];
 }
-
-/** What happens to uncommitted edits on a switch, and the way back. */
-function shelvedEditsSentence(branchName: string): string {
-  return `Your uncommitted local changes are shelved, pinned to an undo point and reapplied on ${branchName}; if one clashes with ${branchName} you resolve it file by file.`;
-}
-
-/** What happens to open documents on a switch. */
-function openDocumentsSentence(branchName: string): string {
-  return `Every document open for live editing changes to its content on ${branchName}, live, in every editor that has it open — nobody needs to reload.`;
-}
-
-const UNDO_SENTENCE =
-  'Undo, offered right after the switch, returns to the branch you are on now with every edit exactly as it was.';
 
 /**
- * Picks the warning for whichever conditions need acknowledging, stating the concrete consequence of
- * each — open documents change live for everyone editing them; uncommitted edits are shelved, pinned
- * and reapplied — and the one-click way back, so the user knows what "Switch anyway" actually does.
+ * Picks the warning for whichever conditions need acknowledging, in plain words: a title naming the
+ * switch, one summary sentence, then one short point per consequence — uncommitted changes come
+ * along, open documents change for everyone editing them — and the way back, so the user knows what
+ * "Switch anyway" actually does without reading a paragraph.
  */
 function confirmCopy(codes: ReadonlySet<BranchSwitchConfirmCode>, branchName: string): ConfirmCopy {
-  const uncommitted = codes.has('uncommitted_changes');
-  const openFiles = codes.has('open_files_need_confirm');
-  if (uncommitted && openFiles) {
-    return {
-      title: 'Open files and uncommitted changes',
-      description: `${shelvedEditsSentence(branchName)} ${openDocumentsSentence(branchName)} ${UNDO_SENTENCE}`,
-    };
+  const points: ConsequencePoint[] = [];
+  if (codes.has('uncommitted_changes')) {
+    points.push({
+      key: 'uncommitted',
+      title: 'Your uncommitted changes come with you.',
+      detail: `They are saved first, so nothing is lost. If one clashes with ${branchName}, you choose what to keep, file by file.`,
+    });
   }
-  if (uncommitted) {
-    return {
-      title: 'Uncommitted local changes',
-      description: `You have uncommitted local changes. ${shelvedEditsSentence(branchName)} ${UNDO_SENTENCE}`,
-    };
+  if (codes.has('open_files_need_confirm')) {
+    points.push({
+      key: 'open-documents',
+      title: 'Open documents switch for everyone.',
+      detail: `Anyone editing them sees ${branchName}'s version right away. Nobody needs to reload.`,
+    });
   }
-  return {
-    title: 'Files are open in live editing sessions',
-    description: `${openDocumentsSentence(branchName)} ${UNDO_SENTENCE}`,
-  };
+  points.push({
+    key: 'undo',
+    title: 'You can undo this.',
+    detail: 'Undo appears right after the switch and puts everything back as it is now.',
+  });
+  return { title: `Switch to ${branchName}?`, summary: 'Nothing you have written is lost.', points };
 }
 
 /** Builds the retry that acknowledges every condition in `codes`. */
@@ -210,18 +204,19 @@ function BranchSwitchConfirmForm({
         <AlertTriangle className="h-5 w-5 text-[hsl(var(--warning))]" aria-hidden="true" />
         {copy.title}
       </Dialog.Title>
-      <Dialog.Description className="mt-2 text-sm text-muted-foreground">{copy.description}</Dialog.Description>
+      <Dialog.Description asChild>
+        <div className="mt-2 space-y-3">
+          <p className="text-sm text-muted-foreground">{copy.summary}</p>
+          <ConsequencePoints label="What happens when you switch" points={copy.points} />
+        </div>
+      </Dialog.Description>
 
       <div className="mt-4 space-y-4">
         {acknowledged.has('open_files_need_confirm') && (
           <OpenDocumentsNotice documents={openDocuments.documents} loading={openDocuments.loading} />
         )}
 
-        {error && (
-          <div role="alert" className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-            {error}
-          </div>
-        )}
+        <GitDialogError message={error} />
 
         <div className="flex justify-end gap-3 pt-2">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>

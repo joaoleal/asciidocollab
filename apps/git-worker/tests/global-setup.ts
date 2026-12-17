@@ -22,6 +22,12 @@ const ORIGINAL_TMPDIR_ENV = 'ASCIIDOCOLLAB_GIT_WORKER_TEST_ORIGINAL_TMPDIR';
  * every fixture commit block on a pinentry passphrase prompt until the test times out. Signing is
  * turned off here, appended to any `GIT_CONFIG_*` entries already present.
  *
+ * Fixtures and fake servers spawn plain `git` (and so git-lfs) with this environment, so nothing
+ * they run may prompt either: a desktop session's graphical askpass (`SSH_ASKPASS`, which git falls
+ * back to) is dropped, the terminal prompt is off, `GIT_ASKPASS` refuses, and a developer's own
+ * credential helper is cleared — a credential request in a test fails at once instead of opening a
+ * password dialog on the developer's desktop.
+ *
  * It also points `TMPDIR` at a fresh per-run directory, so every `os.tmpdir()` call — test
  * fixtures, the production code under test (askpass helpers, scratch clones, scratch indexes) and
  * `git` itself — lands inside it. `tests/global-teardown.ts` then fails the run if anything is
@@ -32,12 +38,18 @@ export default function globalSetup(): void {
   const signingOverrides: ReadonlyArray<readonly [string, string]> = [
     ['commit.gpgsign', 'false'],
     ['tag.gpgsign', 'false'],
+    ['credential.helper', ''],
   ];
   for (const [offset, [key, value]] of signingOverrides.entries()) {
     process.env[`GIT_CONFIG_KEY_${existingConfigCount + offset}`] = key;
     process.env[`GIT_CONFIG_VALUE_${existingConfigCount + offset}`] = value;
   }
   process.env.GIT_CONFIG_COUNT = String(existingConfigCount + signingOverrides.length);
+
+  delete process.env.SSH_ASKPASS;
+  process.env.SSH_ASKPASS_REQUIRE = 'never';
+  process.env.GIT_TERMINAL_PROMPT = '0';
+  process.env.GIT_ASKPASS = '/bin/false';
 
   const runRoot = mkdtempSync(path.join(tmpdir(), 'git-worker-test-run-'));
   process.env[ORIGINAL_TMPDIR_ENV] = process.env.TMPDIR ?? '';

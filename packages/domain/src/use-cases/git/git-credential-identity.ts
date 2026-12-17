@@ -19,27 +19,25 @@ export interface GitCredentialIdentity {
 }
 
 /**
- * Validates a caller-supplied provider, optional account username and optional server URL,
- * turning the thrown `ValidationError` of any of them into a returned refusal (use cases never throw
- * for control flow).
+ * Validates a caller-supplied provider and optional account username, and derives the self-hosted
+ * server (Bitbucket Data Center) from the repository URL, turning the thrown `ValidationError` of
+ * any of them into a returned refusal (use cases never throw for control flow).
  *
  * @param providerName - The provider name the caller supplied.
  * @param rawAccountUsername - The account username the caller supplied, if any.
- * @param rawServerUrl - The self-hosted server base URL the caller supplied, if any.
- * @param remoteUrl - The repository URL, which must live under a required server URL.
+ * @param remoteUrl - The repository URL; a provider that names its server reads it off this.
  * @returns The resolved identity, or the {@link ValidationError} for an unknown provider, an
- *   unusable account username, or a missing/malformed server URL.
+ *   unusable account username, or a repository URL a required server cannot be read off.
  */
 export function resolveGitCredentialIdentity(
   providerName: string,
   rawAccountUsername: string | null | undefined,
-  rawServerUrl: string | null | undefined,
   remoteUrl: string,
 ): Result<GitCredentialIdentity, DomainError> {
   try {
     const provider = GitProvider.create(providerName);
     const accountUsername = provider.accountUsernameFor(rawAccountUsername);
-    const serverUrl = provider.serverUrlFor(rawServerUrl, remoteUrl);
+    const serverUrl = provider.serverUrlFor(remoteUrl);
     return {
       success: true,
       value: { provider, accountUsername, username: provider.credentialUsername(accountUsername), serverUrl },

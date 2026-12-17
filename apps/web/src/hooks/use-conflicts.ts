@@ -7,7 +7,7 @@
  * mirroring `usePull`'s own-operation polling exactly, since `completePull`/`undoPull` return an
  * `{operationId}` for correlation even though the underlying work runs synchronously server-side.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { describeCompleteFailure } from '@/components/git/conflict-panel';
 import {
   completePull,
@@ -19,7 +19,8 @@ import {
 } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
 import { describeDrift } from '@/lib/git/describe-drift';
-import type { ConflictResolution, ConflictSummaryDto } from '@asciidocollab/shared';
+import { conflictSideLabels, type ConflictSideLabels } from '@/lib/git/conflict-side-labels';
+import { isGitOperationKind, type ConflictResolution, type ConflictSummaryDto, type GitOperationKind } from '@asciidocollab/shared';
 
 /** How often a queued complete/undo operation's status is re-read while it is queued or running. */
 const POLL_INTERVAL_MS = 1500;
@@ -45,12 +46,27 @@ export interface UseConflictsOptions {
    * Same convention (and same reason) as `useGitHistory`'s `enabled`.
    */
   enabled?: boolean;
+  /**
+   * The paused operation's kind as the caller already knows it (the activity read), used only until
+   * the conflict list arrives — the list names the operation itself, and that wins.
+   */
+  operationKind?: GitOperationKind | null;
+  /** The checked-out branch, for the side headings. */
+  branch?: string | null;
 }
 
 /** State and actions for the editor layout's conflict-resolution panel. */
 export interface UseConflicts {
   /** Identifier of the awaiting operation the current conflicts belong to, or null when none. */
   operationId: string | null;
+  /** Which operation paused, as the conflict list names it; null until the list has loaded. */
+  operationKind: GitOperationKind | null;
+  /**
+   * The words for the paused operation (pane headings, buttons, instructions), from the list's own
+   * operation kind — so they are right on the render the files first appear in — or, before that,
+   * from {@link UseConflictsOptions.operationKind}; neutral when neither is known.
+   */
+  labels: ConflictSideLabels;
   /** Every currently conflicting file, from the list. Empty while not yet loaded (or on a load failure). */
   files: ConflictSummaryDto[];
   /** True while the conflict list is loading. */
@@ -70,9 +86,9 @@ export interface UseConflicts {
    * @param mergedContent - The final merged text; only meaningful (and only sent) for `'merged'`.
    */
   resolve: (path: string, resolution: ConflictResolution, mergedContent?: string) => Promise<void>;
-  /** Completes the paused pull, once every file is resolved; polls the queued operation to terminal. */
+  /** Completes the paused pull or switch, once every file is resolved; polls the queued operation to terminal. */
   complete: () => void;
-  /** Abandons the paused pull, reverting the working tree; polls the queued operation to terminal. */
+  /** Abandons the paused pull or switch, reverting the working tree; polls the queued operation to terminal. */
   undo: () => void;
   /** True while a complete/undo is starting or its operation is being polled. */
   completing: boolean;
@@ -97,6 +113,7 @@ export function useConflicts(
   options?: UseConflictsOptions,
 ): UseConflicts {
   const [operationId, setOperationId] = useState<string | null>(null);
+  const [operationKind, setOperationKind] = useState<GitOperationKind | null>(null);
   const [files, setFiles] = useState<ConflictSummaryDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -115,6 +132,12 @@ export function useConflicts(
   const [pendingAction, setPendingAction] = useState<'complete' | 'undo' | null>(null);
 
   const enabled = options?.enabled ?? true;
+  const fallbackKind = options?.operationKind ?? null;
+  const branch = options?.branch ?? null;
+  const labels = useMemo(
+    () => conflictSideLabels(operationKind ?? fallbackKind, branch),
+    [operationKind, fallbackKind, branch],
+  );
 
   // Guards the conflict-list loader against an older `load`/`refetch` call's response resolving
   // after a newer one's — only the latest-started call is allowed to write state.
@@ -139,10 +162,12 @@ export function useConflicts(
         // stub answers every endpoint the same way): an unexpected shape resolves to "nothing loaded"
         // rather than crashing the panel's render — same convention as `useBranches`.
         setOperationId(typeof result.operationId === 'string' ? result.operationId : null);
+        setOperationKind(typeof result.operationKind === 'string' && isGitOperationKind(result.operationKind) ? result.operationKind : null);
         setFiles(Array.isArray(result.files) ? result.files : []);
       } catch (error_) {
         if (!isCurrent()) return;
         setOperationId(null);
+        setOperationKind(null);
         setFiles([]);
         if (error_ instanceof ApiError && NOT_CONNECTED_STATUSES.has(error_.status)) {
           // No conflicts awaiting resolution: not an error — the panel simply has nothing to show.
@@ -188,9 +213,9 @@ export function useConflicts(
       })
       .catch((caughtError: unknown) => {
         setCompleting(false);
-        setMessage({ tone: 'error', text: describeCompleteFailure(caughtError) });
+        setMessage({ tone: 'error', text: describeCompleteFailure(caughtError, labels) });
       });
-  }, [projectId]);
+  }, [projectId, labels]);
 
   const undo = useCallback(() => {
     setMessage(null);
@@ -202,9 +227,9 @@ export function useConflicts(
       })
       .catch((caughtError: unknown) => {
         setCompleting(false);
-        setMessage({ tone: 'error', text: describeCompleteFailure(caughtError) });
+        setMessage({ tone: 'error', text: describeCompleteFailure(caughtError, labels) });
       });
-  }, [projectId]);
+  }, [projectId, labels]);
 
   // Guards the complete/undo operation poll against an older tick's response resolving after a
   // newer tick's, which can happen when a poll takes longer than `POLL_INTERVAL_MS` to settle.
@@ -281,6 +306,8 @@ export function useConflicts(
 
   return {
     operationId,
+    operationKind,
+    labels,
     files,
     loading,
     error,

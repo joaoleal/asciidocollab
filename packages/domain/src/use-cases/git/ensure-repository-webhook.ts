@@ -5,11 +5,8 @@ import { RepositoryWebhookId } from '../../value-objects/ids/repository-webhook-
 import { GitProvider } from '../../value-objects/project/git-provider';
 import { RepositoryWebhookRepository } from '../../ports/git/repository-webhook-repository';
 import {
-  RepositoryWebhookRegistrar,
   RepositoryWebhookRegistrarRegistry,
   WebhookProviderCredential,
-  WebhookRegistrationOutcome,
-  WebhookRegistrationRequest,
 } from '../../ports/git/repository-webhook-registrar';
 import { DomainError } from '../../errors/domain-error';
 import { Result } from '../../types/result';
@@ -23,7 +20,20 @@ export interface RepositoryWebhookSettings {
   readonly callbackUrlFor: ((provider: GitProvider, id: RepositoryWebhookId) => string) | null;
   /** The least time between two failed registration attempts for one repository. */
   readonly retryIntervalMs: number;
+  /**
+   * The least time between two checks that an active hook still exists on the provider; omitted
+   * (or null) never checks.
+   */
+  readonly verifyIntervalMs?: number | null;
+  /**
+   * How long a registration claim lasts when its holder never releases it — comfortably longer than
+   * the few provider calls a registration makes. Defaults to {@link DEFAULT_REGISTRATION_LEASE_MS}.
+   */
+  readonly registrationLeaseMs?: number;
 }
+
+/** Default {@link RepositoryWebhookSettings.registrationLeaseMs}: five minutes. */
+export const DEFAULT_REGISTRATION_LEASE_MS = 5 * 60 * 1000;
 
 /** Input for {@link EnsureRepositoryWebhookUseCase.execute}. */
 export interface EnsureRepositoryWebhookInput {
@@ -53,6 +63,17 @@ const SECRET_BYTES = 32;
  * The webhook's id and secret are stored BEFORE the provider is called: providers send a test
  * delivery the moment a hook is created, which must already verify; and a retry after a crash reuses
  * the same id and secret, so any hook the crash orphaned still delivers validly signed requests.
+ *
+ * Single-flight: every provider call runs under a claim on the webhook record
+ * ({@link RepositoryWebhookRepository.claimRegistration}), taken without waiting — a second worker
+ * or sweep that finds it held leaves the repository to the holder. Before creating a hook the
+ * provider is asked for hooks already delivering to this webhook's callback URL (which embeds its
+ * stable id): one is adopted, any others are deleted as strays. That also covers a crash between the
+ * provider creating a hook and this process recording it — the next attempt adopts the hook rather
+ * than creating a second one (which GitHub would refuse with a 422).
+ *
+ * When `verifyIntervalMs` is set, an active hook is periodically looked up on the provider; one
+ * deleted there is recorded as `hook_missing`, which makes a registration due at once.
  */
 export class EnsureRepositoryWebhookUseCase {
   /**
@@ -74,6 +95,8 @@ export class EnsureRepositoryWebhookUseCase {
    * @param input - The repository, its credential source and the current time.
    * @returns The repository's webhook as it now stands. Never a failure: every reason a webhook could
    *   not be registered is recorded on the webhook itself.
+   * @throws {RepositoryNotConnectedError} When the repository is disconnected, or its project
+   *   deleted, while this runs.
    */
   async execute(input: EnsureRepositoryWebhookInput): Promise<Result<RepositoryWebhook, DomainError>> {
     const { repository, now } = input;
@@ -84,9 +107,15 @@ export class EnsureRepositoryWebhookUseCase {
         return { success: true, value: existing };
       }
       const disabled = this.pendingFor(repository, existing).failed('webhooks_disabled', now);
-      await this.webhookRepository.save(disabled);
+      if (existing !== null) return this.record(disabled);
+      // The first record is created through the claim: a sweep and the connection itself may both get
+      // here at once, and the one that loses leaves the record to the other instead of failing.
+      const claimToken = await this.claim(disabled, now);
+      if (claimToken !== null) await this.webhookRepository.releaseRegistration(disabled.id, claimToken);
       return { success: true, value: disabled };
     }
+
+    if (existing?.status === 'ACTIVE') return this.verifyIfDue(existing, input);
 
     // A webhook disabled server-wide is retried as soon as the server can receive deliveries.
     const enabledSinceLastAttempt = existing?.failureReason === 'webhooks_disabled';
@@ -95,6 +124,22 @@ export class EnsureRepositoryWebhookUseCase {
     }
 
     const pending = this.pendingFor(repository, existing);
+    const claimToken = await this.claim(existing ?? pending, now);
+    if (claimToken === null) return { success: true, value: existing ?? pending };
+    try {
+      return await this.registerClaimed(pending, existing, input, this.settings.callbackUrlFor(repository.provider, pending.id));
+    } finally {
+      await this.webhookRepository.releaseRegistration(pending.id, claimToken);
+    }
+  }
+
+  private async registerClaimed(
+    pending: RepositoryWebhook,
+    existing: RepositoryWebhook | null,
+    input: EnsureRepositoryWebhookInput,
+    callbackUrl: string,
+  ): Promise<Result<RepositoryWebhook, DomainError>> {
+    const { repository, now } = input;
     const registrar = this.registrars.forProvider(repository.provider);
     if (registrar === undefined) return this.record(pending.failed('unsupported_remote', now));
 
@@ -104,13 +149,53 @@ export class EnsureRepositoryWebhookUseCase {
     const secret = (existing === null ? null : await this.webhookRepository.loadSecret(existing.id)) ?? this.generateSecret();
     await this.webhookRepository.save(pending, secret);
 
-    const outcome = await this.register(registrar, {
-      remoteUrl: repository.remoteUrl,
-      callbackUrl: this.settings.callbackUrlFor(repository.provider, pending.id),
-      secret,
-      credential,
-    });
+    const found = await this.call(() => registrar.findHooks({ remoteUrl: repository.remoteUrl, callbackUrl, credential }));
+    if (!found.ok) return this.record(pending.failed(found.reason, now));
+    const [adopted, ...strays] = found.providerHookIds;
+    if (adopted !== undefined) {
+      // A hook delivering to this webhook's own URL was created by an earlier attempt with this same
+      // secret (the id and secret are saved before every provider call), so it is adopted as is.
+      for (const stray of strays) {
+        await this.call(() => registrar.deregister({ remoteUrl: repository.remoteUrl, providerHookId: stray, credential }));
+      }
+      return this.record(pending.activated(adopted, now));
+    }
+
+    const outcome = await this.call(() => registrar.register({ remoteUrl: repository.remoteUrl, callbackUrl, secret, credential }));
     return this.record(outcome.ok ? pending.activated(outcome.providerHookId, now) : pending.failed(outcome.reason, now));
+  }
+
+  /** Looks an active hook up on the provider once its verification is due. */
+  private async verifyIfDue(
+    active: RepositoryWebhook,
+    input: EnsureRepositoryWebhookInput,
+  ): Promise<Result<RepositoryWebhook, DomainError>> {
+    const { repository, now } = input;
+    const interval = this.settings.verifyIntervalMs;
+    if (interval === undefined || interval === null || !active.isVerificationDue(now, interval)) {
+      return { success: true, value: active };
+    }
+    const registrar = this.registrars.forProvider(repository.provider);
+    if (registrar === undefined || active.providerHookId === null) return { success: true, value: active };
+
+    const claimToken = await this.claim(active, now);
+    if (claimToken === null) return { success: true, value: active };
+    try {
+      const credential = await input.loadCredential();
+      if (credential === null) return this.record(active.verified(now));
+      const providerHookId = active.providerHookId;
+      const outcome = await this.call(() => registrar.verify({ remoteUrl: repository.remoteUrl, providerHookId, credential }));
+      // A provider that cannot be asked right now is asked again after a full interval, not every sweep.
+      if (!outcome.ok || outcome.exists) return this.record(active.verified(now));
+      return this.record(active.failed('hook_missing', now));
+    } finally {
+      await this.webhookRepository.releaseRegistration(active.id, claimToken);
+    }
+  }
+
+  private claim(webhook: RepositoryWebhook, now: Date): Promise<string | null> {
+    const leaseMs = this.settings.registrationLeaseMs ?? DEFAULT_REGISTRATION_LEASE_MS;
+    return this.webhookRepository.claimRegistration(webhook, new Date(now.getTime() + leaseMs), now);
   }
 
   private pendingFor(repository: GitRepository, existing: RepositoryWebhook | null): RepositoryWebhook {
@@ -122,12 +207,11 @@ export class EnsureRepositoryWebhookUseCase {
     );
   }
 
-  private async register(
-    registrar: RepositoryWebhookRegistrar,
-    request: WebhookRegistrationRequest,
-  ): Promise<WebhookRegistrationOutcome> {
+  private async call<Outcome>(
+    providerCall: () => Promise<Outcome>,
+  ): Promise<Outcome | { readonly ok: false; readonly reason: 'provider_unreachable' }> {
     try {
-      return await registrar.register(request);
+      return await providerCall();
     } catch {
       // A registrar reports provider failures as outcomes; anything thrown is an unexpected
       // transport failure, which for the user means the same thing: the provider was not reached.

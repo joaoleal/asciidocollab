@@ -27,6 +27,7 @@ import type {
   GitWorkerConnectData,
   GitWorkerRemoteBranchListData,
   GitWorkerRotateCredentialData,
+  GitWorkerReattachData,
   GitWorkerDeregisterWebhookData,
   GitWorkerBranchListData,
   GitWorkerCreatedBranchData,
@@ -63,6 +64,7 @@ export type {
   GitWorkerConnectData,
   GitWorkerRemoteBranchListData,
   GitWorkerRotateCredentialData,
+  GitWorkerReattachData,
   GitWorkerDeregisterWebhookData,
   GitWorkerBranchListData,
   GitWorkerCreatedBranchData,
@@ -138,6 +140,13 @@ export const GIT_WORKER_REMOTE_BRANCHES_PATH = '/internal/git/remote-branches';
  * new token against the remote first. Byte-matches the git-worker's own `GIT_ROTATE_CREDENTIAL_PATH`.
  */
 export const GIT_WORKER_ROTATE_CREDENTIAL_PATH = '/internal/git/credential/rotate';
+
+/**
+ * Path of the internal endpoint that gives a connected project with no working tree a new one,
+ * attached to its remote with the stored credential. Byte-matches the git-worker's own
+ * `GIT_REATTACH_PATH`.
+ */
+export const GIT_WORKER_REATTACH_PATH = '/internal/git/reattach';
 
 /**
  * Path of the internal endpoint that removes a project's provider webhook while it is being
@@ -304,6 +313,14 @@ export interface GitWorkerClient {
    * @returns The worker's result envelope, carrying the new token's display hint on success.
    */
   rotateCredential(input: GitWorkerRotateCredentialInput): Promise<GitWorkerResult<GitWorkerRotateCredentialData>>;
+  /**
+   * Re-attaches a connected project whose working tree is missing, with the stored credential (the
+   * worker decrypts it; the API never sees it). A project whose working tree is present is left alone.
+   *
+   * @param input - The project and the acting user.
+   * @returns The worker's result envelope, carrying whether a working tree was created.
+   */
+  reattach(input: GitWorkerRequestInput): Promise<GitWorkerResult<GitWorkerReattachData>>;
   /**
    * Removes the project's provider webhook (best-effort on the provider side) and forgets its
    * record. The worker does this, not the API, because it is the only process that may call a
@@ -537,7 +554,6 @@ export class HttpGitWorkerClient implements GitWorkerClient {
       remoteUrl: input.remoteUrl,
       token: input.token,
       ...(input.accountUsername === undefined ? {} : { accountUsername: input.accountUsername }),
-      ...(input.serverUrl === undefined ? {} : { serverUrl: input.serverUrl }),
       ...(input.branch === undefined ? {} : { branch: input.branch }),
     });
   }
@@ -548,7 +564,6 @@ export class HttpGitWorkerClient implements GitWorkerClient {
       remoteUrl: input.remoteUrl,
       token: input.token,
       ...(input.accountUsername === undefined ? {} : { accountUsername: input.accountUsername }),
-      ...(input.serverUrl === undefined ? {} : { serverUrl: input.serverUrl }),
     });
   }
 
@@ -559,6 +574,10 @@ export class HttpGitWorkerClient implements GitWorkerClient {
       token: input.token,
       ...(input.accountUsername === undefined ? {} : { accountUsername: input.accountUsername }),
     });
+  }
+
+  async reattach(input: GitWorkerRequestInput): Promise<GitWorkerResult<GitWorkerReattachData>> {
+    return this.post<GitWorkerReattachData>(GIT_WORKER_REATTACH_PATH, { projectId: input.projectId, actorId: input.actorId });
   }
 
   async deregisterWebhook(

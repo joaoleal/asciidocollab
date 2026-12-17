@@ -362,38 +362,62 @@ export function GitConnectionStatusBar({
     });
   }
 
+  const readoutContent = (
+    <>
+      <SyncIcon className={`h-3.5 w-3.5 shrink-0 ${checkingForUpdates ? 'animate-spin' : ''}`} aria-hidden="true" />
+      {readout.form === 'push' && (
+        <>
+          <span className="tabular-nums" aria-label={`${ahead} commits ahead`}>{ahead}</span> to push
+        </>
+      )}
+      {readout.form === 'pull' && (
+        <>
+          <span className="tabular-nums" aria-label={`${behind} commits behind`}>{behind}</span> to pull
+        </>
+      )}
+      {readout.form === 'unpublished' && (
+        <>
+          Not published
+          {ahead > 0 && <CountBadge count={ahead} direction="ahead" />}
+        </>
+      )}
+      {readout.form === 'label' && (
+        <>
+          <span className="truncate">{syncStyle.label}</span>
+          {ahead > 0 && <CountBadge count={ahead} direction="ahead" />}
+          {behind > 0 && <CountBadge count={behind} direction="behind" />}
+        </>
+      )}
+    </>
+  );
+
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-sm">
-      <span
-        className={`flex min-w-0 items-center gap-1 whitespace-nowrap ${syncStyle.className}`}
-        title={tooltip}
-        data-testid="git-sync-readout"
-      >
-        <SyncIcon className={`h-3.5 w-3.5 shrink-0 ${checkingForUpdates ? 'animate-spin' : ''}`} aria-hidden="true" />
-        {readout.form === 'push' && (
-          <>
-            <span className="tabular-nums" aria-label={`${ahead} commits ahead`}>{ahead}</span> to push
-          </>
-        )}
-        {readout.form === 'pull' && (
-          <>
-            <span className="tabular-nums" aria-label={`${behind} commits behind`}>{behind}</span> to pull
-          </>
-        )}
-        {readout.form === 'unpublished' && (
-          <>
-            Not published
-            {ahead > 0 && <CountBadge count={ahead} direction="ahead" />}
-          </>
-        )}
-        {readout.form === 'label' && (
-          <>
-            <span className="truncate">{syncStyle.label}</span>
-            {ahead > 0 && <CountBadge count={ahead} direction="ahead" />}
-            {behind > 0 && <CountBadge count={behind} direction="behind" />}
-          </>
-        )}
-      </span>
+      {onCheckForUpdates ? (
+        // The readout doubles as the quickest way to check the remote, so it looks and behaves like
+        // the control it is: an outline, a hover, a focus ring, a refresh glyph, and a name saying
+        // what clicking it does — not just what it shows.
+        <button
+          type="button"
+          onClick={onCheckForUpdates}
+          disabled={checkingForUpdates}
+          aria-label={`${readout.sentence} — check for remote changes`}
+          title={`${tooltip} · click to check for remote changes`}
+          data-testid="git-sync-readout"
+          className={`flex min-w-0 items-center gap-1 whitespace-nowrap rounded-md border border-input px-1.5 py-0.5 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default ${syncStyle.className}`}
+        >
+          {readoutContent}
+          {!checkingForUpdates && <RefreshCw className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />}
+        </button>
+      ) : (
+        <span
+          className={`flex min-w-0 items-center gap-1 whitespace-nowrap ${syncStyle.className}`}
+          title={tooltip}
+          data-testid="git-sync-readout"
+        >
+          {readoutContent}
+        </span>
+      )}
       <span className="hidden shrink-0 whitespace-nowrap text-muted-foreground min-[1800px]:inline">
         {lastSync ?? 'Never synced'}
       </span>

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GitProvider, RemoteBranchListDto } from '@asciidocollab/shared';
 import { listRemoteBranches, type ListRemoteBranchesInput } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
-import { normalizedAccountUsername, normalizedServerUrl } from '@/lib/git/git-provider-descriptors';
+import { accountUsernameMissing, normalizedAccountUsername, remoteUrlProblem } from '@/lib/git/git-provider-descriptors';
 
 /** How long typing must pause before the branches of a typed remote are looked up. */
 export const REMOTE_BRANCH_LOOKUP_DEBOUNCE_MS = 600;
@@ -39,9 +39,10 @@ export type RemoteBranchLookup =
   | { status: 'failed'; error: unknown };
 
 /**
- * Lookup refusals that say the typed URL, token, provider, account username or server URL cannot
- * work: the host rejected the token, the token cannot see the repository, there is no repository
- * there, this server may not contact the host, or a named Data Center server was refused. Submitting the same input would fail the same way.
+ * Lookup refusals that say the typed URL, token, provider or account username cannot work: the host
+ * rejected the token, the token cannot see the repository, there is no repository there, this server
+ * may not contact the host, or the Data Center server the URL names was refused. Submitting the same
+ * input would fail the same way.
  */
 const INPUT_REFUSAL_CODES: ReadonlySet<string> = new Set([
   'authentication_failed',
@@ -54,8 +55,10 @@ const INPUT_REFUSAL_CODES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether the branch lookup for the input now in a form holds back its submit button: while the
- * check is in flight, and after it refused that exact input (see {@link INPUT_REFUSAL_CODES}). A
+ * Whether the branch lookup for the input now in a form holds back its submit button: only after it
+ * refused that exact input (see {@link INPUT_REFUSAL_CODES}). A check still in flight never disables
+ * the button — a click that lands then would be swallowed; the submit waits for the check instead
+ * ({@link RemoteBranchLookupState.settle}) and stops only if it refuses. A
  * failure that says nothing about the input — the request never reached the server, the git service
  * is down, the lookup was rate-limited, the remote could not be reached — never holds it back, so a
  * passing outage cannot block a submit the server may well accept. Because a lookup only ever
@@ -65,7 +68,6 @@ const INPUT_REFUSAL_CODES: ReadonlySet<string> = new Set([
  * @returns True when the form's submit should stay disabled.
  */
 export function remoteLookupBlocksSubmit(lookup: RemoteBranchLookup): boolean {
-  if (lookup.status === 'loading') return true;
   if (lookup.status !== 'failed') return false;
   return lookup.error instanceof ApiError && INPUT_REFUSAL_CODES.has(lookup.error.code);
 }
@@ -78,13 +80,10 @@ export interface RemoteBranchLookupTarget {
   token: string;
   /** The selected provider, which decides the username git signs in with. */
   provider: GitProvider;
-  /** The account-username field's value; sent only for a provider that takes one and only when not blank. */
+  /** The selected token type, which decides whether the username is sent (and required). */
+  tokenKind: string;
+  /** The account-username field's value; sent only for a token type that signs in as its owner, and only when not blank. */
   accountUsername: string;
-  /**
-   * The server URL field's value, for a provider that names its own server (Bitbucket Data Center);
-   * sent only for such a provider and only when not blank.
-   */
-  serverUrl?: string;
 }
 
 /** Optional callbacks for {@link useRemoteBranchLookup}. */
@@ -104,6 +103,14 @@ export interface RemoteBranchLookupState {
   lookup: RemoteBranchLookup;
   /** Starts the pending lookup now instead of after the pause (bound to a field's blur). */
   lookUpNow: () => void;
+  /**
+   * Starts the pending lookup now if it has not started, and resolves with its outcome once known —
+   * so a submit pressed while the check runs waits for it rather than being disabled and lost.
+   * Resolves `idle` when there is nothing to check or the input changed before the answer came.
+   *
+   * @returns The settled lookup for the input in the form when called.
+   */
+  settle: () => Promise<RemoteBranchLookup>;
 }
 
 const IDLE: RemoteBranchLookup = { status: 'idle' };
@@ -124,10 +131,12 @@ interface TaggedLookup {
  * The token is held only in component memory and sent only in the request body; nothing here
  * persists or logs it.
  *
- * The provider, account username and server URL are part of the input too: each changes who git
- * signs in as or where, so changing any of them looks the remote up again.
+ * The provider, token type and account username are part of the input too: each changes who git
+ * signs in as, so changing any of them looks the remote up again. Nothing is looked up while a
+ * required username is blank or the URL cannot work for the provider (a Data Center URL with no
+ * `/scm/` path, whose server cannot be read from it) — the form says why beside the field.
  *
- * @param target - The remote URL, token, provider, account username and server URL as typed.
+ * @param target - The remote URL, token, provider, token type and account username as typed.
  * @param options - An optional callback for each answered lookup.
  * @returns The current lookup state and a way to start the pending lookup immediately.
  */
@@ -135,14 +144,15 @@ export function useRemoteBranchLookup(
   target: RemoteBranchLookupTarget,
   options: RemoteBranchLookupOptions = {},
 ): RemoteBranchLookupState {
-  const { token, provider } = target;
+  const { token, provider, tokenKind } = target;
   const trimmedUrl = target.remoteUrl.trim();
-  const accountUsername = normalizedAccountUsername(provider, target.accountUsername);
-  const serverUrl = normalizedServerUrl(provider, target.serverUrl ?? '');
-  const key =
-    looksLikeRemoteUrl(trimmedUrl) && token.length > 0
-      ? JSON.stringify([trimmedUrl, token, provider, accountUsername ?? null, serverUrl ?? null])
-      : null;
+  const accountUsername = normalizedAccountUsername(provider, tokenKind, target.accountUsername);
+  const complete =
+    looksLikeRemoteUrl(trimmedUrl) &&
+    token.length > 0 &&
+    remoteUrlProblem(provider, trimmedUrl) === null &&
+    !accountUsernameMissing(provider, tokenKind, target.accountUsername);
+  const key = complete ? JSON.stringify([trimmedUrl, token, provider, accountUsername ?? null]) : null;
   const [tagged, setTagged] = useState<TaggedLookup | null>(null);
 
   const onLoadedReference = useRef(options.onLoaded);
@@ -150,51 +160,65 @@ export function useRemoteBranchLookup(
     onLoadedReference.current = options.onLoaded;
   });
 
-  // The current input's pending start, so a blur can run it without waiting out the pause.
-  const startReference = useRef<(() => void) | null>(null);
+  // The current input's lookup, started on demand: a blur runs it without waiting out the pause, and
+  // a submit runs it and waits for the answer.
+  const startReference = useRef<(() => Promise<RemoteBranchLookup>) | null>(null);
 
   useEffect(() => {
     if (key === null) return;
     const controller = new AbortController();
-    let started = false;
+    let answer: Promise<RemoteBranchLookup> | null = null;
 
-    const start = () => {
-      if (started) return;
-      started = true;
-      clearTimeout(timer);
+    const run = async (): Promise<RemoteBranchLookup> => {
       setTagged({ key, lookup: { status: 'loading' } });
       const input: ListRemoteBranchesInput = { provider, remoteUrl: trimmedUrl, token };
       if (accountUsername !== undefined) input.accountUsername = accountUsername;
-      if (serverUrl !== undefined) input.serverUrl = serverUrl;
-      listRemoteBranches(input, controller.signal)
-        .then((listing) => {
-          if (controller.signal.aborted) return;
-          setTagged({
-            key,
-            lookup: { status: 'loaded', defaultBranch: listing.defaultBranch, branches: [...listing.branches] },
-          });
-          onLoadedReference.current?.(listing);
-        })
-        .catch((error: unknown) => {
-          if (controller.signal.aborted) return;
-          setTagged({ key, lookup: { status: 'failed', error } });
-        });
+      try {
+        const listing = await listRemoteBranches(input, controller.signal);
+        if (controller.signal.aborted) return IDLE;
+        const loaded: RemoteBranchLookup = {
+          status: 'loaded',
+          defaultBranch: listing.defaultBranch,
+          branches: [...listing.branches],
+        };
+        setTagged({ key, lookup: loaded });
+        onLoadedReference.current?.(listing);
+        return loaded;
+      } catch (error: unknown) {
+        if (controller.signal.aborted) return IDLE;
+        const failed: RemoteBranchLookup = { status: 'failed', error };
+        setTagged({ key, lookup: failed });
+        return failed;
+      }
+    };
+
+    const start = (): Promise<RemoteBranchLookup> => {
+      if (answer === null) {
+        clearTimeout(timer);
+        answer = run();
+      }
+      return answer;
     };
 
     // `start` only reads `timer` when it runs, which is always after this assignment.
-    const timer = setTimeout(start, REMOTE_BRANCH_LOOKUP_DEBOUNCE_MS);
+    const timer = setTimeout(() => void start(), REMOTE_BRANCH_LOOKUP_DEBOUNCE_MS);
     startReference.current = start;
     return () => {
       clearTimeout(timer);
       controller.abort();
       startReference.current = null;
     };
-  }, [key, trimmedUrl, token, provider, accountUsername, serverUrl]);
+  }, [key, trimmedUrl, token, provider, accountUsername]);
 
   const lookUpNow = useCallback(() => {
-    startReference.current?.();
+    void startReference.current?.();
+  }, []);
+
+  const settle = useCallback(async (): Promise<RemoteBranchLookup> => {
+    const start = startReference.current;
+    return start === null ? IDLE : start();
   }, []);
 
   const lookup = tagged !== null && tagged.key === key ? tagged.lookup : IDLE;
-  return { lookup, lookUpNow };
+  return { lookup, lookUpNow, settle };
 }

@@ -1,6 +1,6 @@
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
-import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import net from 'node:net';
 import {
@@ -45,8 +45,9 @@ async function listFilesRecursively(root: string): Promise<string[]> {
  */
 async function expectAskpassHelpersCreatedThenRemoved(recorded: readonly RecordedAskpass[]): Promise<void> {
   // git may re-invoke itself for housekeeping (e.g. auto-maintenance after a fetch) with a
-  // narrower environment; only the invocations that were handed a helper are relevant here.
-  const withHelper = recorded.filter((invocation) => invocation.path !== '');
+  // narrower environment; only the invocations that were handed a helper are relevant here — not
+  // those with no askpass at all, nor those with the refusing one every credential-less call gets.
+  const withHelper = recorded.filter((invocation) => invocation.path !== '' && invocation.path !== '/bin/false');
   expect(withHelper.length).toBeGreaterThan(0);
   for (const invocation of withHelper) {
     expect(invocation.existedDuringCall).toBe(true);
@@ -172,6 +173,62 @@ describe('runGitCommand', () => {
       // before the subcommand — exactly where git reads `-c` config.
       expect(lastCall[valueIndex - 1]).toBe('-c');
       expect(valueIndex).toBeLessThan(lastCall.indexOf('lfs'));
+    });
+  });
+
+  describe('never prompting (no git or git-lfs child may ever open a prompt)', () => {
+    const PROMPT_VARIABLES = ['SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'GIT_ASKPASS', 'GIT_TERMINAL_PROMPT', 'DISPLAY'] as const;
+    const saved = new Map<string, string | undefined>();
+
+    beforeEach(() => {
+      for (const name of PROMPT_VARIABLES) saved.set(name, process.env[name]);
+      // What a desktop session hands the worker: a graphical askpass program and a display.
+      process.env.SSH_ASKPASS = '/usr/bin/ksshaskpass';
+      process.env.SSH_ASKPASS_REQUIRE = 'force';
+      process.env.GIT_ASKPASS = '/usr/bin/ksshaskpass';
+      process.env.GIT_TERMINAL_PROMPT = '1';
+      process.env.DISPLAY = ':0';
+    });
+
+    afterEach(() => {
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    });
+
+    /** The environment a git child (and so any git-lfs it starts) actually received. */
+    async function childEnvironment(credential?: { username: string; token: string }): Promise<Map<string, string>> {
+      const workingDirectory = await createTemporaryWorkingTree();
+      const { stdout } = await runGitCommand(workingDirectory, {
+        command: 'show-environment',
+        config: ['alias.show-environment=!env'],
+        ...(credential ? { credential } : {}),
+      });
+      const environment = new Map<string, string>();
+      for (const line of stdout.split('\n')) {
+        const separator = line.indexOf('=');
+        if (separator > 0) environment.set(line.slice(0, separator), line.slice(separator + 1));
+      }
+      return environment;
+    }
+
+    it('drops an inherited graphical askpass and answers every credential prompt with a refusal', async () => {
+      const environment = await childEnvironment();
+
+      expect(environment.has('SSH_ASKPASS')).toBe(false);
+      expect(environment.get('SSH_ASKPASS_REQUIRE')).toBe('never');
+      expect(environment.get('GIT_ASKPASS')).toBe('/bin/false');
+      expect(environment.get('GIT_TERMINAL_PROMPT')).toBe('0');
+    });
+
+    it('hands a credentialed call only its own askpass helper', async () => {
+      const environment = await childEnvironment({ username: 'x-access-token', token: 'prompt-test-token' });
+
+      expect(environment.has('SSH_ASKPASS')).toBe(false);
+      expect(environment.get('SSH_ASKPASS_REQUIRE')).toBe('never');
+      expect(environment.get('GIT_ASKPASS')).toMatch(/git-worker-askpass-[^/]+\/askpass\.sh$/);
+      expect(environment.get('GIT_TERMINAL_PROMPT')).toBe('0');
     });
   });
 
@@ -539,6 +596,90 @@ describe('runGitCommand', () => {
   });
 });
 
+/**
+ * The development layout: project storage sits inside a checkout of another repository, and one
+ * project folder has no `.git` of its own. Without a discovery ceiling, git walks up and runs
+ * against the OUTER repository.
+ */
+async function projectInsideAnotherRepository(): Promise<{ outer: string; project: string }> {
+  const outer = await createTestTemporaryDirectory('git-worker-outer-repo-');
+  await execFile('git', ['init', '-q', '-b', 'main', outer]);
+  await execFile('git', ['-C', outer, '-c', 'user.name=Outer', '-c', 'user.email=outer@example.com', 'commit', '-q', '--allow-empty', '-m', 'outer']);
+  const project = path.join(outer, '.dev-storage', 'project-without-git');
+  await mkdir(project, { recursive: true });
+  await writeFile(path.join(project, 'guide.adoc'), '= Guide\n');
+  return { outer, project };
+}
+
+async function outerState(outer: string): Promise<string> {
+  const head = await execFile('git', ['-C', outer, 'rev-parse', 'HEAD']);
+  const index = await stat(path.join(outer, '.git', 'index')).catch(() => null);
+  return `${head.stdout.trim()} ${index === null ? 'no-index' : String(index.mtimeMs)}`;
+}
+
+describe('repository discovery is pinned to the project directory', () => {
+  it('fails cleanly in a project folder without .git instead of reading the enclosing repository', async () => {
+    const { outer, project } = await projectInsideAnotherRepository();
+
+    await expect(runGitCommand(project, { command: 'rev-parse', flags: ['--show-toplevel'] })).rejects.toBeInstanceOf(
+      GitProcessError,
+    );
+    await expect(runGitCommand(project, { command: 'status', flags: ['--porcelain'] })).rejects.toBeInstanceOf(
+      GitProcessError,
+    );
+    expect(outer).not.toBe(project);
+  });
+
+  it('never stages or commits into the enclosing repository', async () => {
+    const { outer, project } = await projectInsideAnotherRepository();
+    const before = await outerState(outer);
+
+    await expect(runGitCommand(project, { command: 'add', flags: ['-A'] })).rejects.toBeInstanceOf(GitProcessError);
+    await expect(
+      runGitCommand(project, {
+        command: 'commit',
+        flags: ['-m', 'must not land outside the project'],
+        identity: { name: 'Worker', email: 'worker@example.com' },
+      }),
+    ).rejects.toBeInstanceOf(GitProcessError);
+
+    expect(await outerState(outer)).toBe(before);
+    const outerStatus = await execFile('git', ['-C', outer, 'status', '--porcelain']);
+    expect(outerStatus.stdout).toContain('?? .dev-storage/');
+  });
+
+  it('ignores a GIT_DIR inherited from the environment', async () => {
+    const { outer, project } = await projectInsideAnotherRepository();
+    const saved = process.env.GIT_DIR;
+    process.env.GIT_DIR = path.join(outer, '.git');
+    try {
+      await expect(runGitCommand(project, { command: 'rev-parse', flags: ['--git-dir'] })).rejects.toBeInstanceOf(
+        GitProcessError,
+      );
+    } finally {
+      if (saved === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = saved;
+    }
+  });
+
+  it('still works in a project folder that has its own repository', async () => {
+    const { project } = await projectInsideAnotherRepository();
+    await execFile('git', ['init', '-q', '-b', 'main', project]);
+
+    const { stdout } = await runGitCommand(project, { command: 'rev-parse', flags: ['--show-toplevel'] });
+
+    expect(await realpath(stdout.trim())).toBe(await realpath(project));
+  });
+
+  it('pins discovery for raw byte reads too', async () => {
+    const { project } = await projectInsideAnotherRepository();
+
+    await expect(runGitCommandForBytes(project, { command: 'rev-parse', flags: ['HEAD'] })).rejects.toBeInstanceOf(
+      GitProcessError,
+    );
+  });
+});
+
 describe('runGitCommandForBytes', () => {
   it('returns a blob’s raw bytes untouched, including NUL and invalid-UTF-8 bytes', async () => {
     const cwd = await createTemporaryWorkingTree();
@@ -586,5 +727,42 @@ describe('runGitCommandForBytes', () => {
     const failure = caught instanceof GitProcessError ? caught : null;
     expect(failure?.exitCode).toBeNull();
     expect(failure?.message).toBe('git rev-parse failed');
+  });
+});
+
+/** The environment a child of `git` sees, read through a shell alias run by the real git. */
+async function childEnvironment(config: readonly string[]): Promise<string> {
+  const cwd = await createTemporaryWorkingTree();
+  const { stdout } = await runGitCommand(cwd, { command: 'print-environment', config: ['alias.print-environment=!env', ...config] });
+  return stdout;
+}
+
+describe('runGitCommand under a pinned proxy', () => {
+  const PROXY_VARIABLES = ['NO_PROXY', 'no_proxy', 'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'];
+  const saved = new Map<string, string | undefined>();
+
+  beforeEach(() => {
+    for (const name of PROXY_VARIABLES) {
+      saved.set(name, process.env[name]);
+      process.env[name] = name.toLowerCase().includes('no_proxy') ? 'bitbucket.test' : 'http://corporate-proxy.invalid:3128';
+    }
+  });
+
+  afterEach(() => {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  it('drops every inherited proxy variable when the call is pinned through http.proxy, so git-lfs cannot bypass the pin', async () => {
+    const environment = await childEnvironment(['http.proxy=http://127.0.0.1:9']);
+    for (const name of PROXY_VARIABLES) expect(environment).not.toMatch(new RegExp(`^${name}=`, 'm'));
+  });
+
+  it('leaves the deployment proxy settings alone for every other call', async () => {
+    const environment = await childEnvironment([]);
+    expect(environment).toMatch(/^NO_PROXY=bitbucket\.test$/m);
+    expect(environment).toMatch(/^HTTPS_PROXY=http:\/\/corporate-proxy\.invalid:3128$/m);
   });
 });

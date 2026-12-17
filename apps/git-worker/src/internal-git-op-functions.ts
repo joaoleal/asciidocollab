@@ -2,6 +2,7 @@ import {
   ConnectRepositoryUseCase,
   ListRemoteBranchesUseCase,
   RotateGitCredentialUseCase,
+  ReattachRepositoryUseCase,
   PreviewPullUseCase,
   PreviewPushUseCase,
   RepositoryNotConnectedError,
@@ -20,6 +21,7 @@ import {
   type GitRemoteBranchListing,
   type Result,
   type RotateGitCredentialResult,
+  type ReattachRepositoryResult,
 } from '@asciidocollab/domain';
 import type {
   ConnectRepositoryWireResult,
@@ -29,6 +31,7 @@ import type {
   PreviewRequest,
   PreviewPullWireResult,
   PreviewPushWireResult,
+  GitStatusRequest,
 } from './internal-git-server.js';
 import { mapGitRepositoryToWire, mapHistoryCommitsToWire } from './git-wire-mappers.js';
 import type { DecryptedCredential } from './dispatch/decrypted-credential.js';
@@ -90,7 +93,6 @@ export function createConnectOpFunction(
       remoteUrl: request.remoteUrl,
       token: request.token,
       accountUsername: request.accountUsername,
-      serverUrl: request.serverUrl,
       ...(request.branch === undefined ? {} : { branch: request.branch }),
     });
     if (!result.success) return result;
@@ -121,7 +123,6 @@ export function createListRemoteBranchesOpFunction(
       remoteUrl: request.remoteUrl,
       token: request.token,
       accountUsername: request.accountUsername,
-      serverUrl: request.serverUrl,
     });
 }
 
@@ -167,6 +168,60 @@ export function createRotateCredentialOpFunction(
       token: request.token,
       accountUsername: request.accountUsername,
     });
+}
+
+/** Every dependency the re-attach op fn needs to construct and run `ReattachRepositoryUseCase`. */
+export interface ReattachOpDeps {
+  /** Reads the connected remote and the branch the project is on. */
+  gitRepositoryRepository: GitRepositoryRepository;
+  /** Decrypts the stored credential at execution time — never the domain port's ciphertext-only `load()`. */
+  gitCredentialStore: PreviewPullCredentialSource;
+  /** Detects the missing working tree and attaches a new one. */
+  gitCommandRunner: Pick<GitCommandRunner, 'getStatus' | 'attachToRemote'>;
+  /** Provides the project's single-flight guard. */
+  gitOperationRepository: Pick<GitOperationRepository, 'withGuard'>;
+  /** Resolves the actor's role for the use case's own EDITOR-gate check. */
+  projectMemberRepository: ProjectMemberRepository;
+  /** Records an authorization denial and the re-attachment. */
+  auditLogRepository: AuditLogRepository;
+  /** Optional sink for best-effort audit-write failures. */
+  logger?: Logger;
+}
+
+/**
+ * Builds the re-attach internal-RPC op fn: decrypts the project's stored credential and runs
+ * `ReattachRepositoryUseCase`, which gives a connected project with no working tree a new one
+ * attached to its remote. A missing credential is reported as `RepositoryNotConnectedError`, as the
+ * pull preview reports it: a link without a usable credential cannot be re-attached either way.
+ *
+ * @param deps - The adapters (real, in the composition root; fakes, in tests) to re-attach with.
+ * @returns The op fn ready to bind onto `GitOpsHandlerDeps.reattach`.
+ */
+export function createReattachOpFunction(
+  deps: ReattachOpDeps,
+): (request: GitStatusRequest) => Promise<Result<ReattachRepositoryResult, DomainError>> {
+  const reattach = new ReattachRepositoryUseCase(
+    deps.gitRepositoryRepository,
+    deps.gitCommandRunner,
+    deps.gitOperationRepository,
+    deps.projectMemberRepository,
+    deps.auditLogRepository,
+    deps.logger,
+  );
+  return async (request: GitStatusRequest): Promise<Result<ReattachRepositoryResult, DomainError>> => {
+    const projectId = ProjectId.create(request.projectId);
+    const credential = await deps.gitCredentialStore.loadDecrypted(projectId);
+    if (credential === null) {
+      return { success: false, error: new RepositoryNotConnectedError() };
+    }
+    return reattach.execute({
+      actorId: UserId.create(request.actorId),
+      projectId,
+      token: credential.token,
+      accountUsername: credential.accountUsername,
+      serverUrl: credential.serverUrl,
+    });
+  };
 }
 
 /**
@@ -244,7 +299,6 @@ export function createPreviewPullOpFunction(
       projectId,
       token: credential.token,
       accountUsername: credential.accountUsername,
-      serverUrl: credential.serverUrl,
       ...(request.branch === undefined ? {} : { branch: request.branch }),
     });
     if (!result.success) return result;

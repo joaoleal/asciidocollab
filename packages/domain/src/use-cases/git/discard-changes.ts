@@ -123,7 +123,7 @@ export class DiscardChangesUseCase {
     });
     if (!changeSet.success) return changeSet;
 
-    const landed = await this.reconciler.apply(input.projectId, changeSet.value);
+    const landed = await this.reconciler.apply(input.projectId, changeSet.value, 'discard');
     if (!landed.success) return landed;
 
     await recordAuditSuccess(

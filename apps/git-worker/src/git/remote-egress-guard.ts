@@ -11,6 +11,7 @@ import {
   type HostAddressResolver,
 } from './egress-allowlist.js';
 import type { BitbucketServerProbe } from './bitbucket-server-probe.js';
+import { sharedPinnedConnectProxy, type PinnedConnectProxy } from './pinned-connect-proxy.js';
 
 /**
  * The administrator's control over user-named Bitbucket Data Center servers
@@ -23,6 +24,11 @@ export interface UserDataCenterServerPolicy {
   readonly denyCidrs: readonly CidrBlock[];
   /** Confirms a server is Bitbucket before anything authenticated is sent to it. */
   readonly probe: BitbucketServerProbe;
+  /**
+   * The loopback CONNECT proxy that carries git-lfs (which ignores `http.curloptResolve`) to the
+   * vetted addresses only. Defaults to the process-wide proxy; overridden by tests.
+   */
+  readonly connectProxy?: PinnedConnectProxy;
 }
 
 /** A user-named Data Center server admitted for one operation, with the addresses it must be reached at. */
@@ -69,7 +75,8 @@ function curlResolveEntry(server: AdmittedUserServer): string {
  *   CGNAT, ULA) — loopback, link-local/metadata, unspecified, multicast and administrator deny CIDRs
  *   stay refused; the server must then identify itself as Bitbucket on its unauthenticated
  *   application-properties endpoint, asked at a vetted address. Every connection that follows is
- *   pinned to the vetted addresses: git through `http.curloptResolve`, REST calls through a pinned
+ *   pinned to the vetted addresses: git through `http.curloptResolve`, git and git-lfs alike through a
+ *   loopback CONNECT proxy that only tunnels to those addresses, REST calls through a pinned
  *   lookup — so a second DNS answer cannot redirect it (DNS rebinding).
  */
 export class RemoteEgressGuard {
@@ -88,7 +95,8 @@ export class RemoteEgressGuard {
    * @param remoteUrl - The remote the operation is about to contact.
    * @param serverUrl - The Bitbucket Data Center server the connection named, or null/undefined.
    * @returns The extra `key=value` git config entries every network `git` call of the operation must
-   *   carry — the address pin for a user-named server, nothing otherwise.
+   *   carry — for a user-named server the address pin (`http.curloptResolve`, for git itself) and the
+   *   pinned CONNECT proxy (`http.proxy`, which git-lfs honours too); nothing otherwise.
    * @throws {RemoteHostNotAllowedError} When the remote is refused; its `reason` says why.
    */
   async admitGitRemote(remoteUrl: string, serverUrl?: string | null): Promise<readonly string[]> {
@@ -101,7 +109,10 @@ export class RemoteEgressGuard {
       await this.assertAllowlistedOrDisabled(remoteUrl);
       return [];
     }
-    return [curlResolveEntry(await this.admitUserServer(remoteUrl, serverUrl, policy))];
+    const server = await this.admitUserServer(remoteUrl, serverUrl, policy);
+    const proxy = policy.connectProxy ?? sharedPinnedConnectProxy();
+    const proxyUrl = await proxy.route({ host: server.host, port: server.port, addresses: server.addresses });
+    return [curlResolveEntry(server), `http.proxy=${proxyUrl}`];
   }
 
   /**
@@ -177,13 +188,14 @@ interface AdmissibleServer {
 }
 
 /**
- * Re-validates the stored server against the remote with the same domain rule that accepted it at
- * connect time, so a row edited behind the domain's back cannot widen the exemption.
+ * Re-derives the server from the remote with the same domain rule that derived it at connect time and
+ * requires the stored server to match, so a row edited behind the domain's back cannot widen the
+ * exemption.
  */
 function parseAdmissibleServer(remoteUrl: string, serverUrl: string): AdmissibleServer {
   let normalized: string | null;
   try {
-    normalized = GitProvider.create('bitbucket-datacenter').serverUrlFor(serverUrl, remoteUrl);
+    normalized = GitProvider.create('bitbucket-datacenter').serverUrlFor(remoteUrl);
   } catch (error) {
     if (!(error instanceof ValidationError)) throw error;
     normalized = null;

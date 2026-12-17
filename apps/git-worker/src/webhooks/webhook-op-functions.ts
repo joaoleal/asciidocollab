@@ -50,7 +50,7 @@ export function createDeregisterWebhookOpFunction(
 
 /**
  * Decorates the credential-rotate op fn so a webhook registration that failed — typically because
- * the old token could not manage webhooks — is retried on the next sweep instead of after the retry
+ * the old token could not manage webhooks — is due again at once instead of after the retry
  * interval. An active webhook is left alone: the provider keeps its hook whatever token created it.
  *
  * @param rotate - The credential-rotate op fn.

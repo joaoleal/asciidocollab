@@ -30,6 +30,9 @@ import {
   type GitInitializeError,
   type GitInitializeInput,
   type GitInitializeOutcome,
+  type GitAttachError,
+  type GitAttachInput,
+  type GitAttachOutcome,
   type GitLogOptions,
   type GitLogPage,
   type GitMergeFileChange,
@@ -306,6 +309,19 @@ export class RealGitCommandRunner implements GitCommandRunner {
   }
 
   /**
+   * Gives an existing project a working tree attached to a branch of an existing remote, leaving its
+   * files as they are. Delegates to {@link RemoteOps.attachToRemote}.
+   *
+   * @param projectId - The project whose files the working tree is created around.
+   * @param input - The remote URL, the credential, and the branch to track.
+   * @returns The tracked branch and the remote tip it was attached at; the typed refusals
+   *   {@link RemoteOps.attachToRemote} documents on failure.
+   */
+  async attachToRemote(projectId: ProjectId, input: GitAttachInput): Promise<Result<GitAttachOutcome, GitAttachError>> {
+    return this.remoteOps.attachToRemote(projectId, input);
+  }
+
+  /**
    * Initializes git on a previously non-git project's working tree and publishes it to a fresh,
    * empty remote. Delegates to {@link RemoteOps.initializeAndPublish}.
    *
@@ -355,6 +371,22 @@ export class RealGitCommandRunner implements GitCommandRunner {
     Result<GitPublishedFetchResult, RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError>
   > {
     return this.remoteOps.fetchIfPublished(projectId, input);
+  }
+
+  /**
+   * Downloads the Large File Storage objects a branch about to be checked out references, so the
+   * switch's offline checkout smudges real content. Delegates to
+   * {@link RemoteOps.fetchLargeFilesForBranch}.
+   *
+   * @param projectId - The project whose local LFS store to fill.
+   * @param input - The remote URL, the credential, and the target branch.
+   * @returns Success once every object is local (or none is needed); a typed failure otherwise.
+   */
+  async fetchLargeFilesForBranch(
+    projectId: ProjectId,
+    input: GitFetchInput,
+  ): Promise<Result<void, RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError>> {
+    return this.remoteOps.fetchLargeFilesForBranch(projectId, input);
   }
 
   /**

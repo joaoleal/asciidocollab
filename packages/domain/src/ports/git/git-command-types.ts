@@ -62,6 +62,8 @@ export interface GitIgnoredListing {
   readonly paths: readonly string[];
   /** True when the listing was cut off at the adapter's cap, so `paths` is not the complete set. */
   readonly truncated: boolean;
+  /** How many ignored entries there are in all, listed or not — so a capped listing can say how many it left out. */
+  readonly totalCount: number;
 }
 
 /** Optional extras a {@link GitReadPort.getStatus} read can be asked to include. */
@@ -296,6 +298,8 @@ export interface GitInitializeInput {
   readonly serverUrl?: string | null;
   /** The branch to publish under. Defaults to the project's current branch (or `'main'`) when omitted. */
   readonly branch?: string;
+  /** The identity to attribute the initial commit to (the user who asked to publish). */
+  readonly author: GitCommitAuthor;
 }
 
 /** What a completed {@link GitCommandRunner.initializeAndPublish} call produced. */
@@ -312,6 +316,44 @@ export type GitInitializeError =
   | RepositoryUnreachableError
   | AuthenticationFailedError
   | GitCommandFailedError;
+
+/**
+ * Everything {@link GitCommandRunner.attachToRemote} needs to give an existing project a working tree
+ * tracking a branch of an existing remote.
+ */
+export interface GitAttachInput {
+  /** The remote's URL to attach to. */
+  readonly remoteUrl: string;
+  /** The plaintext access token to authenticate with. Used only for this call, never persisted or logged. */
+  readonly token: string;
+  /**
+   * The username to present with the token on git's HTTP Basic challenge — the provider's
+   * documented token username, or an account username (see `GitProvider.credentialUsername`).
+   * Not a secret, but never logged.
+   */
+  readonly username: string;
+  /**
+   * The Bitbucket Data Center server base URL the connection's repository lives on (see
+   * `GitProvider.serverUrlFor`), or null/omitted for every other provider.
+   */
+  readonly serverUrl?: string | null;
+  /**
+   * The branch the working tree tracks. Created on the next push when the remote does not have it
+   * yet. Omitted to track the remote's own default branch (`main` for a remote with none).
+   */
+  readonly branch?: string;
+}
+
+/** What a completed {@link GitCommandRunner.attachToRemote} call produced. */
+export interface GitAttachOutcome {
+  /** The branch the working tree now tracks. */
+  readonly branch: string;
+  /** The remote branch's tip the working tree was attached at, or null when the remote does not have the branch. */
+  readonly remoteHead: string | null;
+}
+
+/** Every typed way {@link GitCommandRunner.attachToRemote} can fail. */
+export type GitAttachError = RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError;
 
 /** Everything {@link GitCommandRunner.fetch} needs to update a project's remote-tracking ref. */
 export interface GitFetchInput {
@@ -582,6 +624,8 @@ export interface GitMergeInput {
    * captures before aborting a conflicted merge.
    */
   readonly operationId: GitOperationId;
+  /** The identity to attribute a merge commit to (the pulling user), when the merge needs one. */
+  readonly author: GitCommitAuthor;
 }
 
 /**
@@ -695,6 +739,8 @@ export interface GitResolveMergeInput {
   readonly operationId: GitOperationId;
   /** Every conflicting file's chosen resolution. The caller guarantees this covers every conflict. */
   readonly resolutions: readonly GitConflictResolutionChoice[];
+  /** The identity to attribute the resolving merge commit to (the user completing it). */
+  readonly author: GitCommitAuthor;
 }
 
 /**

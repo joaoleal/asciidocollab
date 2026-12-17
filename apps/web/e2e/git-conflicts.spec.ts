@@ -41,7 +41,7 @@ test.describe('Git conflicts — a pull that collides with an unpushed local com
     if (projectId) await cleanupProject(page, projectId);
   });
 
-  test('resolving the conflicting file with "Take theirs" completes the pull with the remote wording', async ({
+  test('resolving the conflicting file with the incoming side completes the pull with the remote wording', async ({
     page,
     browser,
   }) => {
@@ -82,7 +82,9 @@ test.describe('Git conflicts — a pull that collides with an unpushed local com
     await pullViaUi(page);
 
     const conflictPanel = await openConflictPanel(page);
-    await expect(conflictPanel.getByText(FILE_NAME)).toBeVisible({ timeout: 15_000 });
+    await expect(conflictPanel.getByRole('tree', { name: 'Conflicting files' }).getByText(FILE_NAME)).toBeVisible({
+      timeout: 15_000,
+    });
 
     // Nothing is resolved yet — Complete stays disabled.
     const completeButton = conflictPanel.getByRole('button', { name: 'Complete' });

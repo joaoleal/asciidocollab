@@ -305,6 +305,7 @@ export function useProjectSymbolIndex({
   useFileTreeEvents(projectId, {
     onFileTreeEvent: handleEvent,
     onContentChanged: handleContentChanged,
+    onTreeChanged: handleReconnect,
     onReconnect: handleReconnect,
   });
 

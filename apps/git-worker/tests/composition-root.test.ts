@@ -21,6 +21,7 @@ import {
   createConnectOpFunction,
   createListRemoteBranchesOpFunction,
   createPreviewPullOpFunction,
+  createReattachOpFunction,
   createRotateCredentialOpFunction,
 } from '../src/composition-root.js';
 import { FakePushCredentialSource } from './helpers/fake-push-credential-source.js';
@@ -135,7 +136,6 @@ describe('createConnectOpFunction', () => {
       remoteUrl,
       token: TOKEN,
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.example.com:7990/bitbucket',
     });
 
     expect(result.success).toBe(true);
@@ -279,7 +279,6 @@ describe('createListRemoteBranchesOpFunction', () => {
       remoteUrl,
       token: TOKEN,
       accountUsername: 'jsmith',
-      serverUrl: 'https://bitbucket.example.com',
     });
 
     expect(gitCommandRunner.remoteBranchListCalls).toEqual([
@@ -391,6 +390,56 @@ describe('createRotateCredentialOpFunction', () => {
 
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(RepositoryNotConnectedError);
+  });
+});
+
+describe('createReattachOpFunction', () => {
+  const PROJECT_ID = ProjectId.create('990e8400-e29b-41d4-a716-446655440050');
+  const EDITOR_ID = UserId.create('990e8400-e29b-41d4-a716-446655440051');
+  const REMOTE_URL = 'https://github.com/example/reattached.git';
+  const TOKEN = 'ghp_storedstoredstoredstoredstored77';
+
+  async function buildHarness(options: { credential?: boolean } = {}) {
+    const gitRepositoryRepository = new InMemoryGitRepositoryRepository();
+    const gitCredentialStore = new FakePushCredentialSource();
+    const gitCommandRunner = new InMemoryGitCommandRunner();
+    const projectMemberRepository = new InMemoryProjectMemberRepository();
+    await projectMemberRepository.addMember(new ProjectMember(PROJECT_ID, EDITOR_ID, Role.create('editor')));
+    await gitRepositoryRepository.save(
+      new GitRepository(GitRepositoryId.create(randomUUID()), PROJECT_ID, GitProvider.create('github'), REMOTE_URL, PROJECT_ID.value),
+    );
+    if (options.credential ?? true) gitCredentialStore.seed(PROJECT_ID, TOKEN);
+    gitCommandRunner.seedMissingWorkingTree(PROJECT_ID);
+    const reattach = createReattachOpFunction({
+      gitRepositoryRepository,
+      gitCredentialStore,
+      gitCommandRunner,
+      gitOperationRepository: new InMemoryGitOperationRepository(),
+      projectMemberRepository,
+      auditLogRepository: new InMemoryAuditLogRepository(),
+    });
+    return { reattach, gitCommandRunner };
+  }
+
+  it('re-attaches a missing working tree with the stored credential, never answering the token', async () => {
+    const { reattach, gitCommandRunner } = await buildHarness();
+
+    const result = await reattach({ projectId: PROJECT_ID.value, actorId: EDITOR_ID.value });
+
+    expect(result).toEqual({ success: true, value: { reattached: true, branch: 'main' } });
+    expect(gitCommandRunner.attachToRemoteCalls.map((call) => call.input)).toEqual([
+      { remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: 'main' },
+    ]);
+  });
+
+  it('refuses a project whose credential is gone, as not connected', async () => {
+    const { reattach, gitCommandRunner } = await buildHarness({ credential: false });
+
+    const result = await reattach({ projectId: PROJECT_ID.value, actorId: EDITOR_ID.value });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(RepositoryNotConnectedError);
+    expect(gitCommandRunner.attachToRemoteCalls).toEqual([]);
   });
 });
 

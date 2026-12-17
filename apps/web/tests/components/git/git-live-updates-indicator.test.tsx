@@ -1,5 +1,10 @@
 import { act, render, screen } from '@testing-library/react';
-import { GitLiveUpdatesIndicator } from '@/components/git/git-live-updates-indicator';
+import {
+  GitLiveUpdatesIndicator,
+  LIVE_UPDATES_PENDING_PATIENCE_MS,
+  LIVE_UPDATES_PENDING_POLL_MS,
+  LIVE_UPDATES_PENDING_SLOW_POLL_MS,
+} from '@/components/git/git-live-updates-indicator';
 import { ApiError } from '@/lib/api/transport';
 import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
 
@@ -107,6 +112,23 @@ describe('GitLiveUpdatesIndicator', () => {
     expect(screen.queryByText(GIT_PROVIDER_DESCRIPTORS.github.webhookPermissionHint)).not.toBeInTheDocument();
   });
 
+  it('says the webhook was deleted on the provider and is being set up again, without blaming the token', async () => {
+    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'polling', reason: 'hook_missing', provider: 'github' });
+
+    render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
+
+    expect(await screen.findByText(/deleted on the provider.*set up again/i)).toBeInTheDocument();
+    expect(screen.queryByText(GIT_PROVIDER_DESCRIPTORS.github.webhookPermissionHint)).not.toBeInTheDocument();
+  });
+
+  it('says why no webhook was added to a repository with too many to check', async () => {
+    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'polling', reason: 'too_many_hooks', provider: 'github' });
+
+    render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
+
+    expect(await screen.findByText(/too many webhooks.*none was added/i)).toBeInTheDocument();
+  });
+
   it('shows an unavailable state, not a stuck loading line, when the server answers with an error', async () => {
     mockGetGitLiveUpdates.mockRejectedValue(new ApiError(500, 'INTERNAL_ERROR', 'An unexpected error occurred'));
 
@@ -131,5 +153,92 @@ describe('GitLiveUpdatesIndicator', () => {
     render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
 
     expect(screen.getByText(/checking/i)).toBeInTheDocument();
+  });
+});
+
+describe('GitLiveUpdatesIndicator while registration is pending', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('reads again shortly after a "pending" answer and shows the settled reason without a reload', async () => {
+    mockGetGitLiveUpdates
+      .mockResolvedValueOnce({ mode: 'polling', reason: 'pending', provider: 'github' })
+      .mockResolvedValue({ mode: 'polling', reason: 'webhooks_disabled', provider: 'github' });
+
+    render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
+    expect(await screen.findByText(/setting up instant updates/i)).toBeInTheDocument();
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(LIVE_UPDATES_PENDING_POLL_MS);
+    });
+
+    expect(screen.getByText(/instant updates are not enabled on this server/i)).toBeInTheDocument();
+    expect(screen.queryByText(/setting up instant updates/i)).not.toBeInTheDocument();
+    const reads = mockGetGitLiveUpdates.mock.calls.length;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(LIVE_UPDATES_PENDING_POLL_MS * 5);
+    });
+    expect(mockGetGitLiveUpdates).toHaveBeenCalledTimes(reads);
+  });
+
+  it('keeps the last answer through a failed re-read', async () => {
+    mockGetGitLiveUpdates
+      .mockResolvedValueOnce({ mode: 'polling', reason: 'pending', provider: 'github' })
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue({ mode: 'webhook', reason: null, provider: 'github' });
+
+    render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
+    expect(await screen.findByText(/setting up instant updates/i)).toBeInTheDocument();
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(LIVE_UPDATES_PENDING_POLL_MS);
+    });
+    expect(screen.getByText(/setting up instant updates/i)).toBeInTheDocument();
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(LIVE_UPDATES_PENDING_POLL_MS);
+    });
+    expect(screen.getByText(/arrive instantly/i)).toBeInTheDocument();
+  });
+
+  it('stops claiming to set anything up once that is overdue, and still settles later without a reload', async () => {
+    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'polling', reason: 'pending', provider: 'github' });
+
+    render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
+    expect(await screen.findByText(/setting up instant updates/i)).toBeInTheDocument();
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(LIVE_UPDATES_PENDING_PATIENCE_MS + LIVE_UPDATES_PENDING_POLL_MS);
+    });
+    expect(screen.queryByText(/setting up/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/not set up yet/i)).toBeInTheDocument();
+
+    // From here on it asks far less often…
+    const reads = mockGetGitLiveUpdates.mock.calls.length;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(LIVE_UPDATES_PENDING_SLOW_POLL_MS * 10);
+    });
+    expect(mockGetGitLiveUpdates.mock.calls.length - reads).toBeLessThanOrEqual(10);
+
+    // …but never gives up, so a late answer still replaces the line.
+    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'polling', reason: 'webhooks_disabled', provider: 'github' });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(LIVE_UPDATES_PENDING_SLOW_POLL_MS);
+    });
+    expect(screen.getByText(/instant updates are not enabled on this server/i)).toBeInTheDocument();
+  });
+
+  it('recovers from a failed first read on its own', async () => {
+    mockGetGitLiveUpdates
+      .mockRejectedValueOnce(new ApiError(500, 'INTERNAL_ERROR', 'An unexpected error occurred'))
+      .mockResolvedValue({ mode: 'polling', reason: 'webhooks_disabled', provider: 'github' });
+
+    render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
+    expect(await screen.findByText(/live update status is unavailable/i)).toBeInTheDocument();
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(LIVE_UPDATES_PENDING_POLL_MS);
+    });
+    expect(screen.getByText(/instant updates are not enabled on this server/i)).toBeInTheDocument();
   });
 });

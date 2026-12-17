@@ -29,3 +29,24 @@ if (typeof globalThis.matchMedia !== 'function') {
     }),
   });
 }
+
+// jsdom has no layout engine and leaves `Range.getClientRects` / `Range.getBoundingClientRect`
+// unimplemented. CodeMirror reads them in its requestAnimationFrame measure cycle, which normally
+// returns early in jsdom (the editor has no size, so it is "not in view") — except when a scroll
+// target is pending: any `EditorView.scrollIntoView` (revealing a diff line, navigating to a merge
+// conflict) makes the measure run on into `measureTextSize`, which calls `getClientRects` on a text
+// range. That throws inside the rAF callback, and the uncaught error lands on whichever test happens
+// to be running when the frame fires — a failure that comes and goes with machine load. Empty
+// rects are what a zero-size layout would report, so every suite gets the same behaviour.
+if (typeof Range !== 'undefined') {
+  if (typeof Range.prototype.getClientRects !== 'function') {
+    const noRects: DOMRect[] = [];
+    Range.prototype.getClientRects = function getClientRects(): DOMRectList {
+      const list: DOMRectList = Object.assign(noRects, { item: () => null });
+      return list;
+    };
+  }
+  if (typeof Range.prototype.getBoundingClientRect !== 'function') {
+    Range.prototype.getBoundingClientRect = () => new DOMRect();
+  }
+}

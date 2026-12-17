@@ -6,6 +6,7 @@ import {
   blameExtension,
   blameLinesField,
   blameTooltip,
+  formatBlameAbsoluteDate,
   formatBlameDate,
   setBlameCommitOpenerEffect,
   setBlameLinesEffect,
@@ -13,17 +14,36 @@ import {
   type BlameLineInfo,
 } from '@/lib/codemirror/blame-gutter';
 
+// Real DiceBear needs structuredClone, which jsdom lacks; the stub keeps the chosen style queryable.
+jest.mock('@/lib/avatar-svg', () => ({
+  buildAvatarSvg: (avatarKey: string | null, name: string) =>
+    `<svg data-testid="stub-avatar" data-key="${avatarKey ?? ''}" data-name="${name}"></svg>`,
+}));
+
 describe('formatBlameDate', () => {
-  test('reduces an ISO 8601 timestamp to its calendar-date portion', () => {
-    expect(formatBlameDate('2026-08-24T10:15:00.000Z')).toBe('2026-08-24');
+  const NOW = new Date('2026-08-27T10:15:00.000Z');
+
+  test('says how long ago the line was authored, like the history and commit views', () => {
+    expect(formatBlameDate('2026-08-24T10:15:00.000Z', NOW)).toBe('3d ago');
+    expect(formatBlameDate('2026-08-27T08:15:00.000Z', NOW)).toBe('2h ago');
   });
 
   test('handles a bare date with no time component', () => {
-    expect(formatBlameDate('2026-01-02')).toBe('2026-01-02');
+    expect(formatBlameDate('2026-07-27', NOW)).toBe('1mo ago');
   });
 
   test('returns an empty string for an unparseable value', () => {
-    expect(formatBlameDate('not-a-date')).toBe('');
+    expect(formatBlameDate('not-a-date', NOW)).toBe('');
+  });
+});
+
+describe('formatBlameAbsoluteDate', () => {
+  test('gives the exact local time the relative label stands for — the commit views\' date tooltip', () => {
+    expect(formatBlameAbsoluteDate('2026-08-24T10:15:00.000Z')).toBe(new Date('2026-08-24T10:15:00.000Z').toLocaleString());
+  });
+
+  test('returns an empty string for an unparseable value', () => {
+    expect(formatBlameAbsoluteDate('not-a-date')).toBe('');
   });
 });
 
@@ -136,6 +156,41 @@ describe('blameGutter', () => {
     parent.remove();
   });
 
+  test("draws a member's line with the avatar they configured, and anyone else's with a neutral initial", () => {
+    const { view, parent } = mount(
+      'first line\nsecond line',
+      linesFrom(2, (lineNumber) =>
+        lineNumber === 1
+          ? lineInfo({ authorLabel: 'Ada Lovelace', hasAuthor: true, avatarKey: 'pixel-art' })
+          : lineInfo({ authorLabel: 'Rita Teammate', hasAuthor: false }),
+      ),
+    );
+
+    const [member, outsider] = markers(view);
+    const avatar = member.querySelector<HTMLElement>('[data-testid="stub-avatar"]');
+    expect(avatar?.dataset.key).toBe('pixel-art');
+    expect(avatar?.dataset.name).toBe('Ada Lovelace');
+    expect(outsider.querySelector('[data-testid="stub-avatar"]')).toBeNull();
+    expect(outsider.querySelector('.cm-blame-initial')?.textContent).toBe('R');
+
+    view.destroy();
+    parent.remove();
+  });
+
+  test("sets the author apart from the date: the author in the foreground, the date smaller and muted", () => {
+    const { view, parent } = mount('first line', linesFrom(1, () => lineInfo({ hasAuthor: false })));
+
+    const author = markers(view)[0].querySelector('.cm-blame-author');
+    const date = markers(view)[0].querySelector('.cm-blame-date');
+    expect(author?.className).toMatch(/text-foreground/);
+    expect(author?.className).not.toMatch(/text-muted-foreground/);
+    expect(date?.className).toMatch(/text-muted-foreground/);
+    expect(date?.className).toMatch(/text-\[1[01]px\]/);
+
+    view.destroy();
+    parent.remove();
+  });
+
   test('renders no marker content for a line it has no blame for', () => {
     const { view, parent } = mount('first line\nsecond line', linesFrom(2, (lineNumber) => (lineNumber === 1 ? lineInfo() : null)));
 
@@ -156,8 +211,14 @@ describe('blameGutter', () => {
     );
 
     const cells = markers(view);
-    expect(cells[0].querySelector('span')?.className).toContain('text-foreground');
-    expect(cells[1].querySelector('span')?.className).toContain('italic');
+    const memberName = cells[0].querySelector('.cm-blame-author');
+    const outsiderName = cells[1].querySelector('.cm-blame-author');
+    expect(memberName?.className).toContain('font-medium');
+    expect(outsiderName?.className).not.toContain('font-medium');
+    expect(memberName?.className).not.toBe(outsiderName?.className);
+    // An unresolved author is marked by the neutral initial in place of an avatar.
+    expect(cells[1].querySelector('.cm-blame-initial')).not.toBeNull();
+    expect(cells[0].querySelector('.cm-blame-initial')).toBeNull();
 
     view.destroy();
     parent.remove();

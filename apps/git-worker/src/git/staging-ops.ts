@@ -1,7 +1,8 @@
-import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, constants as fsConstants, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   CommitAlreadyPushedError,
+  CommitHookRejectedError,
   GitCommandFailedError,
   type GitAmendError,
   type GitAmendInput,
@@ -14,8 +15,35 @@ import {
 import { locateIndexFile, readRevParseAnswer, staysInsideWorkingTree } from './git-command-helpers.js';
 import { shouldTrackWithLfs } from './lfs-pointer.js';
 import { buildManagedGitattributes, isPathAlreadyLfsTracked, writeManagedGitattributes } from './managed-gitattributes.js';
-import { runGitCommand } from './run-git-command.js';
+import { GitProcessError, runGitCommand } from './run-git-command.js';
 import { resolveWorkingTreePath } from './working-tree.js';
+
+/** The hooks `git commit` runs that can refuse it. */
+const COMMIT_HOOKS: readonly string[] = ['pre-commit', 'prepare-commit-msg', 'commit-msg'];
+
+/**
+ * Whether the repository has an executable hook that can refuse a commit, in the hooks directory git
+ * actually uses (`core.hooksPath` included). A failed commit is attributed to a hook only when one
+ * exists, so git's own refusals are never presented as a hook's.
+ */
+async function hasCommitHook(cwd: string): Promise<boolean> {
+  let hooksDirectory: string;
+  try {
+    const { stdout } = await runGitCommand(cwd, { command: 'rev-parse', flags: ['--git-path', 'hooks'] });
+    hooksDirectory = path.resolve(cwd, stdout.trim());
+  } catch {
+    return false;
+  }
+  for (const hook of COMMIT_HOOKS) {
+    try {
+      await access(path.join(hooksDirectory, hook), fsConstants.X_OK);
+      return true;
+    } catch {
+      // Not present or not executable: git would not run it either.
+    }
+  }
+  return false;
+}
 
 /**
  * Index-facing git operations: staging, unstaging, committing, and amending. `stage` routes any
@@ -238,6 +266,7 @@ export class StagingOps {
         flags: input.paths === undefined ? ['-m', input.message] : ['-m', input.message, '--only'],
         ...(input.paths === undefined ? {} : { positionals: input.paths.map((entry) => `:(literal)${entry}`) }),
         identity: { name: input.author.name, email: input.author.email },
+        keepFailureOutput: true,
       });
 
       const hashOutput = await runGitCommand(cwd, { command: 'rev-parse', flags: ['HEAD'] });
@@ -253,7 +282,10 @@ export class StagingOps {
       }
 
       return { success: true, value: { hash, message: input.message, authoredAt } };
-    } catch {
+    } catch (error) {
+      if (error instanceof GitProcessError && error.failureOutput !== undefined && (await hasCommitHook(cwd))) {
+        return { success: false, error: new CommitHookRejectedError(error.failureOutput) };
+      }
       return { success: false, error: new GitCommandFailedError('The commit could not be recorded.') };
     }
   }

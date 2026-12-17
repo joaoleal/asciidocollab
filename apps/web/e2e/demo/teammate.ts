@@ -36,6 +36,10 @@ function git(cwd: string, gitArguments: readonly string[]): string {
     cwd,
     env: {
       ...process.env,
+      // Never ask for a credential: an empty GIT_ASKPASS stops git falling back to a desktop
+      // SSH_ASKPASS dialog, and terminal prompts are off. A refused push fails instead.
+      GIT_ASKPASS: '',
+      GIT_TERMINAL_PROMPT: '0',
       GIT_AUTHOR_NAME: 'Rita Teammate',
       GIT_AUTHOR_EMAIL: 'rita@example.com',
       GIT_COMMITTER_NAME: 'Rita Teammate',

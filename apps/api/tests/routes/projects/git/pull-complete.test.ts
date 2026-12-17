@@ -31,6 +31,7 @@ function buildHarness(options: HarnessOptions = {}) {
     return clientResult;
   });
   const auditSave = jest.fn();
+  const emit = jest.fn();
 
   const app = Fastify();
   app.setErrorHandler(errorHandler);
@@ -44,13 +45,14 @@ function buildHarness(options: HarnessOptions = {}) {
       },
       auditLog: { save: auditSave },
     } as never);
+    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { completePull } } as never);
     await app.register(gitPullCompleteRoutes);
     await app.ready();
     return app;
   };
 
-  return { build, completePull, auditSave };
+  return { build, completePull, auditSave, emit };
 }
 
 function postComplete(app: FastifyInstance, projectId: string) {
@@ -71,6 +73,21 @@ describe('POST /projects/:projectId/git/pull/complete', () => {
     expect(completePull).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID });
 
     await app.close();
+  });
+
+  it('tells every client of the project to re-read the tree once it landed, and only then', async () => {
+    const landed = buildHarness();
+    const refused = buildHarness({ clientResult: { ok: false, error: 'GitOperationInProgressError' } });
+
+    const landedApp = await landed.build();
+    await postComplete(landedApp, PROJECT_ID);
+    const refusedApp = await refused.build();
+    await postComplete(refusedApp, PROJECT_ID);
+
+    expect(landed.emit.mock.calls).toEqual([[PROJECT_ID, { type: 'tree-changed' }]]);
+    expect(refused.emit).not.toHaveBeenCalled();
+    await landedApp.close();
+    await refusedApp.close();
   });
 
   it('answers 403 for a non-editor and never calls the worker client (denial path)', async () => {
@@ -131,6 +148,7 @@ describe('POST /projects/:projectId/git/pull/complete', () => {
       projectMember: { findByCompositeKey: jest.fn(async () => ({ role: { value: 'editor' } })) },
       auditLog: { save: auditSave },
     } as never);
+    app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { completePull } } as never);
     await app.register(gitPullCompleteRoutes);
     await app.ready();
