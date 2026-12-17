@@ -48,6 +48,12 @@ async function listTrackedPaths(cwd: string): Promise<string[]> {
   return stdout.split('\n').filter((line) => line.length > 0);
 }
 
+/** Every path the published branch holds on the served remote. */
+async function listPublishedPaths(bareRemote: string): Promise<string[]> {
+  const { stdout } = await execFile('git', ['ls-tree', '-r', '--name-only', 'main'], { cwd: bareRemote });
+  return stdout.split('\n').filter((line) => line.length > 0);
+}
+
 /** A project entity carrying `patterns` as its persisted maintainer-editable ignore patterns. */
 function projectWithPatterns(projectId: ProjectId, patterns: string | null): Project {
   return new Project(projectId, ProjectName.create('Handbook'), null, [], null, undefined, null, null, null, patterns);
@@ -162,12 +168,6 @@ describe('RealGitCommandRunner.initializeAndPublish (managed .gitignore user pat
     expect(tracked).toContain('document.adoc');
     expect(tracked).not.toContain('legacy/old.html');
   });
-
-  /** Every path the published branch holds on the served remote. */
-  async function listPublishedPaths(bareRemote: string): Promise<string[]> {
-    const { stdout } = await execFile('git', ['ls-tree', '-r', '--name-only', 'main'], { cwd: bareRemote });
-    return stdout.split('\n').filter((line) => line.length > 0);
-  }
 
   it.each([
     ['a saved project pattern', '!.collab/', null],
