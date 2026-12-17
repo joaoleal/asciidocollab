@@ -70,8 +70,8 @@ export interface EnqueueGitOperationInput {
    * Writes what the operation will read once it runs (the repository link, the credential). Called by
    * {@link GitOperationRepository.enqueue} only once it is certain the operation will be queued: no
    * other operation is active and nothing else holds the project, so a refused request never
-   * overwrites what a running one uses. A rejection refuses the enqueue with the same error.
-   * {@link GitOperationRepository.begin} does not call it.
+   * overwrites what a running one uses. A rejection refuses the enqueue with the same error. It is
+   * not called by {@link GitOperationRepository.begin}.
    *
    * @returns Once everything is written.
    */
@@ -110,7 +110,7 @@ export interface GitOperationRepository {
    * @throws {GitOperationInProgressError} When the project already has an active operation, or a
    *   synchronous {@link withGuard} action is in flight for it; `input.beforeQueued` is not called.
    * @throws {ProjectNotFoundError} When the project does not exist (any more).
-   * @throws Whatever `input.beforeQueued` rejects with; nothing is queued then.
+   * @throws {Error} Whatever `input.beforeQueued` rejects with; nothing is queued then.
    */
   enqueue(input: EnqueueGitOperationInput): Promise<GitOperation>;
 

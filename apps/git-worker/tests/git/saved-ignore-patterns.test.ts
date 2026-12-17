@@ -118,8 +118,10 @@ describe('saved ignore patterns on a connected project (real git)', () => {
     expect(pathsOf(await status.execute({ projectId: PROJECT_ID }))).toEqual(['build/output.html']);
     expect(await readFile(path.join(cwd, '.gitignore'), 'utf8')).not.toContain('build/');
 
-    expect((await guard.claimNextQueued(60_000))?.id.value).toBe(pull.id.value);
-    expect((await guard.transition(pull.id, 'SUCCEEDED')).success).toBe(true);
+    const claimed = await guard.claimNextQueued(60_000);
+    expect(claimed?.id.value).toBe(pull.id.value);
+    const finished = await guard.transition(pull.id, 'SUCCEEDED');
+    expect(finished.success).toBe(true);
     expect(pathsOf(await status.execute({ projectId: PROJECT_ID }))).toEqual(['.gitignore']);
   });
 });

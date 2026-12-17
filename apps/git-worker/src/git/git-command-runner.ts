@@ -187,8 +187,7 @@ export class RealGitCommandRunner implements GitCommandRunner, GitIgnoreRules {
    *
    * @param projectId - The project whose working tree to look at.
    * @returns True when nothing needs writing: also for a project without a working tree, or whose
-   *   patterns cannot be read.
-   * @throws Never: a failed read counts as current.
+   *   patterns cannot be read (a failed read counts as current, it is never thrown).
    */
   async ignoreRulesAreCurrent(projectId: ProjectId): Promise<boolean> {
     const patterns = await this.readIgnorePatterns(projectId);
@@ -201,8 +200,7 @@ export class RealGitCommandRunner implements GitCommandRunner, GitIgnoreRules {
    *
    * @param projectId - The project whose working tree to write.
    * @returns Success once the file is current, or when there is no working tree or no known patterns;
-   *   a `GitCommandFailedError` when the file could not be written.
-   * @throws Never: a failed write is returned.
+   *   a `GitCommandFailedError` when the file could not be written (returned, never thrown).
    */
   async writeIgnoreRules(projectId: ProjectId): Promise<Result<void, GitCommandFailedError>> {
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);

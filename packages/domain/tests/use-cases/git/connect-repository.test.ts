@@ -469,8 +469,10 @@ describe('ConnectRepositoryUseCase', () => {
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(RepositoryAlreadyConnectedError);
     expect(harness.commandRunner.attachToRemoteCalls).toHaveLength(0);
-    expect((await gitRepositoryRepo.findByProjectId(PROJECT_ID))?.remoteUrl).toBe('https://gitlab.com/other/repo.git');
-    expect((await credentialStore.load(PROJECT_ID))?.tokenHint).toBe('0001');
+    const repository = await gitRepositoryRepo.findByProjectId(PROJECT_ID);
+    expect(repository?.remoteUrl).toBe('https://gitlab.com/other/repo.git');
+    const credential = await credentialStore.load(PROJECT_ID);
+    expect(credential?.tokenHint).toBe('0001');
   });
 
   test('a remote that cannot be reached surfaces RepositoryUnreachableError, and nothing is stored', async () => {

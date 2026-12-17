@@ -32,6 +32,17 @@ async function connectedRepository(): Promise<InMemoryGitRepositoryRepository> {
   return gitRepositoryRepo;
 }
 
+/** A status read of a connected project that keeps its saved ignore patterns current through `rules`, under `guard`. */
+function statusWithIgnoreRules(rules: InMemoryGitIgnoreRules, guard: InMemoryGitOperationRepository, logger?: Logger) {
+  return async () => {
+    const commandRunner = new InMemoryGitCommandRunner();
+    commandRunner.seedStatus(PROJECT_ID, { currentBranch: 'main', changes: [] });
+    const useCase = new GetGitStatusUseCase(await connectedRepository(), commandRunner, logger, undefined, { rules, guard });
+    return { result: await useCase.execute({ projectId: PROJECT_ID }), commandRunner };
+  };
+}
+
+
 describe('GetGitStatusUseCase', () => {
   test('a connected project with a mix of changes returns branch, classified changes, and repo sync metadata', async () => {
     const gitRepositoryRepo = new InMemoryGitRepositoryRepository();
@@ -258,15 +269,6 @@ describe('GetGitStatusUseCase', () => {
   });
 
   describe('saved ignore patterns', () => {
-    function statusWithIgnoreRules(rules: InMemoryGitIgnoreRules, guard: InMemoryGitOperationRepository, logger?: Logger) {
-      return async () => {
-        const commandRunner = new InMemoryGitCommandRunner();
-        commandRunner.seedStatus(PROJECT_ID, { currentBranch: 'main', changes: [] });
-        const useCase = new GetGitStatusUseCase(await connectedRepository(), commandRunner, logger, undefined, { rules, guard });
-        return { result: await useCase.execute({ projectId: PROJECT_ID }), commandRunner };
-      };
-    }
-
     test('are written into the managed .gitignore under the project guard before the working tree is read', async () => {
       const rules = new InMemoryGitIgnoreRules();
       const guard = new InMemoryGitOperationRepository();

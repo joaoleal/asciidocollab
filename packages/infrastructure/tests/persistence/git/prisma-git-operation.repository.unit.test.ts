@@ -416,7 +416,7 @@ describe('PrismaGitOperationRepository', () => {
       const failure = new Error('credential store unavailable');
 
       await expect(
-        repo.enqueue({ projectId: projA, kind: 'INITIALIZE', triggeredByUserId: user, beforeQueued: async () => Promise.reject(failure) }),
+        repo.enqueue({ projectId: projA, kind: 'INITIALIZE', triggeredByUserId: user, beforeQueued: async () => { throw failure; } }),
       ).rejects.toBe(failure);
       expect(client.gitOperation.create).not.toHaveBeenCalled();
       expect(locks.has(projA.value)).toBe(false);

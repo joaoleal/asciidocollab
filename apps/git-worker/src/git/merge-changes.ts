@@ -67,7 +67,9 @@ function parseRawDiff(stdout: string): RawDiffRecord[] {
       index += 1;
       continue;
     }
-    const [beforeMode = '', afterMode = '', , , status = ''] = header.slice(1).split(' ');
+    const fields = header.slice(1).split(' ');
+    const [beforeMode = '', afterMode = ''] = fields;
+    const status = fields[4] ?? '';
     const twoPaths = status.startsWith('R') || status.startsWith('C');
     records.push({
       before: entryOf(beforeMode),
