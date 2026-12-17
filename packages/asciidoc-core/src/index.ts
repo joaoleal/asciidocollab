@@ -19,6 +19,7 @@ export type {
   DocumentTree,
 } from './types';
 export { substitutePathAttributes } from './attribute-substitution';
+export { restoreLineEndings, usualLineEnding, withUnixLineEndings, type LineEnding } from './line-endings';
 export { isValidNewName, type RenamableSymbolKind } from './name-validation';
 export { isThemeFilePath, resolveThemePath, themeFilePaths, THEME_FILENAME_CONVENTION } from './theme-file';
 export {
