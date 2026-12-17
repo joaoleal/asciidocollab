@@ -1,4 +1,5 @@
-import { EditorView, hoverTooltip, type Tooltip } from '@codemirror/view';
+import { EditorView, hoverTooltip, showTooltip, type Tooltip } from '@codemirror/view';
+import { StateEffect, StateField, type Extension } from '@codemirror/state';
 import { macroFromDropPayload, padBlockMacro, macroPathRange } from '@/lib/codemirror/asciidoc-file-drop';
 import { xrefHoverPreview } from '@/lib/codemirror/asciidoc-link-handler';
 import type { ProjectSymbolIndex } from '@/lib/codemirror/asciidoc-symbol-index';
@@ -32,38 +33,64 @@ export function createLineClickHandler(
   });
 }
 
+/** Shows, or with null clears, the note saying why a dropped file got no macro. */
+const setDropNotice = StateEffect.define<Tooltip | null>();
+
+/** The note at the drop position; it goes away with the next edit or caret move. */
+const dropNoticeField = StateField.define<Tooltip | null>({
+  create: () => null,
+  update(notice, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(setDropNotice)) return effect.value;
+    }
+    return transaction.docChanged || transaction.selection !== undefined ? null : notice;
+  },
+  provide: (field) => showTooltip.from(field),
+});
+
 /**
  * Builds a drop handler that inserts a macro (image:: for images, include:: otherwise) when a file
  * is dragged from the tree. The tree sets the project-relative path on a custom dataTransfer type
  * (see file-tree.tsx). Returns false for non-tree drags / read-only views so CodeMirror handles
- * them normally; returns true once it has consumed a tree drop.
+ * them normally; returns true once it has consumed a tree drop. A file no reference can name gets
+ * no macro, and a note at the drop position says why.
  *
  * @param getFromPath - Returns the open file's project-relative path (to relativize the macro target), or null.
  * @param getAttributes - Returns the project attribute map (supplies `imagesdir` for image targets).
- * @returns A CodeMirror extension wiring the drop handler.
+ * @returns The CodeMirror extensions wiring the drop handler and its note.
  */
 export function createFileDropHandler(
   getFromPath: () => string | null = () => null,
   getAttributes: () => ReadonlyMap<string, string> = () => new Map(),
-): ReturnType<typeof EditorView.domEventHandlers> {
-  return EditorView.domEventHandlers({
+): Extension {
+  return [dropNoticeField, EditorView.domEventHandlers({
     drop(event, view) {
       const raw = event.dataTransfer?.getData('application/x-asciidoc-node');
       if (!raw) return false; // not a tree-file drag — let CodeMirror handle it normally
       if (!view.state.facet(EditorView.editable)) return false; // read-only
       event.preventDefault();
-      const macro = macroFromDropPayload(raw, getFromPath(), getAttributes());
-      if (macro === null) return true;
+      const result = macroFromDropPayload(raw, getFromPath(), getAttributes());
+      if (result === null) return true;
       const pos = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;
+      if (!result.ok) {
+        const { message } = result;
+        const create = (): { dom: HTMLElement } => {
+          const notice = tooltipView(message);
+          notice.dom.setAttribute('role', 'status');
+          return notice;
+        };
+        view.dispatch({ effects: setDropNotice.of({ pos, above: true, create }) });
+        return true;
+      }
       const { doc } = view.state;
       const charBefore = pos > 0 ? doc.sliceString(pos - 1, pos) : null;
       const charAfter = pos < doc.length ? doc.sliceString(pos, pos + 1) : null;
-      const insert = padBlockMacro(macro, charBefore, charAfter);
+      const insert = padBlockMacro(result.macro, charBefore, charAfter);
       view.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length } });
       view.focus();
       return true;
     },
-  });
+  })];
 }
 
 /**
