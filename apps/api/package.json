@@ -48,7 +48,7 @@
     "@types/node": "^24.13.3",
     "@types/nodemailer": "^8.0.1",
     "@types/pg": "^8.20.4",
-    "jest": "^30.4.2",
+    "jest": "^30.5.2",
     "testcontainers": "^12.2.3",
     "ts-jest": "^29.4.12"
   }

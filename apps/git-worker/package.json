@@ -22,11 +22,11 @@
     "pino": "^10.3.1"
   },
   "devDependencies": {
-    "@jest/globals": "^30.4.1",
+    "@jest/globals": "^30.5.2",
     "@types/convict": "^6.1.6",
     "@types/jest": "^30.0.0",
     "@types/node": "^24.13.3",
-    "jest": "^30.4.2",
+    "jest": "^30.5.2",
     "ts-jest": "^29.4.12"
   }
 }

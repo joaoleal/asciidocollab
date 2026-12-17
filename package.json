@@ -33,7 +33,7 @@
     "eslint-plugin-security": "^4.0.1",
     "eslint-plugin-unicorn": "^64.0.0",
     "globals": "^17.9.0",
-    "jest": "^30.4.2",
+    "jest": "^30.5.2",
     "knip": "^6.32.0",
     "pg": "^8.22.0",
     "prisma": "^7.9.1",
