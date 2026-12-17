@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { GitCommitAuthor } from '@asciidocollab/domain';
 import { locateIndexFile, readHeadReference, readRevParseAnswer } from './git-command-helpers.js';
 import { runGitCommand } from './run-git-command.js';
+import { stageAllProjectContent } from './working-tree.js';
 import { confirmClaim } from '../claim.js';
 
 /**
@@ -106,13 +107,14 @@ export async function adoptBranchForPublishing(cwd: string, branch: string): Pro
 
 /**
  * Commits every project file the checked-out branch does not hold as it is now; nothing when it holds
- * them all.
+ * them all. The platform's own files are left out whatever the `.gitignore` says, since a line in it
+ * can re-include them.
  *
  * @param cwd - The working tree, on the branch to commit to.
  * @param author - Who the commit is by.
  */
 export async function commitProjectFiles(cwd: string, author: GitCommitAuthor): Promise<void> {
-  await runGitCommand(cwd, { command: 'add', flags: ['-A'] });
+  await stageAllProjectContent(cwd);
   const headCommit = await readCommit(cwd, 'HEAD');
   if (headCommit !== null) {
     const { stdout } = await runGitCommand(cwd, { command: 'diff', flags: ['--cached', '--name-only', '-z'] });

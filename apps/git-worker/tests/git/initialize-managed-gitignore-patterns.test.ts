@@ -162,4 +162,61 @@ describe('RealGitCommandRunner.initializeAndPublish (managed .gitignore user pat
     expect(tracked).toContain('document.adoc');
     expect(tracked).not.toContain('legacy/old.html');
   });
+
+  /** Every path the published branch holds on the served remote. */
+  async function listPublishedPaths(bareRemote: string): Promise<string[]> {
+    const { stdout } = await execFile('git', ['ls-tree', '-r', '--name-only', 'main'], { cwd: bareRemote });
+    return stdout.split('\n').filter((line) => line.length > 0);
+  }
+
+  it.each([
+    ['a saved project pattern', '!.collab/', null],
+    ['a line of the .gitignore outside the managed blocks', null, '!.collab/\n!*.tmp\n'],
+  ])(
+    'never publishes the collaboration state or a temporary file when %s re-includes them',
+    async (_source, patterns, ownGitignore) => {
+      const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440703');
+      const storageRoot = await createTemporaryStorageRootWithUninitializedProject(
+        projectId.value,
+        async (workingTree) => {
+          await writeFile(path.join(workingTree, 'document.adoc'), '= Title\n\nBody.\n');
+          if (ownGitignore !== null) await writeFile(path.join(workingTree, '.gitignore'), ownGitignore);
+          await mkdir(path.join(workingTree, '.collab'), { recursive: true });
+          await writeFile(path.join(workingTree, '.collab', 'yjs-state.bin'), 'yjs-blob');
+          await writeFile(path.join(workingTree, 'document.adoc.tmp'), 'partial atomic write');
+        },
+      );
+
+      const projectRepository = new InMemoryProjectRepository();
+      await projectRepository.save(projectWithPatterns(projectId, patterns));
+
+      const bareRemote = await createTemporaryBareRemote();
+      server = await startGitHttpServer({
+        projectRoot: path.join(bareRemote, '..'),
+        requireAuth: { username: USERNAME, password: TOKEN },
+      });
+
+      const runner = new RealGitCommandRunner(
+        storageRoot,
+        [LOOPBACK_HOST],
+        resolveToPublicAddress,
+        undefined,
+        undefined,
+        undefined,
+        projectRepository,
+      );
+      const result = await runner.initializeAndPublish(projectId, {
+        author: COMMIT_AUTHOR,
+        remoteUrl: `${server.url}/repo.git`,
+        token: TOKEN,
+        username: USERNAME,
+        branch: 'main',
+      });
+
+      expect(result.success).toBe(true);
+      const published = await listPublishedPaths(bareRemote);
+      expect(published).toContain('document.adoc');
+      expect(published.filter((entry) => entry.startsWith('.collab/') || entry.endsWith('.tmp'))).toEqual([]);
+    },
+  );
 });
