@@ -1,5 +1,5 @@
 /** @file Barrel re-exports for entities. */
-export { User } from './user';
+export { User, type UserChanges } from './user';
 export { Project } from './project';
 export { ProjectMember } from './project-member';
 export { FileNode } from './file-node';

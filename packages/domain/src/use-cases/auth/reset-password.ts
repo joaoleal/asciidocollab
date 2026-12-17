@@ -1,4 +1,3 @@
-import { User } from '../../entities/user';
 import { UserId } from '../../value-objects/ids/user-id';
 import { UserRepository } from '../../ports/user/user.repository';
 import { SessionRepository } from '../../ports/user/session.repository';
@@ -104,19 +103,7 @@ export class ResetPasswordUseCase {
 
     const updatedHistory = [...user.passwordHistory, user.passwordHash].slice(-historyDepth);
 
-    const updatedUser = new User(
-      user.id,
-      user.email,
-      user.displayName,
-      newPasswordHash,
-      updatedHistory,
-      user.samlSubject,
-      user.mfaSecret,
-      user.isAdmin,
-      user.timestamps,
-      user.emailVerified,
-      user.registrationMethod,
-    );
+    const updatedUser = user.with({ passwordHash: newPasswordHash, passwordHistory: updatedHistory });
     if (!(await this.userRepo.saveChanges(user, updatedUser))) {
       return { success: false, error: new InvalidTokenError('Invalid or expired reset token') };
     }

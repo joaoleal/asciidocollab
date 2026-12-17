@@ -11,7 +11,8 @@ no sign-in reads `User.samlSubject` yet. Every route that signs a user in create
 It stores the session and *then* reads the user again, because a password reset, a loss of administrator
 rights or a removal changes the user first and ends the sessions after. Setting `request.session.userId`
 anywhere else reopens that race. For the same reason a use case that changes a stored user calls
-`UserRepository.saveChanges(loaded, updated)`, never `save`, which is for new users.
+`UserRepository.saveChanges(loaded, updated)`, never `save`, which is for new users. It makes `updated` with
+`user.with({ … })`, never `new User(…)`, which silently resets every optional field it does not name.
 
 **Project cloning — membership is the commit point.** `POST /api/projects/:projectId/clone`
 (`apps/api/src/routes/projects/clone.ts`, rate-limited by `project.clone.*`) copies a project any
