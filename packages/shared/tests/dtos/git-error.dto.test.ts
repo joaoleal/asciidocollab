@@ -34,6 +34,7 @@ describe('git error codes', () => {
       'conflicts_reopened',
       'landing_unfinished',
       'branch_exists_on_remote',
+      'repository_has_reserved_names',
     ]);
   });
 

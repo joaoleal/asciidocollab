@@ -19,6 +19,7 @@ describe('gitErrorResponse', () => {
     ['RemoteHostNotAllowedError', 422, 'remote_host_not_allowed'],
     ['RemoteRequiresHttpsError', 422, 'remote_requires_https'],
     ['BranchExistsOnRemoteError', 409, 'branch_exists_on_remote'],
+    ['RepositoryHasReservedNamesError', 422, 'repository_has_reserved_names'],
     ['RemoteAddressNotPermittedError', 422, 'remote_address_not_permitted'],
     ['UserDataCenterServersDisabledError', 422, 'datacenter_servers_disabled'],
     ['NotBitbucketDataCenterServerError', 422, 'not_bitbucket_datacenter_server'],

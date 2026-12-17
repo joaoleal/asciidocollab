@@ -88,6 +88,10 @@ function describeDataCenterServerRefusal(code: string | null | undefined): strin
 export const CONNECTION_EXPIRED_MESSAGE =
   'The connection to the git provider has expired. In the project settings, an owner can disconnect the repository and connect it again, or rotate the credential to an access token.';
 
+/** Said when the repository would write into the platform's own `.git` or `.collab`. */
+const RESERVED_NAMES_MESSAGE =
+  'The repository holds files inside a .git or .collab folder, names this platform keeps for itself, so it can not be brought into the project. Rename or remove them in the repository, then try again.';
+
 /** Said on a form when the address typed there is a plain http one. */
 const HTTPS_NEEDED_MESSAGE =
   'The remote URL starts with http://, which would send the access token unencrypted. Use the https:// address of the repository.';
@@ -106,6 +110,7 @@ export const CONNECTED_REMOTE_FAILURE_MESSAGES: Readonly<Record<string, string>>
     'The connected repository has an http:// address, which would send the access token unencrypted. In the project settings, an owner can disconnect it and connect it again with its https:// address.',
   authentication_failed: 'The stored credential was rejected. Rotate it and try again.',
   connection_expired: CONNECTION_EXPIRED_MESSAGE,
+  repository_has_reserved_names: RESERVED_NAMES_MESSAGE,
 };
 
 /**
@@ -131,6 +136,7 @@ const OPERATION_FAILURE_MESSAGES: Record<string, string> = {
   remote_access_denied: ACCESS_DENIED_MESSAGE,
   remote_repository_not_found: NOT_FOUND_MESSAGE,
   remote_requires_https: HTTPS_NEEDED_MESSAGE,
+  repository_has_reserved_names: RESERVED_NAMES_MESSAGE,
 };
 
 /** Said for a `FAILED` initialize whose error code carries no specific wording of its own. */
@@ -190,6 +196,9 @@ export function describeConnectFailure(caught: unknown, remoteUrl = ''): string 
     }
     case 'remote_requires_https': {
       return HTTPS_NEEDED_MESSAGE;
+    }
+    case 'repository_has_reserved_names': {
+      return RESERVED_NAMES_MESSAGE;
     }
     case 'authentication_failed': {
       return 'The token was rejected. Check it and try again.';

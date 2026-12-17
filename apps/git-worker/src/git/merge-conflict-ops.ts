@@ -4,6 +4,7 @@ import {
   ChangedSinceOperationError,
   GitCommandFailedError,
   LandingUnfinishedError,
+  RepositoryHasReservedNamesError,
   type ConflictStageStore,
   type ConflictUndoSnapshot,
   type GitCheckoutInput,
@@ -24,7 +25,15 @@ import {
 import { BACKUP_REF_PREFIX, deleteBackupReferenceAndClearSnapshot, listBackupReferenceOperationIds } from './backup-references.js';
 import { ConflictNotRecordedError } from './combined-merge.js';
 import { readProjectContentTree, resolveTree } from './content-trees.js';
-import { checkOutBranch, ensureLocalBranch, readCurrentBranch, readRevParseAnswer, staysInsideWorkingTree } from './git-command-helpers.js';
+import {
+  checkOutBranch,
+  ensureLocalBranch,
+  readCurrentBranch,
+  readRevParseAnswer,
+  refuseReservedNames,
+  refuseReservedNamesOnBranch,
+  staysInsideWorkingTree,
+} from './git-command-helpers.js';
 import { describeChangesSince } from './later-work.js';
 import { computeMergeChanges } from './merge-changes.js';
 import {
@@ -335,6 +344,9 @@ export class MergeConflictOps {
       const resumed = await this.resume(projectId, input.operationId);
       if (resumed) return { success: true, value: { status: 'merged', headCommit: resumed.headCommit, changes: resumed.changes } };
 
+      // Before anything is written: what would land inside `.git` or `.collab` is refused outright.
+      await refuseReservedNames(cwd, `refs/remotes/origin/${input.branch}`);
+
       const preOpHeadResult = await runGitCommand(cwd, { command: 'rev-parse', flags: ['HEAD'] });
       const preOpHead = readRevParseAnswer(preOpHeadResult.stdout);
 
@@ -422,6 +434,8 @@ export class MergeConflictOps {
 
       return { success: true, value: { status: 'merged', headCommit: postMergeHead, changes } };
     } catch (error) {
+      // Thrown before anything was written or pinned.
+      if (error instanceof RepositoryHasReservedNamesError) return { success: false, error };
       // The project is half-way between two states, with what it takes to get out of there recorded.
       if (error instanceof LandingUnfinishedError) return { success: false, error };
       // A genuine failure (never a conflict, which returns above). Put the user's work back first; the
@@ -595,6 +609,8 @@ export class MergeConflictOps {
       const resumed = await this.resume(projectId, input.operationId);
       if (resumed) return { success: true, value: { status: 'switched', headCommit: resumed.headCommit, changes: resumed.changes } };
 
+      // Before anything is written: a branch that would land inside `.git` or `.collab` is refused.
+      await refuseReservedNamesOnBranch(cwd, input.branch);
       // A branch only the remote has gets its local counterpart first: everything below works with that.
       await ensureLocalBranch(cwd, input.branch);
 
@@ -793,7 +809,9 @@ export class MergeConflictOps {
       }
 
       return { success: true, value: { status: 'switched', headCommit: postSwitchHead, changes } };
-    } catch {
+    } catch (error) {
+      // Thrown before anything was written or pinned.
+      if (error instanceof RepositoryHasReservedNamesError) return { success: false, error };
       // A genuine failure (never a conflict, which returns above): best-effort clear THIS op's own
       // orphaned undo artifacts — its conflict-stage snapshot and its backup ref — so a failed switch
       // leaves nothing for retention to mistake for a live undo point. The prune above never ran on

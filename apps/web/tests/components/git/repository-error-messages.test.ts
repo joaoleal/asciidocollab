@@ -396,6 +396,15 @@ describe('a plain http address', () => {
   });
 });
 
+describe('a repository holding files inside .git or .collab', () => {
+  it('is named by the import, the connect form, and a failed pull or branch switch', () => {
+    const advice = /inside a \.git or \.collab folder.*Rename or remove them in the repository/;
+    expect(describeOperationFailure('repository_has_reserved_names')).toMatch(advice);
+    expect(describeConnectFailure(new ApiError(422, 'repository_has_reserved_names', 'nope'))).toMatch(advice);
+    expect(describeFailedOperation('repository_has_reserved_names', 'The pull failed.')).toMatch(advice);
+  });
+});
+
 describe('describeFailedOperation', () => {
   it('says how to get an expired connection going again', () => {
     expect(describeFailedOperation('connection_expired', 'The pull failed.')).toMatch(/expired.*connect it again/);

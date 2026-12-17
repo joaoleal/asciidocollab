@@ -17,6 +17,7 @@ import {
   AuthenticationFailedError,
   ImportRepositoryUseCase,
   RepositoryTooLargeError,
+  RepositoryHasReservedNamesError,
   RepositoryUnreachableError,
 } from '@asciidocollab/domain';
 import type { GitErrorCode } from '@asciidocollab/shared';
@@ -92,6 +93,10 @@ function mapImportErrorToCode(error: DomainError): string {
   // only an administrator (or a corrected server URL) can fix, so the client must be able to say so.
   const egressCode = egressRefusalCode(error);
   if (egressCode !== null) return egressCode;
+  if (error instanceof RepositoryHasReservedNamesError) {
+    const code: GitErrorCode = 'repository_has_reserved_names';
+    return code;
+  }
   if (error instanceof RepositoryUnreachableError) {
     const code: GitErrorCode = 'repository_unreachable';
     return code;

@@ -17,6 +17,7 @@ import type { GitFetchInput, ProjectId, Result } from '@asciidocollab/domain';
 import {
   AuthenticationFailedError,
   LandingUnfinishedError,
+  RepositoryHasReservedNamesError,
   RepositoryUnreachableError,
   SwitchBranchUseCase,
 } from '@asciidocollab/domain';
@@ -98,6 +99,10 @@ export interface SwitchBranchHandlerDeps {
 function mapSwitchErrorToCode(error: DomainError): string {
   const egressCode = egressRefusalCode(error);
   if (egressCode !== null) return egressCode;
+  if (error instanceof RepositoryHasReservedNamesError) {
+    const code: GitErrorCode = 'repository_has_reserved_names';
+    return code;
+  }
   if (error instanceof RepositoryUnreachableError) {
     const code: GitErrorCode = 'repository_unreachable';
     return code;

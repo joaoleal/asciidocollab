@@ -36,7 +36,8 @@ export type GitErrorCode =
   | 'changed_since_operation'
   | 'conflicts_reopened'
   | 'landing_unfinished'
-  | 'branch_exists_on_remote';
+  | 'branch_exists_on_remote'
+  | 'repository_has_reserved_names';
 
 /** The exhaustive, stable set of typed git-sync error codes. */
 export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
@@ -70,6 +71,7 @@ export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
   'conflicts_reopened',
   'landing_unfinished',
   'branch_exists_on_remote',
+  'repository_has_reserved_names',
 ];
 
 /** Narrows an arbitrary string to a {@link GitErrorCode}. */

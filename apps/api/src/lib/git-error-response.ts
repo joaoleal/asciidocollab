@@ -208,6 +208,12 @@ const GIT_ERROR_TABLE: Readonly<Record<string, GitErrorTableEntry>> = {
     code: 'branch_exists_on_remote',
     message: 'The remote repository already has a branch with that name',
   },
+  // Bringing the repository in would write into the platform's own `.git` or `.collab`.
+  RepositoryHasReservedNamesError: {
+    status: 422,
+    code: 'repository_has_reserved_names',
+    message: 'The repository holds files inside .git or .collab, names this platform keeps for itself',
+  },
   RepositoryTooLargeError: {
     status: 413,
     code: 'repository_too_large',

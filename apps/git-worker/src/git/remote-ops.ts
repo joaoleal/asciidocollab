@@ -9,6 +9,7 @@ import {
   RemoteAccessDeniedError,
   RemoteAlreadyInitializedError,
   RemoteRepositoryNotFoundError,
+  RepositoryHasReservedNamesError,
   RepositoryTooLargeError,
   RepositoryUnreachableError,
   type ClonedFileEntry,
@@ -40,6 +41,7 @@ import {
   escapesWorkingRoot,
   readCurrentBranch,
   readRevParseAnswer,
+  refuseReservedNames,
   toEgressRefusal,
   toFetchFailure,
 } from './git-command-helpers.js';
@@ -695,6 +697,10 @@ export class RemoteOps {
         }
       }
 
+      // Nothing of the clone has reached the project yet; what would land inside `.git` or `.collab` is
+      // refused before it does.
+      await refuseReservedNames(workingDirectory, 'HEAD');
+
       if (await workingTreeUsesLfs(workingDirectory)) {
         try {
           await runGitCommand(workingDirectory, { command: 'lfs', flags: ['install', '--local'] });
@@ -750,7 +756,9 @@ export class RemoteOps {
 
       return { success: true, value: { defaultBranch, headCommit, entries, skipped } };
     } catch (error) {
-      if (error instanceof RepositoryTooLargeError) return { success: false, error };
+      if (error instanceof RepositoryTooLargeError || error instanceof RepositoryHasReservedNamesError) {
+        return { success: false, error };
+      }
       return { success: false, error: new GitCommandFailedError('The repository could not be cloned.') };
     } finally {
       await rm(scratchParent, { recursive: true, force: true });
@@ -993,6 +1001,7 @@ export class RemoteOps {
         });
         const tip = await runGitCommand(cwd, { command: 'rev-parse', positionals: [trackingReference] });
         remoteHead = readRevParseAnswer(tip.stdout);
+        await refuseReservedNames(cwd, remoteHead);
         if (hadRepository) await pinCommitsTheBranchWouldDrop(cwd, remoteReference, remoteHead);
         await runGitCommand(cwd, { command: 'update-ref', positionals: [remoteReference, remoteHead] });
         if (await treeUsesLfs(cwd, remoteHead)) {
@@ -1014,6 +1023,7 @@ export class RemoteOps {
       if (!hadGitignore) await rm(path.join(cwd, '.gitignore'), { force: true });
       await previousState?.restore().catch(() => undefined);
       await previousOrigin?.().catch(() => undefined);
+      if (error instanceof RepositoryHasReservedNamesError) return { success: false, error };
       if (lfsObjectsMissing) {
         return { success: false, error: largeFilesUnavailable() };
       }

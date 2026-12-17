@@ -7,8 +7,10 @@ import {
   RemoteAddressNotPermittedError,
   RemoteHostNotAllowedError,
   RemoteRequiresHttpsError,
+  RepositoryHasReservedNamesError,
   RepositoryUnreachableError,
   UserDataCenterServersDisabledError,
+  hasReservedMetadataSegment,
 } from '@asciidocollab/domain';
 import { RemoteHostNotAllowedError as EgressRefusal, isEgressPolicyRefusal } from './egress-allowlist.js';
 import { GitProcessError, runGitCommand } from './run-git-command.js';
@@ -105,6 +107,44 @@ export async function referenceExists(cwd: string, reference: string): Promise<b
   return runGitCommand(cwd, { command: 'show-ref', flags: ['--verify', '--quiet'], positionals: [reference] })
     .then(() => true)
     .catch(() => false);
+}
+
+/**
+ * Refuses a revision whose tree holds a path inside `.git` or `.collab` (in any spelling a file system
+ * may treat as the same): landing it would write into the platform's own metadata. Called before an
+ * import, pull, branch switch or connect writes anything.
+ *
+ * @param cwd - The repository.
+ * @param revision - The commit or tree about to be brought in.
+ * @throws {RepositoryHasReservedNamesError} Naming the offending paths.
+ * @throws {GitProcessError} If the tree can not be read.
+ */
+export async function refuseReservedNames(cwd: string, revision: string): Promise<void> {
+  const { stdout } = await runGitCommand(cwd, {
+    command: 'ls-tree',
+    flags: ['-r', '-z', '--name-only', '--full-tree'],
+    positionals: [revision],
+  });
+  const reserved = stdout.split('\0').filter((entry) => entry.length > 0 && hasReservedMetadataSegment(entry));
+  if (reserved.length > 0) throw new RepositoryHasReservedNamesError(reserved);
+}
+
+/**
+ * Refuses a branch whose tree holds a reserved name ({@link refuseReservedNames}): the local branch, or
+ * else `origin`'s. A branch that exists in neither has nothing to refuse.
+ *
+ * @param cwd - The repository.
+ * @param branch - The branch's name.
+ * @throws {RepositoryHasReservedNamesError} Naming the offending paths.
+ * @throws {GitProcessError} If the tree can not be read.
+ */
+export async function refuseReservedNamesOnBranch(cwd: string, branch: string): Promise<void> {
+  for (const reference of [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`]) {
+    if (await referenceExists(cwd, reference)) {
+      await refuseReservedNames(cwd, reference);
+      return;
+    }
+  }
 }
 
 /**

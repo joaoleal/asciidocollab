@@ -16,7 +16,7 @@ import type {
   ProjectMemberRepository,
   UserRepository,
 } from '@asciidocollab/domain';
-import { AuthenticationFailedError, LandingUnfinishedError, PullChangesUseCase, RepositoryUnreachableError } from '@asciidocollab/domain';
+import { AuthenticationFailedError, LandingUnfinishedError, PullChangesUseCase, RepositoryHasReservedNamesError, RepositoryUnreachableError } from '@asciidocollab/domain';
 import type { GitErrorCode } from '@asciidocollab/shared';
 import { egressRefusalCode } from './egress-refusal-code.js';
 import type { GitOperationOutcome } from './git-operation-dispatcher.js';
@@ -95,6 +95,10 @@ function mapPullErrorToCode(error: DomainError): string {
   // only an administrator (or a corrected address) can fix, so the client must be able to say so.
   const egressCode = egressRefusalCode(error);
   if (egressCode !== null) return egressCode;
+  if (error instanceof RepositoryHasReservedNamesError) {
+    const code: GitErrorCode = 'repository_has_reserved_names';
+    return code;
+  }
   if (error instanceof RepositoryUnreachableError) {
     const code: GitErrorCode = 'repository_unreachable';
     return code;
