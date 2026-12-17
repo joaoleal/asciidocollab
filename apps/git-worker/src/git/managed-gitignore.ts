@@ -139,7 +139,10 @@ export async function writeManagedGitignore(
 /**
  * Tells whether the working tree's `.gitignore` already holds exactly what
  * {@link writeManagedGitignore} would write for `userPatterns`. A project without a repository, or a
- * file that cannot be read, counts as current: there is nothing this could fix.
+ * file that cannot be read, counts as current: there is nothing this could fix. So does one with no
+ * patterns saved and none in the file to clear: an imported repository keeps the `.gitignore` it came
+ * with, or none, instead of gaining a change nobody asked for. The platform's own entries do not need
+ * the file, since nothing stages `.collab/` or a temporary file in any case.
  *
  * @param cwd - The working tree.
  * @param userPatterns - The project's saved patterns, or null when it has none.
@@ -157,6 +160,9 @@ export async function managedGitignoreIsCurrent(cwd: string, userPatterns: strin
   } catch (error: unknown) {
     if (!isEnoent(error)) return true;
   }
+  const saved = resolveUserLines('', userPatterns);
+  const inFile = resolveUserLines(existing ?? '', undefined);
+  if (saved.length === 0 && inFile.length === 0) return true;
   return existing === buildManagedGitignore(existing, userPatterns);
 }
 

@@ -83,6 +83,31 @@ describe('saved ignore patterns on a connected project (real git)', () => {
     expect(await readFile(path.join(cwd, '.gitignore'), 'utf8')).toBe(before);
   });
 
+  it('add nothing to an imported repository while no patterns are saved', async () => {
+    const { cwd, status } = await connectedProject();
+    // A repository imported as it is: its own `.gitignore`, or none, and no patterns saved.
+    await git(cwd, ['rm', '-q', '--cached', '.gitignore']);
+    await writeFile(path.join(cwd, '.gitignore'), 'node_modules/\n');
+    await git(cwd, ['add', '.gitignore']);
+    await git(cwd, ['-c', 'user.name=Owner', '-c', 'user.email=owner@example.com', 'commit', '-q', '-m', 'their own']);
+
+    const result = await status.execute({ projectId: PROJECT_ID });
+
+    expect(pathsOf(result)).toEqual(['build/output.html']);
+    expect(await readFile(path.join(cwd, '.gitignore'), 'utf8')).toBe('node_modules/\n');
+  });
+
+  it('add no .gitignore to an imported repository that has none while no patterns are saved', async () => {
+    const { cwd, status } = await connectedProject();
+    await git(cwd, ['rm', '-q', '.gitignore']);
+    await git(cwd, ['-c', 'user.name=Owner', '-c', 'user.email=owner@example.com', 'commit', '-q', '-m', 'none']);
+
+    const result = await status.execute({ projectId: PROJECT_ID });
+
+    expect(pathsOf(result)).toEqual(['build/output.html']);
+    expect(await git(cwd, ['ls-files', '--others', '--exclude-standard', '--', '.gitignore'])).toBe('');
+  });
+
   it('take effect on the next status read: new files under them leave the list, and the .gitignore change is there to commit', async () => {
     const { cwd, runner, projectRepository, status } = await connectedProject();
     await projectRepository.save(projectWithPatterns('build/'));
