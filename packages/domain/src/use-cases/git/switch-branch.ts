@@ -6,6 +6,7 @@ import {
   GitCommitFlushEntry,
   GitMutationPort,
   GitCheckoutOutcome,
+  GitMergeFileChange,
 } from '../../ports/git/git-command-runner';
 import { GitOperationRepository } from '../../ports/git/git-operation-repository';
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
@@ -23,8 +24,10 @@ import { ValidationError } from '../../errors/common/validation-error';
 import { isGitBranchName } from '../../value-objects/git/git-branch-name';
 import { requireGitRole } from './git-role-guard';
 import { resolveDownloadContentSource } from '../project/download-content-source';
-import { FileChangeReconciler } from './pull-changes';
-import { anomalyAuditMetadata, GitReconcileAnomaly } from './git-change-reconciler';
+import { FileChangeReconciler, ResumeOperationInput } from './pull-changes';
+import { anomalyAuditMetadata, GitReconcileAnomaly, LandingOptions } from './git-change-reconciler';
+import { landCompletely } from './land-completely';
+import { LandingUnfinishedError } from '../../errors/git/landing-unfinished';
 import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_BRANCH_SWITCH_PARTIALLY_APPLIED } from '../../audit-actions';
 import { Result } from '../../types/result';
@@ -136,9 +139,15 @@ export class SwitchBranchUseCase {
    *   {@link ValidationError} when the target is not a branch name,
    *   {@link LiveContentFlushFailedError} when an open document's live content could not be read (the
    *   switch is aborted before any checkout), or a `GitCommandFailedError` for any checkout
-   *   failure (for example, an unknown branch) or a failure landing the clean change-set.
+   *   failure (for example, an unknown branch). A {@link LandingUnfinishedError} says that the branch is
+   *   checked out but has not reached the whole project: the operation must stay running, so that
+   *   {@link resume} finishes it.
    */
   async execute(input: SwitchBranchInput): Promise<Result<SwitchBranchResult, DomainError>> {
+    const resumed = await this.resume(input);
+    if (!resumed.success) return resumed;
+    if (resumed.value !== null) return { success: true, value: resumed.value };
+
     const roleCheck = await requireGitRole(
       this.projectMemberRepo,
       this.auditLogRepo,
@@ -170,10 +179,9 @@ export class SwitchBranchUseCase {
     const checkout = await this.checkOut(input);
     if (!checkout.success) return checkout;
 
-    // Any recorded by a run that was cut short describe a state that no longer exists.
-    await this.gitOperationRepo.clearConflicts(input.operationId);
-
     if (checkout.value.status === 'conflicted') {
+      // Any recorded by a run that was cut short describe a state that no longer exists.
+      await this.gitOperationRepo.clearConflicts(input.operationId);
       for (const conflict of checkout.value.conflicts) {
         await this.gitOperationRepo.createConflict({
           operationId: input.operationId,
@@ -195,10 +203,51 @@ export class SwitchBranchUseCase {
       };
     }
 
-    const landed = await this.reconciler.apply(input.projectId, checkout.value.changes, 'branch-switch');
-    if (!landed.success) return landed;
+    return this.land(input, gitRepository, checkout.value.changes, {});
+  }
 
-    await this.refreshRow(gitRepository, input.targetBranch, null, 'UP_TO_DATE');
+  /**
+   * Finishes or takes back a switch that an earlier run left half-done. Asks for no role, because nothing
+   * may keep the project from getting out of that state.
+   *
+   * @param input - The operation to pick up, and the branch it switches to.
+   * @returns The finished switch, or null when it has to run from the start; a
+   *   {@link LandingUnfinishedError} when the project is still half changed.
+   */
+  async resume(
+    input: ResumeOperationInput & { readonly targetBranch: string },
+  ): Promise<Result<SwitchBranchResult | null, DomainError>> {
+    const interrupted = await this.commandRunner.finishInterrupted(input.projectId, input.operationId);
+    if (!interrupted.success) return { success: false, error: new LandingUnfinishedError() };
+    if (interrupted.value === null) return { success: true, value: null };
+    const { status, changes } = interrupted.value;
+    const options = { resumed: true, settleForLess: input.settleForLess };
+    if (status === 'taken_back') {
+      const undone = await landCompletely(input.projectId, this.logger, () =>
+        this.reconciler.apply(input.projectId, changes, 'undo', options),
+      );
+      return undone.success ? { success: true, value: null } : undone;
+    }
+    const gitRepository = await this.gitRepositoryRepo.findByProjectId(input.projectId);
+    if (gitRepository === null) return { success: false, error: new RepositoryNotConnectedError() };
+    return this.land(input, gitRepository, changes, options);
+  }
+
+  /** Brings the file tree, the documents and the repository link up to a switch that is done in git. */
+  private async land(
+    input: ResumeOperationInput & { readonly targetBranch: string },
+    gitRepository: GitRepository,
+    changes: readonly GitMergeFileChange[],
+    options: LandingOptions,
+  ): Promise<Result<SwitchBranchResult, DomainError>> {
+    const landed = await landCompletely(input.projectId, this.logger, async () => {
+      const applied = await this.reconciler.apply(input.projectId, changes, 'branch-switch', options);
+      if (!applied.success) return applied;
+      await this.refreshRow(gitRepository, input.targetBranch, null, 'UP_TO_DATE');
+      await this.gitOperationRepo.clearConflicts(input.operationId);
+      return applied;
+    });
+    if (!landed.success) return landed;
 
     // The terminal SUCCEEDED transition is still audited by the git-worker run loop, not here. But like
     // a pull, if the reconciler hit drift the worker discards that detail with the payload, so it is
@@ -231,12 +280,8 @@ export class SwitchBranchUseCase {
     };
   }
 
-  /** Switches in git, unless an earlier run of this operation that was cut short already had. */
+  /** Switches in git. */
   private async checkOut(input: SwitchBranchInput): Promise<Result<GitCheckoutOutcome, DomainError>> {
-    const interrupted = await this.commandRunner.finishInterrupted(input.projectId, input.operationId);
-    if (!interrupted.success) return interrupted;
-    if (interrupted.value !== null) return { success: true, value: { status: 'switched', ...interrupted.value } };
-
     const flush = await this.buildFlush(input.projectId);
     if (!flush.success) return flush;
 

@@ -7,8 +7,11 @@ import {
   isCoEditableTextPath,
   AuthenticationFailedError,
   GitCommandFailedError,
+  LandingUnfinishedError,
   RepositoryUnreachableError,
   WorkingTreeMissingError,
+  type ConflictStageStore,
+  type ConflictUndoSnapshot,
   type GitBehindAhead,
   type GitBlameLine,
   type GitDiffInput,
@@ -49,6 +52,8 @@ import {
   parsePorcelainStatus,
   pairWorkingTreeRenames,
 } from './output-parsers.js';
+import { rollBack, type OperationContext } from './operation-landing.js';
+import { recordDiscard } from './recorded-discard.js';
 import { runGitCommand, runGitCommandForBytes, runNoIndexDiff } from './run-git-command.js';
 import { PROJECT_CONTENT_PATHSPECS, resolveWorkingTreePath } from './working-tree.js';
 import { confirmClaim } from '../claim.js';
@@ -135,6 +140,8 @@ export class LocalReadOps {
    *   development git server only (see `assertRemoteHostAllowed`). Empty by default.
    * @param egressGuard - The egress decision shared with the remote ops; built from the three egress
    *   parameters above (user-named Data Center servers off) when omitted.
+   * @param conflictStageStore - Where {@link LocalReadOps.discardChanges} records what it is about to do,
+   *   so that a discard that is cut short can be finished. Without one nothing is recorded.
    */
   constructor(
     private readonly storageRoot: string,
@@ -142,6 +149,7 @@ export class LocalReadOps {
     resolveHost: HostAddressResolver | undefined,
     loopbackExemptHosts: readonly string[] = [],
     egressGuard?: RemoteEgressGuard,
+    private readonly conflictStageStore?: ConflictStageStore,
   ) {
     this.egressGuard = egressGuard ?? new RemoteEgressGuard({ allowedHosts, resolveHost, loopbackExemptHosts });
   }
@@ -660,10 +668,14 @@ export class LocalReadOps {
    * diffing commits: a path that now has bytes on disk is a `modified` entry carrying them (and their
    * guessed MIME type); a path that is now absent is a `removed` entry.
    *
+   * Given an `operationId`, what is about to happen is recorded first. A failure halfway then puts the
+   * files that were already replaced back, and a process that dies leaves what the next one needs.
+   *
    * @param projectId - The project whose working tree to restore.
    * @param input - The paths to restore, and, optionally, the commit to restore them from.
    * @returns The resulting change-set on success; a `GitCommandFailedError` when a path is unsafe or
-   *   the underlying git command fails.
+   *   the underlying git command fails; a `LandingUnfinishedError` when only some of the files are
+   *   discarded and the operation has to be picked up again.
    */
   async discardChanges(
     projectId: ProjectId,
@@ -678,6 +690,7 @@ export class LocalReadOps {
     }
 
     const targetReference = input.fromCommit ?? 'HEAD';
+    let begun: { readonly context: OperationContext; readonly snapshot: ConflictUndoSnapshot } | null = null;
 
     try {
       const atTarget = await this.listTreeFiles(cwd, input.fromCommit);
@@ -696,6 +709,11 @@ export class LocalReadOps {
         ]),
       );
 
+      if (input.operationId !== undefined) {
+        const context = { cwd, operationId: input.operationId, store: this.conflictStageStore };
+        const snapshot = await recordDiscard(context, input.paths, input.fromCommit);
+        begun = snapshot === null ? null : { context, snapshot };
+      }
       for (const pathspecs of literalPathspecBatches(toRestore)) {
         await runGitCommand(cwd, { command: 'checkout', positionals: [targetReference, '--', ...pathspecs] });
       }
@@ -717,6 +735,9 @@ export class LocalReadOps {
       });
       return { success: true, value: changes };
     } catch {
+      if (begun !== null && !(await rollBack(begun.context, begun.snapshot).then(() => true, () => false))) {
+        return { success: false, error: new LandingUnfinishedError() };
+      }
       return { success: false, error: new GitCommandFailedError('The changes could not be discarded.') };
     }
   }

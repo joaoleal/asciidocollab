@@ -102,6 +102,12 @@ const GIT_ERROR_TABLE: Readonly<Record<string, GitErrorTableEntry>> = {
     code: 'conflicts_reopened',
     message: 'Files changed while the conflict was open, so some of them need to be resolved again',
   },
+  // Git is done and the rest of the project is not. The git worker finishes it; nothing has to be repeated.
+  LandingUnfinishedError: {
+    status: 409,
+    code: 'landing_unfinished',
+    message: 'The changes have not reached every file of the project yet; this is finished automatically',
+  },
   // The project is no longer as the pull or switch left it, so undoing would lose work. Nothing was touched.
   ChangedSinceOperationError: {
     status: 409,

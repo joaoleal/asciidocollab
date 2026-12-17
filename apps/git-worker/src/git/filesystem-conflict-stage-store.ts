@@ -43,12 +43,20 @@ function isConflictUndoSnapshot(value: unknown): value is ConflictUndoSnapshot {
   if (value.wipCommit !== undefined && typeof value.wipCommit !== 'string') return false;
   if (value.sourceBranch !== undefined && typeof value.sourceBranch !== 'string') return false;
   if (value.inProgress !== undefined && typeof value.inProgress !== 'boolean') return false;
+  if (value.takenBackTree !== undefined && typeof value.takenBackTree !== 'string') return false;
+  if (value.undoing !== undefined && typeof value.undoing !== 'boolean') return false;
+  if (value.discardedPaths !== undefined && !isListOfStrings(value.discardedPaths)) return false;
   if (value.result === undefined) return true;
   return (
     isRecord(value.result) &&
     typeof value.result.headCommit === 'string' &&
     typeof value.result.contentTree === 'string'
   );
+}
+
+/** Narrows a value to a list of strings. */
+function isListOfStrings(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
 }
 
 /** A safe, generic failure — carries no path, operation id, or filesystem detail. */

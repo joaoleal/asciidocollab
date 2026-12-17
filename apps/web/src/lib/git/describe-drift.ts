@@ -6,6 +6,56 @@ function summarisePaths(paths: string[]): string {
   return `${paths.slice(0, 3).join(', ')} and ${paths.length - 3} more`;
 }
 
+/** What was in the way of a change, and what the user can do about it. */
+interface Obstruction {
+  /** Completes "could not be applied because …". */
+  readonly obstruction: string;
+  /** Completes "…, then pull again", at the start of a sentence. */
+  readonly clearing: string;
+}
+
+const OBSTRUCTIONS: Readonly<Record<string, Obstruction>> = {
+  content_dropped_folder_occupies_path: {
+    obstruction: 'a folder occupies that path',
+    clearing: 'Remove or rename the folder',
+  },
+  content_dropped_file_occupies_ancestor_path: {
+    obstruction: 'a file occupies a parent path segment',
+    clearing: 'Remove or rename that file',
+  },
+  content_dropped_binary_open_document: {
+    obstruction: 'a document is open in the editor at that path',
+    clearing: 'Close the document',
+  },
+  content_dropped_unsupported_name: {
+    obstruction: 'a project can not contain a file with such a name',
+    clearing: 'Rename it in the repository',
+  },
+  content_not_delivered: {
+    obstruction: 'the server could not write the file',
+    clearing: 'Ask your administrator to check the server',
+  },
+};
+
+/** The kinds of a file or folder that is simply in the way. */
+const OCCUPIED: ReadonlySet<string> = new Set([
+  'content_dropped_folder_occupies_path',
+  'content_dropped_file_occupies_ancestor_path',
+  'content_dropped_binary_open_document',
+]);
+
+/** One obstruction for everything that was in the way; `kinds` holds at least one. */
+function describeObstruction(kinds: readonly string[]): Obstruction {
+  if (kinds.length === 1) return OBSTRUCTIONS[kinds[0]];
+  if (kinds.every((kind) => OCCUPIED.has(kind))) {
+    return { obstruction: 'that path is occupied or a document is open in the editor', clearing: 'Resolve the obstruction' };
+  }
+  return {
+    obstruction: kinds.map((kind) => OBSTRUCTIONS[kind].obstruction).join(' or '),
+    clearing: 'Resolve the obstruction',
+  };
+}
+
 /**
  * Builds the user-facing message for a git action (pull, branch switch, conflict completion) whose
  * result landed with reconcile drift, or null when there was nothing dropped to report. Shared by
@@ -13,12 +63,14 @@ function summarisePaths(paths: string[]): string {
  * `buildGitDriftSummary` on the server already suppresses a summary unless at least one anomaly was
  * dropped — so this describer only ever has actionable losses to word.
  *
- * The message is kind-aware, because the reconciler reports `applied: false` for three different
+ * The message is kind-aware, because the reconciler reports `applied: false` for different
  * dropped/actionable situations that must not be worded alike:
  *  - `content_dropped_folder_occupies_path` — a folder occupies the file's leaf path; bytes dropped.
  *  - `content_dropped_file_occupies_ancestor_path` — a file occupies a parent path segment; bytes dropped.
  *  - `content_dropped_binary_open_document` — a document is open in the editor at that path; bytes dropped.
- * All three are actionable losses (name the obstruction and how to recover). This is the only place
+ *  - `content_dropped_unsupported_name` — the project can not hold a file of that name; bytes left out.
+ *  - `content_not_delivered` — the server could not write the file, however often it tried; bytes left out.
+ * All are actionable losses (name the obstruction and how to recover). This is the only place
  * a regular user, who cannot see the server or admin audit logs, learns a change was dropped.
  *
  * @param summary - The operation's drift summary, or null/undefined when it carried none.
@@ -39,58 +91,24 @@ export function describeDrift(
 ): string | null {
   if (!summary || summary.total === 0) return null;
 
-  const droppedFolderPaths = summary.anomalies
-    .filter((anomaly) => anomaly.kind === 'content_dropped_folder_occupies_path')
-    .map((anomaly) => anomaly.path);
-  const droppedFilePaths = summary.anomalies
-    .filter((anomaly) => anomaly.kind === 'content_dropped_file_occupies_ancestor_path')
-    .map((anomaly) => anomaly.path);
-  const droppedBinaryOpenDocumentPaths = summary.anomalies
-    .filter((anomaly) => anomaly.kind === 'content_dropped_binary_open_document')
-    .map((anomaly) => anomaly.path);
-  const droppedPaths = [...droppedFolderPaths, ...droppedFilePaths, ...droppedBinaryOpenDocumentPaths];
-
+  const droppedPaths = summary.anomalies.filter((anomaly) => anomaly.kind in OBSTRUCTIONS).map((anomaly) => anomaly.path);
   if (droppedPaths.length === 0) return null;
 
   const noun = droppedPaths.length === 1 ? 'change' : 'changes';
   const verb = droppedPaths.length === 1 ? 'was' : 'were';
   const pronoun = droppedPaths.length === 1 ? 'it' : 'them';
-  const kindsPresent = [
-    droppedFolderPaths.length > 0,
-    droppedFilePaths.length > 0,
-    droppedBinaryOpenDocumentPaths.length > 0,
-  ].filter(Boolean).length;
-  // Classify the obstruction ONCE, into a single discriminant, so the obstruction wording (needed on
-  // every path) and — only on the retry path — its paired clearing instruction are both keyed off the
-  // same classification and can never drift apart by being derived twice. The undo path's recovery
-  // clause is a fixed string, so its clearing instruction is never looked up: `clearAction` is
-  // computed inside the string branch below and NOT on the `{ undo: true }` recovery path.
-  let obstructionKind: 'multiple' | 'file' | 'openDocument' | 'folder';
-  if (kindsPresent > 1) obstructionKind = 'multiple';
-  else if (droppedFilePaths.length > 0) obstructionKind = 'file';
-  else if (droppedBinaryOpenDocumentPaths.length > 0) obstructionKind = 'openDocument';
-  else obstructionKind = 'folder';
-  const obstruction: string = {
-    multiple: 'that path is occupied or a document is open in the editor',
-    file: 'a file occupies a parent path segment',
-    openDocument: 'a document is open in the editor at that path',
-    folder: 'a folder occupies that path',
-  }[obstructionKind];
-  // A retry can genuinely re-apply the drop once the obstruction is cleared, so that case names the
-  // obstruction and how to clear it — the clearing instruction is looked up ONLY here, on this path.
+  // Looked up ONCE, so that the obstruction and (only on the retry path) how to clear it can never
+  // drift apart by being derived twice.
+  const { obstruction, clearing } = describeObstruction(
+    Object.keys(OBSTRUCTIONS).filter((kind) => summary.anomalies.some((anomaly) => anomaly.kind === kind)),
+  );
+  // A retry can genuinely re-apply the drop once the obstruction is cleared, so that case says how.
   // An undo has no such retry — running it again only replays the same drop — and makes NO recovery
   // promise: it says plainly that the drop is recorded in the project's activity history, which the
   // editor can see, rather than pointing at a preserved version or an operation it cannot act on.
   const recoveryClause =
     typeof recovery === 'string'
-      ? `${
-          {
-            multiple: 'Resolve the obstruction',
-            file: 'Remove or rename that file',
-            openDocument: 'Close the document',
-            folder: 'Remove or rename the folder',
-          }[obstructionKind]
-        }, then ${recovery} to recover ${pronoun}.`
+      ? `${clearing}, then ${recovery} to recover ${pronoun}.`
       : `This is recorded in the project's activity history.`;
   return `${leadIn}, but ${droppedPaths.length} ${noun} could not be applied because ${obstruction} and ${verb} dropped: ${summarisePaths(droppedPaths)}. ${recoveryClause}`;
 }

@@ -1,3 +1,4 @@
+import { LandingUnfinishedError } from '../../errors/git/landing-unfinished';
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { GitOperationId } from '../../value-objects/ids/git-operation-id';
@@ -25,6 +26,7 @@ import { deriveSyncStatus } from './derive-sync-status';
 import { FileChangeReconciler } from './pull-changes';
 import { anomalyAuditMetadata } from './git-change-reconciler';
 import { buildGitDriftSummary } from '../../types/git-drift-summary';
+import { landCompletely } from './land-completely';
 import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_CONFLICTS_RESOLVED } from '../../audit-actions';
 import { Result } from '../../types/result';
@@ -72,9 +74,10 @@ type ResolvedOperation = Extract<GitResolveMergeOutcome, { status: 'resolved' }>
  *
  * Runs SYNC (over the internal git RPC), not through the worker's poll/claim queue: the awaiting
  * operation already holds the project's single-flight slot, so this use case operates on that
- * EXISTING row (`AWAITING_CONFLICT → RUNNING → SUCCEEDED`) rather than enqueuing a new one. Any
- * mid-op failure moves the operation back to `AWAITING_CONFLICT`, from where completing again
- * continues and abandoning takes back whatever was done.
+ * EXISTING row (`AWAITING_CONFLICT → RUNNING → SUCCEEDED`) rather than enqueuing a new one. A failure
+ * in git leaves the project as it was and moves the operation back to `AWAITING_CONFLICT`. Once git is
+ * done there is no way back: when the result does not reach the whole project, the operation stays
+ * `RUNNING`, and the git worker picks it up and finishes it.
  */
 export class CompleteMergeUseCase {
   /**
@@ -116,7 +119,8 @@ export class CompleteMergeUseCase {
    *   {@link ChangesNotSettledError} when pending edits could not be landed first,
    *   {@link ConflictsReopenedError} when files changed since they were resolved, or a
    *   `GitCommandFailedError` when completing it in git fails (the operation reverts to
-   *   `AWAITING_CONFLICT`).
+   *   `AWAITING_CONFLICT`). `LandingUnfinishedError` means that it is completed in git and that the
+   *   rest follows without anybody doing anything.
    */
   async execute(input: CompleteMergeInput): Promise<Result<CompleteMergeResult, DomainError>> {
     const roleCheck = await requireGitRole(
@@ -151,23 +155,31 @@ export class CompleteMergeUseCase {
     const transitioned = await this.gitOperationRepo.transition(operation.id, 'RUNNING');
     if (!transitioned.success) return transitioned;
 
-    const completed = await this.completeInGit(gitRepository, operation, conflicts, input.actorId);
+    let completed: Result<ResolvedOperation, DomainError>;
+    try {
+      completed = await this.completeInGit(gitRepository, operation, conflicts, input.actorId);
+    } catch (error) {
+      await this.gitOperationRepo.transition(operation.id, 'AWAITING_CONFLICT');
+      throw error;
+    }
     if (!completed.success) {
+      // Half done: the git worker goes on from here, which it only does for a running operation.
+      if (completed.error instanceof LandingUnfinishedError) return completed;
       await this.gitOperationRepo.transition(operation.id, 'AWAITING_CONFLICT');
       return completed;
     }
 
-    const landed = await this.reconciler.apply(input.projectId, completed.value.changes, 'conflict-resolution');
-    if (!landed.success) {
-      await this.gitOperationRepo.transition(operation.id, 'AWAITING_CONFLICT');
-      return landed;
-    }
-
-    await (operation.kind === 'PULL'
-      ? this.refreshRowForPull(gitRepository, completed.value.headCommit)
-      : this.refreshRowForSwitch(gitRepository, completed.value.branch));
-
-    await this.gitOperationRepo.clearConflicts(operation.id);
+    const { changes, headCommit, branch } = completed.value;
+    const landed = await landCompletely(input.projectId, this.logger, async () => {
+      const applied = await this.reconciler.apply(input.projectId, changes, 'conflict-resolution');
+      if (!applied.success) return applied;
+      await (operation.kind === 'PULL'
+        ? this.refreshRowForPull(gitRepository, headCommit)
+        : this.refreshRowForSwitch(gitRepository, branch));
+      await this.gitOperationRepo.clearConflicts(operation.id);
+      return applied;
+    });
+    if (!landed.success) return landed;
     // The pre-operation undo snapshot and its backup ref are DELIBERATELY retained here, not cleared:
     // a completed conflict resolution stays undoable (via `UndoPullUseCase`'s clean-succeeded Case B,
     // which finds this now-`SUCCEEDED` op and restores to its snapshot). It is the NEXT content op's
@@ -200,7 +212,7 @@ export class CompleteMergeUseCase {
 
     return {
       success: true,
-      value: { status: 'resolved', operationId: operation.id, headCommit: completed.value.headCommit },
+      value: { status: 'resolved', operationId: operation.id, headCommit },
     };
   }
 

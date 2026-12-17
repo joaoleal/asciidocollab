@@ -204,4 +204,29 @@ describe('describeDrift', () => {
     expect(message).not.toMatch(/preserved|restore/i);
     expect(message).not.toContain('operation');
   });
+
+  it.each([
+    ['content_dropped_unsupported_name', 'a project can not contain a file with such a name', 'Rename it in the repository, then pull again to recover it.'],
+    ['content_not_delivered', 'the server could not write the file', 'Ask your administrator to check the server, then pull again to recover it.'],
+  ])('says why and what to do about %s', (kind, reason, advice) => {
+    const summary: GitDriftSummaryDto = { total: 1, droppedCount: 1, anomalies: [{ path: 'images/logo@2x.png', kind, applied: false }] };
+    const message = describeDrift(summary, 'Pull applied', 'pull again');
+    expect(message).toContain(reason);
+    expect(message).toContain('images/logo@2x.png');
+    expect(message).toContain(advice);
+  });
+
+  it('names every reason when files were left out for different ones', () => {
+    const summary: GitDriftSummaryDto = {
+      total: 2,
+      droppedCount: 2,
+      anomalies: [
+        { path: 'docs', kind: 'content_dropped_folder_occupies_path', applied: false },
+        { path: 'a+b.adoc', kind: 'content_dropped_unsupported_name', applied: false },
+      ],
+    };
+    const message = describeDrift(summary, 'Pull applied', 'pull again');
+    expect(message).toContain('a folder occupies that path or a project can not contain a file with such a name');
+    expect(message).toContain('docs, a+b.adoc');
+  });
 });

@@ -8,6 +8,7 @@ import {
   ContentId,
   Document,
   DocumentId,
+  DiscardChangesUseCase,
   FileNode,
   FileNodeId,
   FileNodeType,
@@ -16,7 +17,9 @@ import {
   GitProvider,
   GitRepository,
   GitRepositoryId,
+  LandingUnfinishedError,
   MimeType,
+  PreviewDiscardUseCase,
   ProjectId,
   ProjectMember,
   PullChangesUseCase,
@@ -38,6 +41,7 @@ import type {
   Result,
 } from '@asciidocollab/domain';
 import { FilesystemProjectFileStore } from '@asciidocollab/infrastructure';
+import { createResumedActionHandler } from '../../src/dispatch/resumed-action-handler.js';
 import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
 import { FilesystemConflictStageStore } from '../../src/git/filesystem-conflict-stage-store.js';
 import { commitAuthorRepositories } from './commit-author.js';
@@ -262,10 +266,28 @@ export class LiveProject {
     };
   }
 
+  /** Runs before every single change to the file tree and documents: where a test makes the database go away. */
+  onChange: () => void = () => undefined;
+
+  /** A repository or store whose changes a test can make fail. */
+  private failing<T extends object>(target: T): T {
+    return new Proxy(target, {
+      get: (_, name) => {
+        const member: unknown = Reflect.get(target, name);
+        if (typeof member !== 'function') return member;
+        return async (...call: unknown[]): Promise<unknown> => {
+          if (['save', 'delete', 'write', 'replaceContent'].includes(String(name))) this.onChange();
+          return Reflect.apply(member, target, call);
+        };
+      },
+    });
+  }
+
   private readonly writeLive = {
     // What was typed at the end of the text git worked from stays, as the collaboration server keeps it.
     replaceContent: async (_projectId: ProjectId, yjsStateId: YjsStateId, content: string, base?: string) => {
       const live = this.liveText.get(yjsStateId.value);
+      if (live === content) return { success: true as const, value: undefined };
       const typed = base !== undefined && live?.startsWith(base) ? live.slice(base.length) : '';
       this.liveText.set(yjsStateId.value, content + typed);
       return { success: true as const, value: undefined };
@@ -293,7 +315,15 @@ export class LiveProject {
   }
 
   private realReconciler(): GitChangeReconciler {
-    return new GitChangeReconciler(this.files, this.documents, this.assets, new FilesystemProjectFileStore(this.storageRoot), this.sessions, this.writeLive, this.readLive);
+    return new GitChangeReconciler(
+      this.failing(this.files),
+      this.failing(this.documents),
+      this.failing(this.assets),
+      this.failing(new FilesystemProjectFileStore(this.storageRoot)),
+      this.sessions,
+      this.failing(this.writeLive),
+      this.readLive,
+    );
   }
 
   /** Starts an operation as the worker's queue does: queued, then claimed. */
@@ -308,8 +338,10 @@ export class LiveProject {
     const useCase = new SwitchBranchUseCase(
       this.members, this.audit, this.repositories, this.operations, this.runner, this.files, this.documents, this.readLive, this.sessions, this.reconciler(),
     );
-    const switched = await useCase.execute({ actorId: ACTOR_ID, projectId: this.projectId, operationId, targetBranch, stashLocal: true });
-    return this.finish(operationId, switched);
+    return this.finish(
+      operationId,
+      () => useCase.execute({ actorId: ACTOR_ID, projectId: this.projectId, operationId, targetBranch, stashLocal: true }),
+    );
   }
 
   /** Runs a claimed pull and records where it ended, as the worker's run loop does. */
@@ -319,12 +351,26 @@ export class LiveProject {
       this.members, this.audit, this.repositories, this.operations, this.runner, this.files, this.documents, this.readLive, this.sessions, this.reconciler(),
       userRepository, editorPreferencesRepository,
     );
-    const pulled = await useCase.execute({ actorId: ACTOR_ID, projectId: this.projectId, operationId, token: 'token' });
-    return this.finish(operationId, pulled);
+    return this.finish(
+      operationId,
+      () => useCase.execute({ actorId: ACTOR_ID, projectId: this.projectId, operationId, token: 'token' }),
+    );
   }
 
-  private async finish(operationId: GitOperationId, result: Result<{ readonly status: string }, DomainError>): Promise<string> {
+  private async finish(
+    operationId: GitOperationId,
+    execute: () => Promise<Result<{ readonly status: string }, DomainError>>,
+  ): Promise<string> {
+    let result: Result<{ readonly status: string }, DomainError>;
+    try {
+      result = await execute();
+    } catch (error) {
+      await this.operations.transition(operationId, 'FAILED', { errorCode: 'GIT_OPERATION_HANDLER_FAILED' });
+      throw error;
+    }
     if (!result.success) {
+      // Left running, to be claimed again.
+      if (result.error instanceof LandingUnfinishedError) return result.error.name;
       await this.operations.transition(operationId, 'FAILED', { errorCode: result.error.name });
       return result.error.name;
     }
@@ -355,11 +401,45 @@ export class LiveProject {
     ).execute({ actorId: ACTOR_ID, projectId: this.projectId });
   }
 
-  /** Undoes the latest operation, or abandons the paused one. */
-  undo() {
+  private undoUseCase(): UndoPullUseCase {
     return new UndoPullUseCase(
       this.members, this.audit, this.repositories, this.operations, this.runner, this.store, this.reconciler(), this.flusher,
+    );
+  }
+
+  /** Undoes the latest operation, or abandons the paused one. */
+  undo() {
+    return this.undoUseCase().execute({ actorId: ACTOR_ID, projectId: this.projectId });
+  }
+
+  private discardUseCase(): DiscardChangesUseCase {
+    return new DiscardChangesUseCase(
+      this.members, this.audit, this.repositories, this.operations, this.runner, this.store, this.reconciler(), this.flusher,
+    );
+  }
+
+  /** Discards every uncommitted change, as reviewed right before. */
+  async discardEverything() {
+    const previewed = await new PreviewDiscardUseCase(
+      this.members, this.audit, this.repositories, this.runner, this.flusher,
     ).execute({ actorId: ACTOR_ID, projectId: this.projectId });
+    if (!previewed.success) throw previewed.error;
+    const { changes, fingerprint } = previewed.value;
+    const paths = changes.map((change) => change.path);
+    return this.discardUseCase().execute({ actorId: ACTOR_ID, projectId: this.projectId, paths, fingerprint });
+  }
+
+  /** Has the worker claim the operation that was left running, and finish it. Returns how it ended. */
+  async pickUp(): Promise<string> {
+    const operation = await this.operations.findActiveOperation(this.projectId);
+    if (operation === null) return 'nothing was left running';
+    if (operation.kind === 'PULL') return this.runPull(operation.id);
+    if (operation.kind === 'BRANCH_SWITCH') return this.runSwitch(operation.id, operation.branch ?? '');
+    const handle = createResumedActionHandler(operation.kind === 'DISCARD' ? this.discardUseCase() : this.undoUseCase());
+    const outcome = await handle(operation);
+    if (outcome.kind === 'succeeded') await this.operations.transition(operation.id, 'SUCCEEDED');
+    if (outcome.kind === 'failed') await this.operations.transition(operation.id, 'FAILED', outcome);
+    return outcome.kind;
   }
 
   /** The files still waiting for a choice. */

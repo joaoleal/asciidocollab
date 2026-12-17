@@ -9,7 +9,7 @@ import { GitOperationRepository } from '../../ports/git/git-operation-repository
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { CollaborativeWritebackFlusher } from '../../ports/storage/collaborative-writeback-flusher';
-import { ConflictStageStore } from '../../ports/git/conflict-stage-store';
+import { ConflictStageStore, ConflictUndoSnapshot } from '../../ports/git/conflict-stage-store';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { Logger } from '../../ports/observability/logger';
 import { GitSyncStatus } from '../../types/git-sync-status';
@@ -17,11 +17,15 @@ import { DomainError } from '../../errors/domain-error';
 import { RepositoryNotConnectedError } from '../../errors/git/repository-not-connected';
 import { ChangedSinceOperationError } from '../../errors/git/changed-since-operation';
 import { ChangesNotSettledError } from '../../errors/git/changes-not-settled';
+import { GitCommandFailedError } from '../../errors/git/git-command-failed';
+import { LandingUnfinishedError } from '../../errors/git/landing-unfinished';
 import { NothingToUndoError } from '../../errors/git/nothing-to-undo';
 import { requireGitRole } from './git-role-guard';
 import { deriveSyncStatus } from './derive-sync-status';
-import { FileChangeReconciler } from './pull-changes';
-import { GitReconcileAnomaly, anomalyAuditMetadata } from './git-change-reconciler';
+import { FileChangeReconciler, ResumeOperationInput } from './pull-changes';
+import { landCompletely } from './land-completely';
+import { buildGitDriftSummary } from '../../types/git-drift-summary';
+import { GitReconcileAnomaly, LandingOptions, anomalyAuditMetadata } from './git-change-reconciler';
 import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_PULL_UNDONE } from '../../audit-actions';
 import { Result } from '../../types/result';
@@ -83,8 +87,8 @@ const UNDO_LOOKBACK = 10;
  * - **A clean pull or branch switch that already `SUCCEEDED`**, with no operation currently active
  *   for the project — the pre-operation snapshot every pull/switch records (clean or conflicted) is
  *   still retained, so it can still be undone. The operation itself stays `SUCCEEDED` (already
- *   terminal); only the project's working tree/docs (and, for a switch, the link's `currentBranch`)
- *   and the audit trail record the undo. No new operation row is created for this.
+ *   terminal). The undo is an `UNDO_PULL` operation of its own from before the first file changes until
+ *   everything has arrived in the project, which stays locked as long.
  *
  * Neither may cost anybody work done since. A succeeded operation is undone only while the project is
  * exactly as the operation left it: every pending edit of an open document is landed first (or the undo
@@ -95,10 +99,10 @@ const UNDO_LOOKBACK = 10;
  * always works, because what was edited while it was open is carried over.
  *
  * Runs SYNC (over the internal git RPC), not through the worker's poll/claim queue — the same
- * seam `CompleteMergeUseCase` uses. All-or-nothing: the working-tree reset is atomic and
- * runs first, so any later failure (reconciling, refreshing the row) still leaves the tree at the
- * safe pre-operation state; the pre-operation snapshot is only cleared once every step before it has
- * succeeded, so a failure leaves it in place for a retry.
+ * seam `CompleteMergeUseCase` uses. Once files have been touched there is no failing any more: when
+ * something goes wrong the `UNDO_PULL` operation stays `RUNNING`, and the git worker picks it up and
+ * finishes it ({@link UndoPullUseCase.resume}). The pre-operation snapshot is only cleared once every
+ * step before it has succeeded, so it is there for that.
  */
 export class UndoPullUseCase {
   /**
@@ -139,7 +143,8 @@ export class UndoPullUseCase {
    *   `AWAITING_CONFLICT` pull/switch this undoes, {@link ChangedSinceOperationError} when work done since
    *   would be lost or the named operation is no longer the latest, {@link ChangesNotSettledError} when
    *   pending edits could not be landed first, or a {@link GitCommandFailedError} when restoring
-   *   the snapshot or reverting the change-set fails.
+   *   the snapshot fails. A {@link LandingUnfinishedError} means that git is back at the state before and
+   *   that the rest follows without anybody doing anything.
    */
   async execute(input: UndoPullInput): Promise<Result<UndoPullResult, DomainError>> {
     const roleCheck = await requireGitRole(
@@ -215,10 +220,13 @@ export class UndoPullUseCase {
       return restored;
     }
 
-    const reverted = await this.reconciler.apply(input.projectId, restored.value.changes, 'undo');
+    const reverted = await landCompletely(input.projectId, this.logger, () =>
+      this.reconciler.apply(input.projectId, restored.value.changes, 'undo', { resumed: true }),
+    );
     if (!reverted.success) {
+      // Abandoning again reports the same changes, so it can be repeated from here.
       await this.gitOperationRepo.transition(operationId, 'AWAITING_CONFLICT');
-      return reverted;
+      return { success: false, error: new GitCommandFailedError('The files could not be restored everywhere. Try again.') };
     }
 
     // Undoing a conflicted BRANCH_SWITCH returns `HEAD` to the SOURCE branch (the restore checked it
@@ -248,8 +256,7 @@ export class UndoPullUseCase {
    * A snapshot READ FAILURE on a `SUCCEEDED` candidate is SURFACED (not swallowed as "absent"), so an
    * unreadable blob store is reported rather than silently downgraded to "nothing to undo".
    *
-   * The chosen operation itself is left exactly as it was (already terminal); no new operation row is
-   * created. Like Case A, `restoreToSnapshot` reports the branch `HEAD` ends on, and this walks the
+   * The chosen operation itself is left exactly as it was (already terminal). Like Case A, `restoreToSnapshot` reports the branch `HEAD` ends on, and this walks the
    * link's `currentBranch` back to it (a no-op for a pull, the source branch for a clean switch)
    * BEFORE `refreshRowAfterUndo`, so the behind/ahead recompute runs against the corrected branch.
    */
@@ -259,28 +266,12 @@ export class UndoPullUseCase {
       return { success: false, error: new RepositoryNotConnectedError() };
     }
 
-    const recentOperations = await this.gitOperationRepo.findRecentByKinds(
-      input.projectId,
-      UNDOABLE_AWAITING_CONFLICT_KINDS,
-      UNDO_LOOKBACK,
-    );
-
-    // The newest op that SUCCEEDED and still has a retained snapshot. Non-SUCCEEDED ops are scanned
-    // past (a failed pull/switch is no undo point), matching the sweeper's keep-selection exactly. A
-    // read FAILURE surfaces immediately; a CONFIRMED-absent snapshot (already cleared) skips to older.
-    let operation: GitOperation | null = null;
-    for (const candidate of recentOperations) {
-      if (candidate.state !== 'SUCCEEDED') continue;
-      const snapshot = await this.conflictStageStore.readSnapshot(candidate.id);
-      if (!snapshot.success) return snapshot;
-      if (snapshot.value !== null) {
-        operation = candidate;
-        break;
-      }
-    }
-    if (operation === null) {
+    const undoable = await this.findUndoable(input.projectId);
+    if (!undoable.success) return undoable;
+    if (undoable.value === null) {
       return { success: false, error: new NothingToUndoError() };
     }
+    const { operation } = undoable.value;
     if (meansAnotherOperation(input, operation.id)) {
       return { success: false, error: ChangedSinceOperationError.because('newer_operation') };
     }
@@ -288,31 +279,110 @@ export class UndoPullUseCase {
     const flushed = await this.writebackFlusher.flushPendingWritebacks(input.projectId, { forRunningGitAction: true });
     if (!flushed.success) return { success: false, error: new ChangesNotSettledError() };
 
+    const { id: undoId } = await this.gitOperationRepo.begin({
+      projectId: input.projectId,
+      kind: 'UNDO_PULL',
+      triggeredByUserId: input.actorId,
+    });
+    const undone = await this.takeBack(input, operation, gitRepository, {});
+    if (!undone.success) {
+      if (undone.error instanceof LandingUnfinishedError) return undone;
+      // Refused or failed before anything was touched.
+      await (undone.error instanceof ChangedSinceOperationError
+        ? this.gitOperationRepo.transition(undoId, 'ABORTED')
+        : this.gitOperationRepo.transition(undoId, 'FAILED', { errorCode: undone.error.name }));
+      return undone;
+    }
+    const { anomalies, ...result } = undone.value;
+    const driftSummary = buildGitDriftSummary(anomalies);
+    await this.gitOperationRepo.transition(undoId, 'SUCCEEDED', driftSummary ? { driftSummary } : undefined);
+    // Last, because until the undo is over its snapshot is what tells how to finish it.
+    await this.conflictStageStore.clear(operation.id);
+    return { success: true, value: result };
+  }
+
+  /**
+   * Finishes an undo of a completed operation that was cut short.
+   *
+   * @param input - The `UNDO_PULL` operation to pick up.
+   * @returns What was undone; a {@link LandingUnfinishedError} when the project is still half changed, or
+   *   a {@link GitCommandFailedError} when the undo had not begun.
+   */
+  async resume(
+    input: ResumeOperationInput,
+  ): Promise<Result<UndoPullResult & { readonly anomalies: readonly GitReconcileAnomaly[] }, DomainError>> {
+    const gitRepository = await this.gitRepositoryRepo.findByProjectId(input.projectId);
+    if (gitRepository === null) return { success: false, error: new RepositoryNotConnectedError() };
+    const undoable = await this.findUndoable(input.projectId);
+    if (!undoable.success) return { success: false, error: new LandingUnfinishedError() };
+    if (undoable.value === null || undoable.value.snapshot.undoing !== true) {
+      return { success: false, error: new GitCommandFailedError('The undo was interrupted, and nothing was undone.') };
+    }
+    const { operation } = undoable.value;
+    const undone = await this.takeBack(input, operation, gitRepository, {
+      resumed: true,
+      settleForLess: input.settleForLess,
+    });
+    if (undone.success) await this.conflictStageStore.clear(operation.id);
+    return undone;
+  }
+
+  /**
+   * The newest pull or switch that succeeded and still has a retained snapshot. Others are scanned past
+   * (a failed one is no undo point), matching the sweeper's keep-selection exactly. A read failure
+   * surfaces immediately; a confirmed-absent snapshot (already cleared) skips to the next older one.
+   */
+  private async findUndoable(
+    projectId: ProjectId,
+  ): Promise<Result<{ operation: GitOperation; snapshot: ConflictUndoSnapshot } | null, DomainError>> {
+    const recentOperations = await this.gitOperationRepo.findRecentByKinds(
+      projectId,
+      UNDOABLE_AWAITING_CONFLICT_KINDS,
+      UNDO_LOOKBACK,
+    );
+    for (const operation of recentOperations) {
+      if (operation.state !== 'SUCCEEDED') continue;
+      const snapshot = await this.conflictStageStore.readSnapshot(operation.id);
+      if (!snapshot.success) return snapshot;
+      if (snapshot.value !== null) return { success: true, value: { operation, snapshot: snapshot.value } };
+    }
+    return { success: true, value: null };
+  }
+
+  /** Restores the state before `operation` in git, then everywhere else. Safe to run again at any point. */
+  private async takeBack(
+    input: { readonly actorId: UserId; readonly projectId: ProjectId; readonly context?: RequestContext },
+    operation: GitOperation,
+    gitRepository: GitRepository,
+    options: LandingOptions,
+  ): Promise<Result<UndoPullResult & { readonly anomalies: readonly GitReconcileAnomaly[] }, DomainError>> {
     const restored = await this.commandRunner.restoreToSnapshot(input.projectId, {
       operationId: operation.id,
       landed: true,
     });
     if (!restored.success) return restored;
 
-    const reverted = await this.reconciler.apply(input.projectId, restored.value.changes, 'undo');
+    const reverted = await landCompletely(input.projectId, this.logger, async () => {
+      const applied = await this.reconciler.apply(input.projectId, restored.value.changes, 'undo', options);
+      if (!applied.success) return applied;
+      // Undoing a cleanly-succeeded BRANCH_SWITCH returns `HEAD` to the SOURCE branch (the restore
+      // checked it back out), so the link's `currentBranch` must follow — otherwise it would keep
+      // pointing at the target branch the switch advanced to. For a clean pull the restored branch
+      // equals the existing `currentBranch`, so this is a no-op. Done BEFORE `refreshRowAfterUndo` so
+      // its behind/ahead recompute runs against the corrected branch, mirroring Case A.
+      const restoredRepository = this.withCurrentBranch(gitRepository, restored.value.branch);
+      await this.refreshRowAfterUndo(restoredRepository, input.projectId);
+      return applied;
+    });
     if (!reverted.success) return reverted;
 
-    // Undoing a cleanly-succeeded BRANCH_SWITCH returns `HEAD` to the SOURCE branch (the restore
-    // checked it back out), so the link's `currentBranch` must follow — otherwise it would keep
-    // pointing at the target branch the switch advanced to. For a clean pull the restored branch
-    // equals the existing `currentBranch`, so this is a no-op. Done BEFORE `refreshRowAfterUndo` so
-    // its behind/ahead recompute runs against the corrected branch, mirroring Case A.
-    const restoredRepository = this.withCurrentBranch(gitRepository, restored.value.branch);
-    await this.refreshRowAfterUndo(restoredRepository, input.projectId);
-    await this.conflictStageStore.clear(operation.id);
-
-    await this.audit(input, operation.id, 'succeeded_pull', operation.kind, reverted.value.anomalies);
-
-    return { success: true, value: { operationId: operation.id, headCommit: restored.value.headCommit } };
+    const { anomalies } = reverted.value;
+    await this.audit(input, operation.id, 'succeeded_pull', operation.kind, anomalies);
+    return { success: true, value: { operationId: operation.id, headCommit: restored.value.headCommit, anomalies } };
   }
 
   private async audit(
-    input: UndoPullInput,
+    input: { readonly actorId: UserId; readonly projectId: ProjectId; readonly context?: RequestContext },
     operationId: GitOperationId,
     undoCase: string,
     kind: GitOperationKind,

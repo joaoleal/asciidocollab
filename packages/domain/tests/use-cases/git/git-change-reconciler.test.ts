@@ -1130,3 +1130,124 @@ describe('GitChangeReconciler', () => {
     });
   });
 });
+
+/** Makes the `count`-th write of any kind fail, and every one after it, as a database that went away. */
+function failAfter(h: Harness, count: number): () => void {
+  let left = count;
+  let isAway = true;
+  const refuse = (): void => {
+    if (isAway && left === 0) throw new Error('the database is away');
+    left -= 1;
+  };
+  const { fileNodeRepo, documentRepo, assetRepo, fileStore, writer } = h;
+  const originals = {
+    node: InMemoryFileNodeRepository.prototype.save.bind(fileNodeRepo),
+    document: InMemoryDocumentRepository.prototype.save.bind(documentRepo),
+    asset: InMemoryAssetRepository.prototype.save.bind(assetRepo),
+    write: InMemoryProjectFileStore.prototype.write.bind(fileStore),
+    remove: InMemoryFileNodeRepository.prototype.delete.bind(fileNodeRepo),
+    replace: InMemoryCollaborativeContentWriter.prototype.replaceContent.bind(writer),
+  };
+  jest.spyOn(fileNodeRepo, 'save').mockImplementation(async (node) => (refuse(), originals.node(node)));
+  jest.spyOn(documentRepo, 'save').mockImplementation(async (document) => (refuse(), originals.document(document)));
+  jest.spyOn(assetRepo, 'save').mockImplementation(async (asset) => (refuse(), originals.asset(asset)));
+  jest.spyOn(fileStore, 'write').mockImplementation(async (...call) => (refuse(), originals.write(...call)));
+  jest.spyOn(fileNodeRepo, 'delete').mockImplementation(async (id) => (refuse(), originals.remove(id)));
+  jest.spyOn(writer, 'replaceContent').mockImplementation(async (...call) => (refuse(), originals.replace(...call)));
+  return () => {
+    isAway = false;
+  };
+}
+
+describe('GitChangeReconciler — landing what an earlier run left', () => {
+  const CHANGES: readonly GitMergeFileChange[] = [
+    added('chapters/new.adoc', 'new\n'),
+    modified('kept.adoc', 'theirs\n'),
+    { type: 'added', path: 'logo.png', content: Buffer.from([1]), mimeType: 'image/png' },
+    renamed('from.adoc', 'to.adoc', 'moved\n'),
+    removed('gone.adoc'),
+  ];
+
+  it('ends the same, whatever it was that failed, and has nothing to report about it', async () => {
+    let failed = true;
+    for (let steps = 0; failed; steps += 1) {
+      const h = await makeHarness();
+      for (const path of ['kept.adoc', 'from.adoc', 'gone.adoc']) await seedDocument(h, path, 'mine\n');
+      const recover = failAfter(h, steps);
+      failed = await h.reconciler.apply(PROJECT_ID, CHANGES).then(
+        (result) => !result.success,
+        () => true,
+      );
+      recover();
+
+      const result = await h.reconciler.apply(PROJECT_ID, CHANGES, 'pull', { resumed: true });
+
+      expect([steps, result]).toMatchObject([steps, { success: true, value: { anomalies: [] } }]);
+      const nodes = await h.fileNodeRepo.findByProjectId(PROJECT_ID);
+      const files = nodes.filter((node) => node.type.value === 'file');
+      expect(files.map((node) => node.path.value).toSorted()).toEqual([
+        '/chapters/new.adoc',
+        '/kept.adoc',
+        '/logo.png',
+        '/to.adoc',
+      ]);
+      for (const node of files) {
+        const isDocument = (await h.documentRepo.findByFileNodeId(node.id)) !== null;
+        const isAsset = (await h.assetRepo.findById(node.id)) !== null;
+        expect([steps, node.path.value, isDocument, isAsset]).toEqual([
+          steps,
+          node.path.value,
+          node.path.value !== '/logo.png',
+          node.path.value === '/logo.png',
+        ]);
+      }
+    }
+  });
+
+  it('reports a change that still can not be delivered and lands the rest when it has to finish', async () => {
+    const h = await makeHarness();
+    const { document } = await seedDocument(h, 'stuck.adoc', 'mine\n');
+    await seedDocument(h, 'fine.adoc', 'mine\n');
+    const replaceContent = h.writer.replaceContent.bind(h.writer);
+    jest.spyOn(h.writer, 'replaceContent').mockImplementation(async (projectId, yjsStateId, ...content) => {
+      if (yjsStateId.equals(document.yjsStateId)) throw new Error('refused');
+      return replaceContent(projectId, yjsStateId, ...content);
+    });
+    const changes = [modified('stuck.adoc', 'theirs\n'), modified('fine.adoc', 'theirs\n')];
+
+    const result = await h.reconciler.apply(PROJECT_ID, changes, 'pull', { resumed: true, settleForLess: true });
+
+    expect(result).toMatchObject({
+      success: true,
+      value: {
+        changedPaths: ['fine.adoc'],
+        anomalies: [{ path: 'stuck.adoc', kind: 'content_not_delivered', applied: false }],
+      },
+    });
+  });
+});
+
+describe('GitChangeReconciler — a name the project can not represent', () => {
+  it('leaves that file out, says so, and lands everything else', async () => {
+    const h = await makeHarness();
+    await seedDocument(h, 'plain.adoc', 'text\n');
+
+    const result = await h.reconciler.apply(PROJECT_ID, [
+      { type: 'added', path: 'images/logo@2x.png', content: Buffer.from([1]), mimeType: 'image/png' },
+      renamed('plain.adoc', 'what+else.adoc', 'text\n'),
+      added('after.adoc', 'text\n'),
+    ]);
+
+    expect(result).toMatchObject({
+      success: true,
+      value: {
+        anomalies: [
+          { path: 'images/logo@2x.png', kind: 'content_dropped_unsupported_name', applied: false },
+          { path: 'what+else.adoc', kind: 'content_dropped_unsupported_name', applied: false },
+        ],
+      },
+    });
+    const nodes = await h.fileNodeRepo.findByProjectId(PROJECT_ID);
+    expect(nodes.filter((node) => node.type.value === 'file').map((node) => node.path.value)).toEqual(['/after.adoc']);
+  });
+});

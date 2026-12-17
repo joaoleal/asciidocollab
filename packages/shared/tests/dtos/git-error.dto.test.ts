@@ -30,6 +30,7 @@ describe('git error codes', () => {
       'changes_not_settled',
       'changed_since_operation',
       'conflicts_reopened',
+      'landing_unfinished',
     ]);
   });
 

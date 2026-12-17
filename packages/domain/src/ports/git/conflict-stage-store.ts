@@ -67,6 +67,15 @@ export interface ConflictUndoSnapshot {
    * the previous one was cut short and the tree has to be put back first.
    */
   readonly inProgress?: boolean;
+  /**
+   * The content of a result that was taken back again although part of it may have reached the project's
+   * file tree and documents. Kept until the operation runs again, so that those can be put right.
+   */
+  readonly takenBackTree?: string;
+  /** True once undoing the completed operation has begun; an undo that was cut short is then finished. */
+  readonly undoing?: boolean;
+  /** The files a discard is putting back, which must not come back as staged either. */
+  readonly discardedPaths?: readonly string[];
 }
 
 /**

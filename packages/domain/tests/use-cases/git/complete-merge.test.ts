@@ -2,6 +2,7 @@ import { CompleteMergeUseCase } from '../../../src/use-cases/git/complete-merge'
 import { InsufficientRoleError } from '../../../src/errors/git/insufficient-role';
 import { NoConflictInProgressError } from '../../../src/errors/git/no-conflict-in-progress';
 import { UnresolvedConflictsError } from '../../../src/errors/git/unresolved-conflicts';
+import { LandingUnfinishedError } from '../../../src/errors/git/landing-unfinished';
 import { GitCommandFailedError } from '../../../src/errors/git/git-command-failed';
 import { ConflictsReopenedError } from '../../../src/errors/git/conflicts-reopened';
 import { ChangesNotSettledError } from '../../../src/errors/git/changes-not-settled';
@@ -379,7 +380,7 @@ describe('CompleteMergeUseCase', () => {
     expect(operation?.state).toBe('AWAITING_CONFLICT');
   });
 
-  test('a reconciler failure reverts to AWAITING_CONFLICT and the repository row is not refreshed', async () => {
+  test('a reconciler failure leaves the operation running, for the worker to finish what git has done', async () => {
     const harness = await buildHarness();
     harness.commandRunner.seedResolveMerge(PROJECT_ID, RESOLVED_OUTCOME);
     harness.reconciler.apply.mockResolvedValue({
@@ -390,9 +391,9 @@ describe('CompleteMergeUseCase', () => {
     const result = await harness.useCase.execute(completeInput());
 
     expect(result.success).toBe(false);
-    if (!result.success) expect(result.error).toBeInstanceOf(GitCommandFailedError);
+    if (!result.success) expect(result.error).toBeInstanceOf(LandingUnfinishedError);
     const operation = await harness.gitOperationRepo.findById(harness.operationId);
-    expect(operation?.state).toBe('AWAITING_CONFLICT');
+    expect(operation?.state).toBe('RUNNING');
     const saved = await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID);
     expect(saved?.syncStatus).toBe('CONFLICTED');
   });

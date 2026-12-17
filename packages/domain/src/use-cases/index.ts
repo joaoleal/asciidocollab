@@ -55,13 +55,14 @@ export type { CommitChangesInput, CommitChangesResult } from './git/commit-chang
 export { PushChangesUseCase } from './git/push-changes';
 export type { PushChangesInput, PushChangesResult } from './git/push-changes';
 export { PullChangesUseCase } from './git/pull-changes';
-export type { PullChangesInput, PullChangesResult, FileChangeReconciler } from './git/pull-changes';
+export type { PullChangesInput, PullChangesResult, FileChangeReconciler, ResumeOperationInput } from './git/pull-changes';
 export { SwitchBranchUseCase } from './git/switch-branch';
 export type { SwitchBranchInput, SwitchBranchResult } from './git/switch-branch';
 export { GitChangeReconciler, anomalyAuditMetadata } from './git/git-change-reconciler';
 export type {
   GitChangeReconcileResult,
   GitLandingOperation,
+  LandingOptions,
   GitReconcileAnomaly,
   GitReconcileAnomalyKind,
 } from './git/git-change-reconciler';

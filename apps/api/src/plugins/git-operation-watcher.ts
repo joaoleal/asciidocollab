@@ -2,8 +2,13 @@ import fp from 'fastify-plugin';
 import type { FastifyInstance } from 'fastify';
 import type { GitOperation, GitOperationId, GitOperationKind, ProjectId } from '@asciidocollab/domain';
 
-/** The queued operations that rewrite project files. */
-const TREE_CHANGING_KINDS: ReadonlySet<GitOperationKind> = new Set<GitOperationKind>(['PULL', 'BRANCH_SWITCH']);
+/** The operations that rewrite project files and that the git worker finishes on its own. */
+const TREE_CHANGING_KINDS: ReadonlySet<GitOperationKind> = new Set<GitOperationKind>([
+  'PULL',
+  'BRANCH_SWITCH',
+  'DISCARD',
+  'UNDO_PULL',
+]);
 
 /** How often an operation's row is read while it is expected to finish soon. */
 export const WATCH_INTERVAL_MS = 1000;

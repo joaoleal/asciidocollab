@@ -41,6 +41,7 @@ export { ReviewOperationInvalidError } from './review/review-operation-invalid';
 export { ReviewCountConflictError } from './review/review-count-conflict';
 export { GitOperationInProgressError } from './git/git-operation-in-progress';
 export { GitCommandFailedError } from './git/git-command-failed';
+export { LandingUnfinishedError } from './git/landing-unfinished';
 export { CommitHookRejectedError } from './git/commit-hook-rejected';
 export { IllegalGitOperationTransitionError } from './git/illegal-git-operation-transition';
 export { InsufficientRoleError } from './git/insufficient-role';

@@ -1,3 +1,5 @@
+import { LandingUnfinishedError } from '../../../src/errors/git/landing-unfinished';
+import { GitOperationId } from '../../../src/value-objects/ids/git-operation-id';
 import { DiscardChangesUseCase } from '../../../src/use-cases/git/discard-changes';
 import { PreviewDiscardUseCase } from '../../../src/use-cases/git/preview-discard';
 import { AUDIT_GIT_CHANGES_DISCARDED } from '../../../src/audit-actions';
@@ -21,6 +23,7 @@ import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-p
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
 import { InMemoryGitRepositoryRepository } from '../../ports/project/in-memory-git-repository.repository';
 import { InMemoryGitCommandRunner } from '../../ports/git/in-memory-git-command-runner';
+import { InMemoryConflictStageStore } from '../../ports/git/in-memory-conflict-stage-store';
 import { InMemoryGitOperationRepository } from '../../ports/git/in-memory-git-operation-repository';
 import { InMemoryCollaborativeWritebackFlusher } from '../../ports/storage/in-memory-collaborative-writeback-flusher';
 
@@ -58,6 +61,7 @@ interface Harness {
   commandRunner: InMemoryGitCommandRunner;
   gitOperationRepo: InMemoryGitOperationRepository;
   auditRepo: InMemoryAuditLogRepository;
+  conflictStageStore: InMemoryConflictStageStore;
   reconciler: FileChangeReconciler & { apply: jest.Mock };
 }
 
@@ -75,6 +79,7 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
   const commandRunner = new InMemoryGitCommandRunner();
   const gitOperationRepo = new InMemoryGitOperationRepository();
   const reconciler = makeReconciler();
+  const conflictStageStore = new InMemoryConflictStageStore();
   const flusher = new InMemoryCollaborativeWritebackFlusher();
   seedPending(commandRunner, [EDITED]);
   commandRunner.seedHeadCommit(PROJECT_ID, COMMIT);
@@ -99,12 +104,13 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
     gitRepositoryRepo,
     gitOperationRepo,
     commandRunner,
+    conflictStageStore,
     reconciler,
     flusher,
   );
   const preview = new PreviewDiscardUseCase(memberRepo, auditRepo, gitRepositoryRepo, commandRunner, flusher);
 
-  return { useCase, preview, flusher, commandRunner, gitOperationRepo, auditRepo, reconciler };
+  return { useCase, preview, flusher, commandRunner, conflictStageStore, gitOperationRepo, auditRepo, reconciler };
 }
 
 /** Replaces the project's pending changes, as git would report them. */
@@ -177,6 +183,7 @@ describe('DiscardChangesUseCase', () => {
 
     expect(harness.commandRunner.discardChangesCalls).toHaveLength(1);
     expect(harness.commandRunner.discardChangesCalls[0].input).toEqual({
+      operationId: expect.any(GitOperationId),
       paths: [DISCARD_PATH],
       fromCommit: undefined,
     });
@@ -191,6 +198,7 @@ describe('DiscardChangesUseCase', () => {
 
     expect(harness.commandRunner.discardChangesCalls).toHaveLength(1);
     expect(harness.commandRunner.discardChangesCalls[0].input).toEqual({
+      operationId: expect.any(GitOperationId),
       paths: [DISCARD_PATH],
       fromCommit: commit,
     });
@@ -524,5 +532,58 @@ describe('PreviewDiscardUseCase', () => {
     const result = await harness.preview.execute(input);
 
     expect(result.success ? null : result.error).toBeInstanceOf(GitCommandFailedError);
+  });
+});
+
+describe('DiscardChangesUseCase — once files have been touched', () => {
+  test('a discard that does not reach the whole project stays running, and is finished from there', async () => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedDiscardChanges(PROJECT_ID, CHANGE_SET);
+    harness.reconciler.apply.mockRejectedValueOnce(new Error('the database is away'));
+
+    const result = await harness.useCase.execute(await reviewed(harness));
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(LandingUnfinishedError);
+    const operation = await harness.gitOperationRepo.findActiveOperation(PROJECT_ID);
+    if (operation === null) throw new Error('expected the discard to be running still');
+    expect(operation).toMatchObject({ kind: 'DISCARD', state: 'RUNNING' });
+    expect(harness.commandRunner.discardChangesCalls[0].input.operationId).toEqual(operation.id);
+
+    harness.commandRunner.seedInterrupted(PROJECT_ID, {
+      success: true,
+      value: { status: 'finished', headCommit: COMMIT, changes: CHANGE_SET },
+    });
+    expect(
+      await harness.useCase.resume({ actorId: ACTOR_ID, projectId: PROJECT_ID, operationId: operation.id }),
+    ).toMatchObject({ success: true, value: { restoredPaths: RESTORED_PATHS } });
+    expect(harness.reconciler.apply).toHaveBeenLastCalledWith(PROJECT_ID, CHANGE_SET, 'discard', {
+      resumed: true,
+      settleForLess: undefined,
+    });
+    expect(harness.conflictStageStore.clearedOperationIds).toContainEqual(operation.id);
+  });
+
+  test('an interrupted discard that was taken back is landed as such and reported as not done', async () => {
+    const harness = await buildHarness();
+    const operation = await harness.gitOperationRepo.begin({ projectId: PROJECT_ID, kind: 'DISCARD', triggeredByUserId: ACTOR_ID });
+    harness.commandRunner.seedInterrupted(PROJECT_ID, { success: true, value: { status: 'taken_back', changes: CHANGE_SET } });
+
+    const result = await harness.useCase.resume({ actorId: ACTOR_ID, projectId: PROJECT_ID, operationId: operation.id });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).not.toBeInstanceOf(LandingUnfinishedError);
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, CHANGE_SET, 'undo', expect.anything());
+  });
+
+  test('ends in a state that lets the next action start, whether it worked or git refused', async () => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedDiscardChanges(PROJECT_ID, CHANGE_SET);
+    await harness.useCase.execute(await reviewed(harness));
+    expect(await harness.gitOperationRepo.findMostRecentByKind(PROJECT_ID, 'DISCARD')).toMatchObject({ state: 'SUCCEEDED' });
+
+    harness.commandRunner.seedDiscardChangesFailure(PROJECT_ID, new GitCommandFailedError('index locked'));
+    await harness.useCase.execute(await reviewed(harness));
+    expect(await harness.gitOperationRepo.findActiveOperation(PROJECT_ID)).toBeNull();
   });
 });

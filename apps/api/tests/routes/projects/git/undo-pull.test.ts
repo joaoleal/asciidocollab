@@ -31,6 +31,7 @@ function buildHarness(options: HarnessOptions = {}) {
   });
   const auditSave = jest.fn();
   const emit = jest.fn();
+  const watchActive = jest.fn(async () => undefined);
 
   const app = Fastify();
   app.setErrorHandler(errorHandler);
@@ -46,13 +47,14 @@ function buildHarness(options: HarnessOptions = {}) {
     } as never);
     app.decorate('contentWrites', { settled: settledWrites });
     app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
+    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive });
     app.decorate('stores', { gitWorkerClient: { undoPull } } as never);
     await app.register(gitUndoPullRoutes);
     await app.ready();
     return app;
   };
 
-  return { build, undoPull, auditSave, emit };
+  return { build, undoPull, auditSave, emit, watchActive };
 }
 
 function postUndo(app: FastifyInstance, projectId: string, payload: Record<string, unknown> = {}) {
@@ -88,6 +90,19 @@ describe('POST /projects/:projectId/git/undo-pull', () => {
     expect(refused.emit).not.toHaveBeenCalled();
     await landedApp.close();
     await refusedApp.close();
+  });
+
+  it('announces the end of one the worker still has to finish, instead of calling it done', async () => {
+    const { build, emit, watchActive } = buildHarness({ clientResult: { ok: false, error: 'LandingUnfinishedError' } });
+    const app = await build();
+
+    const response = await postUndo(app, PROJECT_ID);
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error.code).toBe('landing_unfinished');
+    expect(watchActive).toHaveBeenCalledWith(expect.objectContaining({ value: PROJECT_ID }));
+    expect(emit).not.toHaveBeenCalled();
+    await app.close();
   });
 
   it('answers 403 for a non-editor and never calls the worker client (denial path)', async () => {

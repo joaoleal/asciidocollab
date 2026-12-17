@@ -79,6 +79,7 @@ export type {
   GitRestoreToSnapshotInput,
   GitResolveSwitchInput,
   GitFinishedOperation,
+  GitInterruptedOperation,
   GitRestoreOutcome,
   GitLogEntry,
   GitLogOptions,

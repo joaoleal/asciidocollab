@@ -68,6 +68,16 @@ describe('git operation watcher', () => {
     await app.close();
   });
 
+  it.each<GitOperationKind>(['DISCARD', 'UNDO_PULL'])('announces the end of a %s the worker had to finish', async (kind) => {
+    const { app, findById, findActiveOperation, received } = await build();
+    findActiveOperation.mockResolvedValue(operationIn('RUNNING', kind));
+    await app.gitOperationWatcher.watchActive(PROJECT_ID);
+    findById.mockResolvedValue(operationIn('SUCCEEDED', kind));
+    await jest.advanceTimersByTimeAsync(WATCH_INTERVAL_MS * 2);
+    expect(received).toEqual(['tree-changed']);
+    await app.close();
+  });
+
   it('picks up an operation already running when a client connects, without watching it twice', async () => {
     const { app, findById, findActiveOperation, received } = await build();
     findActiveOperation.mockResolvedValue(operationIn('RUNNING', 'BRANCH_SWITCH'));

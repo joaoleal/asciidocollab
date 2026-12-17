@@ -53,7 +53,7 @@ import {
   type GitRestoreOutcome,
   type GitRestoreToSnapshotInput,
   type GitResolveSwitchInput,
-  type GitFinishedOperation,
+  type GitInterruptedOperation,
   type GitOperationId,
   type ChangedSinceOperationError,
   type GitStatusOptions,
@@ -149,7 +149,14 @@ export class RealGitCommandRunner implements GitCommandRunner {
     this.stagingOps = new StagingOps(storageRoot, lfsThresholdBytes);
     this.mergeConflictOps = new MergeConflictOps(storageRoot, conflictStageStore);
     this.branchOps = new BranchOps(storageRoot);
-    this.localReadOps = new LocalReadOps(storageRoot, allowedHosts, resolveHost, loopbackExemptHosts, egressGuard);
+    this.localReadOps = new LocalReadOps(
+      storageRoot,
+      allowedHosts,
+      resolveHost,
+      loopbackExemptHosts,
+      egressGuard,
+      conflictStageStore,
+    );
     this.fileDiffReads = new FileDiffReads(storageRoot);
   }
 
@@ -522,13 +529,13 @@ export class RealGitCommandRunner implements GitCommandRunner {
    *
    * @param projectId - The project the operation belongs to.
    * @param operationId - The operation about to run.
-   * @returns The finished operation, or null when it has to run; a `GitCommandFailedError` when the
+   * @returns What became of it, or null when there is nothing to pick up; a `GitCommandFailedError` when the
    *   project could not be brought into either state.
    */
   async finishInterrupted(
     projectId: ProjectId,
     operationId: GitOperationId,
-  ): Promise<Result<GitFinishedOperation | null, GitCommandFailedError>> {
+  ): Promise<Result<GitInterruptedOperation | null, GitCommandFailedError>> {
     return this.mergeConflictOps.finishInterrupted(projectId, operationId);
   }
 

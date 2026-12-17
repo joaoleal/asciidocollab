@@ -523,6 +523,7 @@ describe('describeDiscardFailure', () => {
     ['git_operation_in_progress', 'restore', 'Another git operation is still running, so nothing was restored. Press Restore again when it finishes.'],
     ['changes_not_settled', 'discard', 'Recent changes are still being saved, so nothing was discarded. Press Discard again in a moment.'],
     ['changes_not_settled', 'restore', 'Recent changes are still being saved, so nothing was restored. Press Restore again in a moment.'],
+    ['landing_unfinished', 'discard', 'Git is done, but not every file here shows it yet. The rest follows by itself in a moment; until then the project is locked.'],
     ['some_unmapped_code', 'discard', "Couldn't discard the changes."],
     ['some_unmapped_code', 'restore', "Couldn't restore the file."],
   ] as const)('maps %s (%s) to %s', (code, mode, expectedMessage) => {

@@ -3,11 +3,12 @@ import path from 'node:path';
 import {
   ChangedSinceOperationError,
   GitCommandFailedError,
+  LandingUnfinishedError,
   type ConflictStageStore,
   type ConflictUndoSnapshot,
   type GitCheckoutInput,
   type GitCheckoutOutcome,
-  type GitFinishedOperation,
+  type GitInterruptedOperation,
   type GitMergeInput,
   type GitMergeOutcome,
   type GitOperationId,
@@ -31,8 +32,10 @@ import {
   priorStateOf,
   resumeInterrupted,
   rollBack,
+  takeResultBack,
   type FinishedOperation,
   type IncomingSide,
+  type InterruptedOperation,
   type OperationContext,
 } from './operation-landing.js';
 import { runGitCommand } from './run-git-command.js';
@@ -418,20 +421,22 @@ export class MergeConflictOps {
       }
 
       return { success: true, value: { status: 'merged', headCommit: postMergeHead, changes } };
-    } catch {
+    } catch (error) {
+      // The project is half-way between two states, with what it takes to get out of there recorded.
+      if (error instanceof LandingUnfinishedError) return { success: false, error };
       // A genuine failure (never a conflict, which returns above). Put the user's work back first; the
       // op's own half-recorded undo point is cleared only once the work is back in the tree (or was
-      // never taken out of it) — before that the backup ref is its only handle, so it is LEAKED for a
-      // later prune or the sweeper rather than deleted.
+      // never taken out of it) — before that the backup ref is its only handle, so it stays, and running
+      // the operation again puts the work back from it.
       if (shelved !== null) {
         try {
           await this.putWorkBack(cwd, shelved.head, shelved.work);
           shelved = null;
         } catch {
-          // Leave `shelved` set: the ref must survive.
+          return { success: false, error: new LandingUnfinishedError() };
         }
       }
-      if (shelved === null) await this.cleanupFailedOperationUndoPoint(cwd, input.operationId);
+      await this.cleanupFailedOperationUndoPoint(cwd, input.operationId);
       return { success: false, error: new GitCommandFailedError('The merge could not be completed.') };
     }
   }
@@ -442,30 +447,31 @@ export class MergeConflictOps {
    *
    * @param projectId - The project the operation belongs to.
    * @param operationId - The operation about to run.
-   * @returns The finished operation, or null when it has to run; a `GitCommandFailedError` when the
+   * @returns What became of it, or null when there is nothing to pick up; a `GitCommandFailedError` when the
    *   project could not be brought into either state.
    */
   async finishInterrupted(
     projectId: ProjectId,
     operationId: GitOperationId,
-  ): Promise<Result<GitFinishedOperation | null, GitCommandFailedError>> {
+  ): Promise<Result<GitInterruptedOperation | null, GitCommandFailedError>> {
     try {
-      const finished = await this.resume(projectId, operationId);
-      return {
-        success: true,
-        value: finished === null ? null : { headCommit: finished.headCommit, changes: finished.changes },
-      };
+      const pickedUp = await this.pickUp(projectId, operationId);
+      if (pickedUp?.status !== 'finished') return { success: true, value: pickedUp };
+      const { status, headCommit, changes } = pickedUp;
+      return { success: true, value: { status, headCommit, changes } };
     } catch {
       return { success: false, error: new GitCommandFailedError('An interrupted operation could not be recovered.') };
     }
   }
 
-  /**
-   * Picks up what an earlier run of the same operation left half-done because its worker died.
-   *
-   * @returns The operation's outcome when that run had finished in git, or null when it runs from the start.
-   */
+  /** The outcome of an earlier run of the same operation that had finished in git, or null when it runs now. */
   private async resume(projectId: ProjectId, operationId: GitOperationId): Promise<FinishedOperation | null> {
+    const pickedUp = await this.pickUp(projectId, operationId);
+    return pickedUp?.status === 'finished' ? pickedUp : null;
+  }
+
+  /** Picks up what an earlier run of the same operation left half-done because it failed or its worker died. */
+  private async pickUp(projectId: ProjectId, operationId: GitOperationId): Promise<InterruptedOperation | null> {
     const context = this.contextFor(projectId, operationId);
     const snapshot = await this.conflictStageStore?.readSnapshot(operationId);
     if (snapshot?.success && snapshot.value !== null) return resumeInterrupted(context);
@@ -803,9 +809,10 @@ export class MergeConflictOps {
       //   the ref here would destroy the work outright, so LEAK it (and its snapshot)
       //   instead and let a later op's inline prune or the sweeper reclaim it.
       // Before either, the project goes back to how the switch found it. Should that fail too, nothing is
-      // cleaned up: the ref and snapshot are then the way back.
+      // cleaned up: the ref and snapshot are then the way back, which running the operation again takes.
       const restored = found === null || (await rollBack(this.contextFor(projectId, input.operationId), found).then(() => true, () => false));
-      if (backupReferenceIsRedundant && restored) await this.cleanupFailedOperationUndoPoint(cwd, input.operationId);
+      if (!restored) return { success: false, error: new LandingUnfinishedError() };
+      if (backupReferenceIsRedundant) await this.cleanupFailedOperationUndoPoint(cwd, input.operationId);
       return { success: false, error: new GitCommandFailedError('The branch switch could not be completed.') };
     }
   }
@@ -825,6 +832,7 @@ export class MergeConflictOps {
       if (finished.undoPointRecorded) await this.pruneOtherBackupRefs(context.cwd, input.operationId);
       return { success: true, value: { status: 'conflicted', conflicts: finished.open } };
     } catch (error) {
+      if (error instanceof LandingUnfinishedError) return { success: false, error };
       const message =
         error instanceof ConflictNotRecordedError ? CONFLICT_NOT_RECORDED_MESSAGE : 'The branch switch could not be completed.';
       return { success: false, error: new GitCommandFailedError(message) };
@@ -897,13 +905,16 @@ export class MergeConflictOps {
     const context = this.contextFor(projectId, input.operationId);
     try {
       await recoverInterruptedGitState(context.cwd);
+      const pickedUp = await resumeInterrupted(context);
       const finished =
-        (await resumeInterrupted(context)) ?? (await finishOrAsk(context, await readIncoming(), input.resolutions));
-      return {
-        success: true,
-        value: 'open' in finished ? { status: 'stillConflicted', conflicts: finished.open } : { status: 'resolved', ...finished },
-      };
+        pickedUp?.status === 'finished' ? pickedUp : await finishOrAsk(context, await readIncoming(), input.resolutions);
+      if ('open' in finished) return { success: true, value: { status: 'stillConflicted', conflicts: finished.open } };
+      const { headCommit, branch, changes } = finished;
+      return { success: true, value: { status: 'resolved', headCommit, branch, changes } };
     } catch {
+      // With a result still recorded, the project is half-way between two states.
+      const snapshot = await this.conflictStageStore?.readSnapshot(input.operationId);
+      if (snapshot?.success && snapshot.value?.result !== undefined) return { success: false, error: new LandingUnfinishedError() };
       return { success: false, error: new GitCommandFailedError(failureMessage) };
     }
   }
@@ -919,33 +930,30 @@ export class MergeConflictOps {
    *
    * - A COMPLETED operation is undone only while the branch, `HEAD` and all project content are exactly
    *   what the operation left ({@link ConflictUndoSnapshot.result}); anything else is refused, before
-   *   anything is touched, with what happened since. Running it again after a landing that failed is
-   *   recognised (the project already is in the pre-operation state) and reports the same change-set.
+   *   anything is touched, with what happened since. That the undo began is recorded on the snapshot
+   *   first, so one that was cut short can be run again: it finishes and reports the same change-set.
    * - An ABANDONED one (`input.landed === false`) always goes through: see {@link MergeConflictOps.abandon}
    *   for how work done while it was paused is kept.
    *
-   * The restore itself is KIND-AWARE, because a branch switch leaves `HEAD` on the TARGET branch while a
-   * pull stays on one branch. When the snapshot carries a `sourceBranch` (a switch being undone),
-   * `git checkout --force <sourceBranch>` returns to it WITHOUT moving any other branch's ref — a
-   * `reset --hard <preOpHead>` there would move the TARGET branch's ref onto the source tip, corrupting
-   * it. Otherwise (a pull) `git reset --hard <preOpHead>` restores in place. The operation's shelved
-   * uncommitted work (`wipCommit`) then comes back as UNCOMMITTED changes exactly as it was — tracked
-   * modifications, deletions, untracked files, and what was staged (see {@link restoreWorkInProgress}).
-   * The change-set is ALL project content before the restore against ALL of it after.
+   * The restore itself ({@link rollBack}) is KIND-AWARE, because a branch switch leaves `HEAD` on the
+   * TARGET branch while a pull stays on one branch. When the snapshot carries a `sourceBranch` (a switch
+   * being undone), `HEAD` returns to it WITHOUT moving any branch's ref; otherwise (a pull) the branch
+   * goes back to `preOpHead`. The operation's shelved uncommitted work (`wipCommit`) comes back as
+   * UNCOMMITTED changes exactly as it was — tracked modifications, deletions, untracked files, and what
+   * was staged. The change-set is ALL project content before the restore against ALL of it after.
    *
    * @param projectId - The project whose working tree to restore.
    * @param input - The operation whose snapshot to restore to, and whether it completed.
    * @returns A {@link GitRestoreOutcome}, whose `branch` is the branch `HEAD` ends on; a
    *   `ChangedSinceOperationError` when work done since would be lost; a `GitCommandFailedError`
    *   (generic message) when no conflict-stage store is configured, no snapshot is recorded for the
-   *   operation, its recorded commit is no longer resolvable, or the underlying git command fails.
+   *   operation, its recorded commit is no longer resolvable, or the underlying git command fails; a
+   *   `LandingUnfinishedError` when a completed operation is half undone and this has to run again.
    */
   async restoreToSnapshot(
     projectId: ProjectId,
     input: GitRestoreToSnapshotInput,
   ): Promise<Result<GitRestoreOutcome, GitCommandFailedError | ChangedSinceOperationError>> {
-    const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
-
     if (!this.conflictStageStore) {
       return { success: false, error: new GitCommandFailedError('No conflict stage store is configured.') };
     }
@@ -960,52 +968,52 @@ export class MergeConflictOps {
         };
       }
       const snapshot = stored.value;
-      if (input.landed !== false) return await this.undoCompleted(cwd, snapshot);
+      if (input.landed !== false) return await this.undoCompleted(this.contextFor(projectId, input.operationId), snapshot);
       return await this.abandon(this.contextFor(projectId, input.operationId), snapshot);
     } catch {
       return { success: false, error: new GitCommandFailedError('The working tree could not be restored.') };
     }
   }
 
-  /** Undoes an operation that completed, refusing when anything happened since it did. */
+  /**
+   * Undoes an operation that completed, refusing when anything happened since it did. One that had begun
+   * already is finished: what differs from the operation's result then is that undo's own doing, or an edit
+   * made meanwhile, which stays.
+   */
   private async undoCompleted(
-    cwd: string,
+    context: OperationContext,
     snapshot: ConflictUndoSnapshot,
-  ): Promise<Result<GitRestoreOutcome, ChangedSinceOperationError>> {
+  ): Promise<Result<GitRestoreOutcome, GitCommandFailedError | ChangedSinceOperationError>> {
+    const { cwd, operationId, store } = context;
     const { preOpHead, sourceBranch, wipCommit, result } = snapshot;
     if (result === undefined) return { success: false, error: ChangedSinceOperationError.because('unknown') };
+    const restoredBranch = sourceBranch ?? snapshot.branch;
 
     const branch = await readCurrentBranch(cwd);
     const headCommit = await readHeadCommit(cwd);
     const contentTree = await readProjectContentTree(cwd);
-    const restoredBranch = sourceBranch ?? snapshot.branch;
-
-    const asLeft = branch === snapshot.branch && headCommit === result.headCommit && contentTree === result.contentTree;
-    if (!asLeft) {
-      const alreadyRestored =
-        branch === restoredBranch &&
-        headCommit === preOpHead &&
-        contentTree === (await resolveTree(cwd, wipCommit ?? preOpHead));
-      if (!alreadyRestored) {
-        const since = await describeChangesSince(cwd, {
-          result,
-          branchChanged: branch !== snapshot.branch,
-          headCommit,
-          contentTree,
-        });
-        return { success: false, error: new ChangedSinceOperationError(since) };
-      }
-      // An earlier attempt restored the tree but could not land it: land the same change-set again.
-      const changes = await computeMergeChanges(cwd, result.contentTree, contentTree);
-      return { success: true, value: { headCommit: preOpHead, branch: restoredBranch, changes } };
+    const isUndisturbed =
+      snapshot.undoing === true
+        ? [snapshot.branch, restoredBranch].includes(branch) && [result.headCommit, preOpHead].includes(headCommit)
+        : branch === snapshot.branch && headCommit === result.headCommit && contentTree === result.contentTree;
+    if (!isUndisturbed) {
+      const branchChanged = branch !== snapshot.branch;
+      const since = await describeChangesSince(cwd, { result, branchChanged, headCommit, contentTree });
+      return { success: false, error: new ChangedSinceOperationError(since) };
     }
 
-    await (sourceBranch !== undefined && sourceBranch !== branch
-      ? runGitCommand(cwd, { command: 'checkout', flags: ['--force'], positionals: [sourceBranch] })
-      : runGitCommand(cwd, { command: 'reset', flags: ['--hard'], positionals: [preOpHead] }));
-    if (wipCommit !== undefined) await restoreWorkInProgress(cwd, wipCommit);
-    const changes = await computeMergeChanges(cwd, contentTree, await readProjectContentTree(cwd));
-    return { success: true, value: { headCommit: preOpHead, branch: restoredBranch, changes } };
+    // Whatever can be found missing has to be before the first file changes.
+    await resolveTree(cwd, wipCommit ?? preOpHead);
+    const undoing = { ...snapshot, undoing: true };
+    const recorded = await store?.writeSnapshot(operationId, undoing);
+    if (recorded && !recorded.success) return recorded;
+    try {
+      await rollBack(context, snapshot, undoing);
+      const changes = await computeMergeChanges(cwd, result.contentTree, await readProjectContentTree(cwd));
+      return { success: true, value: { headCommit: preOpHead, branch: restoredBranch, changes } };
+    } catch {
+      return { success: false, error: new LandingUnfinishedError() };
+    }
   }
 
   /**
@@ -1018,21 +1026,25 @@ export class MergeConflictOps {
   private async abandon(
     context: OperationContext,
     snapshot: ConflictUndoSnapshot,
-  ): Promise<Result<GitRestoreOutcome, ChangedSinceOperationError>> {
-    const { cwd } = context;
+  ): Promise<Result<GitRestoreOutcome, GitCommandFailedError | ChangedSinceOperationError>> {
     const { preOpHead, result } = snapshot;
-    await recoverInterruptedGitState(cwd);
+    await recoverInterruptedGitState(context.cwd);
     const restored = { headCommit: preOpHead, branch: snapshot.sourceBranch ?? snapshot.branch };
+    if (snapshot.takenBackTree !== undefined) {
+      const pickedUp = await resumeInterrupted(context);
+      return { success: true, value: { ...restored, changes: pickedUp?.changes ?? [] } };
+    }
     if (result === undefined && snapshot.inProgress !== true) return { success: true, value: { ...restored, changes: [] } };
 
-    const headCommit = await readHeadCommit(cwd);
+    const headCommit = await readHeadCommit(context.cwd);
     if (headCommit !== preOpHead && result !== undefined && headCommit !== result.headCommit) {
-      return this.undoCompleted(cwd, snapshot);
+      return this.undoCompleted(context, snapshot);
     }
-    const before = await readProjectContentTree(cwd);
+    if (result !== undefined) {
+      return { success: true, value: { ...restored, changes: await takeResultBack(context, snapshot, result) } };
+    }
     await rollBack(context, snapshot);
-    const changes = result === undefined ? [] : await computeMergeChanges(cwd, before, await readProjectContentTree(cwd));
-    return { success: true, value: { ...restored, changes } };
+    return { success: true, value: { ...restored, changes: [] } };
   }
 }
 

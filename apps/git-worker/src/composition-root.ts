@@ -30,6 +30,7 @@ import {
   ProjectId,
   UserId,
   type Logger,
+  type GitOperationRepository,
   type GitProvider,
   type RepositoryWebhookId,
   type GetGitStatusResult,
@@ -110,6 +111,7 @@ import { createImportHandler } from './dispatch/import-handler.js';
 import { createInitializeHandler } from './dispatch/initialize-handler.js';
 import { createPushHandler } from './dispatch/push-handler.js';
 import { createPullHandler } from './dispatch/pull-handler.js';
+import { createResumedActionHandler } from './dispatch/resumed-action-handler.js';
 import { createSwitchBranchHandler } from './dispatch/switch-branch-handler.js';
 import { createFetchHandler } from './dispatch/fetch-handler.js';
 import { Claim, runUnderClaim, underClaim } from './claim.js';
@@ -192,10 +194,9 @@ const GUARD_LEASE_CONFIRMED_FOR_MS = 10_000;
  * registered use-case handler needs) from config, and the run loop that polls/claims
  * `GitOperation` work, dispatches it, and records its outcome.
  *
- * `IMPORT`, `INITIALIZE`, `PUSH`, `PULL`, `BRANCH_SWITCH`, and `FETCH` (the background remote
- * refresh) are the `GitOperationKind`s with a registered handler so far — every
- * other kind is still a future story task's job (YAGNI). Until a story task registers one, a claimed operation
- * of an unregistered kind dispatches to the `UNHANDLED_GIT_OPERATION_KIND` failure path (see
+ * `IMPORT`, `INITIALIZE`, `PUSH`, `PULL`, `BRANCH_SWITCH` and `FETCH` (the background remote refresh) are
+ * queued. `DISCARD` and `UNDO_PULL` are claimed only when the direct run did not bring them to an end. An
+ * operation of any other kind dispatches to the `UNHANDLED_GIT_OPERATION_KIND` failure path (see
  * `dispatch/git-operation-dispatcher.ts`), so it always reaches a terminal state — and releases
  * the single-flight lock it holds — rather than hanging forever. `gitCredentialStore` and
  * `gitCommandRunner` are already constructed here, ready for those future handlers to close over
@@ -385,6 +386,32 @@ export async function compositionRoot() {
   // settings page never claims to be setting up updates this server does not offer.
   const settleWebhook = createSettleWebhook({ gitRepositoryRepository, reconciler: webhookReconciler, logger });
 
+  const buildUndoPullUseCase = (operations: GitOperationRepository): UndoPullUseCase =>
+    new UndoPullUseCase(
+      projectMemberRepository,
+      auditLogRepository,
+      gitRepositoryRepository,
+      operations,
+      gitCommandRunner,
+      conflictStageStore,
+      gitChangeReconciler,
+      collaborativeContentReader,
+      useCaseLogger,
+    );
+  // Discard reuses the SAME `gitChangeReconciler` the PULL handler below lands with.
+  const buildDiscardChangesUseCase = (operations: GitOperationRepository): DiscardChangesUseCase =>
+    new DiscardChangesUseCase(
+      projectMemberRepository,
+      auditLogRepository,
+      gitRepositoryRepository,
+      operations,
+      gitCommandRunner,
+      conflictStageStore,
+      gitChangeReconciler,
+      collaborativeContentReader,
+      useCaseLogger,
+    );
+
   const handlers: GitOperationHandlerRegistry = {
     IMPORT: withWebhookSettledAfterOperation(createImportHandler({
       projectRepository,
@@ -449,6 +476,10 @@ export async function compositionRoot() {
       largeFiles: gitCommandRunner,
       logger: useCaseLogger,
     }),
+    // A discard and an undo run directly, below. They get here only when that run was cut short, or could
+    // not bring its changes into the whole project, and are then finished.
+    DISCARD: createResumedActionHandler(buildDiscardChangesUseCase(gitOperationRepository), useCaseLogger),
+    UNDO_PULL: createResumedActionHandler(buildUndoPullUseCase(gitOperationRepository), useCaseLogger),
     // The background remote-refresh scheduler (below) enqueues a FETCH per connected repo; this
     // handler runs the refs-only refresh when the run loop claims it, so the fetch is serialized
     // against user pull/push/switch through the same single-flight queue rather than racing them.
@@ -564,9 +595,8 @@ export async function compositionRoot() {
     gitCommandRunner,
     useCaseLogger,
   );
-  // Complete/undo run SYNC over this same internal RPC seam, operating on the project's EXISTING
-  // awaiting/most-recent operation rather than enqueuing a new one — see the composition below. Both
-  // move that operation back into RUNNING and then do the git work in-line, outside the run loop that
+  // Complete, undo and discard run SYNC over this same internal RPC seam rather than through the queue.
+  // Each has an operation in RUNNING while it does the git work in-line, outside the run loop that
   // heartbeats queued jobs; each call therefore gets its own heartbeating view of the repository, or a
   // resolve slower than the stale threshold would be reclaimed (and its merge aborted) mid-flight.
   const withOperationHeartbeat = async <T>(run: (operations: HeartbeatingGitOperationRepository) => Promise<T>): Promise<T> => {
@@ -588,18 +618,6 @@ export async function compositionRoot() {
       gitChangeReconciler,
       userRepository,
       editorPreferencesRepository,
-      collaborativeContentReader,
-      useCaseLogger,
-    );
-  const buildUndoPullUseCase = (operations: HeartbeatingGitOperationRepository): UndoPullUseCase =>
-    new UndoPullUseCase(
-      projectMemberRepository,
-      auditLogRepository,
-      gitRepositoryRepository,
-      operations,
-      gitCommandRunner,
-      conflictStageStore,
-      gitChangeReconciler,
       collaborativeContentReader,
       useCaseLogger,
     );
@@ -672,21 +690,6 @@ export async function compositionRoot() {
     logger: useCaseLogger,
   });
 
-  // Discard/restore and amend likewise run SYNC over this same internal RPC seam — both are
-  // whole-project mutating git actions (EDITOR-tier), so they self-gate role and take the project's
-  // single-flight guard just like commit does. Discard reuses the SAME `gitChangeReconciler`
-  // instance the PULL handler above already constructed, rather than building a second one; amend is
-  // built from the same deps `CommitChangesUseCase` uses.
-  const discardChangesUseCase = new DiscardChangesUseCase(
-    projectMemberRepository,
-    auditLogRepository,
-    gitRepositoryRepository,
-    gitOperationRepository,
-    gitCommandRunner,
-    gitChangeReconciler,
-    collaborativeContentReader,
-    useCaseLogger,
-  );
   // What the user reviews before a discard: the same reading the discard itself repeats under its
   // guard and compares against, so both go through the one flusher and runner.
   const previewDiscardUseCase = new PreviewDiscardUseCase(
@@ -697,6 +700,8 @@ export async function compositionRoot() {
     collaborativeContentReader,
     useCaseLogger,
   );
+  // Amend likewise runs SYNC over this same internal RPC seam: a whole-project mutating git action
+  // (EDITOR-tier), so it self-gates role and takes the project's single-flight guard just like commit.
   const amendCommitUseCase = new AmendCommitUseCase(
     projectMemberRepository,
     auditLogRepository,
@@ -887,13 +892,15 @@ export async function compositionRoot() {
   const discard = (
     input: { projectId: string; actorId: string; paths: readonly string[]; fingerprint: string; fromCommit?: string },
   ): Promise<Result<DiscardChangesResult, DomainError>> =>
-    discardChangesUseCase.execute({
-      projectId: ProjectId.create(input.projectId),
-      actorId: UserId.create(input.actorId),
-      paths: input.paths,
-      fingerprint: input.fingerprint,
-      ...(input.fromCommit === undefined ? {} : { fromCommit: input.fromCommit }),
-    });
+    withOperationHeartbeat((operations) =>
+      buildDiscardChangesUseCase(operations).execute({
+        projectId: ProjectId.create(input.projectId),
+        actorId: UserId.create(input.actorId),
+        paths: input.paths,
+        fingerprint: input.fingerprint,
+        ...(input.fromCommit === undefined ? {} : { fromCommit: input.fromCommit }),
+      }),
+    );
   const amend = (
     input: { projectId: string; actorId: string; message?: string },
   ): Promise<Result<AmendCommitResult, DomainError>> =>

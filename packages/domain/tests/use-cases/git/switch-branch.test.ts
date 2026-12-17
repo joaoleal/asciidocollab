@@ -1,3 +1,4 @@
+import { LandingUnfinishedError } from '../../../src/errors/git/landing-unfinished';
 import { SwitchBranchUseCase } from '../../../src/use-cases/git/switch-branch';
 import { InsufficientRoleError } from '../../../src/errors/git/insufficient-role';
 import { RepositoryNotConnectedError } from '../../../src/errors/git/repository-not-connected';
@@ -225,7 +226,7 @@ describe('SwitchBranchUseCase', () => {
 
     // The reconciler received the checkout's own change-set.
     expect(harness.reconciler.apply).toHaveBeenCalledTimes(1);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, SWITCH_CHANGES, 'branch-switch');
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, SWITCH_CHANGES, 'branch-switch', {});
 
     // The row is refreshed: current branch is now the target, UP_TO_DATE, remote head cleared,
     // lastSyncAt untouched (a local switch is not a remote sync).
@@ -349,14 +350,14 @@ describe('SwitchBranchUseCase', () => {
     const harness = await buildHarness();
     if (SWITCHED_OUTCOME.status !== 'switched') throw new Error('expected a switched outcome');
     const { headCommit, changes } = SWITCHED_OUTCOME;
-    harness.commandRunner.seedInterrupted(PROJECT_ID, { success: true, value: { headCommit, changes } });
+    harness.commandRunner.seedInterrupted(PROJECT_ID, { success: true, value: { status: 'finished', headCommit, changes } });
     await harness.gitOperationRepo.createConflict({ operationId: OPERATION_ID, path: 'resolved-already.adoc' });
 
     expect(await harness.useCase.execute(switchInput())).toMatchObject({ success: true, value: { status: 'switched' } });
 
     expect(harness.commandRunner.finishInterruptedCalls).toEqual([{ projectId: PROJECT_ID, operationId: OPERATION_ID }]);
     expect(harness.commandRunner.checkoutCalls).toHaveLength(0);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, changes, 'branch-switch');
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, changes, 'branch-switch', { resumed: true, settleForLess: undefined });
     expect(await harness.gitOperationRepo.listConflicts(OPERATION_ID)).toEqual([]);
     const saved = await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID);
     expect(saved?.currentBranch).toBe(TARGET_BRANCH);
@@ -499,5 +500,38 @@ describe('SwitchBranchUseCase', () => {
 
     expect(result.success).toBe(true);
     expect(harness.commandRunner.checkoutCalls[0].input.flush).toEqual([]);
+  });
+});
+
+describe('once git has changed the files', () => {
+  test.each([
+    ['refused', async () => ({ success: false, error: new GitCommandFailedError('collaboration source unreachable') })],
+    [
+      'interrupted',
+      async () => {
+        throw new Error('the database is away');
+      },
+    ],
+  ])('a landing that is %s is reported as unfinished, not as failed', async (_how, apply) => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedCheckout(PROJECT_ID, SWITCHED_OUTCOME);
+    harness.reconciler.apply.mockImplementation(apply);
+
+    const result = await harness.useCase.execute(switchInput());
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(LandingUnfinishedError);
+  });
+
+  test('a run that was taken back is landed as such before the switch starts over', async () => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedCheckout(PROJECT_ID, SWITCHED_OUTCOME);
+    const changes: readonly GitMergeFileChange[] = [{ type: 'removed', path: 'came-and-went.adoc' }];
+    harness.commandRunner.seedInterrupted(PROJECT_ID, { success: true, value: { status: 'taken_back', changes } });
+
+    expect(await harness.useCase.execute(switchInput())).toMatchObject({ success: true });
+
+    expect(harness.reconciler.apply.mock.calls.map((call) => call[2])).toEqual(['undo', 'branch-switch']);
+    expect(harness.reconciler.apply.mock.calls[0][1]).toEqual(changes);
   });
 });

@@ -16,12 +16,13 @@ import type {
 import type { GitFetchInput, ProjectId, Result } from '@asciidocollab/domain';
 import {
   AuthenticationFailedError,
+  LandingUnfinishedError,
   RepositoryUnreachableError,
   SwitchBranchUseCase,
-  buildGitDriftSummary,
 } from '@asciidocollab/domain';
 import type { GitErrorCode } from '@asciidocollab/shared';
 import type { GitOperationOutcome } from './git-operation-dispatcher.js';
+import { landedOutcome, pickUpInterruptedLanding } from './interrupted-landing.js';
 import type { DecryptedCredential } from './decrypted-credential.js';
 import { egressRefusalCode } from './egress-refusal-code.js';
 
@@ -138,7 +139,8 @@ async function prefetchLargeFiles(
  * Builds the `BRANCH_SWITCH` `GitOperationHandler`: runs `SwitchBranchUseCase` against the
  * project's connected `GitRepository` row.
  *
- * The use case's checkout is local and takes no token. Its one networked prerequisite runs here
+ * What an earlier run left half-done is finished first, without asking for anything. The use case's
+ * checkout is local and takes no token. Its one networked prerequisite runs here
  * first: the target branch's Large File Storage objects are downloaded with the stored credential
  * (and the egress pin), because the checkout smudges them offline. A switch left in conflict is reported as `awaitingConflict`, an
  * expected outcome of a switch, not a failure; the run loop maps it to the `AWAITING_CONFLICT`
@@ -172,6 +174,15 @@ export function createSwitchBranchHandler(
       return { kind: 'failed', errorCode: SWITCH_BRANCH_MISSING_ERROR_CODE };
     }
 
+    const landing = await pickUpInterruptedLanding({
+      operation,
+      resume: (input) => switchBranch.resume({ ...input, targetBranch }),
+      errorCodeFor: mapSwitchErrorToCode,
+      logger: deps.logger,
+    });
+    if ('outcome' in landing) return landing.outcome;
+    if (landing.found?.status === 'switched') return landedOutcome(landing.found.anomalies);
+
     const largeFileFailure = await prefetchLargeFiles(deps, operation, targetBranch);
     if (largeFileFailure !== null) {
       return { kind: 'failed', errorCode: mapSwitchErrorToCode(largeFileFailure) };
@@ -190,6 +201,7 @@ export function createSwitchBranchHandler(
     });
 
     if (!result.success) {
+      if (result.error instanceof LandingUnfinishedError) return { kind: 'unfinished' };
       return { kind: 'failed', errorCode: mapSwitchErrorToCode(result.error) };
     }
 
@@ -197,10 +209,6 @@ export function createSwitchBranchHandler(
       return { kind: 'awaitingConflict' };
     }
 
-    // Carry any reconcile drift onto the terminal outcome so the run loop persists it on the row and
-    // the triggering user is warned — the switch result is otherwise discarded here, exactly as PULL
-    // surfaces its own drift.
-    const driftSummary = buildGitDriftSummary(result.value.anomalies);
-    return driftSummary ? { kind: 'succeeded', driftSummary } : { kind: 'succeeded' };
+    return landedOutcome(result.value.anomalies);
   };
 }

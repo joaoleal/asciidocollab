@@ -762,6 +762,15 @@ export interface GitFinishedOperation {
   readonly changes: readonly GitMergeFileChange[];
 }
 
+/**
+ * What became of an operation that an earlier run left half-done. Either way the changes may have reached
+ * part of the project's file tree and documents already, so landing them again must be expected to find
+ * them there. `taken_back` means git has the project as it was before, and that the changes lead back there.
+ */
+export type GitInterruptedOperation =
+  | ({ readonly status: 'finished' } & GitFinishedOperation)
+  | { readonly status: 'taken_back'; readonly changes: readonly GitMergeFileChange[] };
+
 /** Everything {@link GitCommandRunner.resolveSwitch} needs to complete a conflicted branch switch. */
 export interface GitResolveSwitchInput {
   /** The conflicted `BRANCH_SWITCH` operation being completed. */
@@ -793,6 +802,11 @@ export type GitResolveMergeOutcome =
  *  its content at that commit.
  */
 export interface GitDiscardInput {
+  /**
+   * The operation the discard runs as. Given one, the adapter records what it is about to do, so that
+   * `GitMutationPort.finishInterrupted` can finish a discard that was cut short.
+   */
+  readonly operationId?: GitOperationId;
   /** Project-relative paths (no leading slash) to discard/restore. */
   readonly paths: readonly string[];
   /** The commit to restore each path from; without it, each path drops back to HEAD. */

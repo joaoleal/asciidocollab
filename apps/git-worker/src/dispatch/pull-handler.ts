@@ -16,9 +16,10 @@ import type {
   ProjectMemberRepository,
   UserRepository,
 } from '@asciidocollab/domain';
-import { AuthenticationFailedError, PullChangesUseCase, RepositoryUnreachableError, buildGitDriftSummary } from '@asciidocollab/domain';
+import { AuthenticationFailedError, LandingUnfinishedError, PullChangesUseCase, RepositoryUnreachableError } from '@asciidocollab/domain';
 import type { GitErrorCode } from '@asciidocollab/shared';
 import type { GitOperationOutcome } from './git-operation-dispatcher.js';
+import { landedOutcome, pickUpInterruptedLanding } from './interrupted-landing.js';
 import type { DecryptedCredential } from './decrypted-credential.js';
 
 /**
@@ -104,7 +105,7 @@ function mapPullErrorToCode(error: DomainError): string {
  * Builds the `PULL` `GitOperationHandler`: runs `PullChangesUseCase` against the project's
  * already-connected `GitRepository` row.
  *
- * Flow: load the connected `GitRepository` link; decrypt the stored credential; run the use case
+ * Flow: finish what an earlier run left half-done, if any; load the connected `GitRepository` link; decrypt the stored credential; run the use case
  * with both plus the operation's actor and its own id. Both pre-conditions (missing repository
  * link, missing credential) are reported as a `failed` outcome rather than thrown — they are a bug
  * in the route's synchronous hand-off (or a repository that was disconnected between enqueue and
@@ -134,6 +135,15 @@ export function createPullHandler(deps: PullHandlerDeps): (operation: GitOperati
   );
 
   return async function pullHandler(operation: GitOperation): Promise<GitOperationOutcome> {
+    const landing = await pickUpInterruptedLanding({
+      operation,
+      resume: (input) => pullChanges.resume(input),
+      errorCodeFor: mapPullErrorToCode,
+      logger: deps.logger,
+    });
+    if ('outcome' in landing) return landing.outcome;
+    if (landing.found?.status === 'merged') return landedOutcome(landing.found.anomalies);
+
     const gitRepository = await deps.gitRepositoryRepository.findByProjectId(operation.projectId);
     if (gitRepository === null) {
       return { kind: 'failed', errorCode: PULL_REPOSITORY_NOT_FOUND_ERROR_CODE };
@@ -154,6 +164,7 @@ export function createPullHandler(deps: PullHandlerDeps): (operation: GitOperati
     });
 
     if (!result.success) {
+      if (result.error instanceof LandingUnfinishedError) return { kind: 'unfinished' };
       return { kind: 'failed', errorCode: mapPullErrorToCode(result.error) };
     }
 
@@ -161,9 +172,6 @@ export function createPullHandler(deps: PullHandlerDeps): (operation: GitOperati
       return { kind: 'awaitingConflict' };
     }
 
-    // Carry any reconcile drift onto the terminal outcome so the run loop persists it on the row and
-    // the triggering user is warned — the pull result is otherwise discarded here.
-    const driftSummary = buildGitDriftSummary(result.value.anomalies);
-    return driftSummary ? { kind: 'succeeded', driftSummary } : { kind: 'succeeded' };
+    return landedOutcome(result.value.anomalies);
   };
 }

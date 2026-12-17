@@ -6,6 +6,7 @@ import {
   GitCommitFlushEntry,
   GitMergeFileChange,
   GitMutationPort,
+  GitFinishedOperation,
   GitMergeOutcome,
   GitRemotePort,
 } from '../../ports/git/git-command-runner';
@@ -29,7 +30,15 @@ import { deriveSyncStatus } from './derive-sync-status';
 import { resolveDownloadContentSource } from '../project/download-content-source';
 import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_PULL_PARTIALLY_APPLIED } from '../../audit-actions';
-import { GitChangeReconcileResult, GitLandingOperation, GitReconcileAnomaly, anomalyAuditMetadata } from './git-change-reconciler';
+import {
+  GitChangeReconcileResult,
+  GitLandingOperation,
+  GitReconcileAnomaly,
+  LandingOptions,
+  anomalyAuditMetadata,
+} from './git-change-reconciler';
+import { landCompletely } from './land-completely';
+import { LandingUnfinishedError } from '../../errors/git/landing-unfinished';
 import { GitSyncStatus } from '../../types/git-sync-status';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
@@ -49,13 +58,32 @@ export interface FileChangeReconciler {
    * @param projectId - The project the changes land into.
    * @param changes - The merge's landed file changes, in the order they should be applied.
    * @param operation - The git action the changes come from.
+   * @param options - Whether an earlier run may have landed part of them, and whether to finish regardless.
    * @returns The reconciliation outcome on success; a `DomainError` when landing a change fails.
    */
   apply(
     projectId: ProjectId,
     changes: readonly GitMergeFileChange[],
     operation: GitLandingOperation,
+    options?: LandingOptions,
   ): Promise<Result<GitChangeReconcileResult, DomainError>>;
+}
+
+/** What picking up an operation that an earlier worker left half-done needs to know. */
+export interface ResumeOperationInput {
+  /** The user who triggered the operation. */
+  readonly actorId: UserId;
+  /** The project it belongs to. */
+  readonly projectId: ProjectId;
+  /** The operation to pick up. */
+  readonly operationId: GitOperationId;
+  /**
+   * True when it has been tried for long enough: a file that still can not be landed is then reported as
+   * dropped, so that the project becomes usable again.
+   */
+  readonly settleForLess?: boolean;
+  /** Request origin, captured into audit metadata. */
+  readonly context?: RequestContext;
 }
 
 /**
@@ -178,9 +206,14 @@ export class PullChangesUseCase {
    *   pull is aborted before any fetch or merge),
    *   `RepositoryUnreachableError`/`AuthenticationFailedError` when the fetch could not
    *   reach the remote or the credential was rejected, or a `GitCommandFailedError` for any
-   *   other fetch/merge failure or a failure landing the clean change-set.
+   *   other fetch/merge failure. A {@link LandingUnfinishedError} says that the merge is done but has not
+   *   reached the whole project: the operation must stay running, so that {@link resume} finishes it.
    */
   async execute(input: PullChangesInput): Promise<Result<PullChangesResult, DomainError>> {
+    const resumed = await this.resume(input);
+    if (!resumed.success) return resumed;
+    if (resumed.value !== null) return { success: true, value: resumed.value };
+
     const roleCheck = await requireGitRole(
       this.projectMemberRepo,
       this.auditLogRepo,
@@ -203,10 +236,9 @@ export class PullChangesUseCase {
     if (!pulled.success) return pulled;
     const { outcome, remoteHead } = pulled.value;
 
-    // Any recorded by a run that was cut short describe a state that no longer exists.
-    await this.gitOperationRepo.clearConflicts(input.operationId);
-
     if (outcome.status === 'conflicted') {
+      // Any recorded by a run that was cut short describe a state that no longer exists.
+      await this.gitOperationRepo.clearConflicts(input.operationId);
       for (const conflict of outcome.conflicts) {
         await this.gitOperationRepo.createConflict({
           operationId: input.operationId,
@@ -226,9 +258,42 @@ export class PullChangesUseCase {
       };
     }
 
-    const landed = await this.reconciler.apply(input.projectId, outcome.changes, 'pull');
-    if (!landed.success) return landed;
+    return this.land(input, gitRepository, outcome, remoteHead, {});
+  }
 
+  /**
+   * Finishes or takes back a pull that an earlier run left half-done. Asks neither for a role nor for the
+   * remote, because nothing may keep the project from getting out of that state.
+   *
+   * @param input - The operation to pick up.
+   * @returns The finished pull, or null when it has to run from the start; a
+   *   {@link LandingUnfinishedError} when the project is still half changed.
+   */
+  async resume(input: ResumeOperationInput): Promise<Result<PullChangesResult | null, DomainError>> {
+    const interrupted = await this.commandRunner.finishInterrupted(input.projectId, input.operationId);
+    if (!interrupted.success) return { success: false, error: new LandingUnfinishedError() };
+    if (interrupted.value === null) return { success: true, value: null };
+    const options = { resumed: true, settleForLess: input.settleForLess };
+    if (interrupted.value.status === 'taken_back') {
+      const { changes } = interrupted.value;
+      const undone = await landCompletely(input.projectId, this.logger, () =>
+        this.reconciler.apply(input.projectId, changes, 'undo', options),
+      );
+      return undone.success ? { success: true, value: null } : undone;
+    }
+    const gitRepository = await this.gitRepositoryRepo.findByProjectId(input.projectId);
+    if (gitRepository === null) return { success: false, error: new RepositoryNotConnectedError() };
+    return this.land(input, gitRepository, interrupted.value, gitRepository.lastKnownRemoteHead, options);
+  }
+
+  /** Brings the file tree, the documents and the repository link up to a merge that is done in git. */
+  private async land(
+    input: ResumeOperationInput,
+    gitRepository: GitRepository,
+    outcome: GitFinishedOperation,
+    remoteHead: string | null,
+    options: LandingOptions,
+  ): Promise<Result<PullChangesResult, DomainError>> {
     // A clean merge folds the fetched remote-tracking ref into the local branch, so afterwards the
     // project is never BEHIND/DIVERGED — the remote is already incorporated. It is either level with
     // the remote (the merge fast-forwarded to `remoteHead`) or AHEAD of it, when the merge left local
@@ -238,7 +303,14 @@ export class PullChangesUseCase {
     // those commits visible as "ahead, needs pushing" instead of hiding them until a later
     // remote-status refresh recomputes AHEAD.
     const ahead = outcome.headCommit === remoteHead ? 0 : 1;
-    await this.refreshRow(gitRepository, deriveSyncStatus(0, ahead), remoteHead);
+    const landed = await landCompletely(input.projectId, this.logger, async () => {
+      const applied = await this.reconciler.apply(input.projectId, outcome.changes, 'pull', options);
+      if (!applied.success) return applied;
+      await this.refreshRow(gitRepository, deriveSyncStatus(0, ahead), remoteHead);
+      await this.gitOperationRepo.clearConflicts(input.operationId);
+      return applied;
+    });
+    if (!landed.success) return landed;
 
     // The terminal SUCCEEDED transition is still audited by the git-worker run loop, not here. But a
     // reconciler that hit drift is the ONE success-path exception: the worker discards the pull payload,
@@ -260,23 +332,11 @@ export class PullChangesUseCase {
     };
   }
 
-  /**
-   * Brings the remote's commits in, unless an earlier run of this operation that was cut short already
-   * had: that one is finished without asking the remote again, which might not answer now.
-   */
+  /** Brings the remote's commits in. */
   private async fetchAndMerge(
     input: PullChangesInput,
     gitRepository: GitRepository,
   ): Promise<Result<{ outcome: GitMergeOutcome; remoteHead: string | null }, DomainError>> {
-    const interrupted = await this.commandRunner.finishInterrupted(input.projectId, input.operationId);
-    if (!interrupted.success) return interrupted;
-    if (interrupted.value !== null) {
-      return {
-        success: true,
-        value: { outcome: { status: 'merged', ...interrupted.value }, remoteHead: gitRepository.lastKnownRemoteHead },
-      };
-    }
-
     const flush = await this.buildFlush(input.projectId);
     if (!flush.success) return flush;
 
@@ -310,7 +370,7 @@ export class PullChangesUseCase {
    * failure never turns an already-landed pull into a failure.
    */
   private async recordAnomalyAudit(
-    input: PullChangesInput,
+    input: ResumeOperationInput,
     gitRepository: GitRepository,
     anomalies: readonly GitReconcileAnomaly[],
   ): Promise<void> {

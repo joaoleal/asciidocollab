@@ -32,7 +32,8 @@ export type GitErrorCode =
   | 'changes_outdated'
   | 'changes_not_settled'
   | 'changed_since_operation'
-  | 'conflicts_reopened';
+  | 'conflicts_reopened'
+  | 'landing_unfinished';
 
 /** The exhaustive, stable set of typed git-sync error codes. */
 export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
@@ -62,6 +63,7 @@ export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
   'changes_not_settled',
   'changed_since_operation',
   'conflicts_reopened',
+  'landing_unfinished',
 ];
 
 /** Narrows an arbitrary string to a {@link GitErrorCode}. */

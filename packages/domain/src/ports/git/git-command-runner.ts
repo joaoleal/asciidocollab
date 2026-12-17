@@ -57,7 +57,7 @@ import type {
   GitResolveMergeOutcome,
   GitRestoreToSnapshotInput,
   GitResolveSwitchInput,
-  GitFinishedOperation,
+  GitInterruptedOperation,
   GitRestoreOutcome,
   GitContentState,
   GitDiscardInput,
@@ -108,6 +108,7 @@ export type {
   GitRestoreToSnapshotInput,
   GitResolveSwitchInput,
   GitFinishedOperation,
+  GitInterruptedOperation,
   GitRestoreOutcome,
   GitLogEntry,
   GitLogOptions,
@@ -524,17 +525,18 @@ export interface GitMutationPort {
    *
    * Adapter contract: an operation whose result is already known is finished; any other is taken back, so
    * that the project is as it was before and the operation can run from the start. Edits made in the
-   * meantime are kept either way. Does nothing for an operation that runs for the first time.
+   * meantime are kept either way. Does nothing for an operation that runs for the first time. Until the
+   * operation runs again, calling this again answers the same, because landing the answer may fail too.
    *
    * @param projectId - The project the operation belongs to.
    * @param operationId - The operation about to run.
-   * @returns The finished operation, or null when it has to run; a `GitCommandFailedError` when the
-   *   project could not be brought into either state.
+   * @returns The operation finished or taken back, or null when there was nothing to pick up; a
+   *   `GitCommandFailedError` when the project could not be brought into either state.
    */
   finishInterrupted(
     projectId: ProjectId,
     operationId: GitOperationId,
-  ): Promise<Result<GitFinishedOperation | null, GitCommandFailedError>>;
+  ): Promise<Result<GitInterruptedOperation | null, GitCommandFailedError>>;
 
   /**
    * Completes a conflicted `PULL`: merges everything the project holds now with the remote, applies each

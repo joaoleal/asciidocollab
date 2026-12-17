@@ -53,6 +53,7 @@ function buildHarness(options: HarnessOptions = {}) {
   const settledWrites = jest.fn(async () => settled);
   const auditSave = jest.fn();
   const emit = jest.fn();
+  const watchActive = jest.fn(async () => undefined);
 
   const app = Fastify();
   app.setErrorHandler(errorHandler);
@@ -69,12 +70,13 @@ function buildHarness(options: HarnessOptions = {}) {
     app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { discardChanges, previewDiscard } } as never);
     app.decorate('contentWrites', { settled: settledWrites });
+    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive });
     await app.register(gitDiscardRoutes);
     await app.ready();
     return app;
   };
 
-  return { build, discardChanges, previewDiscard, settledWrites, auditSave, emit };
+  return { build, discardChanges, previewDiscard, settledWrites, auditSave, emit, watchActive };
 }
 
 function discard(app: FastifyInstance, projectId: string, payload: Record<string, unknown>) {
@@ -235,6 +237,19 @@ describe('POST /projects/:projectId/git/discard', () => {
     expect(response.statusCode).toBe(400);
     expect(response.json().error.code).toBe('invalid_discard_body');
     expect(discardChanges).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('announces the end of a discard the worker still has to finish, instead of calling it done', async () => {
+    const { build, emit, watchActive } = buildHarness({ clientResult: { ok: false, error: 'LandingUnfinishedError' } });
+    const app = await build();
+
+    const response = await discard(app, PROJECT_ID, { paths: ['a.adoc'], fingerprint: 'reviewed' });
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error.code).toBe('landing_unfinished');
+    expect(watchActive).toHaveBeenCalledWith(expect.objectContaining({ value: PROJECT_ID }));
+    expect(emit).not.toHaveBeenCalled();
     await app.close();
   });
 

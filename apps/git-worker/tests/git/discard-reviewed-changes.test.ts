@@ -18,11 +18,13 @@ import {
   type DiscardPlan,
   type FileChangeReconciler,
 } from '@asciidocollab/domain';
+import { FilesystemConflictStageStore } from '../../src/git/filesystem-conflict-stage-store.js';
 import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
 import { InMemoryAuditLogRepository } from '../helpers/in-memory-audit-log-repository.js';
 import { InMemoryGitOperationRepository } from '../helpers/in-memory-git-operation-repository.js';
 import { InMemoryGitRepositoryRepository } from '../helpers/in-memory-git-repository-repository.js';
 import { InMemoryProjectMemberRepository } from '../helpers/in-memory-project-member-repository.js';
+import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
 import { commitAll, createTemporaryStorageRootWithProject } from '../helpers/temporary-git-repo.js';
 
 // Discarding is irreversible, so it may only ever throw away what the user was shown. These tests run
@@ -74,7 +76,8 @@ async function setUp(files: Record<string, string>): Promise<Harness> {
   await repositories.save(
     new GitRepository(REPOSITORY_ID, PROJECT_ID, GitProvider.create('github'), 'https://github.com/example/repo.git', PROJECT_ID.value),
   );
-  const runner = new RealGitCommandRunner(storageRoot, []);
+  const store = new FilesystemConflictStageStore(await createTestTemporaryDirectory('git-worker-test-conflict-store-'));
+  const runner = new RealGitCommandRunner(storageRoot, [], undefined, store);
   const onFlush = { run: async () => undefined };
   const flusher: CollaborativeWritebackFlusher = {
     flushPendingWritebacks: async () => {
@@ -90,7 +93,7 @@ async function setUp(files: Record<string, string>): Promise<Harness> {
   };
   const previewUseCase = new PreviewDiscardUseCase(members, audit, repositories, runner, flusher);
   const discardUseCase = new DiscardChangesUseCase(
-    members, audit, repositories, new InMemoryGitOperationRepository(), runner, reconciler, flusher,
+    members, audit, repositories, new InMemoryGitOperationRepository(), runner, store, reconciler, flusher,
   );
   const actor = { actorId: ACTOR_ID, projectId: PROJECT_ID };
   const list = async (restore?: { path: string; fromCommit: string }) => {

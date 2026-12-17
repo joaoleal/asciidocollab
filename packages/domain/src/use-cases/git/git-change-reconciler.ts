@@ -35,6 +35,10 @@ import { Result } from '../../types/result';
  * in the editor and the room's next writeback would clobber whatever was written there — the user
  * must close the document to recover the content.
  *
+ * Two more carry `applied: false` without the bytes being lost, since git has them:
+ * `content_dropped_unsupported_name` for a file whose name can not be represented here, and
+ * `content_not_delivered` for one that still could not be landed when it was tried for the last time.
+ *
  * `removed_path_occupied_by_folder` is BENIGN and audit-only (`applied: true`), exactly like
  * `removed_missing_node`: a pulled removal targeted a path where a FOLDER (with children) sits locally,
  * so the removal was skipped rather than deleting the folder and everything under it. NOTHING is lost —
@@ -54,7 +58,9 @@ export type GitReconcileAnomalyKind =
   | 'renamed_source_missing'
   | 'content_dropped_folder_occupies_path'
   | 'content_dropped_file_occupies_ancestor_path'
-  | 'content_dropped_binary_open_document';
+  | 'content_dropped_binary_open_document'
+  | 'content_dropped_unsupported_name'
+  | 'content_not_delivered';
 
 /**
  * One drift anomaly the reconciler hit while landing a merge. Reported (not only logged) so the pull
@@ -68,10 +74,8 @@ export interface GitReconcileAnomaly {
   readonly kind: GitReconcileAnomalyKind;
   /**
    * Whether the pulled content survived. `true` for every kind that landed the content or was a
-   * benign no-op; `false` for the three drop kinds (`content_dropped_folder_occupies_path`,
-   * `content_dropped_file_occupies_ancestor_path`, `content_dropped_binary_open_document`), where
-   * nothing was written to disk and the user must resolve the obstruction (a folder/file collision, or
-   * closing the document open in the editor) to recover the content.
+   * benign no-op; `false` for the kinds where it did not arrive in the project and the user has to do
+   * something to recover it (see {@link GitReconcileAnomalyKind}).
    */
   readonly applied: boolean;
   /** A user-readable sentence describing what happened and what, if anything, was lost. */
@@ -130,6 +134,23 @@ const EXPECTED_MISMATCHES: Readonly<Partial<Record<GitLandingOperation, readonly
   discard: ['modified_missing_node', 'removed_missing_node'],
 };
 
+/** Mismatches that only say that an earlier run of the same operation had landed the change already. */
+const LANDED_BEFORE: ReadonlySet<GitReconcileAnomalyKind> = new Set<GitReconcileAnomalyKind>([
+  'added_path_occupied',
+  'modified_missing_node',
+  'removed_missing_node',
+  'renamed_source_missing_dest_exists',
+  'renamed_source_missing',
+]);
+
+/** How a change-set is to be landed. */
+export interface LandingOptions {
+  /** True when an earlier run may have landed part of it, so that finding it landed is nothing to report. */
+  readonly resumed?: boolean;
+  /** True to finish no matter what: a change that can not be landed is reported instead of failing the rest. */
+  readonly settleForLess?: boolean;
+}
+
 /** How many affected paths the one drift log line names; the counts cover the rest. */
 const LOGGED_PATH_SAMPLE = 10;
 
@@ -144,13 +165,17 @@ class LandingDrift {
   readonly anomalies: GitReconcileAnomaly[] = [];
   private readonly deferredDemotions: string[] = [];
 
-  constructor(private readonly operation: GitLandingOperation) {
+  constructor(
+    private readonly operation: GitLandingOperation,
+    private readonly resumed: boolean,
+  ) {
     this.words = LANDING_WORDS[operation];
   }
 
   /** Records an anomaly, unless it is an expected mismatch for this operation. */
   push(anomaly: GitReconcileAnomaly): void {
     if (EXPECTED_MISMATCHES[this.operation]?.includes(anomaly.kind)) return;
+    if (this.resumed && LANDED_BEFORE.has(anomaly.kind)) return;
     this.anomalies.push(anomaly);
   }
 
@@ -180,7 +205,27 @@ class LandingDrift {
 /** The content a change puts in a file, with what the file held when git set to work, if known. */
 interface LandedContent {
   readonly content: Buffer;
+  readonly mimeType: string;
   readonly base?: Buffer;
+}
+
+/** What the changes of one run share: where they go, and what has come of them so far. */
+interface LandingRun {
+  readonly projectId: ProjectId;
+  readonly activeDocumentIds: Set<string>;
+  readonly nodesByPath: Map<string, FileNode>;
+  readonly changedPaths: string[];
+  readonly drift: LandingDrift;
+}
+
+/** Whether the project can represent a file of that name. */
+function canBeNamed(path: string): boolean {
+  try {
+    FilePath.create(toAbsolute(path));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** What a successful reconcile hands back: every workspace-relative path it touched, and any drift anomalies. */
@@ -220,7 +265,8 @@ export interface GitChangeReconcileResult {
  * demoting renames into an open room are refused).
  *
  * A merge change-set is expected to line up with the project's `FileNode` tree, but this service never
- * throws on drift: a pull must not half-apply and then crash. A `modified`/`renamed` change whose node
+ * throws on drift: a pull must not half-apply and then crash, and landing the same
+ * change-set again finishes what an earlier run left. A `modified`/`renamed` change whose node
  * is missing is materialized fresh at its target (as though it were `added`); a `removed` change whose
  * node is missing is a no-op. Each such anomaly is reported, the run logs one summary of them, and the
  * batch continues. For a discard, a change without a node is the expected case and reported nowhere.
@@ -259,6 +305,7 @@ export class GitChangeReconciler {
    * @param changes - The clean-merge file changes to apply.
    * @param operation - The git action the changes come from; words the drift messages and decides
    *   which mismatches are expected.
+   * @param options - Whether this picks up an earlier run, and whether it has to come to an end.
    * @returns The workspace-relative paths touched on success; a typed failure when routing merged
    *   content into a live document could not be delivered.
    */
@@ -266,9 +313,10 @@ export class GitChangeReconciler {
     projectId: ProjectId,
     changes: readonly GitMergeFileChange[],
     operation: GitLandingOperation = 'pull',
+    options: LandingOptions = {},
   ): Promise<Result<GitChangeReconcileResult, DomainError>> {
-    const drift = new LandingDrift(operation);
-    const landed = await this.landChanges(projectId, changes, drift);
+    const drift = new LandingDrift(operation, options.resumed === true);
+    const landed = await this.landChanges(projectId, changes, drift, options);
     drift.logSummary(projectId, this.logger);
     return landed;
   }
@@ -278,6 +326,7 @@ export class GitChangeReconciler {
     projectId: ProjectId,
     changes: readonly GitMergeFileChange[],
     drift: LandingDrift,
+    options: LandingOptions,
   ): Promise<Result<GitChangeReconcileResult, DomainError>> {
     // A single working view of the tree, keyed by leading-slash absolute path, kept current as the
     // batch proceeds so a folder created for an early `added` is visible to a later change.
@@ -292,133 +341,195 @@ export class GitChangeReconciler {
 
     const changedPaths: string[] = [];
 
+    const landing: LandingRun = { projectId, activeDocumentIds, nodesByPath, changedPaths, drift };
     for (const change of changes) {
-      switch (change.type) {
-        case 'added': {
-          // Normally the path is new, but under FileNode/working-tree drift a node may already exist
-          // there (e.g. a prior local add landed it). Land into that node rather than mint a duplicate
-          // at the same path — the same destination-occupied guard the modified/renamed branches apply.
-          const existing = nodesByPath.get(toAbsolute(change.path));
-          if (existing) {
+      const landed = await (options.settleForLess ? this.landOrReport(change, landing) : this.landChange(change, landing));
+      if (!landed.success) return landed;
+    }
+    return { success: true, value: { changedPaths, anomalies: drift.anomalies } };
+  }
+
+  /**
+   * Lands one change, and reports it as dropped when that fails, so that one file nothing can be done
+   * about does not keep the whole project waiting.
+   */
+  private async landOrReport(change: GitMergeFileChange, landing: LandingRun): Promise<Result<void, DomainError>> {
+    let reason: string | null = null;
+    try {
+      const landed = await this.landChange(change, landing);
+      if (!landed.success) reason = landed.error.message;
+    } catch (error) {
+      reason = error instanceof Error ? error.message : String(error);
+    }
+    if (reason !== null) {
+      const path = change.type === 'renamed' ? change.toPath : change.path;
+      this.logger?.warn('A git change could not be landed and is reported as dropped', {
+        projectId: landing.projectId.value,
+        path,
+        error: reason,
+      });
+      landing.drift.push({
+        path,
+        kind: 'content_not_delivered',
+        applied: false,
+        message: `${landing.drift.words.adjective} content for "${path}" could not be applied to the document; the repository has it. Discard the changes to this file to recover it.`,
+      });
+    }
+    return { success: true, value: undefined };
+  }
+
+  /** Lands one change, recording mismatches. */
+  private async landChange(
+    change: GitMergeFileChange,
+    { projectId, activeDocumentIds, nodesByPath, changedPaths, drift }: LandingRun,
+  ): Promise<Result<void, DomainError>> {
+    if (change.type !== 'removed' && !canBeNamed(change.type === 'renamed' ? change.toPath : change.path)) {
+      return this.leaveOutUnnameable(change, { projectId, activeDocumentIds, nodesByPath, changedPaths, drift });
+    }
+    switch (change.type) {
+      case 'added': {
+        // Normally the path is new, but under FileNode/working-tree drift a node may already exist
+        // there (e.g. a prior local add landed it). Land into that node rather than mint a duplicate
+        // at the same path — the same destination-occupied guard the modified/renamed branches apply.
+        const existing = nodesByPath.get(toAbsolute(change.path));
+        if (existing) {
+          // `landContent` is the single source of truth for the destination-occupied outcome: it
+          // writes the bytes into an existing FILE (returning true), or — when a FOLDER occupies the
+          // path, or the file is an OPEN collaborative document taking BINARY content — drops the
+          // bytes and records the one accurate `applied: false` anomaly (returning false). Push
+          // the optimistic "updated in place" `added_path_occupied` anomaly ONLY when the content was
+          // actually applied; pushing it up front would double-count a dropped change and
+          // pair it with a second, contradictory `applied` flag while the bytes never landed.
+          const landed = await this.landContent(projectId, existing, change, activeDocumentIds, drift);
+          if (!landed.success) return landed;
+          if (landed.value) {
+            drift.push({
+              path: change.path,
+              kind: 'added_path_occupied',
+              applied: true,
+              message: `${drift.words.verb} a new file "${change.path}", but that path already existed here; its content was updated in place.`,
+            });
+            changedPaths.push(change.path);
+          }
+        } else {
+          const created = await this.materializeFile(projectId, change.path, change.content, change.mimeType, nodesByPath, drift);
+          if (created) changedPaths.push(change.path);
+        }
+        break;
+      }
+      case 'modified': {
+        const node = nodesByPath.get(toAbsolute(change.path));
+        if (node) {
+          const landed = await this.landContent(projectId, node, change, activeDocumentIds, drift);
+          if (!landed.success) return landed;
+          if (landed.value) changedPaths.push(change.path);
+        } else {
+          // The materialize can be dropped by an ancestor file/folder collision (it records its own
+          // applied:false anomaly); only when it actually created the file is this a "created a new
+          // file" repair, so the modified_missing_node anomaly is pushed on that outcome alone —
+          // never paired with a contradictory collision anomaly for the same change.
+          const created = await this.materializeFile(projectId, change.path, change.content, change.mimeType, nodesByPath, drift);
+          if (created) {
+            drift.push({
+              path: change.path,
+              kind: 'modified_missing_node',
+              applied: true,
+              message: `${drift.words.verb} a change to "${change.path}", which did not exist here; it was created as a new file.`,
+            });
+            changedPaths.push(change.path);
+          }
+        }
+        break;
+      }
+      case 'removed': {
+        const node = nodesByPath.get(toAbsolute(change.path));
+        if (!node) {
+          drift.push({
+            path: change.path,
+            kind: 'removed_missing_node',
+            applied: true,
+            message: `${drift.words.verb} a removal of "${change.path}", which was already gone here; nothing to remove.`,
+          });
+          break;
+        }
+        const removed = await this.removeFile(projectId, node, change.base, nodesByPath, drift);
+        if (!removed.success) return removed;
+        if (removed.value) changedPaths.push(change.path);
+        break;
+      }
+      case 'renamed': {
+        const node = nodesByPath.get(toAbsolute(change.fromPath));
+        if (node) {
+          const landed = await this.applyRename(projectId, node, change, activeDocumentIds, nodesByPath, drift);
+          if (!landed.success) return landed;
+          if (landed.value) changedPaths.push(change.toPath);
+        } else {
+          // The source node is gone (drift). The missing-source check keys on fromPath, but a node
+          // may already exist at toPath (e.g. a prior local rename/add landed the destination) — so
+          // materializing unconditionally would mint a SECOND FileNode at the same path. When the
+          // destination is already occupied, land the content into that node instead of creating a
+          // duplicate; only materialize when toPath is genuinely empty.
+          const existingAtDestination = nodesByPath.get(toAbsolute(change.toPath));
+          if (existingAtDestination) {
             // `landContent` is the single source of truth for the destination-occupied outcome: it
             // writes the bytes into an existing FILE (returning true), or — when a FOLDER occupies the
-            // path, or the file is an OPEN collaborative document taking BINARY content — drops the
-            // bytes and records the one accurate `applied: false` anomaly (returning false). Push
-            // the optimistic "updated in place" `added_path_occupied` anomaly ONLY when the content was
-            // actually applied; pushing it up front would double-count a dropped change and
-            // pair it with a second, contradictory `applied` flag while the bytes never landed.
-            const landed = await this.landContent(projectId, existing, change, activeDocumentIds, drift);
+            // destination, or the file is an OPEN collaborative document taking BINARY content —
+            // drops the bytes and records the one accurate `applied: false` anomaly (returning
+            // false). Push the optimistic "updated in place" `renamed_source_missing_dest_exists`
+            // anomaly ONLY when the content was actually applied; pushing it up front would
+            // double-count a dropped change and pair it with a second, contradictory
+            // `applied` flag while the bytes never landed.
+            const landed = await this.landContent(projectId, existingAtDestination, change, activeDocumentIds, drift);
             if (!landed.success) return landed;
             if (landed.value) {
               drift.push({
-                path: change.path,
-                kind: 'added_path_occupied',
+                path: change.toPath,
+                kind: 'renamed_source_missing_dest_exists',
                 applied: true,
-                message: `${drift.words.verb} a new file "${change.path}", but that path already existed here; its content was updated in place.`,
+                message: `${drift.words.verb} a rename to "${change.toPath}", whose original was missing but whose destination already existed; its content was updated in place.`,
               });
-              changedPaths.push(change.path);
+              changedPaths.push(change.toPath);
             }
           } else {
-            const created = await this.materializeFile(projectId, change.path, change.content, change.mimeType, nodesByPath, drift);
-            if (created) changedPaths.push(change.path);
-          }
-          break;
-        }
-        case 'modified': {
-          const node = nodesByPath.get(toAbsolute(change.path));
-          if (node) {
-            const landed = await this.landContent(projectId, node, change, activeDocumentIds, drift);
-            if (!landed.success) return landed;
-            if (landed.value) changedPaths.push(change.path);
-          } else {
-            // The materialize can be dropped by an ancestor file/folder collision (it records its own
-            // applied:false anomaly); only when it actually created the file is this a "created a new
-            // file" repair, so the modified_missing_node anomaly is pushed on that outcome alone —
-            // never paired with a contradictory collision anomaly for the same change.
-            const created = await this.materializeFile(projectId, change.path, change.content, change.mimeType, nodesByPath, drift);
+            // As with the modified-missing branch, an ancestor collision can drop the materialize
+            // (recording its own applied:false anomaly); push the renamed_source_missing repair only
+            // when the file was actually created, so the change is never double-counted.
+            const created = await this.materializeFile(projectId, change.toPath, change.content, change.mimeType, nodesByPath, drift);
             if (created) {
               drift.push({
-                path: change.path,
-                kind: 'modified_missing_node',
+                path: change.toPath,
+                kind: 'renamed_source_missing',
                 applied: true,
-                message: `${drift.words.verb} a change to "${change.path}", which did not exist here; it was created as a new file.`,
+                message: `${drift.words.verb} a rename of "${change.fromPath}", which did not exist here; "${change.toPath}" was created as a new file.`,
               });
-              changedPaths.push(change.path);
+              changedPaths.push(change.toPath);
             }
           }
-          break;
         }
-        case 'removed': {
-          const node = nodesByPath.get(toAbsolute(change.path));
-          if (!node) {
-            drift.push({
-              path: change.path,
-              kind: 'removed_missing_node',
-              applied: true,
-              message: `${drift.words.verb} a removal of "${change.path}", which was already gone here; nothing to remove.`,
-            });
-            break;
-          }
-          const removed = await this.removeFile(projectId, node, change.base, nodesByPath, drift);
-          if (!removed.success) return removed;
-          if (removed.value) changedPaths.push(change.path);
-          break;
-        }
-        case 'renamed': {
-          const node = nodesByPath.get(toAbsolute(change.fromPath));
-          if (node) {
-            const landed = await this.applyRename(projectId, node, change, activeDocumentIds, nodesByPath, drift);
-            if (!landed.success) return landed;
-            if (landed.value) changedPaths.push(change.toPath);
-          } else {
-            // The source node is gone (drift). The missing-source check keys on fromPath, but a node
-            // may already exist at toPath (e.g. a prior local rename/add landed the destination) — so
-            // materializing unconditionally would mint a SECOND FileNode at the same path. When the
-            // destination is already occupied, land the content into that node instead of creating a
-            // duplicate; only materialize when toPath is genuinely empty.
-            const existingAtDestination = nodesByPath.get(toAbsolute(change.toPath));
-            if (existingAtDestination) {
-              // `landContent` is the single source of truth for the destination-occupied outcome: it
-              // writes the bytes into an existing FILE (returning true), or — when a FOLDER occupies the
-              // destination, or the file is an OPEN collaborative document taking BINARY content —
-              // drops the bytes and records the one accurate `applied: false` anomaly (returning
-              // false). Push the optimistic "updated in place" `renamed_source_missing_dest_exists`
-              // anomaly ONLY when the content was actually applied; pushing it up front would
-              // double-count a dropped change and pair it with a second, contradictory
-              // `applied` flag while the bytes never landed.
-              const landed = await this.landContent(projectId, existingAtDestination, change, activeDocumentIds, drift);
-              if (!landed.success) return landed;
-              if (landed.value) {
-                drift.push({
-                  path: change.toPath,
-                  kind: 'renamed_source_missing_dest_exists',
-                  applied: true,
-                  message: `${drift.words.verb} a rename to "${change.toPath}", whose original was missing but whose destination already existed; its content was updated in place.`,
-                });
-                changedPaths.push(change.toPath);
-              }
-            } else {
-              // As with the modified-missing branch, an ancestor collision can drop the materialize
-              // (recording its own applied:false anomaly); push the renamed_source_missing repair only
-              // when the file was actually created, so the change is never double-counted.
-              const created = await this.materializeFile(projectId, change.toPath, change.content, change.mimeType, nodesByPath, drift);
-              if (created) {
-                drift.push({
-                  path: change.toPath,
-                  kind: 'renamed_source_missing',
-                  applied: true,
-                  message: `${drift.words.verb} a rename of "${change.fromPath}", which did not exist here; "${change.toPath}" was created as a new file.`,
-                });
-                changedPaths.push(change.toPath);
-              }
-            }
-          }
-          break;
-        }
+        break;
       }
     }
+    return { success: true, value: undefined };
+  }
 
-    return { success: true, value: { changedPaths, anomalies: drift.anomalies } };
+  /**
+   * Leaves out a file whose name the project can not represent. Failing instead would stop every other
+   * change from arriving. Git keeps the file; what it was renamed from is gone, so that goes here too.
+   */
+  private async leaveOutUnnameable(
+    change: Exclude<GitMergeFileChange, { type: 'removed' }>,
+    landing: LandingRun,
+  ): Promise<Result<void, DomainError>> {
+    const path = change.type === 'renamed' ? change.toPath : change.path;
+    landing.drift.push({
+      path,
+      kind: 'content_dropped_unsupported_name',
+      applied: false,
+      message: `${landing.drift.words.adjective} file "${path}" is not shown because its name has characters that are not supported here; the repository still has it. Rename it in the repository to recover it.`,
+    });
+    return change.type === 'renamed'
+      ? this.landChange({ type: 'removed', path: change.fromPath, base: change.base }, landing)
+      : { success: true, value: undefined };
   }
 
   /**
@@ -452,6 +563,12 @@ export class GitChangeReconciler {
 
     await this.fileStore.write(projectId, filePath, content);
 
+    await this.classify(path, fileNodeId, content, mimeType);
+    return true;
+  }
+
+  /** Records a file that has neither yet as a `Document` or an `Asset`. */
+  private async classify(path: string, fileNodeId: FileNodeId, content: Buffer, mimeType: string): Promise<void> {
     const mime = MimeType.create(mimeType);
     // A pulled AsciiDoc or theme file becomes a co-editable Document; everything else an opaque Asset
     // (Asset.id == FileNode.id, a 1:1 FK relationship) — the same classification the import flow
@@ -461,7 +578,6 @@ export class GitChangeReconciler {
           new Document(DocumentId.create(randomUUID()), fileNodeId, ContentId.create(randomUUID()), YjsStateId.create(randomUUID()), mime),
         )
       : this.assetRepo.save(new Asset(fileNodeId, mime, BigInt(content.length))));
-    return true;
   }
 
   /**
@@ -510,6 +626,12 @@ export class GitChangeReconciler {
     // collaborative writer. A second, identical findByFileNodeId for the same node is exactly the
     // redundant read this single fetch exists to avoid.
     const document = await this.documentRepo.findByFileNodeId(node.id);
+    if (document === null && (await this.assetRepo.findById(node.id)) === null) {
+      // An earlier run was cut short between creating the file and recording what it is.
+      await this.fileStore.write(projectId, node.path, content);
+      await this.classify(gitPath, node.id, content, change.mimeType);
+      return { success: true, value: true };
+    }
 
     if (this.wouldDropBinaryIntoOpenDocument(gitPath, document, activeDocumentIds)) {
       // Binary content cannot land in a path held by an OPEN live document: the room owns that file and

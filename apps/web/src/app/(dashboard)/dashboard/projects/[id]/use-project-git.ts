@@ -12,6 +12,7 @@ import { useGitAutoRefresh } from '@/hooks/use-git-auto-refresh';
 import { useRemoteRefresh } from '@/hooks/use-remote-refresh';
 import { undoPull, type StartPullResult } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
+import { LANDING_UNFINISHED_MESSAGE } from '@/lib/git/landing-unfinished';
 import { describeChangedSince } from '@/lib/git/changed-since';
 
 interface UseProjectGitOptions {
@@ -79,6 +80,9 @@ function describeUndoFailure(caught: unknown): string {
     case 'git_operation_in_progress': {
       // `undoLast` keeps the affordance on screen after a refusal, so the retry is the same button.
       return 'Another git operation is still running, so nothing was undone. Undo stays available — press it again when that finishes.';
+    }
+    case 'landing_unfinished': {
+      return LANDING_UNFINISHED_MESSAGE;
     }
     default: {
       return GENERIC_UNDO_FAILURE;

@@ -192,3 +192,45 @@ describe.each<[string, Scenario]>([
     });
   }, 600_000);
 });
+
+describe.each<[string, Scenario]>([
+  ['branch switch', SWITCH],
+  ['pull', PULL],
+])('a worker that dies while undoing a %s', (_name, scenario) => {
+  it('has either undone nothing, or finishes it when it is back', async () => {
+    await forEveryMomentOfDeath(async (steps) => {
+      const { project, before } = await prepare(scenario, false);
+      expect(await run(scenario, project)).toBe(scenario.clean);
+      const crashed = await dieAfter(steps, project, () => project.undo());
+
+      const outcome = crashed ? await project.pickUp() : 'succeeded';
+      if (outcome !== 'succeeded') expect([steps, await project.undo()]).toMatchObject([steps, { success: true }]);
+
+      expect([steps, await project.state()]).toEqual([steps, before]);
+      expect(await project.operations.findActiveOperation(project.projectId)).toBeNull();
+      return crashed;
+    });
+  }, 600_000);
+});
+
+describe('a worker that dies while discarding', () => {
+  it('has either discarded nothing, or finishes it when it is back', async () => {
+    const undisturbed = await prepare(PULL, true);
+    await undisturbed.project.discardEverything();
+    const expected = await undisturbed.project.state();
+    await forEveryMomentOfDeath(async (steps) => {
+      const { project, before } = await prepare(PULL, true);
+      const crashed = await dieAfter(steps, project, () => project.discardEverything());
+
+      const outcome = crashed ? await project.pickUp() : 'succeeded';
+      if (outcome !== 'succeeded') {
+        expect([steps, await project.state()]).toEqual([steps, before]);
+        await project.discardEverything();
+      }
+
+      expect([steps, await project.state()]).toEqual([steps, { ...expected, head: before.head }]);
+      expect(await project.operations.findActiveOperation(project.projectId)).toBeNull();
+      return crashed;
+    });
+  }, 600_000);
+});

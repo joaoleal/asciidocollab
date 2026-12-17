@@ -307,8 +307,9 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
         // refresh liveness: the operation was last beaten while first claimed and, after minutes in
         // AWAITING_CONFLICT, that heartbeat is stale — `claimNextQueued` reclaims stale RUNNING rows,
         // so without this a second worker could re-claim and double-execute the operation.
-        // It is a claim like any other, so it gets an id of its own.
-        ...(toState === 'RUNNING' ? { heartbeatAt: now, claimId: randomUUID() } : {}),
+        // It is a claim like any other, so it gets an id of its own, and the time spent waiting for the
+        // user is no running time.
+        ...(toState === 'RUNNING' ? { heartbeatAt: now, startedAt: now, claimId: randomUUID() } : {}),
         errorCode: toState === 'FAILED' ? (input.errorCode ?? null) : null,
         // Recorded only on a terminal SUCCEEDED move carrying a summary (a pull whose reconcile hit
         // drift); every other move clears it back to null so a row's summary reflects its final run.

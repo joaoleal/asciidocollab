@@ -42,6 +42,7 @@ import {
 } from '@/components/git/file-list';
 import { treeOrder, type FileListEntry } from '@/components/git/pending-changes-model';
 import { ApiError } from '@/lib/api/transport';
+import { LANDING_UNFINISHED_MESSAGE } from '@/lib/git/landing-unfinished';
 import { DEFAULT_CONFLICT_SIDE_LABELS, type ConflictSideLabels } from '@/lib/git/conflict-side-labels';
 import type { ConflictResolution, ConflictSummaryDto } from '@asciidocollab/shared';
 import type { ConflictsMessage, MergedByHand } from '@/hooks/use-conflicts';
@@ -81,6 +82,9 @@ export function describeCompleteFailure(
     }
     case 'nothing_to_undo': {
       return `There is no paused ${labels.operation} to undo.`;
+    }
+    case 'landing_unfinished': {
+      return LANDING_UNFINISHED_MESSAGE;
     }
     default: {
       return genericFailure;

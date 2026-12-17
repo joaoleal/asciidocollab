@@ -3,6 +3,7 @@ import { ProjectId } from '../../value-objects/ids/project-id';
 import { isCommitHash } from '../../value-objects/git/commit-hash';
 import { GitMutationPort, GitReadPort } from '../../ports/git/git-command-runner';
 import { GitOperationRepository } from '../../ports/git/git-operation-repository';
+import { ConflictStageStore } from '../../ports/git/conflict-stage-store';
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
@@ -11,11 +12,15 @@ import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { RepositoryNotConnectedError } from '../../errors/git/repository-not-connected';
 import { ChangesOutdatedError } from '../../errors/git/changes-outdated';
+import { GitCommandFailedError } from '../../errors/git/git-command-failed';
+import { LandingUnfinishedError } from '../../errors/git/landing-unfinished';
 import { ValidationError } from '../../errors/common/validation-error';
 import { requireGitRole } from './git-role-guard';
 import { DiscardPlan, pathsToRestore, readDiscardPlan } from './discard-plan';
-import { FileChangeReconciler } from './pull-changes';
-import { anomalyAuditMetadata } from './git-change-reconciler';
+import { FileChangeReconciler, ResumeOperationInput } from './pull-changes';
+import { landCompletely } from './land-completely';
+import { buildGitDriftSummary } from '../../types/git-drift-summary';
+import { GitChangeReconcileResult, GitReconcileAnomaly, anomalyAuditMetadata } from './git-change-reconciler';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
 import { recordAuditSuccess } from '../audit-recording';
@@ -82,6 +87,10 @@ function pathsForSelection(plan: DiscardPlan, selected: readonly string[]): Resu
  * has an open room, the reconciler routes the restored content through the collaborative source of
  * truth, overwriting the user's discarded live text with what was just restored. That is the
  * intended behavior, not a bug.
+ *
+ * From the moment files are touched the discard is a `DISCARD` operation of its own. It keeps the
+ * project locked until everything has arrived, and should that fail, or the process die, the git worker
+ * finishes it ({@link DiscardChangesUseCase.resume}).
  */
 export class DiscardChangesUseCase {
   /**
@@ -91,6 +100,7 @@ export class DiscardChangesUseCase {
    * @param gitOperationRepo - Single-flight guard so this cannot race another git action.
    * @param commandRunner - Re-reads the changes at stake, then restores the given paths in the working
    *   tree and produces the change-set.
+   * @param conflictStageStore - Holds what the runner recorded about a discard, until it is over.
    * @param reconciler - Lands the restored change-set into the project, including any open editor.
    * @param writebackFlusher - Lands the open documents' pending edits before the list is compared.
    * @param logger - Optional sink for best-effort audit-write failures.
@@ -101,6 +111,7 @@ export class DiscardChangesUseCase {
     private readonly gitRepositoryRepo: GitRepositoryRepository,
     private readonly gitOperationRepo: GitOperationRepository,
     private readonly commandRunner: GitReadPort & GitMutationPort,
+    private readonly conflictStageStore: ConflictStageStore,
     private readonly reconciler: FileChangeReconciler,
     private readonly writebackFlusher: CollaborativeWritebackFlusher,
     private readonly logger?: Logger,
@@ -119,7 +130,8 @@ export class DiscardChangesUseCase {
    *   {@link ChangesNotSettledError} when that could not be established, a {@link ValidationError}
    *   when a restore does not name one file of the project that the given commit has, the {@link GitCommandFailedError} the underlying git command fails with, or a
    *   {@link GitOperationInProgressError} when another git action is already in flight for this
-   *   project.
+   *   project. A {@link LandingUnfinishedError} means that the files are restored and that the rest
+   *   follows without anybody doing anything.
    */
   async execute(input: DiscardChangesInput): Promise<Result<DiscardChangesResult, DomainError>> {
     const roleCheck = await requireGitRole(
@@ -185,15 +197,70 @@ export class DiscardChangesUseCase {
     const reviewed = await this.reviewedPaths(input);
     if (!reviewed.success) return reviewed;
 
+    const { id: operationId } = await this.gitOperationRepo.begin({
+      projectId: input.projectId,
+      kind: 'DISCARD',
+      triggeredByUserId: input.actorId,
+    });
     const changeSet = await this.commandRunner.discardChanges(input.projectId, {
       paths: reviewed.value,
       fromCommit: input.fromCommit,
+      operationId,
     });
-    if (!changeSet.success) return changeSet;
+    if (!changeSet.success) {
+      if (changeSet.error instanceof LandingUnfinishedError) return changeSet;
+      await this.conflictStageStore.clear(operationId);
+      await this.gitOperationRepo.transition(operationId, 'FAILED', { errorCode: changeSet.error.name });
+      return changeSet;
+    }
 
-    const landed = await this.reconciler.apply(input.projectId, changeSet.value, 'discard');
+    const landed = await landCompletely(input.projectId, this.logger, () =>
+      this.reconciler.apply(input.projectId, changeSet.value, 'discard'),
+    );
     if (!landed.success) return landed;
 
+    await this.conflictStageStore.clear(operationId);
+    const driftSummary = buildGitDriftSummary(landed.value.anomalies);
+    await this.gitOperationRepo.transition(operationId, 'SUCCEEDED', driftSummary ? { driftSummary } : undefined);
+    await this.audit(input, landed.value);
+    return { success: true, value: { restoredPaths: landed.value.changedPaths } };
+  }
+
+  /**
+   * Finishes a discard that was cut short, or takes it back when somebody has edited one of its files
+   * since: what they wrote was never shown to whoever confirmed the discard.
+   *
+   * @param input - The `DISCARD` operation to pick up.
+   * @returns The finished discard; a {@link LandingUnfinishedError} when the project is still half
+   *   changed, or a {@link GitCommandFailedError} when the discard did not take place.
+   */
+  async resume(
+    input: ResumeOperationInput,
+  ): Promise<Result<DiscardChangesResult & { readonly anomalies: readonly GitReconcileAnomaly[] }, DomainError>> {
+    const interrupted = await this.commandRunner.finishInterrupted(input.projectId, input.operationId);
+    if (!interrupted.success) return { success: false, error: new LandingUnfinishedError() };
+    const pickedUp = interrupted.value;
+    if (pickedUp !== null) {
+      const landed = await landCompletely(input.projectId, this.logger, () =>
+        this.reconciler.apply(input.projectId, pickedUp.changes, pickedUp.status === 'finished' ? 'discard' : 'undo', {
+          resumed: true,
+          settleForLess: input.settleForLess,
+        }),
+      );
+      if (!landed.success) return landed;
+      await this.conflictStageStore.clear(input.operationId);
+      if (pickedUp.status === 'finished') {
+        await this.audit(input, landed.value);
+        return { success: true, value: { restoredPaths: landed.value.changedPaths, anomalies: landed.value.anomalies } };
+      }
+    }
+    return { success: false, error: new GitCommandFailedError('The discard was interrupted, and nothing was discarded.') };
+  }
+
+  private async audit(
+    input: { readonly actorId: UserId; readonly projectId: ProjectId; readonly context?: RequestContext },
+    landed: GitChangeReconcileResult,
+  ): Promise<void> {
     await recordAuditSuccess(
       this.auditLogRepo,
       {
@@ -202,12 +269,10 @@ export class DiscardChangesUseCase {
         action: AUDIT_GIT_CHANGES_DISCARDED,
         resourceType: 'Project',
         resourceId: input.projectId.value,
-        metadata: { count: landed.value.changedPaths.length, ...anomalyAuditMetadata(landed.value.anomalies) },
+        metadata: { count: landed.changedPaths.length, ...anomalyAuditMetadata(landed.anomalies) },
         context: input.context,
       },
       this.logger,
     );
-
-    return { success: true, value: { restoredPaths: landed.value.changedPaths } };
   }
 }

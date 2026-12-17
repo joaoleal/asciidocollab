@@ -1,3 +1,4 @@
+import { LandingUnfinishedError } from '../../../src/errors/git/landing-unfinished';
 import { UndoPullUseCase } from '../../../src/use-cases/git/undo-pull';
 import { InsufficientRoleError } from '../../../src/errors/git/insufficient-role';
 import { ChangedSinceOperationError } from '../../../src/errors/git/changed-since-operation';
@@ -254,7 +255,7 @@ describe('UndoPullUseCase', () => {
     expect(harness.commandRunner.restoreToSnapshotCalls).toEqual([
       { projectId: PROJECT_ID, input: { operationId, landed: false } },
     ]);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES, 'undo');
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES, 'undo', { resumed: true });
 
     const operation = await harness.gitOperationRepo.findById(operationId);
     expect(operation?.state).toBe('ABORTED');
@@ -284,7 +285,7 @@ describe('UndoPullUseCase', () => {
     expect(harness.commandRunner.restoreToSnapshotCalls).toEqual([
       { projectId: PROJECT_ID, input: { operationId, landed: false } },
     ]);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES, 'undo');
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES, 'undo', { resumed: true });
 
     const operation = await harness.gitOperationRepo.findById(operationId);
     expect(operation?.kind).toBe('BRANCH_SWITCH');
@@ -380,9 +381,10 @@ describe('UndoPullUseCase', () => {
     expect(harness.commandRunner.restoreToSnapshotCalls).toEqual([
       { projectId: PROJECT_ID, input: { operationId, landed: true } },
     ]);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES, 'undo');
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES, 'undo', {});
 
-    // No synthetic UNDO_PULL row is minted; the original pull operation stays SUCCEEDED.
+    // The original pull operation stays SUCCEEDED; the undo is recorded as one of its own.
+    expect(await harness.gitOperationRepo.findMostRecentByKind(PROJECT_ID, 'UNDO_PULL')).toMatchObject({ state: 'SUCCEEDED' });
     const operation = await harness.gitOperationRepo.findById(operationId);
     expect(operation?.state).toBe('SUCCEEDED');
     expect(harness.conflictStageStore.clearedOperationIds).toContainEqual(operationId);
@@ -412,7 +414,7 @@ describe('UndoPullUseCase', () => {
     expect(harness.commandRunner.restoreToSnapshotCalls).toEqual([
       { projectId: PROJECT_ID, input: { operationId, landed: true } },
     ]);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES, 'undo');
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES, 'undo', {});
 
     // No synthetic row is minted; the original switch operation stays SUCCEEDED, its snapshot cleared.
     const operation = await harness.gitOperationRepo.findById(operationId);
@@ -447,7 +449,7 @@ describe('UndoPullUseCase', () => {
     expect(harness.commandRunner.restoreToSnapshotCalls).toEqual([
       { projectId: PROJECT_ID, input: { operationId: pullOperationId, landed: true } },
     ]);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES, 'undo');
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, REVERT_CHANGES, 'undo', {});
     expect(harness.conflictStageStore.clearedOperationIds).toContainEqual(pullOperationId);
   });
 
@@ -669,5 +671,53 @@ describe('UndoPullUseCase', () => {
 
       expect(await harness.useCase.execute({ ...undoInput(), operationId: conflicted })).toMatchObject({ success: true });
     });
+  });
+});
+
+async function undoThatStopsHalfway() {
+  const harness = await buildHarness();
+  const operationId = await seedSucceededPull(harness);
+  harness.commandRunner.seedRestoreToSnapshot(PROJECT_ID, { headCommit: PRE_OP_HEAD, branch: CURRENT_BRANCH, changes: REVERT_CHANGES });
+  harness.reconciler.apply.mockRejectedValueOnce(new Error('the database is away'));
+  const result = await harness.useCase.execute(undoInput());
+  const undo = await harness.gitOperationRepo.findActiveOperation(PROJECT_ID);
+  if (undo === null) throw new Error('expected the undo to be running still');
+  return { harness, operationId, result, undo };
+}
+
+describe('UndoPullUseCase — once files have been touched', () => {
+  test('an undo that does not reach the whole project stays running, and is finished from there', async () => {
+    const { harness, operationId, result, undo } = await undoThatStopsHalfway();
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(LandingUnfinishedError);
+    expect(undo).toMatchObject({ kind: 'UNDO_PULL', state: 'RUNNING' });
+
+    harness.conflictStageStore.seedSnapshot(operationId, { preOpHead: PRE_OP_HEAD, branch: CURRENT_BRANCH, undoing: true });
+    const resumed = await harness.useCase.resume({ actorId: ACTOR_ID, projectId: PROJECT_ID, operationId: undo.id });
+
+    expect(resumed).toMatchObject({ success: true, value: { operationId, headCommit: PRE_OP_HEAD } });
+    expect(harness.conflictStageStore.clearedOperationIds).toContainEqual(operationId);
+  });
+
+  test('an undo that had not begun when its worker died undoes nothing', async () => {
+    const { harness, operationId, undo } = await undoThatStopsHalfway();
+    const calls = harness.commandRunner.restoreToSnapshotCalls.length;
+
+    const resumed = await harness.useCase.resume({ actorId: ACTOR_ID, projectId: PROJECT_ID, operationId: undo.id });
+
+    expect(resumed.success).toBe(false);
+    expect(harness.commandRunner.restoreToSnapshotCalls).toHaveLength(calls);
+    expect(harness.conflictStageStore.clearedOperationIds).not.toContainEqual(operationId);
+  });
+
+  test('a refused undo leaves the project free for the next action', async () => {
+    const harness = await buildHarness();
+    await seedSucceededPull(harness);
+    harness.commandRunner.seedRestoreToSnapshotFailure(PROJECT_ID, ChangedSinceOperationError.because('newer_operation'));
+
+    await harness.useCase.execute(undoInput());
+
+    expect(await harness.gitOperationRepo.findActiveOperation(PROJECT_ID)).toBeNull();
+    expect(await harness.gitOperationRepo.findMostRecentByKind(PROJECT_ID, 'UNDO_PULL')).toMatchObject({ state: 'ABORTED' });
   });
 });

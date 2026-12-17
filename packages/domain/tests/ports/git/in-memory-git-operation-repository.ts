@@ -168,7 +168,7 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
       isTerminal ? 100 : operation.progress,
       toState === 'RUNNING' ? now : operation.heartbeatAt,
       toState === 'FAILED' ? (input.errorCode ?? null) : null,
-      operation.startedAt,
+      toState === 'RUNNING' ? now : operation.startedAt,
       isTerminal ? now : operation.finishedAt,
       operation.createdAt,
       toState === 'SUCCEEDED' ? (input.driftSummary ?? null) : null,

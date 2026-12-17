@@ -20,6 +20,7 @@ import { ChangedFileDiff } from '@/components/git/changed-file-diff';
 import { useDiscardReview, type DiscardReview } from '@/hooks/use-discard-review';
 import { discardChanges } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
+import { LANDING_UNFINISHED_MESSAGE } from '@/lib/git/landing-unfinished';
 import { CHANGES_VIEW_STORAGE_KEY, FileList, FileListViewToggle, useRememberedFileListView } from './file-list';
 import type { ChangeEntry, ChangeKind } from './pending-changes-model';
 
@@ -61,6 +62,9 @@ export function describeDiscardFailure(caught: unknown, mode: DiscardMode): stri
       return mode === 'restore'
         ? 'Recent changes are still being saved, so nothing was restored. Press Restore again in a moment.'
         : 'Recent changes are still being saved, so nothing was discarded. Press Discard again in a moment.';
+    }
+    case 'landing_unfinished': {
+      return LANDING_UNFINISHED_MESSAGE;
     }
     default: {
       return GENERIC_FAILURE[mode];

@@ -1,18 +1,19 @@
-import type {
-  ConflictStageStore,
-  ConflictUndoSnapshot,
-  GitCommitAuthor,
-  GitConflictResolutionChoice,
-  GitMergeConflictPath,
-  GitMergeFileChange,
-  GitOperationId,
-  GitOperationOutcomeState,
+import {
+  LandingUnfinishedError,
+  type ConflictStageStore,
+  type ConflictUndoSnapshot,
+  type GitCommitAuthor,
+  type GitConflictResolutionChoice,
+  type GitMergeConflictPath,
+  type GitMergeFileChange,
+  type GitOperationId,
+  type GitOperationOutcomeState,
 } from '@asciidocollab/domain';
 import { BACKUP_REF_PREFIX } from './backup-references.js';
 import { answerConflicts, combineCommits, readTreeEntries, replaceInTree, type TreeEntry } from './combined-merge.js';
 import { holdsOnlyContentOf, landContentTree } from './content-landing.js';
 import { listChangedPaths, readProjectContentTree, resolveTree, resolveTreeOrNull } from './content-trees.js';
-import { SERVICE_COMMIT_IDENTITY, readRevParseAnswer, staysInsideWorkingTree } from './git-command-helpers.js';
+import { SERVICE_COMMIT_IDENTITY, literalPathspecBatches, readRevParseAnswer, staysInsideWorkingTree } from './git-command-helpers.js';
 import { computeMergeChanges } from './merge-changes.js';
 import { pathExists, recoverInterruptedGitState } from './working-tree.js';
 import { runGitCommand } from './run-git-command.js';
@@ -47,6 +48,15 @@ export interface FinishedOperation {
   /** All project content that differs from before. */
   readonly changes: readonly GitMergeFileChange[];
 }
+
+/** What became of an operation that was cut short: finished after all, or taken back. */
+export type InterruptedOperation =
+  | ({ readonly status: 'finished' } & FinishedOperation)
+  | {
+      readonly status: 'taken_back';
+      /** What leads from the result, which may have been passed on already, back to the project as it is. */
+      readonly changes: readonly GitMergeFileChange[];
+    };
 
 /** An operation that still needs answers: nothing in the project was touched. */
 export interface UnansweredOperation {
@@ -124,10 +134,13 @@ async function land(
     : runGitCommand(cwd, { command: 'update-ref', positionals: ['HEAD', result.headCommit] }));
   const indexTree = snapshot.wipCommit === undefined ? null : await resolveTreeOrNull(cwd, `${snapshot.wipCommit}^2`);
   await reinstateStagedChanges(cwd, indexTree ?? snapshot.preOpHead, snapshot.preOpHead);
+  for (const pathspecs of literalPathspecBatches(snapshot.discardedPaths ?? [])) {
+    await runGitCommand(cwd, { command: 'reset', positionals: [result.contentTree, '--', ...pathspecs] });
+  }
 
   const contentTree = await readProjectContentTree(cwd);
   if (store && contentTree !== result.contentTree && (await onlyIgnoresMore(cwd, result.contentTree, contentTree))) {
-    await store.writeSnapshot(operationId, { ...priorStateOf(snapshot), result: { ...result, contentTree } });
+    await store.writeSnapshot(operationId, { ...snapshot, result: { ...result, contentTree } });
   }
   return { headCommit: result.headCommit, branch: snapshot.branch, changes: await computeMergeChanges(cwd, before, contentTree) };
 }
@@ -173,9 +186,14 @@ async function combineForSwitch(cwd: string, head: string, target: string, work:
  *
  * @param context - The operation.
  * @param snapshot - Its recorded state before, and its result when it got that far.
+ * @param recordAfterwards - What to leave recorded once that is done; only the state before when left out.
  * @throws {GitProcessError} If a `git` step fails; calling this again continues.
  */
-export async function rollBack(context: OperationContext, snapshot: ConflictUndoSnapshot): Promise<void> {
+export async function rollBack(
+  context: OperationContext,
+  snapshot: ConflictUndoSnapshot,
+  recordAfterwards?: ConflictUndoSnapshot,
+): Promise<void> {
   const { cwd, operationId, store } = context;
   await recoverInterruptedGitState(cwd);
   await landContentTree(cwd, await contentSources(cwd, snapshot), await resolveTree(cwd, snapshot.wipCommit ?? snapshot.preOpHead));
@@ -187,7 +205,33 @@ export async function rollBack(context: OperationContext, snapshot: ConflictUndo
   if (snapshot.wipCommit !== undefined && (await revision(cwd, 'stash@{0}').catch(() => null)) === snapshot.wipCommit) {
     await runGitCommand(cwd, { command: 'stash', flags: ['drop'] });
   }
-  await store?.writeSnapshot(operationId, priorStateOf(snapshot));
+  const recorded = await store?.writeSnapshot(operationId, recordAfterwards ?? priorStateOf(snapshot));
+  // Left at the old record it would merely be rolled back again, which changes nothing.
+  if (recordAfterwards && recorded && !recorded.success) throw new Error('What became of the operation could not be recorded.');
+}
+
+/** What leads from the result of an operation that was taken back to the project's present content. */
+async function changesBackFrom(cwd: string, takenBackTree: string): Promise<readonly GitMergeFileChange[]> {
+  return computeMergeChanges(cwd, takenBackTree, await readProjectContentTree(cwd));
+}
+
+/**
+ * Takes an operation back whose result may have been passed on already, and says what to pass on now.
+ * Until the operation runs again, the result stays recorded, so that the same can be asked again.
+ *
+ * @param context - The operation.
+ * @param snapshot - Its recorded state before, and its result.
+ * @param result - That result.
+ * @returns What leads from the result back to the project as it is now.
+ * @throws {GitProcessError} If a `git` step fails; calling this again continues.
+ */
+export async function takeResultBack(
+  context: OperationContext,
+  snapshot: ConflictUndoSnapshot,
+  result: GitOperationOutcomeState,
+): Promise<readonly GitMergeFileChange[]> {
+  await rollBack(context, snapshot, { ...priorStateOf(snapshot), takenBackTree: result.contentTree });
+  return changesBackFrom(context.cwd, result.contentTree);
 }
 
 /**
@@ -196,22 +240,30 @@ export async function rollBack(context: OperationContext, snapshot: ConflictUndo
  * earlier, the project goes back to how it was, those edits included, so that it can run from the start.
  *
  * @param context - The operation.
- * @returns The finished operation, or null when it has to (or may) run from the start.
+ * @returns What became of it, or null when nothing it did can have been passed on and it has to (or may)
+ *   run from the start.
  * @throws {GitProcessError} If a `git` step fails.
  */
-export async function resumeInterrupted(context: OperationContext): Promise<FinishedOperation | null> {
+export async function resumeInterrupted(context: OperationContext): Promise<InterruptedOperation | null> {
   const { cwd, operationId, store } = context;
   const stored = await store?.readSnapshot(operationId);
   if (stored && !stored.success) throw new Error('The recorded state of the operation could not be read.');
   const snapshot = stored?.value ?? null;
-  if (snapshot === null || (snapshot.result === undefined && snapshot.inProgress !== true)) return null;
-  await recoverInterruptedGitState(cwd);
-  if (snapshot.result !== undefined) {
-    const before = await resolveTree(cwd, snapshot.wipCommit ?? snapshot.preOpHead);
-    if (await holdsOnlyContentOf(cwd, before, snapshot.result.contentTree)) return land(context, snapshot, snapshot.result);
+  if (snapshot === null) return null;
+  if (snapshot.takenBackTree !== undefined) {
+    return { status: 'taken_back', changes: await changesBackFrom(cwd, snapshot.takenBackTree) };
   }
-  await rollBack(context, snapshot);
-  return null;
+  if (snapshot.result === undefined && snapshot.inProgress !== true) return null;
+  await recoverInterruptedGitState(cwd);
+  if (snapshot.result === undefined) {
+    await rollBack(context, snapshot);
+    return null;
+  }
+  const before = await resolveTree(cwd, snapshot.wipCommit ?? snapshot.preOpHead);
+  if (await holdsOnlyContentOf(cwd, before, snapshot.result.contentTree)) {
+    return { status: 'finished', ...(await land(context, snapshot, snapshot.result)) };
+  }
+  return { status: 'taken_back', changes: await takeResultBack(context, snapshot, snapshot.result) };
 }
 
 /** The result of combining everything: the commit to be on, and all content, uncommitted work included. */
@@ -287,6 +339,7 @@ async function combinePull(
  * @returns The finished operation, or the conflicts to ask about.
  * @throws {GitProcessError} If a `git` step fails.
  * @throws {ConflictNotRecordedError} If the conflicts can not be recorded for the user.
+ * @throws {LandingUnfinishedError} If a landing that failed could not be taken back either.
  */
 export async function finishOrAsk(
   context: OperationContext,
@@ -324,7 +377,9 @@ export async function finishOrAsk(
     try {
       return await land(context, { ...prior, result: combination.result }, combination.result);
     } catch (error) {
-      await rollBack(context, { ...prior, result: combination.result }).catch(() => undefined);
+      await rollBack(context, { ...prior, result: combination.result }).catch(() => {
+        throw new LandingUnfinishedError();
+      });
       throw error;
     }
   }

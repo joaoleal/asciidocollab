@@ -58,7 +58,7 @@ import {
   GitRestoreOutcome,
   GitRestoreToSnapshotInput,
   GitResolveSwitchInput,
-  GitFinishedOperation,
+  GitInterruptedOperation,
   GitWorkingTreeStatus,
 } from '../../../src/ports/git/git-command-runner';
 import { GitOperationId } from '../../../src/value-objects/ids/git-operation-id';
@@ -967,10 +967,10 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   /** Every operation `finishInterrupted` was asked about, in call order. */
   readonly finishInterruptedCalls: { projectId: ProjectId; operationId: GitOperationId }[] = [];
 
-  private readonly interruptedOutcomes = new Map<string, Result<GitFinishedOperation | null, GitCommandFailedError>>();
+  private readonly interruptedOutcomes = new Map<string, Result<GitInterruptedOperation | null, GitCommandFailedError>>();
 
   /** Configures what an earlier, interrupted run of a project's operation turns out to have left. */
-  seedInterrupted(projectId: ProjectId, outcome: Result<GitFinishedOperation | null, GitCommandFailedError>): void {
+  seedInterrupted(projectId: ProjectId, outcome: Result<GitInterruptedOperation | null, GitCommandFailedError>): void {
     this.interruptedOutcomes.set(projectId.value, outcome);
   }
 
@@ -978,7 +978,7 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   async finishInterrupted(
     projectId: ProjectId,
     operationId: GitOperationId,
-  ): Promise<Result<GitFinishedOperation | null, GitCommandFailedError>> {
+  ): Promise<Result<GitInterruptedOperation | null, GitCommandFailedError>> {
     this.finishInterruptedCalls.push({ projectId, operationId });
     return this.interruptedOutcomes.get(projectId.value) ?? { success: true, value: null };
   }

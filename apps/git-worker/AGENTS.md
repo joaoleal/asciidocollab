@@ -49,7 +49,7 @@ partial `UNIQUE` index on `projectId` scoped to the non-terminal states (`QUEUED
 hand-authored raw SQL because Prisma 7's DSL cannot express a partial unique index, and invisible to the migration-drift
 gate by design (see `packages/infrastructure/src/persistence/git/git-operation-active-op-unique-index.sql`; do not "fix"
 it into the schema DSL). `PrismaGitOperationRepository#withGuard` backstops synchronous callers (which hold no
-`GitOperation` row) with a per-project **lease row** in `GitProjectLock` (`PrismaGitProjectLock`, PK `projectId`) held
+`GitOperation` row while they decide) with a per-project **lease row** in `GitProjectLock` (`PrismaGitProjectLock`, PK `projectId`) held
 for the whole guarded action; `enqueue` takes the same lease around its insert, so neither a second guard nor a queued op
 can start meanwhile, from any process. The lease is typed Prisma only (insert = acquire, PK conflict = busy, conditional
 `updateMany` = renew / take over an expired lease, conditional `deleteMany` = release) and holds **no DB transaction**
@@ -85,8 +85,15 @@ may reset or clean it**, and no git action may destroy work its user has not bee
   (`src/git/combined-merge.ts`), records the finished result in the snapshot, and only then lands it
   (`operation-landing.ts`, `content-landing.ts`). Landing replaces only files that still hold a known version;
   anything else is someone's later edit and stays.
-- **Crash recovery runs first.** `PullChangesUseCase` and `SwitchBranchUseCase` call `finishInterrupted` before
-  anything that can fail: a recorded result is finished, anything else is taken back.
+- **Once git has moved, an operation can not fail.** The file tree, documents and repository row follow in
+  `landCompletely` (domain), and whatever goes wrong there is a `LandingUnfinishedError`: the operation stays `RUNNING`,
+  so the project stays locked, and is claimed and finished again until it is complete. Landing is therefore idempotent.
+  After five minutes a change that can not be delivered is left out and reported as drift; after fifteen the operation
+  fails (`dispatch/interrupted-landing.ts`). Never turn such a failure into `FAILED` or `AWAITING_CONFLICT`.
+- **Recovery runs first.** Every handler picks up what an earlier run left (`finishInterrupted`, `resume`) before
+  anything that can refuse, the credential included: a recorded result is finished, or taken back when one of its files
+  was edited since, and the file tree follows either way. A discard and an undo run synchronously, but have a `DISCARD`
+  or `UNDO_PULL` operation from before they touch a file, so that the same goes for them.
 - **The user's index is never scratch space.** Stage into a throwaway copy (`withIndexCopy`, `content-trees.ts`), so
   what was staged and what was not survives.
 - **An answer applies only to the conflict it was given for.** If a file changed since, completing is refused with
@@ -97,7 +104,7 @@ may reset or clean it**, and no git action may destroy work its user has not bee
 - **Discard destroys only what was shown.** `GET .../git/discard-preview` returns the complete list and a fingerprint;
   the discard request carries that fingerprint, and a mismatch is `409 changes_outdated`. The check runs under the
   project guard, never only in the browser. A restore from a commit never deletes: a file that commit does not have
-  is refused. The UI half of this rule is in `apps/web/src/components/AGENTS.md`.
+  is refused. One that was cut short is taken back if a file it names was edited since. The UI half of this rule is in `apps/web/src/components/AGENTS.md`.
 
 - **No request reaches `.git` or `.collab`.** A caller-supplied path is checked with the domain's `isProjectContentPath`
   in the use case, and again here with `staysInsideWorkingTree`, before anything is read, written or removed. Staying

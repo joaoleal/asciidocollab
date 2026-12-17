@@ -1,3 +1,4 @@
+import { LandingUnfinishedError } from '../../../src/errors/git/landing-unfinished';
 import { PullChangesUseCase } from '../../../src/use-cases/git/pull-changes';
 import { InsufficientRoleError } from '../../../src/errors/git/insufficient-role';
 import { RepositoryNotConnectedError } from '../../../src/errors/git/repository-not-connected';
@@ -226,7 +227,7 @@ describe('PullChangesUseCase', () => {
 
     // The reconciler received the merge's own change-set.
     expect(harness.reconciler.apply).toHaveBeenCalledTimes(1);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, MERGE_CHANGES, 'pull');
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, MERGE_CHANGES, 'pull', {});
 
     // The row is refreshed: AHEAD (a just-flushed local commit still needs pushing — not hidden as
     // UP_TO_DATE), remote head from the FETCH, lastSyncAt stamped.
@@ -384,7 +385,7 @@ describe('PullChangesUseCase', () => {
 
   test('lands a pull that an earlier run had finished in git before its process died, without asking the remote', async () => {
     const harness = await buildHarness();
-    harness.commandRunner.seedInterrupted(PROJECT_ID, { success: true, value: { headCommit: MERGE_HEAD, changes: MERGE_CHANGES } });
+    harness.commandRunner.seedInterrupted(PROJECT_ID, { success: true, value: { status: 'finished', headCommit: MERGE_HEAD, changes: MERGE_CHANGES } });
     harness.commandRunner.seedFetchFailure(PROJECT_ID, new RepositoryUnreachableError());
     const before = await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID);
 
@@ -395,7 +396,7 @@ describe('PullChangesUseCase', () => {
 
     expect(harness.commandRunner.fetchCalls).toHaveLength(0);
     expect(harness.commandRunner.mergeCalls).toHaveLength(0);
-    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, MERGE_CHANGES, 'pull');
+    expect(harness.reconciler.apply).toHaveBeenCalledWith(PROJECT_ID, MERGE_CHANGES, 'pull', { resumed: true, settleForLess: undefined });
     const saved = await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID);
     expect(saved?.lastKnownRemoteHead).toBe(before?.lastKnownRemoteHead);
   });
@@ -542,5 +543,38 @@ describe('PullChangesUseCase', () => {
     expect(!result.success && result.error).toBeInstanceOf(GitCommandFailedError);
     expect(harness.commandRunner.fetchCalls).toHaveLength(0);
     expect(harness.commandRunner.mergeCalls).toHaveLength(0);
+  });
+});
+
+describe('once git has changed the files', () => {
+  test.each([
+    ['refused', async () => ({ success: false, error: new GitCommandFailedError('collaboration source unreachable') })],
+    [
+      'interrupted',
+      async () => {
+        throw new Error('the database is away');
+      },
+    ],
+  ])('a landing that is %s is reported as unfinished, not as failed', async (_how, apply) => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedMerge(PROJECT_ID, MERGED_OUTCOME);
+    harness.reconciler.apply.mockImplementation(apply);
+
+    const result = await harness.useCase.execute(pullInput());
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(LandingUnfinishedError);
+  });
+
+  test('a run that was taken back is landed as such before the pull starts over', async () => {
+    const harness = await buildHarness();
+    harness.commandRunner.seedMerge(PROJECT_ID, MERGED_OUTCOME);
+    const changes: readonly GitMergeFileChange[] = [{ type: 'removed', path: 'came-and-went.adoc' }];
+    harness.commandRunner.seedInterrupted(PROJECT_ID, { success: true, value: { status: 'taken_back', changes } });
+
+    expect(await harness.useCase.execute(pullInput())).toMatchObject({ success: true });
+
+    expect(harness.reconciler.apply.mock.calls.map((call) => call[2])).toEqual(['undo', 'pull']);
+    expect(harness.reconciler.apply.mock.calls[0][1]).toEqual(changes);
   });
 });

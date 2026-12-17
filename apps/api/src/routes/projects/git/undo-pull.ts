@@ -84,6 +84,8 @@ export async function gitUndoPullRoutes(app: FastifyInstance): Promise<void> {
 
       if (!result.ok) {
         if (result.error === 'ChangedSinceOperationError') return sendChangedSinceOperationResponse(reply, result.since);
+        // The worker goes on by itself, so everybody is told when it is done.
+        if (result.error === 'LandingUnfinishedError') await request.server.gitOperationWatcher.watchActive(projectId);
         return sendGitErrorResponse(reply, result.error, result.path);
       }
 

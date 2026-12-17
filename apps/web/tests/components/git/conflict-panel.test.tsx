@@ -791,6 +791,7 @@ describe('describeCompleteFailure', () => {
       'Files changed while the conflict was open, so the pull was not completed and nothing was lost. Check the files marked unresolved again: they show the current text.',
     ],
     ['changes_not_settled', 'Recent edits are still being saved. Try again in a moment.'],
+    ['landing_unfinished', 'Git is done, but not every file here shows it yet. The rest follows by itself in a moment; until then the project is locked.'],
     ['some_unmapped_code', "Couldn't complete the pull."],
   ])('maps %s to %s', (code, expectedMessage) => {
     expect(describeCompleteFailure(new ApiError(409, code, 'server said so'), PULL_LABELS)).toBe(expectedMessage);

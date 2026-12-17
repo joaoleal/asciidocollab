@@ -316,18 +316,18 @@ model {
         summary 'Claims queued operations and renews a heartbeat.'
         description '''
           Claims queued operations, each for a different project, and renews a
-          heartbeat while they run. An operation whose worker died is claimed
-          again.
+          heartbeat while they run. An operation whose worker died, or whose
+          changes did not all reach the project, is claimed again.
         '''
       }
       handlers = module 'dispatch' {
         #credentials
-        summary 'One handler for each queued operation.'
-        description 'One handler each for import, initialize, push, pull, branch switch and fetch. Decrypts the credential when the job needs it.'
+        summary 'One handler for each kind of operation.'
+        description 'One handler each for import, initialize, push, pull, branch switch and fetch, and one that finishes an interrupted discard or undo. Decrypts the credential when the job needs it.'
       }
       heartbeatRepo = adapter 'Heartbeating repository' {
         summary 'Keeps a synchronous operation from looking abandoned.'
-        description 'HeartbeatingGitOperationRepository. Keeps a synchronous conflict resolution or undo from looking abandoned, and stops it once another worker has taken it over.'
+        description 'HeartbeatingGitOperationRepository. Keeps a synchronous conflict resolution, undo or discard from looking abandoned, and stops it once another worker has taken it over.'
       }
       refreshScheduler = module 'remote-refresh-scheduler' {
         summary 'Queues a background fetch when one is due.'

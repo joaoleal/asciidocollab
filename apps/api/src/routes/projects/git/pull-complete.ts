@@ -66,6 +66,8 @@ export async function gitPullCompleteRoutes(app: FastifyInstance): Promise<void>
       }
 
       if (!result.ok) {
+        // The worker goes on by itself, so everybody is told when it is done.
+        if (result.error === 'LandingUnfinishedError') await request.server.gitOperationWatcher.watchActive(projectId);
         return sendGitErrorResponse(reply, result.error, result.path);
       }
 
