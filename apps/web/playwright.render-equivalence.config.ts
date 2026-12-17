@@ -20,6 +20,8 @@ export default defineConfig({
   timeout: 240_000,
   workers: 1,
   fullyParallel: false,
+  // No retries here; with `--retries`, a test that passes only on a retry still fails the run.
+  failOnFlakyTests: true,
   // Whole-RUN ceiling, which the per-test `timeout` above is not. A worker wedged between tests, a
   // reference container build that stops answering, a retry storm — none of those trip a per-test
   // deadline, and the run then sits until the CI job's `timeout-minutes` kills it. That kill produces

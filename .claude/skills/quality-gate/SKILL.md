@@ -55,6 +55,9 @@ binaries). Locally it **skips** any not installed (prints an install hint) and s
 whatever is present; knip always runs. `SECURITY_STRICT=1` (set by `CI=1`) makes a missing scanner a hard failure.
 Reproduce CI offline: `pipx install semgrep zizmor` + the gitleaks/osv-scanner release binaries.
 
+A test that passes only on a retry **fails** the e2e job ("flaky" in the summary, `failOnFlakyTests` in the Playwright
+configs). The retries exist for their traces; find the cause instead of running again.
+
 E2E tests are mandatory before merge — they are the only layer that catches missing route registrations and broken API
 contracts.
 

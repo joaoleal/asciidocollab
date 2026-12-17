@@ -270,11 +270,10 @@ ok "Web is ready."
 # collaboration specs only); Playwright treats positional args as filename filters.
 #
 # CI=1 is set ONLY for the Playwright run (not the whole script) so the local gate matches CI's
-# retry policy: the config sets `retries: process.env.CI ? 2 : 0`, and a handful of collaboration /
-# preview / outline specs are timing-sensitive under the default 4 parallel workers sharing one
-# Postgres + collab server — they pass on a retry, exactly as they do in CI. Scoping CI to this one
-# command avoids changing the behaviour of the earlier build steps. (To see raw, un-retried results
-# when hunting a genuine failure, run the spec directly with `npx playwright test` and CI unset.)
+# retry policy: the config retries a failed test to record a trace, and `failOnFlakyTests` fails the
+# run even when the retry passes. Scoping CI to this one command avoids changing the behaviour of the
+# earlier build steps. (To run without retries, run the spec directly with `npx playwright test` and CI
+# unset.)
 step "Running Playwright E2E tests …"
 # Prefer IPv4 when resolving `localhost`. The stack's API/web/collab ports are published by Docker on
 # IPv4 only, but on a dual-stack host `localhost` can resolve to `::1` first — Playwright's

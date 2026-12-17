@@ -18,7 +18,8 @@
  *
  * Deliberately property-based rather than value-based: the numbers belong to each suite and are
  * argued for where they are set. What must hold everywhere is that a ceiling EXISTS, that it is under
- * the job budget that would otherwise kill the runner, and that CI gets an HTML report.
+ * the job budget that would otherwise kill the runner, that a flaky test fails the run, and that CI
+ * gets an HTML report.
  */
 
 import type { PlaywrightTestConfig } from '@playwright/test';
@@ -97,6 +98,11 @@ describe.each(CONFIGS)('$path (CI job "$job")', ({ path, jobTimeoutMinutes }) =>
     // Strictly under, with real margin: Playwright's own stop has to leave time for it to write the
     // report and for the workflow to upload it.
     expect(config.globalTimeout).toBeLessThan(jobBudget);
+  });
+
+  it('fails the run when a test passes only on a retry', () => {
+    expect(loadConfig(path, '1').failOnFlakyTests).toBe(true);
+    expect(loadConfig(path, undefined).failOnFlakyTests).toBe(true);
   });
 
   it('leaves an uploadable HTML report behind on CI', () => {

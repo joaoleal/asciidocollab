@@ -32,6 +32,8 @@ export default defineConfig({
   // 70 MiB VMs at once.
   workers: 1,
   fullyParallel: false,
+  // No retries here; with `--retries`, a test that passes only on a retry still fails the run.
+  failOnFlakyTests: true,
   // Whole-RUN ceiling. The per-test `timeout` above bounds a test that hangs; it does not bound a RUN
   // that stops making progress — a wedged worker between tests, a wasm VM that never returns, a suite
   // that stalls after the engine boot. In that state the run sits until the job's `timeout-minutes`
