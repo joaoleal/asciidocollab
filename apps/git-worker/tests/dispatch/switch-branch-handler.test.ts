@@ -45,12 +45,15 @@ class StubReconciler implements FileChangeReconciler {
   readonly calls: Array<{ projectId: ProjectId; changes: readonly GitMergeFileChange[] }> = [];
   /** Anomalies the next apply reports back, so a test can exercise the drift-summary path. */
   anomaliesToReturn: readonly GitReconcileAnomaly[] = [];
+  /** What every apply fails with, as when the database or the collaboration server is away; none when null. */
+  failure: DomainError | null = null;
 
   async apply(
     projectId: ProjectId,
     changes: readonly GitMergeFileChange[],
   ): Promise<Result<{ changedPaths: readonly string[]; anomalies: readonly GitReconcileAnomaly[] }, DomainError>> {
     this.calls.push({ projectId, changes });
+    if (this.failure !== null) return { success: false, error: this.failure };
     return {
       success: true,
       value: {
@@ -298,5 +301,23 @@ describe('createSwitchBranchHandler', () => {
 
     expect(outcome).toEqual({ kind: 'succeeded' });
     expect(harness.largeFiles.calls).toEqual([]);
+  });
+
+  test('a switch whose changes do not reach the project is left running to be finished, never failed', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingSwitch(harness, projectId);
+    harness.commandRunner.seedCheckout(projectId, {
+      status: 'switched',
+      headCommit: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+      changes: [{ type: 'added', path: 'feature.adoc', content: Buffer.from('feature only\n'), mimeType: 'text/asciidoc' }],
+    });
+    harness.reconciler.failure = new GitCommandFailedError('the database is away');
+
+    const outcome = await harness.handler(buildSwitchOperation(projectId, TARGET_BRANCH));
+
+    // Git is on the other branch already: a failed operation could neither be undone nor finished.
+    expect(outcome).toEqual({ kind: 'unfinished' });
+    expect(harness.reconciler.calls).toHaveLength(1);
   });
 });

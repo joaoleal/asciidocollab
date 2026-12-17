@@ -70,12 +70,15 @@ class StubReconciler implements FileChangeReconciler {
   readonly calls: Array<{ projectId: ProjectId; changes: readonly GitMergeFileChange[] }> = [];
   /** Anomalies the next apply reports back, so a test can exercise the drift-summary path. */
   anomaliesToReturn: readonly GitReconcileAnomaly[] = [];
+  /** What every apply fails with, as when the database or the collaboration server is away; none when null. */
+  failure: DomainError | null = null;
 
   async apply(
     projectId: ProjectId,
     changes: readonly GitMergeFileChange[],
   ): Promise<Result<GitChangeReconcileResult, DomainError>> {
     this.calls.push({ projectId, changes });
+    if (this.failure !== null) return { success: false, error: this.failure };
     return {
       success: true,
       value: {
@@ -375,5 +378,24 @@ describe('createPullHandler', () => {
       expect(warning.message).not.toContain(TOKEN);
       expect(JSON.stringify(warning.meta ?? {})).not.toContain(TOKEN);
     }
+  });
+
+  test('a merge whose changes do not reach the project is left running to be finished, never failed', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingPull(harness, projectId);
+    harness.commandRunner.seedFetch(projectId, { remoteHead: REMOTE_HEAD });
+    harness.commandRunner.seedMerge(projectId, {
+      status: 'merged',
+      headCommit: REMOTE_HEAD,
+      changes: [{ type: 'added', path: 'docs/new-page.adoc', content: Buffer.from('content'), mimeType: 'text/asciidoc' }],
+    });
+    harness.reconciler.failure = new GitCommandFailedError('the database is away');
+
+    const outcome = await harness.handler(buildPullOperation(projectId));
+
+    // Git has moved already: a failed operation could neither be undone nor finished.
+    expect(outcome).toEqual({ kind: 'unfinished' });
+    expect(harness.reconciler.calls).toHaveLength(1);
   });
 });
