@@ -57,14 +57,14 @@ describe('toConflictStagesDto (pure helper)', () => {
 });
 
 describe('validateConflictPath (pure helper)', () => {
-  // Fastify's router already percent-decodes the `:path` route param before a handler ever sees
-  // it, so this function receives the ALREADY-DECODED string — it must validate, not decode.
+  // The path arrives already decoded (from the query string or the body), so it is validated, never
+  // decoded a second time.
 
   it('accepts an already-decoded relative path unchanged', () => {
     expect(validateConflictPath('docs/a b.adoc')).toBe('docs/a b.adoc');
   });
 
-  it('accepts a path containing a literal percent character (Fastify already decoded once; this function must not decode again)', () => {
+  it('accepts a path containing a literal percent character (it was already decoded once)', () => {
     expect(validateConflictPath('50%_done.adoc')).toBe('50%_done.adoc');
   });
 
@@ -90,6 +90,9 @@ describe('validateConflictPath (pure helper)', () => {
     expect(validateConflictPath(String.raw`..\..\x`)).toBeNull();
   });
 });
+
+/** A valid project path longer than the 100 characters Fastify's router allows a route parameter. */
+const LONG_PATH = `${'deeply-nested-chapter-folder/'.repeat(8)}a conflicting file.adoc`;
 
 interface HarnessOptions {
   /** The caller's role on `PROJECT_ID`, or null for "not a member". */
@@ -138,11 +141,11 @@ function getConflicts(app: FastifyInstance, projectId: string) {
 }
 
 function getConflictStagesAt(app: FastifyInstance, projectId: string, encodedPath: string) {
-  return app.inject({ method: 'GET', url: `/api/projects/${projectId}/git/conflicts/${encodedPath}` });
+  return app.inject({ method: 'GET', url: `/api/projects/${projectId}/git/conflicts/stages?path=${encodedPath}` });
 }
 
-function postResolve(app: FastifyInstance, projectId: string, encodedPath: string, body: Record<string, unknown>) {
-  return app.inject({ method: 'POST', url: `/api/projects/${projectId}/git/conflicts/${encodedPath}`, payload: body });
+function postResolve(app: FastifyInstance, projectId: string, path: string, body: Record<string, unknown>) {
+  return app.inject({ method: 'POST', url: `/api/projects/${projectId}/git/conflicts/resolve`, payload: { path, ...body } });
 }
 
 describe('GET /projects/:projectId/git/conflicts', () => {
@@ -212,7 +215,7 @@ describe('GET /projects/:projectId/git/conflicts', () => {
   });
 });
 
-describe('GET /projects/:projectId/git/conflicts/:path', () => {
+describe('GET /projects/:projectId/git/conflicts/stages', () => {
   it('returns 200 with the decoded path forwarded to the worker', async () => {
     const { build, getConflictStages } = buildHarness({ role: 'viewer' });
     const app = await build();
@@ -230,13 +233,37 @@ describe('GET /projects/:projectId/git/conflicts/:path', () => {
     await app.close();
   });
 
+  it('reads the versions of a file whose path is far longer than a route parameter may be', async () => {
+    const { build, getConflictStages } = buildHarness({ role: 'viewer' });
+    const app = await build();
+
+    const response = await getConflictStagesAt(app, PROJECT_ID, encodeURIComponent(LONG_PATH));
+
+    expect(LONG_PATH.length).toBeGreaterThan(200);
+    expect(response.statusCode).toBe(200);
+    expect(getConflictStages).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID, path: LONG_PATH });
+
+    await app.close();
+  });
+
+  it('answers 400 when no path is named', async () => {
+    const { build, getConflictStages } = buildHarness({ role: 'viewer' });
+    const app = await build();
+
+    const response = await app.inject({ method: 'GET', url: `/api/projects/${PROJECT_ID}/git/conflicts/stages` });
+
+    expect(response.statusCode).toBe(400);
+    expect(getConflictStages).not.toHaveBeenCalled();
+
+    await app.close();
+  });
+
   it('accepts a filename containing a literal percent character instead of double-decoding it (regression)', async () => {
     const { build, getConflictStages } = buildHarness({ role: 'viewer' });
     const app = await build();
 
-    // The client sends the literal '%' in "50%_done.adoc" percent-encoded as '%25', so Fastify's
-    // own single decode delivers "50%_done.adoc" to the handler. The previous implementation
-    // decoded a SECOND time and threw on the bare '%', wrongly answering 400 for this valid path.
+    // The client sends the literal '%' percent-encoded as '%25', and Fastify decodes it once. A
+    // second decode would throw on the bare '%' and answer 400 for a valid path.
     const response = await getConflictStagesAt(app, PROJECT_ID, '50%25_done.adoc');
 
     expect(response.statusCode).toBe(200);
@@ -306,12 +333,12 @@ describe('GET /projects/:projectId/git/conflicts/:path', () => {
   });
 });
 
-describe('POST /projects/:projectId/git/conflicts/:path', () => {
+describe('POST /projects/:projectId/git/conflicts/resolve', () => {
   it('returns 200 {resolved:true} for an editor choosing ours', async () => {
     const { build, resolveConflict } = buildHarness({ role: 'editor' });
     const app = await build();
 
-    const response = await postResolve(app, PROJECT_ID, encodeURIComponent('docs/a.adoc'), { resolution: 'ours' });
+    const response = await postResolve(app, PROJECT_ID, 'docs/a.adoc', { resolution: 'ours' });
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ resolved: true });
@@ -325,11 +352,28 @@ describe('POST /projects/:projectId/git/conflicts/:path', () => {
     await app.close();
   });
 
+  it('resolves a file whose path is far longer than a route parameter may be', async () => {
+    const { build, resolveConflict } = buildHarness({ role: 'editor' });
+    const app = await build();
+
+    const response = await postResolve(app, PROJECT_ID, LONG_PATH, { resolution: 'theirs' });
+
+    expect(response.statusCode).toBe(200);
+    expect(resolveConflict).toHaveBeenCalledWith({
+      projectId: PROJECT_ID,
+      actorId: ACTOR_ID,
+      path: LONG_PATH,
+      resolution: 'theirs',
+    });
+
+    await app.close();
+  });
+
   it('forwards mergedContent when resolution is merged', async () => {
     const { build, resolveConflict } = buildHarness({ role: 'editor' });
     const app = await build();
 
-    const response = await postResolve(app, PROJECT_ID, encodeURIComponent('docs/a.adoc'), {
+    const response = await postResolve(app, PROJECT_ID, 'docs/a.adoc', {
       resolution: 'merged',
       mergedContent: 'the merged text',
       stagesVersion: 'v1',
@@ -353,7 +397,7 @@ describe('POST /projects/:projectId/git/conflicts/:path', () => {
     const { build } = buildHarness({ role: 'editor', client: { resolveConflict } });
     const app = await build();
 
-    const response = await postResolve(app, PROJECT_ID, encodeURIComponent('docs/a.adoc'), {
+    const response = await postResolve(app, PROJECT_ID, 'docs/a.adoc', {
       resolution: 'merged',
       mergedContent: 'the merged text',
       stagesVersion: 'stale',
@@ -368,7 +412,7 @@ describe('POST /projects/:projectId/git/conflicts/:path', () => {
     const { build, resolveConflict } = buildHarness({ role: 'viewer' });
     const app = await build();
 
-    const response = await postResolve(app, PROJECT_ID, encodeURIComponent('docs/a.adoc'), { resolution: 'ours' });
+    const response = await postResolve(app, PROJECT_ID, 'docs/a.adoc', { resolution: 'ours' });
 
     expect(response.statusCode).toBe(403);
     expect(resolveConflict).not.toHaveBeenCalled();
@@ -380,7 +424,7 @@ describe('POST /projects/:projectId/git/conflicts/:path', () => {
     const { build, resolveConflict } = buildHarness({ role: null });
     const app = await build();
 
-    const response = await postResolve(app, PROJECT_ID, encodeURIComponent('docs/a.adoc'), { resolution: 'ours' });
+    const response = await postResolve(app, PROJECT_ID, 'docs/a.adoc', { resolution: 'ours' });
 
     expect(response.statusCode).toBe(403);
     expect(resolveConflict).not.toHaveBeenCalled();
@@ -392,7 +436,7 @@ describe('POST /projects/:projectId/git/conflicts/:path', () => {
     const { build, resolveConflict } = buildHarness({ role: 'editor' });
     const app = await build();
 
-    const response = await postResolve(app, PROJECT_ID, encodeURIComponent('docs/a.adoc'), { resolution: 'bogus' });
+    const response = await postResolve(app, PROJECT_ID, 'docs/a.adoc', { resolution: 'bogus' });
 
     expect(response.statusCode).toBe(422);
     expect(resolveConflict).not.toHaveBeenCalled();
@@ -404,7 +448,7 @@ describe('POST /projects/:projectId/git/conflicts/:path', () => {
     const { build, resolveConflict } = buildHarness({ role: 'editor' });
     const app = await build();
 
-    const response = await postResolve(app, PROJECT_ID, encodeURIComponent('../../etc/passwd'), { resolution: 'ours' });
+    const response = await postResolve(app, PROJECT_ID, '../../etc/passwd', { resolution: 'ours' });
 
     expect(response.statusCode).toBe(400);
     expect(resolveConflict).not.toHaveBeenCalled();
@@ -419,7 +463,7 @@ describe('POST /projects/:projectId/git/conflicts/:path', () => {
     });
     const app = await build();
 
-    const response = await postResolve(app, PROJECT_ID, encodeURIComponent('docs/a.adoc'), { resolution: 'merged' });
+    const response = await postResolve(app, PROJECT_ID, 'docs/a.adoc', { resolution: 'merged' });
 
     expect(response.statusCode).toBe(422);
 
@@ -437,7 +481,7 @@ describe('POST /projects/:projectId/git/conflicts/:path', () => {
     });
     const app = await build();
 
-    const response = await postResolve(app, PROJECT_ID, encodeURIComponent('docs/a.adoc'), { resolution: 'ours' });
+    const response = await postResolve(app, PROJECT_ID, 'docs/a.adoc', { resolution: 'ours' });
 
     expect(response.statusCode).toBe(502);
 
@@ -460,8 +504,8 @@ describe('POST /projects/:projectId/git/conflicts/:path', () => {
     await app.register(gitConflictsRoutes);
     await app.ready();
 
-    const first = await postResolve(app, PROJECT_ID, encodeURIComponent('docs/a.adoc'), { resolution: 'ours' });
-    const second = await postResolve(app, PROJECT_ID, encodeURIComponent('docs/a.adoc'), { resolution: 'ours' });
+    const first = await postResolve(app, PROJECT_ID, 'docs/a.adoc', { resolution: 'ours' });
+    const second = await postResolve(app, PROJECT_ID, 'docs/a.adoc', { resolution: 'ours' });
 
     expect(first.statusCode).toBe(200);
     expect(second.statusCode).toBe(429);

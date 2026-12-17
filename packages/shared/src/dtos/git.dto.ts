@@ -555,7 +555,7 @@ export interface ConflictListDto {
 }
 
 /**
- * One conflicting file's three-way content, for the `GET /git/conflicts/:path` merge view. A
+ * One conflicting file's three-way content, for the `GET /git/conflicts/stages` merge view. A
  * binary conflict carries no text — `base`/`ours`/`theirs` are empty and `isBinary` is `true`, so
  * the client offers only whole-file ours/theirs actions, never the inline text editor. A null
  * `ours`/`theirs` means that side DELETED the file (a modify/delete conflict) — distinct from a

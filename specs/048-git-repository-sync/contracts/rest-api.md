@@ -97,8 +97,8 @@ if a content-changing op (import/pull/checkout) is active (see internal-collab.m
 | `POST /projects/:projectId/git/branches` | `{ name }` | `200 { branch }` | 403 |
 | `POST /projects/:projectId/git/checkout` | `{ name, confirmAffectsOpenFiles?, stashLocal?: bool }` | `202 { operationId }` | 403, 409 `uncommitted_changes` / `open_files_need_confirm` — one response lists every unacknowledged condition in `error.details.requiredConfirmations` |
 | `GET  /projects/:projectId/git/conflicts` | — | `200 { operationId, files: [{ path, isBinary, resolved }] }` | 404 |
-| `GET  /projects/:projectId/git/conflicts/:path` | — | `200 { base, ours, theirs }` (client renders 3-way) | 404 |
-| `POST /projects/:projectId/git/conflicts/:path` | `{ resolution: 'ours'\|'theirs'\|'merged', mergedContent? }` | `200 { resolved: true }` | 403, 422 |
+| `GET  /projects/:projectId/git/conflicts/stages?path=` | — | `200 { base, ours, theirs }` (client renders 3-way) | 404 |
+| `POST /projects/:projectId/git/conflicts/resolve` | `{ path, resolution: 'ours'\|'theirs'\|'merged', mergedContent? }` | `200 { resolved: true }` | 403, 422 |
 | `POST /projects/:projectId/git/pull/complete` | `{ }` (all conflicts resolved → resolving commit) | `202 { operationId }` | 409 unresolved-conflicts |
 | `POST /projects/:projectId/git/undo-pull` | `{ }` | `202 { operationId }` | 403, 409 nothing-to-undo |
 

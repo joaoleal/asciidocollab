@@ -38,7 +38,7 @@ How to exercise the feature end-to-end once implemented, and the smoke path for 
 
 **P5 — Conflicts**
 1. Change the same lines locally and on the remote; `POST /git/pull` → `AWAITING_CONFLICT`.
-2. `GET /git/conflicts` + `/conflicts/:path` (base/ours/theirs) → resolve per file
+2. `GET /git/conflicts` + `/conflicts/stages?path=` (base/ours/theirs) → resolve per file
    (`ours`/`theirs`/`merged`) → `POST /git/pull/complete` → resolving commit; state normal.
 
 **P6 — Initialize on an existing project**

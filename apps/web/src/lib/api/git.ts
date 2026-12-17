@@ -346,11 +346,11 @@ export async function getConflicts(projectId: string): Promise<ConflictListDto> 
 
 /**
  * Reads one conflicting file's three-way content — the merge-base, "ours", and "theirs" versions —
- * for the inline merge editor. The path is URL-encoded, since a project-relative path may itself
- * contain `/` or other characters that would otherwise be read as additional path segments.
+ * for the inline merge editor. The path travels in the query string, because the server refuses a URL
+ * segment over 100 characters.
  */
 export async function getConflictStages(projectId: string, path: string): Promise<ConflictStagesDto> {
-  return apiRequest(`/api/projects/${projectId}/git/conflicts/${encodeURIComponent(path)}`);
+  return apiRequest(`/api/projects/${projectId}/git/conflicts/stages?path=${encodeURIComponent(path)}`);
 }
 
 /** Request body for {@link resolveConflict}. */
@@ -364,10 +364,9 @@ export interface ResolveConflictInput {
 }
 
 /**
- * Resolves one conflicting file: keep "ours", take "theirs", or apply the caller's merged text. The
- * path is URL-encoded, same as {@link getConflictStages}. `mergedContent` is included in the request
- * body only when `resolution` is `'merged'` — sending it for `'ours'`/`'theirs'` would suggest content
- * neither of those resolutions uses.
+ * Resolves one conflicting file: keep "ours", take "theirs", or apply the caller's merged text.
+ * `mergedContent` is included in the request body only when `resolution` is `'merged'` — sending it for
+ * `'ours'`/`'theirs'` would suggest content neither of those resolutions uses.
  */
 export async function resolveConflict(
   projectId: string,
@@ -376,9 +375,9 @@ export async function resolveConflict(
 ): Promise<{ resolved: true }> {
   const body: ResolveConflictInput =
     input.resolution === 'merged' ? { resolution: input.resolution, mergedContent: input.mergedContent, stagesVersion: input.stagesVersion } : { resolution: input.resolution };
-  return apiRequest(`/api/projects/${projectId}/git/conflicts/${encodeURIComponent(path)}`, {
+  return apiRequest(`/api/projects/${projectId}/git/conflicts/resolve`, {
     method: 'POST',
-    body: JSON.stringify(body),
+    body: JSON.stringify({ path, ...body }),
   });
 }
 

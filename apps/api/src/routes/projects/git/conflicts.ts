@@ -26,24 +26,20 @@ export function toConflictStagesDto(data: GitWorkerConflictStagesData): Conflict
 }
 
 /**
- * Validates an already-decoded `:path` route parameter for the conflict routes. Fastify's router
- * percent-decodes route params itself before a handler ever sees them (that decode is what lets a
- * single `:path` segment carry an embedded `/` as `%2F`), so this function must NOT decode again —
- * a second `decodeURIComponent` would throw on (or mis-decode) a path that legitimately contains a
- * literal `%`, e.g. `50%_done.adoc`. The param must be non-empty, relative (no leading `/` or
- * `\`), and contain no empty/`.`/`..` segment on either `/` or `\` as a separator (no traversal).
- * Returns null when the parameter fails any of these checks — the caller replies `400` rather than
- * ever forwarding an unvalidated path to the git-worker.
+ * Validates the project-relative path a conflict route was given. It arrives decoded, from the query
+ * string or the body, so it must NOT be decoded again: a second `decodeURIComponent` would throw on (or
+ * mis-decode) a name with a literal `%`, such as `50%_done.adoc`. The path must be non-empty, relative
+ * (no leading `/` or `\`), and contain no empty, `.` or `..` segment on either `/` or `\` as a separator.
  *
- * @param decodedParameter - The already-decoded `:path` route parameter, exactly as Fastify captured it.
- * @returns The validated project-relative path (unchanged), or null when invalid.
+ * @param path - The path exactly as the request named it.
+ * @returns The same path, or null when it is invalid and the caller must answer `400`.
  */
-export function validateConflictPath(decodedParameter: string): string | null {
-  if (decodedParameter.length === 0) return null;
-  if (decodedParameter.startsWith('/') || decodedParameter.startsWith('\\')) return null;
-  const segments = decodedParameter.split(/[/\\]/);
+export function validateConflictPath(path: string): string | null {
+  if (path.length === 0) return null;
+  if (path.startsWith('/') || path.startsWith('\\')) return null;
+  const segments = path.split(/[/\\]/);
   if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) return null;
-  return decodedParameter;
+  return path;
 }
 
 /**
@@ -51,10 +47,13 @@ export function validateConflictPath(decodedParameter: string): string | null {
  * operation:
  *
  * - `GET /projects/:projectId/git/conflicts` — every conflicting file, for the conflict list panel.
- * - `GET /projects/:projectId/git/conflicts/:path` — one file's three-way (base/ours/theirs) stages,
- *   for the merge view.
- * - `POST /projects/:projectId/git/conflicts/:path` — records one file's chosen resolution
- *   (`ours`/`theirs`/`merged`).
+ * - `GET /projects/:projectId/git/conflicts/stages?path=` — one file's three-way (base/ours/theirs)
+ *   stages, for the merge view.
+ * - `POST /projects/:projectId/git/conflicts/resolve` — records one file's chosen resolution
+ *   (`ours`/`theirs`/`merged`); the body names the file.
+ *
+ * The path is never a route parameter: Fastify's router refuses one over 100 characters with `414`, and a
+ * conflict nobody can answer keeps the project write-locked.
  *
  * All three are synchronous, via the git-worker's internal RPC. The two `GET` routes require only
  * VIEWER tier or above (any project member may read); the `POST` route requires EDITOR tier or
@@ -107,14 +106,19 @@ export async function gitConflictsRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
-  app.get<{ Params: { projectId: string; path: string } }>(
-    '/api/projects/:projectId/git/conflicts/:path',
+  app.get<{ Params: { projectId: string }; Querystring: { path: string } }>(
+    '/api/projects/:projectId/git/conflicts/stages',
     {
       schema: {
         params: {
           type: 'object',
-          required: ['projectId', 'path'],
-          properties: { projectId: { type: 'string' }, path: { type: 'string' } },
+          required: ['projectId'],
+          properties: { projectId: { type: 'string' } },
+        },
+        querystring: {
+          type: 'object',
+          required: ['path'],
+          properties: { path: { type: 'string' } },
         },
       },
     },
@@ -127,7 +131,7 @@ export async function gitConflictsRoutes(app: FastifyInstance): Promise<void> {
         return sendGitErrorResponse(reply, membershipCheck.error.name);
       }
 
-      const path = validateConflictPath(request.params.path);
+      const path = validateConflictPath(request.query.path);
       if (path === null) {
         return reply.status(400).send({ error: { code: 'invalid_path', message: 'The file path is invalid' } });
       }
@@ -154,8 +158,11 @@ export async function gitConflictsRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
-  app.post<{ Params: { projectId: string; path: string }; Body: { resolution: string; mergedContent?: string; stagesVersion?: string } }>(
-    '/api/projects/:projectId/git/conflicts/:path',
+  app.post<{
+    Params: { projectId: string };
+    Body: { path: string; resolution: string; mergedContent?: string; stagesVersion?: string };
+  }>(
+    '/api/projects/:projectId/git/conflicts/resolve',
     {
       config: {
         rateLimit: {
@@ -166,13 +173,14 @@ export async function gitConflictsRoutes(app: FastifyInstance): Promise<void> {
       schema: {
         params: {
           type: 'object',
-          required: ['projectId', 'path'],
-          properties: { projectId: { type: 'string' }, path: { type: 'string' } },
+          required: ['projectId'],
+          properties: { projectId: { type: 'string' } },
         },
         body: {
           type: 'object',
-          required: ['resolution'],
+          required: ['path', 'resolution'],
           properties: {
+            path: { type: 'string' },
             resolution: { type: 'string' },
             mergedContent: { type: 'string' },
             stagesVersion: { type: 'string', maxLength: 64 },
@@ -189,7 +197,7 @@ export async function gitConflictsRoutes(app: FastifyInstance): Promise<void> {
         return sendGitErrorResponse(reply, editorCheck.error.name);
       }
 
-      const path = validateConflictPath(request.params.path);
+      const path = validateConflictPath(request.body.path);
       if (path === null) {
         return reply.status(400).send({ error: { code: 'invalid_path', message: 'The file path is invalid' } });
       }

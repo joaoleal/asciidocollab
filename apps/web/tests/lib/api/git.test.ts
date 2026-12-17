@@ -515,14 +515,14 @@ describe('getConflicts', () => {
 });
 
 describe('getConflictStages', () => {
-  test('GETs the project-scoped conflict-stages endpoint, URL-encoding the path', async () => {
+  test('GETs the project-scoped conflict-stages endpoint, with the encoded path in the query', async () => {
     const body = { base: 'base text', ours: 'ours text', theirs: 'theirs text', isBinary: false, version: 'v1' };
     okOnce(body);
 
     const result = await getConflictStages('proj1', 'docs/getting started.adoc');
 
     expect(requestUrl()).toBe(
-      `${API_BASE_URL}/api/projects/proj1/git/conflicts/${encodeURIComponent('docs/getting started.adoc')}`,
+      `${API_BASE_URL}/api/projects/proj1/git/conflicts/stages?path=${encodeURIComponent('docs/getting started.adoc')}`,
     );
     expect(requestUrl()).toContain('docs%2Fgetting%20started.adoc');
     expect(requestInit().method).toBeUndefined();
@@ -541,17 +541,15 @@ describe('getConflictStages', () => {
 });
 
 describe('resolveConflict', () => {
-  test('POSTs ours/theirs resolutions without a mergedContent field, URL-encoding the path', async () => {
+  test('POSTs ours/theirs resolutions without a mergedContent field, naming the file in the body', async () => {
     okOnce({ resolved: true });
 
     const result = await resolveConflict('proj1', 'a folder/file.adoc', { resolution: 'ours' });
 
-    expect(requestUrl()).toBe(
-      `${API_BASE_URL}/api/projects/proj1/git/conflicts/${encodeURIComponent('a folder/file.adoc')}`,
-    );
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/conflicts/resolve`);
     expect(requestInit().method).toBe('POST');
     expect(requestInit().credentials).toBe('include');
-    expect(requestBody()).toEqual({ resolution: 'ours' });
+    expect(requestBody()).toEqual({ path: 'a folder/file.adoc', resolution: 'ours' });
     expect(result).toEqual({ resolved: true });
   });
 
@@ -560,7 +558,7 @@ describe('resolveConflict', () => {
 
     await resolveConflict('proj1', 'a.adoc', { resolution: 'merged', mergedContent: '= Final\n', stagesVersion: 'v1' });
 
-    expect(requestBody()).toEqual({ resolution: 'merged', mergedContent: '= Final\n', stagesVersion: 'v1' });
+    expect(requestBody()).toEqual({ path: 'a.adoc', resolution: 'merged', mergedContent: '= Final\n', stagesVersion: 'v1' });
   });
 
   test('omits mergedContent for theirs even when one was passed', async () => {
@@ -568,7 +566,7 @@ describe('resolveConflict', () => {
 
     await resolveConflict('proj1', 'a.adoc', { resolution: 'theirs', mergedContent: 'ignored' });
 
-    expect(requestBody()).toEqual({ resolution: 'theirs' });
+    expect(requestBody()).toEqual({ path: 'a.adoc', resolution: 'theirs' });
   });
 
   test('surfaces a permission refusal', async () => {

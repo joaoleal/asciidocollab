@@ -329,6 +329,21 @@ describe('GET /projects/:projectId/images/*', () => {
     await app.close();
   });
 
+  it('serves an image whose path is far longer than a named route parameter may be', async () => {
+    const spy = jest.spyOn(GetAssetContentByPathUseCase.prototype, 'execute').mockResolvedValue({
+      success: true,
+      value: successValue as never,
+    });
+    const longPath = `${'deeply-nested-picture-folder/'.repeat(8)}diagram.png`;
+
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/images/${longPath}` });
+
+    expect(response.statusCode).toBe(200);
+    expect(spy).toHaveBeenCalledWith(expect.anything(), expect.anything(), longPath);
+    await app.close();
+  });
+
   it('decodes percent-encoded path segments', async () => {
     const spy = jest.spyOn(GetAssetContentByPathUseCase.prototype, 'execute').mockResolvedValue({
       success: true,
