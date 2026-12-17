@@ -2,10 +2,12 @@
  * Line endings around the conflict resolver. CodeMirror stores every line break as one character, so
  * offsets computed over a text with Windows line endings point further and further past the place they
  * mean. The resolver therefore merges and shows texts in which every break is `\n`
- * ({@link withUnixLineEndings}), and puts the file's own endings back into what it saves
+ * (`withUnixLineEndings`), and puts the file's own endings back into what it saves
  * ({@link restoreLineEndings}).
  */
 import { diffLineUnits } from './three-way-merge';
+
+export { withUnixLineEndings } from '@asciidocollab/asciidoc-core';
 
 /** What ends a line; a file's last line may have no ending at all. */
 type LineEnding = '\n' | '\r\n' | '\r' | '';
@@ -29,16 +31,6 @@ interface VersionLines {
   endings: LineEnding[];
   /** The ending most of its lines have, or null for a version without a line break. */
   usual: LineEnding | null;
-}
-
-/**
- * Rewrites every line break as `\n`, which is how CodeMirror counts and returns a document's text.
- *
- * @param text - A file's text with any mix of line breaks.
- * @returns The same lines, each ended by `\n`.
- */
-export function withUnixLineEndings(text: string): string {
-  return text.replaceAll(LINE_BREAK, '\n');
 }
 
 function toEnding(lineBreak: string): LineEnding {
