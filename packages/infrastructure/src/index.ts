@@ -24,6 +24,15 @@ export { PrismaGitContentChangeMonitor } from './persistence/git/prisma-git-cont
 export { PrismaProjectContentWrites } from './persistence/git/prisma-project-content-writes';
 export { PrismaGitCredentialStore, type DecryptedGitCredential } from './persistence/git/prisma-git-credential-store';
 export {
+  PrismaGitCredentialRenewals,
+  GIT_TOKEN_RENEWAL_MARGIN_MS,
+  gitTokenState,
+  type GitCredentialRenewalClaim,
+  type GitTokenLifetime,
+  type RenewedGitTokens,
+} from './persistence/git/prisma-git-credential-renewals';
+export { HttpGitCredentialRenewer, type HttpGitCredentialRenewerConfig } from './services/http-git-credential-renewer';
+export {
   PrismaRepositoryWebhookRepository,
   type RepositoryWebhookRow,
   type RepositoryWebhookRowStore,

@@ -9,6 +9,7 @@
 export type GitErrorCode =
   | 'repository_unreachable'
   | 'authentication_failed'
+  | 'connection_expired'
   | 'already_connected'
   | 'non_fast_forward'
   | 'merge_conflict'
@@ -39,6 +40,7 @@ export type GitErrorCode =
 export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
   'repository_unreachable',
   'authentication_failed',
+  'connection_expired',
   'already_connected',
   'non_fast_forward',
   'merge_conflict',

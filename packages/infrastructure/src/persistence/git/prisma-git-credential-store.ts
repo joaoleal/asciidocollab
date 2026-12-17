@@ -76,6 +76,8 @@ export class PrismaGitCredentialStore implements GitCredentialStore {
       tokenHint: deriveTokenHint(credential.token),
       accountUsername: credential.accountUsername ?? null,
       serverUrl: credential.serverUrl ?? null,
+      encryptedRefreshToken: credential.refreshToken ? this.encryption.encrypt(credential.refreshToken) : null,
+      tokenExpiresAt: credential.expiresAt ?? null,
       createdByUserId: credential.createdByUserId.value,
     };
     await this.prisma.gitCredential.upsert({
@@ -89,6 +91,12 @@ export class PrismaGitCredentialStore implements GitCredentialStore {
         accountUsername: data.accountUsername,
         // Replaced as given: a rotation carries the stored server forward itself.
         serverUrl: data.serverUrl,
+        // A token entered by hand must not be replaced by a renewal of the one it took the place of,
+        // so the old refresh token goes, and with the claim so does a renewal that is under way.
+        encryptedRefreshToken: data.encryptedRefreshToken,
+        tokenExpiresAt: data.tokenExpiresAt,
+        renewalClaimId: null,
+        renewalClaimedAt: null,
         // createdByUserId is intentionally left out of `update`: rotating a token is not
         // re-creating the credential, so upsert leaves the original creator untouched on
         // update (mirrors the connectedByUserId handling in

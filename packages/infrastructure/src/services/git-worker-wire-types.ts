@@ -422,6 +422,10 @@ export interface GitWorkerConnectInput extends GitWorkerRequestInput {
   readonly token: string;
   /** The account username a Bitbucket Data Center personal token belongs to. Never logged. */
   readonly accountUsername?: string;
+  /** What a guided connection obtains further access tokens with. Never logged or echoed. */
+  readonly refreshToken?: string;
+  /** When {@link token} stops working, as an ISO 8601 timestamp. */
+  readonly tokenExpiresAt?: string;
   /** The branch to check out initially. Defaults to `'main'` when omitted. */
   readonly branch?: string;
 }

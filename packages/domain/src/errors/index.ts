@@ -51,6 +51,7 @@ export { RemoteAddressNotPermittedError } from './git/remote-address-not-permitt
 export { UserDataCenterServersDisabledError } from './git/user-data-center-servers-disabled';
 export { NotBitbucketDataCenterServerError } from './git/not-bitbucket-data-center-server';
 export { AuthenticationFailedError } from './git/authentication-failed';
+export { RepositoryConnectionExpiredError } from './git/repository-connection-expired';
 export { RemoteAccessDeniedError } from './git/remote-access-denied';
 export { RemoteRepositoryNotFoundError } from './git/remote-repository-not-found';
 export { RepositoryAlreadyConnectedError } from './git/repository-already-connected';

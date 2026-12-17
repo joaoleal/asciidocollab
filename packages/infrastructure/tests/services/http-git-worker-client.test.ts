@@ -234,6 +234,24 @@ describe('HttpGitWorkerClient', () => {
     expect(Object.prototype.hasOwnProperty.call(body, 'branch')).toBe(false);
   });
 
+  it('POSTs connect with what the token is renewed with when there is something, and omits it when not', async () => {
+    const bodies: unknown[] = [];
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      fetch: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json({ ok: true, data: { repository: {} } });
+      },
+    });
+    const base = { projectId, actorId, provider: 'gitlab', remoteUrl: 'https://gitlab.com/acme/handbook.git', token: 'tok' };
+    const renewable = { ...base, refreshToken: 'the-refresh-token', tokenExpiresAt: '2026-03-01T14:00:00.000Z' };
+
+    await client.connect(renewable);
+    await client.connect(base);
+
+    expect(bodies).toEqual([renewable, base]);
+  });
+
   it('POSTs connect with the account username when given, and omits it when not', async () => {
     const fetchMock = jest
       .fn()

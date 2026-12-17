@@ -39,6 +39,10 @@ export interface ConnectRepositoryInput {
    * for every provider that does not take one; blank means a project/repository token.
    */
   readonly accountUsername?: string | null;
+  /** What a guided connection obtains further access tokens with. Encrypted before storage, like the token. */
+  readonly refreshToken?: string;
+  /** When the access token stops working, if the provider said so. */
+  readonly tokenExpiresAt?: Date;
   /** The branch to track. Defaults to the remote's own default branch (`main` for an empty remote). */
   readonly branch?: string;
   /** Request origin, captured into audit metadata. */
@@ -180,6 +184,8 @@ export class ConnectRepositoryUseCase {
       createdByUserId: input.actorId,
       accountUsername: identity.accountUsername,
       serverUrl: identity.serverUrl,
+      refreshToken: input.refreshToken ?? null,
+      expiresAt: input.tokenExpiresAt ?? null,
     });
 
     const repository = new GitRepository(

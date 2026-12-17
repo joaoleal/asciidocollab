@@ -571,6 +571,8 @@ export class HttpGitWorkerClient implements GitWorkerClient {
       remoteUrl: input.remoteUrl,
       token: input.token,
       ...(input.accountUsername === undefined ? {} : { accountUsername: input.accountUsername }),
+      ...(input.refreshToken === undefined ? {} : { refreshToken: input.refreshToken }),
+      ...(input.tokenExpiresAt === undefined ? {} : { tokenExpiresAt: input.tokenExpiresAt }),
       ...(input.branch === undefined ? {} : { branch: input.branch }),
     });
   }

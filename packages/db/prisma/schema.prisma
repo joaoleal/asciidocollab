@@ -331,6 +331,13 @@ model GitCredential {
   // which the git-worker may reach without an administrator allowlisting it. Null for every other
   // provider. Not a secret.
   serverUrl       String?
+  // Set only for a guided connection whose access token runs out. The refresh token is encrypted as
+  // encryptedToken is, replaced on every renewal, and cleared when the provider refuses it.
+  encryptedRefreshToken String?
+  tokenExpiresAt        DateTime?
+  // Held by the one process that is renewing the token, since many providers accept a refresh token once.
+  renewalClaimId        String?   @db.Uuid
+  renewalClaimedAt      DateTime?
   createdByUserId String      @db.Uuid
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt

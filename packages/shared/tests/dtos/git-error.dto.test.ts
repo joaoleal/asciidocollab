@@ -6,6 +6,7 @@ describe('git error codes', () => {
     expect(GIT_ERROR_CODES).toEqual([
       'repository_unreachable',
       'authentication_failed',
+      'connection_expired',
       'already_connected',
       'non_fast_forward',
       'merge_conflict',

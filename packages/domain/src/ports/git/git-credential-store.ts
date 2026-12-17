@@ -55,6 +55,13 @@ export interface GitCredentialSaveInput {
    * the provider takes none. Replaced on every save, so a rotation must carry the stored one forward.
    */
   readonly serverUrl?: string | null;
+  /**
+   * What a guided connection was given to obtain further access tokens with, or null (or omitted) for
+   * a token that can not be renewed. Encrypted like {@link token}, and replaced on every save.
+   */
+  readonly refreshToken?: string | null;
+  /** When the access token stops working, or null (or omitted) when that is not known. */
+  readonly expiresAt?: Date | null;
 }
 
 /**

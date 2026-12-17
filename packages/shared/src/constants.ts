@@ -20,3 +20,18 @@ export const COLLAB_REFUSED_DURING_GIT_OPERATION = 'git_operation_in_progress';
  * project's SSE subscribers. Shared so the collab notifier and the API route reference one source.
  */
 export const COLLAB_CONTENT_CHANGED_PATH = '/internal/collab/content-changed';
+
+/**
+ * Path of the API's internal endpoint that renews a guided connection's access token. The git worker
+ * POSTs a project id here before it uses a token that is about to run out.
+ */
+export const GIT_CREDENTIAL_RENEWAL_PATH = '/internal/git/credential-renewal';
+
+/** How a request to renew a project's access token can end. */
+export const GIT_CREDENTIAL_RENEWAL_OUTCOMES = ['usable', 'refused', 'unavailable'] as const;
+
+/**
+ * One of {@link GIT_CREDENTIAL_RENEWAL_OUTCOMES}: the stored token can be used; the provider no longer
+ * renews it, so the user has to connect again; or nothing could be found out, so it is worth retrying.
+ */
+export type GitCredentialRenewalOutcome = (typeof GIT_CREDENTIAL_RENEWAL_OUTCOMES)[number];
