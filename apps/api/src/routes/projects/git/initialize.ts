@@ -4,9 +4,11 @@ import { randomUUID } from 'crypto';
 import {
   DomainError,
   GitProvider,
+  type GitCredentialStore,
   GitRepository,
   GitRepositoryId,
   ProjectId,
+  RepositoryAlreadyConnectedError,
   UserId,
   isGitBranchName,
   isValidGitRemoteUrl,
@@ -48,7 +50,10 @@ const DEFAULT_BRANCH = 'main';
  *
  * A project already connected to a remote (a `GitRepository` row whose `syncStatus` is anything
  * other than the transient placeholder) is refused with `RepositoryAlreadyConnectedError` (409
- * `already_connected`) before anything is written. A leftover `DISCONNECTED` placeholder — from a
+ * `already_connected`) before anything is written. So is a project with another active operation
+ * (409 `git_operation_in_progress`): the row and the credential are written only once the
+ * `INITIALIZE` is certain to be queued, so a refused request never replaces the remote or the token
+ * a running initialize uses. A leftover `DISCONNECTED` placeholder — from a
  * prior initialize attempt that never reached a terminal state, or that failed without the worker's
  * own cleanup running — is instead reused in place (the same `GitRepositoryId` is kept and the row
  * is overwritten with the newly requested provider/remoteUrl/branch): `GitRepository.projectId` is
@@ -133,9 +138,17 @@ export async function gitInitializeRoutes(app: FastifyInstance): Promise<void> {
         return sendGitErrorResponse(reply, 'RepositoryAlreadyConnectedError');
       }
 
-      try {
+      const { gitCredentialStore } = request.server.services;
+      // Written only once the operation is certain to be queued (see `beforeQueued`): a request
+      // refused because another operation runs must leave that operation's remote and token alone.
+      const writeConnection = async (credentialStore: GitCredentialStore): Promise<void> => {
+        // Read again under the project's lease: a concurrent initialize may have finished meanwhile.
+        const current = await request.server.repos.gitRepository.findByProjectId(projectId);
+        if (current !== null && current.syncStatus !== 'DISCONNECTED') {
+          throw new RepositoryAlreadyConnectedError();
+        }
         const gitRepository = new GitRepository(
-          existing ? existing.id : GitRepositoryId.create(randomUUID()),
+          current ? current.id : GitRepositoryId.create(randomUUID()),
           projectId,
           provider,
           remoteUrl,
@@ -151,22 +164,22 @@ export async function gitInitializeRoutes(app: FastifyInstance): Promise<void> {
           actorId,
         );
         await request.server.repos.gitRepository.save(gitRepository);
-
-        const { gitCredentialStore } = request.server.services;
-        if (!gitCredentialStore) {
-          throw new Error('Git credential store is not configured');
-        }
-        await gitCredentialStore.save(projectId, {
+        await credentialStore.save(projectId, {
           token,
           provider,
           createdByUserId: actorId,
           accountUsername,
           serverUrl,
         });
+      };
 
+      try {
+        if (!gitCredentialStore) {
+          throw new Error('Git credential store is not configured');
+        }
         // Enqueue the actual init/commit/push. The git-worker claims this operation later,
-        // decrypts the credential, and runs `InitializeRepositoryUseCase` against the rows written
-        // above.
+        // decrypts the credential, and runs `InitializeRepositoryUseCase` against the rows
+        // `writeConnection` writes.
         //
         // Routed through `enqueueGitOperation` so the single-active-operation refusal comes back as
         // a typed Result rather than a throw: the broad catch below reports every throw as a 500,
@@ -177,6 +190,7 @@ export async function gitInitializeRoutes(app: FastifyInstance): Promise<void> {
           kind: 'INITIALIZE',
           triggeredByUserId: actorId,
           branch: branch ?? null,
+          beforeQueued: () => writeConnection(gitCredentialStore),
         });
         if (!enqueued.success) {
           return sendGitErrorResponse(reply, enqueued.error.name);
@@ -187,6 +201,9 @@ export async function gitInitializeRoutes(app: FastifyInstance): Promise<void> {
           projectId: projectId.value,
         });
       } catch (error) {
+        if (error instanceof RepositoryAlreadyConnectedError) {
+          return sendGitErrorResponse(reply, error.name);
+        }
         request.log.error(
           { err: error instanceof Error ? error.message : String(error), projectId: projectId.value },
           'Could not start initializing the git repository',

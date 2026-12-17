@@ -166,19 +166,30 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
    * while holding the project's guard lease, so it is refused the same way while a synchronous
    * `withGuard` action holds that lease (see class docs). A project deleted meanwhile breaks the
    * insert's only foreign key, which is reported as `ProjectNotFoundError`.
+   *
+   * `input.beforeQueued` runs under the same lease, after a read has found no active operation, so
+   * what it writes can only be read by the operation queued right after it.
    */
   async enqueue(input: EnqueueGitOperationInput): Promise<GitOperation> {
     try {
-      const outcome = await this.guardLock.runExclusive(input.projectId.value, () =>
-        this.prisma.gitOperation.create({
+      const outcome = await this.guardLock.runExclusive(input.projectId.value, async () => {
+        if (input.beforeQueued !== undefined) {
+          const active = await this.prisma.gitOperation.findFirst({
+            where: { projectId: input.projectId.value, state: { in: [...ACTIVE_GIT_OPERATION_STATES] } },
+            select: { id: true },
+          });
+          if (active) throw new GitOperationInProgressError();
+          await input.beforeQueued();
+        }
+        return this.prisma.gitOperation.create({
           data: {
             projectId: input.projectId.value,
             kind: input.kind,
             triggeredByUserId: input.triggeredByUserId.value,
             branch: input.branch ?? null,
           },
-        }),
-      );
+        });
+      });
       if (!outcome.acquired) throw new GitOperationInProgressError();
       return toDomainGitOperation(outcome.value);
     } catch (error) {

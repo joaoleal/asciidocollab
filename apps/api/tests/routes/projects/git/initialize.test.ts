@@ -78,6 +78,8 @@ function buildHarness(options: HarnessOptions = {}) {
   );
   const enqueue = jest.fn(async (input: EnqueueGitOperationInput) => {
     if (enqueueError) throw enqueueError;
+    // As the repository does: what the operation reads is written once it is certain to be queued.
+    await input.beforeQueued?.();
     enqueuedOperations.push(input);
     return new GitOperation(
       GitOperationId.create(randomUUID()),
@@ -400,6 +402,39 @@ describe('POST /projects/:projectId/git/initialize', () => {
 
     expect(response.statusCode).toBe(409);
     expect(response.json()).toMatchObject({ error: { code: 'git_operation_in_progress' } });
+
+    await app.close();
+  });
+
+  it('leaves the remote and the token of a running initialize alone when a second one is refused', async () => {
+    const { build, save, credentialSave } = buildHarness({ enqueueError: new GitOperationInProgressError() });
+    const app = await build();
+
+    const response = await initialize(app, PROJECT_ID, {
+      ...VALID_BODY,
+      remoteUrl: 'https://github.com/acme/another.git',
+      token: 'ghp_anothertoken',
+    });
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ error: { code: 'git_operation_in_progress' } });
+    expect(save).not.toHaveBeenCalled();
+    expect(credentialSave).not.toHaveBeenCalled();
+
+    await app.close();
+  });
+
+  it('answers 409 already_connected, storing no token, when an initialize finished between the first check and the enqueue', async () => {
+    const { build, findByProjectId, credentialSave, enqueuedOperations } = buildHarness();
+    findByProjectId.mockResolvedValueOnce(null).mockResolvedValue(existingConnectedRepository());
+    const app = await build();
+
+    const response = await initialize(app, PROJECT_ID);
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error.code).toBe('already_connected');
+    expect(credentialSave).not.toHaveBeenCalled();
+    expect(enqueuedOperations).toHaveLength(0);
 
     await app.close();
   });

@@ -425,4 +425,28 @@ describe('RealGitCommandRunner.attachToRemote on a remote that tracks files with
     await expect(stat(path.join(cwd, '.git'))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await readFile(path.join(cwd, 'index.adoc'), 'utf8')).toBe('= Handbook\n');
   });
+
+  it('puts a repository the project already had back as it was when connecting it fails', async () => {
+    const before = { commit: '', index: '' };
+    const { result, cwd } = await attachToLfsRemote(async (tree) => {
+      await git(tree, ['init', '-q', '-b', 'main']);
+      await git(tree, ['remote', 'add', 'origin', 'https://old.example/old.git']);
+      await git(tree, ['add', 'index.adoc']);
+      await git(tree, ['-c', 'user.name=Old', '-c', 'user.email=old@example.com', 'commit', '-q', '-m', 'earlier work']);
+      await git(tree, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+      await git(tree, ['update-ref', 'refs/remotes/origin/drafts', 'HEAD']);
+      before.commit = await git(tree, ['rev-parse', 'HEAD']);
+      before.index = await git(tree, ['ls-files', '-s']);
+    }, false);
+
+    expect(result.success).toBe(false);
+    expect(await git(cwd, ['remote', 'get-url', 'origin'])).toBe('https://old.example/old.git');
+    expect(await git(cwd, ['symbolic-ref', 'HEAD'])).toBe('refs/heads/main');
+    expect(await git(cwd, ['rev-parse', 'refs/heads/main'])).toBe(before.commit);
+    expect(await git(cwd, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/remotes/origin/'])).toBe(
+      [`refs/remotes/origin/drafts ${before.commit}`, `refs/remotes/origin/main ${before.commit}`].join('\n'),
+    );
+    expect(await git(cwd, ['ls-files', '-s'])).toBe(before.index);
+    expect(await readFile(path.join(cwd, 'index.adoc'), 'utf8')).toBe('= Handbook\n');
+  });
 });

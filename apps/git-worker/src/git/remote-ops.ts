@@ -410,6 +410,41 @@ async function recordPublishedBranch(
 }
 
 /**
+ * Remembers where `origin` points and the remote-tracking branches recorded for it, so a connect that
+ * fails can put both back: re-pointing `origin` removes them.
+ *
+ * @param cwd - The working tree of a project that has a repository.
+ * @returns What puts `origin` and its tracking branches back.
+ */
+async function rememberOrigin(cwd: string): Promise<() => Promise<void>> {
+  const url = await runGitCommand(cwd, { command: 'remote', flags: ['get-url', 'origin'] })
+    .then((output) => output.stdout.trim())
+    .catch(() => null);
+  const listing = await runGitCommand(cwd, {
+    command: 'for-each-ref',
+    flags: ['--format=%(refname) %(objectname)'],
+    positionals: ['refs/remotes/origin/'],
+  })
+    .then((output) => output.stdout)
+    .catch(() => '');
+  const references = listing
+    .split('\n')
+    .filter((line) => line.length > 0)
+    .map((line) => line.split(' '));
+  return async () => {
+    await confirmClaim();
+    await runGitCommand(cwd, { command: 'remote', flags: ['remove', 'origin'] }).catch(() => undefined);
+    if (url === null) return;
+    await runGitCommand(cwd, { command: 'remote', flags: ['add', 'origin'], positionals: [url] });
+    for (const [name, commit] of references) {
+      if (name !== undefined && commit !== undefined) {
+        await runGitCommand(cwd, { command: 'update-ref', positionals: [name, commit] });
+      }
+    }
+  };
+}
+
+/**
  * Network-facing git operations: the clone/fetch/push/initialize/access-check operations that reach
  * a remote. Every method that contacts a remote gates on {@link RemoteOps.assertRemoteAllowed}
  * first, and authenticates out-of-band via `GIT_ASKPASS` — the token never rides argv, the remote
@@ -878,7 +913,9 @@ export class RemoteOps {
    *     with an empty index, every file untracked.
    *  4. The managed `.gitignore`, last, so platform-internal files never read as changes.
    *
-   * On a failure after step 1, a repository and a `.gitignore` this call created are removed again.
+   * On a failure after step 1, a repository and a `.gitignore` this call created are removed again,
+   * and a repository the project already had gets back its `origin`, the branches recorded for it,
+   * `HEAD`, the branch and the index.
    *
    * @param projectId - The project whose files the working tree is created around.
    * @param input - The remote URL, the credential, and the branch to track.
@@ -917,6 +954,9 @@ export class RemoteOps {
     const hadRepository = await pathExists(path.join(cwd, '.git'));
     const hadGitignore = await pathExists(path.join(cwd, '.gitignore'));
     const trackingReference = `refs/remotes/origin/${branch}`;
+    // A project connected before keeps its repository; a connect that fails puts it back as it was.
+    const previousOrigin = hadRepository ? await rememberOrigin(cwd) : null;
+    const previousState = hadRepository ? await rememberRepositoryState(cwd, branch) : null;
     let lfsObjectsMissing = false;
     try {
       await (hadRepository
@@ -955,10 +995,14 @@ export class RemoteOps {
       await confirmClaim();
       if (!hadRepository) await rm(path.join(cwd, '.git'), { recursive: true, force: true });
       if (!hadGitignore) await rm(path.join(cwd, '.gitignore'), { force: true });
+      await previousState?.restore().catch(() => undefined);
+      await previousOrigin?.().catch(() => undefined);
       if (lfsObjectsMissing) {
         return { success: false, error: largeFilesUnavailable() };
       }
       return { success: false, error: toFetchFailure(error) };
+    } finally {
+      await previousState?.release();
     }
   }
 

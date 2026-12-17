@@ -155,6 +155,11 @@ export class ConnectRepositoryUseCase {
     input: ConnectRepositoryInput,
     identity: GitCredentialIdentity,
   ): Promise<Result<ConnectRepositoryResult, DomainError>> {
+    // Checked again under the guard: a connect or initialize that held it a moment ago may have
+    // connected the project since, and its remote and token must stay as they are.
+    if ((await this.gitRepositoryRepo.findByProjectId(input.projectId)) !== null) {
+      return { success: false, error: new RepositoryAlreadyConnectedError() };
+    }
     const { provider } = identity;
     const accessCheck = await this.commandRunner.checkRemoteAccess({
       remoteUrl: input.remoteUrl,

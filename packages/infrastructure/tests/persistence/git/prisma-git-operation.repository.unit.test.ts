@@ -378,6 +378,49 @@ describe('PrismaGitOperationRepository', () => {
       );
       expect(client.gitOperation.create).not.toHaveBeenCalled();
     });
+
+    it('writes what the operation reads under the lease, once no other operation is active, before inserting it', async () => {
+      const { client, fake, locks } = fakePrismaClient();
+      const repo = new PrismaGitOperationRepository(client);
+      const leaseHeld: boolean[] = [];
+      const beforeQueued = jest.fn(async () => {
+        leaseHeld.push(locks.has(projA.value));
+      });
+
+      await repo.enqueue({ projectId: projA, kind: 'INITIALIZE', triggeredByUserId: user, beforeQueued });
+
+      expect(leaseHeld).toEqual([true]);
+      const [wroteAt] = beforeQueued.mock.invocationCallOrder;
+      const [insertedAt] = fake.gitOperation.create.mock.invocationCallOrder;
+      expect(wroteAt).toBeLessThan(insertedAt!);
+    });
+
+    it('writes nothing while another operation is active, or another holder has the lease', async () => {
+      const { client, locks } = fakePrismaClient();
+      const repo = new PrismaGitOperationRepository(client);
+      await repo.enqueue({ projectId: projA, kind: 'PULL', triggeredByUserId: user });
+      locks.set(projB.value, { projectId: projB.value, holderId: randomUUID(), expiresAt: new Date(Date.now() + 60_000) });
+      const beforeQueued = jest.fn(async () => undefined);
+
+      for (const projectId of [projA, projB]) {
+        await expect(
+          repo.enqueue({ projectId, kind: 'INITIALIZE', triggeredByUserId: user, beforeQueued }),
+        ).rejects.toBeInstanceOf(GitOperationInProgressError);
+      }
+      expect(beforeQueued).not.toHaveBeenCalled();
+    });
+
+    it('queues nothing when writing what the operation reads fails', async () => {
+      const { client, locks } = fakePrismaClient();
+      const repo = new PrismaGitOperationRepository(client);
+      const failure = new Error('credential store unavailable');
+
+      await expect(
+        repo.enqueue({ projectId: projA, kind: 'INITIALIZE', triggeredByUserId: user, beforeQueued: async () => Promise.reject(failure) }),
+      ).rejects.toBe(failure);
+      expect(client.gitOperation.create).not.toHaveBeenCalled();
+      expect(locks.has(projA.value)).toBe(false);
+    });
   });
 
   describe('claimNextQueued', () => {

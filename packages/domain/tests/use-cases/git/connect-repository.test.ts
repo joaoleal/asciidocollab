@@ -438,6 +438,41 @@ describe('ConnectRepositoryUseCase', () => {
     expect(await harness.credentialStore.load(PROJECT_ID)).toBeNull();
   });
 
+  test('a connect that waited for another one to finish is refused, leaving that connection and its token alone', async () => {
+    const harness = await buildHarness('owner');
+    const other = new GitRepository(
+      GitRepositoryId.create('550e8400-e29b-41d4-a716-446655440098'),
+      PROJECT_ID,
+      GitProvider.create('gitlab'),
+      'https://gitlab.com/other/repo.git',
+      PROJECT_ID.value,
+    );
+    const otherToken = 'token-of-the-first-connection-0001';
+    // The other connect holds the project's guard while this one is checked, and finishes before
+    // this one gets the guard.
+    const { gitOperationRepo, credentialStore, gitRepositoryRepo } = harness;
+    const withGuard = gitOperationRepo.withGuard.bind(gitOperationRepo);
+    gitOperationRepo.withGuard = async (projectId, action, excludeOperationId) => {
+      await credentialStore.save(PROJECT_ID, { token: otherToken, provider: GitProvider.create('gitlab'), createdByUserId: OWNER_ID });
+      await gitRepositoryRepo.save(other);
+      return withGuard(projectId, action, excludeOperationId);
+    };
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'github',
+      remoteUrl: REMOTE_URL,
+      token: TOKEN,
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(RepositoryAlreadyConnectedError);
+    expect(harness.commandRunner.attachToRemoteCalls).toHaveLength(0);
+    expect((await gitRepositoryRepo.findByProjectId(PROJECT_ID))?.remoteUrl).toBe('https://gitlab.com/other/repo.git');
+    expect((await credentialStore.load(PROJECT_ID))?.tokenHint).toBe('0001');
+  });
+
   test('a remote that cannot be reached surfaces RepositoryUnreachableError, and nothing is stored', async () => {
     const harness = await buildHarness('owner');
     harness.commandRunner.seedRemoteAccessFailure(REMOTE_URL, new RepositoryUnreachableError());
