@@ -1,4 +1,5 @@
 import { resolveSandboxedPath, type SandboxedPathResult } from '../value-objects/files/sandboxed-path';
+import { relativeProjectPath } from '../value-objects/files/relative-project-path';
 // `{ref}` expansion is the shared zero-dependency authority so the editor and server resolve targets
 // identically; imported for use below AND re-exported so existing domain consumers keep importing it
 // from this module.
@@ -94,4 +95,25 @@ export function resolveImageTarget(
   if (REMOTE_OR_ABSOLUTE_RE.test(target)) return resolveSandboxedPath(PROJECT_ROOT, target);
   const directory = imagesDirectory(attributes);
   return resolveSandboxedPath(PROJECT_ROOT, directory ? `${directory}/${target}` : target);
+}
+
+/**
+ * The `image::` target that names `targetPath` under the given attributes: the inverse of
+ * {@link resolveImageTarget}. With no `:imagesdir:` the project-relative path is the target; with one,
+ * the path is written relative to that directory (with `..` where the image lies outside it), because
+ * Asciidoctor prepends `imagesdir` back when it resolves the target.
+ *
+ * @param targetPath - Project-relative path of the image, without a leading slash.
+ * @param attributes - Attribute name (lowercase) → value map (supplies `imagesdir`).
+ * @returns The target to write, or null when `imagesdir` names no folder inside the project (a URL,
+ *   an absolute path, or one that leaves the project), where no relative target can reach the file.
+ */
+export function imageTargetFor(targetPath: string, attributes: ReadonlyMap<string, string>): string | null {
+  const directory = imagesDirectory(attributes);
+  if (!directory) return targetPath;
+  if (REMOTE_OR_ABSOLUTE_RE.test(directory)) return null;
+  // Resolve a placeholder file inside the directory to get the directory's normalized project path.
+  const placeholder = resolveSandboxedPath(PROJECT_ROOT, `${directory}/${PROJECT_ROOT}`);
+  if (!placeholder.ok) return null;
+  return relativeProjectPath(placeholder.path, targetPath);
 }

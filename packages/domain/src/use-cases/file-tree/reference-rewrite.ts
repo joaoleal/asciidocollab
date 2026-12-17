@@ -5,6 +5,7 @@ import { FileNode } from '../../entities/file-node';
 import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { DocumentRepository } from '../../ports/file-tree/document.repository';
 import { ProjectRepository } from '../../ports/project/project.repository';
+import { ProjectRenderConfigRepository } from '../../ports/project/project-render-config.repository';
 import { ProjectFileStore } from '../../ports/storage/project-file-store';
 import { CollaborativeContentEditor, ContentReplacement } from '../../ports/storage/collaborative-content-editor';
 import { CollaborativeContentReader } from '../../ports/storage/collaborative-content-reader';
@@ -14,9 +15,12 @@ import {
   extractReferences,
   referenceFormOf,
   referenceTargetFor,
+  resolveAttributeScopesAt,
   restoreLineEndings,
   substitutePathAttributes,
 } from '@asciidocollab/asciidoc-core';
+import { imageTargetFor, resolveImageTarget } from '../../services/asciidoc-path';
+import { projectInheritedAttributes } from '../content/project-inherited-attributes';
 import { resolveFileContent, liveContentDeps } from '../content/live-content';
 import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
 import { resolveSandboxedPath } from '../../value-objects/files/sandboxed-path';
@@ -73,6 +77,13 @@ export interface ReferenceRewriteDeps {
   collaborativeContentReader?: CollaborativeContentReader;
   /** Optional logger for live-read fallbacks. */
   logger?: Logger;
+  /**
+   * Optional: supplies the project's main file, whose `:imagesdir:` (and any set above an include)
+   * reaches the files it includes, so an image reference in an included file resolves as rendered.
+   */
+  projectRepo?: Pick<ProjectRepository, 'findById'>;
+  /** Optional: supplies the project-wide `imagesdir` render option, the default a document can override. */
+  renderConfigRepo?: Pick<ProjectRenderConfigRepository, 'findByProjectId'>;
 }
 
 /** A reference edit located by offset within its file, with the literal text it replaces. */
@@ -97,6 +108,20 @@ const NO_DOCUMENT_ATTRIBUTES: ReadonlyMap<string, string> = new Map();
 /** An attribute reference, which makes a target a template the rewrite cannot keep. */
 const ATTRIBUTE_REFERENCE = /\{[A-Za-z0-9][\w-]*\}/;
 
+/**
+ * The attributes every document starts from before its own lines and its includers: the project-wide
+ * `imagesdir` render option. It reaches the renderer as a default a document's own `:imagesdir:` replaces.
+ */
+async function projectAttributeSeed(
+  deps: ReferenceRewriteDeps,
+  projectId: ProjectId,
+): Promise<ReadonlyMap<string, string>> {
+  const config = await deps.renderConfigRepo?.findByProjectId(projectId);
+  const imagesdir = config?.config.imagesdir;
+  if (typeof imagesdir !== 'string' || imagesdir.trim() === '') return NO_DOCUMENT_ATTRIBUTES;
+  return new Map([['imagesdir', imagesdir.trim()]]);
+}
+
 /** Split a reference target into its path part and optional `#fragment` (xref only). */
 function splitTarget(reference: Reference): { pathPart: string; fragment?: string } {
   if (reference.kind === 'include' || reference.kind === 'image') {
@@ -115,10 +140,12 @@ function splitTarget(reference: Reference): { pathPart: string; fragment?: strin
 /**
  * Rewrite `include::`/`image::`/`xref:` targets across the project after one or
  * more files change path, so the references keep resolving. Only
- * targets that resolve (sandbox-confined) to a changed path are touched; each
- * is replaced by the relative path from the referencing file to the new
- * location. A reference that cannot be safely rewritten is reported as a
- * warning rather than silently broken.
+ * targets that resolve (sandbox-confined) to a changed path are touched. An include or xref target is
+ * relative to the referencing file; an image target is relative to the project root plus the
+ * `:imagesdir:` in effect at the macro, as Asciidoctor resolves it: the project's render option, then
+ * what the main file and the includers set above the include, then the file's own lines above the
+ * macro. A reference that cannot be safely rewritten is reported as a warning rather than silently
+ * broken.
  *
  * @param deps - Injected repositories and file store.
  * @param projectId - The project whose files are scanned.
@@ -146,17 +173,31 @@ export async function rewriteReferencesForPathChanges(
     ...(deps.logger && { logger: deps.logger }),
   });
 
+  const scanned = [];
   for (const node of documents) {
     const resolved = await resolveFileContent(contentDeps, projectId, node);
-    if (!resolved) continue;
-    const { content, original, document } = resolved;
+    if (resolved) scanned.push({ node, ...resolved });
+  }
+
+  // What each document inherits from the main file and its includers, so an `:imagesdir:` set above an
+  // include applies to the images in the included file, as it does when the project is rendered.
+  const project = await deps.projectRepo?.findById(projectId);
+  const inherited = projectInheritedAttributes(
+    scanned.map(({ node, content }) => ({ fileId: node.id.value, path: stripLeadingSlash(node.path.value), content })),
+    project?.mainFileNodeId?.value ?? null,
+  );
+  const projectSeed = await projectAttributeSeed(deps, projectId);
+
+  for (const { node, content, original, document } of scanned) {
     const fromPath = stripLeadingSlash(node.path.value);
 
     const references = extractReferences(node.id.value, content)
       .filter((reference): reference is PathReference => reference.kind !== 'attributeRef');
+    const seed = new Map([...projectSeed, ...(inherited.get(node.id.value) ?? NO_DOCUMENT_ATTRIBUTES)]);
+    const scopes = resolveAttributeScopesAt(content, references.map((reference) => reference.range.from), seed);
 
     const edits: ReferenceEdit[] = [];
-    for (const reference of references) {
+    for (const [index, reference] of references.entries()) {
       const { pathPart, fragment } = splitTarget(reference);
       if (pathPart === '') continue;
       // A target with `{attr}` references is templated; we can't rewrite it to a literal
@@ -165,25 +206,34 @@ export async function rewriteReferencesForPathChanges(
       const spelled = substitutePathAttributes(pathPart, NO_DOCUMENT_ATTRIBUTES);
       if (ATTRIBUTE_REFERENCE.test(spelled)) continue;
 
-      const resolved = resolveSandboxedPath(fromPath, spelled);
+      // An image resolves from the project root plus the `:imagesdir:` in effect at the macro; an
+      // include or xref from the referencing file's folder.
+      const scope = scopes[index];
+      const resolveTarget = (target: string) =>
+        reference.kind === 'image' ? resolveImageTarget(target, scope) : resolveSandboxedPath(fromPath, target);
+      const resolved = resolveTarget(spelled);
       if (!resolved.ok) continue; // out-of-sandbox / unresolvable: not ours to touch
       const newRelative = pathChanges.get(resolved.path);
       if (newRelative === undefined) continue; // does not point at a changed file
 
       const slice = content.slice(reference.range.from, reference.range.to);
+      const unescaped = reference.kind === 'image'
+        ? imageTargetFor(newRelative, scope)
+        : relativeProjectPath(fromPath, newRelative);
+      if (unescaped === null) {
+        warnings.push(`${fromPath} still refers to "${pathPart}": its images folder is outside the project.`);
+        continue;
+      }
       // Escape what this kind of reference cannot hold (`[` ends every macro target, `#` starts an
       // xref's anchor), so every reader takes the new target back as the new file.
-      const written = referenceTargetFor(
-        relativeProjectPath(fromPath, newRelative),
-        referenceFormOf(reference.kind, slice.trimStart()),
-      );
+      const written = referenceTargetFor(unescaped, referenceFormOf(reference.kind, slice.trimStart()));
       if (!written.ok) {
         warnings.push(`${fromPath} still refers to "${pathPart}": ${written.reason}.`);
         continue;
       }
       const newTarget = written.target;
       // Refuse to write a target that would not resolve back to the new location.
-      const verification = resolveSandboxedPath(fromPath, newTarget);
+      const verification = resolveTarget(newTarget);
       if (!verification.ok || verification.path !== newRelative) {
         warnings.push(`${fromPath} still refers to "${pathPart}": no reference written there resolves to the new location.`);
         continue;

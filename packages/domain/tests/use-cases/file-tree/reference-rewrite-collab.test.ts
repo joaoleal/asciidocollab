@@ -11,6 +11,9 @@ import { InMemoryDocumentRepository } from '../../ports/file-tree/in-memory-docu
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
+import { InMemoryProjectRenderConfigRepository } from '../../ports/project/in-memory-project-render-config.repository';
+import { ProjectRenderConfig } from '../../../src/entities/project-render-config';
+import { ProjectRenderConfigId } from '../../../src/value-objects/ids/project-render-config-id';
 import { Document } from '../../../src/entities/document';
 import { Project } from '../../../src/entities/project';
 import { ProjectName } from '../../../src/value-objects/project/project-name';
@@ -514,5 +517,158 @@ describe('clearMainFileIfMatches', () => {
     const cleared = await clearMainFileIfMatches(projectRepo, missing, () => true);
 
     expect(cleared).toBe(false);
+  });
+});
+
+describe('rewriteReferencesForPathChanges — image targets resolve from the project root and imagesdir', () => {
+  const projectId = ProjectId.create('770e8400-e29b-41d4-a716-446655440003');
+  const rootId = FileNodeId.create('880e8400-e29b-41d4-a716-446655440004');
+  const mainId = FileNodeId.create('aa0e8400-e29b-41d4-a716-446655440006');
+  const chapterId = FileNodeId.create('bb0e8400-e29b-41d4-a716-446655440007');
+  const mainPath = FilePath.create('/main.adoc');
+  const chapterPath = FilePath.create('/docs/parts/chapter.adoc');
+  const actor = UserId.create('990e8400-e29b-41d4-a716-446655440005');
+
+  let fileNodeRepo: InMemoryFileNodeRepository;
+  let fileStore: InMemoryProjectFileStore;
+  let projectRepo: InMemoryProjectRepository;
+  let renderConfigRepo: InMemoryProjectRenderConfigRepository;
+  let project: Project;
+
+  async function write(path: FilePath, content: string): Promise<void> {
+    await fileStore.write(projectId, path, Buffer.from(content));
+  }
+
+  async function read(path: FilePath): Promise<string> {
+    return (await fileStore.read(projectId, path))!.toString('utf8');
+  }
+
+  async function useMainFile(): Promise<void> {
+    project.setMainFile(mainId);
+    await projectRepo.save(project);
+  }
+
+  async function setProjectImagesdir(imagesdir: string): Promise<void> {
+    await renderConfigRepo.save(new ProjectRenderConfig(
+      ProjectRenderConfigId.create('22222222-2222-4222-8222-222222222222'), projectId, { imagesdir },
+    ));
+  }
+
+  function rewrite(changes: Array<[string, string]>) {
+    return rewriteReferencesForPathChanges({ fileNodeRepo, fileStore, projectRepo, renderConfigRepo }, projectId, new Map(changes));
+  }
+
+  beforeEach(async () => {
+    fileNodeRepo = new InMemoryFileNodeRepository();
+    fileStore = new InMemoryProjectFileStore();
+    projectRepo = new InMemoryProjectRepository();
+    renderConfigRepo = new InMemoryProjectRenderConfigRepository();
+    project = new Project(projectId, ProjectName.create('Book'), null, [], rootId);
+    await projectRepo.save(project);
+    await fileNodeRepo.save(new FileNode(rootId, projectId, null, 'Root', FileNodeType.create('folder'), FilePath.create('/')));
+    await fileNodeRepo.save(new FileNode(mainId, projectId, rootId, 'main.adoc', FileNodeType.create('file'), mainPath));
+    await fileNodeRepo.save(new FileNode(chapterId, projectId, rootId, 'chapter.adoc', FileNodeType.create('file'), chapterPath));
+    await fileStore.createDirectory(projectId, FilePath.create('/docs'));
+    await fileStore.createDirectory(projectId, FilePath.create('/docs/parts'));
+  });
+
+  it('rewrites an image in an included file against the imagesdir the main file set above the include', async () => {
+    await useMainFile();
+    await write(mainPath, '= Main\n:imagesdir: images\n\ninclude::docs/parts/chapter.adoc[]\n');
+    await write(chapterPath, '== Chapter\n\nimage::pic.png[]\n');
+
+    const result = await rewrite([['images/pic.png', 'images/photo.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(chapterPath)).toBe('== Chapter\n\nimage::photo.png[]\n');
+  });
+
+  it('leaves an image alone when the renamed file only sits beside the referencing file', async () => {
+    await useMainFile();
+    await write(mainPath, '= Main\n:imagesdir: images\n\ninclude::docs/parts/chapter.adoc[]\n');
+    await write(chapterPath, '== Chapter\n\nimage::pic.png[]\n');
+
+    const result = await rewrite([['docs/parts/pic.png', 'docs/parts/photo.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 0, warnings: [] });
+    expect(await read(chapterPath)).toBe('== Chapter\n\nimage::pic.png[]\n');
+  });
+
+  it('writes an image target relative to imagesdir, climbing out of it when the image moves elsewhere', async () => {
+    await write(mainPath, '= Main\n:imagesdir: images\n\nimage::pic.png[]\n');
+
+    const result = await rewrite([['images/pic.png', 'art/pic.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toBe('= Main\n:imagesdir: images\n\nimage::../art/pic.png[]\n');
+  });
+
+  it('applies an imagesdir changed halfway through a file only to the images below the change', async () => {
+    await write(mainPath, '= Main\n:imagesdir: images\n\nimage::pic.png[]\n\n:imagesdir: other\n\nimage::pic.png[]\n');
+
+    const result = await rewrite([['other/pic.png', 'other/photo.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toBe('= Main\n:imagesdir: images\n\nimage::pic.png[]\n\n:imagesdir: other\n\nimage::photo.png[]\n');
+  });
+
+  it('uses the project imagesdir for a document that sets none, and a document imagesdir over it', async () => {
+    await setProjectImagesdir('assets');
+    await write(chapterPath, '== Chapter\n\nimage::logo.png[]\n');
+    await write(mainPath, '= Main\n:imagesdir: images\n\nimage::logo.png[]\n');
+
+    const result = await rewrite([['assets/logo.png', 'assets/brand.png'], ['images/logo.png', 'images/mark.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 2, warnings: [] });
+    expect(await read(chapterPath)).toBe('== Chapter\n\nimage::brand.png[]\n');
+    expect(await read(mainPath)).toBe('= Main\n:imagesdir: images\n\nimage::mark.png[]\n');
+  });
+
+  it('moves an image through the use case with the main file and the project imagesdir in reach', async () => {
+    const memberRepo = new InMemoryProjectMemberRepository();
+    await memberRepo.addMember(new ProjectMember(projectId, actor, Role.create('editor')));
+    const imagesId = FileNodeId.create('cc0e8400-e29b-41d4-a716-446655440009');
+    const artId = FileNodeId.create('dd0e8400-e29b-41d4-a716-44665544000a');
+    const picId = FileNodeId.create('ee0e8400-e29b-41d4-a716-44665544000b');
+    await fileNodeRepo.save(new FileNode(imagesId, projectId, rootId, 'images', FileNodeType.create('folder'), FilePath.create('/images')));
+    await fileNodeRepo.save(new FileNode(artId, projectId, rootId, 'art', FileNodeType.create('folder'), FilePath.create('/art')));
+    await fileNodeRepo.save(new FileNode(picId, projectId, imagesId, 'pic.png', FileNodeType.create('file'), FilePath.create('/images/pic.png')));
+    await fileStore.createDirectory(projectId, FilePath.create('/images'));
+    await fileStore.createDirectory(projectId, FilePath.create('/art'));
+    await write(FilePath.create('/images/pic.png'), 'png');
+    await useMainFile();
+    await write(mainPath, '= Main\n:imagesdir: images\n\ninclude::docs/parts/chapter.adoc[]\n');
+    await write(chapterPath, '== Chapter\n\nimage::pic.png[]\n');
+    const useCase = new MoveFileUseCase(
+      memberRepo, fileNodeRepo, fileStore, new InMemoryAuditLogRepository(), undefined, undefined, undefined, undefined,
+      projectRepo, renderConfigRepo,
+    );
+
+    const result = await useCase.execute(actor, projectId, picId, artId);
+
+    expect(result.success).toBe(true);
+    expect(await read(chapterPath)).toBe('== Chapter\n\nimage::../art/pic.png[]\n');
+  });
+
+  it('renames an image through the use case with the project imagesdir in reach', async () => {
+    const memberRepo = new InMemoryProjectMemberRepository();
+    await memberRepo.addMember(new ProjectMember(projectId, actor, Role.create('editor')));
+    const assetsId = FileNodeId.create('cc0e8400-e29b-41d4-a716-446655440009');
+    const logoId = FileNodeId.create('ee0e8400-e29b-41d4-a716-44665544000b');
+    await fileNodeRepo.save(new FileNode(assetsId, projectId, rootId, 'assets', FileNodeType.create('folder'), FilePath.create('/assets')));
+    await fileNodeRepo.save(new FileNode(logoId, projectId, assetsId, 'logo.png', FileNodeType.create('file'), FilePath.create('/assets/logo.png')));
+    await fileStore.createDirectory(projectId, FilePath.create('/assets'));
+    await write(FilePath.create('/assets/logo.png'), 'png');
+    await setProjectImagesdir('assets');
+    await write(chapterPath, '== Chapter\n\nimage::logo.png[]\n');
+    const useCase = new RenameFileUseCase(
+      memberRepo, fileNodeRepo, new InMemoryAuditLogRepository(), fileStore, undefined, projectRepo,
+      undefined, undefined, undefined, renderConfigRepo,
+    );
+
+    const result = await useCase.execute(actor, logoId, 'brand.png', projectId);
+
+    expect(result.success).toBe(true);
+    expect(await read(chapterPath)).toBe('== Chapter\n\nimage::brand.png[]\n');
   });
 });

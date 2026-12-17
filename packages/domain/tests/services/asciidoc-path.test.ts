@@ -3,6 +3,7 @@ import {
   imagesDirectory,
   resolveIncludeTarget,
   resolveImageTarget,
+  imageTargetFor,
 } from '../../src/services/asciidoc-path';
 
 const attributes = (entries: Record<string, string>): ReadonlyMap<string, string> =>
@@ -67,5 +68,27 @@ describe('resolveImageTarget / imagesDirectory', () => {
   it('imagesDirectory is empty when unset and trailing-slash-free when set', () => {
     expect(imagesDirectory(new Map())).toBe('');
     expect(imagesDirectory(attributes({ imagesdir: 'assets/' }))).toBe('assets');
+  });
+});
+
+describe('imageTargetFor', () => {
+  test.each([
+    ['no imagesdir', {}, 'art/pic.png', 'art/pic.png'],
+    ['an image inside imagesdir', { imagesdir: 'images/' }, 'images/sub/pic.png', 'sub/pic.png'],
+    ['an image outside imagesdir', { imagesdir: './images' }, 'art/pic.png', '../art/pic.png'],
+    ['an imagesdir naming the root', { imagesdir: '.' }, 'pic.png', 'pic.png'],
+  ])('writes the target that resolves back to the image, for %s', (_case, entries, targetPath, expected) => {
+    const scope = attributes(entries);
+    expect(imageTargetFor(targetPath, scope)).toBe(expected);
+    const back = resolveImageTarget(expected, scope);
+    expect(back.ok && back.path).toBe(targetPath);
+  });
+
+  test.each([
+    ['a URL', 'https://cdn.example.com/img'],
+    ['an absolute path', '/srv/images'],
+    ['a folder outside the project', '../shared'],
+  ])('gives no target when imagesdir is %s', (_case, imagesdir) => {
+    expect(imageTargetFor('pic.png', attributes({ imagesdir }))).toBeNull();
   });
 });

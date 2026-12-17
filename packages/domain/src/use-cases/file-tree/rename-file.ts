@@ -14,6 +14,7 @@ import { CollaborativeContentEditor } from '../../ports/storage/collaborative-co
 import { CollaborativeContentReader } from '../../ports/storage/collaborative-content-reader';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import { FileNodeNotFoundError } from '../../errors/file-tree/file-node-not-found';
+import { ProjectRenderConfigRepository } from '../../ports/project/project-render-config.repository';
 import { Logger } from '../../ports/observability/logger';
 import { RequestContext } from '../../types/request-context';
 import { recordAuthorizationDenial, recordAuditSuccess } from '../audit-recording';
@@ -49,6 +50,9 @@ export class RenameFileUseCase {
     // Optional: lets the reference-rewrite SCAN read a referencing file's live Yjs content so an
     // unsaved reference is still found and corrected (mirrors the symbol-rename scan).
     private readonly collaborativeContentReader?: CollaborativeContentReader,
+    // Optional: the project-wide `imagesdir` render option, so an image reference is found where it
+    // is rendered from.
+    private readonly renderConfigRepo?: Pick<ProjectRenderConfigRepository, 'findByProjectId'>,
   ) {}
 
   /**
@@ -155,6 +159,8 @@ export class RenameFileUseCase {
             ...(this.collaborativeContentEditor && { collaborativeContentEditor: this.collaborativeContentEditor }),
             ...(this.collaborativeContentReader && { collaborativeContentReader: this.collaborativeContentReader }),
             ...(this.logger && { logger: this.logger }),
+            ...(this.projectRepo && { projectRepo: this.projectRepo }),
+            ...(this.renderConfigRepo && { renderConfigRepo: this.renderConfigRepo }),
           },
           projectId,
           pathChanges,

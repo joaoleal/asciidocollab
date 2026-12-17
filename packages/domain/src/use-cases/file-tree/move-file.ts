@@ -9,6 +9,8 @@ import { ProjectFileStore } from '../../ports/storage/project-file-store';
 import { CollaborativeContentEditor } from '../../ports/storage/collaborative-content-editor';
 import { CollaborativeContentReader } from '../../ports/storage/collaborative-content-reader';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
+import { ProjectRenderConfigRepository } from '../../ports/project/project-render-config.repository';
+import { ProjectRepository } from '../../ports/project/project.repository';
 import { Logger } from '../../ports/observability/logger';
 import { RequestContext } from '../../types/request-context';
 import { recordAuthorizationDenial, recordAuditSuccess } from '../audit-recording';
@@ -39,6 +41,10 @@ export class MoveFileUseCase {
     // Optional: lets the reference-rewrite SCAN read a referencing file's live Yjs content so an
     // unsaved reference is still found and corrected (mirrors the symbol-rename scan).
     private readonly collaborativeContentReader?: CollaborativeContentReader,
+    // Optional: the main file and the project-wide `imagesdir` render option, so an image reference
+    // is found where it is rendered from (the main file's `:imagesdir:` reaches the files it includes).
+    private readonly projectRepo?: Pick<ProjectRepository, 'findById'>,
+    private readonly renderConfigRepo?: Pick<ProjectRenderConfigRepository, 'findByProjectId'>,
   ) {}
 
   /** Validates membership, moves the file on disk to its new parent path, and updates the database record. */
@@ -121,6 +127,8 @@ export class MoveFileUseCase {
           ...(this.collaborativeContentEditor && { collaborativeContentEditor: this.collaborativeContentEditor }),
           ...(this.collaborativeContentReader && { collaborativeContentReader: this.collaborativeContentReader }),
           ...(this.logger && { logger: this.logger }),
+          ...(this.projectRepo && { projectRepo: this.projectRepo }),
+          ...(this.renderConfigRepo && { renderConfigRepo: this.renderConfigRepo }),
         },
         projectId,
         pathChanges,
