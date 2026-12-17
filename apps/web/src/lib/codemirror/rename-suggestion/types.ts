@@ -56,6 +56,8 @@ export interface RenameSuggestion {
    * current `newName` in this window, so Apply is blocked until the next settle clears the flag.
    */
   revalidating: boolean;
+  /** Why the last apply (or, on an applied rename, the last undo) did not go through. Absent when none failed. */
+  failure?: string;
 }
 
 /** Outcome of applying a refactor, surfaced back to the editor. */

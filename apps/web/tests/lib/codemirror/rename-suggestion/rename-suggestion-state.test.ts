@@ -3,7 +3,8 @@
  */
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import type { RenameSymbolResult, SymbolUsage } from '@/lib/api/projects';
+import { renameSymbol as renameSymbolRequest, type RenameSymbolResult, type SymbolUsage } from '@/lib/api/projects';
+import { REFUSED_DURING_GIT_MESSAGE } from '@/lib/git/refused-during-git';
 import {
   renameSuggestion,
   suggestionField,
@@ -721,5 +722,238 @@ describe('applying an offer the editor has moved on from', () => {
     view.destroy();
     settle?.();
     await expect(flush()).resolves.toBeUndefined();
+  });
+});
+
+const widget = () => document.querySelector('[data-testid="rename-suggestion"]');
+const failureText = () => document.querySelector('[data-testid="rename-suggestion-failure"]')?.textContent;
+const press = async (name: 'apply' | 'undo' | 'dismiss') => {
+  document.querySelector<HTMLButtonElement>(`[data-testid="rename-suggestion-${name}"]`)!.click();
+  await flush();
+};
+
+describe('a rename the server does not carry out', () => {
+  const NAME_TAKEN = 'Cannot rename to "release": a attribute with that name already exists';
+  const UNREACHABLE = 'The server could not be reached. Check your connection and try again.';
+  const originalFetch = globalThis.fetch;
+  const mockFetch = jest.fn();
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockFetch.mockReset();
+    globalThis.fetch = mockFetch;
+  });
+  afterEach(() => {
+    jest.runOnlyPendingTimers();
+    jest.useRealTimers();
+    globalThis.fetch = originalFetch;
+    document.body.innerHTML = '';
+  });
+
+  const succeeds = () =>
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ data: { rewrittenFiles: 1, updatedReferences: 2, warnings: [] } }),
+    });
+  const refuses = (status: number, code: string, message: string) =>
+    mockFetch.mockResolvedValueOnce({ ok: false, status, json: async () => ({ error: { code, message } }) });
+  const refusesDuringGit = () => refuses(409, 'git_operation_in_progress', 'Another git operation is running.');
+
+  /** Opens the offer `edition → release` in an editor whose renames go through the real request. */
+  async function openOffer(
+    document_ = ':edition:\n\nbody text here\n',
+    overrides: Partial<RenameSuggestionConfig> = {},
+  ): Promise<EditorView> {
+    const { config } = makeConfig({ renameSymbol: renameSymbolRequest, refreshMs: 100, ...overrides });
+    const view = mount(document_, config);
+    beginRename(view);
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(shown(view)?.status).toBe('visible');
+    return view;
+  }
+
+  test('says nothing about a failure when the rename succeeds', async () => {
+    succeeds();
+    const view = await openOffer();
+    await press('apply');
+    expect(shown(view)?.status).toBe('applied');
+    expect(failureText()).toBeUndefined();
+    view.destroy();
+  });
+
+  test('says that git is changing the files, and a retry applies the rename', async () => {
+    refusesDuringGit();
+    succeeds();
+    const view = await openOffer();
+
+    await press('apply');
+    expect(failureText()).toBe(REFUSED_DURING_GIT_MESSAGE);
+    expect(widget()?.textContent).toContain('edition');
+    expect(document.querySelector('[data-testid="rename-suggestion-apply"]')?.textContent).toBe('Retry');
+
+    await press('apply');
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(shown(view)?.status).toBe('applied');
+    expect(failureText()).toBeUndefined();
+    view.destroy();
+  });
+
+  test('passes on the reason when the name has been taken meanwhile', async () => {
+    refuses(400, 'INVALID_SYMBOL_RENAME', NAME_TAKEN);
+    const view = await openOffer();
+    await press('apply');
+    expect(failureText()).toBe(NAME_TAKEN);
+    view.destroy();
+  });
+
+  test('says that the server could not be reached', async () => {
+    mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const view = await openOffer();
+    await press('apply');
+    expect(failureText()).toBe(UNREACHABLE);
+    view.destroy();
+  });
+
+  test.each([
+    ['an answer without a reason', 502],
+    ['a server fault', 500],
+  ])('asks to try again after %s', async (_case, status) => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status,
+      json: async () => {
+        throw new SyntaxError('not JSON');
+      },
+    });
+    const view = await openOffer();
+    await press('apply');
+    expect(failureText()).toBe('The references could not be renamed. Try again in a moment.');
+    view.destroy();
+  });
+
+  test('can be dismissed', async () => {
+    refusesDuringGit();
+    const view = await openOffer();
+    await press('apply');
+    await press('dismiss');
+    expect(widget()).toBeNull();
+    view.destroy();
+  });
+
+  test('stays on screen when the cursor has left the definition', async () => {
+    // Pressing the button often happens right after clicking elsewhere, so the offer may be about to hide.
+    refusesDuringGit();
+    const view = await openOffer();
+    view.dispatch({ selection: { anchor: 15 } });
+    await press('apply');
+    view.dispatch({ selection: { anchor: 16 } });
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(failureText()).toBe(REFUSED_DURING_GIT_MESSAGE);
+    view.destroy();
+  });
+
+  test('is shown even when the answer takes longer than an abandoned offer stays open', async () => {
+    let loseConnection!: (reason: Error) => void;
+    mockFetch.mockImplementationOnce(() => new Promise((_resolve, reject) => { loseConnection = reject; }));
+    const view = await openOffer();
+    view.dispatch({ selection: { anchor: 15 } });
+    await press('apply');
+    view.dispatch({ selection: { anchor: 16 } });
+    await jest.advanceTimersByTimeAsync(10_000);
+    loseConnection(new TypeError('Failed to fetch'));
+    await flush();
+    expect(failureText()).toBe(UNREACHABLE);
+    view.destroy();
+  });
+
+  test('survives the file changes git makes, and the counts still follow them', async () => {
+    let usages: SymbolUsage[] = [u('F', 'definition', 0), u('G', 'xref', 5)];
+    const view = await openOffer(undefined, {
+      findSymbolUsages: async (_project, name) => (name === 'edition' ? usages : []),
+    });
+    refusesDuringGit();
+    await press('apply');
+
+    usages = [...usages, u('H', 'xref', 3)];
+    view.dispatch({ effects: contentChangedRefreshEffect.of(null) });
+    await jest.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(shown(view)?.usageCount).toBe(2);
+    expect(failureText()).toBe(REFUSED_DURING_GIT_MESSAGE);
+    view.destroy();
+  });
+
+  test('survives a refresh that cannot reach the server either', async () => {
+    let online = true;
+    const view = await openOffer(undefined, {
+      findSymbolUsages: async (_project, name) => {
+        if (!online) throw new TypeError('Failed to fetch');
+        return name === 'edition' ? [u('F', 'definition', 0), u('G', 'xref', 5)] : [];
+      },
+    });
+    online = false;
+    mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await press('apply');
+
+    view.dispatch({ effects: contentChangedRefreshEffect.of(null) });
+    await jest.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(failureText()).toBe(UNREACHABLE);
+    view.destroy();
+  });
+
+  test('goes away once the author types another name', async () => {
+    refusesDuringGit();
+    const view = await openOffer();
+    await press('apply');
+    view.dispatch({ changes: { from: 8, to: 8, insert: 's' }, selection: { anchor: 9 } });
+    expect(shown(view)?.candidate.newName).toBe('releases');
+    expect(failureText()).toBeUndefined();
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(shown(view)?.revalidating).toBe(false);
+    expect(failureText()).toBeUndefined();
+    view.destroy();
+  });
+
+  test('says nothing about the old name when the author typed another one while waiting', async () => {
+    let loseConnection!: (reason: Error) => void;
+    mockFetch.mockImplementationOnce(() => new Promise((_resolve, reject) => { loseConnection = reject; }));
+    const view = await openOffer();
+    await press('apply');
+    view.dispatch({ changes: { from: 8, to: 8, insert: 's' }, selection: { anchor: 9 } });
+    loseConnection(new TypeError('Failed to fetch'));
+    await flush();
+    expect(failureText()).toBeUndefined();
+    view.destroy();
+  });
+
+  test('explains a refused undo and keeps the button for another try', async () => {
+    succeeds();
+    refusesDuringGit();
+    succeeds();
+    const view = await openOffer();
+    await press('apply');
+
+    await press('undo');
+    expect(shown(view)?.status).toBe('applied');
+    expect(failureText()).toBe(REFUSED_DURING_GIT_MESSAGE);
+
+    await press('undo');
+    expect(shown(view)).toBeNull();
+    view.destroy();
+  });
+
+  test('sends one undo for a double click', async () => {
+    succeeds();
+    succeeds();
+    const view = await openOffer();
+    await press('apply');
+    view.dispatch({ effects: undoRequestEffect.of(null) });
+    view.dispatch({ effects: undoRequestEffect.of(null) });
+    await flush();
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(shown(view)).toBeNull();
+    view.destroy();
   });
 });

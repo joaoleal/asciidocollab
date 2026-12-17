@@ -31,6 +31,8 @@ export interface RenameSuggestionWidgetData {
   revalidating: boolean;
   /** The rename has been applied → show the undo affordance. */
   applied: boolean;
+  /** Why the last apply or undo did not go through → shown, with the button offered for another try. */
+  failure?: string;
 }
 
 /**
@@ -65,6 +67,16 @@ const renameFragment = (oldName: string, newName: string): Node[] => {
   return [nameChip(oldName, 'old'), arrow, nameChip(newName, 'new')];
 };
 
+/** The reason the server did not carry out the rename, on its own line below the buttons. */
+const failureLine = (text: string): HTMLElement => {
+  const element = document.createElement('span');
+  element.className = 'cm-ad-rename-suggestion-failure';
+  element.dataset.testid = 'rename-suggestion-failure';
+  element.setAttribute('role', 'alert');
+  element.textContent = text;
+  return element;
+};
+
 /** The block widget rendered below a renamed definition offering the project-wide refactor. */
 export class RenameSuggestionWidget extends WidgetType {
   /**
@@ -86,7 +98,8 @@ export class RenameSuggestionWidget extends WidgetType {
       a.fileCount === b.fileCount &&
       a.collision === b.collision &&
       a.revalidating === b.revalidating &&
-      a.applied === b.applied
+      a.applied === b.applied &&
+      a.failure === b.failure
     );
   }
 
@@ -101,6 +114,7 @@ export class RenameSuggestionWidget extends WidgetType {
     root.className = 'cm-ad-rename-suggestion';
     root.dataset.testid = 'rename-suggestion';
     root.dataset.collision = String(this.data.collision);
+    root.dataset.failed = String(this.data.failure !== undefined);
     root.setAttribute('role', 'status');
 
     const message = document.createElement('span');
@@ -138,6 +152,7 @@ export class RenameSuggestionWidget extends WidgetType {
         root.append(button('Undo', 'rename-suggestion-undo', 'primary', undoRequestEffect.of(null)));
       }
       root.append(button('Dismiss', 'rename-suggestion-dismiss', 'ghost', dismissRequestEffect.of(null)));
+      if (this.data.failure !== undefined) root.append(failureLine(this.data.failure));
       return root;
     }
 
@@ -155,12 +170,13 @@ export class RenameSuggestionWidget extends WidgetType {
     message.append('Rename ', ...renameFragment(this.data.oldName, this.data.newName), meta);
     root.append(
       message,
-      button('Apply', 'rename-suggestion-apply', 'primary', applyRequestEffect.of(null), {
+      button(this.data.failure === undefined ? 'Apply' : 'Retry', 'rename-suggestion-apply', 'primary', applyRequestEffect.of(null), {
         disabled: this.data.revalidating,
         title: this.data.revalidating ? 'Checking references…' : undefined,
       }),
       button('Dismiss', 'rename-suggestion-dismiss', 'ghost', dismissRequestEffect.of(null)),
     );
+    if (this.data.failure !== undefined) root.append(failureLine(this.data.failure));
     return root;
   }
 
