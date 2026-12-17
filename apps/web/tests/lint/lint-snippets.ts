@@ -4,14 +4,15 @@ import path from 'node:path';
 const REPO_ROOT = path.resolve(__dirname, '../../../..');
 
 /**
- * Lints every snippet with only the `no-restricted-syntax` config blocks, in a plain Node process: the ESLint
+ * Lints every snippet with only the config blocks that set one rule, in a plain Node process: the ESLint
  * config loads ES modules Jest cannot, and leaving out the type-aware rules keeps this fast.
  */
 const LINT_SCRIPT = `
 const { ESLint } = require('eslint');
 const { parser } = require('typescript-eslint');
 const path = require('node:path');
-const blocks = require('./eslint.config.js').filter((block) => block.rules && 'no-restricted-syntax' in block.rules);
+const [rule] = process.argv.slice(1);
+const blocks = require('./eslint.config.js').filter((block) => block.rules && rule in block.rules);
 const linter = new ESLint({
   overrideConfigFile: true,
   overrideConfig: [{ files: ['**/*.{ts,tsx}'], languageOptions: { parser, parserOptions: { ecmaFeatures: { jsx: true } } } }, ...blocks],
@@ -31,9 +32,15 @@ export interface Snippet {
   filePath: string;
 }
 
-/** The messages of the repository's syntax rules for each snippet. */
-export function lintSnippets(snippets: Snippet[]): string[][] {
-  const output = execFileSync(process.execPath, ['-e', LINT_SCRIPT], {
+/**
+ * The messages of one of the repository's rules for each snippet.
+ *
+ * @param snippets - The code to lint.
+ * @param rule - The rule to apply as the repository configures it.
+ * @returns One list of messages per snippet, in order.
+ */
+export function lintSnippets(snippets: Snippet[], rule = 'no-restricted-syntax'): string[][] {
+  const output = execFileSync(process.execPath, ['-e', LINT_SCRIPT, rule], {
     cwd: REPO_ROOT,
     input: JSON.stringify(snippets),
     encoding: 'utf8',

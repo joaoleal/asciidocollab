@@ -32,10 +32,15 @@ module.exports = tseslint.config(
   unicorn.configs['flat/recommended'],
 
   // ReDoS detection (recheck engine) — catches polynomial/exponential regex backtracking.
+  // A pattern it cannot decide exactly is fuzzed, and by default a trial that runs past a wall-clock limit
+  // counts as slow: on a busy machine that reported linear patterns at random. Without those limits only
+  // the number of matching steps decides, so the verdict is the same on every run.
   {
     files: ['**/*.{js,jsx,ts,tsx}'],
     plugins: { redos },
-    rules: { 'redos/no-vulnerable': 'error' },
+    rules: {
+      'redos/no-vulnerable': ['error', { attackTimeout: null, incubationTimeout: null, seedingTimeout: null }],
+    },
   },
 
   // Security heuristics — high-signal subset only. The blunt heuristics below are disabled:
