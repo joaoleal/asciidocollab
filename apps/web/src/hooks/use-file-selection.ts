@@ -1,7 +1,7 @@
 'use client';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import type { CollabAuthRole } from '@asciidocollab/shared';
-import { fileContentUrl } from '@/lib/api/file-content';
+import { fileContentUrl, readContentText } from '@/lib/api/file-content';
 import { getCollabDocumentInfo } from '@/lib/api/collab';
 import { findSessionFile } from '@/lib/collab/document-sessions';
 
@@ -29,7 +29,7 @@ export interface SelectedFile {
 
 /** Tracks the loading/loaded/error state of the selected file's content. */
 export interface FileContentState {
-  /** Raw file text; null while loading or on error. */
+  /** The file's text with `\n` line breaks; null while loading or on error. */
   content: string | null;
   /** ETag from the GET /content response; null before first load or on error. */
   etag: string | null;
@@ -147,7 +147,7 @@ export function useFileSelection(projectId: string) {
         }
 
         const etag = response.headers.get('ETag');
-        const text = await response.text();
+        const text = await readContentText(response);
         // Reaching the legacy fetch means GET /collab returned 404 (no collaborative document).
         // For editable TEXT that is an anomaly — every text file should be collaborative — so open
         // it read-only (collabUnavailable) instead of enabling the clobbering legacy autosave path.

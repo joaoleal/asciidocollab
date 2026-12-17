@@ -65,6 +65,11 @@ describe('saveDocumentContent', () => {
 });
 
 describe('getDocumentContent', () => {
+  test('counts a Windows line ending as the one character it is in the editor', async () => {
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, text: () => Promise.resolve('one\r\ntwo\r\n') });
+    expect(await getDocumentContent('proj-1', 'file-1')).toBe('one\ntwo\n');
+  });
+
   test('sends GET with credentials include', async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,

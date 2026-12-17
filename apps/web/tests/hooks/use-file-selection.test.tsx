@@ -49,6 +49,15 @@ describe('useFileSelection', () => {
     );
   });
 
+  it('counts a Windows line ending as the one character it is in the editor', async () => {
+    globalThis.fetch = jest.fn().mockResolvedValue(makeFetchResponse('one\r\ntwo\r\n', 'text/plain'));
+    const { result } = renderHook(() => useFileSelection('p1'));
+    await act(async () => {
+      await result.current.selectFile('n1', 'theme.yml', '/theme.yml', 'file');
+    });
+    expect(result.current.contentState.content).toBe('one\ntwo\n');
+  });
+
   // isLoading transitions to true while fetching
   it('contentState.isLoading is true while fetch is in-flight', async () => {
     let resolveFetch!: (value: Response) => void;
