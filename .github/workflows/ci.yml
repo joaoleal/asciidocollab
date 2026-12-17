@@ -904,9 +904,8 @@ jobs:
   # compiles it. Without this job a broken Dockerfile is found at deploy time, on the machine least
   # convenient to debug it on.
   #
-  # SCOPE, so a green tick is not over-read: this proves the images BUILD. It does not run them, so it
-  # says nothing about whether a service starts, connects, or serves. The e2e job covers runtime
-  # behaviour, but against the dev stack rather than these images.
+  # SCOPE, so a green tick is not over-read: it proves that the images build and that the production
+  # compose stack starts healthy from them. Behaviour is the e2e job's, against the dev build.
   docker:
     name: Docker images (production targets)
     runs-on: ubuntu-latest
@@ -933,7 +932,7 @@ jobs:
       # intermediate layer could evict those, and an evicted engine now triggers a fresh 15-25 minute
       # CRuby compile (see the `changes` probe). One scope for all five targets is deliberate — they
       # share the base/toolchain/manifests/deps stages, so a shared scope is a cache hit, not a clash.
-      - name: Build every production image target
+      - name: Build every production image and start the stack
         run: |
           bash scripts/ci/docker.sh \
             --cache-from type=gha,scope=docker-prod \

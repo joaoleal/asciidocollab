@@ -128,36 +128,37 @@ later, and the repository keeps polling. Nothing else is affected.
 
 ## docker-compose: an egress-proxy sidecar
 
+`docker-compose.prod.yml` gives `git-worker` its own outbound network, `git-egress`, with a direct
+route out: the runtime check is active, the network layer is not. Add the proxy below to have both.
+
 Plain Docker networks are not hostname-aware, so restricting a container to *specific remote
 hostnames* (rather than an entire network) needs a forward proxy in front of it. `git-worker`
 gets no direct route to the outside network; all its outbound traffic is forced through a
 small proxy container whose ACL is the same host list.
 
+Save this as `docker/docker-compose.egress.yml` and pass it as a second `-f` file:
+
 ```yaml
 services:
   git-worker:
-    image: asciidocollab/git-worker:latest
-    networks: [backend, git-egress]   # NOT `edge` — no public inbound, no direct outbound
     environment:
-      ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS: github.com,gitlab.com,bitbucket.org
       HTTPS_PROXY: http://git-egress-proxy:3128
       HTTP_PROXY: http://git-egress-proxy:3128
       NODE_USE_ENV_PROXY: "1"   # make the provider-API fetch calls use the proxy too
       NO_PROXY: postgres,api,collab   # internal traffic bypasses the proxy
-    <<: *hardening
 
-  # Forward proxy: the only container in `git-egress` with a route to the public internet.
-  # Its ACL is the network-layer half of the allowlist above — keep the two in sync.
+  # Forward proxy: the worker's only route to the public internet. Its ACL is the network-layer half
+  # of the allowlist above — keep the two in sync.
   git-egress-proxy:
     image: ubuntu/squid:latest
-    networks: [git-egress]
+    networks: [git-egress, git-egress-out]
     volumes:
       - ./git-egress-allowlist.acl:/etc/squid/conf.d/allowlist.acl:ro
-    <<: *hardening
 
 networks:
   git-egress:
-    internal: false   # this network's only egress path is through the proxy above
+    internal: true    # the worker loses its direct route; only the proxy is reachable
+  git-egress-out: {}  # the proxy's own way out
 ```
 
 `git-egress-allowlist.acl` (mounted read-only into the proxy) is a Squid ACL restricting

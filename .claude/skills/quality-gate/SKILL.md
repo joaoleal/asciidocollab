@@ -27,12 +27,12 @@ use `pnpm gate` (or `scripts/ci/e2e-local.sh` for the e2e job).** The individual
 ./scripts/ci/render-equivalence.sh  # Job 7: web-format preview vs the canonical toolchain (needs Docker + the built wasm engine)
 ./scripts/ci/wasm.sh                # Job 8: the client-side PDF wasm engine build — OPT-IN locally (RUN_WASM=1)
 ./scripts/ci/artifacts.sh           # Job 9: gem-derived committed artifacts (fonts · icons · rouge palette · theme descriptors)
-./scripts/ci/docker.sh              # Job 10: the production images — OPT-IN locally (RUN_DOCKER=1)
+./scripts/ci/docker.sh              # Job 10: the production images, and the stack they form starts healthy — OPT-IN locally (RUN_DOCKER=1)
 ```
 
 `pnpm gate` refuses to start without Docker and poppler-utils, and builds the PDF wasm engine first when it is missing
 (15-25 min, once; `packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm` and the vendored gems beside it), so every test
-job runs. Only jobs 8 and 10, which build rather than test, are opt-in: `RUN_WASM=1` and `RUN_DOCKER=1`. CI runs 10
+job runs. Only jobs 8 and 10 are opt-in: `RUN_WASM=1` and `RUN_DOCKER=1`. CI runs 10
 always, and 8 and 9 when `packages/asciidoc-pdf/ruby/**` or a gem-derived artifact changes. An opt-in job that did not
 run is not a pass.
 

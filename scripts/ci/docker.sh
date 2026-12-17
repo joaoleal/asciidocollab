@@ -1,21 +1,16 @@
 #!/usr/bin/env bash
-# Job — production image build.
+# Job — production images: build all of them, then start the stack they form.
 #
-# docker/Dockerfile builds the four runtime images the production stack ships (migrate, api, collab,
-# web) from a context that is the whole repository, so almost any source change can break it — while
-# nothing else in CI or the local gate compiles it. Without this job a broken Dockerfile surfaces at
-# deploy time, on the machine least convenient to debug it on.
+# docker/Dockerfile builds the runtime images the production stack ships from a context that is the
+# whole repository, so almost any source change can break it, while nothing else in CI or the local gate
+# compiles it. Without this job a broken image or compose file surfaces at deploy time.
 #
-# SCOPE, so a pass is not over-read: this proves the images BUILD. It does not run them, so it says
-# nothing about whether a service starts, connects to Postgres, or serves a request. The e2e job
-# covers runtime behaviour, but against the dev stack rather than against these images.
+# SCOPE, so a pass is not over-read: this proves that every image builds and that every service of
+# docker-compose.prod.yml starts and passes its health check with generated secrets. It sends no user
+# requests; the e2e job covers behaviour, against the dev build rather than these images.
 #
-# Built with buildx directly rather than `docker compose -f docker-compose.prod.yml build`, because
-# the compose file requires ADC_DOMAIN (`:?run ./docker/generate-secrets.sh first`) to interpolate
-# the web target's public URLs. The Dockerfile declares its own defaults for those ARGs, so building
-# the targets directly needs no secrets and no generated env — this checks the build, not a
-# deployment. The trade-off is that compose's build-args are NOT exercised here; a change to those
-# is only covered by an actual `docker compose build`.
+# The images are built with buildx rather than by compose, so CI can pass its layer cache. The web
+# image therefore gets the Dockerfile's default public URLs, not the ones compose would pass.
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; CYAN='\033[0;36m'; RESET='\033[0m'
@@ -37,16 +32,52 @@ TARGETS=(migrate api collab git-worker web)
 # build cache already does that, so the caller supplies whatever it needs and this script adds none.
 CACHE_ARGS=("$@")
 
+# Throwaway names: the images a real deployment on this machine uses are left alone.
+IMAGE_PREFIX=asciidocollab-image-check
+
 for target in "${TARGETS[@]}"; do
   step "Building target: $target"
-  # `type=cacheonly` — nothing here runs the images, and materialising five of them costs runner disk
-  # and time for no added signal. Swap to `--load` if you want to poke at one locally.
   docker buildx build \
     --file docker/Dockerfile \
     --target "$target" \
-    --output type=cacheonly \
+    --tag "$IMAGE_PREFIX/$target" \
+    --load \
     "${CACHE_ARGS[@]}" \
     .
 done
 
-ok "All production image targets built (${TARGETS[*]})."
+# ─── Start the stack ──────────────────────────────────────────────────────────
+# An image that builds can still be unable to start: a required setting missing from the compose file, a
+# dependency that differs from the lockfile, a module the image does not contain. So the production
+# compose file is started with freshly generated secrets, under its own project name and without
+# published ports, and every service has to become healthy.
+WORK="$(mktemp -d)"
+OVERRIDE="$WORK/override.yml"
+compose() { docker compose -p "$IMAGE_PREFIX" -f "$WORK/docker/docker-compose.prod.yml" -f "$OVERRIDE" "$@"; }
+cleanup() {
+  compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+  for target in "${TARGETS[@]}"; do docker image rm "$IMAGE_PREFIX/$target" >/dev/null 2>&1 || true; done
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+step "Starting the production stack …"
+mkdir -p "$WORK/docker/pdf-extensions"
+cp docker/docker-compose.prod.yml docker/Caddyfile docker/generate-secrets.sh "$WORK/docker/"
+bash "$WORK/docker/generate-secrets.sh" --domain stack-check.internal >/dev/null
+# The containers read the keys as uid 1000, which need not be the user running this. Throwaway keys.
+chmod 644 "$WORK"/docker/pki/*.key
+{
+  echo "services:"
+  for target in "${TARGETS[@]}"; do echo "  $target: {image: $IMAGE_PREFIX/$target}"; done
+  echo "  caddy: {ports: !reset []}"
+} > "$OVERRIDE"
+
+if ! compose up -d --no-build --wait --wait-timeout 240; then
+  compose ps -a
+  compose logs --tail 40
+  die "The production stack did not become healthy."
+fi
+compose ps
+
+ok "All production images built (${TARGETS[*]}) and the stack they form is healthy."
