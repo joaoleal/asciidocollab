@@ -48,9 +48,35 @@ jest.mock('@/components/ui/dropdown-menu', () => ({
 }));
 
 const BRANCHES: BranchDto[] = [
-  { name: 'main', isCurrent: true },
-  { name: 'dev', isCurrent: false },
+  { name: 'main', isCurrent: true, isRemoteOnly: false },
+  { name: 'dev', isCurrent: false, isRemoteOnly: false },
 ];
+
+describe('a branch only the remote has', () => {
+  it('is listed, marked as such, and can be switched to', () => {
+    const onSwitch = jest.fn();
+    render(
+      <BranchSwitcher
+        current="main"
+        branches={[...BRANCHES, { name: 'release', isCurrent: false, isRemoteOnly: true }]}
+        loading={false}
+        switchPending={false}
+        onSwitch={onSwitch}
+        onCreate={jest.fn()}
+      />,
+    );
+
+    const release = screen.getByRole('menuitem', { name: /release/ });
+    expect(release).toHaveTextContent('remote');
+    expect(screen.getByRole('menuitem', { name: 'dev' })).not.toHaveTextContent('remote');
+    fireEvent.click(release);
+    expect(onSwitch).toHaveBeenCalledWith('release');
+  });
+
+  it('is pointed to when somebody wants to create another one of that name', () => {
+    expect(describeBranchFailure(new ApiError(409, 'branch_exists_on_remote', 'taken'))).toMatch(/Pick it from the branch list/);
+  });
+});
 
 beforeEach(() => {
   jest.clearAllMocks();

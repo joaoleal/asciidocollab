@@ -6,6 +6,7 @@ import {
   NotBitbucketDataCenterServerError,
   RemoteAddressNotPermittedError,
   RemoteHostNotAllowedError,
+  RemoteRequiresHttpsError,
   RepositoryUnreachableError,
   UserDataCenterServersDisabledError,
 } from '@asciidocollab/domain';
@@ -35,6 +36,7 @@ export const SERVICE_COMMIT_IDENTITY = { name: 'AsciiDoc Collab', email: 'norepl
  */
 export function toEgressRefusal(error: unknown): RepositoryUnreachableError {
   if (error instanceof EgressRefusal) {
+    if (error.reason === 'insecure_transport') return new RemoteRequiresHttpsError();
     if (error.reason === 'address_not_permitted') return new RemoteAddressNotPermittedError();
     if (error.reason === 'user_servers_disabled') return new UserDataCenterServersDisabledError();
     if (error.reason === 'not_bitbucket_server') return new NotBitbucketDataCenterServerError();
@@ -92,28 +94,47 @@ export function escapesWorkingRoot(relativeToRoot: string): boolean {
   return relativeToRoot === '..' || relativeToRoot.startsWith(`..${path.sep}`) || path.isAbsolute(relativeToRoot);
 }
 
-/** Whether a fully named ref exists in the repository. */
-async function referenceExists(cwd: string, reference: string): Promise<boolean> {
+/**
+ * Whether a ref exists in the repository.
+ *
+ * @param cwd - The working tree.
+ * @param reference - The ref's full name.
+ * @returns False as well when the repository can not be read.
+ */
+export async function referenceExists(cwd: string, reference: string): Promise<boolean> {
   return runGitCommand(cwd, { command: 'show-ref', flags: ['--verify', '--quiet'], positionals: [reference] })
     .then(() => true)
     .catch(() => false);
 }
 
 /**
- * Checks out a branch: the local one, or else a new local branch tracking `origin`'s. `git checkout
- * <name>` alone would also take the name for a tag or a commit, leaving the project on no branch, or
- * for a file of that name, whose uncommitted changes it would throw away.
+ * Makes sure a local branch exists, creating it from `origin`'s branch of that name when only that does.
+ *
+ * @param cwd - The working tree.
+ * @param branch - The branch's name.
+ * @throws {GitCommandFailedError} If neither the project nor `origin` has such a branch.
+ * @throws {GitProcessError} If git cannot create it.
+ */
+export async function ensureLocalBranch(cwd: string, branch: string): Promise<void> {
+  if (await referenceExists(cwd, `refs/heads/${branch}`)) return;
+  const remoteReference = `refs/remotes/origin/${branch}`;
+  if (!(await referenceExists(cwd, remoteReference))) throw new GitCommandFailedError('The branch does not exist.');
+  await runGitCommand(cwd, { command: 'branch', flags: ['--no-track'], positionals: [branch, remoteReference] });
+}
+
+/**
+ * Checks out a branch: the local one, or else a new local branch at `origin`'s. `git checkout <name>`
+ * alone would also take the name for a file, whose uncommitted changes it would throw away, and, when
+ * only the remote branch exists, for a tag or a short commit hash, which leaves the project on no branch.
  *
  * @param cwd - The working tree.
  * @param branch - The branch's name.
  * @throws {GitCommandFailedError} If the project has no such branch.
- * @throws {GitProcessError} If git cannot check it out.
+ * @throws {GitProcessError} If git cannot check it out, which includes a file in the way that git ignores.
  */
 export async function checkOutBranch(cwd: string, branch: string): Promise<void> {
-  const known =
-    (await referenceExists(cwd, `refs/heads/${branch}`)) || (await referenceExists(cwd, `refs/remotes/origin/${branch}`));
-  if (!known) throw new GitCommandFailedError('The branch does not exist.');
-  await runGitCommand(cwd, { command: 'checkout', positionals: [branch, '--'] });
+  await ensureLocalBranch(cwd, branch);
+  await runGitCommand(cwd, { command: 'checkout', flags: ['--no-overwrite-ignore'], positionals: [branch, '--'] });
 }
 
 /**
@@ -139,6 +160,30 @@ export function readRevParseAnswer(stdout: string): string {
 }
 
 /**
+ * Names the ref `HEAD` points at, whether or not it has a commit.
+ *
+ * @param cwd - The working tree.
+ * @returns The ref's full name; null when `HEAD` is on no branch.
+ */
+export async function readHeadReference(cwd: string): Promise<string | null> {
+  return runGitCommand(cwd, { command: 'symbolic-ref', flags: ['-q', 'HEAD'] })
+    .then((output) => readRevParseAnswer(output.stdout) || null)
+    .catch(() => null);
+}
+
+/**
+ * Names the branch the project is on. `rev-parse --abbrev-ref HEAD` is no substitute: for a branch that
+ * shares its name with a tag it answers `heads/<name>`, which names no branch anywhere else.
+ *
+ * @param cwd - The working tree.
+ * @returns The branch's short name; null when `HEAD` is on no branch.
+ */
+export async function readCurrentBranch(cwd: string): Promise<string | null> {
+  const reference = await readHeadReference(cwd);
+  return reference !== null && reference.startsWith('refs/heads/') ? reference.slice('refs/heads/'.length) : null;
+}
+
+/**
  * Names the branch HEAD points at when that branch has no commit yet — the state a project is left
  * in by connecting it to an empty remote, until its first commit. Such a branch is real (it is what
  * the first commit and push will create) but nothing that resolves `HEAD` or the branch name as a
@@ -149,9 +194,8 @@ export function readRevParseAnswer(stdout: string): string {
  *   `cwd` is not a repository.
  */
 export async function readUnbornBranch(cwd: string): Promise<string | null> {
-  const symbolic = await runGitCommand(cwd, { command: 'symbolic-ref', flags: ['-q', 'HEAD'] }).catch(() => null);
-  const reference = symbolic === null ? '' : readRevParseAnswer(symbolic.stdout);
-  if (!reference.startsWith('refs/heads/')) return null;
+  const reference = await readHeadReference(cwd);
+  if (reference === null || !reference.startsWith('refs/heads/')) return null;
   const resolves = await runGitCommand(cwd, { command: 'rev-parse', flags: ['-q', '--verify'], positionals: [reference] })
     .then(() => true)
     .catch(() => false);
@@ -176,6 +220,16 @@ export async function locateIndexFile(cwd: string): Promise<string> {
  * limit, yet enough for tens of thousands of paths, so a discard is normally a single `checkout`.
  */
 const PATH_ARGUMENT_BYTES = 1024 * 1024;
+
+/**
+ * The pathspec naming exactly one file or folder, whatever glob characters its name contains.
+ *
+ * @param filePath - A repository-relative path, or nothing.
+ * @returns The pathspec, or an empty list without a path.
+ */
+export function literalPathspecs(filePath: string | undefined): string[] {
+  return filePath === undefined || filePath.length === 0 ? [] : [`:(literal)${filePath}`];
+}
 
 /**
  * Groups paths into argument lists of at most {@link PATH_ARGUMENT_BYTES}, each path marked

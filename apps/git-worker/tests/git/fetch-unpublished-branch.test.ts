@@ -171,39 +171,35 @@ describe('refreshing the remote status of a branch that may not exist on the rem
     expect(result.error).toBeInstanceOf(GitCommandFailedError);
   });
 
-  it('reports the original fetch failure when the probe cannot confirm the branch is absent', async () => {
+  it('keeps every tracking ref when the fetch breaks off', async () => {
     const { projectId, cwd, bareRemote } = await projectWithUnpublishedBranch('550e8400-e29b-41d4-a716-446655440707');
     const { remoteUrl } = await serve(bareRemote);
     const runner = runnerFor(cwd);
 
-    const result = await withScriptedGit([{ match: 'ls-remote', stderr: 'fatal: early EOF\n', exitCode: 128 }], async () =>
-      runner.fetchIfPublished(projectId, { remoteUrl, token: TOKEN, username: USERNAME, branch: 'feature' }),
-    );
-
-    expect(result.success).toBe(false);
-    if (result.success) return;
-    expect(result.error).toBeInstanceOf(GitCommandFailedError);
-  });
-
-  it('reports the original fetch failure when the remote does list the branch after all', async () => {
-    const { projectId, cwd, bareRemote } = await projectWithUnpublishedBranch('550e8400-e29b-41d4-a716-446655440708');
-    const { remoteUrl } = await serve(bareRemote);
-    const runner = runnerFor(cwd);
-
-    // The fetch failed for some other reason while the remote does have the branch: never mistake
-    // that for an unpublished branch, and never delete a tracking ref on its account.
     const result = await withScriptedGit(
-      [
-        // `ls-remote` first: the first matching behavior wins, and it is the more specific match.
-        { match: 'ls-remote', stdout: '0123456789abcdef0123456789abcdef01234567\trefs/heads/feature\n' },
-        { match: 'fetch', stderr: 'fatal: the remote end hung up unexpectedly\n', exitCode: 128 },
-      ],
+      [{ match: 'fetch', stderr: 'fatal: the remote end hung up unexpectedly\n', exitCode: 128 }],
       async () => runner.fetchIfPublished(projectId, { remoteUrl, token: TOKEN, username: USERNAME, branch: 'feature' }),
     );
 
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error).toBeInstanceOf(GitCommandFailedError);
+    expect(await listTrackingReferences(cwd)).toEqual(['refs/remotes/origin/main']);
+  });
+
+  it('brings in the branches other people created, and forgets the ones they deleted', async () => {
+    const { projectId, cwd, bareRemote } = await projectWithUnpublishedBranch('550e8400-e29b-41d4-a716-446655440708');
+    await execFile('git', ['push', '-q', bareRemote, 'feature:refs/heads/develop'], { cwd });
+    await execFile('git', ['update-ref', 'refs/remotes/origin/gone', 'HEAD'], { cwd });
+    const { remoteUrl } = await serve(bareRemote);
+    const runner = runnerFor(cwd);
+
+    await runner.fetchIfPublished(projectId, { remoteUrl, token: TOKEN, username: USERNAME, branch: 'main' });
+
+    expect(await runner.listBranches(projectId)).toEqual({
+      success: true,
+      value: { current: 'feature', branches: ['feature', 'main'], remoteBranches: ['develop'] },
+    });
   });
 
   it('reports a failure when an unpublished branch\'s commit count is not a number', async () => {

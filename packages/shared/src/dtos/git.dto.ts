@@ -123,6 +123,8 @@ export interface BranchDto {
   name: string;
   /** Whether this is the currently checked-out branch. */
   isCurrent: boolean;
+  /** Whether only the remote has it so far; switching to it creates the project's own copy. */
+  isRemoteOnly: boolean;
 }
 
 /**
@@ -137,13 +139,13 @@ export interface RemoteBranchListDto {
 }
 
 /**
- * A project's local branches: the checked-out branch plus every local branch, each flagged
- * whether it is the one currently checked out.
+ * The branches a project can switch to: its local ones, flagged whether each is the one currently
+ * checked out, and after them those only the remote has.
  */
 export interface BranchListDto {
   /** The currently checked-out branch. */
   current: string;
-  /** Every local branch, in no particular order. */
+  /** Every branch, the local ones first. */
   branches: BranchDto[];
 }
 

@@ -15,12 +15,12 @@ const PROJECT_ID = '550e8400-e29b-41d4-a716-446655440002';
 
 describe('toBranchListDto (pure helper)', () => {
   it('flags each branch isCurrent against the current branch', () => {
-    const dto = toBranchListDto({ current: 'main', branches: ['main', 'feature/x'] });
+    const dto = toBranchListDto({ current: 'main', branches: ['main', 'feature/x'], remoteBranches: [] });
     expect(dto).toEqual({
       current: 'main',
       branches: [
-        { name: 'main', isCurrent: true },
-        { name: 'feature/x', isCurrent: false },
+        { name: 'main', isCurrent: true, isRemoteOnly: false },
+        { name: 'feature/x', isCurrent: false, isRemoteOnly: false },
       ],
     });
   });
@@ -50,7 +50,7 @@ async function buildServer(options: { role?: string | null; client?: Partial<Git
   } as never);
   instance.decorate('stores', {
     gitWorkerClient: {
-      getBranches: mockGetBranches({ ok: true, data: { current: 'main', branches: ['main'] } }),
+      getBranches: mockGetBranches({ ok: true, data: { current: 'main', branches: ['main'], remoteBranches: [] } }),
       ...client,
     },
   } as never);
@@ -74,7 +74,7 @@ describe('GET /projects/:projectId/git/branches', () => {
       buildServer({
         role: 'viewer',
         client: {
-          getBranches: mockGetBranches({ ok: true, data: { current: 'main', branches: ['main', 'develop'] } }),
+          getBranches: mockGetBranches({ ok: true, data: { current: 'main', branches: ['main', 'develop'], remoteBranches: ['release/1.0'] } }),
         },
       }),
     );
@@ -85,8 +85,9 @@ describe('GET /projects/:projectId/git/branches', () => {
     expect(response.json()).toEqual({
       current: 'main',
       branches: [
-        { name: 'main', isCurrent: true },
-        { name: 'develop', isCurrent: false },
+        { name: 'main', isCurrent: true, isRemoteOnly: false },
+        { name: 'develop', isCurrent: false, isRemoteOnly: false },
+        { name: 'release/1.0', isCurrent: false, isRemoteOnly: true },
       ],
     });
 
@@ -94,7 +95,7 @@ describe('GET /projects/:projectId/git/branches', () => {
   });
 
   it('gates BEFORE calling the worker: a non-member gets 403 and the worker is never called', async () => {
-    const getBranchesMock = mockGetBranches({ ok: true, data: { current: 'main', branches: ['main'] } });
+    const getBranchesMock = mockGetBranches({ ok: true, data: { current: 'main', branches: ['main'], remoteBranches: [] } });
     const instance = await register(buildServer({ role: null, client: { getBranches: getBranchesMock } }));
 
     const response = await getBranches(instance, PROJECT_ID);
@@ -192,7 +193,7 @@ function createBranch(app: FastifyInstance, projectId: string, body: Record<stri
 }
 
 describe('POST /projects/:projectId/git/branches', () => {
-  it('returns 200 with the created branch (isCurrent: false) for an editor', async () => {
+  it('returns 200 with the created branch (isCurrent: false, isRemoteOnly: false) for an editor', async () => {
     const app = await build({
       client: { createBranch: mockCreateBranch({ ok: true, data: { branch: { name: 'feature/x' } } }) },
     });
@@ -200,7 +201,7 @@ describe('POST /projects/:projectId/git/branches', () => {
     const response = await createBranch(app, PROJECT_ID, { name: 'feature/x' });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ branch: { name: 'feature/x', isCurrent: false } });
+    expect(response.json()).toEqual({ branch: { name: 'feature/x', isCurrent: false, isRemoteOnly: false } });
 
     await app.close();
   });

@@ -63,7 +63,8 @@ export class CreateBranchUseCase {
    * @returns The created branch on success; a typed refusal otherwise —
    *   {@link InsufficientRoleError} when the actor is not at least an EDITOR,
    *   {@link RepositoryNotConnectedError} when the project has no connected repository,
-   *   {@link ValidationError} when the name is empty or not a branch name, or the
+   *   {@link ValidationError} when the name is empty or not a branch name,
+   *   {@link BranchExistsOnRemoteError} when the remote already has a branch of that name, or the
    *   {@link GitCommandFailedError} the underlying git command fails with.
    */
   async execute(input: CreateBranchInput): Promise<Result<CreateBranchResult, DomainError>> {

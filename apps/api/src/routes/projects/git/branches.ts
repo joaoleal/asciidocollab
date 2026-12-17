@@ -7,25 +7,24 @@ import { requireProjectMembership, requireEditorRole } from '../../../lib/git-wr
 import { sendGitErrorResponse, sendGitWorkerUnavailableResponse } from '../../../lib/git-error-response';
 
 /**
- * Maps the sync-RPC's `{current, branches: string[]}` envelope to the wire `BranchListDto`,
- * flagging each branch's `isCurrent` against `current`. This mapping lives ONLY here, at the
- * domain-to-shared-DTO boundary — the domain result and the RPC client both stay in the plain
- * `{current, branches: string[]}` shape.
+ * Maps the sync-RPC's branch names to the wire `BranchListDto`, flagging each branch's `isCurrent`
+ * against `current` and those only the remote has. This mapping lives ONLY here, at the
+ * domain-to-shared-DTO boundary — the domain result and the RPC client both stay with plain names.
  *
  * @param data - The sync-RPC's branch-list payload.
  * @returns The public `BranchListDto`.
  */
 export function toBranchListDto(data: GitWorkerBranchListData): BranchListDto {
-  const branches: BranchDto[] = data.branches.map((name) => ({
-    name,
-    isCurrent: name === data.current,
-  }));
+  const branches: BranchDto[] = [
+    ...data.branches.map((name) => ({ name, isCurrent: name === data.current, isRemoteOnly: false })),
+    ...data.remoteBranches.map((name) => ({ name, isCurrent: false, isRemoteOnly: true })),
+  ];
   return { current: data.current, branches };
 }
 
 /**
  * Registers `GET /projects/:projectId/git/branches` — a project member's read of the connected
- * repository's local branches and which one is currently checked out — and
+ * repository's branches and which one is currently checked out — and
  * `POST /projects/:projectId/git/branches` — an editor's creation of a new branch from the
  * project's current branch tip.
  *
@@ -133,7 +132,7 @@ export async function gitBranchesRoutes(app: FastifyInstance): Promise<void> {
       }
 
       // A freshly-created branch is never the checked-out one — creation does not switch HEAD.
-      const branch: BranchDto = { name: result.data.branch.name, isCurrent: false };
+      const branch: BranchDto = { name: result.data.branch.name, isCurrent: false, isRemoteOnly: false };
       return reply.status(200).send({ branch });
     },
   );

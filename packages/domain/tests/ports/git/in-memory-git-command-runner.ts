@@ -882,7 +882,7 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     const failure = this.branchListFailures.get(projectId.value);
     if (failure) return { success: false, error: failure };
 
-    const list = this.branchLists.get(projectId.value) ?? { current: 'main', branches: ['main'] };
+    const list = this.branchLists.get(projectId.value) ?? { current: 'main', branches: ['main'], remoteBranches: [] };
 
     return { success: true, value: list };
   }

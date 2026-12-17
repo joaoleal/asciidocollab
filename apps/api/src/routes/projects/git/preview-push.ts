@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { ProjectId, UserId } from '@asciidocollab/domain';
+import { ProjectId, UserId, isGitBranchName } from '@asciidocollab/domain';
 import { GitWorkerTransportError, type GitWorkerPreviewPushData } from '@asciidocollab/infrastructure';
 import type { PushPreviewDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
@@ -57,6 +57,9 @@ export async function gitPreviewPushRoutes(app: FastifyInstance): Promise<void> 
       }
 
       const { branch } = request.query;
+      if (branch !== undefined && !isGitBranchName(branch)) {
+        return sendGitErrorResponse(reply, 'ValidationError');
+      }
 
       let result;
       try {

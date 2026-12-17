@@ -16,6 +16,7 @@ import {
   type GitIndexSnapshot,
   type GitCommitResult,
   type GitCreateBranchInput,
+  type BranchExistsOnRemoteError,
   type GitCreatedBranch,
   type GitChangedFile,
   type GitDiffInput,
@@ -467,8 +468,8 @@ export class RealGitCommandRunner implements GitCommandRunner {
    * {@link BranchOps.listBranches}.
    *
    * @param projectId - The project whose working tree to list branches for.
-   * @returns The current branch and every local branch name; a `GitCommandFailedError` when the
-   *   underlying git command fails.
+   * @returns The current branch and the names of the local and remote branches; a
+   *   `GitCommandFailedError` when the underlying git command fails.
    */
   async listBranches(projectId: ProjectId): Promise<Result<GitBranchList, GitCommandFailedError>> {
     return this.branchOps.listBranches(projectId);
@@ -481,12 +482,12 @@ export class RealGitCommandRunner implements GitCommandRunner {
    * @param projectId - The project whose working tree to create the branch in.
    * @param input - The new branch's name.
    * @returns The created branch on success; a `GitCommandFailedError` when the underlying git
-   *   command fails.
+   *   command fails, or a `BranchExistsOnRemoteError` when only the remote has that branch.
    */
   async createBranch(
     projectId: ProjectId,
     input: GitCreateBranchInput,
-  ): Promise<Result<GitCreatedBranch, GitCommandFailedError>> {
+  ): Promise<Result<GitCreatedBranch, GitCommandFailedError | BranchExistsOnRemoteError>> {
     return this.branchOps.createBranch(projectId, input);
   }
 

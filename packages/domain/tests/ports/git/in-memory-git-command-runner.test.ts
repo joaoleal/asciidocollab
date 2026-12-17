@@ -307,7 +307,7 @@ describe('InMemoryGitCommandRunner', () => {
   describe('listBranches', () => {
     it('returns the seeded GitBranchList for a project', async () => {
       const runner = new InMemoryGitCommandRunner();
-      const seeded: GitBranchList = { current: 'main', branches: ['main', 'feature/x'] };
+      const seeded: GitBranchList = { current: 'main', branches: ['main', 'feature/x'], remoteBranches: [] };
       runner.seedBranches(projectA, seeded);
 
       const result = await runner.listBranches(projectA);
@@ -320,7 +320,7 @@ describe('InMemoryGitCommandRunner', () => {
 
       const result = await runner.listBranches(projectA);
 
-      expect(result).toEqual({ success: true, value: { current: 'main', branches: ['main'] } });
+      expect(result).toEqual({ success: true, value: { current: 'main', branches: ['main'], remoteBranches: [] } });
     });
 
     it('returns a seeded failure instead of the happy-path list', async () => {
@@ -335,16 +335,16 @@ describe('InMemoryGitCommandRunner', () => {
 
     it('keeps seeded branch lists independent per project', async () => {
       const runner = new InMemoryGitCommandRunner();
-      runner.seedBranches(projectA, { current: 'main', branches: ['main'] });
-      runner.seedBranches(projectB, { current: 'develop', branches: ['develop', 'main'] });
+      runner.seedBranches(projectA, { current: 'main', branches: ['main'], remoteBranches: [] });
+      runner.seedBranches(projectB, { current: 'develop', branches: ['develop', 'main'], remoteBranches: [] });
 
       expect(await runner.listBranches(projectA)).toEqual({
         success: true,
-        value: { current: 'main', branches: ['main'] },
+        value: { current: 'main', branches: ['main'], remoteBranches: [] },
       });
       expect(await runner.listBranches(projectB)).toEqual({
         success: true,
-        value: { current: 'develop', branches: ['develop', 'main'] },
+        value: { current: 'develop', branches: ['develop', 'main'], remoteBranches: [] },
       });
     });
 

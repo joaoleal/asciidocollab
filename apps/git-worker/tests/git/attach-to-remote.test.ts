@@ -157,7 +157,7 @@ describe('RealGitCommandRunner.attachToRemote (real git, real served remote)', (
 
     expect(await runner.listBranches(PROJECT_ID)).toEqual({
       success: true,
-      value: { current: 'main', branches: ['main'] },
+      value: { current: 'main', branches: ['main'], remoteBranches: [] },
     });
     expect(await runner.getBehindAhead(PROJECT_ID, 'main')).toEqual({
       success: true,

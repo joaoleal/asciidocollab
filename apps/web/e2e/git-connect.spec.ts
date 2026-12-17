@@ -68,7 +68,7 @@ test.describe('Git connect — linking an existing project to a branch of an exi
     // sync readout must still read it rather than fail.
     const branches = await page.request.get(`${API_URL}/api/projects/${projectId}/git/branches`);
     expect(branches.status()).toBe(200);
-    expect(await branches.json()).toMatchObject({ current: 'main', branches: [{ name: 'main', isCurrent: true }] });
+    expect(await branches.json()).toMatchObject({ current: 'main', branches: [{ name: 'main', isCurrent: true, isRemoteOnly: false }] });
     const behindAhead = await page.request.get(`${API_URL}/api/projects/${projectId}/git/behind-ahead`);
     expect(behindAhead.status()).toBe(200);
 

@@ -18,8 +18,9 @@ import type {
 } from '@asciidocollab/domain';
 import { AuthenticationFailedError, LandingUnfinishedError, PullChangesUseCase, RepositoryUnreachableError } from '@asciidocollab/domain';
 import type { GitErrorCode } from '@asciidocollab/shared';
+import { egressRefusalCode } from './egress-refusal-code.js';
 import type { GitOperationOutcome } from './git-operation-dispatcher.js';
-import { landedOutcome, pickUpInterruptedLanding } from './interrupted-landing.js';
+import { landedOutcome, leaveUnfinished, pickUpInterruptedLanding } from './interrupted-landing.js';
 import type { DecryptedCredential } from './decrypted-credential.js';
 
 /**
@@ -90,6 +91,10 @@ export interface PullHandlerDeps {
  * function: it is reported as `awaitingConflict`, not a `!success` error.
  */
 function mapPullErrorToCode(error: DomainError): string {
+  // Checked before its parent `RepositoryUnreachableError`: an egress-policy refusal is something
+  // only an administrator (or a corrected address) can fix, so the client must be able to say so.
+  const egressCode = egressRefusalCode(error);
+  if (egressCode !== null) return egressCode;
   if (error instanceof RepositoryUnreachableError) {
     const code: GitErrorCode = 'repository_unreachable';
     return code;
@@ -164,7 +169,7 @@ export function createPullHandler(deps: PullHandlerDeps): (operation: GitOperati
     });
 
     if (!result.success) {
-      if (result.error instanceof LandingUnfinishedError) return { kind: 'unfinished' };
+      if (result.error instanceof LandingUnfinishedError) return leaveUnfinished(operation);
       return { kind: 'failed', errorCode: mapPullErrorToCode(result.error) };
     }
 

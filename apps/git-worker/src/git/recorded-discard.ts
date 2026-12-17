@@ -1,7 +1,7 @@
 import type { ConflictUndoSnapshot } from '@asciidocollab/domain';
 import { readTreeEntries, replaceInTree } from './combined-merge.js';
 import { resolveTree } from './content-trees.js';
-import { readRevParseAnswer, readUnbornBranch } from './git-command-helpers.js';
+import { readCurrentBranch, readRevParseAnswer, readUnbornBranch } from './git-command-helpers.js';
 import type { OperationContext } from './operation-landing.js';
 import { runGitCommand } from './run-git-command.js';
 import { captureWorkInProgress } from './work-in-progress.js';
@@ -25,7 +25,7 @@ export async function recordDiscard(
   if (store === undefined || (await readUnbornBranch(cwd)) !== null) return null;
   const { stdout } = await runGitCommand(cwd, { command: 'rev-parse', flags: ['--verify'], positionals: ['HEAD^{commit}'] });
   const head = readRevParseAnswer(stdout);
-  const branch = await runGitCommand(cwd, { command: 'rev-parse', flags: ['--abbrev-ref', 'HEAD'] });
+  const branch = await readCurrentBranch(cwd);
   const work = await captureWorkInProgress(cwd, head, []);
   const target = await readTreeEntries(cwd, fromCommit ?? head);
   const contentTree = await replaceInTree(
@@ -35,7 +35,7 @@ export async function recordDiscard(
   );
   const snapshot: ConflictUndoSnapshot = {
     preOpHead: head,
-    branch: readRevParseAnswer(branch.stdout),
+    branch: branch ?? 'HEAD',
     ...(work === null ? {} : { wipCommit: work.commit }),
     result: { headCommit: head, contentTree },
     discardedPaths: paths,

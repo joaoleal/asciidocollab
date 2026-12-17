@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Orchestrates the editor's branch switcher: loads the project's local branches and which one is
+ * Orchestrates the editor's branch switcher: loads the project's branches and which one is
  * current, creates new branches, and starts/polls a branch switch to completion — mirroring
  * `usePull`'s own-operation polling exactly, with one added wrinkle: `checkoutBranch` can need
  * TWO acknowledgements (uncommitted changes and open files) rather than pull's one, and its refusal
@@ -41,7 +41,7 @@ export interface BranchSwitchMessage {
 export interface UseBranches {
   /** The currently checked-out branch, or null while not yet loaded (or on a load failure). */
   current: string | null;
-  /** Every local branch, in no particular order. Empty while not yet loaded (or on a load failure). */
+  /** Every branch that can be switched to, the local ones first. Empty while not yet loaded (or on a load failure). */
   branches: BranchDto[];
   /** True while the branch list is loading. */
   loading: boolean;

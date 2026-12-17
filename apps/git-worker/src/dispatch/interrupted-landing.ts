@@ -22,6 +22,24 @@ const GIVE_UP_AFTER_MS = 15 * 60 * 1000;
 /** Recorded when a project stayed half changed although it was tried for long enough. */
 export const LANDING_NOT_FINISHED_ERROR_CODE = 'LANDING_NOT_FINISHED';
 
+/**
+ * Since when this worker has been trying to land an operation's changes, by the operation's id. The
+ * operation's own start says nothing about that: fetching a large repository may have taken most of an
+ * hour before there was anything to land.
+ */
+const unfinishedSince = new Map<string, number>();
+
+/**
+ * Leaves an operation whose changes have not reached the whole project to be claimed again.
+ *
+ * @param operation - The operation that got as far as changing the project.
+ * @returns The outcome to report.
+ */
+export function leaveUnfinished(operation: GitOperation): GitOperationOutcome {
+  if (!unfinishedSince.has(operation.id.value)) unfinishedSince.set(operation.id.value, Date.now());
+  return { kind: 'unfinished' };
+}
+
 /** What a claimed operation has to pick up: how, and how the failures of that are called. */
 export interface InterruptedLanding<T> {
   /** The operation that was claimed. */
@@ -53,14 +71,15 @@ export async function pickUpInterruptedLanding<T>(
   landing: InterruptedLanding<T>,
 ): Promise<{ readonly found: T } | { readonly outcome: GitOperationOutcome }> {
   const { operation, resume, errorCodeFor, logger } = landing;
-  const runningForMs = Date.now() - (operation.startedAt ?? operation.createdAt).getTime();
+  const tryingForMs =
+    Date.now() - (unfinishedSince.get(operation.id.value) ?? (operation.startedAt ?? operation.createdAt).getTime());
   let result: Result<T, DomainError>;
   try {
     result = await resume({
       actorId: operation.triggeredByUserId,
       projectId: operation.projectId,
       operationId: operation.id,
-      settleForLess: runningForMs >= INSIST_ON_EVERYTHING_FOR_MS,
+      settleForLess: tryingForMs >= INSIST_ON_EVERYTHING_FOR_MS,
     });
   } catch (error) {
     logger?.warn('An interrupted git operation could not be picked up', {
@@ -69,13 +88,15 @@ export async function pickUpInterruptedLanding<T>(
     });
     result = { success: false, error: new LandingUnfinishedError() };
   }
+  if (!result.success && result.error instanceof LandingUnfinishedError && tryingForMs < GIVE_UP_AFTER_MS) {
+    return { outcome: { kind: 'unfinished' } };
+  }
+  unfinishedSince.delete(operation.id.value);
   if (result.success) return { found: result.value };
   if (!(result.error instanceof LandingUnfinishedError)) {
     return { outcome: { kind: 'failed', errorCode: errorCodeFor(result.error) } };
   }
-  return runningForMs >= GIVE_UP_AFTER_MS
-    ? { outcome: { kind: 'failed', errorCode: LANDING_NOT_FINISHED_ERROR_CODE } }
-    : { outcome: { kind: 'unfinished' } };
+  return { outcome: { kind: 'failed', errorCode: LANDING_NOT_FINISHED_ERROR_CODE } };
 }
 
 /**

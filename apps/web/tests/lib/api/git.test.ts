@@ -384,7 +384,7 @@ describe('startPush', () => {
 
 describe('getBranches', () => {
   test('GETs the project-scoped branches endpoint', async () => {
-    const body = { current: 'main', branches: [{ name: 'main', isCurrent: true }, { name: 'dev', isCurrent: false }] };
+    const body = { current: 'main', branches: [{ name: 'main', isCurrent: true, isRemoteOnly: false }, { name: 'dev', isCurrent: false, isRemoteOnly: false }] };
     okOnce(body);
 
     const result = await getBranches('proj1');
@@ -407,7 +407,7 @@ describe('getBranches', () => {
 
 describe('createBranch', () => {
   test('POSTs the name to the project-scoped branches endpoint', async () => {
-    const branch = { name: 'feature/x', isCurrent: false };
+    const branch = { name: 'feature/x', isCurrent: false, isRemoteOnly: false };
     okOnce({ branch });
 
     const result = await createBranch('proj1', 'feature/x');

@@ -1,4 +1,5 @@
 import { PreviewPushUseCase } from '../../../src/use-cases/git/preview-push';
+import { ValidationError } from '../../../src/errors/common/validation-error';
 import { InsufficientRoleError } from '../../../src/errors/git/insufficient-role';
 import { RepositoryNotConnectedError } from '../../../src/errors/git/repository-not-connected';
 import { GitCommandFailedError } from '../../../src/errors/git/git-command-failed';
@@ -100,6 +101,15 @@ describe('PreviewPushUseCase', () => {
     expect(harness.commandRunner.previewPushCalls).toEqual([
       { projectId: PROJECT_ID, input: { branch: CURRENT_BRANCH } },
     ]);
+  });
+
+  test('refuses a branch that is no branch name', async () => {
+    const harness = await buildHarness();
+
+    const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, branch: '--x' });
+
+    expect(result.success ? null : result.error).toBeInstanceOf(ValidationError);
+    expect(harness.commandRunner.previewPushCalls).toEqual([]);
   });
 
   test('an explicit branch overrides the repository link\'s current branch', async () => {

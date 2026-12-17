@@ -1,6 +1,7 @@
 import {
   ProjectId,
   RemoteHostNotAllowedError,
+  RemoteRequiresHttpsError,
   RepositoryUnreachableError,
   type DomainError,
   type Result,
@@ -51,6 +52,15 @@ async function newStorageRoot(): Promise<string> {
 }
 
 describe('egress refusals surface as their own typed error, distinct from an unreachable remote', () => {
+  it.each(NETWORK_CALLS)('%s says that a plain http address is the reason', async (_name, call) => {
+    const runner = new RealGitCommandRunner(await newStorageRoot(), ['git.example.com']);
+
+    const { error, gitCalls } = await runAgainst(runner, call, ALLOWED_REMOTE.replace('https:', 'http:'));
+
+    expect(error).toBeInstanceOf(RemoteRequiresHttpsError);
+    expect(gitCalls).toEqual([]);
+  });
+
   it.each(NETWORK_CALLS)('%s refuses a host missing from the allowlist as not allowed', async (_name, call) => {
     const runner = new RealGitCommandRunner(await newStorageRoot(), ['github.com']);
 

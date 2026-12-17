@@ -10,6 +10,8 @@ import {
   ProjectId,
   ProjectMember,
   Role,
+  RemoteHostNotAllowedError,
+  RemoteRequiresHttpsError,
   RepositoryUnreachableError,
   UserId,
 } from '@asciidocollab/domain';
@@ -311,6 +313,18 @@ describe('createPullHandler', () => {
     const outcome = await harness.handler(buildPullOperation(projectId));
 
     expect(outcome).toEqual({ kind: 'failed', errorCode: 'repository_unreachable' });
+  });
+
+  test.each([
+    [new RemoteHostNotAllowedError(), 'remote_host_not_allowed'],
+    [new RemoteRequiresHttpsError(), 'remote_requires_https'],
+  ])('says which rule of the server refused the remote: %p', async (refusal, errorCode) => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingPull(harness, projectId);
+    harness.commandRunner.seedFetchFailure(projectId, refusal);
+
+    expect(await harness.handler(buildPullOperation(projectId))).toEqual({ kind: 'failed', errorCode });
   });
 
   test('a rejected credential fails the fetch with the mapped safe code', async () => {

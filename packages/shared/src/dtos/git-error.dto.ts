@@ -26,6 +26,7 @@ export type GitErrorCode =
   | 'remote_host_not_allowed'
   | 'remote_access_denied'
   | 'remote_repository_not_found'
+  | 'remote_requires_https'
   | 'remote_address_not_permitted'
   | 'datacenter_servers_disabled'
   | 'not_bitbucket_datacenter_server'
@@ -34,7 +35,8 @@ export type GitErrorCode =
   | 'changes_not_settled'
   | 'changed_since_operation'
   | 'conflicts_reopened'
-  | 'landing_unfinished';
+  | 'landing_unfinished'
+  | 'branch_exists_on_remote';
 
 /** The exhaustive, stable set of typed git-sync error codes. */
 export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
@@ -57,6 +59,7 @@ export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
   'remote_host_not_allowed',
   'remote_access_denied',
   'remote_repository_not_found',
+  'remote_requires_https',
   'remote_address_not_permitted',
   'datacenter_servers_disabled',
   'not_bitbucket_datacenter_server',
@@ -66,6 +69,7 @@ export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
   'changed_since_operation',
   'conflicts_reopened',
   'landing_unfinished',
+  'branch_exists_on_remote',
 ];
 
 /** Narrows an arbitrary string to a {@link GitErrorCode}. */

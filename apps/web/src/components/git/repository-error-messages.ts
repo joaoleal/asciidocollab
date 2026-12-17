@@ -88,6 +88,26 @@ function describeDataCenterServerRefusal(code: string | null | undefined): strin
 export const CONNECTION_EXPIRED_MESSAGE =
   'The connection to the git provider has expired. In the project settings, an owner can disconnect the repository and connect it again, or rotate the credential to an access token.';
 
+/** Said on a form when the address typed there is a plain http one. */
+const HTTPS_NEEDED_MESSAGE =
+  'The remote URL starts with http://, which would send the access token unencrypted. Use the https:// address of the repository.';
+
+/**
+ * Why git could not use the remote of a repository that is already connected, keyed by the backend's
+ * typed code. Shared by everything that contacts it: pull, push, branch switch, check for updates, their
+ * previews and re-attaching.
+ */
+export const CONNECTED_REMOTE_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
+  ...DATA_CENTER_SERVER_REFUSAL_MESSAGES,
+  repository_unreachable: 'The repository could not be reached. Try again shortly.',
+  remote_host_not_allowed:
+    "This server is not allowed to reach the repository's host. Ask an administrator to add it to the git egress allowlist.",
+  remote_requires_https:
+    'The connected repository has an http:// address, which would send the access token unencrypted. In the project settings, an owner can disconnect it and connect it again with its https:// address.',
+  authentication_failed: 'The stored credential was rejected. Rotate it and try again.',
+  connection_expired: CONNECTION_EXPIRED_MESSAGE,
+};
+
 /**
  * Words a pull or branch switch that ended in `FAILED`.
  *
@@ -96,7 +116,9 @@ export const CONNECTION_EXPIRED_MESSAGE =
  * @returns The sentence to show.
  */
 export function describeFailedOperation(errorCode: string | null, fallback: string): string {
-  return errorCode === 'connection_expired' ? CONNECTION_EXPIRED_MESSAGE : fallback;
+  return errorCode !== null && errorCode in CONNECTED_REMOTE_FAILURE_MESSAGES
+    ? CONNECTED_REMOTE_FAILURE_MESSAGES[errorCode]
+    : fallback;
 }
 
 /** Said when the git service itself could not be reached. */
@@ -108,6 +130,7 @@ const OPERATION_FAILURE_MESSAGES: Record<string, string> = {
   authentication_failed: 'The token was rejected. Check it and try again.',
   remote_access_denied: ACCESS_DENIED_MESSAGE,
   remote_repository_not_found: NOT_FOUND_MESSAGE,
+  remote_requires_https: HTTPS_NEEDED_MESSAGE,
 };
 
 /** Said for a `FAILED` initialize whose error code carries no specific wording of its own. */
@@ -164,6 +187,9 @@ export function describeConnectFailure(caught: unknown, remoteUrl = ''): string 
     }
     case 'remote_host_not_allowed': {
       return describeHostNotAllowed(remoteUrl);
+    }
+    case 'remote_requires_https': {
+      return HTTPS_NEEDED_MESSAGE;
     }
     case 'authentication_failed': {
       return 'The token was rejected. Check it and try again.';
@@ -274,6 +300,9 @@ export function describeRotateFailure(caught: unknown): string {
     case 'remote_host_not_allowed': {
       return describeHostNotAllowed('');
     }
+    case 'remote_requires_https': {
+      return `${CONNECTED_REMOTE_FAILURE_MESSAGES.remote_requires_https} ${CREDENTIAL_UNCHANGED}`;
+    }
     case 'git_worker_unavailable': {
       return WORKER_UNAVAILABLE_MESSAGE;
     }
@@ -317,6 +346,9 @@ export function describeRemoteLookupFailure(caught: unknown, remoteUrl = ''): st
     }
     case 'remote_host_not_allowed': {
       return describeHostNotAllowed(remoteUrl);
+    }
+    case 'remote_requires_https': {
+      return HTTPS_NEEDED_MESSAGE;
     }
     case 'validation_error': {
       return 'Enter the repository URL as https://host/owner/repo.git or git@host:owner/repo.git.';

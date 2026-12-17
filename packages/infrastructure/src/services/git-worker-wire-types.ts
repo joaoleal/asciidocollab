@@ -166,6 +166,8 @@ export interface GitWorkerBranchListData {
   readonly current: string;
   /** Every local branch name. */
   readonly branches: readonly string[];
+  /** The remote's branches that have no local counterpart yet, as of the last fetch. */
+  readonly remoteBranches: readonly string[];
 }
 
 /** Wire shape of the branch-create endpoint's `data` field. */

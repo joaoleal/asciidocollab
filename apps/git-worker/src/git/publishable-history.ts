@@ -2,7 +2,7 @@ import { copyFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { GitCommitAuthor } from '@asciidocollab/domain';
-import { locateIndexFile, readRevParseAnswer } from './git-command-helpers.js';
+import { locateIndexFile, readHeadReference, readRevParseAnswer } from './git-command-helpers.js';
 import { runGitCommand } from './run-git-command.js';
 import { confirmClaim } from '../claim.js';
 
@@ -23,24 +23,6 @@ export async function readCommit(cwd: string, reference: string): Promise<string
   })
     .then((output) => readRevParseAnswer(output.stdout) || null)
     .catch(() => null);
-}
-
-/** The full name of the branch `HEAD` is on, whether or not it has a commit; null when it is on none. */
-async function readHeadReference(cwd: string): Promise<string | null> {
-  return runGitCommand(cwd, { command: 'symbolic-ref', flags: ['-q', 'HEAD'] })
-    .then((output) => readRevParseAnswer(output.stdout) || null)
-    .catch(() => null);
-}
-
-/**
- * Names the branch the project is on.
- *
- * @param cwd - The working tree.
- * @returns The branch's short name; null when `HEAD` is on no branch.
- */
-export async function readCurrentBranch(cwd: string): Promise<string | null> {
-  const reference = await readHeadReference(cwd);
-  return reference !== null && reference.startsWith('refs/heads/') ? reference.slice('refs/heads/'.length) : null;
 }
 
 /** Whether every commit of `commit`'s history is in `descendant`'s as well. */

@@ -22,7 +22,7 @@ import {
 } from '@asciidocollab/domain';
 import type { GitErrorCode } from '@asciidocollab/shared';
 import type { GitOperationOutcome } from './git-operation-dispatcher.js';
-import { landedOutcome, pickUpInterruptedLanding } from './interrupted-landing.js';
+import { landedOutcome, leaveUnfinished, pickUpInterruptedLanding } from './interrupted-landing.js';
 import type { DecryptedCredential } from './decrypted-credential.js';
 import { egressRefusalCode } from './egress-refusal-code.js';
 
@@ -201,7 +201,7 @@ export function createSwitchBranchHandler(
     });
 
     if (!result.success) {
-      if (result.error instanceof LandingUnfinishedError) return { kind: 'unfinished' };
+      if (result.error instanceof LandingUnfinishedError) return leaveUnfinished(operation);
       return { kind: 'failed', errorCode: mapSwitchErrorToCode(result.error) };
     }
 

@@ -37,6 +37,7 @@ import { RemoteEgressGuard, type AdmittedGitRemote, type RemoteCredential } from
 import {
   checkOutBranch,
   escapesWorkingRoot,
+  readCurrentBranch,
   readRevParseAnswer,
   toEgressRefusal,
   toFetchFailure,
@@ -50,7 +51,6 @@ import {
   adoptBranchForPublishing,
   commitProjectFiles,
   isAlreadyPublished,
-  readCurrentBranch,
   rememberRepositoryState,
   type RepositoryState,
 } from './publishable-history.js';
@@ -160,8 +160,7 @@ async function readCheckedOutBranch(workingDirectory: string): Promise<string | 
     if (error instanceof GitProcessError && error.exitCode === 1) return null;
     throw error;
   }
-  const output = await runGitCommand(workingDirectory, { command: 'rev-parse', flags: ['--abbrev-ref', 'HEAD'] });
-  return readRevParseAnswer(output.stdout);
+  return (await readCurrentBranch(workingDirectory)) ?? 'HEAD';
 }
 
 /**
@@ -217,6 +216,7 @@ async function fetchLfsObjects(
   await admitted.withLargeFiles(credential, (config) =>
     runGitCommand(cwd, {
       command: 'lfs',
+      transfer: true,
       flags: ['fetch'],
       positionals: ['origin', commit],
       optionsTerminator: '--',
@@ -599,6 +599,7 @@ export class RemoteOps {
       try {
         await runGitCommand(scratchParent, {
           command: 'clone',
+          transfer: true,
           flags: ['--quiet'],
           positionals: [input.remoteUrl, workingDirectory],
           config: admitted.config,
@@ -651,6 +652,7 @@ export class RemoteOps {
           await admitted.withLargeFiles(input, (config) =>
             runGitCommand(workingDirectory, {
               command: 'lfs',
+              transfer: true,
               flags: ['pull'],
               config,
               credential: { username: input.username, token: input.token },
@@ -730,6 +732,7 @@ export class RemoteOps {
       await admitted.withLargeFiles(input, (config) =>
         runGitCommand(cwd, {
           command: 'push',
+          transfer: true,
           positionals: [input.remoteUrl, branchRefspec(input.branch)],
           config,
           credential: { username: input.username, token: input.token },
@@ -843,6 +846,7 @@ export class RemoteOps {
       await admitted.withLargeFiles(input, (config) =>
         runGitCommand(cwd, {
           command: 'push',
+          transfer: true,
           positionals: [input.remoteUrl, branchRefspec(branch)],
           config,
           credential: { username: input.username, token: input.token },
@@ -925,6 +929,7 @@ export class RemoteOps {
       if (remoteHasBranch) {
         await runGitCommand(cwd, {
           command: 'fetch',
+          transfer: true,
           positionals: [input.remoteUrl, `+${remoteReference}:${trackingReference}`],
           config: admitted.config,
           credential: { username: input.username, token: input.token },
@@ -982,7 +987,42 @@ export class RemoteOps {
     projectId: ProjectId,
     input: GitFetchInput,
   ): Promise<Result<GitFetchResult, RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError>> {
-    return this.fetchTrackingReference(projectId, input, true);
+    const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
+
+    let admitted: AdmittedGitRemote;
+    try {
+      admitted = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
+    } catch (error) {
+      return { success: false, error: toEgressRefusal(error) };
+    }
+
+    try {
+      await runGitCommand(cwd, {
+        command: 'fetch',
+        transfer: true,
+        positionals: [input.remoteUrl, `+refs/heads/${input.branch}:refs/remotes/origin/${input.branch}`],
+        config: admitted.config,
+        credential: { username: input.username, token: input.token },
+      });
+    } catch (error) {
+      return { success: false, error: toFetchFailure(error) };
+    }
+
+    const remoteHeadOutput = await runGitCommand(cwd, {
+      command: 'rev-parse',
+      positionals: [`refs/remotes/origin/${input.branch}`],
+    });
+    const remoteHead = readRevParseAnswer(remoteHeadOutput.stdout);
+
+    if (await treeUsesLfs(cwd, remoteHead)) {
+      try {
+        await fetchLfsObjects(cwd, input, admitted, remoteHead);
+      } catch (error) {
+        const failure = toFetchFailure(error);
+        return { success: false, error: failure instanceof GitCommandFailedError ? largeFilesUnavailable() : failure };
+      }
+    }
+    return { success: true, value: { remoteHead } };
   }
 
   /**
@@ -1037,71 +1077,15 @@ export class RemoteOps {
   }
 
   /**
-   * The fetch behind {@link RemoteOps.fetch} and {@link RemoteOps.fetchIfPublished}. With
-   * `withLargeFiles` (a pull, whose merge follows) it also downloads the LFS objects the fetched tip
-   * references, with the same credential and admission, before returning — the merge runs offline for
-   * LFS. A background refresh leaves them for the pull that may never come.
-   */
-  private async fetchTrackingReference(
-    projectId: ProjectId,
-    input: GitFetchInput,
-    withLargeFiles: boolean,
-  ): Promise<Result<GitFetchResult, RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError>> {
-    const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
-
-    let admitted: AdmittedGitRemote;
-    try {
-      admitted = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
-    } catch (error) {
-      return { success: false, error: toEgressRefusal(error) };
-    }
-
-    try {
-      await runGitCommand(cwd, {
-        command: 'fetch',
-        positionals: [input.remoteUrl, `+refs/heads/${input.branch}:refs/remotes/origin/${input.branch}`],
-        config: admitted.config,
-        credential: { username: input.username, token: input.token },
-      });
-    } catch (error) {
-      return { success: false, error: toFetchFailure(error) };
-    }
-
-    const remoteHeadOutput = await runGitCommand(cwd, {
-      command: 'rev-parse',
-      positionals: [`refs/remotes/origin/${input.branch}`],
-    });
-    const remoteHead = readRevParseAnswer(remoteHeadOutput.stdout);
-
-    if (withLargeFiles && (await treeUsesLfs(cwd, remoteHead))) {
-      try {
-        await fetchLfsObjects(cwd, input, admitted, remoteHead);
-      } catch (error) {
-        const failure = toFetchFailure(error);
-        return { success: false, error: failure instanceof GitCommandFailedError ? largeFilesUnavailable() : failure };
-      }
-    }
-    return { success: true, value: { remoteHead } };
-  }
-
-  /**
-   * {@link RemoteOps.fetch} for a background status refresh, tolerating a branch the remote does not
-   * have — a branch created locally and never pushed, or one deleted on the remote since.
+   * The fetch of a background status refresh: every branch of the remote, so that the ones other people
+   * created can be switched to, and without their large files, which only a pull or switch needs. A
+   * branch deleted on the remote loses its `refs/remotes/origin/<branch>` (`--prune`), so the project
+   * reads as unpublished rather than being compared with a commit the remote no longer has.
    *
-   * Runs the ordinary {@link RemoteOps.fetch} first, so the common (published) case costs exactly
-   * one network round trip. Only when that fails with a NON-network `GitCommandFailedError` — the
-   * shape git's `fatal: couldn't find remote ref refs/heads/<branch>` takes — does it confirm the
-   * cause with an authenticated `git ls-remote <url> refs/heads/<branch>`, matched exactly against
-   * the listed ref names, rather than reading git's English stderr. A confirmed-absent branch then
-   * succeeds with a null `remoteHead`, after deleting any stale `refs/remotes/origin/<branch>` left
-   * by an earlier publication so the behind/ahead read reports it as unpublished instead of comparing
-   * against a commit the remote no longer has. A reachability or credential failure, an unconfirmed
-   * cause, or a failed probe all return the original fetch failure unchanged.
-   *
-   * @param projectId - The project whose working tree's remote-tracking ref to update.
-   * @param input - The remote URL, the plaintext token to authenticate with, and the branch to fetch.
-   * @returns The remote-tracking ref's new tip, or null when the remote has no such branch; the
-   *   same typed failures as {@link RemoteOps.fetch} otherwise.
+   * @param projectId - The project whose remote-tracking refs to update.
+   * @param input - The remote URL, the plaintext token to authenticate with, and the project's branch.
+   * @returns The tip of the project's branch, or null when the remote has no such branch; the same
+   *   typed failures as {@link RemoteOps.fetch} otherwise.
    */
   async fetchIfPublished(
     projectId: ProjectId,
@@ -1109,28 +1093,20 @@ export class RemoteOps {
   ): Promise<
     Result<GitPublishedFetchResult, RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError>
   > {
-    const fetched = await this.fetchTrackingReference(projectId, input, false);
-    if (fetched.success || !(fetched.error instanceof GitCommandFailedError)) return fetched;
-
     const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
-    const remoteReference = `refs/heads/${input.branch}`;
     try {
       const admitted = await this.assertRemoteAllowed(input.remoteUrl, input.serverUrl);
-      const listed = await listRemoteReferences({ ...input, admitted }, [], [remoteReference]);
-      // `ls-remote` patterns match by trailing path components, so decide on an exact name match.
-      const remoteHasBranch = listed
-        .split('\n')
-        .some((line) => line.slice(line.indexOf('\t') + 1) === remoteReference);
-      if (remoteHasBranch) return fetched;
-
       await runGitCommand(cwd, {
-        command: 'update-ref',
-        flags: ['-d'],
-        positionals: [`refs/remotes/origin/${input.branch}`],
+        command: 'fetch',
+        transfer: true,
+        flags: ['--prune', '--no-tags'],
+        positionals: [input.remoteUrl, '+refs/heads/*:refs/remotes/origin/*'],
+        config: admitted.config,
+        credential: { username: input.username, token: input.token },
       });
-    } catch {
-      return fetched;
+    } catch (error) {
+      return { success: false, error: error instanceof GitProcessError ? toFetchFailure(error) : toEgressRefusal(error) };
     }
-    return { success: true, value: { remoteHead: null } };
+    return { success: true, value: { remoteHead: await this.resolveFirstCommit(cwd, [`refs/remotes/origin/${input.branch}`]) } };
   }
 }

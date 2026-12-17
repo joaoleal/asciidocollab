@@ -1,4 +1,5 @@
 import { PreviewPullUseCase } from '../../../src/use-cases/git/preview-pull';
+import { ValidationError } from '../../../src/errors/common/validation-error';
 import { InsufficientRoleError } from '../../../src/errors/git/insufficient-role';
 import { RepositoryNotConnectedError } from '../../../src/errors/git/repository-not-connected';
 import { RepositoryUnreachableError } from '../../../src/errors/git/repository-unreachable';
@@ -127,6 +128,15 @@ describe('PreviewPullUseCase', () => {
         input: { remoteUrl: REMOTE_URL, token: TOKEN, username: 'x-access-token', branch: CURRENT_BRANCH },
       },
     ]);
+  });
+
+  test('refuses a branch that is no branch name before contacting the remote', async () => {
+    const harness = await buildHarness();
+
+    const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, token: TOKEN, branch: '--x' });
+
+    expect(result.success ? null : result.error).toBeInstanceOf(ValidationError);
+    expect(harness.commandRunner.previewPullCalls).toEqual([]);
   });
 
   test('an explicit branch overrides the repository link\'s current branch', async () => {

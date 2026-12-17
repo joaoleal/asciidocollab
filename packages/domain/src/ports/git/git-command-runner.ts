@@ -1,6 +1,7 @@
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { ChangedSinceOperationError } from '../../errors/git/changed-since-operation';
 import { GitCommandFailedError } from '../../errors/git/git-command-failed';
+import { BranchExistsOnRemoteError } from '../../errors/git/branch-exists-on-remote';
 import { WorkingTreeMissingError } from '../../errors/git/working-tree-missing';
 import { RepositoryUnreachableError } from '../../errors/git/repository-unreachable';
 import { AuthenticationFailedError } from '../../errors/git/authentication-failed';
@@ -340,13 +341,12 @@ export interface GitReadPort {
   ): Promise<Result<GitBlameLine[], GitCommandFailedError>>;
 
   /**
-   * Lists every local branch in the project's working tree, along with which one is currently
-   * checked out (the real adapter runs something like `git branch --list` inside the project's
-   * sandboxed working tree).
+   * Lists every local branch in the project's working tree, which one is currently checked out, and the
+   * remote's branches the project has no local counterpart of. Reads the working tree's refs only.
    *
    * @param projectId - The project whose working tree to list branches for.
-   * @returns The current branch and every local branch name; a `GitCommandFailedError` when the
-   *   underlying git command fails.
+   * @returns The current branch and the names of the local and remote branches; a
+   *   `GitCommandFailedError` when the underlying git command fails.
    */
   listBranches(projectId: ProjectId): Promise<Result<GitBranchList, GitCommandFailedError>>;
 
@@ -481,9 +481,12 @@ export interface GitMutationPort {
    * @param input - The new branch's name.
    * @returns The created branch on success; a `GitCommandFailedError` when the underlying git
    *   command fails (for example, a branch by that name already exists, or the name is not a
-   *   valid git ref name).
+   *   valid git ref name), or a `BranchExistsOnRemoteError` when only the remote has that branch.
    */
-  createBranch(projectId: ProjectId, input: GitCreateBranchInput): Promise<Result<GitCreatedBranch, GitCommandFailedError>>;
+  createBranch(
+    projectId: ProjectId,
+    input: GitCreateBranchInput,
+  ): Promise<Result<GitCreatedBranch, GitCommandFailedError | BranchExistsOnRemoteError>>;
 
   /**
    * Switches the project's working tree to another local branch, landing that branch's content and
@@ -758,11 +761,12 @@ export interface GitRemotePort {
   ): Promise<Result<GitFetchResult, RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError>>;
 
   /**
-   * {@link fetch}, for a background status refresh: tolerates a branch the remote does not have.
-   * Where {@link fetch} fails (a pull has nothing to merge from), this succeeds with a null
-   * `remoteHead` and removes any stale `origin/<branch>` tracking ref, so a branch created locally and
-   * never pushed — or deleted on the remote since — reads as unpublished rather than as a failed
-   * refresh. Reachability and credential failures are reported exactly as {@link fetch} reports them.
+   * {@link fetch}, for a background status refresh: updates the tracking refs of every branch of the
+   * remote, so that branches other people created can be switched to, and tolerates a branch the remote
+   * does not have. Where {@link fetch} fails (a pull has nothing to merge from), this succeeds with a null
+   * `remoteHead`; tracking refs of branches the remote no longer has are removed. So a branch created
+   * locally and never pushed — or deleted on the remote since — reads as unpublished rather than as a
+   * failed refresh. Reachability and credential failures are reported exactly as {@link fetch} reports them.
    *
    * @param projectId - The project whose working tree's remote-tracking ref to update.
    * @param input - The remote URL, the plaintext token to authenticate with, and the branch to fetch.

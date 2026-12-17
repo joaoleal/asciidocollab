@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GitOperationId, NonFastForwardError, ProjectId, RemoteHostNotAllowedError } from '@asciidocollab/domain';
+import { BranchExistsOnRemoteError, GitOperationId, NonFastForwardError, ProjectId, RemoteHostNotAllowedError } from '@asciidocollab/domain';
 import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
 import { startGitHttpServer } from '../helpers/git-http-server.js';
 import { createPushedRepoPair, createTemporaryStorageRootWithProject } from '../helpers/temporary-git-repo.js';
@@ -55,6 +55,45 @@ describe('a branch name given to git names a branch and nothing else', () => {
 
     expect(switched.success).toBe(false);
     expect(await git(cwd, 'symbolic-ref', 'HEAD')).toBe('refs/heads/main');
+  });
+
+  it.each([
+    ['a tag', async (cwd: string) => git(cwd, 'tag', 'release', 'HEAD').then(() => 'release')],
+    ['the short hash of a commit', async (cwd: string) => git(cwd, 'rev-parse', '--short=8', 'HEAD')],
+  ])('a switch to a branch of the remote that shares its name with %s lands on that branch', async (_what, nameTwice) => {
+    const { storageRoot, cwd } = await projectWithCommit();
+    await git(cwd, 'branch', '-M', 'main');
+    const name = await nameTwice(cwd);
+    await git(cwd, 'checkout', '-q', '-b', 'elsewhere');
+    await writeFile(path.join(cwd, 'release.adoc'), '= Only there\n');
+    await git(cwd, 'add', '-A');
+    await git(cwd, 'commit', '-q', '-m', 'release');
+    const tip = await git(cwd, 'rev-parse', 'HEAD');
+    await git(cwd, 'update-ref', `refs/remotes/origin/${name}`, 'HEAD');
+    await git(cwd, 'checkout', '-q', 'main');
+    await git(cwd, 'branch', '-q', '-D', 'elsewhere');
+
+    const switched = await switchTo(storageRoot, name);
+
+    expect(switched.success).toBe(true);
+    expect(await git(cwd, 'symbolic-ref', 'HEAD')).toBe(`refs/heads/${name}`);
+    expect(await git(cwd, 'rev-parse', 'HEAD')).toBe(tip);
+    const listed = await new RealGitCommandRunner(storageRoot, []).listBranches(PROJECT_ID);
+    expect(listed).toEqual({
+      success: true,
+      value: { current: name, branches: ['main', name].toSorted(), remoteBranches: [] },
+    });
+  });
+
+  it('a new branch is refused the name of a branch that only the remote has', async () => {
+    const { storageRoot, cwd } = await projectWithCommit();
+    await git(cwd, 'update-ref', 'refs/remotes/origin/develop', 'HEAD');
+    const runner = new RealGitCommandRunner(storageRoot, []);
+
+    const created = await runner.createBranch(PROJECT_ID, { name: 'develop' });
+
+    expect(created.success ? null : created.error).toBeInstanceOf(BranchExistsOnRemoteError);
+    expect(await git(cwd, 'branch', '--list', 'develop')).toBe('');
   });
 
   it('a push of a branch whose name starts with a plus never overwrites the branch named after it', async () => {

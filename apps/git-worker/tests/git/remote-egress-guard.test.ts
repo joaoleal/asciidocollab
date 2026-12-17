@@ -127,15 +127,15 @@ describe('RemoteEgressGuard — a user-named Bitbucket Data Center server', () =
     ['a remote on another host', 'https://other.corp.example:7990/bb/scm/DOCS/handbook.git', SERVER],
     ['a remote outside the context path', 'https://bitbucket.corp.example:7990/scm/DOCS/handbook.git', SERVER],
     ['a server URL that is not in normalized form', REMOTE, `${SERVER}/`],
-    ['a plain-HTTP server', 'http://bitbucket.corp.example/scm/DOCS/handbook.git', 'http://bitbucket.corp.example'],
-  ])('re-validates the stored server and refuses %s without resolving anything', async (_label, remote, server) => {
+    ['a plain-HTTP server', 'http://bitbucket.corp.example/scm/DOCS/handbook.git', 'http://bitbucket.corp.example', 'insecure_transport'],
+  ])('re-validates the stored server and refuses %s without resolving anything', async (_label, remote, server, reason = 'not_allowlisted') => {
     const resolved: string[] = [];
     const guard = guardFor(async (host) => {
       resolved.push(host);
       return [{ address: '10.1.2.3' }];
     }, recordingProbe());
 
-    expect(await refusalReason(guard.admitGitRemote(remote, server))).toBe('not_allowlisted');
+    expect(await refusalReason(guard.admitGitRemote(remote, server))).toBe(reason);
     expect(resolved).toEqual([]);
   });
 

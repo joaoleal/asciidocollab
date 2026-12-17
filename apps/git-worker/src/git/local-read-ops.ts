@@ -34,6 +34,7 @@ import { type HostAddressResolver } from './egress-allowlist.js';
 import { RemoteEgressGuard } from './remote-egress-guard.js';
 import {
   literalPathspecBatches,
+  literalPathspecs,
   locateIndexFile,
   readRevParseAnswer,
   readUnbornBranch,
@@ -322,7 +323,7 @@ export class LocalReadOps {
         const { stdout } = await runGitCommand(cwd, {
           command: 'rev-list',
           flags: ['--count', '--not', '--remotes=origin', '--not'],
-          positionals: [branch],
+          positionals: [`refs/heads/${branch}`],
         });
         const ahead = Number.parseInt(stdout.trim(), 10);
         if (Number.isNaN(ahead)) return failure;
@@ -332,7 +333,7 @@ export class LocalReadOps {
       const { stdout } = await runGitCommand(cwd, {
         command: 'rev-list',
         flags: ['--count', '--left-right'],
-        positionals: [`${branch}...${trackingReference}`],
+        positionals: [`refs/heads/${branch}...${trackingReference}`],
       });
       const [leftText, rightText] = stdout.trim().split(/\s+/);
       const ahead = Number.parseInt(leftText, 10);
@@ -378,6 +379,7 @@ export class LocalReadOps {
     try {
       await runGitCommand(cwd, {
         command: 'fetch',
+        transfer: true,
         positionals: [input.remoteUrl, `+refs/heads/${input.branch}:refs/remotes/origin/${input.branch}`],
         config: pin,
         credential: { username: input.username, token: input.token },
@@ -391,12 +393,12 @@ export class LocalReadOps {
       const { stdout: logStdout } = await runGitCommand(cwd, {
         command: 'log',
         flags: ['-z', `--format=${LOG_FORMAT}`],
-        positionals: [range],
+        positionals: [range, '--'],
       });
       const { stdout: diffStdout } = await runGitCommand(cwd, {
         command: 'diff',
         flags: ['--name-only', '-z'],
-        positionals: [range],
+        positionals: [range, '--'],
       });
       return {
         success: true,
@@ -446,12 +448,12 @@ export class LocalReadOps {
       const { stdout: logStdout } = await runGitCommand(cwd, {
         command: 'log',
         flags: ['-z', `--format=${LOG_FORMAT}`],
-        positionals: [range],
+        positionals: [range, '--'],
       });
       const { stdout: diffStdout } = await runGitCommand(cwd, {
         command: 'diff',
         flags: ['--name-only', '-z'],
-        positionals: [range],
+        positionals: [range, '--'],
       });
       return {
         success: true,
@@ -522,7 +524,7 @@ export class LocalReadOps {
       const { stdout } = await runGitCommand(cwd, {
         command: 'log',
         flags,
-        positionals: options.path === undefined ? [anchor] : [anchor, '--', options.path],
+        positionals: [anchor, '--', ...literalPathspecs(options.path)],
       });
       return { success: true, value: { entries: parseLogOutput(stdout), anchor } };
     } catch {
@@ -558,12 +560,13 @@ export class LocalReadOps {
       }
 
       if (input.from !== undefined && input.to !== undefined) {
-        const positionals = input.path ? [input.from, input.to, '--', input.path] : [input.from, input.to];
+        const positionals = [input.from, input.to, '--', ...literalPathspecs(input.path)];
         const { stdout } = await runGitCommand(cwd, { command: 'diff', positionals });
         return { success: true, value: { unified: stdout } };
       }
 
-      const positionals = input.path ? ['HEAD', '--', input.path] : ['HEAD'];
+      // Without the `--`, git refuses to guess whether a project file named `HEAD` is meant.
+      const positionals = ['HEAD', '--', ...literalPathspecs(input.path)];
       const { stdout } = await runGitCommand(cwd, { command: 'diff', positionals });
       return { success: true, value: { unified: stdout } };
     } catch {

@@ -382,9 +382,32 @@ describe('Data Center server refusals', () => {
   });
 });
 
+describe('a plain http address', () => {
+  const refusal = new ApiError(422, 'remote_requires_https', 'nope');
+
+  it('is answered with the need for https by every form that takes an address', () => {
+    expect(describeConnectFailure(refusal)).toMatch(/Use the https:\/\/ address/);
+    expect(describeRemoteLookupFailure(refusal)).toMatch(/Use the https:\/\/ address/);
+    expect(describeOperationFailure('remote_requires_https')).toMatch(/Use the https:\/\/ address/);
+  });
+
+  it('is named when the credential of an old connection is rotated, which stays as it was', () => {
+    expect(describeRotateFailure(refusal)).toMatch(/https:\/\/ address.*credential is unchanged/);
+  });
+});
+
 describe('describeFailedOperation', () => {
   it('says how to get an expired connection going again', () => {
     expect(describeFailedOperation('connection_expired', 'The pull failed.')).toMatch(/expired.*connect it again/);
+  });
+
+  it.each([
+    ['remote_host_not_allowed', /not allowed to reach.*administrator/],
+    ['remote_requires_https', /http:\/\/ address.*https:\/\/ address/],
+    ['remote_address_not_permitted', /not one this service may reach/],
+    ['authentication_failed', /credential was rejected/],
+  ])('says what to do about %s', (code, advice) => {
+    expect(describeFailedOperation(code, 'The pull failed.')).toMatch(advice);
   });
 
   it.each(['git_command_failed', null])('keeps to the general sentence for %s', (code) => {

@@ -2,6 +2,7 @@ import {
   NotBitbucketDataCenterServerError,
   RemoteAddressNotPermittedError,
   RemoteHostNotAllowedError,
+  RemoteRequiresHttpsError,
   UserDataCenterServersDisabledError,
   type DomainError,
 } from '@asciidocollab/domain';
@@ -9,7 +10,7 @@ import type { GitErrorCode } from '@asciidocollab/shared';
 
 /**
  * The wire code for a refusal the egress policy (or a user-named Data Center server's probe) made,
- * narrowest first so the client can say what to do: an address the exemption never reaches, the
+ * narrowest first so the client can say what to do: an `http://` address, an address the exemption never reaches, the
  * administrator's switch, a server that is not Bitbucket, or the generic host refusal. Every handler
  * checks this before its own `RepositoryUnreachableError` mapping, since all of these are narrower
  * kinds of "unreachable".
@@ -18,6 +19,7 @@ import type { GitErrorCode } from '@asciidocollab/shared';
  * @returns The code, or null when the refusal was not an egress decision.
  */
 export function egressRefusalCode(error: DomainError): GitErrorCode | null {
+  if (error instanceof RemoteRequiresHttpsError) return 'remote_requires_https';
   if (error instanceof RemoteAddressNotPermittedError) return 'remote_address_not_permitted';
   if (error instanceof UserDataCenterServersDisabledError) return 'datacenter_servers_disabled';
   if (error instanceof NotBitbucketDataCenterServerError) return 'not_bitbucket_datacenter_server';

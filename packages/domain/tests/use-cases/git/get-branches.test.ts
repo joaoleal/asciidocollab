@@ -27,6 +27,7 @@ describe('GetBranchesUseCase', () => {
     commandRunner.seedBranches(PROJECT_ID, {
       current: 'main',
       branches: ['main', 'feature/new-chapter'],
+      remoteBranches: ['release/1.0'],
     });
 
     const useCase = new GetBranchesUseCase(gitRepositoryRepo, commandRunner);
@@ -35,7 +36,7 @@ describe('GetBranchesUseCase', () => {
 
     expect(result).toEqual({
       success: true,
-      value: { current: 'main', branches: ['main', 'feature/new-chapter'] },
+      value: { current: 'main', branches: ['main', 'feature/new-chapter'], remoteBranches: ['release/1.0'] },
     });
   });
 

@@ -191,6 +191,7 @@ export class RemoteEgressGuard {
     try {
       await assertRemoteHostAllowed(remoteUrl, this.options.allowedHosts, this.resolveHost, this.loopbackExemptHosts);
     } catch (error) {
+      if (error instanceof RemoteHostNotAllowedError && error.reason === 'insecure_transport') throw error;
       if (isEgressPolicyRefusal(error)) {
         throw new RemoteHostNotAllowedError('User-named Data Center servers are disabled.', 'user_servers_disabled');
       }
@@ -248,6 +249,9 @@ interface AdmissibleServer {
  * exemption.
  */
 function parseAdmissibleServer(remoteUrl: string, serverUrl: string): AdmissibleServer {
+  if (URL.canParse(remoteUrl) && new URL(remoteUrl).protocol === 'http:') {
+    throw new RemoteHostNotAllowedError('A remote is only contacted over HTTPS.', 'insecure_transport');
+  }
   let normalized: string | null;
   try {
     normalized = GitProvider.create('bitbucket-datacenter').serverUrlFor(remoteUrl);

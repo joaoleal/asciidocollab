@@ -27,8 +27,8 @@ jest.useFakeTimers();
 const BRANCH_LIST = {
   current: 'main',
   branches: [
-    { name: 'main', isCurrent: true },
-    { name: 'dev', isCurrent: false },
+    { name: 'main', isCurrent: true, isRemoteOnly: false },
+    { name: 'dev', isCurrent: false, isRemoteOnly: false },
   ],
 };
 
@@ -59,7 +59,7 @@ describe('useBranches list load', () => {
     const { result } = renderHook(() => useBranches('proj1', jest.fn()));
     await waitFor(() => expect(result.current.current).toBe('main'));
 
-    mockGetBranches.mockResolvedValue({ current: 'dev', branches: [{ name: 'dev', isCurrent: true }] });
+    mockGetBranches.mockResolvedValue({ current: 'dev', branches: [{ name: 'dev', isCurrent: true, isRemoteOnly: false }] });
     act(() => announceTreeChanged?.());
 
     await waitFor(() => expect(result.current.current).toBe('dev'));
@@ -103,7 +103,7 @@ describe('useBranches list load', () => {
 
     mockGetBranches.mockResolvedValueOnce({
       current: 'dev',
-      branches: [{ name: 'main', isCurrent: false }, { name: 'dev', isCurrent: true }],
+      branches: [{ name: 'main', isCurrent: false, isRemoteOnly: false }, { name: 'dev', isCurrent: true, isRemoteOnly: false }],
     });
     await act(async () => {
       await result.current.refetch();
@@ -130,7 +130,7 @@ describe('useBranches list load', () => {
 
     const NEWER = {
       current: 'dev',
-      branches: [{ name: 'main', isCurrent: false }, { name: 'dev', isCurrent: true }],
+      branches: [{ name: 'main', isCurrent: false, isRemoteOnly: false }, { name: 'dev', isCurrent: true, isRemoteOnly: false }],
     };
 
     // The newer load resolves first.
@@ -159,10 +159,10 @@ describe('useBranches createBranch', () => {
     const { result } = renderHook(() => useBranches('proj1', jest.fn()));
     await waitFor(() => expect(result.current.loading).toBe(false));
 
-    mockCreateBranch.mockResolvedValueOnce({ branch: { name: 'feature/x', isCurrent: false } });
+    mockCreateBranch.mockResolvedValueOnce({ branch: { name: 'feature/x', isCurrent: false, isRemoteOnly: false } });
     mockGetBranches.mockResolvedValueOnce({
       current: 'main',
-      branches: [...BRANCH_LIST.branches, { name: 'feature/x', isCurrent: false }],
+      branches: [...BRANCH_LIST.branches, { name: 'feature/x', isCurrent: false, isRemoteOnly: false }],
     });
 
     await act(async () => {
@@ -171,7 +171,7 @@ describe('useBranches createBranch', () => {
 
     expect(mockCreateBranch).toHaveBeenCalledWith('proj1', 'feature/x');
     expect(result.current.branches).toEqual(
-      expect.arrayContaining([{ name: 'feature/x', isCurrent: false }]),
+      expect.arrayContaining([{ name: 'feature/x', isCurrent: false, isRemoteOnly: false }]),
     );
   });
 
@@ -383,7 +383,7 @@ describe('useBranches polling outcomes', () => {
     mockGetGitOperation.mockResolvedValue({ id: 'op1', kind: 'BRANCH_SWITCH', state: 'SUCCEEDED', progress: 100, errorCode: null, driftSummary: null });
     mockGetBranches.mockResolvedValueOnce({
       current: 'dev',
-      branches: [{ name: 'main', isCurrent: false }, { name: 'dev', isCurrent: true }],
+      branches: [{ name: 'main', isCurrent: false, isRemoteOnly: false }, { name: 'dev', isCurrent: true, isRemoteOnly: false }],
     });
     await act(async () => {
       jest.advanceTimersByTime(1500);

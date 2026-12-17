@@ -459,7 +459,7 @@ describe('HttpGitWorkerClient', () => {
   });
 
   it('POSTs getBranches to the branches endpoint and returns the branch list', async () => {
-    const branchListData = { current: 'main', branches: ['main', 'feature/x'] };
+    const branchListData = { current: 'main', branches: ['main', 'feature/x'], remoteBranches: [] };
     const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true, data: branchListData }, { status: 200 }));
     const client = new HttpGitWorkerClient({
       baseUrl: 'http://127.0.0.1:4010',

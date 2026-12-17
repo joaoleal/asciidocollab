@@ -23,6 +23,7 @@ describe('git error codes', () => {
       'remote_host_not_allowed',
       'remote_access_denied',
       'remote_repository_not_found',
+      'remote_requires_https',
       'remote_address_not_permitted',
       'datacenter_servers_disabled',
       'not_bitbucket_datacenter_server',
@@ -32,6 +33,7 @@ describe('git error codes', () => {
       'changed_since_operation',
       'conflicts_reopened',
       'landing_unfinished',
+      'branch_exists_on_remote',
     ]);
   });
 

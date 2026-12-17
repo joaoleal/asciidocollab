@@ -1,8 +1,8 @@
 'use client';
 
 /**
- * Editor-only header affordance: shows the project's current branch, lists every local branch in a
- * dropdown with a switch action on each, and offers a "New branch…" dialog to create one — and, by
+ * Editor-only header affordance: shows the project's current branch, lists every local branch and
+ * those only the remote repository has in a dropdown with a switch action on each, and offers a "New branch…" dialog to create one — and, by
  * default, switch to it through the same `onSwitch` flow a picked branch takes. The
  * dropdown reuses `DropdownMenu` (there is no Select/Combobox in this app); the create dialog
  * mirrors the commit dialog's own-form-component pattern so a typed name/error never survives a
@@ -48,6 +48,9 @@ export function describeBranchFailure(caught: unknown): string {
     }
     case 'validation_error': {
       return 'Enter a valid branch name.';
+    }
+    case 'branch_exists_on_remote': {
+      return 'The repository already has a branch with that name. Pick it from the branch list to switch to it.';
     }
     default: {
       return GENERIC_BRANCH_FAILURE;
@@ -168,7 +171,7 @@ function CreateBranchForm({ open, onOpenChange, onCreate, onSwitch }: CreateBran
 export interface BranchSwitcherProperties {
   /** The currently checked-out branch, or null while not yet loaded. */
   current: string | null;
-  /** Every local branch, in no particular order. */
+  /** Every branch that can be switched to, the local ones first. */
   branches: BranchDto[];
   /** True while the branch list is loading. */
   loading: boolean;
@@ -238,6 +241,7 @@ export function BranchSwitcher({
                 {branch.isCurrent && <Check className="h-4 w-4 text-primary" aria-hidden="true" />}
               </span>
               <span className="truncate">{branch.name}</span>
+              {branch.isRemoteOnly && <span className="ml-auto pl-2 text-xs text-muted-foreground">remote</span>}
             </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />

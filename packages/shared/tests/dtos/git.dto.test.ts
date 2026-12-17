@@ -99,8 +99,8 @@ describe('GitRepositoryDto', () => {
 
 describe('BranchDto', () => {
   test('carries a name and whether it is the current branch', () => {
-    const current: BranchDto = { name: 'main', isCurrent: true };
-    const other: BranchDto = { name: 'feature/x', isCurrent: false };
+    const current: BranchDto = { name: 'main', isCurrent: true, isRemoteOnly: false };
+    const other: BranchDto = { name: 'feature/x', isCurrent: false, isRemoteOnly: false };
     expect(current.isCurrent).toBe(true);
     expect(other.isCurrent).toBe(false);
   });

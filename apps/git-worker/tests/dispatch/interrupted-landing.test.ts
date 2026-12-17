@@ -10,6 +10,7 @@ import {
   type ResumeOperationInput,
   type Result,
 } from '@asciidocollab/domain';
+import { leaveUnfinished } from '../../src/dispatch/interrupted-landing.js';
 import { createResumedActionHandler } from '../../src/dispatch/resumed-action-handler.js';
 
 const MINUTE = 60_000;
@@ -62,6 +63,17 @@ describe('picking up an operation whose changes have not reached the whole proje
 
     expect(asked).toMatchObject({ settleForLess: true });
     expect(outcome).toMatchObject({ kind: 'succeeded', driftSummary: { droppedCount: 1 } });
+  });
+
+  it('counts from the first landing that stayed unfinished, not from the long fetch before it', async () => {
+    const operation = runningFor(50);
+    leaveUnfinished(operation);
+
+    const { outcome, asked } = await pickUp(operation, unfinished);
+
+    expect(asked).toMatchObject({ settleForLess: false });
+    expect(outcome).toEqual({ kind: 'unfinished' });
+    await pickUp(operation, async () => ({ success: true, value: { anomalies: [] } }));
   });
 
   it('gives the project back in the end, even when nothing works', async () => {

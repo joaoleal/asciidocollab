@@ -11,7 +11,7 @@ import { useState } from 'react';
 import { AlertTriangle, Link2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
-import { CONNECTION_EXPIRED_MESSAGE } from './repository-error-messages';
+import { describeFailedOperation } from './repository-error-messages';
 import { reattachRepository } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
 
@@ -34,9 +34,6 @@ function describeFailure(caught: unknown): string {
     case 'authentication_failed': {
       return 'The stored access token was rejected. Update it in the project settings, then re-attach.';
     }
-    case 'connection_expired': {
-      return CONNECTION_EXPIRED_MESSAGE;
-    }
     case 'insufficient_role': {
       return 'You need editor access to do this.';
     }
@@ -46,11 +43,8 @@ function describeFailure(caught: unknown): string {
     case 'git_worker_unavailable': {
       return 'The git service is unavailable. Try again shortly.';
     }
-    case 'repository_unreachable': {
-      return 'The remote repository could not be reached. Try again shortly.';
-    }
     default: {
-      return GENERIC_FAILURE;
+      return describeFailedOperation(caught.code, GENERIC_FAILURE);
     }
   }
 }

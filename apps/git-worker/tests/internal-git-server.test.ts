@@ -196,7 +196,7 @@ function handlerDoubles(): HandlerDoubles {
       value: { defaultBranch: 'main', branches: ['develop', 'main'] },
     })),
     rotateCredential: jest.fn(async () => ({ success: true, value: { tokenHint: '4321' } })),
-    getBranches: jest.fn(async () => ({ success: true, value: { current: 'main', branches: ['main'] } })),
+    getBranches: jest.fn(async () => ({ success: true, value: { current: 'main', branches: ['main'], remoteBranches: [] } })),
     createBranch: jest.fn(async () => ({ success: true, value: { branch: { name: 'feature/x' } } })),
     completePull: jest.fn(async () => ({
       success: true,
@@ -1277,7 +1277,7 @@ describe('createGitOpsRequestHandler', () => {
     const doubles = handlerDoubles();
     const response = await handle(doubles, fakeRequest('POST', GIT_BRANCHES_PATH), recordingResponse(), statusBody);
     expect(response.statusCode).toBe(200);
-    expect(JSON.parse(response.body!)).toEqual({ ok: true, data: { current: 'main', branches: ['main'] } });
+    expect(JSON.parse(response.body!)).toEqual({ ok: true, data: { current: 'main', branches: ['main'], remoteBranches: [] } });
     expect(doubles.getBranches).toHaveBeenCalledWith({ projectId: PROJECT_ID, actorId: ACTOR_ID });
   });
 

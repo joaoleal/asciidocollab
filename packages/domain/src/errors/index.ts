@@ -60,6 +60,8 @@ export { RepositoryNotConnectedError } from './git/repository-not-connected';
 export { WorkingTreeMissingError } from './git/working-tree-missing';
 export { EmptyCommitMessageError } from './git/empty-commit-message';
 export { NothingStagedError } from './git/nothing-staged';
+export { BranchExistsOnRemoteError } from './git/branch-exists-on-remote';
+export { RemoteRequiresHttpsError } from './git/remote-requires-https';
 export { CommitAlreadyPushedError } from './git/commit-already-pushed';
 export { RepositoryTooLargeError } from './git/repository-too-large';
 export { LiveContentFlushFailedError } from './git/live-content-flush-failed';

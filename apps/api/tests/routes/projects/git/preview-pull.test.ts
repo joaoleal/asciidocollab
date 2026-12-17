@@ -103,6 +103,19 @@ describe('GET /projects/:projectId/git/preview/pull', () => {
     await instance.close();
   });
 
+  test('refuses a branch that is no branch name, without asking the worker', async () => {
+    const previewPullMock = mockPreviewPull({ ok: true, data: previewPullData() });
+    const instance = await register(buildServer({ client: { previewPull: previewPullMock } }));
+
+    const response = await previewPull(instance, PROJECT_ID, '?branch=--upload-pack%3Dtouch%20x');
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe('validation_error');
+    expect(previewPullMock).not.toHaveBeenCalled();
+
+    await instance.close();
+  });
+
   test('calls the worker with no branch when the query is empty', async () => {
     const previewPullMock = mockPreviewPull({ ok: true, data: previewPullData() });
     const instance = await register(buildServer({ client: { previewPull: previewPullMock } }));

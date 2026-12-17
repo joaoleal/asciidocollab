@@ -15,16 +15,18 @@ export interface GetBranchesInput {
   readonly actorId?: UserId;
 }
 
-/** A project's branches: the checked-out branch plus every local branch name. */
+/** A project's branches: the checked-out one, the local ones, and those only the remote has. */
 export interface GetBranchesResult {
   /** The currently checked-out branch. */
   readonly current: string;
   /** Every local branch name. */
   readonly branches: readonly string[];
+  /** The remote's branches that have no local counterpart yet, as of the last fetch. */
+  readonly remoteBranches: readonly string[];
 }
 
 /**
- * Lists a project's local branches and the one currently checked out.
+ * Lists a project's local branches, the one currently checked out, and the branches only the remote has.
  *
  * Read-only and lock-free — this is a short, local working-tree read, not a mutating git action,
  * so it takes no single-flight guard and enforces no role beyond what the calling route requires.
@@ -63,6 +65,7 @@ export class GetBranchesUseCase {
       value: {
         current: listResult.value.current,
         branches: listResult.value.branches,
+        remoteBranches: listResult.value.remoteBranches,
       },
     };
   }

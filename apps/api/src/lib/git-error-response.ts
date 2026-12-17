@@ -146,6 +146,12 @@ const GIT_ERROR_TABLE: Readonly<Record<string, GitErrorTableEntry>> = {
     code: 'remote_host_not_allowed',
     message: "The server is not allowed to contact the remote repository's host",
   },
+  // The stored address is a plain http one, so the token would travel unencrypted.
+  RemoteRequiresHttpsError: {
+    status: 422,
+    code: 'remote_requires_https',
+    message: 'The remote repository has an http address; only https is allowed',
+  },
   // The Data Center server a user named resolved to an address no connection may reach (loopback,
   // link-local/metadata, multicast, a public address, or an administrator-denied range).
   RemoteAddressNotPermittedError: {
@@ -196,6 +202,11 @@ const GIT_ERROR_TABLE: Readonly<Record<string, GitErrorTableEntry>> = {
     status: 409,
     code: 'commit_already_pushed',
     message: 'The most recent commit has already been pushed and cannot be amended',
+  },
+  BranchExistsOnRemoteError: {
+    status: 409,
+    code: 'branch_exists_on_remote',
+    message: 'The remote repository already has a branch with that name',
   },
   RepositoryTooLargeError: {
     status: 413,

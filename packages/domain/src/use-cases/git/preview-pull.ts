@@ -9,6 +9,8 @@ import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { RepositoryNotConnectedError } from '../../errors/git/repository-not-connected';
+import { ValidationError } from '../../errors/common/validation-error';
+import { isGitBranchName } from '../../value-objects/git/git-branch-name';
 import { requireGitRole } from './git-role-guard';
 import { HistoryCommit } from './get-history';
 import { Result } from '../../types/result';
@@ -95,6 +97,7 @@ export class PreviewPullUseCase {
    * @param input - The acting user, the project, the credential to fetch with, and the optional branch.
    * @returns The incoming commits and changed paths on success; a typed refusal otherwise —
    *   {@link InsufficientRoleError} when the actor is not at least an EDITOR,
+   *   {@link ValidationError} when the branch is not a branch name,
    *   {@link RepositoryNotConnectedError} when the project has no connected repository,
    *   `RepositoryUnreachableError`/`AuthenticationFailedError` when the fetch could not
    *   reach the remote or the credential was rejected, or a `GitCommandFailedError` for any
@@ -117,6 +120,9 @@ export class PreviewPullUseCase {
     const repository = await this.gitRepositoryRepo.findByProjectId(input.projectId);
     if (repository === null) {
       return { success: false, error: new RepositoryNotConnectedError() };
+    }
+    if (input.branch !== undefined && !isGitBranchName(input.branch)) {
+      return { success: false, error: new ValidationError('Invalid branch name') };
     }
 
     const previewResult = await this.commandRunner.previewPull(input.projectId, {
