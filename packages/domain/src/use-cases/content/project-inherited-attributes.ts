@@ -38,9 +38,30 @@ export function projectInheritedAttributes(
   documents: readonly ScannedDocument[],
   mainFileId: string | null,
 ): Map<string, ReadonlyMap<string, string>> {
-  if (mainFileId === null) return new Map();
+  return projectInheritedScopes(documents, mainFileId).attributes;
+}
+
+/** What each document starts from because of the documents that include it. */
+export interface InheritedScopes {
+  /** File id → the attributes it inherits (lowercase name → value), as {@link projectInheritedAttributes}. */
+  readonly attributes: Map<string, ReadonlyMap<string, string>>;
+  /** File id → the names its includers unset above its include point, which also unset a render option. */
+  readonly unsets: Map<string, ReadonlySet<string>>;
+}
+
+/**
+ * The attributes each document inherits, and the names its includers unset, in one walk of the
+ * include tree; see {@link projectInheritedAttributes} for the rules.
+ *
+ * @param documents - Every AsciiDoc document in the project, with its resolved content.
+ * @param mainFileId - The configured main file id, or null when none is set.
+ * @returns Both maps; empty when there is no main file or it is not among `documents`.
+ */
+export function projectInheritedScopes(documents: readonly ScannedDocument[], mainFileId: string | null): InheritedScopes {
+  const none: InheritedScopes = { attributes: new Map(), unsets: new Map() };
+  if (mainFileId === null) return none;
   const byId = new Map(documents.map((document) => [document.fileId, document]));
-  if (!byId.has(mainFileId)) return new Map();
+  if (!byId.has(mainFileId)) return none;
   const byPath = new Map(documents.map((document) => [document.path, document.fileId]));
 
   const readContent = (fileId: string): string | null => byId.get(fileId)?.content ?? null;
@@ -51,5 +72,6 @@ export function projectInheritedAttributes(
     return sandboxed.ok ? (byPath.get(sandboxed.path) ?? null) : null;
   };
 
-  return buildIncludeGraphWithInheritance(mainFileId, readContent, resolveInclude).inheritedAttributes;
+  const { inheritedAttributes, inheritedUnsets } = buildIncludeGraphWithInheritance(mainFileId, readContent, resolveInclude);
+  return { attributes: inheritedAttributes, unsets: inheritedUnsets };
 }

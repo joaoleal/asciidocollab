@@ -231,6 +231,12 @@ export interface DocumentStartAttributes {
    * `buildIncludeGraphWithInheritance` reports it for the include point the walk reaches first.
    */
   readonly inherited?: ReadonlyMap<string, string>;
+  /**
+   * The names the includers unset above the include point (lowercase), as
+   * `buildIncludeGraphWithInheritance` reports them: a project default of that name no longer applies,
+   * as Asciidoctor lets a document unset an option that ends in the soft-default `@`.
+   */
+  readonly inheritedUnsets?: ReadonlySet<string>;
 }
 
 /**
@@ -251,8 +257,9 @@ export function resolveRenderedAttributeScopesAt(
   start: DocumentStartAttributes,
 ): Array<ReadonlyMap<string, string>> {
   const seed = new Map<string, string>();
-  for (const layer of [start.projectDefaults, start.inherited]) {
-    for (const [name, value] of layer ?? []) seed.set(name.toLowerCase(), value);
+  for (const [name, value] of start.projectDefaults ?? []) {
+    if (!start.inheritedUnsets?.has(name.toLowerCase())) seed.set(name.toLowerCase(), value);
   }
+  for (const [name, value] of start.inherited ?? []) seed.set(name.toLowerCase(), value);
   return resolveAttributeScopesAt(content, positions, seed);
 }

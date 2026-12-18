@@ -20,7 +20,7 @@ import {
   substitutePathAttributes,
 } from '@asciidocollab/asciidoc-core';
 import { imageTargetFor, resolveImageTarget } from '../../services/asciidoc-path';
-import { projectInheritedAttributes } from '../content/project-inherited-attributes';
+import { projectInheritedScopes } from '../content/project-inherited-attributes';
 import { resolveFileContent, liveContentDeps } from '../content/live-content';
 import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
 import { resolveSandboxedPath } from '../../value-objects/files/sandboxed-path';
@@ -182,7 +182,7 @@ export async function rewriteReferencesForPathChanges(
   // What each document inherits from the main file and its includers, so an `:imagesdir:` set above an
   // include applies to the images in the included file, as it does when the project is rendered.
   const project = await deps.projectRepo?.findById(projectId);
-  const inherited = projectInheritedAttributes(
+  const inherited = projectInheritedScopes(
     scanned.map(({ node, content }) => ({ fileId: node.id.value, path: stripLeadingSlash(node.path.value), content })),
     project?.mainFileNodeId?.value ?? null,
   );
@@ -195,7 +195,8 @@ export async function rewriteReferencesForPathChanges(
       .filter((reference): reference is PathReference => reference.kind !== 'attributeRef');
     const scopes = resolveRenderedAttributeScopesAt(content, references.map((reference) => reference.range.from), {
       projectDefaults: projectSeed,
-      inherited: inherited.get(node.id.value) ?? NO_DOCUMENT_ATTRIBUTES,
+      inherited: inherited.attributes.get(node.id.value) ?? NO_DOCUMENT_ATTRIBUTES,
+      inheritedUnsets: inherited.unsets.get(node.id.value),
     });
 
     const edits: ReferenceEdit[] = [];

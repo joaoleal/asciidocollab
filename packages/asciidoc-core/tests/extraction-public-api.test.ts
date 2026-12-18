@@ -7,6 +7,7 @@ import {
   resolveAttributeScope,
   resolveAttributeScopesAt,
   resolveRenderedAttributeScopesAt,
+  buildIncludeGraphWithInheritance,
   extractSymbols,
   definitionSymbols,
   tracePersistedLevelOffset,
@@ -271,6 +272,24 @@ describe('resolveRenderedAttributeScopesAt', () => {
   test('the project render option applies where nothing in the document sets the value', () => {
     const scopes = resolveRenderedAttributeScopesAt(chapter, positions, { projectDefaults });
     expect(scopes.map((scope) => scope.get('imagesdir'))).toEqual(['proj', 'c']);
+  });
+
+  test.each([
+    // Asciidoctor.js 4.0.8, render option `imagesdir=proj@`, main.adoc then include of ch.adoc holding
+    // `image::x.png[]`: the source is the one each case names.
+    [':imagesdir!:\n\ninclude::ch.adoc[]\n', undefined],
+    ['= T\n:imagesdir!:\n\ninclude::ch.adoc[]\n', undefined],
+    ['include::ch.adoc[]\n\n:imagesdir!:\n', 'proj'],
+    [':imagesdir!:\n:imagesdir: a\n\ninclude::ch.adoc[]\n', 'a'],
+  ])('an includer that holds %j leaves the included image under %s', (main, expected) => {
+    const files = new Map([['main.adoc', main], ['ch.adoc', 'image::x.png[]\n']]);
+    const graph = buildIncludeGraphWithInheritance('main.adoc', (id) => files.get(id) ?? null, (_from, target) => (files.has(target) ? target : null));
+    const [scope] = resolveRenderedAttributeScopesAt('image::x.png[]\n', [0], {
+      projectDefaults,
+      inherited: graph.inheritedAttributes.get('ch.adoc'),
+      inheritedUnsets: graph.inheritedUnsets.get('ch.adoc'),
+    });
+    expect(scope.get('imagesdir')).toBe(expected);
   });
 
   test('names are matched without regard to case', () => {

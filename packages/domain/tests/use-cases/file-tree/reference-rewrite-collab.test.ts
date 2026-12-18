@@ -624,6 +624,20 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     expect(await read(mainPath)).toBe('= Main\n:imagesdir: images\n\nimage::mark.png[]\n');
   });
 
+  it('takes an imagesdir the main file unsets above the include as unsetting the project imagesdir too', async () => {
+    // Asciidoctor.js 4.0.8 with the render option `imagesdir=assets@`: main.adoc `:imagesdir!:` then
+    // the include renders the chapter's `image::logo.png[]` as `src="logo.png"`, from the project root.
+    await setProjectImagesdir('assets');
+    await useMainFile();
+    await write(mainPath, '= Main\n:imagesdir!:\n\ninclude::docs/parts/chapter.adoc[]\n');
+    await write(chapterPath, '== Chapter\n\nimage::logo.png[]\n');
+
+    const moved = await rewrite([['logo.png', 'brand.png']]);
+
+    expect(moved).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(chapterPath)).toBe('== Chapter\n\nimage::brand.png[]\n');
+  });
+
   it('moves an image through the use case with the main file and the project imagesdir in reach', async () => {
     const memberRepo = new InMemoryProjectMemberRepository();
     await memberRepo.addMember(new ProjectMember(projectId, actor, Role.create('editor')));

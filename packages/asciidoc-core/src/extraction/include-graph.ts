@@ -25,6 +25,12 @@ export interface IncludeGraphResult {
    * `{attr}` used in its own macro targets — and NOT those a parent defines after the include.
    */
   inheritedAttributes: Map<string, ReadonlyMap<string, string>>;
+  /**
+   * Maps a file id to the names its ancestor files unset (`:name!:`) above its include point and did
+   * not set again. An unset reaches further than the inherited values show: it also removes a value
+   * the document did not write, such as a project render option.
+   */
+  inheritedUnsets: Map<string, ReadonlySet<string>>;
 }
 
 /**
@@ -64,6 +70,9 @@ export function buildIncludeGraphWithInheritance(
   // can use an attribute a parent defined above it (later definition wins, soft-set/unset
   // precedence applied by applyAttributeEvent).
   const attributes = new Map<string, string>();
+  // The names unset in document order so far and not set again since.
+  const unsets = new Set<string>();
+  const inheritedUnsets = new Map<string, ReadonlySet<string>>();
   const hasSeed = seedAttributes !== undefined && seedAttributes.size > 0;
   // The scope used ONLY to evaluate conditional gating: the document-order attributes overlaid on the
   // gating seed (in-document entries win). Kept separate from `attributes` so the render intrinsics
@@ -79,6 +88,7 @@ export function buildIncludeGraphWithInheritance(
     // running `attributes` map keeps `leveloffset` for conditional gating, but the RETURNED snapshot is
     // a value map for consumers, so the reserved offset is stripped from it.
     inheritedAttributes.set(fileId, stripReservedAttributes(new Map(attributes)));
+    inheritedUnsets.set(fileId, new Set(unsets));
 
     const content = readContent(fileId);
     if (content === null) return;
@@ -103,6 +113,8 @@ export function buildIncludeGraphWithInheritance(
         // stored — and inherited — fully expanded (Asciidoctor resolves it at definition time). A
         // forward reference stays verbatim.
         applyAttributeEvent(event, attributes);
+        if (attributes.has(event.name)) unsets.delete(event.name);
+        else if (event.value === null) unsets.add(event.name);
         continue;
       }
       // An include inside an inactive conditional branch is gated off: it is not part of the rendered
@@ -122,7 +134,7 @@ export function buildIncludeGraphWithInheritance(
   };
 
   walk(rootFileId);
-  return { tree: { rootFileId, nodes, edges, unresolved }, inheritedAttributes };
+  return { tree: { rootFileId, nodes, edges, unresolved }, inheritedAttributes, inheritedUnsets };
 }
 
 /**

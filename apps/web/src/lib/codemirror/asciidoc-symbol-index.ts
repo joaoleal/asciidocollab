@@ -178,7 +178,7 @@ export function buildProjectSymbolIndex(
   // Seed the render intrinsics so the include-graph walk gates conditional includes exactly as the
   // preview assembler does (e.g. an `ifdef::backend-html5[]` include is active) — keeping the symbol
   // index's nodes/edges and inherited attributes consistent with what is actually rendered (#4).
-  const { tree, inheritedAttributes } = buildIncludeGraphWithInheritance(rootFileId, getContent, resolveInclude, RENDER_INTRINSIC_ATTRIBUTES);
+  const { tree, inheritedAttributes, inheritedUnsets } = buildIncludeGraphWithInheritance(rootFileId, getContent, resolveInclude, RENDER_INTRINSIC_ATTRIBUTES);
 
   const symbols: ProjectSymbol[] = [];
   const references: Reference[] = [];
@@ -228,6 +228,7 @@ export function buildProjectSymbolIndex(
       resolveRenderedAttributeScopesAt(content ?? getContent(fileId) ?? '', positions, {
         projectDefaults: projectAttributes(),
         inherited: inheritedAttributesOf(fileId),
+        inheritedUnsets: inheritedUnsets.get(fileId),
       }),
     resolveXref: (target) =>
       resolveReference({ kind: 'xref', target, fileId: rootFileId, range: { from: 0, to: 0 } }, symbols),
