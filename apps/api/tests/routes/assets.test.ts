@@ -277,6 +277,93 @@ describe('POST /projects/:projectId/assets', () => {
   });
 });
 
+describe('POST /projects/:projectId/assets stores a file by what it holds', () => {
+  beforeEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const parentFolder = new FileNode(
+    FileNodeId.create(PARENT_ID),
+    ProjectId.create(PROJECT_ID),
+    null,
+    'root',
+    FileNodeType.create('folder'),
+    FilePath.create('/'),
+  );
+
+  /** A server running the real upload, with spies on the two rows a file can be recorded as. */
+  async function buildUploadServer() {
+    const documentSave = jest.fn().mockResolvedValue(undefined);
+    const assetSave = jest.fn().mockResolvedValue(undefined);
+    const app = Fastify();
+    decorateApp(app, 'repos', {
+      ...gitActivity(),
+      projectMember: { findByCompositeKey: jest.fn().mockResolvedValue({ role: { value: 'editor' } }) },
+      fileNode: { findById: jest.fn().mockResolvedValue(parentFolder), save: jest.fn().mockResolvedValue(undefined) },
+      asset: { save: assetSave },
+      document: { save: documentSave },
+      systemSetting: { get: jest.fn().mockResolvedValue(null) },
+      auditLog: { save: jest.fn().mockResolvedValue(undefined) },
+    });
+    decorateApp(app, 'stores', {
+      fileStore: { createExclusive: jest.fn().mockResolvedValue({ success: true, value: undefined }), remove: jest.fn() },
+    });
+    decorateApp(app, 'config', { storage: { maxUploadSizeBytes: 20_971_520 } });
+    decorateApp(app, 'fileTreeEventBus', { emit: jest.fn() });
+    await app.register(assetsRoutes);
+    await app.ready();
+    return { app, documentSave, assetSave };
+  }
+
+  /** A multipart body carrying one file with the type a browser gives it. */
+  function upload(filename: string, contentType: string, content: Buffer): Buffer {
+    return Buffer.concat([
+      Buffer.from(
+        `--boundary\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: ${contentType}\r\n\r\n`,
+      ),
+      content,
+      Buffer.from('\r\n--boundary--'),
+    ]);
+  }
+
+  it.each([
+    ['.gitignore', 'application/octet-stream', 'node_modules/\n'],
+    ['README.md', 'text/markdown', '# Read me\n'],
+    ['package.json', 'application/json', '{ "name": "x" }\n'],
+  ])('records an uploaded %s as an editable document', async (name, type, content) => {
+    const { app, documentSave, assetSave } = await buildUploadServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: `/projects/${PROJECT_ID}/assets?parentId=${PARENT_ID}`,
+      headers: multipartHeaders,
+      payload: upload(name, type, Buffer.from(content)),
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(documentSave).toHaveBeenCalledTimes(1);
+    expect(assetSave).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it.each([
+    ['logo.png', 'image/png', Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00])],
+    ['manual.pdf', 'application/pdf', Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2D, 0x00, 0xFF])],
+  ])('records an uploaded %s as an asset', async (name, type, content) => {
+    const { app, documentSave, assetSave } = await buildUploadServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: `/projects/${PROJECT_ID}/assets?parentId=${PARENT_ID}`,
+      headers: multipartHeaders,
+      payload: upload(name, type, content),
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(assetSave).toHaveBeenCalledTimes(1);
+    expect(documentSave).not.toHaveBeenCalled();
+    await app.close();
+  });
+});
+
 describe('GET /projects/:projectId/assets/:assetId', () => {
   const mockBytes = Buffer.from('PNG_DATA');
   const successValue = {

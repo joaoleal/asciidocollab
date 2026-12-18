@@ -10,6 +10,7 @@ import { FileNodeType } from '../../value-objects/files/file-node-type';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { DocumentRepository } from '../../ports/file-tree/document.repository';
+import { AssetRepository } from '../../ports/file-tree/asset.repository';
 import { ProjectFileStore } from '../../ports/storage/project-file-store';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import { buildParentPath, pathForNewName } from './file-tree-helpers';
@@ -18,6 +19,8 @@ import { DomainError } from '../../errors/domain-error';
 import { Result } from '../../types/result';
 import { FileNode } from '../../entities/file-node';
 import { Document } from '../../entities/document';
+import { Asset } from '../../entities/asset';
+import { documentMimeType, projectFileKind } from '../../value-objects/files/project-file-kind';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { Logger } from '../../ports/observability/logger';
 import { RequestContext } from '../../types/request-context';
@@ -25,13 +28,18 @@ import { recordAuthorizationDenial, recordAuditSuccess } from '../audit-recordin
 import { AUDIT_FILE_CREATED } from '../../audit-actions';
 import { randomUUID } from 'crypto';
 
-/** Creates a new AsciiDoc document node in the file tree and its corresponding content file. */
+/**
+ * Creates a file in the tree and its content on disk. What it is follows the rule every path that stores a
+ * file applies ({@link projectFileKind}): a new, empty file is an editable document, unless its name is
+ * that of a binary format (a picture, a PDF…), which is an asset.
+ */
 export class CreateFileUseCase {
   /** Initializes the use case with the repositories and file store required to create a file. */
   constructor(
     private readonly projectMemberRepo: ProjectMemberRepository,
     private readonly fileNodeRepo: FileNodeRepository,
     private readonly documentRepo: DocumentRepository,
+    private readonly assetRepo: AssetRepository,
     private readonly fileStore: ProjectFileStore,
     private readonly auditLogRepo: AuditLogRepository,
     private readonly logger?: Logger,
@@ -84,15 +92,18 @@ export class CreateFileUseCase {
       const fileNode = new FileNode(fileNodeId, projectId, parentId, name, FileNodeType.create('file'), newPath);
       await this.fileNodeRepo.save(fileNode);
 
-      const documentId = DocumentId.create(randomUUID());
-      const document = new Document(
-        documentId,
-        fileNodeId,
-        ContentId.create(randomUUID()),
-        YjsStateId.create(randomUUID()),
-        mimeType,
-      );
-      await this.documentRepo.save(document);
+      await (projectFileKind(newPath.value, initialContent) === 'document'
+        ? this.documentRepo.save(
+            new Document(
+              DocumentId.create(randomUUID()),
+              fileNodeId,
+              ContentId.create(randomUUID()),
+              YjsStateId.create(randomUUID()),
+              MimeType.create(documentMimeType(mimeType.value)),
+            ),
+          )
+        : // The type a new file is created with describes text; a picture's bytes are still to come.
+          this.assetRepo.save(new Asset(fileNodeId, MimeType.create('application/octet-stream'), BigInt(initialContent.length))));
 
       await recordAuditSuccess(this.auditLogRepo, {
         actorId,

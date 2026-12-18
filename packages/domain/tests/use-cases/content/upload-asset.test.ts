@@ -162,20 +162,62 @@ describe('UploadAssetUseCase', () => {
     expect(result.success).toBe(true);
   });
 
-  it('returns ValidationError when MIME type is text/html', async () => {
-    const result = await useCase.execute(actorId, projectId, rootFolderId, 'evil.html', MimeType.create('text/html'), smallBytes);
+  it('refuses binary content declared as text/html, which would be kept and served as an asset', async () => {
+    const binary = Buffer.from([0x3C, 0x68, 0x00, 0x01]);
+    const result = await useCase.execute(actorId, projectId, rootFolderId, 'evil.bin', MimeType.create('text/html'), binary);
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error).toBeInstanceOf(ValidationError);
     }
   });
 
-  it('returns ValidationError when MIME type is text/javascript', async () => {
-    const result = await useCase.execute(actorId, projectId, rootFolderId, 'evil.js', MimeType.create('text/javascript'), smallBytes);
+  it('refuses binary content declared as text/javascript', async () => {
+    const binary = Buffer.from([0x00, 0x61]);
+    const result = await useCase.execute(actorId, projectId, rootFolderId, 'evil.bin', MimeType.create('text/javascript'), binary);
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error).toBeInstanceOf(ValidationError);
     }
+  });
+
+  it('stores HTML text as a plain-text document, never as an asset served as a page', async () => {
+    const result = await useCase.execute(
+      actorId,
+      projectId,
+      rootFolderId,
+      'evil.html',
+      MimeType.create('text/html'),
+      Buffer.from('<script>alert(1)</script>\n'),
+    );
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(await assetRepo.findById(result.value.fileNodeId)).toBeNull();
+    const document = await documentRepo.findByFileNodeId(result.value.fileNodeId);
+    expect(document?.mimeType.value).toBe('text/plain');
+  });
+
+  it.each([
+    ['.gitignore', 'application/octet-stream', 'node_modules/\n'],
+    ['README.md', 'text/markdown', '# Read me\n'],
+    ['package.json', 'application/json', '{ "name": "x" }\n'],
+  ])('records an uploaded %s as an editable document whatever type the browser gave it', async (name, type, content) => {
+    const result = await useCase.execute(actorId, projectId, rootFolderId, name, MimeType.create(type), Buffer.from(content));
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(await documentRepo.findByFileNodeId(result.value.fileNodeId)).not.toBeNull();
+    expect(await assetRepo.findById(result.value.fileNodeId)).toBeNull();
+  });
+
+  it.each([
+    ['photo.png', 'image/png', Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00])],
+    ['manual.pdf', 'application/pdf', Buffer.from('%PDF-1.7\n\u0000binary')],
+    ['diagram.svg', 'image/svg+xml', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')],
+  ])('records an uploaded %s as an asset', async (name, type, bytes) => {
+    const result = await useCase.execute(actorId, projectId, rootFolderId, name, MimeType.create(type), bytes);
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(await assetRepo.findById(result.value.fileNodeId)).not.toBeNull();
+    expect(await documentRepo.findByFileNodeId(result.value.fileNodeId)).toBeNull();
   });
 
   it('returns fileNodeId in the success value (Asset.id equals FileNode.id)', async () => {
@@ -348,7 +390,7 @@ describe('UploadAssetUseCase', () => {
       expect(await documentRepo.findByFileNodeId(result.value.fileNodeId)).not.toBeNull();
     });
 
-    it('still records a non-theme upload as an asset', async () => {
+    it('records any other text upload, such as a settings.yml, as a document too', async () => {
       const result = await useCase.execute(
         actorId,
         projectId,
@@ -359,8 +401,8 @@ describe('UploadAssetUseCase', () => {
       );
       expect(result.success).toBe(true);
       if (!result.success) return;
-      expect(await documentRepo.findByFileNodeId(result.value.fileNodeId)).toBeNull();
-      expect(await assetRepo.findById(result.value.fileNodeId)).not.toBeNull();
+      expect(await documentRepo.findByFileNodeId(result.value.fileNodeId)).not.toBeNull();
+      expect(await assetRepo.findById(result.value.fileNodeId)).toBeNull();
     });
 
     it('cleans up the disk file when the document write fails', async () => {

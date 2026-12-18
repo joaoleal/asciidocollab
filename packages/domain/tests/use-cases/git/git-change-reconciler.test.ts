@@ -127,6 +127,40 @@ describe('GitChangeReconciler', () => {
       expect((await h.fileStore.read(PROJECT_ID, node!.path))!.toString('utf8')).toBe('= Intro\n');
     });
 
+    it.each([
+      ['.gitignore', 'application/octet-stream', 'node_modules/\n'],
+      ['docs/notes.md', 'text/markdown', '# Notes\n'],
+      ['package.json', 'application/json', '{ "name": "x" }\n'],
+    ])('creates an editable Document for a pulled text file such as %s', async (path, mimeType, content) => {
+      const h = await makeHarness();
+
+      const result = await h.reconciler.apply(PROJECT_ID, [added(path, content, mimeType)]);
+
+      expect(result.success).toBe(true);
+      const nodes = await h.fileNodeRepo.findByProjectId(PROJECT_ID);
+      const node = nodes.find((n) => n.path.value === `/${path}`);
+      const document = await h.documentRepo.findByFileNodeId(node!.id);
+      expect(document).not.toBeNull();
+      expect(document!.mimeType.value.startsWith('text/')).toBe(true);
+      expect(await h.assetRepo.findById(node!.id)).toBeNull();
+    });
+
+    it.each([
+      ['photo.png', 'image/png', Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00])],
+      ['manual.pdf', 'application/pdf', Buffer.from('%PDF-1.7\n\u0000\u00FF', 'latin1')],
+      ['flow.svg', 'image/svg+xml', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')],
+    ])('creates an Asset for a pulled %s', async (path, mimeType, content) => {
+      const h = await makeHarness();
+
+      const result = await h.reconciler.apply(PROJECT_ID, [{ type: 'added', path, content, mimeType }]);
+
+      expect(result.success).toBe(true);
+      const nodes = await h.fileNodeRepo.findByProjectId(PROJECT_ID);
+      const node = nodes.find((n) => n.path.value === `/${path}`);
+      expect(await h.documentRepo.findByFileNodeId(node!.id)).toBeNull();
+      expect(await h.assetRepo.findById(node!.id)).not.toBeNull();
+    });
+
     it('creates a FileNode + Asset (not Document) for a binary file', async () => {
       const h = await makeHarness();
       const bytes = Buffer.from([0x89, 0x50, 0x4E, 0x47]);
@@ -386,6 +420,56 @@ describe('GitChangeReconciler', () => {
     });
   });
 
+  describe('a file whose kind changes with its content', () => {
+    it('makes a text file stored as an asset by an older rule a Document when a pull changes it', async () => {
+      const h = await makeHarness();
+      const node = await seedAsset(h, 'README.md', Buffer.from('# Old\n'));
+
+      const result = await h.reconciler.apply(PROJECT_ID, [modified('README.md', '# New\n', 'text/markdown')]);
+
+      expect(result.success).toBe(true);
+      const document = await h.documentRepo.findByFileNodeId(node.id);
+      expect(document).not.toBeNull();
+      expect(await h.assetRepo.findById(node.id)).toBeNull();
+      // The minted document has no collaborative state to replace: it is seeded from the landed file.
+      expect(h.writer.contentFor(PROJECT_ID, document!.yjsStateId)).toBeUndefined();
+      expect((await h.fileStore.read(PROJECT_ID, node.path))!.toString('utf8')).toBe('# New\n');
+    });
+
+    it('makes a document whose pulled content is binary an asset when no one has it open', async () => {
+      const h = await makeHarness();
+      const { node, document } = await seedDocument(h, 'data.txt', 'text\n');
+      const bytes = Buffer.from([0x00, 0x01, 0x02, 0xFF]);
+
+      const result = await h.reconciler.apply(PROJECT_ID, [
+        { type: 'modified', path: 'data.txt', content: bytes, mimeType: 'text/plain' },
+      ]);
+
+      expect(result.success).toBe(true);
+      expect(await h.documentRepo.findById(document.id)).toBeNull();
+      expect(await h.assetRepo.findById(node.id)).not.toBeNull();
+      expect(h.writer.contentFor(PROJECT_ID, document.yjsStateId)).toBeUndefined();
+      expect(await h.fileStore.read(PROJECT_ID, node.path)).toEqual(bytes);
+    });
+
+    it('drops binary content pulled into an open document, which stays a document', async () => {
+      const h = await makeHarness();
+      const { node, document } = await seedDocument(h, 'data.txt', 'text\n');
+      await h.sessionRepo.open(PROJECT_ID, document.id);
+
+      const result = await h.reconciler.apply(PROJECT_ID, [
+        { type: 'modified', path: 'data.txt', content: Buffer.from([0x00, 0xFF]), mimeType: 'text/plain' },
+      ]);
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      expect(result.value.anomalies.map((anomaly) => anomaly.kind)).toEqual(['content_dropped_binary_open_document']);
+      const kept = await h.documentRepo.findByFileNodeId(node.id);
+      expect(kept?.id.value).toBe(document.id.value);
+      expect((await h.fileStore.read(PROJECT_ID, node.path))!.toString('utf8')).toBe('text\n');
+    });
+  });
+
   describe('removed', () => {
     it('deletes the Document + FileNode and removes the stored bytes', async () => {
       const h = await makeHarness();
@@ -500,7 +584,7 @@ describe('GitChangeReconciler', () => {
   });
 
   describe('rename reclassification', () => {
-    it('converts an Asset to a Document when a rename changes the name to an AsciiDoc file', async () => {
+    it('converts an Asset to a Document when a rename brings text', async () => {
       const h = await makeHarness();
       const assetNode = await seedAsset(h, 'notes.txt', Buffer.from('plain notes'));
 
@@ -512,7 +596,7 @@ describe('GitChangeReconciler', () => {
       expect(await h.assetRepo.findById(assetNode.id)).toBeNull();
     });
 
-    it('converts a Document to an Asset when a rename changes the name to a non-AsciiDoc file', async () => {
+    it('converts a Document to an Asset when a rename changes the name to a picture', async () => {
       const h = await makeHarness();
       const { node } = await seedDocument(h, 'diagram.adoc', '= Diagram\n');
 
@@ -523,7 +607,7 @@ describe('GitChangeReconciler', () => {
       expect(await h.assetRepo.findById(node.id)).not.toBeNull();
     });
 
-    it('skips the whole rename (nothing mutates) when a demoting rename would drop content into an active document', async () => {
+    it('moves an open document renamed to a picture name with text content, and keeps its live row until the room closes', async () => {
       const h = await makeHarness();
       const { node, document } = await seedDocument(h, 'diagram.adoc', '= Diagram\n');
       await h.sessionRepo.open(PROJECT_ID, document.id);
@@ -532,29 +616,14 @@ describe('GitChangeReconciler', () => {
 
       expect(result.success).toBe(true);
       if (!result.success) return;
-      // The drop is decided BEFORE any mutation, so the rename is skipped whole: the node stays at the
-      // source path (NOT moved to /diagram.png)...
-      const stillNode = await h.fileNodeRepo.findById(node.id);
-      expect(stillNode!.path.value).toBe('/diagram.adoc');
-      expect(stillNode!.name).toBe('diagram.adoc');
-      // ...the same Document row survives untouched, and no Asset row was minted in its place...
-      const stillDocument = await h.documentRepo.findByFileNodeId(node.id);
-      expect(stillDocument?.id.value).toBe(document.id.value);
+      // Text is not dropped: the node moves and the text lands in the open room.
+      expect((await h.fileNodeRepo.findById(node.id))!.path.value).toBe('/diagram.png');
+      expect(h.writer.contentFor(PROJECT_ID, document.yjsStateId)).toBe('= Still Live\n');
+      // A picture name makes it an asset, but the open editors keep their document until the room closes.
+      const kept = await h.documentRepo.findByFileNodeId(node.id);
+      expect(kept?.id.value).toBe(document.id.value);
       expect(await h.assetRepo.findById(node.id)).toBeNull();
-      // ...nothing is written into the room...
-      expect(h.writer.contentFor(PROJECT_ID, document.yjsStateId)).toBeUndefined();
-      // ...and exactly ONE truthful applied:false anomaly is recorded for the destination.
-      expect(result.value.anomalies).toHaveLength(1);
-      const [anomaly] = result.value.anomalies;
-      expect(anomaly.kind).toBe('content_dropped_binary_open_document');
-      expect(anomaly.applied).toBe(false);
-      expect(anomaly.path).toBe('diagram.png');
-      expect(h.logger.warn).toHaveBeenCalled();
-      // The source bytes were NOT relocated: the original content stays at the source path, and nothing
-      // was ever written at the destination path.
-      expect((await h.fileStore.read(PROJECT_ID, FilePath.create('/diagram.adoc')))!.toString('utf8')).toBe('= Diagram\n');
-      expect(await h.fileStore.read(PROJECT_ID, FilePath.create('/diagram.png'))).toBeNull();
-      expect(result.value.changedPaths).not.toContain('diagram.png');
+      expect(result.value.changedPaths).toContain('diagram.png');
     });
 
     it('skips the whole rename when a rename demotes an active doc to a binary type (nothing moves or mutates)', async () => {

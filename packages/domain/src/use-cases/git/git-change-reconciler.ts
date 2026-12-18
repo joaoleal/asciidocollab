@@ -11,7 +11,7 @@ import { ProjectId } from '../../value-objects/ids/project-id';
 import { MimeType } from '../../value-objects/files/mime-type';
 import { FileNodeType } from '../../value-objects/files/file-node-type';
 import { FilePath } from '../../value-objects/files/file-path';
-import { isCoEditableTextPath } from '../../value-objects/files/co-editable-text';
+import { documentMimeType, isEditableTextContent, projectFileKind } from '../../value-objects/files/project-file-kind';
 import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { DocumentRepository } from '../../ports/file-tree/document.repository';
 import { AssetRepository } from '../../ports/file-tree/asset.repository';
@@ -184,7 +184,7 @@ class LandingDrift {
     this.anomalies.push(anomaly);
   }
 
-  /** Notes an open document whose new name is not a document's; it keeps its live row until closed. */
+  /** Notes an open document that is not a document's any more; it keeps its live row until closed. */
   deferDemotion(path: string): void {
     this.deferredDemotions.push(path);
   }
@@ -570,8 +570,8 @@ export class GitChangeReconciler {
 
   /**
    * Creates a fresh `FileNode` (and, on demand, its parent folder chain) for the file at `path`,
-   * writes its bytes, and records it as a `Document` or an `Asset` by the same rule the import flow
-   * uses. Serves both `added` changes and the drift fallback for a `modified`/`renamed` change whose
+   * writes its bytes, and records it as a `Document` or an `Asset` by the rule every path that stores a
+   * file applies ({@link projectFileKind}). Serves both `added` changes and the drift fallback for a `modified`/`renamed` change whose
    * node is missing.
    *
    * @returns `true` when the file was created; `false` when it was dropped because a file node
@@ -605,22 +605,33 @@ export class GitChangeReconciler {
 
   /** Records a file that has neither yet as a `Document` or an `Asset`. */
   private async classify(path: string, fileNodeId: FileNodeId, content: Buffer, mimeType: string): Promise<void> {
-    const mime = MimeType.create(mimeType);
-    // A pulled AsciiDoc or theme file becomes a co-editable Document; everything else an opaque Asset
-    // (Asset.id == FileNode.id, a 1:1 FK relationship) — the same classification the import flow
-    // applies to a cloned file.
-    await (isCoEditableTextPath(path)
-      ? this.documentRepo.save(
-          new Document(DocumentId.create(randomUUID()), fileNodeId, ContentId.create(randomUUID()), YjsStateId.create(randomUUID()), mime),
-        )
-      : this.assetRepo.save(new Asset(fileNodeId, mime, BigInt(content.length))));
+    // Editable text becomes a co-editable Document; everything else an opaque Asset (Asset.id ==
+    // FileNode.id, a 1:1 FK relationship) — the rule the import, the upload and the clone apply too.
+    await (projectFileKind(path, content) === 'document'
+      ? this.saveNewDocument(fileNodeId, mimeType)
+      : this.assetRepo.save(new Asset(fileNodeId, MimeType.create(mimeType), BigInt(content.length))));
+  }
+
+  /** Records a new `Document` with fresh ids; the collaboration server seeds its state from the file. */
+  private async saveNewDocument(fileNodeId: FileNodeId, mimeType: string): Promise<void> {
+    await this.documentRepo.save(
+      new Document(
+        DocumentId.create(randomUUID()),
+        fileNodeId,
+        ContentId.create(randomUUID()),
+        YjsStateId.create(randomUUID()),
+        MimeType.create(documentMimeType(mimeType)),
+      ),
+    );
   }
 
   /**
    * Writes merged content for an existing file: to the file store, and — for a co-editable document,
    * whether or not its room is currently open — also into the collaborative source of truth, so open
    * editors see it and neither the next writeback nor the next room open (which prefers persisted Yjs
-   * state over the file) can revert it. An asset gets the projection write alone.
+   * state over the file) can revert it. An asset gets the projection write alone. The file's row then
+   * follows its new content ({@link reconcileRowClassification}): text that was an asset becomes a
+   * document, and a document whose content became binary becomes an asset.
    *
    * Binary content targeting a path held by an OPEN document is the one case that writes NOTHING: the
    * room's own writeback owns that file and would clobber any bytes landed here on its next save, and
@@ -669,7 +680,7 @@ export class GitChangeReconciler {
       return { success: true, value: true };
     }
 
-    if (this.wouldDropBinaryIntoOpenDocument(gitPath, document, activeDocumentIds)) {
+    if (this.wouldDropBinaryIntoOpenDocument(content, document, activeDocumentIds)) {
       // Binary content cannot land in a path held by an OPEN live document: the room owns that file and
       // its next writeback would clobber any bytes written here, and nothing re-applies them once the
       // room closes. DROP the change — write nothing — and tell the user how to recover it.
@@ -680,6 +691,18 @@ export class GitChangeReconciler {
     // Reached only when the change WILL apply: the projection write lands the bytes.
     await this.fileStore.write(projectId, node.path, content);
 
+    // The row follows the content. A document minted here has no collaborative state yet, so the
+    // collaboration server seeds it from the file just written; only a document that was already one
+    // (kept, or kept open until its room closes) takes the content through the collaborative writer.
+    const keptDocument = await this.reconcileRowClassification(
+      gitPath,
+      node.id,
+      document,
+      change,
+      activeDocumentIds,
+      drift,
+    );
+
     // Every co-editable document is reconciled through the collaborative source of truth — open room or
     // not. A dormant document still has persisted Yjs state from its last session, and the collaboration
     // server loads that state in preference to the file when the room next opens; a projection-only
@@ -688,10 +711,10 @@ export class GitChangeReconciler {
     // mid-landing: the server owns the single in-memory copy, so the replacement either loads the
     // dormant state itself or applies to the room that just opened — never one racing the other.
     // Binary content is never decoded into the text (an open document's binary case returned above).
-    if (document && isCoEditableTextPath(gitPath)) {
+    if (keptDocument && isEditableTextContent(content)) {
       const written = await this.collaborativeContentWriter.replaceContent(
         projectId,
-        document.yjsStateId,
+        keptDocument.yjsStateId,
         content.toString('utf8'),
         base?.toString('utf8'),
       );
@@ -704,11 +727,11 @@ export class GitChangeReconciler {
   }
 
   /**
-   * Whether landing content in the file at the workspace-relative `gitPath` would be DROPPED as `content_dropped_binary_open_document`: `document` (the file's
-   * Document row, already looked up by the caller — `null` when it has none) is in an OPEN
-   * collaboration room AND the content is not co-editable text by the reconciler's name-based rule
-   * ({@link isCoEditableTextPath}). The single source of truth for that outcome, so
-   * {@link landContent} and the `renamed` branch decide it identically.
+   * Whether landing `content` would be DROPPED as `content_dropped_binary_open_document`: `document`
+   * (the file's Document row, already looked up by the caller — `null` when it has none) is in an OPEN
+   * collaboration room AND the content is not editable text ({@link isEditableTextContent}). The single
+   * source of truth for that outcome, so {@link landContent} and the `renamed` branch decide it
+   * identically.
    *
    * Takes the already-fetched `document` rather than a `fileNodeId` to look up itself: the caller reads
    * the Document row once and reuses it (in `landContent`, also for deciding whether to route content
@@ -719,16 +742,15 @@ export class GitChangeReconciler {
    * not assume a Document already exists there under a different id.
    */
   private wouldDropBinaryIntoOpenDocument(
-    gitPath: string,
+    content: Buffer,
     document: Document | null,
     activeDocumentIds: Set<string>,
   ): boolean {
-    // Only co-editable TEXT may be pushed into an open collaboration room. A demoting rename into an
-    // open room (e.g. notes.adoc → logo.png) keeps the live Document row intact (see
-    // reconcileRowClassification), so without this guard binary bytes would be decoded as UTF-8 and
-    // written into every connected editor — mojibake. Classify text-vs-binary the SAME way the
-    // reconciler tells a Document from an Asset: by name.
-    if (isCoEditableTextPath(gitPath)) return false;
+    // Only TEXT may be pushed into an open collaboration room. A document whose content turns binary
+    // keeps its live Document row while the room is open (see reconcileRowClassification), so without
+    // this guard binary bytes would be decoded as UTF-8 and written into every connected editor —
+    // mojibake. Text is told from binary by the content, as the rule that makes a file a Document does.
+    if (isEditableTextContent(content)) return false;
     return document !== null && activeDocumentIds.has(document.id.value);
   }
 
@@ -770,7 +792,7 @@ export class GitChangeReconciler {
     // its live Document row at the destination. If it would drop, skip the rename entirely so the
     // persisted tree and the reported result cannot disagree.
     const sourceDocument = await this.documentRepo.findByFileNodeId(node.id);
-    if (this.wouldDropBinaryIntoOpenDocument(change.toPath, sourceDocument, activeDocumentIds)) {
+    if (this.wouldDropBinaryIntoOpenDocument(change.content, sourceDocument, activeDocumentIds)) {
       this.recordBinaryOpenDocumentDrop(drift, change.toPath);
       return { success: true, value: false };
     }
@@ -792,59 +814,56 @@ export class GitChangeReconciler {
       if (!moved.success) return moved;
     }
 
-    // A rename can change the classifying name (notes.txt → notes.adoc, or the reverse), which flips
-    // whether the file is a co-editable Document or an opaque Asset. The node keeps its id but its row
-    // type must follow the new name — otherwise a pulled .adoc stays a non-editable Asset (or a .png
-    // keeps a stale Document), unlike the same file arriving through import/materialize.
-    await this.reconcileRowClassification(change.toPath, node.id, change.content, change.mimeType, activeDocumentIds, drift);
-
+    // A rename can change what the file is (notes.txt → logo.png, or new content that is no longer
+    // text). The node keeps its id; landing the content makes its row follow, exactly as it does for a
+    // modified file.
     return this.landContent(projectId, movedNode, change, activeDocumentIds, drift);
   }
 
   /**
-   * Ensures the file node's persistence row matches what its (possibly renamed) name now classifies
-   * as: a co-editable `Document` for an AsciiDoc/theme file, an opaque `Asset` otherwise — the same
-   * rule {@link materializeFile} applies. Swaps the row only when the classification actually changed,
-   * so a same-category rename touches nothing.
+   * Ensures the file node's persistence row matches what its path and new content now are
+   * ({@link projectFileKind}): a co-editable `Document` for editable text, an opaque `Asset` otherwise —
+   * the rule {@link materializeFile} applies. Swaps the row only when the kind actually changed, so a
+   * change that keeps the kind touches nothing. This is also how a file stored as an asset by an older
+   * rule becomes a document the next time a pull, switch or undo brings it.
    *
-   * When a rename would demote a Document whose collaboration room is currently open, the demotion is
-   * skipped: deleting the live row would orphan the open editors — the follow-up {@link landContent}
-   * would find no document, skip the collaborative write, and the next Yjs writeback would target a
-   * deleted row. The live Document row is kept intact — so co-editable text content still lands into
-   * the open room, while binary content is dropped by {@link landContent}'s own guard — and the
+   * When the change would demote a Document whose collaboration room is currently open, the demotion is
+   * skipped: deleting the live row would orphan the open editors — the next Yjs writeback would target a
+   * deleted row. The live Document row is kept intact — so text content still lands into the open room,
+   * while binary content was already dropped by {@link landContent}'s own guard — and the
    * reclassification is deferred until the room is closed, the same never-destroy-a-live-document
    * posture {@link landContent} takes with active documents.
+   *
+   * @returns The Document row that is still in place from before, whose collaborative state must take
+   *   the new content; `null` when the file is an asset now or its Document was minted here.
    */
   private async reconcileRowClassification(
     gitPath: string,
     fileNodeId: FileNodeId,
-    content: Buffer,
-    mimeType: string,
+    existingDocument: Document | null,
+    change: LandedContent,
     activeDocumentIds: Set<string>,
     drift: LandingDrift,
-  ): Promise<void> {
-    const shouldBeDocument = isCoEditableTextPath(gitPath);
-    const existingDocument = await this.documentRepo.findByFileNodeId(fileNodeId);
-    if (shouldBeDocument === (existingDocument !== null)) return;
+  ): Promise<Document | null> {
+    const shouldBeDocument = projectFileKind(gitPath, change.content) === 'document';
+    if (shouldBeDocument === (existingDocument !== null)) return existingDocument;
 
     if (existingDocument && activeDocumentIds.has(existingDocument.id.value)) {
       // The demotion target is a live document; keep its row so open editors are not orphaned.
       drift.deferDemotion(gitPath);
-      return;
+      return existingDocument;
     }
 
-    const mime = MimeType.create(mimeType);
     if (existingDocument) {
-      // Was a Document; the new name is not one. Remove the document row and record it as an Asset.
+      // Was a Document; it is not text any more. Remove the document row and record it as an Asset.
       await this.documentRepo.delete(existingDocument.id);
-      await this.assetRepo.save(new Asset(fileNodeId, mime, BigInt(content.length)));
+      await this.assetRepo.save(new Asset(fileNodeId, MimeType.create(change.mimeType), BigInt(change.content.length)));
     } else {
-      // Was an Asset; the new name is a Document. Remove the asset row (no-op if absent) and mint it.
+      // Was an Asset; it is editable text now. Remove the asset row (no-op if absent) and mint it.
       await this.assetRepo.delete(fileNodeId);
-      await this.documentRepo.save(
-        new Document(DocumentId.create(randomUUID()), fileNodeId, ContentId.create(randomUUID()), YjsStateId.create(randomUUID()), mime),
-      );
+      await this.saveNewDocument(fileNodeId, change.mimeType);
     }
+    return null;
   }
 
   /**

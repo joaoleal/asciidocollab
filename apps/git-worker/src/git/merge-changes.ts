@@ -1,23 +1,44 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { isCoEditableTextPath, type GitMergeFileChange, type GitSkippedEntryKind } from '@asciidocollab/domain';
+import {
+  fitsEditableTextSize,
+  isBinaryFormatPath,
+  projectFileKind,
+  type GitMergeFileChange,
+  type GitSkippedEntryKind,
+} from '@asciidocollab/domain';
 import { guessMimeType } from './guess-mime-type.js';
 import { isUnsmudgedLfsPointer } from './lfs-pointer.js';
 import { mapBounded } from './map-bounded.js';
 import { runGitCommand, runGitCommandForBytes } from './run-git-command.js';
 
 /**
- * Reads a co-editable file as it was at a commit or tree, with the same conversions a checkout applies.
- * Null for any other file, and when the content is not available here (large content not downloaded).
+ * Reads a text file as it was at a commit or tree, with the same conversions a checkout applies. Null for
+ * a file that could not be a document there (too large, a binary format, not text), and when the content
+ * is not available here (large content not downloaded).
+ *
+ * The raw blob is looked at before the filtered one is read: filtering a Git LFS pointer fetches the
+ * large file it stands for, which is done only when that file could be a document.
  */
 async function readBase(workingDirectory: string, revision: string, filePath: string): Promise<Buffer | null> {
-  if (!isCoEditableTextPath(filePath)) return null;
+  if (isBinaryFormatPath(filePath)) return null;
+  const object = `${revision}:${filePath}`;
+  const { stdout: size } = await runGitCommand(workingDirectory, { command: 'cat-file', flags: ['-s'], positionals: [object] });
+  if (!fitsEditableTextSize(filePath, Number(size.trim()))) return null;
+  const raw = await runGitCommandForBytes(workingDirectory, { command: 'cat-file', flags: ['blob'], positionals: [object] });
+  if (isUnsmudgedLfsPointer(raw)) {
+    // The pointer records the size of the file it stands for; only one that could be a document is fetched.
+    const stored = /^size (\d+)$/m.exec(raw.toString('utf8'));
+    if (stored === null || !fitsEditableTextSize(filePath, Number(stored[1]))) return null;
+  } else if (projectFileKind(filePath, raw) !== 'document') {
+    return null;
+  }
   const content = await runGitCommandForBytes(workingDirectory, {
     command: 'cat-file',
     flags: ['--filters'],
-    positionals: [`${revision}:${filePath}`],
+    positionals: [object],
   });
-  return isUnsmudgedLfsPointer(content) ? null : content;
+  return isUnsmudgedLfsPointer(content) || projectFileKind(filePath, content) !== 'document' ? null : content;
 }
 
 /** Adds to each change what the file held before it, for text that people edit together. */
@@ -138,7 +159,7 @@ async function changeFor(workingDirectory: string, record: RawDiffRecord): Promi
  * leaves them out and says so. `-M` enables rename detection; copy detection is not requested.
  * `core.quotePath` is globally disabled, so every path token is already raw bytes needing no unescaping.
  *
- * Each changed, renamed or removed AsciiDoc or theme file also carries what it held at `fromCommit`, so
+ * Each changed, renamed or removed text file also carries what it held at `fromCommit`, so
  * that landing it can tell git's change from what somebody typed into the open document meanwhile.
  *
  * @param workingDirectory - The working tree the changed bytes are read from.

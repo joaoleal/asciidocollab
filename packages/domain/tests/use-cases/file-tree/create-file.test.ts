@@ -2,6 +2,7 @@ import { CreateFileUseCase } from '../../../src/use-cases/file-tree/create-file'
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryFileNodeRepository } from '../../ports/file-tree/in-memory-file-node.repository';
 import { InMemoryDocumentRepository } from '../../ports/file-tree/in-memory-document.repository';
+import { InMemoryAssetRepository } from '../../ports/file-tree/in-memory-asset.repository';
 import { InMemoryProjectFileStore } from '../../ports/storage/in-memory-project-file-store';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
@@ -26,6 +27,7 @@ describe('CreateFileUseCase', () => {
   let projectMemberRepo: InMemoryProjectMemberRepository;
   let fileNodeRepo: InMemoryFileNodeRepository;
   let documentRepo: InMemoryDocumentRepository;
+  let assetRepo: InMemoryAssetRepository;
   let fileStore: InMemoryProjectFileStore;
   let auditLogRepo: InMemoryAuditLogRepository;
   let useCase: CreateFileUseCase;
@@ -42,10 +44,11 @@ describe('CreateFileUseCase', () => {
     projectMemberRepo = new InMemoryProjectMemberRepository();
     fileNodeRepo = new InMemoryFileNodeRepository();
     documentRepo = new InMemoryDocumentRepository();
+    assetRepo = new InMemoryAssetRepository();
     fileStore = new InMemoryProjectFileStore();
     auditLogRepo = new InMemoryAuditLogRepository();
 
-    useCase = new CreateFileUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, auditLogRepo);
+    useCase = new CreateFileUseCase(projectMemberRepo, fileNodeRepo, documentRepo, assetRepo, fileStore, auditLogRepo);
 
     const project = new Project(projectId, ProjectName.create('Test'), null, [], rootFolderId);
     await projectRepo.save(project);
@@ -165,6 +168,23 @@ describe('CreateFileUseCase', () => {
     },
   );
 
+  it.each(['.gitignore', 'README.md', 'notes.txt', 'package.json'])('makes a new %s an editable document', async (name) => {
+    const result = await useCase.execute(actorId, projectId, rootFolderId, name, mimeType, initialContent);
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(await documentRepo.findByFileNodeId(result.value.fileNodeId)).not.toBeNull();
+    expect(await assetRepo.findById(result.value.fileNodeId)).toBeNull();
+  });
+
+  it.each(['logo.png', 'diagram.svg', 'manual.pdf'])('makes a new %s an asset, as a picture or a PDF is wherever it comes from', async (name) => {
+    const result = await useCase.execute(actorId, projectId, rootFolderId, name, mimeType, initialContent);
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(await documentRepo.findByFileNodeId(result.value.fileNodeId)).toBeNull();
+    const asset = await assetRepo.findById(result.value.fileNodeId);
+    expect(asset?.mimeType.value).toBe('application/octet-stream');
+  });
+
   it('answers UnsupportedFileNameError for a name with a text-direction override, creating nothing', async () => {
     const result = await useCase.execute(actorId, projectId, rootFolderId, 'cod\u202Eexe.adoc', mimeType, initialContent);
     expect(result.success).toBe(false);
@@ -191,7 +211,7 @@ describe('CreateFileUseCase', () => {
     const logger = { warn: jest.fn() };
     jest.spyOn(fileStore, 'remove');
 
-    const resilientUseCase = new CreateFileUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, throwingAudit, logger);
+    const resilientUseCase = new CreateFileUseCase(projectMemberRepo, fileNodeRepo, documentRepo, assetRepo, fileStore, throwingAudit, logger);
 
     const result = await resilientUseCase.execute(actorId, projectId, rootFolderId, 'newfile.adoc', mimeType, initialContent);
     expect(result.success).toBe(true);
@@ -228,7 +248,7 @@ describe('CreateFileUseCase — orphan cleanup on DB failure', () => {
   it('cleans up the disk file when fileNodeRepo.save throws after createExclusive succeeds', async () => {
     fileNodeRepo2.save = jest.fn().mockRejectedValue(new Error('DB down'));
 
-    const useCase2 = new CreateFileUseCase(projectMemberRepo2, fileNodeRepo2, documentRepo2, fileStore2, new InMemoryAuditLogRepository());
+    const useCase2 = new CreateFileUseCase(projectMemberRepo2, fileNodeRepo2, documentRepo2, new InMemoryAssetRepository(), fileStore2, new InMemoryAuditLogRepository());
 
     await expect(
       useCase2.execute(actorId2, projectId2, rootFolderId2, 'new.adoc', MimeType.create('text/asciidoc'), Buffer.from(''))

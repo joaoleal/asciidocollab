@@ -171,6 +171,16 @@ and symbolic links are never files of the project: they stay in git and are repo
 holding `.git` or `.collab` at any depth, in any spelling, is refused before anything is written
 (`refuseReservedNames`, `RepositoryHasReservedNamesError`). Paths reach git as `:(literal)` pathspecs, after `--`.
 
+**What a file is (document or asset):** one domain rule, `projectFileKind` (`packages/domain/src/value-objects/files/
+project-file-kind.ts`), decides it for an import, every landing (pull, switch, undo, discard), an upload, a file
+created in the app and a project clone. Text is a co-editable `Document`: no NUL byte, strict UTF-8 (a BOM is fine),
+not a Git LFS pointer, and at most `MAX_EDITABLE_TEXT_BYTES` (4 MiB; AsciiDoc and theme files have no size limit).
+Anything else is an `Asset`, and so is every file in a picture, PDF, font, archive, media or program format whatever
+its bytes, SVG included: it is served as an image by `/projects/:id/images/*`, which reads assets only. A landing makes
+the row follow the content: text that was an asset becomes a document, and a document whose content turns binary
+becomes an asset, unless its room is open (the binary change is then dropped with
+`content_dropped_binary_open_document`). Never decide a file's kind by its name alone, and never add a second rule.
+
 **Time limits:** a git command is killed after a minute, one that transfers a repository or large files after an hour
 (`TRANSFER_TIMEOUT_MS`); a stalled transfer is given up long before by git's own low-speed limit and by git-lfs. A
 transfer holds no lock while it waits for the network, so the stale-lock age stays tied to the one-minute limit. Reads

@@ -1,5 +1,4 @@
 import { randomUUID } from 'crypto';
-import { isThemeFilePath } from '@asciidocollab/asciidoc-core';
 import { Project } from '../../entities/project';
 import { ProjectMember } from '../../entities/project-member';
 import { FileNode } from '../../entities/file-node';
@@ -17,7 +16,7 @@ import { MimeType } from '../../value-objects/files/mime-type';
 import { FileNodeType } from '../../value-objects/files/file-node-type';
 import { FilePath } from '../../value-objects/files/file-path';
 import { hasReservedMetadataSegment } from '../../value-objects/files/repository-path';
-import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
+import { documentMimeType, projectFileKind } from '../../value-objects/files/project-file-kind';
 import { ProjectRepository } from '../../ports/project/project.repository';
 import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { DocumentRepository } from '../../ports/file-tree/document.repository';
@@ -367,19 +366,22 @@ export class ImportRepositoryUseCase {
 
       await this.fileStore.write(projectId, filePath, entry.content);
 
-      const mimeType = MimeType.create(entry.mimeType);
-
-      // A cloned AsciiDoc file, or a theme file (which the theme editor needs live Yjs state to
-      // co-edit — the same rule `UploadAssetUseCase` applies to an uploaded theme file), becomes a
-      // `Document`; everything else becomes an opaque `Asset` (Asset.id == FileNode.id, a 1:1 FK
-      // relationship). Nothing here inspects file bytes — an LFS pointer is already resolved to
-      // real bytes by the time `GitCommandRunner.clone` returns an entry, so a large binary is
-      // handled exactly like any other asset.
-      await (isAsciiDocumentFileName(fileName) || isThemeFilePath(entry.path)
+      // Editable text — an AsciiDoc file, a theme, a `.gitignore`, a README — becomes a co-editable
+      // `Document`; everything else an opaque `Asset` (Asset.id == FileNode.id, a 1:1 FK relationship),
+      // by the rule every path that stores a file applies. An LFS pointer is already resolved to real
+      // bytes by the time `GitCommandRunner.clone` returns an entry, so a large binary is judged on its
+      // own bytes like any other file.
+      await (projectFileKind(entry.path, entry.content) === 'document'
         ? this.documentRepo.save(
-            new Document(DocumentId.create(randomUUID()), fileNodeId, ContentId.create(randomUUID()), YjsStateId.create(randomUUID()), mimeType),
+            new Document(
+              DocumentId.create(randomUUID()),
+              fileNodeId,
+              ContentId.create(randomUUID()),
+              YjsStateId.create(randomUUID()),
+              MimeType.create(documentMimeType(entry.mimeType)),
+            ),
           )
-        : this.assetRepo.save(new Asset(fileNodeId, mimeType, BigInt(entry.content.length))));
+        : this.assetRepo.save(new Asset(fileNodeId, MimeType.create(entry.mimeType), BigInt(entry.content.length))));
     }
     return leftOut;
   }

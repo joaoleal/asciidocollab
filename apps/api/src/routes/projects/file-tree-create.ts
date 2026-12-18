@@ -76,6 +76,7 @@ export async function fileTreeCreateRoutes(app: FastifyInstance): Promise<void> 
             request.server.repos.projectMember,
             request.server.repos.fileNode,
             request.server.repos.document,
+            request.server.repos.asset,
             request.server.stores.fileStore,
             request.server.repos.auditLog,
             requestLogger(request),

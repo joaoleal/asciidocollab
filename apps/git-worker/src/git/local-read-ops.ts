@@ -4,7 +4,9 @@ import { copyFile, lstat, mkdtemp, readFile, readlink, rm, stat, writeFile } fro
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
-  isCoEditableTextPath,
+  fitsEditableTextSize,
+  isBinaryFormatPath,
+  projectFileKind,
   AuthenticationFailedError,
   GitCommandFailedError,
   LandingUnfinishedError,
@@ -115,6 +117,18 @@ async function digestFile(absolute: string): Promise<string | null> {
   if (details.isSymbolicLink()) return hash.update(`link:${await readlink(absolute)}`).digest('hex');
   for await (const chunk of createReadStream(absolute)) hash.update(chunk);
   return hash.digest('hex');
+}
+
+/**
+ * What a file about to be discarded holds, when it is text a document could hold; null for a missing
+ * file, a binary one, or one too large to be a document, none of which anybody can be typing into.
+ */
+async function readDiscardedText(absolute: string, projectPath: string): Promise<Buffer | null> {
+  if (isBinaryFormatPath(projectPath)) return null;
+  const details = await stat(absolute).catch(() => null);
+  if (details === null || !details.isFile() || !fitsEditableTextSize(projectPath, details.size)) return null;
+  const content = await readFile(absolute).catch(() => null);
+  return content !== null && projectFileKind(projectPath, content) === 'document' ? content : null;
 }
 
 /** Whether a file-system failure only says that nothing exists at the path. */
@@ -709,7 +723,7 @@ export class LocalReadOps {
       const discarded = new Map(
         await mapBounded(input.paths, async (requestedPath): Promise<[string, Buffer | null]> => [
           requestedPath,
-          isCoEditableTextPath(requestedPath) ? await readFile(path.join(cwd, requestedPath)).catch(() => null) : null,
+          await readDiscardedText(path.join(cwd, requestedPath), requestedPath),
         ]),
       );
 

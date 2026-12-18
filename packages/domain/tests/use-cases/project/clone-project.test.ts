@@ -1569,6 +1569,21 @@ describe('CloneProjectUseCase', () => {
       expect(copied?.sizeBytes).toBe(BigInt(LOGO_BYTES.length));
     });
 
+    test('makes a text file an older rule stored as an asset a document in the copy', async () => {
+      await documentRepo.delete(SOURCE_NOTES_DOCUMENT_ID);
+      await assetRepo.save(new Asset(SOURCE_NOTES_ID, MimeType.create('application/octet-stream'), BigInt(NOTES_BYTES.length)));
+
+      const result = await useCase.execute(OWNER_ID, SOURCE_PROJECT_ID, 'Handbook copy');
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+
+      const cloneNotesNode = await nodeAt(fileNodeRepo, result.value.project.id, '/chapters/appendix/notes.adoc');
+      const copied = await documentRepo.findByFileNodeId(cloneNotesNode.id);
+      expect(copied?.mimeType.value).toBe('text/plain');
+      expect(await assetRepo.findById(cloneNotesNode.id)).toBeNull();
+    });
+
     test('gives a binary asset no document row, so it stays out of the collaborative editor', async () => {
       const result = await useCase.execute(OWNER_ID, SOURCE_PROJECT_ID, 'Handbook copy');
 

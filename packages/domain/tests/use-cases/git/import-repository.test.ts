@@ -337,6 +337,39 @@ describe('ImportRepositoryUseCase', () => {
     );
   });
 
+  test('imports every text file as an editable document and every binary file as an asset', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingImport(harness, projectId, OWNER_ID);
+    harness.commandRunner.seedClone(REMOTE_URL, {
+      ...CLONED_REPOSITORY,
+      entries: [
+        { path: '.gitignore', content: Buffer.from('build/\n', 'utf8'), mimeType: 'application/octet-stream' },
+        { path: 'README.md', content: Buffer.from('# Handbook\n', 'utf8'), mimeType: 'text/markdown' },
+        { path: 'config/site.json', content: Buffer.from('{ "title": "x" }\n', 'utf8'), mimeType: 'application/json' },
+        { path: 'images/logo.png', content: Buffer.from([0x89, 0x50, 0x4E, 0x47]), mimeType: 'image/png' },
+        { path: 'manual.pdf', content: Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xFF]), mimeType: 'application/pdf' },
+      ],
+    });
+
+    const result = await harness.useCase.execute({ actorId: OWNER_ID, projectId, provider: 'github', remoteUrl: REMOTE_URL, token: TOKEN });
+
+    expect(result.success).toBe(true);
+    const nodes = await harness.fileNodeRepo.findByProjectId(projectId);
+    const kindOf = async (path: string): Promise<string> => {
+      const node = nodes.find((candidate) => candidate.path.value === path)!;
+      const document = await harness.documentRepo.findByFileNodeId(node.id);
+      const asset = await harness.assetRepo.findById(node.id);
+      if (document !== null && asset === null) return `document ${document.mimeType.value}`;
+      return asset !== null && document === null ? 'asset' : 'both or neither';
+    };
+    expect(await kindOf('/.gitignore')).toBe('document text/plain');
+    expect(await kindOf('/README.md')).toBe('document text/markdown');
+    expect(await kindOf('/config/site.json')).toBe('document text/plain');
+    expect(await kindOf('/images/logo.png')).toBe('asset');
+    expect(await kindOf('/manual.pdf')).toBe('asset');
+  });
+
   test('clones the remote with the given credential and branch', async () => {
     const harness = buildHarness();
     const projectId = ProjectId.create(randomUUID());

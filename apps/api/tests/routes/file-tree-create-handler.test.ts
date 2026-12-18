@@ -29,6 +29,8 @@ type BuildOptions = {
   fileSaveError?: boolean;
   fileConflict?: boolean;
   activeGitOperation?: { kind: string } | null;
+  documentSave?: jest.Mock;
+  assetSave?: jest.Mock;
 };
 
 function buildTestServer(options: BuildOptions = {}) {
@@ -52,7 +54,10 @@ function buildTestServer(options: BuildOptions = {}) {
       save: jest.fn().mockResolvedValue(undefined),
     },
     document: {
-      save: jest.fn().mockResolvedValue(undefined),
+      save: options.documentSave ?? jest.fn().mockResolvedValue(undefined),
+    },
+    asset: {
+      save: options.assetSave ?? jest.fn().mockResolvedValue(undefined),
     },
     auditLog: {
       save: jest.fn().mockResolvedValue(undefined),
@@ -179,6 +184,36 @@ describe('POST /projects/:projectId/files — file creation', () => {
       payload: { type: 'file', parentId: PARENT_ID, name: 'notes.md', mimeType: 'text/markdown' },
     });
     expect(response.statusCode).toBe(201);
+  });
+
+  test.each(['.gitignore', 'notes.md', 'config.json', 'doc.adoc'])('records a new %s as an editable document', async (name) => {
+    const documentSave = jest.fn().mockResolvedValue(undefined);
+    const assetSave = jest.fn().mockResolvedValue(undefined);
+    const app = buildTestServer({ documentSave, assetSave });
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'file', parentId: PARENT_ID, name },
+    });
+    expect(response.statusCode).toBe(201);
+    expect(documentSave).toHaveBeenCalledTimes(1);
+    expect(assetSave).not.toHaveBeenCalled();
+  });
+
+  test.each(['logo.png', 'manual.pdf'])('records a new %s as an asset', async (name) => {
+    const documentSave = jest.fn().mockResolvedValue(undefined);
+    const assetSave = jest.fn().mockResolvedValue(undefined);
+    const app = buildTestServer({ documentSave, assetSave });
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'file', parentId: PARENT_ID, name },
+    });
+    expect(response.statusCode).toBe(201);
+    expect(assetSave).toHaveBeenCalledTimes(1);
+    expect(documentSave).not.toHaveBeenCalled();
   });
 
   test('returns 403 when actor is not a project member', async () => {

@@ -174,7 +174,15 @@ export type {
   ReplaceProjectContentInput,
 } from './content/replace-project-content';
 export { isAsciiDocumentFileName } from '../value-objects/files/asciidoc-file-name';
-export { isCoEditableTextPath } from '../value-objects/files/co-editable-text';
+export {
+  projectFileKind,
+  isEditableTextContent,
+  isBinaryFormatPath,
+  fitsEditableTextSize,
+  documentMimeType,
+  MAX_EDITABLE_TEXT_BYTES,
+} from '../value-objects/files/project-file-kind';
+export type { ProjectFileKind } from '../value-objects/files/project-file-kind';
 export { UploadAssetUseCase } from './content/upload-asset';
 export { GetAssetContentUseCase } from './content/get-asset-content';
 export { GetAssetContentByPathUseCase } from './content/get-asset-content-by-path';
