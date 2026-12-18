@@ -23,6 +23,7 @@ describe('git error codes', () => {
       'remote_host_not_allowed',
       'remote_host_private_address',
       'remote_access_denied',
+      'remote_push_denied',
       'remote_repository_not_found',
       'remote_requires_https',
       'remote_address_not_permitted',
