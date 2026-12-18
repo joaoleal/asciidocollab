@@ -1070,3 +1070,55 @@ describe.each(['connect', 'initialize'] as const)('ConnectOrInitializeDialog tok
     expect(submitButtonFor(mode)).toBeEnabled();
   });
 });
+
+/** Opens the button's tooltip the way a keyboard user does and returns its text. */
+async function reasonOf(button: HTMLElement): Promise<string> {
+  fireEvent.keyDown(document.body, { key: 'Tab' });
+  await act(async () => button.focus());
+  return screen.getByRole('tooltip').textContent ?? '';
+}
+
+describe('ConnectOrInitializeDialog on a repository that already has commits', () => {
+  test('holds "Initialize & publish", saying why, once the lookup lists branches', async () => {
+    mockListRemoteBranches.mockResolvedValue({ defaultBranch: 'main', branches: ['main'] });
+    renderDialog('initialize');
+    fillForm();
+    await settleLookup();
+
+    const submit = submitButtonFor('initialize');
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    expect(await reasonOf(submit)).toMatch(/already has commits.*needs an empty one.*Connect to it instead/);
+    fireEvent.click(submit);
+    expect(mockInitializeRepository).not.toHaveBeenCalled();
+  });
+
+  test('leaves connecting to the same repository available', async () => {
+    mockListRemoteBranches.mockResolvedValue({ defaultBranch: 'main', branches: ['main'] });
+    renderDialog('connect');
+    fillForm();
+    await settleLookup();
+
+    expect(submitButtonFor('connect')).not.toHaveAttribute('aria-disabled');
+  });
+
+  test('says the same when the server refused an initialize for that reason', async () => {
+    renderDialog('initialize');
+    fillForm();
+    fireEvent.click(submitButtonFor('initialize'));
+    await screen.findByRole('status');
+    mockGetGitOperation.mockResolvedValue({
+      id: 'op1',
+      kind: 'INITIALIZE',
+      state: 'FAILED',
+      progress: 0,
+      errorCode: 'remote_already_initialized',
+      driftSummary: null,
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1500);
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/already has commits.*needs an empty one/);
+    expect(screen.queryByText('The initialize failed.')).not.toBeInTheDocument();
+  });
+});

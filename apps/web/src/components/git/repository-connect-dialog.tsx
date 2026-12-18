@@ -43,6 +43,7 @@ import {
   describeOAuthStartFailure,
   describeOperationFailure,
   describeRemoteLookupFailure,
+  REMOTE_NOT_EMPTY_MESSAGE,
 } from './repository-error-messages';
 
 /** How often a queued initialize's status is re-read while it runs. */
@@ -312,13 +313,22 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
   // releases it. A check still running never disables the button: the submit waits for it instead,
   // so a click made right after typing is never lost. The OAuth route below sends no token, so it is
   // not held.
+  // Initializing publishes this project as a repository's first commit, so it needs an empty one:
+  // the lookup already lists the branches, and a remote that has any is said before the click, not
+  // after a queued operation fails.
+  const remoteNotEmpty = mode === 'initialize' && lookup.status === 'loaded' && lookup.branches.length > 0;
   const canSubmit =
-    trimmedRemoteUrl.length > 0 && form.token.length > 0 && !pending && !remoteLookupBlocksSubmit(lookup);
+    trimmedRemoteUrl.length > 0 &&
+    form.token.length > 0 &&
+    !pending &&
+    !remoteLookupBlocksSubmit(lookup) &&
+    !remoteNotEmpty;
   const lookupFailure = lookup.status === 'failed' ? describeRemoteLookupFailure(lookup.error, trimmedRemoteUrl) : null;
+  const lookupRefusal = remoteLookupBlocksSubmit(lookup) ? lookupFailure : null;
   const submitBlockedBy = describeBlockedSubmit(
     trimmedRemoteUrl,
     form.token,
-    remoteLookupBlocksSubmit(lookup) ? lookupFailure : null,
+    lookupRefusal ?? (remoteNotEmpty ? REMOTE_NOT_EMPTY_MESSAGE : null),
   );
   const canStartOAuth = mode === 'connect' && trimmedRemoteUrl.length > 0 && !pending;
   const oauthAvailableForProvider = mode === 'connect' && (oauthProviders?.includes(form.provider) ?? false);

@@ -155,6 +155,14 @@ export function describeFailedOperation(errorCode: string | null, fallback: stri
     : fallback;
 }
 
+/**
+ * Said when "Initialize & publish" names a repository that already has commits: initializing
+ * publishes this project as a repository's first commit, so it needs an empty one. Shown on the
+ * disabled button before submitting, and for an initialize the server refused for the same reason.
+ */
+export const REMOTE_NOT_EMPTY_MESSAGE =
+  'This repository already has commits, and Initialize & publish needs an empty one. Connect to it instead, or create an empty repository to publish this project to.';
+
 /** Said when the git service itself could not be reached. */
 const WORKER_UNAVAILABLE_MESSAGE = 'The git service is unavailable. Try again shortly.';
 
@@ -167,6 +175,7 @@ const OPERATION_FAILURE_MESSAGES: Record<string, string> = {
   remote_requires_https: HTTPS_NEEDED_MESSAGE,
   repository_has_reserved_names: RESERVED_NAMES_MESSAGE,
   repository_too_large: REPOSITORY_TOO_LARGE_MESSAGE,
+  remote_already_initialized: REMOTE_NOT_EMPTY_MESSAGE,
 };
 
 /** Said for a `FAILED` initialize whose error code carries no specific wording of its own. */
