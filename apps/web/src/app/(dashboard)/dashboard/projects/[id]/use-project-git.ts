@@ -378,8 +378,8 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   }, [handlePullSucceeded, clearPullMessage, clearSwitchMessage]);
   // Gated on the panel's own open state, exactly like `HistoryPanel` gates `useGitHistory`: mounted
   // here unconditionally, it must not fetch until the panel is actually shown — and it must reload
-  // on every re-open, since the editor usually mounts against a healthy repository (`getConflicts`
-  // 404s, the list settles empty) long before the pull that pauses on conflicts even starts.
+  // on every re-open, since the editor usually mounts against a healthy repository (nothing is
+  // paused, the list settles empty) long before the pull that pauses on conflicts even starts.
   const conflicts = useConflicts(projectId, handleConflictsResolved, {
     enabled: conflictPanelOpen,
     operationKind: activeKind,

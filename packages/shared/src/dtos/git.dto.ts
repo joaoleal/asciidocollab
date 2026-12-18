@@ -581,8 +581,25 @@ export interface ConflictSummaryDto {
   resolved: boolean;
 }
 
+/**
+ * The answer of `GET /git/conflicts`: a pull or branch switch paused on conflicts, with its files, or
+ * nothing paused. Having no conflicts is the normal state of a repository, so it is a `200` with
+ * `inProgress: false`, not a `404` a browser would log as an error.
+ */
+export type ConflictListDto = ConflictsInProgressDto | NoConflictsInProgressDto;
+
+/** A project with no operation paused on conflicts. */
+export interface NoConflictsInProgressDto {
+  /** Nothing is paused. */
+  inProgress: false;
+  /** Always empty, so a reader can take the files of either answer alike. */
+  files: [];
+}
+
 /** A project's currently conflicting files, for the conflict list panel. */
-export interface ConflictListDto {
+export interface ConflictsInProgressDto {
+  /** An operation is paused on these conflicts. */
+  inProgress: true;
   /** The awaiting operation these conflicts belong to. */
   operationId: string;
   /** Which operation paused (`PULL` or `BRANCH_SWITCH`), so its labels are right from the first render. */

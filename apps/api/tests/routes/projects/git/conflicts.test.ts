@@ -29,6 +29,7 @@ describe('toConflictListDto (pure helper)', () => {
       ],
     });
     expect(dto).toEqual({
+      inProgress: true,
       operationId: 'op-1',
       operationKind: 'BRANCH_SWITCH',
       targetBranch: 'feature',
@@ -158,6 +159,7 @@ describe('GET /projects/:projectId/git/conflicts', () => {
     expect(response.statusCode).toBe(200);
     // The kind of operation that paused rides along, so the panel words its labels right at once.
     expect(response.json()).toEqual({
+      inProgress: true,
       operationId: 'op-1',
       operationKind: 'BRANCH_SWITCH',
       targetBranch: 'feature',
@@ -180,7 +182,7 @@ describe('GET /projects/:projectId/git/conflicts', () => {
     await app.close();
   });
 
-  it('maps NoConflictInProgressError to 404', async () => {
+  it('answers 200 with nothing in progress when no operation is paused on conflicts, the normal state', async () => {
     const { build } = buildHarness({
       role: 'viewer',
       client: { listConflicts: jest.fn(async () => ({ ok: false, error: 'NoConflictInProgressError' })) },
@@ -189,8 +191,22 @@ describe('GET /projects/:projectId/git/conflicts', () => {
 
     const response = await getConflicts(app, PROJECT_ID);
 
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ inProgress: false, files: [] });
+
+    await app.close();
+  });
+
+  it('answers 404 for a project that does not exist', async () => {
+    const { build } = buildHarness({
+      role: 'viewer',
+      client: { listConflicts: jest.fn(async () => ({ ok: false, error: 'ProjectNotFoundError' })) },
+    });
+    const app = await build();
+
+    const response = await getConflicts(app, PROJECT_ID);
+
     expect(response.statusCode).toBe(404);
-    expect(response.json().error.code).toBe('no_conflict_in_progress');
 
     await app.close();
   });

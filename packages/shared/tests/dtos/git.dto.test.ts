@@ -250,6 +250,7 @@ describe('ConflictSummaryDto / ConflictListDto', () => {
 
   test('lists every conflicting file under its operation id and kind', () => {
     const list: ConflictListDto = {
+      inProgress: true,
       operationId: 'op-1',
       operationKind: 'BRANCH_SWITCH',
       targetBranch: 'feature',
@@ -261,6 +262,12 @@ describe('ConflictSummaryDto / ConflictListDto', () => {
     expect(list.files).toHaveLength(2);
     expect(list.files[1].isBinary).toBe(true);
     expect(list.operationKind).toBe('BRANCH_SWITCH');
+  });
+
+  test('says nothing is paused with an empty file list rather than a missing resource', () => {
+    const none: ConflictListDto = { inProgress: false, files: [] };
+    expect(none.files).toEqual([]);
+    expect('operationId' in none).toBe(false);
   });
 });
 

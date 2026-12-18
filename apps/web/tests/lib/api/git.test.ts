@@ -521,6 +521,7 @@ describe('checkoutBranch', () => {
 describe('getConflicts', () => {
   test('GETs the project-scoped conflicts endpoint', async () => {
     const body = {
+      inProgress: true,
       operationId: 'op1',
       files: [
         { path: 'a.adoc', isBinary: false, resolved: false },
@@ -537,8 +538,14 @@ describe('getConflicts', () => {
     expect(result).toEqual(body);
   });
 
-  test('surfaces a not-connected refusal for a project with no conflicts', async () => {
-    failOnce(404, { error: { code: 'NOT_FOUND', message: 'No conflicts awaiting resolution' } });
+  test('reads a project with nothing paused as an answer, not a refusal', async () => {
+    okOnce({ inProgress: false, files: [] });
+
+    await expect(getConflicts('proj1')).resolves.toEqual({ inProgress: false, files: [] });
+  });
+
+  test('surfaces a refusal for a project that is not there', async () => {
+    failOnce(404, { error: { code: 'NOT_FOUND', message: 'Project not found' } });
 
     await expect(getConflicts('proj1')).rejects.toMatchObject({
       status: 404,

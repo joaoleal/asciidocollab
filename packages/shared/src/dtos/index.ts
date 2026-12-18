@@ -84,6 +84,8 @@ export type {
   ConflictResolution,
   ConflictSummaryDto,
   ConflictListDto,
+  ConflictsInProgressDto,
+  NoConflictsInProgressDto,
   ConflictStagesDto,
   GitOperationKind,
   GitOperationState,

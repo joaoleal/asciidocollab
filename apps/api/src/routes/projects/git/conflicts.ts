@@ -5,14 +5,28 @@ import {
   type GitWorkerConflictListData,
   type GitWorkerConflictStagesData,
 } from '@asciidocollab/infrastructure';
-import { isConflictResolution, type ConflictListDto, type ConflictStagesDto } from '@asciidocollab/shared';
+import {
+  isConflictResolution,
+  type ConflictListDto,
+  type ConflictsInProgressDto,
+  type ConflictStagesDto,
+} from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { requireProjectMembership, requireEditorRole } from '../../../lib/git-write-lock';
 import { sendGitErrorResponse, sendGitWorkerUnavailableResponse } from '../../../lib/git-error-response';
 
-/** Maps the sync-RPC's conflict-list payload straight to the wire `ConflictListDto` (same shape). */
-export function toConflictListDto(data: GitWorkerConflictListData): ConflictListDto {
+/** The worker's refusal when no operation is paused on conflicts: the normal state, not an error. */
+const NO_CONFLICT_IN_PROGRESS = 'NoConflictInProgressError';
+
+/**
+ * Maps the sync-RPC's conflict-list payload to the wire answer for an operation paused on conflicts.
+ *
+ * @param data - The worker's conflict list.
+ * @returns The same list, marked as in progress.
+ */
+export function toConflictListDto(data: GitWorkerConflictListData): ConflictsInProgressDto {
   return {
+    inProgress: true,
     operationId: data.operationId,
     operationKind: data.operationKind,
     targetBranch: data.targetBranch,
@@ -46,7 +60,8 @@ export function validateConflictPath(path: string): string | null {
  * Registers the conflict-resolution read/write routes for a project's currently conflicted git
  * operation:
  *
- * - `GET /projects/:projectId/git/conflicts` — every conflicting file, for the conflict list panel.
+ * - `GET /projects/:projectId/git/conflicts` — every conflicting file, for the conflict list panel;
+ *   `200 { inProgress: false, files: [] }` when nothing is paused, which is the normal state.
  * - `GET /projects/:projectId/git/conflicts/stages?path=` — one file's three-way (base/ours/theirs)
  *   stages, for the merge view.
  * - `POST /projects/:projectId/git/conflicts/resolve` — records one file's chosen resolution
@@ -99,10 +114,15 @@ export async function gitConflictsRoutes(app: FastifyInstance): Promise<void> {
       }
 
       if (!result.ok) {
+        if (result.error === NO_CONFLICT_IN_PROGRESS) {
+          const none: ConflictListDto = { inProgress: false, files: [] };
+          return reply.status(200).send(none);
+        }
         return sendGitErrorResponse(reply, result.error, result.path);
       }
 
-      return reply.status(200).send(toConflictListDto(result.data));
+      const list: ConflictListDto = toConflictListDto(result.data);
+      return reply.status(200).send(list);
     },
   );
 

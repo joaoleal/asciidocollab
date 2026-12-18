@@ -351,8 +351,12 @@ export function isGitOperationTerminal(state: GitOperationStatusDto['state']): b
 /**
  * Reads the project's currently conflicting files, for the conflict resolution panel — the awaiting
  * operation's `operationId` plus one summary per conflicting file (path, whether it's binary, and
- * whether it has already been resolved). A project with no conflicts awaiting resolution refuses
- * with `404`; see {@link useConflicts} for how that resolves to "not in conflict" rather than an error.
+ * whether it has already been resolved). A project with nothing paused on conflicts, the normal
+ * state, answers `inProgress: false` with no files.
+ *
+ * @param projectId - The project whose conflicts to read.
+ * @returns The paused operation and its files, or that nothing is paused.
+ * @throws {ApiError} When the API refuses the read, for example `404` for a project that is not there.
  */
 export async function getConflicts(projectId: string): Promise<ConflictListDto> {
   return apiRequest(`/api/projects/${projectId}/git/conflicts`);

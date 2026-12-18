@@ -27,6 +27,7 @@ const mockUndoPull = undoPull as jest.MockedFunction<typeof undoPull>;
 const mockGetGitOperation = getGitOperation as jest.MockedFunction<typeof getGitOperation>;
 
 const LIST: ConflictListDto = {
+  inProgress: true,
   operationId: 'op1',
   operationKind: 'PULL',
   targetBranch: null,
@@ -60,7 +61,33 @@ describe('useConflicts loading', () => {
     expect(result.current.allResolved).toBe(false);
   });
 
-  it('resolves to not-in-conflict (not an error) on a 404', async () => {
+  it('resolves to not-in-conflict (not an error) when nothing is paused on conflicts', async () => {
+    mockGetConflicts.mockResolvedValue({ inProgress: false, files: [] });
+    const { result } = renderHook(() => useConflicts('proj1', jest.fn()));
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.files).toEqual([]);
+    expect(result.current.operationId).toBeNull();
+    expect(result.current.operationKind).toBeNull();
+    expect(result.current.error).toBeNull();
+  });
+
+  it('clears the list without an error when a re-read finds nothing paused any more', async () => {
+    mockGetConflicts.mockResolvedValueOnce(LIST).mockResolvedValueOnce({ inProgress: false, files: [] });
+    const { result } = renderHook(() => useConflicts('proj1', jest.fn()));
+    await waitFor(() => expect(result.current.files).toEqual(LIST.files));
+
+    await act(async () => {
+      await result.current.refetch();
+    });
+
+    expect(result.current.files).toEqual([]);
+    expect(result.current.operationId).toBeNull();
+    expect(result.current.error).toBeNull();
+  });
+
+  it('resolves to not-in-conflict (not an error) on a 404 for a project that is not there', async () => {
     mockGetConflicts.mockRejectedValue(new ApiError(404, 'NOT_FOUND', 'no conflicts'));
     const { result } = renderHook(() => useConflicts('proj1', jest.fn()));
 
@@ -121,6 +148,7 @@ describe('useConflicts loading', () => {
     });
 
     const NEWER: ConflictListDto = {
+      inProgress: true,
       operationId: 'op2',
       operationKind: 'PULL',
       targetBranch: null,
@@ -248,6 +276,7 @@ describe('useConflicts enabled gating', () => {
     rerender({ open: false });
 
     const NEWER: ConflictListDto = {
+      inProgress: true,
       operationId: 'op2',
       operationKind: 'PULL',
       targetBranch: null,
@@ -279,6 +308,7 @@ describe('useConflicts resolve', () => {
 
     mockResolveConflict.mockResolvedValue({ resolved: true });
     mockGetConflicts.mockResolvedValueOnce({
+      inProgress: true,
       operationId: 'op1',
       operationKind: 'PULL',
       targetBranch: null,
@@ -296,6 +326,7 @@ describe('useConflicts resolve', () => {
     expect(result.current.allResolved).toBe(false);
 
     mockGetConflicts.mockResolvedValueOnce({
+      inProgress: true,
       operationId: 'op1',
       operationKind: 'PULL',
       targetBranch: null,
@@ -336,7 +367,7 @@ const file = (path: string, resolved: boolean) => ({ path, isBinary: false, reso
 
 describe('useConflicts complete', () => {
   it('polls the queued operation to SUCCEEDED, then refetches and fires onResolvedAndCleared', async () => {
-    mockGetConflicts.mockResolvedValue({ operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
+    mockGetConflicts.mockResolvedValue({ inProgress: true, operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
     const onResolvedAndCleared = jest.fn();
     const { result } = renderHook(() => useConflicts('proj1', onResolvedAndCleared));
     await waitFor(() => expect(result.current.loading).toBe(false));
@@ -365,7 +396,7 @@ describe('useConflicts complete', () => {
   });
 
   it('SUCCEEDED with a dropped-change drift summary shows a neutral recovery message', async () => {
-    mockGetConflicts.mockResolvedValue({ operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
+    mockGetConflicts.mockResolvedValue({ inProgress: true, operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
     const onResolvedAndCleared = jest.fn();
     const { result } = renderHook(() => useConflicts('proj1', onResolvedAndCleared));
     await waitFor(() => expect(result.current.loading).toBe(false));
@@ -403,7 +434,7 @@ describe('useConflicts complete', () => {
   });
 
   it('SUCCEEDED with no drift summary sets no message', async () => {
-    mockGetConflicts.mockResolvedValue({ operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
+    mockGetConflicts.mockResolvedValue({ inProgress: true, operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
     const onResolvedAndCleared = jest.fn();
     const { result } = renderHook(() => useConflicts('proj1', onResolvedAndCleared));
     await waitFor(() => expect(result.current.loading).toBe(false));
@@ -432,7 +463,7 @@ describe('useConflicts complete', () => {
   });
 
   it('shows which files need another decision when completing found them changed, and says so until one is resolved', async () => {
-    const list = { operationId: 'op1', operationKind: 'PULL' as const, targetBranch: null };
+    const list = { inProgress: true, operationId: 'op1', operationKind: 'PULL' as const, targetBranch: null };
     mockGetConflicts.mockResolvedValue({ ...list, files: [file('a.adoc', true), file('b.adoc', true)] });
     const { result } = renderHook(() => useConflicts('proj1', jest.fn()));
     await waitFor(() => expect(result.current.allResolved).toBe(true));
@@ -456,7 +487,7 @@ describe('useConflicts complete', () => {
   });
 
   it('an older poll tick resolving after a newer tick does not incorrectly settle complete()', async () => {
-    mockGetConflicts.mockResolvedValue({ operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
+    mockGetConflicts.mockResolvedValue({ inProgress: true, operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
     const onResolvedAndCleared = jest.fn();
     const { result } = renderHook(() => useConflicts('proj1', onResolvedAndCleared));
     await waitFor(() => expect(result.current.loading).toBe(false));
@@ -519,7 +550,7 @@ describe('useConflicts complete', () => {
   });
 
   it('maps a 409 unresolved_conflicts refusal to an error message', async () => {
-    mockGetConflicts.mockResolvedValue({ operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
+    mockGetConflicts.mockResolvedValue({ inProgress: true, operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
     const { result } = renderHook(() => useConflicts('proj1', jest.fn()));
     await waitFor(() => expect(result.current.loading).toBe(false));
 
@@ -541,7 +572,7 @@ describe('useConflicts complete', () => {
 
 describe('useConflicts undo', () => {
   it('polls the queued operation to SUCCEEDED, then refetches and fires onResolvedAndCleared', async () => {
-    mockGetConflicts.mockResolvedValue({ operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
+    mockGetConflicts.mockResolvedValue({ inProgress: true, operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
     const onResolvedAndCleared = jest.fn();
     const { result } = renderHook(() => useConflicts('proj1', onResolvedAndCleared));
     await waitFor(() => expect(result.current.loading).toBe(false));
@@ -572,7 +603,7 @@ describe('useConflicts undo', () => {
   });
 
   it('maps a 409 nothing_to_undo refusal to an error message', async () => {
-    mockGetConflicts.mockResolvedValue({ operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
+    mockGetConflicts.mockResolvedValue({ inProgress: true, operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
     const { result } = renderHook(() =>
       useConflicts('proj1', jest.fn(), { operationKind: 'PULL', branch: 'main' }),
     );
@@ -594,7 +625,7 @@ describe('useConflicts undo', () => {
   });
 
   it('an op ending ABORTED (undo-pull Case A) is a success — panel cleared, refetch called, no error toast', async () => {
-    mockGetConflicts.mockResolvedValue({ operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
+    mockGetConflicts.mockResolvedValue({ inProgress: true, operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
     const onResolvedAndCleared = jest.fn();
     const { result } = renderHook(() => useConflicts('proj1', onResolvedAndCleared));
     await waitFor(() => expect(result.current.loading).toBe(false));
@@ -632,7 +663,7 @@ describe('useConflicts undo', () => {
   });
 
   it('SUCCEEDED with no drift summary sets no message (no recovery-handle noise)', async () => {
-    mockGetConflicts.mockResolvedValue({ operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
+    mockGetConflicts.mockResolvedValue({ inProgress: true, operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
     const onResolvedAndCleared = jest.fn();
     const { result } = renderHook(() => useConflicts('proj1', onResolvedAndCleared));
     await waitFor(() => expect(result.current.loading).toBe(false));
@@ -663,7 +694,7 @@ describe('useConflicts undo', () => {
 
 describe('useConflicts operation wording', () => {
   it('names a paused branch switch, not a pull, when a refusal has no more specific wording', async () => {
-    mockGetConflicts.mockResolvedValue({ operationId: 'op1', operationKind: 'BRANCH_SWITCH', targetBranch: null, files: [] });
+    mockGetConflicts.mockResolvedValue({ inProgress: true, operationId: 'op1', operationKind: 'BRANCH_SWITCH', targetBranch: null, files: [] });
     const { result } = renderHook(() =>
       useConflicts('proj1', jest.fn(), { operationKind: 'BRANCH_SWITCH', branch: 'feature' }),
     );
@@ -690,6 +721,7 @@ describe('useConflicts operation wording', () => {
 describe('useConflicts wording from the conflict list itself', () => {
   it('words a paused branch switch as one on the render its files first appear in, with no activity read', async () => {
     mockGetConflicts.mockResolvedValue({
+      inProgress: true,
       operationId: 'op1',
       operationKind: 'BRANCH_SWITCH',
       targetBranch: 'feature',
@@ -711,7 +743,7 @@ describe('useConflicts wording from the conflict list itself', () => {
   });
 
   it('prefers the list’s operation over the caller’s earlier guess', async () => {
-    mockGetConflicts.mockResolvedValue({ operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
+    mockGetConflicts.mockResolvedValue({ inProgress: true, operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
     const { result } = renderHook(() => useConflicts('proj1', jest.fn(), { operationKind: 'BRANCH_SWITCH', branch: 'main' }));
 
     expect(result.current.labels.undoAction).toBe('Undo switch');
@@ -732,7 +764,7 @@ describe('useConflicts wording from the conflict list itself', () => {
 
 describe('useConflicts pendingAction hygiene', () => {
   it('does not leak a settled round’s wording into the next round’s drift message', async () => {
-    mockGetConflicts.mockResolvedValue({ operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
+    mockGetConflicts.mockResolvedValue({ inProgress: true, operationId: 'op1', operationKind: 'PULL', targetBranch: null, files: [] });
     const onResolvedAndCleared = jest.fn();
     const { result } = renderHook(() => useConflicts('proj1', onResolvedAndCleared));
     await waitFor(() => expect(result.current.loading).toBe(false));

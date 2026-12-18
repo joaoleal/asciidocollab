@@ -2,7 +2,8 @@
 
 /**
  * Orchestrates the editor's conflict-resolution panel: loads the project's currently conflicting
- * files (404 → not in conflict, not an error — same not-connected convention as `useBehindAhead`),
+ * files (an answer with `inProgress: false` → not in conflict, the normal state; a 404, which a
+ * project that is not there answers, reads the same — same not-connected convention as `useBehindAhead`),
  * resolves one file at a time and refetches the list, and completes or undoes the paused pull —
  * mirroring `usePull`'s own-operation polling exactly, since `completePull`/`undoPull` return an
  * `{operationId}` for correlation even though the underlying work runs synchronously server-side.
@@ -26,7 +27,10 @@ import { isGitOperationKind, type ConflictResolution, type ConflictSummaryDto, t
 /** How often a queued complete/undo operation's status is re-read while it is queued or running. */
 const POLL_INTERVAL_MS = 1500;
 
-/** ApiError status codes that mean "this project has no conflicts awaiting resolution" — not a failure. */
+/**
+ * ApiError status codes read as "nothing awaiting resolution" — not a failure. The list itself answers
+ * a project with nothing paused with `inProgress: false`; a 404 now means the project is not there.
+ */
 const NOT_CONNECTED_STATUSES: ReadonlySet<number> = new Set([404]);
 
 /** A complete/undo attempt's settled, non-success outcome to show the user. */
@@ -51,7 +55,7 @@ export interface UseConflictsOptions {
    * Whether to actually fetch. Defaults to `true`. The editor layout mounts this hook
    * unconditionally, long before any pull has paused, so the panel passes its own `open` state here:
    * the list then loads when the panel is SHOWN — and reloads on every re-open — rather than once at
-   * mount, when a healthy repository's `getConflicts` 404s and settles the list to empty for good.
+   * mount, when a healthy repository has nothing paused and the list settles to empty for good.
    * Same convention (and same reason) as `useGitHistory`'s `enabled`.
    */
   enabled?: boolean;
@@ -81,8 +85,8 @@ export interface UseConflicts {
   /** True while the conflict list is loading. */
   loading: boolean;
   /**
-   * A genuinely unexpected load failure. A project with no conflicts awaiting resolution (404) is
-   * NOT an error — it simply resolves to an empty file list — so this stays null in that case.
+   * A genuinely unexpected load failure. A project with no conflicts awaiting resolution is NOT an
+   * error — it simply resolves to an empty file list — so this stays null in that case.
    */
   error: string | null;
   /** Whether every conflicting file has been resolved (false when there are no files at all). */
@@ -169,6 +173,14 @@ export function useConflicts(
       try {
         const result = await getConflicts(projectId);
         if (!isCurrent()) return;
+        if (result.inProgress !== true) {
+          // Nothing paused on conflicts: the normal state, and the panel simply has nothing to show.
+          setOperationId(null);
+          setOperationKind(null);
+          setTargetBranch(null);
+          setFiles([]);
+          return;
+        }
         // Defensive against a malformed/mismatched response body (e.g. in a test harness whose fetch
         // stub answers every endpoint the same way): an unexpected shape resolves to "nothing loaded"
         // rather than crashing the panel's render — same convention as `useBranches`.
