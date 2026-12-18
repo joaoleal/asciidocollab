@@ -16,8 +16,9 @@ export interface GitProviderSelection {
   /** The provider currently selected; while {@link GitProviderSelection.providerUnchosen}, only a fallback. */
   provider: GitProvider;
   /**
-   * True while the typed URL is on a self-hosted server and the user has not said which provider
-   * runs it: the provider select then shows no choice, and nothing may be looked up or submitted.
+   * True until a typed URL names its provider or the user picks one, and again whenever the URL moves
+   * to a self-hosted server the user has not named: the provider select then shows no choice, and
+   * nothing may be looked up or submitted.
    */
   providerUnchosen: boolean;
   /**
@@ -45,7 +46,7 @@ export interface GitProviderSelection {
 }
 
 /**
- * Holds a git form's provider selection, starting on GitHub. A pasted `bitbucket.org` URL selects
+ * Holds a git form's provider selection, starting with none chosen (GitHub stands in until then). A pasted `bitbucket.org` URL selects
  * Bitbucket Cloud and a `/scm/` URL on another host selects Bitbucket Data Center, until the user
  * picks a provider — an explicit choice always wins over a guess. A URL on any other self-hosted
  * server selects nothing: the user must pick, since a GitLab and a GitHub Enterprise Server cannot be
@@ -61,7 +62,9 @@ export function useGitProviderSelection(availability: GitProviderAvailabilityMap
     tokenKind: defaultTokenKind('github'),
   }));
   const [chosenExplicitly, setChosenExplicitly] = useState(false);
-  const [awaitingChoice, setAwaitingChoice] = useState(false);
+  // Nothing is selected until a URL names its provider or the user picks one: a preselected
+  // provider could not be picked again, so a user could never confirm it for a self-hosted server.
+  const [awaitingChoice, setAwaitingChoice] = useState(true);
 
   const select = useCallback((next: GitProvider) => {
     setSelection((current) => (current.provider === next ? current : { provider: next, tokenKind: defaultTokenKind(next) }));
@@ -84,7 +87,8 @@ export function useGitProviderSelection(availability: GitProviderAvailabilityMap
       if (chosenExplicitly) return;
       const detected = detectGitProviderFromRemoteUrl(remoteUrl);
       if (detected === null) {
-        setAwaitingChoice(remoteNeedsProviderChoice(remoteUrl));
+        // Text that is no remote URL yet leaves the selection as it was.
+        if (remoteNeedsProviderChoice(remoteUrl)) setAwaitingChoice(true);
         return;
       }
       // A recognized server this one has turned off is still self-hosted: the user picks another.

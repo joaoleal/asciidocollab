@@ -80,9 +80,9 @@ afterEach(() => {
 });
 
 describe('ImportRepositoryDialog form', () => {
-  test('defaults to GitHub selected among the four providers', () => {
+  test('starts with none of the four providers chosen, until a URL names one or the user picks one', () => {
     renderDialog();
-    expect(providerSelect()).toHaveTextContent(/^GitHub$/);
+    expect(providerSelect()).toHaveTextContent(/^Choose the provider$/);
     expect(openOptions(providerSelect()).map((option) => option.textContent)).toEqual([
       'GitHub',
       'GitLab',

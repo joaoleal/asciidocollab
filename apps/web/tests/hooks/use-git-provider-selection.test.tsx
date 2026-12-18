@@ -2,9 +2,21 @@ import { act, renderHook } from '@testing-library/react';
 import { useGitProviderSelection } from '@/hooks/use-git-provider-selection';
 
 describe('useGitProviderSelection', () => {
-  it('starts on GitHub', () => {
+  it('starts with no provider chosen, GitHub standing in, so picking GitHub is a real choice', () => {
     const { result } = renderHook(() => useGitProviderSelection());
     expect(result.current.provider).toBe('github');
+    expect(result.current.providerUnchosen).toBe(true);
+
+    act(() => result.current.chooseProvider('github'));
+    expect(result.current.providerUnchosen).toBe(false);
+  });
+
+  it('counts a provider a URL names as chosen, and keeps it while the URL is still being edited', () => {
+    const { result } = renderHook(() => useGitProviderSelection());
+    act(() => result.current.noteRemoteUrl('https://github.com/acme/handbook.git'));
+    expect(result.current.providerUnchosen).toBe(false);
+    act(() => result.current.noteRemoteUrl(''));
+    expect(result.current.providerUnchosen).toBe(false);
   });
 
   it('follows a pasted URL while the user has not picked a provider', () => {

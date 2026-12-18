@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, cleanupProject } from './helpers/test-project';
 import { openFileInEditor, typeInEditor } from './helpers/review';
-import { createFileViaUi, createProjectViaUi, initializeViaUi, requireEmptyRemote } from './helpers/git';
+import { createFileViaUi, createProjectViaUi, initializeViaUi, requireEmptyRemote, selectProviderInDialog } from './helpers/git';
 
 // The full round trip (the second test below) requires a real, reachable, WRITABLE test git remote
 // (GIT_E2E_REMOTE_URL / GIT_E2E_REMOTE_TOKEN / optionally GIT_E2E_REMOTE_PROVIDER — see
@@ -45,6 +45,11 @@ test.describe('Git initialize — turning an existing project\'s files into a br
     await expect(connectButton).toBeDisabled();
 
     await connectDialog.getByLabel('Access token').fill('a-placeholder-token');
+    // A self-hosted server's URL does not say which provider runs it: the form waits for a choice.
+    await expect(connectDialog.getByRole('combobox', { name: 'Provider', exact: true })).toHaveText('Choose the provider');
+    await expect(connectButton).toBeDisabled();
+
+    await selectProviderInDialog(connectDialog, 'gitlab');
     await expect(connectButton).toBeEnabled();
 
     // Leave without submitting — this test only checks the form's own gating, not a real connect.

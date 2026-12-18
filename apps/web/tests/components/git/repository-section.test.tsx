@@ -311,6 +311,8 @@ describe('RepositorySection — guided OAuth connect', () => {
   test('the OAuth button is hidden while no provider has guided connect available', async () => {
     renderSection();
     fireEvent.click(screen.getByRole('button', { name: /connect to a remote/i }));
+    // The guided connect is for a provider the user has chosen, or a URL has named.
+    pickOption(screen.getByRole('combobox', { name: 'Provider' }), 'GitHub');
     await waitFor(() => expect(mockGetOAuthProviders).toHaveBeenCalled());
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: /connect with github/i })).not.toBeInTheDocument(),
@@ -321,6 +323,8 @@ describe('RepositorySection — guided OAuth connect', () => {
     mockGetOAuthProviders.mockResolvedValue({ providers: ['github'] });
     renderSection();
     fireEvent.click(screen.getByRole('button', { name: /connect to a remote/i }));
+    // The guided connect is for a provider the user has chosen, or a URL has named.
+    pickOption(screen.getByRole('combobox', { name: 'Provider' }), 'GitHub');
 
     expect(await screen.findByRole('button', { name: /connect with github/i })).toBeInTheDocument();
   });
@@ -329,6 +333,8 @@ describe('RepositorySection — guided OAuth connect', () => {
     mockGetOAuthProviders.mockResolvedValue({ providers: ['github'] });
     renderSection();
     fireEvent.click(screen.getByRole('button', { name: /connect to a remote/i }));
+    // The guided connect is for a provider the user has chosen, or a URL has named.
+    pickOption(screen.getByRole('combobox', { name: 'Provider' }), 'GitHub');
     await screen.findByRole('button', { name: /connect with github/i });
 
     pickOption(screen.getByRole('combobox', { name: 'Provider' }), 'GitLab');
@@ -340,6 +346,8 @@ describe('RepositorySection — guided OAuth connect', () => {
     mockGetOAuthProviders.mockResolvedValue({ providers: ['github'] });
     renderSection();
     fireEvent.click(screen.getByRole('button', { name: /connect to a remote/i }));
+    // The guided connect is for a provider the user has chosen, or a URL has named.
+    pickOption(screen.getByRole('combobox', { name: 'Provider' }), 'GitHub');
     const oauthButton = await screen.findByRole('button', { name: /connect with github/i });
     expect(oauthButton).toBeDisabled();
 
@@ -353,6 +361,8 @@ describe('RepositorySection — guided OAuth connect', () => {
     mockGetOAuthProviders.mockResolvedValue({ providers: ['github'] });
     renderSection();
     fireEvent.click(screen.getByRole('button', { name: /connect to a remote/i }));
+    // The guided connect is for a provider the user has chosen, or a URL has named.
+    pickOption(screen.getByRole('combobox', { name: 'Provider' }), 'GitHub');
     const oauthButton = await screen.findByRole('button', { name: /connect with github/i });
     fireEvent.change(screen.getByLabelText(/remote url/i), {
       target: { value: 'https://github.com/acme/handbook.git' },
@@ -377,6 +387,8 @@ describe('RepositorySection — guided OAuth connect', () => {
     mockStartGitOAuth.mockRejectedValueOnce(new ApiError(403, 'insufficient_role', 'nope'));
     renderSection();
     fireEvent.click(screen.getByRole('button', { name: /connect to a remote/i }));
+    // The guided connect is for a provider the user has chosen, or a URL has named.
+    pickOption(screen.getByRole('combobox', { name: 'Provider' }), 'GitHub');
     const oauthButton = await screen.findByRole('button', { name: /connect with github/i });
     fireEvent.change(screen.getByLabelText(/remote url/i), {
       target: { value: 'https://github.com/acme/handbook.git' },
@@ -392,6 +404,8 @@ describe('RepositorySection — guided OAuth connect', () => {
     mockGetOAuthProviders.mockResolvedValue({ providers: ['github'] });
     renderSection();
     fireEvent.click(screen.getByRole('button', { name: /connect to a remote/i }));
+    // The guided connect is for a provider the user has chosen, or a URL has named.
+    pickOption(screen.getByRole('combobox', { name: 'Provider' }), 'GitHub');
     await screen.findByRole('button', { name: /connect with github/i });
     fillValidForm();
 

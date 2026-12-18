@@ -279,8 +279,8 @@ describe('ConnectOrInitializeDialog requests that settle after dismissal', () =>
     const pending = deferred();
     mockStartGitOAuth.mockReturnValue(pending.promise);
     const { unmount } = renderDialog();
-    const guided = await screen.findByRole('button', { name: /connect with github/i });
     fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: REMOTE_URL } });
+    const guided = await screen.findByRole('button', { name: /connect with github/i });
     fireEvent.click(guided);
     await waitFor(() => expect(mockStartGitOAuth).toHaveBeenCalled());
 
@@ -297,8 +297,8 @@ describe('ConnectOrInitializeDialog requests that settle after dismissal', () =>
     const pending = deferred();
     mockStartGitOAuth.mockReturnValue(pending.promise);
     const { unmount } = renderDialog();
-    const guided = await screen.findByRole('button', { name: /connect with github/i });
     fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: REMOTE_URL } });
+    const guided = await screen.findByRole('button', { name: /connect with github/i });
     fireEvent.click(guided);
     await waitFor(() => expect(mockStartGitOAuth).toHaveBeenCalled());
 
