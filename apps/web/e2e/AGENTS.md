@@ -10,7 +10,7 @@ capturing, emptying a stack) is a `*.tool.ts`, run by its `tool:*` script.
 
 **One account, three workers — editor preferences are shared state.** Every spec signs in as the same
 test administrator (`ensureTestUser`), so the preferences the API stores on that account
-(`scrollSyncEnabled`, `softWrap`, `previewStyle`) are visible to every other spec: a fresh browser
+(`scrollSyncEnabled`, `softWrap`, `previewStyle`, `spellcheckEnabled`) are visible to every other spec: a fresh browser
 context does not isolate them, because the panel reads them back from the server at mount. Three
 things keep that honest, and the third is the one that actually removes the race:
 

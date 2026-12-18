@@ -71,6 +71,7 @@ const PREFERENCE_SPECS = [
   '**/preview-no-horizontal-overflow.spec.ts',
   '**/preview-morph-preservation.spec.ts',
   '**/editor-line-wrap.spec.ts',
+  '**/git-gitignore.spec.ts',
 ];
 
 // The preview TIMING specs, for the same reason and in their own project below: they measure how

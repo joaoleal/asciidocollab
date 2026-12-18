@@ -1228,23 +1228,15 @@ test('G11 rotating the token verifies it first; disconnect', async ({ setup, rec
   await demo.say('This project has no .gitignore yet, so the button creates one at the root and opens it.', 4000);
   await demo.click(openGitignore);
   await expect(page.getByTestId('tree-node-.gitignore')).toBeVisible({ timeout: 30_000 });
-  const gitignoreEditor = page.locator('.asciidoc-editor');
-  const readOnlyBanner = page.getByText('This file is shown read-only');
-  await expect(gitignoreEditor.and(page.locator('[data-collab-state="synced"]')).or(readOnlyBanner)).toBeVisible({
-    timeout: 30_000,
-  });
-  if (await readOnlyBanner.isVisible()) {
-    await demo.point(readOnlyBanner, 1500);
-    await demo.say('It opens read-only: the .gitignore cannot be edited here.', 4500);
-  } else {
-    await demo.point(page.getByTestId('tree-node-.gitignore'), 1000);
-    await demo.say('It is open in the editor like any other file. Type the patterns straight in.', 3500);
-    await demo.click(page.locator('.cm-editor .cm-content'));
-    await demo.typeHere('build/\n*.pdf\n', 60);
-    await expect(page.getByRole('button', { name: 'Commit', exact: true })).toBeEnabled({ timeout: 30_000 });
-    await demo.point(page.getByRole('button', { name: 'Commit', exact: true }), 1200);
-    await demo.say('Git sees the new .gitignore as a change, committed like any other.', 3500);
-  }
+  // Every text file is an editable document, so the .gitignore opens for typing like any other file.
+  await expect(page.locator('.asciidoc-editor[data-collab-state="synced"]')).toBeVisible({ timeout: 30_000 });
+  await demo.point(page.getByTestId('tree-node-.gitignore'), 1000);
+  await demo.say('It is open in the editor like any other file. Type the patterns straight in.', 3500);
+  await demo.click(page.locator('.cm-editor .cm-content'));
+  await demo.typeHere('build/\n*.pdf\n', 60);
+  await expect(page.getByRole('button', { name: 'Commit', exact: true })).toBeEnabled({ timeout: 30_000 });
+  await demo.point(page.getByRole('button', { name: 'Commit', exact: true }), 1200);
+  await demo.say('Git sees the new .gitignore as a change, committed like any other.', 3500);
   await page.goto(`/dashboard/projects/${projectId}/settings?section=repository`);
   await expect(page.getByRole('button', { name: 'Disconnect' })).toBeVisible({ timeout: 30_000 });
   await demo.say('Back in the Repository section: now replace the stored token.', 2500);

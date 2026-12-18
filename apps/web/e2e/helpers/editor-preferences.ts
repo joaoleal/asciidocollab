@@ -29,6 +29,8 @@ export interface SharedEditorPreferences {
   softWrap?: boolean;
   /** Which stylesheet the rendered preview is presented in. */
   previewStyle?: 'asciidocollab' | 'asciidoctor' | 'print';
+  /** When true, prose is checked for misspellings as it is typed. */
+  spellcheckEnabled?: boolean;
 }
 
 /**
@@ -41,6 +43,7 @@ export const EDITOR_PREFERENCE_DEFAULTS: Required<SharedEditorPreferences> = {
   scrollSyncEnabled: false,
   softWrap: true,
   previewStyle: 'print',
+  spellcheckEnabled: true,
 };
 
 /**
