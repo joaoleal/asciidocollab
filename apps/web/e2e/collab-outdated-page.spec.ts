@@ -134,13 +134,17 @@ test.describe('A page loaded before the collaboration server was updated', () =>
     await page.getByRole('button', { name: 'Copy text' }).click();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Typed during the update.');
 
-    // Leaving still asks first, while the typed text exists nowhere else.
-    const question = page.waitForEvent('dialog');
+    // Leaving still asks first, while this page holds text the server never got. The question blocks
+    // the page until it is answered, the click that raised it included, so it is answered as it comes.
+    const asked = new Promise<string>((resolve) => {
+      page.once('dialog', (dialog) => {
+        server.reloadedPage();
+        resolve(dialog.type());
+        void dialog.accept();
+      });
+    });
     await page.getByRole('button', { name: 'Reload page' }).click();
-    const dialog = await question;
-    expect(dialog.type()).toBe('beforeunload');
-    server.reloadedPage();
-    await dialog.accept();
+    expect(await asked).toBe('beforeunload');
 
     await openFileInEditor(page, projectId, 'typed.adoc');
     await expect(editor).toHaveAttribute('contenteditable', 'true', { timeout: 15_000 });
