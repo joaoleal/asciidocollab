@@ -69,6 +69,11 @@ describe('resolveIncludeTarget', () => {
     const result = resolveIncludeTarget('book/main.adoc', '{partsdir}/intro.adoc', attributes({ partsdir: 'shared' }));
     expect(result.ok && result.path).toBe('book/shared/intro.adoc');
   });
+
+  it('names no file for a target Asciidoctor reads as a URL, and the file when it is written from the folder', () => {
+    expect(resolveIncludeTarget('book/main.adoc', 'ch:one.adoc', new Map())).toEqual({ ok: false, reason: 'remote' });
+    expect(resolveIncludeTarget('book/main.adoc', './ch:one.adoc', new Map())).toEqual({ ok: true, path: 'book/ch:one.adoc' });
+  });
 });
 
 describe('resolveImageTarget / imagesDirectory', () => {
@@ -94,6 +99,22 @@ describe('resolveImageTarget / imagesDirectory', () => {
     expect(resolveImageTarget('logo.png', attributes({ imagesdir: '../assets' })).ok).toBe(false);
   });
 
+  it.each([
+    ['fig:1.png', {}],
+    ['fig:1.png', { imagesdir: 'imgs' }],
+    ['Note: x.png', { imagesdir: 'imgs' }],
+    ['pic.png', { imagesdir: 'cdn:images' }],
+  ])('names no file for %s under %j, which Asciidoctor reads as a URL', (target, entries) => {
+    expect(resolveImageTarget(target, attributes(entries))).toEqual({ ok: false, reason: 'remote' });
+  });
+
+  it.each([
+    ['./fig:1.png', { imagesdir: 'imgs' }, 'imgs/fig:1.png'],
+    ['a:1.png', { imagesdir: 'imgs' }, 'imgs/a:1.png'],
+  ])('resolves %s under %j as the path Asciidoctor joins to imagesdir', (target, entries, path) => {
+    expect(resolveImageTarget(target, attributes(entries))).toEqual({ ok: true, path });
+  });
+
   it('imagesDirectory is empty when unset and trailing-slash-free when set', () => {
     expect(imagesDirectory(new Map())).toBe('');
     expect(imagesDirectory(attributes({ imagesdir: 'assets/' }))).toBe('assets');
@@ -106,7 +127,7 @@ describe('literalImagePath', () => {
     expect(literalImagePath('./x/../{name}.png', attributes({ name: 'shot%5B1%5D' }))).toBe('shot%5B1%5D.png');
   });
 
-  it.each(['https://host/a.png', '/etc/a.png', '../a.png', '', '.'])('has no project path for %j', (target) => {
+  it.each(['https://host/a.png', '/etc/a.png', '../a.png', '', '.', 'fig:1.png'])('has no project path for %j', (target) => {
     expect(literalImagePath(target, attributes({}))).toBeNull();
   });
 });

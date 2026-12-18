@@ -445,6 +445,25 @@ describe('RenameFileUseCase — reference rewrite + main-file consistency', () =
     expect(book).toBe('= Book\n\ninclude::intro %5Bv2].adoc[]\n\nimage::intro %5Bv2].adoc[]\n');
   });
 
+  it('writes a new name that starts like a URI scheme from the current folder, so Asciidoctor reads a path', async () => {
+    const result = await buildUseCase().execute(actor, introId, 'ch:one "draft".adoc', project);
+
+    expect(result.success && result.value.referenceWarnings).toEqual([]);
+    const book = (await fileStore.read(project, FilePath.create('/book.adoc')))!.toString('utf8');
+    expect(book).toBe('= Book\n\ninclude::./ch:one "draft".adoc[]\n\nimage::./ch:one %22draft%22.adoc[]\n');
+  });
+
+  it('leaves an include Asciidoctor reads as a URL alone when a file of that name is renamed', async () => {
+    await fileStore.write(project, FilePath.create('/book.adoc'), Buffer.from('include::ch:one.adoc[]\n'));
+    await fileNodeRepo.save(new FileNode(introId, project, rootId, 'ch:one.adoc', FileNodeType.create('file'), FilePath.create('/ch:one.adoc')));
+
+    const result = await buildUseCase().execute(actor, introId, 'chapter.adoc', project);
+
+    expect(result.success).toBe(true);
+    const book = (await fileStore.read(project, FilePath.create('/book.adoc')))!.toString('utf8');
+    expect(book).toBe('include::ch:one.adoc[]\n');
+  });
+
   it('keeps the main-file configuration when the main file is renamed to another .adoc', async () => {
     projectEntity.setMainFile(introId);
     await projectRepo.save(projectEntity);

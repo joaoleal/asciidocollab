@@ -59,6 +59,13 @@ describe('assembleIncludes shared primitive', () => {
     expect(result.content).toContain('Unresolved directive');
   });
 
+  it('includes no file for a target Asciidoctor reads as a URL, and the file itself from the current folder', () => {
+    const files = { 'main.adoc': 'include::ch:one.adoc[]\ninclude::./ch:one.adoc[]', 'ch:one.adoc': 'Chapter one' };
+    const result = assembleIncludes('main.adoc', deps(files));
+    expect(result.unresolved).toEqual([{ from: 'main.adoc', target: 'ch:one.adoc', reason: 'remote' }]);
+    expect(result.content).toBe('Unresolved directive in main.adoc - include::ch:one.adoc[]\nChapter one');
+  });
+
   it('guards a cycle', () => {
     const result = assembleIncludes('a.adoc', deps({
       'a.adoc': 'include::b.adoc[]',

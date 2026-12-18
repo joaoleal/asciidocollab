@@ -12,9 +12,12 @@
  * literal `%20`. `image::50% off%20.png[]` and `image::50% off .png[]` both become `50%%20off%20.png`,
  * yet the editor and the PDF export refuse the first and show the second. The preview therefore hands
  * Asciidoctor such a target with its `%` escaped ({@link unambiguousImageTarget}), so the address it
- * writes decodes once to the target exactly as written.
+ * writes decodes once to the target exactly as written. A block image's target is copied into `src`
+ * without its `"`, `<` and `>` escaped, which would end the attribute or the tag early; those are
+ * handed to Asciidoctor escaped too.
  */
 
+import { readsAsUri } from '@asciidocollab/asciidoc-core';
 import { resolveSandboxedPath } from './sandbox-path';
 
 /** The HTML escapes Asciidoctor may write into an attribute value, and what each stands for. */
@@ -30,11 +33,29 @@ const HTML_ESCAPES: ReadonlyMap<string, string> = new Map([
 /** One HTML escape, matched without backtracking. */
 const HTML_ESCAPE = /&(?:amp|lt|gt|quot|#39|#x27);/g;
 
+/** A path from the root, which Asciidoctor does not join to `imagesdir` either. */
+const ROOTED_TARGET = /^[/\\]/;
+
 /**
- * A target Asciidoctor leaves as it is: a URL (`scheme://`), a `data:` URI, or a path from the root.
- * It is not joined to `imagesdir`, and the worker passes its address through untouched.
+ * Whether Asciidoctor leaves `target` as it is: a URL (`https:`, `data:`, `fig:1.png`), or a path from
+ * the root. It is not joined to `imagesdir`, and the worker passes its address through untouched.
+ *
+ * @param target - An image target or an `imagesdir`.
+ * @returns True when Asciidoctor uses it unchanged.
  */
-const UNJOINED_TARGET = /^(?:[a-z][a-z0-9.+-]+:\/|data:|[/\\])/i;
+function unjoined(target: string): boolean {
+  return readsAsUri(target) || ROOTED_TARGET.test(target);
+}
+
+/** The characters that end an HTML attribute value or tag, which Asciidoctor copies into `src` as they are. */
+const ENDS_ATTRIBUTE = /["<>]/g;
+
+/** The escape of each of {@link ENDS_ATTRIBUTE}'s characters, which the sandbox decodes back. */
+const ATTRIBUTE_ESCAPES: ReadonlyMap<string, string> = new Map([
+  ['"', '%22'],
+  ['<', '%3C'],
+  ['>', '%3E'],
+]);
 
 /**
  * Whether `value` survives one `decodeURIComponent`.
@@ -52,23 +73,26 @@ function decodes(value: string): boolean {
 }
 
 /**
- * The target to hand Asciidoctor in place of an image target whose path does not decode, so the address
- * it writes reads back to the path as written. Asciidoctor only encodes spaces, so the address of such a
- * target cannot tell a space from a literal `%20`. With every `%` escaped as `%25` the address decodes
+ * The target to hand Asciidoctor in place of an image target whose address would not read back to the
+ * path as written. Asciidoctor only encodes spaces, so the address of a target whose path does not
+ * decode cannot tell a space from a literal `%20`; with every `%` escaped as `%25` the address decodes
  * once to exactly the folder and target, which the sandbox then reads as the editor reads the target:
- * as written, refused when it holds an escape.
+ * as written, refused when it holds an escape. And a `"`, `<` or `>` would end the `src` attribute or
+ * the tag it is copied into, so each is escaped as well, which the sandbox decodes back.
  *
  * @param target - The macro target, as Asciidoctor holds it (attribute references already replaced).
  * @param imagesDirectory - The `imagesdir` in effect at the macro, or null when none is set.
  * @returns Null when Asciidoctor's own address reads back unambiguously; otherwise the folder and the
- *   target joined, with `%` escaped, to be given to Asciidoctor with no `imagesdir` of its own.
+ *   target joined and escaped, to be given to Asciidoctor with no `imagesdir` of its own.
  */
 export function unambiguousImageTarget(target: string, imagesDirectory: string | null): string | null {
-  if (UNJOINED_TARGET.test(target)) return null;
+  if (unjoined(target)) return null;
   const directory = imagesDirectory ?? '';
-  if (UNJOINED_TARGET.test(directory)) return null;
+  if (unjoined(directory)) return null;
   const joined = directory === '' ? target : `${directory}${directory.endsWith('/') ? '' : '/'}${target}`;
-  return decodes(joined) ? null : joined.replaceAll('%', '%25');
+  const decodable = decodes(joined);
+  if (decodable && !joined.includes('"') && !joined.includes('<') && !joined.includes('>')) return null;
+  return (decodable ? joined : joined.replaceAll('%', '%25')).replaceAll(ENDS_ATTRIBUTE, (character) => ATTRIBUTE_ESCAPES.get(character) ?? character);
 }
 
 /**
@@ -98,6 +122,8 @@ function withAsciidoctorSpacesReadBack(source: string): string {
  */
 export function projectPathOfImageSource(source: string): string | null {
   const unescaped = source.replaceAll(HTML_ESCAPE, (escape) => HTML_ESCAPES.get(escape) ?? escape);
+  // Asciidoctor wrote a URL (`fig:1.png` is one to it) as it was: no project file, as for the editor.
+  if (readsAsUri(unescaped)) return null;
   const resolved = resolveSandboxedPath('', withAsciidoctorSpacesReadBack(unescaped));
   return resolved.ok ? resolved.path : null;
 }

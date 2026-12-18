@@ -9,13 +9,19 @@
  * case readable and identical to what plain Asciidoctor reads. An inline image and a cross reference are
  * read by Asciidoctor only after the inline substitutions, so there a character those would change is
  * escaped too (`John's` as `John%27s`, `logo@2x` as `logo%402x`); and a cross reference whose name
- * cannot start one is written from the current folder (`./-intro.adoc`).
+ * cannot start one is written from the current folder (`./-intro.adoc`). A block image's target is
+ * copied into the HTML `src` attribute unescaped, so there the characters that would end that attribute
+ * or tag (`"`, `<`, `>`) are escaped. A target that starts like a URI scheme (`fig:1.png`, `ch:one.adoc`)
+ * is written from the current folder too (`./fig:1.png`): Asciidoctor, and a browser reading the address
+ * it writes, would take it for a URL.
  *
  * What cannot be written at all is a name that already holds `%` followed by two hexadecimal digits:
  * `a%20b.png` written as it is names `a b.png`, and written as `a%2520b.png` it is refused, because an
  * escape that survives decoding is how a reference smuggles `..` past the sandbox. Nor can a target
  * start or end with whitespace: every reader trims it, escaped or not.
  */
+
+import { startsLikeUriScheme } from './uri-target';
 
 /** The shape of the reference a target is written into; each has its own syntax limits. */
 export type ReferenceForm = 'include' | 'block-image' | 'inline-image' | 'xref-macro' | 'xref-angle';
@@ -47,7 +53,8 @@ const XREF_FIRST_CHARACTER = /^[\p{L}\p{M}\p{Nd}\p{Pc}#/.:{]$/u;
 /** Characters each form cannot hold anywhere in its target, beyond the `[` no macro can hold. */
 const FORBIDDEN_IN_FORM: Readonly<Record<ReferenceForm, ReadonlySet<string>>> = {
   include: new Set(['[']),
-  'block-image': new Set(['[']),
+  // Asciidoctor copies the target into `src="…"` as it is, so these would end the attribute or the tag.
+  'block-image': new Set(['[', '"', '<', '>']),
   'inline-image': new Set(['[']),
   // The first `#` separates the file from the anchor.
   'xref-macro': new Set(['[', '#']),
@@ -181,12 +188,13 @@ export function unreferenceableNameReason(name: string): string | null {
 export function referenceTargetFor(path: string, form: ReferenceForm): ReferenceTargetResult {
   if (PERCENT_ESCAPE.test(path)) return { ok: false, reason: ESCAPE_REASON };
   if (EDGE_WHITESPACE.test(path)) return { ok: false, reason: EDGE_WHITESPACE_REASON };
-  let written = escapedTarget(path, form);
-  // A cross reference must start with one of a few characters, and an escape is not one of them, so a
-  // path that would start otherwise is written from the current folder.
+  const written = escapedTarget(path, form);
+  // A cross reference must start with one of a few characters, and an escape is not one of them; and a
+  // target that starts like a URI scheme is read as a URL. Either way the path is written from the
+  // current folder, which names the same file.
   const isXref = form === 'xref-macro' || form === 'xref-angle';
-  if (isXref && !XREF_FIRST_CHARACTER.test([...written][0] ?? '')) written = escapedTarget(`./${path}`, form);
-  return { ok: true, target: written };
+  const fromCurrentFolder = startsLikeUriScheme(written) || (isXref && !XREF_FIRST_CHARACTER.test([...written][0] ?? ''));
+  return { ok: true, target: fromCurrentFolder ? escapedTarget(`./${path}`, form) : written };
 }
 
 /**

@@ -13,6 +13,9 @@ describe('projectPathOfImageSource', () => {
     // `image::a 50%.png[]`: the target does not decode, so it names `a 50%.png`; only the space was escaped.
     ['a%2050%.png', 'a 50%.png'],
     ['shot%20%5B1].png', 'shot [1].png'],
+    ['the%20%22best%22%20shot.png', 'the "best" shot.png'],
+    ['./fig:1.png', 'fig:1.png'],
+    ['a:1.png', 'a:1.png'],
   ])('reads %s back as the file %s', (source, path) => {
     expect(projectPathOfImageSource(source)).toBe(path);
   });
@@ -22,6 +25,8 @@ describe('projectPathOfImageSource', () => {
     'a%2520b.png',
     '%2e%2e/secret.png',
     '../outside.png',
+    // Asciidoctor took it for a URL and left it unjoined, as the editor and the PDF export read it.
+    'fig:1.png',
   ])('refuses %s, as the PDF export does', (source) => {
     expect(projectPathOfImageSource(source)).toBeNull();
   });
@@ -53,6 +58,11 @@ describe('unambiguousImageTarget', () => {
     ['data:image/png;base64,%%', null, null],
     ['/abs/50%.png', null, null],
     ['50%.png', 'https://cdn.example.com/img', null],
+    ['the "best" shot.png', null, 'the %22best%22 shot.png'],
+    ['a<b>.png', 'pics', 'pics/a%3Cb%3E.png'],
+    ['50% "x".png', null, '50%25 %22x%22.png'],
+    ['fig:"1".png', 'pics', null],
+    ['50%.png', 'cdn:img', null],
   ])('hands Asciidoctor %j under imagesdir %j as %j', (target, directory, expected) => {
     expect(unambiguousImageTarget(target, directory)).toBe(expected);
   });
@@ -62,7 +72,8 @@ describe('unambiguousImageTarget', () => {
   // that address reads back to the file the editor and the PDF export resolve the target to, or to
   // nothing where they refuse it.
   const targets = ['50% off%20.png', '50% off .png', 'x%zz%20y.png', 'x%zz y.png', '50%%20.png', '50%.png', 'a b.png',
-    'a%20b.png', '100%25.png', '%C3%9Cbersicht.png', 'sub/../50% off%20.png', 'a#b.png'];
+    'a%20b.png', '100%25.png', '%C3%9Cbersicht.png', 'sub/../50% off%20.png', 'a#b.png', 'the "best" shot.png', 'a<b>.png',
+    '50% "x"%20.png', './fig:1.png', 'a:1.png'];
   const directories = [null, 'pics', 'my pics', '50% pics'];
   const cases: Array<[string, string | null]> = directories.flatMap((directory) =>
     targets.map((target): [string, string | null] => [target, directory]));

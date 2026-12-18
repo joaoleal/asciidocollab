@@ -28,6 +28,7 @@ export {
   type ReferenceForm,
   type ReferenceTargetResult,
 } from './reference-target';
+export { readsAsUri, startsLikeUriScheme } from './uri-target';
 export { isThemeFilePath, resolveThemePath, themeFilePaths, THEME_FILENAME_CONVENTION } from './theme-file';
 export {
   ENDIF_LINE_RE,

@@ -3,7 +3,7 @@ import hljs from 'highlight.js/lib/common';
 import { ON_DEMAND_GRAMMARS, type OnDemandGrammar } from './hljs-languages.generated';
 import { assembleIncludes } from './assemble-includes';
 import { trimTermIndentation } from '../lib/asciidoc-html/trim-term-indentation';
-import { resolveAttributeScope, effectiveLevelOffset } from '@asciidocollab/asciidoc-core';
+import { readsAsUri, resolveAttributeScope, effectiveLevelOffset } from '@asciidocollab/asciidoc-core';
 import { RENDER_INTRINSIC_ATTRIBUTES } from '../lib/asciidoc/render-intrinsics';
 import { resolveSandboxedPath } from '../lib/asciidoc/sandbox-path';
 import { encodeProjectPath, projectPathOfImageSource } from '../lib/asciidoc/image-source';
@@ -57,6 +57,7 @@ function seedAttributesFromScope(
   }
   const readContent = (path: string): string | null => files[path] ?? null;
   const resolveInclude = (from: string, target: string): string | null => {
+    if (readsAsUri(target)) return null;
     const resolved = resolveSandboxedPath(from, target);
     return resolved.ok && files[resolved.path] !== undefined ? resolved.path : null;
   };
@@ -399,9 +400,9 @@ const OBJECT_TAG_RE = /<object\b[^<>]*>/gi;
 const IMG_SRC_ATTRIBUTE_RE = /(\ssrc=")([^"]*)(")/i;
 const OBJECT_DATA_ATTRIBUTE_RE = /(\sdata=")([^"]*)(")/i;
 
-// A target carrying a URI scheme (`https:`, `data:`), a protocol-relative `//`, a root-absolute `/`, or
-// a fragment `#` is already fully qualified; only a document-relative target is mapped to the endpoint.
-const ABSOLUTE_SRC_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|\/|#)/i;
+// A protocol-relative `//`, a root-absolute `/` or a fragment `#` is already fully qualified, as is a target
+// Asciidoctor took for a URL (see `readsAsUri`); only a document-relative target is mapped to the endpoint.
+const ROOTED_SRC_RE = /^(?:\/\/|\/|#)/;
 
 /**
  * Prefix a single relative target attribute with the endpoint base; pass absolute targets through. The
@@ -410,7 +411,7 @@ const ABSOLUTE_SRC_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|\/|#)/i;
  */
 function prefixTargetAttribute(tag: string, attributePattern: RegExp, endpointBase: string): string {
   return tag.replace(attributePattern, (whole, prefix: string, source: string, suffix: string) => {
-    if (source === '' || ABSOLUTE_SRC_RE.test(source)) return whole;
+    if (source === '' || ROOTED_SRC_RE.test(source) || readsAsUri(source)) return whole;
     const path = projectPathOfImageSource(source);
     // Refused by the sandbox, as the PDF export refuses it: no address, so the browser fetches nothing.
     if (path === null) return `${prefix}${suffix}`;

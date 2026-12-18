@@ -6,6 +6,7 @@ import {
   resolveReference,
   resolveRenderedAttributeScopesAt,
   effectiveLevelOffset,
+  readsAsUri,
 } from '@asciidocollab/asciidoc-core';
 import { resolveSandboxedPath } from '../asciidoc/sandbox-path';
 import { RENDER_INTRINSIC_ATTRIBUTES } from '../asciidoc/render-intrinsics';
@@ -149,6 +150,8 @@ export function makeIncludeResolver(
   return (fromFileId, target) => {
     const fromPath = pathOf(fromFileId);
     if (fromPath === null) return null;
+    // Asciidoctor includes no file for a target it reads as a URL (`ch:one.adoc`).
+    if (readsAsUri(target)) return null;
     const resolved = resolveSandboxedPath(fromPath, target);
     return resolved.ok ? idOfPath(resolved.path) : null;
   };

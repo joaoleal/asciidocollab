@@ -1,4 +1,4 @@
-import { buildIncludeGraphWithInheritance } from '@asciidocollab/asciidoc-core';
+import { buildIncludeGraphWithInheritance, readsAsUri } from '@asciidocollab/asciidoc-core';
 import { resolveSandboxedPath } from '../../value-objects/files/sandboxed-path';
 
 /** A project AsciiDoc document paired with the content the scan parses. */
@@ -68,6 +68,8 @@ export function projectInheritedScopes(documents: readonly ScannedDocument[], ma
   const resolveInclude = (fromFileId: string, target: string): string | null => {
     const from = byId.get(fromFileId);
     if (!from) return null;
+    // Asciidoctor includes no file for a target it reads as a URL (`ch:one.adoc`).
+    if (readsAsUri(target)) return null;
     const sandboxed = resolveSandboxedPath(from.path, target);
     return sandboxed.ok ? (byPath.get(sandboxed.path) ?? null) : null;
   };

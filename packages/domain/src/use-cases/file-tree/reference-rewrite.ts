@@ -13,6 +13,7 @@ import { Logger } from '../../ports/observability/logger';
 import { Reference } from '../../types/asciidoc';
 import {
   extractReferences,
+  readsAsUri,
   referenceFormOf,
   referenceTargetFor,
   resolveRenderedAttributeScopesAt,
@@ -23,9 +24,12 @@ import { imageTargetFor, resolveImageTarget } from '../../services/asciidoc-path
 import { projectInheritedScopes } from '../content/project-inherited-attributes';
 import { resolveFileContent, liveContentDeps } from '../content/live-content';
 import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
-import { resolveSandboxedPath } from '../../value-objects/files/sandboxed-path';
+import { resolveSandboxedPath, type SandboxedPathResult } from '../../value-objects/files/sandboxed-path';
 import { relativeProjectPath } from '../../value-objects/files/relative-project-path';
 import { dedupeReplacements } from '../content/content-replacements';
+
+/** What an include of a target Asciidoctor reads as a URL resolves to: no project file. */
+const URI_TARGET: SandboxedPathResult = { ok: false, reason: 'remote' };
 
 /** Strip leading slashes so a `/docs/a.adoc` FilePath becomes the sandbox-relative `docs/a.adoc`. */
 export function stripLeadingSlash(path: string): string {
@@ -212,8 +216,12 @@ export async function rewriteReferencesForPathChanges(
       // An image resolves from the project root plus the `:imagesdir:` in effect at the macro; an
       // include or xref from the referencing file's folder.
       const scope = scopes[index];
-      const resolveTarget = (target: string) =>
-        reference.kind === 'image' ? resolveImageTarget(target, scope) : resolveSandboxedPath(fromPath, target);
+      const resolveTarget = (target: string) => {
+        if (reference.kind === 'image') return resolveImageTarget(target, scope);
+        // An include Asciidoctor reads as a URL (`ch:one.adoc`) names no file; a cross reference is a path.
+        if (reference.kind === 'include' && readsAsUri(target)) return URI_TARGET;
+        return resolveSandboxedPath(fromPath, target);
+      };
       const resolved = resolveTarget(spelled);
       if (!resolved.ok) continue; // out-of-sandbox / unresolvable: not ours to touch
       const newRelative = pathChanges.get(resolved.path);

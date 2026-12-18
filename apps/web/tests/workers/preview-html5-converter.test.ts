@@ -98,6 +98,10 @@ describe('PreviewHtml5Converter', () => {
     ['x%zz%20y.png', 'pics/x%25zz%2520y.png', null],
     ['a b.png', 'pics/a%20b.png', 'pics/a b.png'],
     ['a%20b.png', 'pics/a%20b.png', 'pics/a b.png'],
+    // A quote or an angle bracket would end the `src` attribute or the tag the engine copies the target into.
+    ['the "best" shot.png', 'pics/the%20%22best%22%20shot.png', 'pics/the "best" shot.png'],
+    ['a<b>.png', 'pics/a%3Cb%3E.png', 'pics/a<b>.png'],
+    ['50% "x".png', 'pics/50%25%20%22x%22.png', 'pics/50% "x".png'],
   ])('writes block image %s as %s, which reads back as %s', async (target, source, path) => {
     const node = engine.makeBlock({ target }, { imagesdir: 'pics' });
     const html = await converter.convert_image(node);

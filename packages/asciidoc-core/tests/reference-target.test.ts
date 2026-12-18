@@ -116,7 +116,42 @@ describe('referenceTargetFor', () => {
     ["50% John's.png", '50%25 John%27s.png'],
   ])('escapes in an inline image what the substitutions before macros would change: %s', (path, target) => {
     expect(referenceTargetFor(path, 'inline-image')).toEqual({ ok: true, target });
-    expect(referenceTargetFor(path, 'block-image')).toEqual({ ok: true, target: path });
+    // A block image's target is copied into the HTML as it is, so only `<` of these needs an escape there.
+    expect(referenceTargetFor(path, 'block-image')).toEqual({ ok: true, target: path === 'a<=b.png' ? 'a%3C=b.png' : path });
+  });
+
+  it.each([
+    ['the "best" shot.png', 'the %22best%22 shot.png'],
+    ['a<b>.png', 'a%3Cb%3E.png'],
+    ['50% "x".png', '50%25 %22x%22.png'],
+  ])('escapes in a block image what would end the HTML attribute or tag it is copied into: %s', (path, target) => {
+    expect(referenceTargetFor(path, 'block-image')).toEqual({ ok: true, target });
+    expect(referenceTargetFor(path, 'include')).toEqual({ ok: true, target: path });
+  });
+
+  const fromCurrentFolder: ReadonlyArray<[string, ReferenceForm, string]> = [
+    ['fig:1.png', 'block-image', './fig:1.png'],
+    ['fig:1.png', 'inline-image', './fig:1.png'],
+    ['Note: x.png', 'block-image', './Note: x.png'],
+    ['ch:one.adoc', 'include', './ch:one.adoc'],
+    ['ch:one.adoc', 'xref-macro', './ch:one.adoc'],
+    ['ch:one.adoc', 'xref-angle', './ch:one.adoc'],
+    ['été:1.png', 'block-image', './été:1.png'],
+    ['a:1.png', 'block-image', './a:1.png'],
+    ['fig:"1".png', 'block-image', './fig:%221%22.png'],
+  ];
+  it.each(fromCurrentFolder)('writes %s in a %s from the current folder, so it is not read as a URL', (path, form, target) => {
+    expect(referenceTargetFor(path, form)).toEqual({ ok: true, target });
+  });
+
+  const noScheme: ReadonlyArray<[string, ReferenceForm]> = [
+    ['1fig:1.png', 'block-image'],
+    ['images/fig:1.png', 'block-image'],
+    ['../ch:one.adoc', 'include'],
+    ['C-3PO.png', 'block-image'],
+  ];
+  it.each(noScheme)('leaves %s in a %s as it is, since no scheme starts it', (path, form) => {
+    expect(referenceTargetFor(path, form)).toEqual({ ok: true, target: path });
   });
 
   it('escapes in a cross reference what the substitutions before macros would change', () => {
@@ -149,6 +184,8 @@ describe('referenceTargetFor', () => {
     '../dir/a b[c] #1.adoc',
     '-intro.adoc',
     "John's (C) wait... a--b @x _y_ *z*.adoc",
+    'ch:one.adoc',
+    'the "best" <shot>.adoc',
   ])('writes %s so that every form reads back the same path', (path) => {
     for (const form of FORMS) {
       expect(roundTrip(path, form)).toBe(path);

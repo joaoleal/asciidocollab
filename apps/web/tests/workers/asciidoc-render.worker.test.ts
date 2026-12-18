@@ -291,6 +291,17 @@ describe('asciidoc-render.worker', () => {
     expect(sources).toEqual(['', '', 'https://api/projects/p1/images/ok%20%5B1%5D.png']);
   });
 
+  it('addresses an image whose name starts like a one-letter scheme, and leaves one Asciidoctor took for a URL', async () => {
+    // Asciidoctor reads `fig:1.png` as a URL and writes it unjoined; `a:1.png` and `./fig:1.png` are paths to it.
+    mockConvert.mockResolvedValueOnce('<img src="a:1.png"><img src="./fig:1.png"><img src="fig:1.png">');
+    mockFindBy.mockReturnValueOnce([]);
+    require('@/workers/asciidoc-render.worker');
+    await sendMessage({ requestId: 58, content: '= Doc', imagesDir: 'https://api/projects/p1/images' });
+    const { html } = postMessageMock.mock.calls[0][0];
+    const sources = [...(html as string).matchAll(/src="([^"]*)"/g)].map((match) => match[1]);
+    expect(sources).toEqual(['https://api/projects/p1/images/a%3A1.png', 'https://api/projects/p1/images/fig%3A1.png', 'fig:1.png']);
+  });
+
   it('leaves an absolute image URL untouched', async () => {
     mockConvert.mockResolvedValueOnce('<img src="https://cdn.example.com/x.png">');
     mockFindBy.mockReturnValueOnce([]);

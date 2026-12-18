@@ -11,6 +11,16 @@ describe('buildFileMacro', () => {
     expect(buildFileMacro('notes [draft].adoc')).toEqual({ ok: true, macro: 'include::notes %5Bdraft].adoc[]' });
   });
 
+  it('writes a name that starts like a URI scheme from the current folder, so Asciidoctor reads a path', () => {
+    expect(buildFileMacro('fig:1.png')).toEqual({ ok: true, macro: 'image::./fig:1.png[fig:1]' });
+    expect(buildFileMacro('ch:one.adoc')).toEqual({ ok: true, macro: 'include::./ch:one.adoc[]' });
+    expect(buildFileMacro('pics/fig:1.png')).toEqual({ ok: true, macro: 'image::pics/fig:1.png[fig:1]' });
+  });
+
+  it('escapes in an image target the quote and angle brackets the HTML address cannot hold', () => {
+    expect(buildFileMacro('the "best" shot.png')).toEqual({ ok: true, macro: 'image::the %22best%22 shot.png[the "best" shot]' });
+  });
+
   it('builds an image:: macro for images, with the filename stem as alt', () => {
     expect(buildFileMacro('New Folder/pic.png')).toEqual({ ok: true, macro: 'image::New Folder/pic.png[pic]' });
   });
