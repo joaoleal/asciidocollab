@@ -32,6 +32,7 @@ import { cn } from "@/lib/utilities";
 import "../styles/pdf-preview.css";
 import { createPreviewLinkService } from "@/lib/pdf-preview-link-service";
 import { clamp } from "@/lib/utilities";
+import { reportError, reportWarning } from '@/lib/browser-console';
 
 
 /** A source location the editor can reveal when a diagnostic carries one. */
@@ -913,8 +914,8 @@ export function PdfPreviewPanel({
     // Swallowed, that looks exactly like a preview quietly deciding to stop working.
     void paint().catch((error: unknown) => {
       if (cancelled) return;
-      // eslint-disable-next-line no-console -- a paint that never happened must not fail silently.
-      console.error('PDF preview: the page stack could not be painted.', error);
+      // A paint that never happened must not fail silently.
+      reportError('PDF preview: the page stack could not be painted.', error);
     });
 
     return () => {
@@ -967,8 +968,8 @@ export function PdfPreviewPanel({
         // broken lookup wearing the costume of a working one. The engine's source map should never
         // name a page beyond the render (it is filtered against the real page count), so reaching here
         // means the map and the rendered document have gone out of step; say so, then degrade.
-        // eslint-disable-next-line no-console -- a broken lookup must surface rather than silently misscroll.
-        console.warn(
+        // A broken lookup must surface rather than silently misscroll.
+        reportWarning(
           `PDF scroll sync: source-map entry for assembled line ${entry.line} names page ${entry.page}, ` +
             `which is not in the ${pageCount}-page render; falling back to a proportional scroll.`,
         );

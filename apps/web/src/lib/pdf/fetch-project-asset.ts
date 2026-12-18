@@ -1,5 +1,6 @@
 import { API_BASE_URL } from '@/lib/api/base-url';
 import { encodeProjectPath } from '@/lib/asciidoc/image-source';
+import { reportWarning } from '@/lib/browser-console';
 /**
  * Fetch a project binary asset's bytes for the in-browser PDF pipeline. The HTML preview loads images
  * over HTTP from the API's per-path image endpoint; the offline PDF engine cannot, so its bytes are
@@ -100,15 +101,15 @@ export async function fetchProjectAsset(projectId: string, path: string): Promis
     // caller decides how long bytes are good for.
     const response = await fetch(projectAssetUrl(projectId, path), { credentials: 'include', cache: 'no-cache' });
     if (!response.ok) {
-      // eslint-disable-next-line no-console -- a skipped asset must surface, never abort the render.
-      console.warn(`PDF asset "${path}" could not be fetched (${response.status}); skipping.`);
+      // A skipped asset must surface, never abort the render.
+      reportWarning(`PDF asset "${path}" could not be fetched (${response.status}); skipping.`);
       return null;
     }
     const buffer = await response.arrayBuffer();
     return await normalizeRasterImage(new Uint8Array(buffer), path);
   } catch (error) {
-    // eslint-disable-next-line no-console -- a skipped asset must surface, never abort the render.
-    console.warn(`PDF asset "${path}" fetch failed; skipping.`, error);
+    // A skipped asset must surface, never abort the render.
+    reportWarning(`PDF asset "${path}" fetch failed; skipping.`, error);
     return null;
   }
 }

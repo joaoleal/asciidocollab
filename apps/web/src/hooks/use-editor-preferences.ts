@@ -7,6 +7,7 @@ import { API_BASE_URL } from '@/lib/api/file-content';
 // in which a setter could fire against the default state and persist defaults over the saved values.
 const useBrowserLayoutEffect = typeof document === 'undefined' ? useEffect : useLayoutEffect;
 import { isPreviewStyleValue, type PreviewStyleValue } from '@/components/preview-style-control';
+import { reportWarning } from '@/lib/browser-console';
 
 // Re-exported so consumers/tests that read preferences can validate tokens from one import.
 export { isPreviewStyleValue } from '@/components/preview-style-control';
@@ -482,8 +483,8 @@ function schedulePut(next: EditorPrefs): void {
           if (pendingPayload === serverPayload) pendingPayload = null;
           // Dropped, so it is no longer owed — and the account's answer stops being one to distrust.
           clearUnsaved(serverPayload);
-          // eslint-disable-next-line no-console -- a change the account refused must leave a trace.
-          console.warn(`The editor preferences could not be saved (HTTP ${response.status}).`);
+          // A change the account refused must leave a trace.
+          reportWarning(`The editor preferences could not be saved (HTTP ${response.status}).`);
           return;
         }
         // Cleared HERE, once the request has actually reached the server, and not when it was
@@ -702,8 +703,8 @@ export function useEditorPreferences(): UseEditorPreferencesResult {
         // attempt the change gets, so a failure here is the change being lost. Swallowed in silence
         // it looked exactly like a save that worked, which is how a body over the `keepalive` cap
         // came to defeat the whole mechanism without leaving a trace anywhere.
-        // eslint-disable-next-line no-console -- the last save attempt failing must leave a trace.
-        console.warn('The final editor-preferences save could not be sent.', error);
+        // The last save attempt failing must leave a trace.
+        reportWarning('The final editor-preferences save could not be sent.', error);
       });
     };
     globalThis.addEventListener('pagehide', flush);

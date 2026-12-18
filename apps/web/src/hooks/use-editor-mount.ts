@@ -46,6 +46,7 @@ import {
   createCtrlClickTooltip,
   wireScrollSync,
 } from '@/lib/codemirror/editor-dom-handlers';
+import { reportError } from '@/lib/browser-console';
 
 /**
  * Clamps a remembered 1-based line number to the document's valid range — the "closest
@@ -886,8 +887,8 @@ export function useEditorMount({
         // them all — it reads the server, not the engine. That divergence is invisible without this:
         // the reader sees an accepted word underlined and no indication why. Reported rather than
         // rethrown, because a failed hydration must not take down a working editor.
-        // eslint-disable-next-line no-console -- an accepted term that is still flagged must surface.
-        console.error('Failed to hydrate the project dictionary into the grammar engine.', error);
+        // An accepted term that is still flagged must surface.
+        reportError('Failed to hydrate the project dictionary into the grammar engine.', error);
       });
   }, [grammarActive, dictionaryTerms]);
 
@@ -906,8 +907,8 @@ export function useEditorMount({
       .catch((error: unknown) => {
         // Same shape as the dictionary hydration above: a rejection here silently resurrects issues the
         // reader already dismissed, with nothing on screen to explain it.
-        // eslint-disable-next-line no-console -- a resurrected dismissed issue must surface.
-        console.error('Failed to hydrate dismissed grammar issues into the engine.', error);
+        // A resurrected dismissed issue must surface.
+        reportError('Failed to hydrate dismissed grammar issues into the engine.', error);
       });
   }, [grammarActive, ignoredLintsBlob]);
 

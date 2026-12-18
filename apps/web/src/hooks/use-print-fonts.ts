@@ -5,6 +5,7 @@ import type { AppearanceDiagnostic, FontRequirement } from '@asciidocollab/share
 import { FontLoadFailure, loadFontFaces, planFontFaces } from '@/lib/print-preview/font-faces';
 import { NO_FACE_METRICS, resolveFaceMetrics } from '@/lib/print-preview/font-metrics';
 import type { FaceBoxLookup } from '@/lib/print-preview/font-metrics';
+import { reportWarning } from '@/lib/browser-console';
 
 /**
  * Load the typefaces the Print preview's appearance references, and report what could not be loaded.
@@ -327,8 +328,8 @@ export function usePrintFonts(input: PrintFontsInput): PrintFonts {
         if (error instanceof FontLoadFailure) {
           removeFaces(fontSet, error.added);
         }
-        // eslint-disable-next-line no-console -- a load that neither registered a face nor reported one.
-        console.warn('The Print preview could not load its typefaces.', error);
+        // A load that neither registered a face nor reported one.
+        reportWarning('The Print preview could not load its typefaces.', error);
       });
   }, [plan, assetKey, getAssetBytes, assetsHaveSettled, faceMetrics]);
 

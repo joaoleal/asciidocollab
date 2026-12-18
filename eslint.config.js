@@ -288,6 +288,15 @@ module.exports = tseslint.config(
     },
   },
 
+  // The browser has no server log and the web app no client-side logger, so a failure only the
+  // browser sees is written to its console. Every module reports through this one file.
+  {
+    files: ['apps/web/src/lib/browser-console.ts'],
+    rules: {
+      'no-console': 'off',
+    },
+  },
+
   // Import-boundary: the browser-only PDF leaf must stay inward-only. It may depend on the
   // shared asciidoc-core primitive and external libraries, but must NEVER reach outward into an
   // application/delivery package (web/api/collab) or any code under apps/ — app-specific wiring
