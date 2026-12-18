@@ -5,6 +5,7 @@ import { AuthenticationFailedError } from '../../../src/errors/git/authenticatio
 import { RepositoryUnreachableError } from '../../../src/errors/git/repository-unreachable';
 import { RemoteHostNotAllowedError } from '../../../src/errors/git/remote-host-not-allowed';
 import { RemoteAccessDeniedError } from '../../../src/errors/git/remote-access-denied';
+import { PushAccessDeniedError } from '../../../src/errors/git/push-access-denied';
 import { ValidationError } from '../../../src/errors/common/validation-error';
 import { ProjectMember } from '../../../src/entities/project-member';
 import { GitRepository } from '../../../src/entities/git-repository';
@@ -177,6 +178,34 @@ describe('RotateGitCredentialUseCase', () => {
     const storedCredential = await credentialStore.load(PROJECT_ID);
     expect(storedCredential?.encryptedToken).toBe(`encrypted:${OLD_TOKEN}`);
     expect(await auditRepo.findAll()).toHaveLength(0);
+  });
+
+  it('refuses a token that may read but not push, and keeps the old one', async () => {
+    const { useCase, commandRunner, credentialStore, auditRepo } = await buildHarness();
+    commandRunner.seedPushAccessFailure(REMOTE_URL, new RemoteAccessDeniedError());
+
+    const result = await useCase.execute({ actorId: OWNER_ID, projectId: PROJECT_ID, token: NEW_TOKEN });
+
+    expect(result).toEqual({ success: false, error: new PushAccessDeniedError() });
+    if (!result.success) expect(result.error).toBeInstanceOf(PushAccessDeniedError);
+    expect(commandRunner.pushAccessCalls).toEqual([{ remoteUrl: REMOTE_URL, token: NEW_TOKEN, username: 'x-access-token' }]);
+    const storedCredential = await credentialStore.load(PROJECT_ID);
+    expect(storedCredential?.encryptedToken).toBe(`encrypted:${OLD_TOKEN}`);
+    expect(await auditRepo.findAll()).toHaveLength(0);
+  });
+
+  it.each([
+    ['an unreachable remote', new RepositoryUnreachableError()],
+    ['an unclassified refusal', new AuthenticationFailedError()],
+  ])('stores the token when the push probe gives no answer (%s)', async (_label, failure) => {
+    const { useCase, commandRunner, credentialStore } = await buildHarness();
+    commandRunner.seedPushAccessFailure(REMOTE_URL, failure);
+
+    const result = await useCase.execute({ actorId: OWNER_ID, projectId: PROJECT_ID, token: NEW_TOKEN });
+
+    expect(result.success).toBe(true);
+    const storedCredential = await credentialStore.load(PROJECT_ID);
+    expect(storedCredential?.encryptedToken).toBe(`encrypted:${NEW_TOKEN}`);
   });
 
   it('re-admits a repository parked in NEEDS_REAUTH once the new token verifies', async () => {

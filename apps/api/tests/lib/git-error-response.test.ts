@@ -25,6 +25,7 @@ describe('gitErrorResponse', () => {
     ['UserDataCenterServersDisabledError', 422, 'datacenter_servers_disabled'],
     ['NotBitbucketDataCenterServerError', 422, 'not_bitbucket_datacenter_server'],
     ['RemoteRepositoryNotFoundError', 422, 'remote_repository_not_found'],
+    ['PushAccessDeniedError', 422, 'remote_push_denied'],
     ['RemoteAccessDeniedError', 422, 'remote_access_denied'],
     ['AuthenticationFailedError', 401, 'authentication_failed'],
     ['RepositoryConnectionExpiredError', 422, 'connection_expired'],

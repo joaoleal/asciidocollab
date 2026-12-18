@@ -55,6 +55,7 @@ export { NotBitbucketDataCenterServerError } from './git/not-bitbucket-data-cent
 export { AuthenticationFailedError } from './git/authentication-failed';
 export { RepositoryConnectionExpiredError } from './git/repository-connection-expired';
 export { RemoteAccessDeniedError } from './git/remote-access-denied';
+export { PushAccessDeniedError } from './git/push-access-denied';
 export { RemoteRepositoryNotFoundError } from './git/remote-repository-not-found';
 export { RepositoryAlreadyConnectedError } from './git/repository-already-connected';
 export { RemoteAlreadyInitializedError } from './git/remote-already-initialized';

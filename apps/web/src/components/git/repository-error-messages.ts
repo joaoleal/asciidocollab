@@ -65,6 +65,13 @@ const ACCESS_DENIED_MESSAGE =
  * Said when the host reports no repository at the URL. Hosts answer the same way for a private
  * repository the token cannot see, so both causes are named.
  */
+/**
+ * Said when a token passed the read check but the host refused it the right to push: the connection
+ * would be one-way, every push failing, so connect and rotation refuse it.
+ */
+const PUSH_DENIED_MESSAGE =
+  'The token can read this repository but may not push to it, so changes made here could never be published. Use a token with write access to the repository (and, for live updates, permission to manage its webhooks).';
+
 const NOT_FOUND_MESSAGE =
   "No repository was found at this URL, or the token can't see it. Check the URL and the token's repository access.";
 
@@ -230,6 +237,9 @@ export function describeConnectFailure(caught: unknown, remoteUrl = ''): string 
     case 'authentication_failed': {
       return 'The token was rejected. Check it and try again.';
     }
+    case 'remote_push_denied': {
+      return PUSH_DENIED_MESSAGE;
+    }
     case 'remote_access_denied': {
       return ACCESS_DENIED_MESSAGE;
     }
@@ -323,6 +333,9 @@ export function describeRotateFailure(caught: unknown): string {
     }
     case 'authentication_failed': {
       return `The new token was rejected — it may be mistyped or expired. ${CREDENTIAL_UNCHANGED}`;
+    }
+    case 'remote_push_denied': {
+      return `${PUSH_DENIED_MESSAGE} ${CREDENTIAL_UNCHANGED}`;
     }
     case 'remote_access_denied': {
       return `${ACCESS_DENIED_MESSAGE} ${CREDENTIAL_UNCHANGED}`;

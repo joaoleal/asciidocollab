@@ -26,6 +26,7 @@ export type GitErrorCode =
   | 'remote_host_not_allowed'
   | 'remote_host_private_address'
   | 'remote_access_denied'
+  | 'remote_push_denied'
   | 'remote_repository_not_found'
   | 'remote_requires_https'
   | 'remote_address_not_permitted'
@@ -61,6 +62,7 @@ export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
   'remote_host_not_allowed',
   'remote_host_private_address',
   'remote_access_denied',
+  'remote_push_denied',
   'remote_repository_not_found',
   'remote_requires_https',
   'remote_address_not_permitted',

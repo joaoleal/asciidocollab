@@ -15,7 +15,7 @@
  * status); a credential rotation's `tokenHint` is shown only once, straight from that call's own
  * response, as a status line under the section once the rotate dialog has closed.
  */
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { GitBranch, KeyRound, Link2, Unplug } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useGitStatus } from '@/hooks/use-git-status';
@@ -82,6 +82,13 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
   const [openDialog, setOpenDialog] = useState<OpenDialog>(null);
   // The last rotation's confirmation: undefined until one succeeds, then the hint it returned (or null).
   const [rotatedHint, setRotatedHint] = useState<string | null | undefined>(undefined);
+  // A rotation re-registers a webhook the old token could not: the live-update line is read again so
+  // it says at once whether the new token may manage webhooks, instead of the old token's state.
+  const [rotations, setRotations] = useState(0);
+  const handleRotated = useCallback((tokenHint: string | null) => {
+    setRotatedHint(tokenHint);
+    setRotations((count) => count + 1);
+  }, []);
 
   const closeDialog = () => setOpenDialog(null);
 
@@ -153,7 +160,7 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
         )}
       </div>
 
-      <GitLiveUpdatesIndicator projectId={projectId} />
+      <GitLiveUpdatesIndicator key={rotations} projectId={projectId} />
 
       <div className="flex gap-3">
         <Button
@@ -185,7 +192,7 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
         onOpenChange={(open) => {
           if (!open) closeDialog();
         }}
-        onRotated={setRotatedHint}
+        onRotated={handleRotated}
       />
       <DisconnectDialog
         projectId={projectId}

@@ -17,6 +17,7 @@ import { isGitBranchName } from '../../value-objects/git/git-branch-name';
 import { RepositoryAlreadyConnectedError } from '../../errors/git/repository-already-connected';
 import { requireGitRole } from './git-role-guard';
 import { GitCredentialIdentity, resolveGitCredentialIdentity, serverUrlField } from './git-credential-identity';
+import { requirePushAccess } from './require-push-access';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
 import { recordAuditSuccess } from '../audit-recording';
@@ -161,13 +162,18 @@ export class ConnectRepositoryUseCase {
       return { success: false, error: new RepositoryAlreadyConnectedError() };
     }
     const { provider } = identity;
-    const accessCheck = await this.commandRunner.checkRemoteAccess({
+    const check = {
       remoteUrl: input.remoteUrl,
       token: input.token,
       username: identity.username,
       ...serverUrlField(identity.serverUrl),
-    });
+    };
+    const accessCheck = await this.commandRunner.checkRemoteAccess(check);
     if (!accessCheck.success) return accessCheck;
+    // A connection exists to sync both ways: one whose every push would fail is refused now, not
+    // discovered at the first push.
+    const pushCheck = await requirePushAccess(this.commandRunner, check);
+    if (!pushCheck.success) return pushCheck;
 
     // Without a working tree every later git read (status first of all) has nothing to run against,
     // so the connection is only recorded once the project's files sit in a repository tracking the

@@ -453,6 +453,16 @@ describe('an allowlisted host that resolves to a private network', () => {
   });
 });
 
+describe('a token that may read but not push', () => {
+  it('is refused by connect and by rotation, saying why and what token to use instead', () => {
+    const refusal = new ApiError(422, 'remote_push_denied', 'nope');
+    const advice = /can read this repository but may not push to it.*write access/;
+    expect(describeConnectFailure(refusal)).toMatch(advice);
+    expect(describeRotateFailure(refusal)).toMatch(advice);
+    expect(describeRotateFailure(refusal)).toMatch(/The current credential is unchanged\./);
+  });
+});
+
 describe('a repository larger than the import limit', () => {
   it('says the size limit stopped the import and who can raise it', () => {
     expect(describeOperationFailure('repository_too_large', { fallback: 'The import failed.' })).toMatch(

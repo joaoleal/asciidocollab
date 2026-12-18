@@ -172,6 +172,21 @@ export interface GitReadPort {
   ): Promise<Result<void, RepositoryUnreachableError | AuthenticationFailedError>>;
 
   /**
+   * Asks the remote whether the token may push, without pushing anything: a dry-run push of a
+   * throwaway commit, which makes the host check write permission (on smart HTTP, its
+   * `git-receive-pack` service) and stops before any object is sent. Run after
+   * {@link checkRemoteAccess} succeeded, so a refusal here means "may read, may not write".
+   *
+   * @param check - The remote URL and the plaintext token to check it with.
+   * @returns Success when the host would accept a push; a `RemoteAccessDeniedError` when it refuses
+   *   the token write access; or a `RepositoryUnreachableError`/`AuthenticationFailedError` when
+   *   the probe could not tell, which callers treat as no answer rather than a refusal.
+   */
+  checkPushAccess(
+    check: GitRemoteAccessCheck,
+  ): Promise<Result<void, RepositoryUnreachableError | AuthenticationFailedError>>;
+
+  /**
    * Lists a remote's branches and its default branch, authenticating with the given token — the
    * same reachability/authentication probe as {@link checkRemoteAccess}, under the same egress
    * rules, but reading the advertised refs instead of discarding them. Materializes no working

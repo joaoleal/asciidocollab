@@ -85,6 +85,9 @@ function toCloneFailure(
   return new GitCommandFailedError('The repository could not be cloned.');
 }
 
+/** The identity on the push probe's throwaway commit, which is never sent anywhere. */
+const PUSH_PROBE_IDENTITY = { name: 'AsciiDoCollab', email: 'push-probe@asciidocollab.invalid' };
+
 /**
  * Maps a failure from an `ls-remote` probe ({@link RemoteOps.checkRemoteAccess},
  * {@link RemoteOps.listRemoteBranches}) to this port's narrower error union (no
@@ -571,6 +574,52 @@ export class RemoteOps {
       return { success: true, value: undefined };
     } catch (error) {
       return { success: false, error: await this.refined(toRemoteAccessFailure(error), check) };
+    }
+  }
+
+  /**
+   * Asks the remote whether the token may push, without pushing: in a throwaway repository holding
+   * one empty commit, `git push --dry-run` to a branch name nobody uses. Git contacts the host's
+   * push service (on smart HTTP, `info/refs?service=git-receive-pack`), where the host checks write
+   * permission, and stops before sending any object or ref update, so no hook runs and nothing on
+   * the remote changes. Gated on {@link RemoteOps.assertRemoteAllowed} and authenticated out of band
+   * exactly like {@link RemoteOps.checkRemoteAccess}.
+   *
+   * @param check - The remote URL and the plaintext token to check it with.
+   * @returns Success when the host would accept the push; otherwise the same refusals
+   *   {@link RemoteOps.checkRemoteAccess} returns — a `RemoteAccessDeniedError` when the host refused
+   *   the token write access.
+   */
+  async checkPushAccess(
+    check: GitRemoteAccessCheck,
+  ): Promise<Result<void, RepositoryUnreachableError | AuthenticationFailedError>> {
+    let admitted: AdmittedGitRemote;
+    try {
+      admitted = await this.assertRemoteAllowed(check.remoteUrl, check.serverUrl);
+    } catch (error) {
+      return { success: false, error: toEgressRefusal(error) };
+    }
+
+    const scratchDirectory = await mkdtemp(path.join(tmpdir(), 'git-worker-push-probe-'));
+    try {
+      await runGitCommand(scratchDirectory, { command: 'init', flags: ['--quiet'] });
+      await runGitCommand(scratchDirectory, {
+        command: 'commit',
+        flags: ['--allow-empty', '--quiet', '-m', 'Push access probe; never sent'],
+        identity: PUSH_PROBE_IDENTITY,
+      });
+      await runGitCommand(scratchDirectory, {
+        command: 'push',
+        flags: ['--dry-run', '--quiet'],
+        positionals: [check.remoteUrl, `HEAD:refs/heads/asciidocollab-push-probe-${randomUUID()}`],
+        config: admitted.config,
+        credential: { username: check.username, token: check.token },
+      });
+      return { success: true, value: undefined };
+    } catch (error) {
+      return { success: false, error: toRemoteAccessFailure(error) };
+    } finally {
+      await rm(scratchDirectory, { recursive: true, force: true });
     }
   }
 

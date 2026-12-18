@@ -12,8 +12,12 @@ import { AuthenticationFailedError } from './authentication-failed';
 export class RemoteAccessDeniedError extends AuthenticationFailedError {
   readonly name: string = 'RemoteAccessDeniedError';
 
-  /** Builds the refusal with the fixed message the caller is shown. */
-  constructor() {
-    super('The access token does not have permission to access the remote repository');
+  /**
+   * Builds the refusal with the fixed message the caller is shown.
+   *
+   * @param message - A narrower kind's own fixed message; never the host's response text.
+   */
+  constructor(message = 'The access token does not have permission to access the remote repository') {
+    super(message);
   }
 }

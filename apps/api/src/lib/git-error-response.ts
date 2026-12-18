@@ -188,6 +188,11 @@ const GIT_ERROR_TABLE: Readonly<Record<string, GitErrorTableEntry>> = {
   // A narrower authentication failure: the host accepted the token's identity but refused it the
   // access the operation needs. 422 rather than 403 so it is never mistaken for the caller lacking
   // a role in this application.
+  PushAccessDeniedError: {
+    status: 422,
+    code: 'remote_push_denied',
+    message: 'The access token may read the remote repository but not push to it',
+  },
   RemoteAccessDeniedError: {
     status: 422,
     code: 'remote_access_denied',

@@ -201,6 +201,18 @@ export class RealGitCommandRunner implements GitCommandRunner {
   }
 
   /**
+   * Delegates to {@link RemoteOps.checkPushAccess}.
+   *
+   * @param check - The remote URL and the plaintext token to check it with.
+   * @returns Success when the host would accept a push, or why it would not.
+   */
+  async checkPushAccess(
+    check: GitRemoteAccessCheck,
+  ): Promise<Result<void, RepositoryUnreachableError | AuthenticationFailedError>> {
+    return this.remoteOps.checkPushAccess(check);
+  }
+
+  /**
    * Verifies a remote can be reached and that `check.token` authenticates against it. Delegates to
    * {@link RemoteOps.checkRemoteAccess}.
    *

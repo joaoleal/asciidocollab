@@ -431,6 +431,25 @@ describe('RepositorySection — connected', () => {
     expect(screen.queryByDisplayValue('ghp_new_secret_value')).not.toBeInTheDocument();
   });
 
+  test('reads the live-update state again after a rotation, so a new token that may not manage webhooks says so at once', async () => {
+    renderSection();
+    await waitFor(() => expect(mockGetGitLiveUpdates).toHaveBeenCalledTimes(1));
+    mockGetGitLiveUpdates.mockResolvedValue({
+      mode: 'polling',
+      reason: 'insufficient_permission',
+      delivery: null,
+      failureDetail: null,
+      lastDeliveryAt: null,
+      provider: 'github',
+    });
+    fireEvent.click(screen.getByRole('button', { name: /rotate credential/i }));
+    fireEvent.change(screen.getByLabelText(/new access token/i), { target: { value: 'ghp_new_secret_value' } });
+    fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
+
+    expect(await screen.findByText(/refused to register a webhook with this token/i)).toBeInTheDocument();
+    expect(mockGetGitLiveUpdates).toHaveBeenCalledTimes(2);
+  });
+
   test('says the hint is unknown when the server returned none', async () => {
     mockRotateGitCredential.mockResolvedValueOnce({ tokenHint: null });
     renderSection();

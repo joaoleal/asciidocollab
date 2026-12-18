@@ -154,6 +154,41 @@ describe('verifying a token against a remote reports why it was refused', () => 
     if (!result.success) expect(result.error).toBeInstanceOf(RemoteRepositoryNotFoundError);
   });
 
+  it('reports a token the host lets read but not push as access denied on the push probe', async () => {
+    const { remoteProjectRoot } = await createPushedRepoPair();
+    server = await startGitHttpServer({
+      projectRoot: remoteProjectRoot,
+      requireAuth: { username: USERNAME, password: TOKEN },
+      refusePushWith: { status: 403, body: 'You are not allowed to push code to this project.' },
+    });
+    const runner = await newRunner();
+    const check = { remoteUrl: `${server.url}/repo.git`, token: TOKEN, username: USERNAME };
+
+    expect(await runner.checkRemoteAccess(check)).toEqual({ success: true, value: undefined });
+    const pushProbe = await runner.checkPushAccess(check);
+
+    expect(pushProbe.success).toBe(false);
+    if (!pushProbe.success) expect(pushProbe.error).toBeInstanceOf(RemoteAccessDeniedError);
+  });
+
+  it('accepts a token that may push, without changing anything on the remote', async () => {
+    const { remoteProjectRoot } = await createPushedRepoPair();
+    server = await startGitHttpServer({ projectRoot: remoteProjectRoot, requireAuth: { username: USERNAME, password: TOKEN } });
+    const runner = await newRunner();
+    const check = { remoteUrl: `${server.url}/repo.git`, token: TOKEN, username: USERNAME };
+    const before = await runner.listRemoteBranches(check);
+
+    const { result, calls } = await withArgvCapturingGit(async (getCalls) => {
+      const probed = await runner.checkPushAccess(check);
+      return { result: probed, calls: await getCalls() };
+    });
+
+    expect(result).toEqual({ success: true, value: undefined });
+    expect(await runner.listRemoteBranches(check)).toEqual(before);
+    expect(JSON.stringify(calls)).not.toContain(TOKEN);
+    expect(calls.find((argv) => argv.includes('push'))).toContain('--dry-run');
+  });
+
   it('accepts a working token', async () => {
     const { remoteProjectRoot } = await createPushedRepoPair();
     server = await startGitHttpServer({ projectRoot: remoteProjectRoot, requireAuth: { username: USERNAME, password: TOKEN } });

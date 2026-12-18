@@ -272,6 +272,24 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     return { success: true, value: undefined };
   }
 
+  /** Every call made to `checkPushAccess`, in call order. */
+  readonly pushAccessCalls: GitRemoteAccessCheck[] = [];
+  private readonly pushAccessFailures = new Map<string, RepositoryUnreachableError | AuthenticationFailedError>();
+
+  /** Configures `checkPushAccess` to fail for a remote URL — a token that may read but not push, say. */
+  seedPushAccessFailure(remoteUrl: string, error: RepositoryUnreachableError | AuthenticationFailedError): void {
+    this.pushAccessFailures.set(remoteUrl, error);
+  }
+
+  /** Records the call and reports success, unless a failure was seeded via `seedPushAccessFailure`. */
+  async checkPushAccess(
+    check: GitRemoteAccessCheck,
+  ): Promise<Result<void, RepositoryUnreachableError | AuthenticationFailedError>> {
+    this.pushAccessCalls.push(check);
+    const failure = this.pushAccessFailures.get(check.remoteUrl);
+    return failure ? { success: false, error: failure } : { success: true, value: undefined };
+  }
+
   /** Configures `listRemoteBranches` to report `listing` for a remote URL. */
   seedRemoteBranches(remoteUrl: string, listing: GitRemoteBranchListing): void {
     this.remoteBranchListings.set(remoteUrl, listing);

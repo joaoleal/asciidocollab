@@ -12,6 +12,7 @@ import { ValidationError } from '../../errors/common/validation-error';
 import { RepositoryNotConnectedError } from '../../errors/git/repository-not-connected';
 import { requireGitRole } from './git-role-guard';
 import { serverUrlField } from './git-credential-identity';
+import { requirePushAccess } from './require-push-access';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
 import { recordAuditSuccess } from '../audit-recording';
@@ -116,13 +117,18 @@ export class RotateGitCredentialUseCase {
     const stored = await this.credentialStore.load(input.projectId);
     const serverUrl = stored?.serverUrl ?? null;
 
-    const accessCheck = await this.commandRunner.checkRemoteAccess({
+    const check = {
       remoteUrl: existing.remoteUrl,
       token: input.token,
       username: existing.provider.credentialUsername(accountUsername),
       ...serverUrlField(serverUrl),
-    });
+    };
+    const accessCheck = await this.commandRunner.checkRemoteAccess(check);
     if (!accessCheck.success) return accessCheck;
+    // The same standard a connection is held to: a token that may not push is refused, and the
+    // credential in use stays as it is.
+    const pushCheck = await requirePushAccess(this.commandRunner, check);
+    if (!pushCheck.success) return pushCheck;
 
     await this.credentialStore.save(input.projectId, {
       token: input.token,

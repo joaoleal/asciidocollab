@@ -3,6 +3,8 @@ import { InsufficientRoleError } from '../../../src/errors/git/insufficient-role
 import { ValidationError } from '../../../src/errors/common/validation-error';
 import { RepositoryUnreachableError } from '../../../src/errors/git/repository-unreachable';
 import { AuthenticationFailedError } from '../../../src/errors/git/authentication-failed';
+import { RemoteAccessDeniedError } from '../../../src/errors/git/remote-access-denied';
+import { PushAccessDeniedError } from '../../../src/errors/git/push-access-denied';
 import { RepositoryAlreadyConnectedError } from '../../../src/errors/git/repository-already-connected';
 import { ProjectMember } from '../../../src/entities/project-member';
 import { GitRepository } from '../../../src/entities/git-repository';
@@ -509,6 +511,41 @@ describe('ConnectRepositoryUseCase', () => {
     if (!result.success) expect(result.error).toBeInstanceOf(AuthenticationFailedError);
     expect(await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID)).toBeNull();
     expect(await harness.credentialStore.load(PROJECT_ID)).toBeNull();
+  });
+
+  test('a token that may read but not push surfaces PushAccessDeniedError, and nothing is stored or attached', async () => {
+    const harness = await buildHarness('owner');
+    harness.commandRunner.seedPushAccessFailure(REMOTE_URL, new RemoteAccessDeniedError());
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'github',
+      remoteUrl: REMOTE_URL,
+      token: TOKEN,
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(PushAccessDeniedError);
+    expect(harness.commandRunner.attachToRemoteCalls).toHaveLength(0);
+    expect(await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID)).toBeNull();
+    expect(await harness.credentialStore.load(PROJECT_ID)).toBeNull();
+  });
+
+  test('a push probe that gives no answer does not stand in the way of a connection', async () => {
+    const harness = await buildHarness('owner');
+    harness.commandRunner.seedPushAccessFailure(REMOTE_URL, new RepositoryUnreachableError());
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'github',
+      remoteUrl: REMOTE_URL,
+      token: TOKEN,
+    });
+
+    expect(result.success).toBe(true);
+    expect(harness.commandRunner.pushAccessCalls).toHaveLength(1);
   });
 
   test('records a successful connection in the audit trail', async () => {

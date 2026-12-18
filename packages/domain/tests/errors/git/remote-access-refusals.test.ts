@@ -1,4 +1,5 @@
 import { RemoteAccessDeniedError } from '../../../src/errors/git/remote-access-denied';
+import { PushAccessDeniedError } from '../../../src/errors/git/push-access-denied';
 import { RemoteRepositoryNotFoundError } from '../../../src/errors/git/remote-repository-not-found';
 import { AuthenticationFailedError } from '../../../src/errors/git/authentication-failed';
 import { RepositoryUnreachableError } from '../../../src/errors/git/repository-unreachable';
@@ -22,6 +23,20 @@ describe('RemoteAccessDeniedError', () => {
   it('leaves a plain authentication refusal named as before', () => {
     expect(new AuthenticationFailedError().name).toBe('AuthenticationFailedError');
     expect(new AuthenticationFailedError().message).toBe('Authentication with the remote repository failed');
+  });
+});
+
+describe('PushAccessDeniedError', () => {
+  it('has its own stable name and message, so the wire can say the token may read but not push', () => {
+    const error = new PushAccessDeniedError();
+
+    expect(error.name).toBe('PushAccessDeniedError');
+    expect(error.message).toBe('The access token may read the remote repository but not push to it');
+  });
+
+  it('is still an access refusal, so every caller that handles one handles it', () => {
+    expect(new PushAccessDeniedError()).toBeInstanceOf(RemoteAccessDeniedError);
+    expect(new PushAccessDeniedError()).toBeInstanceOf(AuthenticationFailedError);
   });
 });
 
