@@ -463,7 +463,7 @@ describe('useConflicts complete', () => {
   });
 
   it('shows which files need another decision when completing found them changed, and says so until one is resolved', async () => {
-    const list = { inProgress: true, operationId: 'op1', operationKind: 'PULL' as const, targetBranch: null };
+    const list = { inProgress: true as const, operationId: 'op1', operationKind: 'PULL' as const, targetBranch: null };
     mockGetConflicts.mockResolvedValue({ ...list, files: [file('a.adoc', true), file('b.adoc', true)] });
     const { result } = renderHook(() => useConflicts('proj1', jest.fn()));
     await waitFor(() => expect(result.current.allResolved).toBe(true));
