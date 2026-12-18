@@ -339,7 +339,7 @@ model {
       }
       commandRunner = adapter 'Git command runner' {
         summary 'Merges in the object database before touching files.'
-        description 'RealGitCommandRunner. Merges in git\'s object database first, so the result is known before any file changes.'
+        description 'RealGitCommandRunner. Merges in git\'s object database first, so the result is known before any file changes. When a host refuses the token, asks the provider\'s REST API whether the repository exists at all, to tell a missing repository from a rejected token.'
       }
       gitProcess = module 'run-git-command' {
         #credentials
@@ -349,7 +349,7 @@ model {
       egressGuard = module 'remote-egress-guard' {
         #trust-boundary
         summary 'Checks a host against the allowlist and private ranges.'
-        description 'Checks the host against the allowlist and its address against private ranges. Pins the vetted address of a self-hosted server for the whole operation, and carries its large files through a gateway of the worker.'
+        description 'Checks the host against the allowlist and its address against private ranges, which only a host an administrator lists as internal may use. Pins the vetted address of a self-hosted server for the whole operation, and carries its large files through a gateway of the worker.'
       }
       conflictStageStore = adapter 'FilesystemConflictStageStore' {
         summary 'Conflicting versions and undo snapshots.'
@@ -517,5 +517,6 @@ model {
   asciidocollab.api.internalServer -[calls]-> gitHost 'renews access tokens with'
   asciidocollab.gitWorker.gitProcess -[calls]-> gitHost 'fetches from and pushes to'
   asciidocollab.gitWorker.webhooks -[calls]-> gitHost 'manages webhooks on'
+  asciidocollab.gitWorker.commandRunner -[calls]-> gitHost 'asks whether a repository exists'
   gitHost -[calls]-> asciidocollab.api.webhookRoute 'reports pushes to'
 }

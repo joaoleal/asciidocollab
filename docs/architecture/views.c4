@@ -465,7 +465,9 @@ views {
       A use case asks for git through a port. The command runner behind it
       merges in the object database first, so the result is known before any
       file changes. Whatever leaves for a git host, by git or by REST, is
-      cleared by the egress guard first.
+      cleared by the egress guard first. Left out: when a host refuses the
+      token, the command runner also asks the host's REST API whether the
+      repository exists at all.
     '''
 
     include
@@ -483,6 +485,7 @@ views {
       gitHost
     exclude asciidocollab, asciidocollab.domain
     exclude * -> * where kind is depends or kind is devdepends
+    exclude asciidocollab.gitWorker.commandRunner -> gitHost
 
     autoLayout LeftRight 140 40
   }
