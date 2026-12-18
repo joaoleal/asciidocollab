@@ -87,9 +87,27 @@ export function editorContent(page: Page): Locator {
   return page.locator('.cm-editor .cm-content');
 }
 
-/** Read the full editor text by joining the rendered `.cm-line` elements. */
+/**
+ * Read the full editor text: the text of each rendered `.cm-line`, joined with `\n`.
+ *
+ * Another person's caret is drawn inside the line it sits on, twice: the editor's own caret with its
+ * name flag (the avatar's initials and the name, between word joiners), and the collaboration
+ * binding's stock caret, which is hidden but still in the DOM. Both are text in that line even while
+ * nothing of them shows. They are presence, not document text, so they are left out. An empty line
+ * reads as an empty string, so every line break in the result is one in the document.
+ *
+ * @param page - The Playwright page whose editor is read.
+ * @returns The editor's lines joined with `\n`.
+ */
 export async function getEditorText(page: Page): Promise<string> {
-  const lines = await page.locator('.cm-editor .cm-line').allInnerTexts();
+  const lines = await page.locator('.cm-editor .cm-line').evaluateAll((elements) =>
+    elements.map((element) => {
+      const copy = element.cloneNode(true);
+      if (!(copy instanceof Element)) return '';
+      for (const caret of copy.querySelectorAll('.cm-remoteCaret, .cm-ySelectionCaret')) caret.remove();
+      return copy.textContent ?? '';
+    }),
+  );
   return lines.join('\n');
 }
 
