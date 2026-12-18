@@ -395,7 +395,7 @@ describe('rewriteReferencesForPathChanges — which targets it will and will not
     expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
     expect(await bookOnDisk()).toBe(
       '= Book\n\ninclude::intro %5Bdraft] #2, 50%25.adoc[]\n\nimage::shot %5B1] $&.png[Shot]\n\n'
-        + 'Inline image:shot %5B1] $&.png[] and xref:intro %5Bdraft] %232, 50%25.adoc#start[the start] '
+        + 'Inline image:shot %5B1] %24%26.png[] and xref:intro %5Bdraft] %232, 50%25.adoc#start[the start] '
         + 'and <<intro %5Bdraft] %232%2C 50%25.adoc#start,again>>.\n',
     );
   });

@@ -6,7 +6,10 @@
  * replaced, percent escapes are decoded exactly once (the editor's resolution, the preview's includes
  * and images, the PDF export's includes and images). So a character the macro syntax cannot hold is
  * written as its escape (`[` as `%5B`), and everything else is written as it is, which keeps the common
- * case readable and identical to what plain Asciidoctor reads.
+ * case readable and identical to what plain Asciidoctor reads. An inline image and a cross reference are
+ * read by Asciidoctor only after the inline substitutions, so there a character those would change is
+ * escaped too (`John's` as `John%27s`, `logo@2x` as `logo%402x`); and a cross reference whose name
+ * cannot start one is written from the current folder (`./-intro.adoc`).
  *
  * What cannot be written at all is a name that already holds `%` followed by two hexadecimal digits:
  * `a%20b.png` written as it is names `a b.png`, and written as `a%2520b.png` it is refused, because an
@@ -57,6 +60,68 @@ const ESCAPE_REASON =
 
 const EDGE_WHITESPACE_REASON = 'a reference drops the space at the start or end of a name, so it cannot name this one';
 
+/**
+ * Forms whose target Asciidoctor reads only after the inline substitutions that run before macros:
+ * special characters, quotes and replacements. A character those would change must be escaped, or the
+ * target Asciidoctor resolves is not the one written (`John's` becomes `John&#8217;s`).
+ */
+const INLINE_FORMS: ReadonlySet<ReferenceForm> = new Set(['inline-image', 'xref-macro', 'xref-angle']);
+
+/**
+ * Characters the inline substitutions act on wherever they stand: the HTML special characters, the
+ * apostrophe, the quote marks, the passthrough marks and the backslash that escapes any of them. None is
+ * common in a file name, so each is escaped rather than told apart by its neighbours.
+ */
+const ALWAYS_SUBSTITUTED: ReadonlySet<string> = new Set(['<', '>', '&', "'", '"', '*', '`', '^', '~', '+', '$', '\\', '#', '@']);
+
+/** A copyright, registered or trademark sign written as letters in parentheses, which becomes the sign. */
+const SIGN_AT = /^\((?:C|R|TM)\)/;
+
+/** A character that belongs to a word, as Asciidoctor's quote rules read one. */
+const WORD_CHARACTER = /^[\p{L}\p{M}\p{Nd}\p{Pc}]$/u;
+
+/**
+ * Whether `character` at `index` is a dot or a dash that, with its neighbours, makes an ellipsis or a
+ * dash: three dots in a row, or two dashes. Every one of the run but the last is escaped, which keeps a
+ * file's extension readable and its dot literal.
+ */
+function inReplacedRun(characters: readonly string[], index: number, character: '.' | '-'): boolean {
+  if (characters[index + 1] !== character) return false;
+  let start = index;
+  while (start > 0 && characters[start - 1] === character) start -= 1;
+  let end = index;
+  while (end + 1 < characters.length && characters[end + 1] === character) end += 1;
+  return end - start + 1 >= (character === '.' ? 3 : 2);
+}
+
+/**
+ * Whether an underscore in `characters` can open or close emphasis: two in a row always can, and one
+ * can where what comes before it is not a word character, `;`, `:` or `}`.
+ */
+function underscoresEmphasise(characters: readonly string[]): boolean {
+  return characters.some(
+    (character, index) =>
+      character === '_' &&
+      (characters[index + 1] === '_' || (index > 0 && !WORD_CHARACTER.test(characters[index - 1]) && !';:}'.includes(characters[index - 1]))),
+  );
+}
+
+/**
+ * Whether the character at `index` would be changed by the inline substitutions; see {@link INLINE_FORMS}.
+ *
+ * @param characters - The target's code points.
+ * @param index - The position to decide.
+ * @param underscores - Whether the target's underscores can make emphasis.
+ * @returns True when the character must be escaped.
+ */
+function substituted(characters: readonly string[], index: number, underscores: boolean): boolean {
+  const character = characters[index];
+  if (ALWAYS_SUBSTITUTED.has(character)) return true;
+  if (character === '_') return underscores;
+  if (character === '.' || character === '-') return inReplacedRun(characters, index, character);
+  return character === '(' && SIGN_AT.test(characters.slice(index, index + 4).join(''));
+}
+
 /** Whitespace at the start or the end, which every reader trims from a target, escaped or not. */
 const EDGE_WHITESPACE = /^\s|\s$/u;
 
@@ -82,16 +147,13 @@ function percentEncode(character: string): string {
  * @param form - The reference shape.
  * @returns True when the character cannot be written as it is.
  */
-function mustEscape(characters: readonly string[], index: number, form: ReferenceForm): boolean {
+function mustEscape(characters: readonly string[], index: number, form: ReferenceForm, underscores: boolean): boolean {
   const character = characters[index];
   if (FORBIDDEN_IN_FORM[form].has(character)) return true;
   if (character === '{' && ATTRIBUTE_REFERENCE_AT.test(characters.slice(index).join(''))) return true;
-  if (index === 0) {
-    // `image::x` is a block macro, so an inline target cannot start with `:`.
-    if (form === 'inline-image' && character === ':') return true;
-    if ((form === 'xref-macro' || form === 'xref-angle') && !XREF_FIRST_CHARACTER.test(character)) return true;
-  }
-  return false;
+  if (INLINE_FORMS.has(form) && substituted(characters, index, underscores)) return true;
+  // `image::x` is a block macro, so an inline target cannot start with `:`.
+  return index === 0 && form === 'inline-image' && character === ':';
 }
 
 /**
@@ -119,13 +181,29 @@ export function unreferenceableNameReason(name: string): string | null {
 export function referenceTargetFor(path: string, form: ReferenceForm): ReferenceTargetResult {
   if (PERCENT_ESCAPE.test(path)) return { ok: false, reason: ESCAPE_REASON };
   if (EDGE_WHITESPACE.test(path)) return { ok: false, reason: EDGE_WHITESPACE_REASON };
+  let written = escapedTarget(path, form);
+  // A cross reference must start with one of a few characters, and an escape is not one of them, so a
+  // path that would start otherwise is written from the current folder.
+  const isXref = form === 'xref-macro' || form === 'xref-angle';
+  if (isXref && !XREF_FIRST_CHARACTER.test([...written][0] ?? '')) written = escapedTarget(`./${path}`, form);
+  return { ok: true, target: written };
+}
+
+/**
+ * Writes `path` with the characters `form` cannot hold as they are escaped; see {@link referenceTargetFor}.
+ *
+ * @param path - The path to name, already free of escapes and edge whitespace.
+ * @param form - The reference shape, whose syntax decides what is escaped.
+ * @returns The path as written into the reference, unchanged when nothing needs an escape.
+ */
+function escapedTarget(path: string, form: ReferenceForm): string {
   const characters = [...path];
-  const escaped = characters.map((_, index) => mustEscape(characters, index, form));
-  if (!escaped.includes(true)) return { ok: true, target: path };
-  const target = characters
+  const underscores = INLINE_FORMS.has(form) && underscoresEmphasise(characters);
+  const escaped = characters.map((_, index) => mustEscape(characters, index, form, underscores));
+  if (!escaped.includes(true)) return path;
+  return characters
     .map((character, index) => (escaped[index] || character === '%' ? percentEncode(character) : character))
     .join('');
-  return { ok: true, target };
 }
 
 /**

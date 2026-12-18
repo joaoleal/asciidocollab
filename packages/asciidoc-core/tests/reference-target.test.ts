@@ -27,13 +27,15 @@ function documentWith(form: ReferenceForm, target: string): string {
   }
 }
 
-/** The path a reader takes a target back as: attribute-free, decoded once. */
+/** The path a reader takes a target back as: attribute-free, decoded once, from the current folder. */
 function readBack(target: string): string {
+  let decoded = target;
   try {
-    return decodeURIComponent(target);
+    decoded = decodeURIComponent(target);
   } catch {
-    return target;
+    // A target that does not decode is read as it is.
   }
+  return decoded.startsWith('./') ? decoded.slice(2) : decoded;
 }
 
 /** Writes `path` in `form`, then extracts it again the way every reader does. */
@@ -55,7 +57,8 @@ describe('referenceTargetFor', () => {
     for (const form of FORMS) {
       expect(referenceTargetFor('chapters/Übersicht (1).adoc', form)).toEqual({ ok: true, target: 'chapters/Übersicht (1).adoc' });
     }
-    expect(referenceTargetFor('../images/logo@2x.png', 'inline-image')).toEqual({ ok: true, target: '../images/logo@2x.png' });
+    expect(referenceTargetFor('../images/logo@2x.png', 'block-image')).toEqual({ ok: true, target: '../images/logo@2x.png' });
+    expect(referenceTargetFor('my-photo_1 (big).png', 'inline-image')).toEqual({ ok: true, target: 'my-photo_1 (big).png' });
     expect(referenceTargetFor('50%.png', 'block-image')).toEqual({ ok: true, target: '50%.png' });
   });
 
@@ -72,7 +75,7 @@ describe('referenceTargetFor', () => {
     expect(referenceTargetFor('a#b.adoc', 'include')).toEqual({ ok: true, target: 'a#b.adoc' });
     expect(referenceTargetFor('a#b.adoc', 'xref-macro')).toEqual({ ok: true, target: 'a%23b.adoc' });
     expect(referenceTargetFor('a, b.adoc', 'xref-angle')).toEqual({ ok: true, target: 'a%2C b.adoc' });
-    expect(referenceTargetFor('(draft).adoc', 'xref-macro')).toEqual({ ok: true, target: '%28draft).adoc' });
+    expect(referenceTargetFor('(draft).adoc', 'xref-macro')).toEqual({ ok: true, target: './(draft).adoc' });
     expect(referenceTargetFor('(draft).adoc', 'include')).toEqual({ ok: true, target: '(draft).adoc' });
   });
 
@@ -86,6 +89,40 @@ describe('referenceTargetFor', () => {
     expect(referenceTargetFor('dir/notes ', 'include').ok).toBe(false);
     expect(referenceTargetFor(' notes.adoc', 'xref-macro').ok).toBe(false);
     expect(unreferenceableNameReason('notes ')).not.toBeNull();
+  });
+
+  it('writes a cross reference whose name cannot start one from the current folder, which an escape cannot start either', () => {
+    expect(referenceTargetFor('-intro.adoc', 'xref-macro')).toEqual({ ok: true, target: './-intro.adoc' });
+    expect(referenceTargetFor('(draft).adoc', 'xref-angle')).toEqual({ ok: true, target: './(draft).adoc' });
+    expect(referenceTargetFor("'quoted'.adoc", 'xref-macro')).toEqual({ ok: true, target: './%27quoted%27.adoc' });
+    expect(referenceTargetFor('-intro.adoc', 'include')).toEqual({ ok: true, target: '-intro.adoc' });
+    expect(referenceTargetFor('sub/-intro.adoc', 'xref-macro')).toEqual({ ok: true, target: 'sub/-intro.adoc' });
+  });
+
+  it.each([
+    ["John's photo.png", 'John%27s photo.png'],
+    ['logo@2x.png', 'logo%402x.png'],
+    ['*bold*.png', '%2Abold%2A.png'],
+    ['#marked#.png', '%23marked%23.png'],
+    ['`code`.png', '%60code%60.png'],
+    ['a++b.png', 'a%2B%2Bb.png'],
+    ['a<=b.png', 'a%3C=b.png'],
+    ['R&D.png', 'R%26D.png'],
+    ['wait....png', 'wait%2E%2E%2E.png'],
+    ['a--b.png', 'a%2D-b.png'],
+    ['(C) 2026.png', '%28C) 2026.png'],
+    ['draft _v2_.png', 'draft %5Fv2%5F.png'],
+    ['a__b.png', 'a%5F%5Fb.png'],
+    ["50% John's.png", '50%25 John%27s.png'],
+  ])('escapes in an inline image what the substitutions before macros would change: %s', (path, target) => {
+    expect(referenceTargetFor(path, 'inline-image')).toEqual({ ok: true, target });
+    expect(referenceTargetFor(path, 'block-image')).toEqual({ ok: true, target: path });
+  });
+
+  it('escapes in a cross reference what the substitutions before macros would change', () => {
+    expect(referenceTargetFor("John's notes.adoc", 'xref-macro')).toEqual({ ok: true, target: 'John%27s notes.adoc' });
+    expect(referenceTargetFor('a--b.adoc', 'xref-angle')).toEqual({ ok: true, target: 'a%2D-b.adoc' });
+    expect(referenceTargetFor("John's notes.adoc", 'include')).toEqual({ ok: true, target: "John's notes.adoc" });
   });
 
   it('escapes a colon that would turn an inline image into a block one', () => {
@@ -110,6 +147,8 @@ describe('referenceTargetFor', () => {
     ':x.adoc',
     'x .adoc',
     '../dir/a b[c] #1.adoc',
+    '-intro.adoc',
+    "John's (C) wait... a--b @x _y_ *z*.adoc",
   ])('writes %s so that every form reads back the same path', (path) => {
     for (const form of FORMS) {
       expect(roundTrip(path, form)).toBe(path);
