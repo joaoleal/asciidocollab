@@ -77,3 +77,9 @@ export {
   FilesystemPdfExtensionSource,
   type FilesystemPdfExtensionSourceOptions,
 } from './persistence/pdf-extensions/filesystem-pdf-extension-source';
+export {
+  verifyDatabaseCredentials,
+  DatabasePasswordMissingError,
+  DATABASE_PASSWORD_MISSING_MESSAGE,
+  type DatabaseProbe,
+} from './persistence/database/database-credentials';
