@@ -731,8 +731,8 @@ export interface GitRemotePort {
    * set to the remote's tip with the index reset to its tree — so the project's current files read
    * as uncommitted changes against that branch, ready to be reviewed, committed and pushed. A branch
    * the remote does not have (an empty repository, or a new branch) starts unborn, every file
-   * untracked. The managed `.gitignore` is written so platform-internal files never show up as
-   * changes. Authenticates out-of-band with `input.token`, the same convention {@link clone} and
+   * untracked. The project's `.gitignore` is left as it is; platform-internal files never show up
+   * as changes whatever it says. Authenticates out-of-band with `input.token`, the same convention {@link clone} and
    * {@link push} follow.
    *
    * On failure, a repository this call created is removed again, so the project is left exactly as

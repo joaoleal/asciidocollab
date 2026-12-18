@@ -18,14 +18,6 @@ export { SetProjectMainFileUseCase } from './project/set-project-main-file';
 export type { SetProjectMainFileInput } from './project/set-project-main-file';
 export { ArchiveProjectUseCase } from './project/archive-project';
 export { RestoreProjectUseCase } from './project/restore-project';
-export { GetProjectGitIgnorePatternsUseCase } from './project/get-project-git-ignore-patterns';
-export type { GitIgnorePatternsResult } from './project/get-project-git-ignore-patterns';
-export { SaveProjectGitIgnorePatternsUseCase } from './project/save-project-git-ignore-patterns';
-export {
-  requireGitIgnorePatternsOwner,
-  GIT_IGNORE_PATTERNS_RESOURCE_TYPE,
-} from './project/git-ignore-patterns-authorization';
-export type { GitIgnorePatternsAuthzContext } from './project/git-ignore-patterns-authorization';
 export { requireGitRole, GIT_RESOURCE_TYPE } from './git/git-role-guard';
 export type { GitRoleAuthzContext, GitRoleTier } from './git/git-role-guard';
 export { ConnectRepositoryUseCase } from './git/connect-repository';
@@ -43,7 +35,7 @@ export type { RotateGitCredentialInput, RotateGitCredentialResult } from './git/
 export { ListRemoteBranchesUseCase } from './git/list-remote-branches';
 export type { ListRemoteBranchesInput } from './git/list-remote-branches';
 export { GetGitStatusUseCase } from './git/get-git-status';
-export type { GetGitStatusInput, GetGitStatusResult, GitStatusIgnoreRulesRefresh } from './git/get-git-status';
+export type { GetGitStatusInput, GetGitStatusResult } from './git/get-git-status';
 export { CreateBranchUseCase } from './git/create-branch';
 export type { CreateBranchInput, CreateBranchResult } from './git/create-branch';
 export { GetBranchesUseCase } from './git/get-branches';

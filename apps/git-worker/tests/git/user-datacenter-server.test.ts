@@ -101,7 +101,6 @@ describe('a user-named Bitbucket Data Center server', () => {
       undefined,
       500,
       10_485_760,
-      undefined,
       options.loopbackExempt === false ? [] : [SERVER_HOST],
       policy,
     );
@@ -274,7 +273,7 @@ describe('Large File Storage on a user-named Bitbucket Data Center server', () =
       trustedCertificates: await loadTrustedCertificates(authority.caPath),
     };
     const storageRoot = await createTestTemporaryDirectory('git-worker-test-datacenter-lfs-');
-    const runner = new RealGitCommandRunner(storageRoot, [], rebinding, undefined, 500, 10_485_760, undefined, [SERVER_HOST], policy);
+    const runner = new RealGitCommandRunner(storageRoot, [], rebinding, undefined, 500, 10_485_760, [SERVER_HOST], policy);
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440071');
 
     const result = await runner.clone({

@@ -220,9 +220,7 @@ const GUARD_LEASE_CONFIRMED_FOR_MS = 10_000;
  * `dispatch/git-operation-dispatcher.ts`), so it always reaches a terminal state — and releases
  * the single-flight lock it holds — rather than hanging forever. `gitCredentialStore` and
  * `gitCommandRunner` are already constructed here, ready for those future handlers to close over
- * too. `writeManagedGitignore` (`git/managed-gitignore.ts`) merges in the project's current
- * `gitIgnorePatterns`, read through the `projectRepository` wired into `gitCommandRunner` below: on
- * initialize, on connect, and on every status read whose `.gitignore` no longer matches them.
+ * too.
  *
  * @param options - Replacements for the adapters a test can not reach otherwise.
  * @returns The composed application, ready to start. Structurally satisfies `GitWorkerApp` plus a
@@ -296,9 +294,6 @@ export async function compositionRoot(options: CompositionRootOptions = {}) {
   // project content before pinning it, and an import replaces a project's working tree wholesale, so
   // a store nested inside one would be committed or deleted while a conflict awaits resolution.
   const conflictStageStore = underClaim(new FilesystemConflictStageStore(config.get('conflictStoreRoot')));
-  // Hoisted above the command runner (from beside the IMPORT handler below) so both share one
-  // instance: the runner needs it to read each project's persisted `gitIgnorePatterns` when it
-  // writes the managed `.gitignore` on an initialize-and-publish.
   const projectRepository = underClaim(new PrismaProjectRepository(prisma));
   const gitCommandRunner = new RealGitCommandRunner(
     storageRoot,
@@ -307,7 +302,6 @@ export async function compositionRoot(options: CompositionRootOptions = {}) {
     conflictStageStore,
     config.get('maxRepoSizeMB'),
     config.get('lfsThresholdBytes'),
-    projectRepository,
     config.get('devLoopbackRemoteHosts'),
     userDataCenterServers,
   );
@@ -548,14 +542,11 @@ export async function compositionRoot(options: CompositionRootOptions = {}) {
   // Status flushes the project's pending collaborative write-backs first (best-effort, short
   // timeout) so an edit typed seconds ago is in the working tree it reads, not still debounced in
   // the collab server. The same HTTP adapter implements the flusher port.
-  // Saved ignore patterns take effect on the next status read: the managed `.gitignore` is rewritten
-  // under the project's guard when it no longer matches them.
   const getGitStatusUseCase = new GetGitStatusUseCase(
     gitRepositoryRepository,
     gitCommandRunner,
     useCaseLogger,
     collaborativeContentReader,
-    { rules: gitCommandRunner, guard: gitOperationRepository },
   );
   const getBehindAheadUseCase = new GetBehindAheadUseCase(gitRepositoryRepository, gitCommandRunner, useCaseLogger);
   const stageChangesUseCase = new StageChangesUseCase(

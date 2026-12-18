@@ -32,7 +32,6 @@ import {
   type GitRemoteAccessCheck,
   type GitRemoteBranchListing,
   type ProjectId,
-  type ProjectRepository,
   type Result,
 } from '@asciidocollab/domain';
 import { type HostAddressResolver } from './egress-allowlist.js';
@@ -51,7 +50,6 @@ import { guessMimeType } from './guess-mime-type.js';
 import { parseLsRemoteBranches } from './output-parsers.js';
 import { BACKUP_REF_PREFIX } from './backup-references.js';
 import { declaresLfsFilter } from './lfs-pointer.js';
-import { writeManagedGitignore } from './managed-gitignore.js';
 import {
   adoptBranchForPublishing,
   commitProjectFiles,
@@ -487,12 +485,6 @@ export class RemoteOps {
    *   overridden by tests, the same seam `assertRemoteHostAllowed` itself already exposes.
    * @param maxRepoSizeMB - Maximum repository size, in megabytes, {@link RemoteOps.clone} enforces
    *   against the cloned working tree (`git.maxRepoSizeMB`).
-   * @param projectRepository - Reads the project row whose `gitIgnorePatterns`
-   *   {@link RemoteOps.initializeAndPublish} merges into the managed `.gitignore` it writes. Optional
-   *   so a test exercising unrelated behavior need not construct one; the composition root always
-   *   supplies the real one. When omitted, the patterns are UNKNOWN rather than empty — the write
-   *   then preserves whatever user block the working tree's `.gitignore` already holds (see
-   *   {@link RemoteOps.readProjectIgnorePatterns}).
    * @param loopbackExemptHosts - Allowlisted hosts permitted to resolve to loopback — a local
    *   development git server only (see `assertRemoteHostAllowed`). Empty by default.
    * @param egressGuard - The egress decision shared with the other network-facing ops; built from
@@ -503,7 +495,6 @@ export class RemoteOps {
     allowedHosts: readonly string[],
     resolveHost: HostAddressResolver | undefined,
     private readonly maxRepoSizeMB: number,
-    private readonly projectRepository?: ProjectRepository,
     loopbackExemptHosts: readonly string[] = [],
     egressGuard?: RemoteEgressGuard,
   ) {
@@ -511,29 +502,6 @@ export class RemoteOps {
   }
 
   private readonly egressGuard: RemoteEgressGuard;
-
-  /**
-   * Reads the project's persisted maintainer-editable ignore patterns — the ones the owner-gated
-   * `PUT /api/projects/:id/git-ignore-patterns` route stores on the project and that the managed
-   * `.gitignore`'s user section is built from. Returns the three-state value
-   * {@link writeManagedGitignore} takes: the patterns, `null` when the project genuinely has none
-   * recorded, or `undefined` when they are UNKNOWN here — no repository was injected, or the project
-   * row is gone — so the write preserves any user block already in the file rather than emptying it.
-   *
-   * A repository read that THROWS is deliberately not caught: publishing a working tree whose
-   * `.gitignore` is missing patterns the owner asked for would commit and push content they excluded,
-   * so a failed read fails the initialize (its caller's `.git` teardown leaves the project cleanly
-   * retryable) rather than publishing the wrong thing.
-   *
-   * @param projectId - The project whose patterns to read.
-   * @returns The patterns, null when none are recorded, or undefined when they cannot be known.
-   */
-  private async readProjectIgnorePatterns(projectId: ProjectId): Promise<string | null | undefined> {
-    if (!this.projectRepository) return undefined;
-    const project = await this.projectRepository.findById(projectId);
-    if (project === null) return undefined;
-    return project.gitIgnorePatterns;
-  }
 
   /**
    * Gates a git network operation on the egress policy before any `git` process is spawned (see
@@ -847,12 +815,10 @@ export class RemoteOps {
    * 3. A project without a repository gets one. A project that has one — it was connected before, and
    *    disconnecting leaves its history in place — keeps it, and goes to the branch to publish
    *    without a file being written (see {@link adoptBranchForPublishing}).
-   * 4. The internal platform entries (`.collab/`, `*.tmp`) and the project's own `gitIgnorePatterns` are
-   *    written by {@link writeManagedGitignore} BEFORE anything is staged, so neither is ever committed.
-   * 5. Whatever the branch does not hold yet is committed under `input.author`.
-   * 6. The branch is pushed, authenticated out-of-band exactly like {@link RemoteOps.push}.
+   * 4. Whatever the branch does not hold yet is committed under `input.author`.
+   * 5. The branch is pushed, authenticated out-of-band exactly like {@link RemoteOps.push}.
    *
-   * A failure in steps 3 to 6 puts the repository back as it was: one this call created is removed, one
+   * A failure in steps 3 to 5 puts the repository back as it was: one this call created is removed, one
    * that was there before gets its branch, `HEAD` and index back. Nothing else may ever remove `.git`:
    * it holds commits, undo points and large files that exist nowhere else.
    *
@@ -906,12 +872,6 @@ export class RemoteOps {
         previous = await rememberRepositoryState(cwd, branch);
         await adoptBranchForPublishing(cwd, branch);
       }
-      // The internal `.collab/`/`*.tmp` entries must be excluded before the first `git add -A` ever runs
-      // on this tree, and so must the owner's OWN patterns, or publishing would push the very paths the
-      // owner excluded. `input` describes the remote only, so they are read from the project row. An
-      // UNKNOWN read (no repository injected) yields `undefined`, which preserves any user block already
-      // in the file rather than rewriting it empty.
-      await writeManagedGitignore(cwd, await this.readProjectIgnorePatterns(projectId));
       await commitProjectFiles(cwd, input.author);
       // The `pre-push` hook git-lfs installs uploads the large files the pushed commits reference.
       await admitted.withLargeFiles(input, (config) =>
@@ -947,9 +907,11 @@ export class RemoteOps {
    *     at it and a mixed `git reset` gives the index the remote's tree without writing the working
    *     tree, so the project reads as changes against the branch. Otherwise the branch stays unborn
    *     with an empty index, every file untracked.
-   *  4. The managed `.gitignore`, last, so platform-internal files never read as changes.
    *
-   * On a failure after step 1, a repository and a `.gitignore` this call created are removed again,
+   * The project's `.gitignore` is not touched: it is the users' file. The platform's own files are
+   * kept out by the worker's excludes file and pathspecs (`platform-exclusions.ts`).
+   *
+   * On a failure after step 1, a repository this call created is removed again,
    * and a repository the project already had gets back its `origin`, the branches recorded for it,
    * `HEAD`, the branch and the index.
    *
@@ -988,7 +950,6 @@ export class RemoteOps {
     const remoteReference = `refs/heads/${branch}`;
 
     const hadRepository = await pathExists(path.join(cwd, '.git'));
-    const hadGitignore = await pathExists(path.join(cwd, '.gitignore'));
     const trackingReference = `refs/remotes/origin/${branch}`;
     // A project connected before keeps its repository; a connect that fails puts it back as it was.
     const previousOrigin = hadRepository ? await rememberOrigin(cwd) : null;
@@ -1026,12 +987,10 @@ export class RemoteOps {
         await runGitCommand(cwd, { command: 'read-tree', flags: ['--empty'] });
       }
 
-      await writeManagedGitignore(cwd, await this.readProjectIgnorePatterns(projectId));
       return { success: true, value: { branch, remoteHead } };
     } catch (error) {
       await confirmClaim();
       if (!hadRepository) await rm(path.join(cwd, '.git'), { recursive: true, force: true });
-      if (!hadGitignore) await rm(path.join(cwd, '.gitignore'), { force: true });
       await previousState?.restore().catch(() => undefined);
       await previousOrigin?.().catch(() => undefined);
       if (error instanceof RepositoryHasReservedNamesError) return { success: false, error };

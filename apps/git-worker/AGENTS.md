@@ -17,8 +17,8 @@ global `-c` config (no cross-host HTTP redirects, a closed protocol allowlist, c
 `core.symlinks=false`, `safe.bareRepository=explicit`, hooks only from the repository's own `.git/hooks`). **Project
 files are written by users, so git must never take one for its own configuration**: never assemble a `git` process
 outside `run-git-command.ts`, and run a command that needs no repository (`ls-remote`) in an empty scratch directory.
-Git sync is **not** in `docker/docker-compose.prod.yml` — self-hosters add the service
-themselves (`docker/git-worker-egress-policy.md`).
+`docker/docker-compose.prod.yml` runs the worker; its egress policy is `docker/git-worker-egress-policy.md`, and every
+setting is documented in `CONFIGURATION.md`.
 
 **Renewing access tokens:** GitLab and Bitbucket Cloud let a guided connection's access token expire after two hours
 and replace the refresh token on every use. The worker never renews one itself: the OAuth client secrets stay in
@@ -176,9 +176,12 @@ holding `.git` or `.collab` at any depth, in any spelling, is refused before any
 transfer holds no lock while it waits for the network, so the stale-lock age stays tied to the one-minute limit. Reads
 run with `GIT_OPTIONAL_LOCKS=0`, so a status never takes the index lock a commit or pull needs.
 
-**Saved ignore patterns:** the managed `.gitignore` is brought up to date with the patterns a project saved on the
-next status read, under the project guard (`GitIgnoreRules`); a busy project is skipped and caught up later. Files
-already tracked stay tracked, as in git: a pattern only keeps new files out.
+**The `.gitignore` is the users' file:** they edit it in the editor like any other project file, and the platform
+never writes, reads or rewrites it. The platform's own exclusions (`.collab/`, `*.tmp`) live in the repository's
+`.git/info/exclude`, which `run-git-command.ts` rewrites before every git process (`src/git/platform-exclusions.ts`),
+plus the `PROJECT_CONTENT_PATHSPECS` excludes that every status read and every whole-project stage use. The pathspecs
+are the guarantee: a `.gitignore` outranks `info/exclude`, so a user's `!.collab/` re-includes the files for git, and
+only the pathspecs still keep them out. Never write platform rules into `.gitignore`.
 
 **Connect and initialize write nothing they could not keep:** the repository row and the credential are written by
 `enqueue`'s `beforeQueued`, under the lease and only once no other operation is active; a refused request leaves the

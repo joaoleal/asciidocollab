@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { claimIsLost, confirmClaim } from '../claim.js';
 import { runProcess, type FinishedProcess } from './run-process.js';
+import { ensurePlatformExclusions } from './platform-exclusions.js';
 
 /** Generous ceiling on captured stdout/stderr — status/diff/log output can be large. */
 const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
@@ -528,6 +529,9 @@ async function prepareInvocation(cwd: string, spec: GitCommandSpec): Promise<Git
     for (const name of PROXY_ENVIRONMENT_VARIABLES) delete environment[name];
   }
   await pinRepositoryDiscovery(cwd, environment);
+  // The platform's own files are excluded before every command, in the repository's own
+  // `info/exclude` (see `platform-exclusions.ts`), never in the users' `.gitignore`.
+  await ensurePlatformExclusions(cwd);
   return { arguments_, environment };
 }
 

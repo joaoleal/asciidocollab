@@ -2024,13 +2024,13 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
     }
   });
 
-  it('never publishes the internal .collab/ path even when no .gitignore pre-exists, writing a managed one itself', async () => {
+  it('never publishes the internal .collab/ path when the project has no .gitignore, and publishes no .gitignore of its own', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440097');
     const storageRoot = await createTemporaryStorageRootWithUninitializedProject(projectId.value, async (tree) => {
       await writeFile(path.join(tree, 'index.adoc'), '= Handbook\n');
       await mkdir(path.join(tree, '.collab'), { recursive: true });
       await writeFile(path.join(tree, '.collab', 'session.bin'), 'internal state');
-      // Deliberately no `.gitignore` written here — this proves the adapter provisions one itself.
+      // Deliberately no `.gitignore`: the platform's own exclusions must not depend on one.
     });
 
     const remotePath = await createTemporaryBareRemote();
@@ -2053,15 +2053,7 @@ describe('RealGitCommandRunner.initializeAndPublish', () => {
       });
       const pushedPaths = stdout.split('\n').filter((line) => line.length > 0);
 
-      expect(pushedPaths).toEqual(expect.arrayContaining(['.gitignore', 'index.adoc']));
-      expect(pushedPaths.some((pushedPath) => pushedPath.startsWith('.collab/'))).toBe(false);
-
-      const { stdout: gitignoreContent } = await execFile(
-        'git',
-        ['show', 'refs/heads/main:.gitignore'],
-        { cwd: remotePath },
-      );
-      expect(gitignoreContent).toContain('.collab/');
+      expect(pushedPaths).toEqual(['index.adoc']);
     } finally {
       await server.close();
     }
@@ -3135,14 +3127,13 @@ describe('RealGitCommandRunner network failure mapping', () => {
     }
   });
 
-  it('reports a generic initialize failure when the working tree itself cannot be prepared', async () => {
-    // A directory where `.gitignore` belongs makes the managed-ignore write fail with a plain
-    // filesystem error rather than a git process failure — which must still be mapped to this
-    // port's initialize error union, not thrown.
+  it('reports a generic initialize failure when the working tree itself cannot be committed', async () => {
+    // A file git can not read fails the commit with an error that says nothing about the network,
+    // which must still be mapped to this port's initialize error union, not thrown.
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440164');
     const storageRoot = await createTemporaryStorageRootWithUninitializedProject(projectId.value, async (tree) => {
       await writeFile(path.join(tree, 'existing.adoc'), 'already here\n');
-      await mkdir(path.join(tree, '.gitignore'), { recursive: true });
+      await writeFile(path.join(tree, 'unreadable.adoc'), 'nobody may read this\n', { mode: 0o000 });
     });
     const { server, repositoryUrl } = await startServedRemote();
 

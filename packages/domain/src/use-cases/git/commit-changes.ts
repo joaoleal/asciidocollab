@@ -227,9 +227,9 @@ export class CommitChangesUseCase {
         // deletion of a node: deleting a file drops its FileNode row along with the working-tree
         // file, so there is nothing left to look up — stage it, or the commit would silently omit
         // the deletion and the file would come back on the next pull. Anything else is a file the
-        // platform keeps outside the file tree, such as the managed `.gitignore` and
-        // `.gitattributes`: everybody who clones the repository needs them, and leaving them out
-        // kept a change in the list that no commit could ever take. The platform's own metadata
+        // platform keeps outside the file tree, such as the managed `.gitattributes`: everybody who
+        // clones the repository needs it, and leaving it out kept a change in the list that no
+        // commit could ever take. The platform's own metadata
         // directories are never committed.
         if (change.state !== 'staged' && !hasReservedMetadataSegment(change.path)) {
           toStage.push(change.path);

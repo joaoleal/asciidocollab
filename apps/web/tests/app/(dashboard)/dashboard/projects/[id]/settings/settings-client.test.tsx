@@ -79,11 +79,11 @@ jest.mock('@/components/git/repository-section', () => ({
   RepositorySection: () => <div data-testid="repository-section" />,
 }));
 
-// The editor's own reads and saves are its own suite's business; here it only reports unsaved text.
-jest.mock('@/components/git/ignore-patterns-section', () => ({
-  IgnorePatternsSection: ({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) => (
-    <button type="button" onClick={() => onDirtyChange?.(true)}>
-      type-ignore-pattern
+// Finding or creating the file is its own suite's business; here it only says where it goes.
+jest.mock('@/components/git/gitignore-section', () => ({
+  GitignoreSection: ({ onOpenEditor }: { onOpenEditor: () => void }) => (
+    <button type="button" onClick={onOpenEditor}>
+      open-gitignore
     </button>
   ),
 }));
@@ -162,6 +162,7 @@ function renderClient(
   const properties: React.ComponentProps<typeof SettingsClient> = {
     project: PROJECT,
     currentUserRole: 'owner',
+    currentUserId: '550e8400-e29b-41d4-a716-446655440009',
     ...overrides,
   };
   return render(<SettingsClient {...properties} />);
@@ -269,17 +270,15 @@ describe('SettingsClient — unsaved edit protection', () => {
     );
   });
 
-  test('asks before leaving the repository section with unsaved ignore patterns', () => {
+  test('offers the project\'s .gitignore in the repository section, opening it in the project\'s editor', () => {
     renderClient({}, 'repository');
-    expect(screen.getByTestId('repository-section')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'type-ignore-pattern' }));
-    fireEvent.click(screen.getByRole('link', { name: 'General' }));
 
-    expect(screen.getByText(/discard unsaved changes/i)).toBeInTheDocument();
-    expect(mockRouter.replace).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'open-gitignore' }));
+
+    expect(mockRouter.push).toHaveBeenCalledWith('/dashboard/projects/proj-1');
   });
 
-  test('leaves the repository section at once when its ignore patterns are saved', () => {
+  test('leaves the repository section at once: nothing there is a draft', () => {
     renderClient({}, 'repository');
     fireEvent.click(screen.getByRole('link', { name: 'General' }));
 

@@ -6,9 +6,9 @@ const WRITE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DEL
 
 /**
  * The routes that write a project's files, by the first path segment after the project id: the file
- * tree and document content, uploads, a rename or replace across files, and the managed `.gitignore`.
+ * tree and document content, uploads, and a rename or replace across files.
  */
-const CONTENT_ROUTE = /^\/(?:api\/)?projects\/:projectId\/(?:files|assets|symbol-rename|replace|git-ignore-patterns)(?:\/|$)/;
+const CONTENT_ROUTE = /^\/(?:api\/)?projects\/:projectId\/(?:files|assets|symbol-rename|replace)(?:\/|$)/;
 
 /**
  * Knows which requests are writing a project's files right now.

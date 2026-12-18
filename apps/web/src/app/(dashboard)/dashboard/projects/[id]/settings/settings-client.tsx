@@ -37,7 +37,7 @@ import {
 } from "@/components/render-config-settings";
 import { ExtensionsSection } from "@/components/settings/extensions-section";
 import { RepositorySection } from "@/components/git/repository-section";
-import { IgnorePatternsSection } from "@/components/git/ignore-patterns-section";
+import { GitignoreSection } from "@/components/git/gitignore-section";
 import { SectionNav } from "@/components/settings/section-nav";
 import {
   resolveSettingsSection,
@@ -57,10 +57,12 @@ const LANGUAGE_OPTIONS = [
 interface SettingsClientProperties {
   project: Project;
   currentUserRole: ProjectMemberRole;
+  /** The signed-in user: the editor remembers per user which file to open. */
+  currentUserId: string;
 }
 
 /** Client component for editing project settings. */
-export function SettingsClient({ project, currentUserRole }: SettingsClientProperties) {
+export function SettingsClient({ project, currentUserRole, currentUserId }: SettingsClientProperties) {
   const router = useRouter();
   const searchParameters = useSearchParams();
   const isArchived = !!project.archivedAt;
@@ -88,6 +90,7 @@ export function SettingsClient({ project, currentUserRole }: SettingsClientPrope
       <RenderConfigProvider projectId={project.id} canEdit={!isArchived}>
         <SectionedSettings
           project={project}
+          currentUserId={currentUserId}
           isOwner={isOwner}
           isArchived={isArchived}
           section={section}
@@ -104,6 +107,7 @@ export function SettingsClient({ project, currentUserRole }: SettingsClientPrope
 
 interface SectionedSettingsProperties {
   project: Project;
+  currentUserId: string;
   isOwner: boolean;
   isArchived: boolean;
   section: SettingsSectionId;
@@ -138,6 +142,7 @@ const RENDER_CONFIG_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsS
 
 function SectionedSettings({
   project,
+  currentUserId,
   isOwner,
   isArchived,
   section,
@@ -149,7 +154,6 @@ function SectionedSettings({
 }: SectionedSettingsProperties) {
   const renderConfig = useRenderConfigDraft();
   const [generalDirty, setGeneralDirty] = useState(false);
-  const [ignorePatternsDirty, setIgnorePatternsDirty] = useState(false);
   const [pendingSection, setPendingSection] = useState<SettingsSectionId | null>(null);
 
   /**
@@ -165,7 +169,6 @@ function SectionedSettings({
    */
   function leavingLosesEdits(leaving: SettingsSectionId, next: SettingsSectionId): boolean {
     if (leaving === "general" && generalDirty) return true;
-    if (leaving === "repository" && ignorePatternsDirty) return true;
     if (RENDER_CONFIG_SECTIONS.has(leaving) && !RENDER_CONFIG_SECTIONS.has(next)) {
       return renderConfig.dirty;
     }
@@ -211,7 +214,11 @@ function SectionedSettings({
         {section === "repository" && isOwner && (
           <>
             <RepositorySection projectId={project.id} />
-            <IgnorePatternsSection projectId={project.id} onDirtyChange={setIgnorePatternsDirty} />
+            <GitignoreSection
+              projectId={project.id}
+              userId={currentUserId}
+              onOpenEditor={() => router.push(`/dashboard/projects/${project.id}`)}
+            />
           </>
         )}
         {section === "danger" && isOwner && <DangerSection project={project} router={router} />}
@@ -234,7 +241,6 @@ function SectionedSettings({
           setPendingSection(null);
           if (next !== null) {
             setGeneralDirty(false);
-            setIgnorePatternsDirty(false);
             // The render-config draft lives in a provider ABOVE the section switch, so nothing
             // unmounts on navigation and its edits would otherwise survive the discard the viewer
             // just confirmed — and be written by the next save from any section. It is thrown away

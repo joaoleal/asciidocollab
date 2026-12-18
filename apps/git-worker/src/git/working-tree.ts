@@ -1,7 +1,7 @@
 import { readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { ProjectId } from '@asciidocollab/domain';
-import { MANAGED_GITIGNORE_ENTRIES } from './managed-gitignore.js';
+import { PLATFORM_EXCLUDED_PATTERNS } from './platform-exclusions.js';
 import { DEFAULT_TIMEOUT_MS, runGitCommand } from './run-git-command.js';
 import { literalPathspecBatches } from './git-command-helpers.js';
 import { confirmClaim } from '../claim.js';
@@ -39,15 +39,16 @@ const REPOSITORY_LOCK_FILES: readonly string[] = [
 ];
 
 /**
- * The pathspecs that stage every piece of project content while leaving the platform's internal,
- * never-tracked paths alone. Derived from {@link MANAGED_GITIGNORE_ENTRIES} rather than relying on
- * the managed `.gitignore` itself, because an imported repository has none until something writes it
- * — and staging the Yjs blob store (`.collab/`) or a file store temp file into a commit would publish
- * platform internals on the next push.
+ * The pathspecs that read or stage every piece of project content while leaving the platform's
+ * internal, never-tracked paths alone. Derived from {@link PLATFORM_EXCLUDED_PATTERNS} rather than
+ * relying on any ignore file: the project's `.gitignore` belongs to its users, who may empty it,
+ * delete it or re-include these paths with a `!` rule, and `.git/info/exclude` always yields to it. Staging
+ * the Yjs blob store (`.collab/`) or a file store temp file into a commit would publish platform
+ * internals on the next push.
  */
 export const PROJECT_CONTENT_PATHSPECS: readonly string[] = [
   '.',
-  ...MANAGED_GITIGNORE_ENTRIES.map((entry) =>
+  ...PLATFORM_EXCLUDED_PATTERNS.map((entry) =>
     entry.endsWith('/') ? `:(exclude,glob)**/${entry}**` : `:(exclude,glob)**/${entry}`,
   ),
 ];

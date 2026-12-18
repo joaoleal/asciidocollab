@@ -1,4 +1,3 @@
-import path from 'node:path';
 import {
   type AuthenticationFailedError,
   type ClonedRepository,
@@ -13,7 +12,6 @@ import {
   type GitCloneInput,
   GitCommandFailedError,
   type GitCommandRunner,
-  type GitIgnoreRules,
   type GitCommitInput,
   type GitIndexSnapshot,
   type GitCommitResult,
@@ -62,7 +60,6 @@ import {
   type GitStatusOptions,
   type GitWorkingTreeStatus,
   type ProjectId,
-  type ProjectRepository,
   type RepositoryTooLargeError,
   type RepositoryUnreachableError,
   type Result,
@@ -75,8 +72,6 @@ import { LocalReadOps } from './local-read-ops.js';
 import { MergeConflictOps } from './merge-conflict-ops.js';
 import { RemoteOps } from './remote-ops.js';
 import { StagingOps } from './staging-ops.js';
-import { managedGitignoreIsCurrent, writeManagedGitignore } from './managed-gitignore.js';
-import { pathExists, resolveWorkingTreePath } from './working-tree.js';
 
 export { deriveLfsEndpoint } from './lfs-endpoint.js';
 
@@ -92,9 +87,8 @@ export { deriveLfsEndpoint } from './lfs-endpoint.js';
  * {@link LocalReadOps}); this class is the thin facade that constructs them and delegates each port
  * method to the right one, so the rest of the app depends only on the {@link GitCommandRunner} port.
  */
-export class RealGitCommandRunner implements GitCommandRunner, GitIgnoreRules {
+export class RealGitCommandRunner implements GitCommandRunner {
   private readonly storageRoot: string;
-  private readonly projectRepository: ProjectRepository | undefined;
   private readonly remoteOps: RemoteOps;
   private readonly stagingOps: StagingOps;
   private readonly mergeConflictOps: MergeConflictOps;
@@ -121,10 +115,6 @@ export class RealGitCommandRunner implements GitCommandRunner, GitIgnoreRules {
    * @param lfsThresholdBytes - File size, in bytes, at or above which {@link stage} tracks a path
    *   with Git LFS before staging it (`git.lfsThresholdBytes`). Defaults to the same 10 MiB default
    *   as `apps/api`'s schema.
-   * @param projectRepository - Reads the project's persisted `gitIgnorePatterns` for the managed
-   *   `.gitignore` {@link initializeAndPublish} writes. Optional so a test exercising unrelated
-   *   behavior need not construct one; the composition root always supplies a real one. When
-   *   omitted, those patterns are treated as unknown (never as empty) — see {@link RemoteOps}.
    * @param loopbackExemptHosts - Allowlisted hosts permitted to resolve to loopback, so a local
    *   development git server can stand in for a provider. Empty by default; the composition root
    *   refuses to start in production with any set.
@@ -139,19 +129,16 @@ export class RealGitCommandRunner implements GitCommandRunner, GitIgnoreRules {
     conflictStageStore?: ConflictStageStore,
     maxRepoSizeMB: number = 500,
     lfsThresholdBytes: number = 10_485_760,
-    projectRepository?: ProjectRepository,
     loopbackExemptHosts: readonly string[] = [],
     userDataCenterServers?: UserDataCenterServerPolicy,
   ) {
     this.storageRoot = storageRoot;
-    this.projectRepository = projectRepository;
     const egressGuard = new RemoteEgressGuard({ allowedHosts, resolveHost, loopbackExemptHosts, userDataCenterServers });
     this.remoteOps = new RemoteOps(
       storageRoot,
       allowedHosts,
       resolveHost,
       maxRepoSizeMB,
-      projectRepository,
       loopbackExemptHosts,
       egressGuard,
     );
@@ -180,45 +167,6 @@ export class RealGitCommandRunner implements GitCommandRunner, GitIgnoreRules {
    */
   async assertRemoteAllowed(remoteUrl: string, serverUrl?: string | null): Promise<void> {
     await this.remoteOps.assertRemoteAllowed(remoteUrl, serverUrl);
-  }
-
-  /**
-   * Tells whether the project's `.gitignore` holds the managed rules and the patterns its owner saved.
-   *
-   * @param projectId - The project whose working tree to look at.
-   * @returns True when nothing needs writing: also for a project without a working tree, or whose
-   *   patterns cannot be read (a failed read counts as current, it is never thrown).
-   */
-  async ignoreRulesAreCurrent(projectId: ProjectId): Promise<boolean> {
-    const patterns = await this.readIgnorePatterns(projectId);
-    if (patterns === undefined) return true;
-    return managedGitignoreIsCurrent(resolveWorkingTreePath(this.storageRoot, projectId), patterns);
-  }
-
-  /**
-   * Rewrites the managed sections of the project's `.gitignore` from the patterns its owner saved.
-   *
-   * @param projectId - The project whose working tree to write.
-   * @returns Success once the file is current, or when there is no working tree or no known patterns;
-   *   a `GitCommandFailedError` when the file could not be written (returned, never thrown).
-   */
-  async writeIgnoreRules(projectId: ProjectId): Promise<Result<void, GitCommandFailedError>> {
-    const cwd = resolveWorkingTreePath(this.storageRoot, projectId);
-    const patterns = await this.readIgnorePatterns(projectId);
-    if (patterns === undefined || !(await pathExists(path.join(cwd, '.git')))) return { success: true, value: undefined };
-    try {
-      await writeManagedGitignore(cwd, patterns);
-      return { success: true, value: undefined };
-    } catch {
-      return { success: false, error: new GitCommandFailedError('The ignore rules could not be written.') };
-    }
-  }
-
-  /** The project's saved ignore patterns, null when it has none, or undefined when they cannot be read. */
-  private async readIgnorePatterns(projectId: ProjectId): Promise<string | null | undefined> {
-    if (this.projectRepository === undefined) return undefined;
-    const project = await this.projectRepository.findById(projectId).catch(() => null);
-    return project === null ? undefined : project.gitIgnorePatterns;
   }
 
   /**

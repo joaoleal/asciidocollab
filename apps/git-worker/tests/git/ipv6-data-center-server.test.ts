@@ -46,7 +46,7 @@ describe('a Data Center server named by an IPv6 literal', () => {
         trustedCertificates,
       };
       const runner = new RealGitCommandRunner(
-        storageRoot, [], async (host) => [{ address: host }], undefined, 500, 10_485_760, undefined, ['::1'], policy,
+        storageRoot, [], async (host) => [{ address: host }], undefined, 500, 10_485_760, ['::1'], policy,
       );
 
       const imported = await runner.clone({

@@ -11,9 +11,6 @@ import { InMemoryGitCommandRunner } from '../../ports/git/in-memory-git-command-
 import { InMemoryCollaborativeWritebackFlusher } from '../../ports/storage/in-memory-collaborative-writeback-flusher';
 import { Logger } from '../../../src/ports/observability/logger';
 import type { GitPendingChange } from '../../../src/ports/git/git-command-types';
-import { InMemoryGitIgnoreRules } from '../../ports/git/in-memory-git-ignore-rules';
-import { InMemoryGitOperationRepository } from '../../ports/git/in-memory-git-operation-repository';
-import { UserId } from '../../../src/value-objects/ids/user-id';
 
 const PROJECT_ID = ProjectId.create('550e8400-e29b-41d4-a716-446655440010');
 
@@ -32,15 +29,6 @@ async function connectedRepository(): Promise<InMemoryGitRepositoryRepository> {
   return gitRepositoryRepo;
 }
 
-/** A status read of a connected project that keeps its saved ignore patterns current through `rules`, under `guard`. */
-function statusWithIgnoreRules(rules: InMemoryGitIgnoreRules, guard: InMemoryGitOperationRepository, logger?: Logger) {
-  return async () => {
-    const commandRunner = new InMemoryGitCommandRunner();
-    commandRunner.seedStatus(PROJECT_ID, { currentBranch: 'main', changes: [] });
-    const useCase = new GetGitStatusUseCase(await connectedRepository(), commandRunner, logger, undefined, { rules, guard });
-    return { result: await useCase.execute({ projectId: PROJECT_ID }), commandRunner };
-  };
-}
 
 
 describe('GetGitStatusUseCase', () => {
@@ -265,62 +253,6 @@ describe('GetGitStatusUseCase', () => {
       await useCase.execute({ projectId: PROJECT_ID });
 
       expect(flusher.flushedProjects).toEqual([]);
-    });
-  });
-
-  describe('saved ignore patterns', () => {
-    test('are written into the managed .gitignore under the project guard before the working tree is read', async () => {
-      const rules = new InMemoryGitIgnoreRules();
-      const guard = new InMemoryGitOperationRepository();
-      const enqueueRefusedDuringWrite: boolean[] = [];
-      rules.onWrite = () => {
-        guard
-          .enqueue({ projectId: PROJECT_ID, kind: 'PULL', triggeredByUserId: UserId.create('550e8400-e29b-41d4-a716-446655440011') })
-          .then(
-            () => enqueueRefusedDuringWrite.push(false),
-            () => enqueueRefusedDuringWrite.push(true),
-          );
-      };
-
-      const { result, commandRunner } = await statusWithIgnoreRules(rules, guard)();
-
-      expect(result.success).toBe(true);
-      expect(rules.writes).toEqual([PROJECT_ID]);
-      expect(enqueueRefusedDuringWrite).toEqual([true]);
-      expect(commandRunner.statusCalls).toEqual([PROJECT_ID]);
-    });
-
-    test('are not written again while the file already holds them', async () => {
-      const rules = new InMemoryGitIgnoreRules();
-      rules.markCurrent(PROJECT_ID);
-
-      await statusWithIgnoreRules(rules, new InMemoryGitOperationRepository())();
-
-      expect(rules.writes).toEqual([]);
-    });
-
-    test('wait for a busy project: the status is read as it is and nothing is written', async () => {
-      const rules = new InMemoryGitIgnoreRules();
-      const guard = new InMemoryGitOperationRepository();
-      await guard.enqueue({ projectId: PROJECT_ID, kind: 'PULL', triggeredByUserId: UserId.create('550e8400-e29b-41d4-a716-446655440011') });
-
-      const { result } = await statusWithIgnoreRules(rules, guard)();
-
-      expect(result.success).toBe(true);
-      expect(rules.writes).toEqual([]);
-    });
-
-    test('that cannot be written leave the status readable, and the failure is logged', async () => {
-      const rules = new InMemoryGitIgnoreRules();
-      rules.failNextWrite('disk full');
-      const warnings: string[] = [];
-
-      const { result } = await statusWithIgnoreRules(rules, new InMemoryGitOperationRepository(), {
-        warn: (message) => warnings.push(message),
-      })();
-
-      expect(result.success).toBe(true);
-      expect(warnings).toHaveLength(1);
     });
   });
 });

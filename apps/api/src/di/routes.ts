@@ -35,7 +35,6 @@ import { fileContentRoutes } from '../routes/projects/file-content';
 import { fileTreeRoutes } from '../routes/projects/file-tree';
 import { projectMainFileRoutes } from '../routes/projects/main-file';
 import { renderConfigRoutes } from '../routes/projects/render-config';
-import { gitIgnorePatternsRoutes } from '../routes/projects/git-ignore-patterns';
 import { gitOperationStatusRoutes } from '../routes/projects/git/operation-status';
 import { gitActiveOperationRoutes } from '../routes/projects/git/active-operation';
 import { gitStatusRoutes } from '../routes/projects/git/status';
@@ -143,7 +142,6 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await innerApp.register(fileTreeRoutes);
       await innerApp.register(projectMainFileRoutes);
       await innerApp.register(renderConfigRoutes);
-      await innerApp.register(gitIgnorePatternsRoutes);
       await innerApp.register(gitOperationStatusRoutes);
       await innerApp.register(gitActiveOperationRoutes);
       await innerApp.register(gitStatusRoutes);

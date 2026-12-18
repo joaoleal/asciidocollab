@@ -108,7 +108,8 @@ export async function adoptBranchForPublishing(cwd: string, branch: string): Pro
 /**
  * Commits every project file the checked-out branch does not hold as it is now; nothing when it holds
  * them all. The platform's own files are left out whatever the `.gitignore` says, since a line in it
- * can re-include them.
+ * can re-include them. A branch with no commit yet always gets one, empty when the project has no
+ * files, so that there is a branch to publish.
  *
  * @param cwd - The working tree, on the branch to commit to.
  * @param author - Who the commit is by.
@@ -122,7 +123,7 @@ export async function commitProjectFiles(cwd: string, author: GitCommitAuthor): 
   }
   await runGitCommand(cwd, {
     command: 'commit',
-    flags: ['-m', headCommit === null ? INITIAL_COMMIT_MESSAGE : REMAINING_CHANGES_MESSAGE],
+    flags: headCommit === null ? ['--allow-empty', '-m', INITIAL_COMMIT_MESSAGE] : ['-m', REMAINING_CHANGES_MESSAGE],
     identity: author,
   });
 }

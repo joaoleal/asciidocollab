@@ -30,7 +30,7 @@ function unescapePattern(token: string): string {
 
 /**
  * Removes one delimited section (both marker lines and everything between them) from `content`, if
- * present — mirrors `managed-gitignore.ts`'s own `stripSection`.
+ * present.
  */
 function stripSection(content: string, beginMarker: string, endMarker: string): string {
   const beginIndex = content.indexOf(beginMarker);
@@ -42,9 +42,8 @@ function stripSection(content: string, beginMarker: string, endMarker: string): 
 
 /**
  * Reads the path patterns already declared inside a previous managed block, so regenerating it
- * never forgets a pattern tracked by an earlier call — unlike the managed `.gitignore`'s fixed,
- * always-rebuilt-from-a-constant entry list, the set of LFS-tracked patterns grows over a project's
- * lifetime as different large files are staged.
+ * never forgets a pattern tracked by an earlier call: the set of LFS-tracked patterns grows over a
+ * project's lifetime as different large files are staged.
  */
 function extractManagedPatterns(content: string): string[] {
   const beginIndex = content.indexOf(MANAGED_BEGIN);

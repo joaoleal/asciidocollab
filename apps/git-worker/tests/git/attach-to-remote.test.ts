@@ -137,7 +137,6 @@ describe('RealGitCommandRunner.attachToRemote (real git, real served remote)', (
     expect(await git(cwd, ['symbolic-ref', 'HEAD'])).toBe('refs/heads/main');
     const status = await runner.getStatus(PROJECT_ID);
     expect(status.success && status.value.changes.map((change) => change.path).toSorted()).toEqual([
-      '.gitignore',
       'guide.adoc',
       'notes.adoc',
     ]);

@@ -73,7 +73,7 @@ interface AttachOptions {
 
 /**
  * A project attached to an LFS remote's `main`, its files equal to the branch's (so nothing reads
- * as changed but the managed `.gitignore`).
+ * as changed).
  */
 async function attachedLfsProject(servers: GitHttpServer[], options: AttachOptions = {}): Promise<AttachedProject> {
   const fixture = await createPushedLfsRepoPair();
@@ -111,7 +111,7 @@ async function attachedLfsProject(servers: GitHttpServer[], options: AttachOptio
       trustedCertificates: await loadTrustedCertificates(dataCenter.authority.caPath),
     };
     runner = new RealGitCommandRunner(
-      storageRoot, [], dataCenter.resolveHost, undefined, 500, 10_485_760, undefined, [DATACENTER_HOST], policy,
+      storageRoot, [], dataCenter.resolveHost, undefined, 500, 10_485_760, [DATACENTER_HOST], policy,
     );
   } else {
     runner = new RealGitCommandRunner(storageRoot, [LOOPBACK_HOST], resolveToPublicAddress);

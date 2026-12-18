@@ -94,7 +94,7 @@ describe('large files on a user-named Data Center server', () => {
       trustedCertificates,
     };
     return new RealGitCommandRunner(
-      storageRoot, [], async () => [{ address: '127.0.0.1' }], undefined, 500, 10_485_760, undefined, [SERVER_HOST], policy,
+      storageRoot, [], async () => [{ address: '127.0.0.1' }], undefined, 500, 10_485_760, [SERVER_HOST], policy,
     );
   }
 
