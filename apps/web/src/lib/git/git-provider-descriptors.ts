@@ -274,6 +274,22 @@ export function detectGitProviderFromRemoteUrl(remoteUrl: string): GitProvider |
   return matches.length === 1 && only !== undefined ? only.provider : null;
 }
 
+/**
+ * Whether a typed remote URL names a server whose provider cannot be told from its address: a host
+ * other than a provider's public one, which no provider recognizes. A self-hosted GitLab and a GitHub
+ * Enterprise Server look alike from their URLs, so the user has to say which it is; keeping the
+ * provider selected before (GitHub at first) would send the token as if to the wrong one.
+ *
+ * @param remoteUrl - The remote URL as typed.
+ * @returns True for a URL on an unrecognized self-hosted server; false for a public provider's URL,
+ *   a recognized one, or text that is not a remote URL yet.
+ */
+export function remoteNeedsProviderChoice(remoteUrl: string): boolean {
+  const location = locateRemote(remoteUrl);
+  if (location === null || PUBLIC_HOSTS.has(location.host)) return false;
+  return detectGitProviderFromRemoteUrl(remoteUrl) === null;
+}
+
 /** Whether the selected token kind of a provider makes git sign in with the owner's username. */
 function kindAsksAccountUsername(provider: GitProvider, tokenKind: string): boolean {
   return GIT_PROVIDER_DESCRIPTORS[provider].tokenKinds?.kinds.find((kind) => kind.value === tokenKind)?.asksAccountUsername ?? false;

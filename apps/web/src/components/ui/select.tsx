@@ -33,6 +33,8 @@ export interface SelectProperties<Value extends string> {
   disabledReason?: string | false | null;
   // Says more than the name does.
   tooltip?: string;
+  // Shown, muted, in the closed box while the value matches no option: a choice still to be made.
+  placeholder?: string;
   // The same heights as a button's, so both match in one row.
   size?: "form" | "toolbar" | "compact";
   // As wide as its container, or as its longest label.
@@ -119,6 +121,7 @@ export function Select<Value extends string>({
   disabled = false,
   disabledReason,
   tooltip,
+  placeholder,
   size = "form",
   layout = "fill",
   "aria-label": label,
@@ -172,7 +175,11 @@ export function Select<Value extends string>({
             )}
           >
             <span className="pointer-events-none grid min-w-0 flex-1">
-              <OptionText icon={chosen?.icon} label={chosen?.label ?? ""} />
+              {chosen === undefined && placeholder !== undefined ? (
+                <span className="truncate text-muted-foreground">{placeholder}</span>
+              ) : (
+                <OptionText icon={chosen?.icon} label={chosen?.label ?? ""} />
+              )}
               {layout === "hug" &&
                 options.map((option) => (
                   // Keeps the box as wide as its longest label. Generated content, so it is no text of the page.

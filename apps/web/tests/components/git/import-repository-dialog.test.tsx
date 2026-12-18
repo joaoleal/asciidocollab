@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ImportRepositoryDialog } from '@/components/git/import-repository-dialog';
 import { ApiError } from '@/lib/api/transport';
-import { describeRemoteLookupFailure } from '@/components/git/repository-error-messages';
+import { CHOOSE_PROVIDER_MESSAGE, describeRemoteLookupFailure } from '@/components/git/repository-error-messages';
+import { WEBHOOK_NOTICE } from '@/components/git/provider-picker';
 import { tooltipOf } from '../../helpers/tooltip';
 import { REMOTE_BRANCH_LOOKUP_DEBOUNCE_MS } from '@/hooks/use-remote-branch-lookup';
 import type { GitProvider } from '@asciidocollab/shared';
@@ -119,6 +120,33 @@ describe('ImportRepositoryDialog form', () => {
     await act(async () => {});
     openOptions(providerSelect());
     expect(screen.getByRole('option', { name: 'Bitbucket Data Center (turned off on this server)' })).toBeDisabled();
+  });
+});
+
+describe('ImportRepositoryDialog on a self-hosted server', () => {
+  test('names no provider for an unrecognized server, and imports only once the user chose one', async () => {
+    renderDialog();
+    fireEvent.change(remoteUrlField(), { target: { value: 'https://gitlab.internal/docs/handbook.git' } });
+    fireEvent.change(tokenField(), { target: { value: 'glpat_secret' } });
+
+    expect(providerSelect()).toHaveTextContent(/^Choose the provider$/);
+    expect(submitButton()).toHaveAttribute('aria-disabled', 'true');
+    expect(tooltipOf(submitButton())).toBe(CHOOSE_PROVIDER_MESSAGE);
+    await act(async () => {
+      jest.advanceTimersByTime(REMOTE_BRANCH_LOOKUP_DEBOUNCE_MS);
+    });
+    expect(mockListRemoteBranches).not.toHaveBeenCalled();
+
+    chooseProvider('gitlab');
+    fireEvent.click(submitButton());
+    await waitFor(() =>
+      expect(mockImportRepository).toHaveBeenCalledWith(expect.objectContaining({ provider: 'gitlab' })),
+    );
+  });
+
+  test('says a webhook is registered on the repository and removed on disconnect', () => {
+    renderDialog();
+    expect(screen.getByText(WEBHOOK_NOTICE)).toBeInTheDocument();
   });
 });
 
@@ -563,6 +591,7 @@ describe('ImportRepositoryDialog retry after a failed import', () => {
   test('names the refused host when the server is not allowed to reach it', async () => {
     renderDialog();
     fireEvent.change(remoteUrlField(), { target: { value: 'https://git.internal.example/team/notes.git' } });
+    chooseProvider('gitlab');
     fireEvent.change(tokenField(), { target: { value: 'secret' } });
     fireEvent.click(submitButton());
     await failPolledOperation('remote_host_not_allowed');

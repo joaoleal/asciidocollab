@@ -22,12 +22,35 @@ const AVAILABILITY_WORDING: Readonly<Record<GitProviderAvailabilityReason, strin
     'This server reaches only the Bitbucket Data Center servers an administrator has approved.',
 };
 
+/**
+ * Said under the provider select while a self-hosted server's URL leaves the provider to the user:
+ * the address of a GitLab and of a GitHub Enterprise Server look alike.
+ */
+export const SELF_HOSTED_CHOICE_NOTE = 'A self-hosted server is not recognized from its URL: choose which provider runs it.';
+
+/**
+ * Said in every dialog that connects a repository, before the token is sent: connecting writes to
+ * the repository's settings, not only to its branches, and a user should know that before granting
+ * the token the webhook permission.
+ */
+export const WEBHOOK_NOTICE =
+  'Where this server receives live updates, connecting registers a webhook on the repository so its changes arrive at once. The webhook is removed when the project is disconnected.';
+
+/**
+ * The webhook notice as a muted line of a connect, initialize or import form.
+ *
+ * @returns The paragraph.
+ */
+export function WebhookNotice() {
+  return <p className="text-xs text-muted-foreground">{WEBHOOK_NOTICE}</p>;
+}
+
 /** Props for {@link GitProviderPicker}. */
 export interface GitProviderPickerProperties {
   /** The select's element id, unique within the page. */
   id: string;
-  /** The selected provider. */
-  value: GitProvider;
+  /** The selected provider, or null while the user still has to pick one. */
+  value: GitProvider | null;
   /**
    * Called when the user picks a provider.
    *
@@ -49,17 +72,25 @@ export interface GitProviderPickerProperties {
  * note once chosen.
  */
 export function GitProviderPicker({ id, value, onChange, disabled, availability }: GitProviderPickerProperties) {
-  const restriction = availability[value]?.available === true ? availability[value]?.reason ?? null : null;
+  const entry = value === null ? undefined : availability[value];
+  const restriction = entry?.available === true ? entry.reason ?? null : null;
   const noteId = `${id}-note`;
+  const choiceNoteId = `${id}-choice`;
+  let describedBy: string | undefined;
+  if (value === null) describedBy = choiceNoteId;
+  else if (restriction !== null) describedBy = noteId;
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>Provider</Label>
       <Select
         id={id}
-        value={value}
+        value={value ?? ''}
+        placeholder="Choose the provider"
         disabled={disabled}
-        aria-describedby={restriction === null ? undefined : noteId}
-        onChange={onChange}
+        aria-describedby={describedBy}
+        onChange={(picked) => {
+          if (picked !== '') onChange(picked);
+        }}
         options={GIT_PROVIDERS.map((candidate) => {
           const entry = availability[candidate];
           return {
@@ -70,6 +101,11 @@ export function GitProviderPicker({ id, value, onChange, disabled, availability 
           };
         })}
       />
+      {value === null && (
+        <p id={choiceNoteId} className="text-xs text-muted-foreground">
+          {SELF_HOSTED_CHOICE_NOTE}
+        </p>
+      )}
       {restriction !== null && (
         <p id={noteId} className="text-xs text-muted-foreground">
           {AVAILABILITY_WORDING[restriction]}

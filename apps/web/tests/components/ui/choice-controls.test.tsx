@@ -94,6 +94,16 @@ describe('Select', () => {
     { value: 'plum', label: 'Plum', unavailable: 'out of season' },
   ] as const;
 
+  test('shows its placeholder, muted, while the value matches no option, and the option once one is picked', () => {
+    const { rerender } = render(
+      <Select aria-label="Fruit" value="" placeholder="Choose a fruit" options={FRUITS} onChange={jest.fn()} />,
+    );
+    expect(screen.getByRole('combobox', { name: 'Fruit' })).toHaveTextContent(/^Choose a fruit$/);
+
+    rerender(<Select aria-label="Fruit" value="apple" placeholder="Choose a fruit" options={FRUITS} onChange={jest.fn()} />);
+    expect(screen.getByRole('combobox', { name: 'Fruit' })).not.toHaveTextContent(/Choose a fruit/);
+  });
+
   test('shows the chosen option with its icon inside the box', () => {
     render(<Select aria-label="Fruit" value="apple" options={FRUITS} onChange={jest.fn()} />);
     const box = screen.getByRole('combobox', { name: 'Fruit' });

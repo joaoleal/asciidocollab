@@ -2,15 +2,24 @@
 
 import { useCallback, useState } from 'react';
 import type { GitProvider, GitProviderAvailabilityDto } from '@asciidocollab/shared';
-import { defaultTokenKind, detectGitProviderFromRemoteUrl } from '@/lib/git/git-provider-descriptors';
+import {
+  defaultTokenKind,
+  detectGitProviderFromRemoteUrl,
+  remoteNeedsProviderChoice,
+} from '@/lib/git/git-provider-descriptors';
 
 /** What this server says about the providers it lets a connection use; a provider left out is available. */
 export type GitProviderAvailabilityMap = Readonly<Partial<Record<GitProvider, GitProviderAvailabilityDto>>>;
 
 /** The provider and token type a git form has selected, and the ways they change. */
 export interface GitProviderSelection {
-  /** The provider currently selected. */
+  /** The provider currently selected; while {@link GitProviderSelection.providerUnchosen}, only a fallback. */
   provider: GitProvider;
+  /**
+   * True while the typed URL is on a self-hosted server and the user has not said which provider
+   * runs it: the provider select then shows no choice, and nothing may be looked up or submitted.
+   */
+  providerUnchosen: boolean;
   /**
    * Selects a provider the user picked themselves. From then on a typed URL no longer changes it.
    *
@@ -38,7 +47,9 @@ export interface GitProviderSelection {
 /**
  * Holds a git form's provider selection, starting on GitHub. A pasted `bitbucket.org` URL selects
  * Bitbucket Cloud and a `/scm/` URL on another host selects Bitbucket Data Center, until the user
- * picks a provider — an explicit choice always wins over a guess. Every change of provider resets the
+ * picks a provider — an explicit choice always wins over a guess. A URL on any other self-hosted
+ * server selects nothing: the user must pick, since a GitLab and a GitHub Enterprise Server cannot be
+ * told apart by their addresses. Every change of provider resets the
  * token type to that provider's most common one.
  *
  * @param availability - Which providers this server offers; a URL never suggests an unavailable one.
@@ -50,6 +61,7 @@ export function useGitProviderSelection(availability: GitProviderAvailabilityMap
     tokenKind: defaultTokenKind('github'),
   }));
   const [chosenExplicitly, setChosenExplicitly] = useState(false);
+  const [awaitingChoice, setAwaitingChoice] = useState(false);
 
   const select = useCallback((next: GitProvider) => {
     setSelection((current) => (current.provider === next ? current : { provider: next, tokenKind: defaultTokenKind(next) }));
@@ -71,11 +83,24 @@ export function useGitProviderSelection(availability: GitProviderAvailabilityMap
     (remoteUrl: string) => {
       if (chosenExplicitly) return;
       const detected = detectGitProviderFromRemoteUrl(remoteUrl);
-      if (detected === null || availability[detected]?.available === false) return;
-      select(detected);
+      if (detected === null) {
+        setAwaitingChoice(remoteNeedsProviderChoice(remoteUrl));
+        return;
+      }
+      // A recognized server this one has turned off is still self-hosted: the user picks another.
+      const available = availability[detected]?.available !== false;
+      setAwaitingChoice(!available);
+      if (available) select(detected);
     },
     [chosenExplicitly, availability, select],
   );
 
-  return { provider: selection.provider, chooseProvider, noteRemoteUrl, tokenKind: selection.tokenKind, chooseTokenKind };
+  return {
+    provider: selection.provider,
+    providerUnchosen: awaitingChoice && !chosenExplicitly,
+    chooseProvider,
+    noteRemoteUrl,
+    tokenKind: selection.tokenKind,
+    chooseTokenKind,
+  };
 }

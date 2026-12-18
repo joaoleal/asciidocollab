@@ -81,8 +81,11 @@ export interface RemoteBranchLookupTarget {
   remoteUrl: string;
   /** The access token as typed. */
   token: string;
-  /** The selected provider, which decides the username git signs in with. */
-  provider: GitProvider;
+  /**
+   * The selected provider, which decides the username git signs in with; null while the user has yet
+   * to pick one for a self-hosted server, when nothing is looked up.
+   */
+  provider: GitProvider | null;
   /** The selected token type, which decides whether the username is sent (and required). */
   tokenKind: string;
   /** The account-username field's value; sent only for a token type that signs in as its owner, and only when not blank. */
@@ -149,8 +152,10 @@ export function useRemoteBranchLookup(
 ): RemoteBranchLookupState {
   const { token, provider, tokenKind } = target;
   const trimmedUrl = target.remoteUrl.trim();
-  const accountUsername = normalizedAccountUsername(provider, tokenKind, target.accountUsername);
+  const accountUsername =
+    provider === null ? undefined : normalizedAccountUsername(provider, tokenKind, target.accountUsername);
   const complete =
+    provider !== null &&
     looksLikeRemoteUrl(trimmedUrl) &&
     token.length > 0 &&
     remoteUrlProblem(provider, trimmedUrl) === null &&
@@ -168,7 +173,7 @@ export function useRemoteBranchLookup(
   const startReference = useRef<(() => Promise<RemoteBranchLookup>) | null>(null);
 
   useEffect(() => {
-    if (key === null) return;
+    if (key === null || provider === null) return;
     const controller = new AbortController();
     let answer: Promise<RemoteBranchLookup> | null = null;
 

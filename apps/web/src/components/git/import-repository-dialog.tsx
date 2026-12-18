@@ -20,9 +20,14 @@ import {
   remoteUrlProblem,
 } from '@/lib/git/git-provider-descriptors';
 import type { GitOperationState, GitOperationStatusDto } from '@asciidocollab/shared';
-import { GitProviderPicker, TokenTypeField } from './provider-picker';
+import { GitProviderPicker, TokenTypeField, WebhookNotice } from './provider-picker';
 import { RemoteBranchField } from './remote-branch-field';
-import { describeBlockedSubmit, describeOperationFailure, describeRemoteLookupFailure } from './repository-error-messages';
+import {
+  CHOOSE_PROVIDER_MESSAGE,
+  describeBlockedSubmit,
+  describeOperationFailure,
+  describeRemoteLookupFailure,
+} from './repository-error-messages';
 import { TokenDocLink } from './token-doc-link';
 import { describeDrift } from '@/lib/git/describe-drift';
 
@@ -91,7 +96,8 @@ interface ImportRepositoryFormProperties {
 function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) {
   const router = useRouter();
   const availability = useGitProviderAvailability();
-  const { provider, chooseProvider, noteRemoteUrl, tokenKind, chooseTokenKind } = useGitProviderSelection(availability);
+  const { provider, providerUnchosen, chooseProvider, noteRemoteUrl, tokenKind, chooseTokenKind } =
+    useGitProviderSelection(availability);
   const [remoteUrl, setRemoteUrl] = useState('');
   const [token, setToken] = useState('');
   const [accountUsername, setAccountUsername] = useState('');
@@ -118,7 +124,7 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
   // Lists the typed remote's branches once the URL and token look complete, pre-selecting its
   // default branch, and reports a bad token before anything is submitted.
   const { lookup, lookUpNow, settle } = useRemoteBranchLookup(
-    { remoteUrl, token, provider, tokenKind, accountUsername },
+    { remoteUrl, token, provider: providerUnchosen ? null : provider, tokenKind, accountUsername },
     {
       onLoaded: (listing) => {
         const keep = branch.trim();
@@ -136,7 +142,8 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
   // A token check that refused exactly this input holds the submit; editing any looked-up field
   // releases it. A check still running never disables the button: the submit waits for it instead,
   // so a click made right after typing is never lost. Nothing typed is cleared either way.
-  const canSubmit = trimmedRemoteUrl.length > 0 && token.length > 0 && !pending && !remoteLookupBlocksSubmit(lookup);
+  const canSubmit =
+    trimmedRemoteUrl.length > 0 && token.length > 0 && !pending && !remoteLookupBlocksSubmit(lookup) && !providerUnchosen;
   const lookupFailure = lookup.status === 'failed' ? describeRemoteLookupFailure(lookup.error, trimmedRemoteUrl) : null;
 
   const handleSubmit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
@@ -277,7 +284,7 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
               disabledReason={describeBlockedSubmit(
                 remoteUrl.trim(),
                 token,
-                remoteLookupBlocksSubmit(lookup) ? lookupFailure : null,
+                providerUnchosen ? CHOOSE_PROVIDER_MESSAGE : (remoteLookupBlocksSubmit(lookup) ? lookupFailure : null),
               )}
             >
               {pending ? 'Starting…' : 'Start import'}
@@ -290,7 +297,7 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
         <>
           <GitProviderPicker
             id={PROVIDER_FIELD_ID}
-            value={provider}
+            value={providerUnchosen ? null : provider}
             onChange={chooseProvider}
             disabled={pending}
             availability={availability}
@@ -356,6 +363,8 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
             onChange={setBranch}
             disabled={pending}
           />
+
+          <WebhookNotice />
         </>
       )}
 

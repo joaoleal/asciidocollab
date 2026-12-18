@@ -65,4 +65,37 @@ describe('useGitProviderSelection', () => {
     act(() => result.current.noteRemoteUrl('https://bitbucket.example.com/scm/docs/handbook.git'));
     expect(result.current.tokenKind).toBe('personal');
   });
+
+  it('asks the user to choose for a self-hosted server it cannot place, instead of keeping GitHub', () => {
+    const { result } = renderHook(() => useGitProviderSelection());
+    act(() => result.current.noteRemoteUrl('https://gitlab.internal/docs/handbook.git'));
+    expect(result.current.providerUnchosen).toBe(true);
+
+    act(() => result.current.chooseProvider('gitlab'));
+    expect(result.current.providerUnchosen).toBe(false);
+    expect(result.current.provider).toBe('gitlab');
+  });
+
+  it('stops asking once the URL is a public provider\'s again', () => {
+    const { result } = renderHook(() => useGitProviderSelection());
+    act(() => result.current.noteRemoteUrl('https://gitlab.internal/docs/handbook.git'));
+    act(() => result.current.noteRemoteUrl('https://github.com/acme/handbook.git'));
+    expect(result.current.providerUnchosen).toBe(false);
+    expect(result.current.provider).toBe('github');
+  });
+
+  it('asks the user to choose when the server it recognizes is turned off here', () => {
+    const { result } = renderHook(() =>
+      useGitProviderSelection({ 'bitbucket-datacenter': { provider: 'bitbucket-datacenter', available: false, reason: 'datacenter_servers_disabled' } }),
+    );
+    act(() => result.current.noteRemoteUrl('https://bitbucket.example.com/scm/docs/handbook.git'));
+    expect(result.current.providerUnchosen).toBe(true);
+  });
+
+  it('never asks again after the user picked a provider', () => {
+    const { result } = renderHook(() => useGitProviderSelection());
+    act(() => result.current.chooseProvider('github'));
+    act(() => result.current.noteRemoteUrl('https://github.example.com/acme/handbook.git'));
+    expect(result.current.providerUnchosen).toBe(false);
+  });
 });

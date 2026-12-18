@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ConnectOrInitializeDialog } from '@/components/git/repository-connect-dialog';
 import { ApiError } from '@/lib/api/transport';
-import { describeRemoteLookupFailure } from '@/components/git/repository-error-messages';
+import { CHOOSE_PROVIDER_MESSAGE, describeRemoteLookupFailure } from '@/components/git/repository-error-messages';
+import { WEBHOOK_NOTICE } from '@/components/git/provider-picker';
 import { tooltipOf } from '../../helpers/tooltip';
 import type { GitProvider } from '@asciidocollab/shared';
 import { openOptions, pickOption } from '../../helpers/select';
@@ -523,11 +524,59 @@ describe('ConnectOrInitializeDialog retry after a failed initialize', () => {
     fireEvent.change(screen.getByLabelText(/remote url/i), {
       target: { value: 'https://git.internal.example/team/notes.git' },
     });
+    chooseProvider('gitlab');
     fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'ghp_secret' } });
     fireEvent.click(screen.getByRole('button', { name: /^initialize & publish$/i }));
     await failPolledInitialize('remote_host_not_allowed');
 
     expect(await screen.findByRole('alert')).toHaveTextContent(HOST_NOT_ALLOWED_MESSAGE);
+  });
+});
+
+describe('ConnectOrInitializeDialog on a self-hosted server', () => {
+  const SELF_HOSTED_URL = 'https://gitlab.internal/docs/handbook.git';
+
+  test.each(['connect', 'initialize'] as const)(
+    'the %s form names no provider for an unrecognized server, and waits for the user to choose one',
+    async (mode) => {
+      renderDialog(mode);
+      fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: SELF_HOSTED_URL } });
+      fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'glpat_secret' } });
+
+      expect(providerSelect()).toHaveTextContent(/^Choose the provider$/);
+      expect(screen.getByText(/self-hosted server is not recognized from its URL/i)).toBeInTheDocument();
+      const submit = screen.getByRole('button', { name: mode === 'connect' ? /^connect$/i : /^initialize & publish$/i });
+      expect(submit).toHaveAttribute('aria-disabled', 'true');
+      await act(async () => {
+        jest.advanceTimersByTime(600);
+      });
+      // Nothing is sent as if to a provider nobody chose.
+      expect(mockListRemoteBranches).not.toHaveBeenCalled();
+
+      chooseProvider('gitlab');
+      expect(providerSelect()).toHaveTextContent(/^GitLab$/);
+      expect(submit).not.toHaveAttribute('aria-disabled', 'true');
+    },
+  );
+
+  test('says why the submit waits, in its tooltip', async () => {
+    renderDialog('connect');
+    fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: SELF_HOSTED_URL } });
+    fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'glpat_secret' } });
+
+    expect(await reasonOf(screen.getByRole('button', { name: /^connect$/i }))).toBe(CHOOSE_PROVIDER_MESSAGE);
+  });
+
+  test('keeps following a public provider URL without asking', () => {
+    renderDialog('connect');
+    fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: 'https://gitlab.com/docs/handbook.git' } });
+
+    expect(providerSelect()).toHaveTextContent(/^GitLab$/);
+  });
+
+  test('says a webhook is registered on the repository and removed on disconnect', () => {
+    renderDialog('connect');
+    expect(screen.getByText(WEBHOOK_NOTICE)).toBeInTheDocument();
   });
 });
 
@@ -575,6 +624,7 @@ describe('ConnectOrInitializeDialog connect refusals', () => {
     fireEvent.change(screen.getByLabelText(/remote url/i), {
       target: { value: 'https://git.internal.example/team/notes.git' },
     });
+    chooseProvider('gitlab');
     fireEvent.change(screen.getByLabelText(/^access token$/i), { target: { value: 'ghp_secret' } });
     fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
 
@@ -912,7 +962,8 @@ describe('ConnectOrInitializeDialog providers this server limits', () => {
 
     fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: 'https://bitbucket.example.com/scm/docs/handbook.git' } });
 
-    expect(providerSelect()).toHaveTextContent(/^GitHub$/);
+    expect(providerSelect()).toHaveTextContent(/^Choose the provider$/);
+    expect(providerSelect()).not.toHaveTextContent(/Bitbucket Data Center/);
   });
 
   test('offers every provider when the availability read fails', async () => {

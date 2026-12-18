@@ -92,3 +92,12 @@ describe('settingsSection', () => {
     expect(() => settingsSection('made-up' as SettingsSectionId)).toThrow(/Unknown settings section/);
   });
 });
+
+describe('the Git Repository section introduction', () => {
+  it('promises only what the section offers, and no choice of files never to commit', () => {
+    const { description } = settingsSection('repository');
+    expect(description).toMatch(/connect/i);
+    expect(description).toMatch(/rotate/i);
+    expect(description).not.toMatch(/never commits/i);
+  });
+});

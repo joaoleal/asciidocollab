@@ -160,6 +160,12 @@ export function describeFailedOperation(errorCode: string | null, fallback: stri
  * publishes this project as a repository's first commit, so it needs an empty one. Shown on the
  * disabled button before submitting, and for an initialize the server refused for the same reason.
  */
+/**
+ * Why a connect, initialize or import form waits on a remote URL of a self-hosted server: its
+ * provider is not told by its address, and a token sent as if to the wrong one would be refused.
+ */
+export const CHOOSE_PROVIDER_MESSAGE = 'Choose which provider runs this self-hosted server first';
+
 export const REMOTE_NOT_EMPTY_MESSAGE =
   'This repository already has commits, and Initialize & publish needs an empty one. Connect to it instead, or create an empty repository to publish this project to.';
 

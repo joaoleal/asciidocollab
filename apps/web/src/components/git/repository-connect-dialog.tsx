@@ -33,7 +33,7 @@ import {
   remoteUrlProblem,
 } from '@/lib/git/git-provider-descriptors';
 import type { GitOperationState, GitOperationStatusDto, GitProvider } from '@asciidocollab/shared';
-import { GitProviderPicker, TokenTypeField } from './provider-picker';
+import { GitProviderPicker, TokenTypeField, WebhookNotice } from './provider-picker';
 import { RemoteBranchField } from './remote-branch-field';
 import { TokenDocLink } from './token-doc-link';
 import {
@@ -44,6 +44,7 @@ import {
   describeOperationFailure,
   describeRemoteLookupFailure,
   REMOTE_NOT_EMPTY_MESSAGE,
+  CHOOSE_PROVIDER_MESSAGE,
 } from './repository-error-messages';
 
 /** How often a queued initialize's status is re-read while it runs. */
@@ -66,6 +67,8 @@ interface ConnectionFormState {
   /** Which providers this server offers, read once per dialog. */
   availability: GitProviderAvailabilityMap;
   provider: GitProvider;
+  /** Whether the typed URL is on a self-hosted server whose provider the user has yet to pick. */
+  providerUnchosen: boolean;
   /**
    * Selects the provider the user picked; a typed URL no longer changes it afterwards.
    *
@@ -92,7 +95,8 @@ interface ConnectionFormState {
 
 function useConnectionFormState(): ConnectionFormState {
   const availability = useGitProviderAvailability();
-  const { provider, chooseProvider, noteRemoteUrl, tokenKind, chooseTokenKind } = useGitProviderSelection(availability);
+  const { provider, providerUnchosen, chooseProvider, noteRemoteUrl, tokenKind, chooseTokenKind } =
+    useGitProviderSelection(availability);
   const [remoteUrl, setRemoteUrlValue] = useState('');
   const [token, setToken] = useState('');
   const [accountUsername, setAccountUsername] = useState('');
@@ -104,6 +108,7 @@ function useConnectionFormState(): ConnectionFormState {
   return {
     availability,
     provider,
+    providerUnchosen,
     chooseProvider,
     remoteUrl,
     setRemoteUrl,
@@ -153,7 +158,7 @@ function RepositoryConnectionFields({
     <>
       <GitProviderPicker
         id={`${mode}-${PROVIDER_FIELD_ID_BASE}`}
-        value={form.provider}
+        value={form.providerUnchosen ? null : form.provider}
         onChange={form.chooseProvider}
         disabled={pending}
         availability={form.availability}
@@ -216,6 +221,8 @@ function RepositoryConnectionFields({
         onChange={form.setBranch}
         disabled={pending}
       />
+
+      <WebhookNotice />
     </>
   );
 }
@@ -288,7 +295,7 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
     {
       remoteUrl: form.remoteUrl,
       token: form.token,
-      provider: form.provider,
+      provider: form.providerUnchosen ? null : form.provider,
       tokenKind: form.tokenKind,
       accountUsername: form.accountUsername,
     },
@@ -322,16 +329,18 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
     form.token.length > 0 &&
     !pending &&
     !remoteLookupBlocksSubmit(lookup) &&
-    !remoteNotEmpty;
+    !remoteNotEmpty &&
+    !form.providerUnchosen;
   const lookupFailure = lookup.status === 'failed' ? describeRemoteLookupFailure(lookup.error, trimmedRemoteUrl) : null;
   const lookupRefusal = remoteLookupBlocksSubmit(lookup) ? lookupFailure : null;
   const submitBlockedBy = describeBlockedSubmit(
     trimmedRemoteUrl,
     form.token,
-    lookupRefusal ?? (remoteNotEmpty ? REMOTE_NOT_EMPTY_MESSAGE : null),
+    form.providerUnchosen ? CHOOSE_PROVIDER_MESSAGE : (lookupRefusal ?? (remoteNotEmpty ? REMOTE_NOT_EMPTY_MESSAGE : null)),
   );
   const canStartOAuth = mode === 'connect' && trimmedRemoteUrl.length > 0 && !pending;
-  const oauthAvailableForProvider = mode === 'connect' && (oauthProviders?.includes(form.provider) ?? false);
+  const oauthAvailableForProvider =
+    mode === 'connect' && !form.providerUnchosen && (oauthProviders?.includes(form.provider) ?? false);
 
   const handleSubmit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();

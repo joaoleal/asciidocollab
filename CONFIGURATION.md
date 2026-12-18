@@ -332,8 +332,10 @@ Kubernetes fragments.
 
 #### Self-hosted GitLab or GitHub Enterprise Server
 
-Choose **GitLab** or **GitHub** in the dialog (a self-hosted server is not detected from its URL)
-and paste the repository's HTTPS clone URL.
+Paste the repository's HTTPS clone URL, then choose **GitLab** or **GitHub** in the dialog. The
+address of a self-hosted server does not say which product runs it, so the provider select empties
+and the dialog waits for your choice rather than assuming GitHub. Only `github.com`, `gitlab.com`,
+`bitbucket.org` and a Bitbucket Data Center `/scm/` clone URL are recognized from the URL.
 
 **On a public address.** Add the host to the allowlist on the worker and the API:
 

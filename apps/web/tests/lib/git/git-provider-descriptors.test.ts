@@ -2,6 +2,7 @@ import { GIT_PROVIDERS, GIT_PROVIDERS_ACCEPTING_ACCOUNT_USERNAME } from '@asciid
 import {
   GIT_PROVIDER_DESCRIPTORS,
   detectGitProviderFromRemoteUrl,
+  remoteNeedsProviderChoice,
   accountUsernameMissing,
   normalizedAccountUsername,
   remoteUrlProblem,
@@ -178,5 +179,22 @@ describe('remoteUrlProblem', () => {
 
   it('accepts a development server on this machine over plain HTTP', () => {
     expect(remoteUrlProblem('github', 'http://127.0.0.1:4120/handbook.git')).toBeNull();
+  });
+});
+
+describe('remoteNeedsProviderChoice', () => {
+  test.each([
+    ['https://gitlab.internal/docs/handbook.git', true],
+    ['https://github.example.com/acme/handbook.git', true],
+    ['git@gitlab.internal:docs/handbook.git', true],
+    ['https://github.com/acme/handbook.git', false],
+    ['https://gitlab.com/group/project.git', false],
+    ['https://bitbucket.org/workspace/repo.git', false],
+    // A Data Center clone path is recognized, so it needs no choice.
+    ['https://bitbucket.example.com/scm/docs/handbook.git', false],
+    ['', false],
+    ['not a url', false],
+  ])('%s needs a choice: %s', (url, expected) => {
+    expect(remoteNeedsProviderChoice(url)).toBe(expected);
   });
 });
