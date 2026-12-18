@@ -23,7 +23,7 @@ import type { SearchResultTarget } from '@/components/editor/search-view';
 import type { PreviewStyleValue, OutlineScope } from '@/hooks/use-editor-preferences';
 import { buildProjectSnapshot, type SnapshotFile } from '@/lib/pdf/build-project-snapshot';
 import { withAppRenderDefaults } from '@/lib/asciidoc/render-app-defaults';
-import { collectReferencedAssetPaths } from '@/lib/pdf/collect-referenced-assets';
+import { collectReferencedAssetPaths, type ImageAttributesAt } from '@/lib/pdf/collect-referenced-assets';
 import { useProjectAssetCache } from '@/hooks/use-project-asset-cache';
 import { useProjectAuxiliaryTextCache } from '@/hooks/use-auxiliary-text-cache';
 import { useProjectRenderConfig } from '@/hooks/use-project-render-config';
@@ -265,6 +265,18 @@ export function useEditorRenderPipeline({
     return merged;
   }, [projectRenderAttributes, baseExportAttributes]);
 
+  // Each image macro is looked for under the imagesdir in effect at it, as the engine renders it: the
+  // project's render options, then the includers above the include point, then the file's own lines
+  // above the macro. One seed for the whole project fetched the wrong file for a chapter that sets its
+  // own imagesdir, and the engine reported the picture as missing.
+  // Read through a ref so the snapshot callbacks keep their identity across index rebuilds.
+  const projectIndexReference = useRef(projectIndex);
+  projectIndexReference.current = projectIndex;
+  const imageScopes = useMemo<{ attributesAt: ImageAttributesAt }>(() => ({
+    attributesAt: (path, content, positions) =>
+      projectIndexReference.current?.attributeScopesAt(fileIdForPath(path) ?? '', positions, content),
+  }), [fileIdForPath]);
+
   // The live PREVIEW's render root diverges from the export root ONLY when the open file is outside the
   // main document's tree: then it is previewed as its own main document (root + attribute scope = the open
   // file), so the panel shows what is being edited instead of an unrelated document. Otherwise it mirrors
@@ -358,6 +370,7 @@ export function useEditorRenderPipeline({
         mainPath: snapshotMainPath,
         openPath: exportOpenPath,
         attributes: snapshotAttributes,
+        ...imageScopes,
         extraFontDirs: projectRenderAttributes.extraFontDirs,
         enabledExtensions: projectExtensionIds,
       });
@@ -370,6 +383,7 @@ export function useEditorRenderPipeline({
       getProjectFiles,
       getAuxiliaryFiles,
       auxiliaryVersion,
+      imageScopes,
     ],
   );
 
@@ -407,14 +421,14 @@ export function useEditorRenderPipeline({
     if (exportOpenPath === null) return;
     await ensureRootLoaded();
 
-    const assetPaths = collectReferencedAssetPaths({ files: getProjectFiles(), attributes: exportAttributes });
+    const assetPaths = collectReferencedAssetPaths({ files: getProjectFiles(), attributes: exportAttributes, ...imageScopes });
     const binaryFiles = await loadAssets(assetPaths);
     // The export/download ALWAYS renders from the configured main document (root = exportMainPath, or the
     // open file when no main is configured) — never the preview's per-open-file root.
     const snapshot = buildSnapshot(binaryFiles, exportMainPath, exportAttributes);
     if (snapshot === null) return;
     exportPdf(snapshot);
-  }, [exportOpenPath, getProjectFiles, exportAttributes, exportMainPath, loadAssets, buildSnapshot, exportPdf, ensureRootLoaded]);
+  }, [exportOpenPath, getProjectFiles, exportAttributes, imageScopes, exportMainPath, loadAssets, buildSnapshot, exportPdf, ensureRootLoaded]);
 
   // ── Export to HTML ──────────────────────────────────────────────────────────────────────────
   // The same whole-document scope as the PDF export, rendered by the engine that already draws the
@@ -496,6 +510,7 @@ export function useEditorRenderPipeline({
     const referencedAssets = collectReferencedAssetPaths({
       files: getProjectFiles(),
       attributes: previewAttributes,
+      ...imageScopes,
     });
     ensureAssets(referencedAssets);
     // Nothing is rendered until the pictures this document asks for have been answered. Rendered
@@ -514,7 +529,7 @@ export function useEditorRenderPipeline({
     // binary-arrival signal, that must refresh this callback's identity even though the functions it
     // calls are referentially stable across them (see the outline memo for the same repopulate
     // pattern) — the identity change is what schedules the next render.
-  }, [buildSnapshot, getAssets, ensureAssets, assetsSettled, getProjectFiles, previewSnapshotMainPath, previewAttributes, liveOverlayContent, reachableDocVersion, assetVersion]);
+  }, [buildSnapshot, getAssets, ensureAssets, assetsSettled, getProjectFiles, previewSnapshotMainPath, previewAttributes, imageScopes, liveOverlayContent, reachableDocVersion, assetVersion]);
   const {
     pdf: previewPdf,
     isRendering: isPreviewRendering,

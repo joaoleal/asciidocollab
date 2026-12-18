@@ -1,5 +1,6 @@
 import { PDF_RENDER_INTRINSIC_ATTRIBUTES } from '@/lib/asciidoc/render-intrinsics';
 import { resolveImageTarget } from '@/lib/asciidoc/include-path';
+import { resolveRenderedAttributeScopesAt } from '@asciidocollab/asciidoc-core';
 import {
   buildProjectSnapshot,
   type BuildProjectSnapshotInput,
@@ -43,6 +44,22 @@ describe('buildProjectSnapshot', () => {
         'pics/shot%20%5B1%5D.png',
       ]);
       expect(snapshot.binaryAssets['pics/a%20b.png']).toBe(png);
+    });
+
+    it('puts the picture under the imagesdir in effect at its macro', () => {
+      const png = new Uint8Array([4, 5, 6]);
+      const { snapshot } = buildProjectSnapshot(
+        baseInput({
+          files: [
+            text('main.adoc', 'image::a%20b.png[]\n\n:imagesdir: c\n\nimage::a%20b.png[]\n'),
+            binary('a b.png', png),
+            binary('c/a b.png', png),
+          ],
+          attributesAt: (_path, content, positions) => resolveRenderedAttributeScopesAt(content, positions, {}),
+        }),
+      );
+
+      expect(Object.keys(snapshot.binaryAssets).toSorted()).toEqual(['a b.png', 'a%20b.png', 'c/a b.png', 'c/a%20b.png']);
     });
   });
 
