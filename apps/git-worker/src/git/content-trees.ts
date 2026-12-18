@@ -43,7 +43,7 @@ export async function withIndexCopy<T>(cwd: string, use: (indexFile: string) => 
 }
 
 function isMissingFile(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
 }
 
 /**
