@@ -48,11 +48,13 @@ export interface FileContentState {
    */
   collab: SelectedFileCollab | null;
   /**
-   * True when the file is editable text but the API returned no collaborative document
-   * for it (a 404 from `GET /collab`). Every text document is meant to be collaborative,
-   * so this is an anomaly such as a stale or misconfigured API. The editor MUST open
-   * read-only rather than silently falling back to the legacy REST autosave — uncoordinated
-   * PUTs would let two clients overwrite each other (no Yjs merge, no active-session lock).
+   * True when the file is text but the API returned no collaborative document for it (a 404 from
+   * `GET /collab`). For an AsciiDoc document or a theme, which are always collaborative, that is an
+   * anomaly such as a stale or misconfigured API; any other text file (a Markdown README imported
+   * from git, an uploaded `.txt`) is stored as a plain file and has none by design — the editor says
+   * which. Either way it MUST open read-only rather than silently falling back to the legacy REST
+   * autosave — uncoordinated PUTs would let two clients overwrite each other (no Yjs merge, no
+   * active-session lock).
    */
   collabUnavailable: boolean;
 }
@@ -148,8 +150,8 @@ export function useFileSelection(projectId: string) {
 
         const etag = response.headers.get('ETag');
         const text = await readContentText(response);
-        // Reaching the legacy fetch means GET /collab returned 404 (no collaborative document).
-        // For editable TEXT that is an anomaly — every text file should be collaborative — so open
+        // Reaching the legacy fetch means GET /collab returned 404 (no collaborative document): a
+        // text file stored as a plain file, or an anomaly for an AsciiDoc document. Either way open
         // it read-only (collabUnavailable) instead of enabling the clobbering legacy autosave path.
         setContentState({ content: text, etag, isLoading: false, error: null, isBinary: false, notFound: false, collab: null, collabUnavailable: true });
       } catch (error_) {

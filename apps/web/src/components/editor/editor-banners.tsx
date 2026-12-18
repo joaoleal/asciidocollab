@@ -18,6 +18,13 @@ interface EditorBannersProperties {
   readOnly?: boolean;
   /** True when this text document has no collaborative backing and is therefore read-only. */
   collabUnavailable?: boolean;
+  /**
+   * True when that is because of the file's type: only AsciiDoc documents and themes are edited
+   * together, so a Markdown or plain-text file imported or uploaded as a file is shown read-only by
+   * design, and saying the collaboration service is unreachable would send its reader looking for a
+   * fault that is not there.
+   */
+  notCoEditableType?: boolean;
   /** A display message when the inline blame gutter's load was refused, or null/undefined for none. */
   blameError?: string | null;
 }
@@ -29,11 +36,24 @@ const WARNING_CLASS =
 
 type ConnectionBannerProperties = Pick<
   EditorBannersProperties,
-  'connectionState' | 'refusalNotice' | 'readOnly' | 'collabUnavailable'
+  'connectionState' | 'refusalNotice' | 'readOnly' | 'collabUnavailable' | 'notCoEditableType'
 >;
 
 /** The collaboration connection/read-only status strip, or null when nothing to show. */
-export function ConnectionBanner({ connectionState, refusalNotice, readOnly, collabUnavailable }: ConnectionBannerProperties) {
+export function ConnectionBanner({
+  connectionState,
+  refusalNotice,
+  readOnly,
+  collabUnavailable,
+  notCoEditableType,
+}: ConnectionBannerProperties) {
+  if (collabUnavailable && notCoEditableType) {
+    return (
+      <div role="status" data-testid="collab-banner-not-co-editable" className={INFO_CLASS}>
+        <span>This file is shown read-only: only AsciiDoc documents and PDF themes are edited here.</span>
+      </div>
+    );
+  }
   if (collabUnavailable) {
     return (
       <div role="status" data-testid="collab-banner-unavailable" className={WARNING_CLASS}>
@@ -107,11 +127,18 @@ export function EditorBanners({
   refusalNotice,
   readOnly,
   collabUnavailable,
+  notCoEditableType,
   blameError,
 }: EditorBannersProperties) {
   return (
     <>
-      <ConnectionBanner connectionState={connectionState} refusalNotice={refusalNotice} readOnly={readOnly} collabUnavailable={collabUnavailable} />
+      <ConnectionBanner
+        connectionState={connectionState}
+        refusalNotice={refusalNotice}
+        readOnly={readOnly}
+        collabUnavailable={collabUnavailable}
+        notCoEditableType={notCoEditableType}
+      />
       {blameError && (
         <div role="status" data-testid="blame-error-banner" className={WARNING_CLASS}>
           <span>{blameError}</span>

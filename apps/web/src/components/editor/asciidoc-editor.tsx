@@ -909,6 +909,9 @@ export function AsciiDocEditor({
         refusalNotice={refusalNotice}
         readOnly={collab?.role === 'observer'}
         collabUnavailable={collabUnavailable}
+        // Every AsciiDoc document is co-editable, so one without a collaborative document is a fault;
+        // any other file this editor shows (Markdown, plain text) is a file, read-only by design.
+        notCoEditableType={!isAsciiDoc}
         blameError={blameEnabled ? blameError : null}
       />
       <div className="flex flex-1 overflow-hidden">

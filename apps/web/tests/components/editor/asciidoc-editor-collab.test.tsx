@@ -256,6 +256,19 @@ describe('AsciiDocEditor — collab-unavailable read-only fallback', () => {
     expect(mountSpy.mock.calls.at(-1)?.[0].canEdit).toBe(false);
     expect(mockUseAutoSave).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
   });
+
+  test('says an AsciiDoc document without its collaborative document is a fault to reload past', () => {
+    render(<AsciiDocEditor content="x" canEdit projectId="p1" fileNodeId="f1" collabUnavailable />);
+    expect(screen.getByTestId('collab-banner-unavailable')).toHaveTextContent(/reload/i);
+  });
+
+  test('says a Markdown or plain-text file is read-only by its type, and keeps it read-only', () => {
+    render(<AsciiDocEditor content="# Readme" canEdit projectId="p1" fileNodeId="f1" isAsciiDoc={false} collabUnavailable />);
+    expect(screen.getByTestId('collab-banner-not-co-editable')).toBeInTheDocument();
+    expect(screen.queryByTestId('collab-banner-unavailable')).not.toBeInTheDocument();
+    expect(mountSpy.mock.calls.at(-1)?.[0].canEdit).toBe(false);
+    expect(mockUseAutoSave).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
+  });
 });
 
 describe('AsciiDocEditor — change handler branches', () => {

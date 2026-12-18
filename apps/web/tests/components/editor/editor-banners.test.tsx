@@ -38,6 +38,20 @@ describe('EditorBanners connection-state strips', () => {
     expect(banner).toHaveTextContent(/read-only/i);
   });
 
+  test('says a file of a type that is not edited together is read-only by design, not that a service is down', () => {
+    render(<EditorBanners {...baseProperties} collabUnavailable notCoEditableType />);
+    const banner = screen.getByTestId('collab-banner-not-co-editable');
+    expect(banner).toHaveTextContent(/read-only/i);
+    expect(banner).toHaveTextContent(/only AsciiDoc documents and PDF themes are edited here/i);
+    expect(banner).not.toHaveTextContent(/unavailable|reload|reachable/i);
+    expect(screen.queryByTestId('collab-banner-unavailable')).not.toBeInTheDocument();
+  });
+
+  test('names nothing about the file type for a file whose collaborative document is there', () => {
+    render(<EditorBanners {...baseProperties} notCoEditableType connectionState="synced" />);
+    expect(screen.queryByTestId('collab-banner-not-co-editable')).not.toBeInTheDocument();
+  });
+
   test('shows no connection banner when synced', () => {
     render(<EditorBanners {...baseProperties} connectionState="synced" />);
     expect(screen.queryByTestId('collab-banner-connecting')).not.toBeInTheDocument();
