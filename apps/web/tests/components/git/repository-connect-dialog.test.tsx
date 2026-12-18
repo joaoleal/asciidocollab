@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ConnectOrInitializeDialog } from '@/components/git/repository-connect-dialog';
 import { ApiError } from '@/lib/api/transport';
+import { describeRemoteLookupFailure } from '@/components/git/repository-error-messages';
+import { tooltipOf } from '../../helpers/tooltip';
 import type { GitProvider } from '@asciidocollab/shared';
 import { openOptions, pickOption } from '../../helpers/select';
 import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
@@ -1027,6 +1029,24 @@ describe.each(['connect', 'initialize'] as const)('ConnectOrInitializeDialog tok
     expect(screen.getByLabelText(/remote url/i)).toHaveValue(REMOTE_URL);
     expect(screen.getByLabelText(/^access token$/i)).toHaveValue('ghp_secret');
     expect(screen.getByLabelText(/branch/i)).toHaveValue('release');
+  });
+
+  test.each([
+    ['a host the server may not reach', new ApiError(422, 'remote_host_not_allowed', 'nope')],
+    ['an address the server may not reach', new ApiError(422, 'remote_address_not_permitted', 'nope')],
+    ['a server that is not Bitbucket Data Center', new ApiError(422, 'not_bitbucket_datacenter_server', 'nope')],
+    ['Data Center servers being turned off', new ApiError(422, 'datacenter_servers_disabled', 'nope')],
+    ['a rejected token', new ApiError(401, 'authentication_failed', 'nope')],
+  ])('gives the disabled submit the reason shown above the buttons after %s, never a generic "refused them"', async (_label, refusal) => {
+    mockListRemoteBranches.mockRejectedValue(refusal);
+    renderDialog(mode);
+    fillForm();
+    await settleLookup();
+
+    const reason = tooltipOf(submitButtonFor(mode));
+    expect(reason).toBe(describeRemoteLookupFailure(refusal, REMOTE_URL));
+    expect(reason).not.toMatch(/refused them/);
+    expect(screen.getAllByRole('alert').some((alert) => alert.textContent?.includes(reason))).toBe(true);
   });
 
   test('re-enables the submit as soon as the token is edited after a refused check', async () => {

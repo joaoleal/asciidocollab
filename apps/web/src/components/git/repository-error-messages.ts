@@ -373,15 +373,18 @@ export function describeRemoteLookupFailure(caught: unknown, remoteUrl = ''): st
 
 /**
  * Says what still keeps a connect, initialize or import form from being submitted, for the tooltip of
- * its disabled button.
+ * its disabled button. A refusal is given in the same words as the message above the buttons: a
+ * host the server may not reach, or a Data Center server it refused, was never sent the URL or token,
+ * so a generic "the repository refused them" would be wrong.
  *
  * @param remoteUrl - The trimmed remote URL typed so far.
  * @param token - The access token typed so far.
- * @param lookupRefused - Whether the server refused exactly this URL and token.
+ * @param refusal - Why the server refused exactly this URL and token (from
+ *   {@link describeRemoteLookupFailure}), or null when it did not.
  * @returns The reason, or null when the form can be submitted.
  */
-export function describeBlockedSubmit(remoteUrl: string, token: string, lookupRefused: boolean): string | null {
+export function describeBlockedSubmit(remoteUrl: string, token: string, refusal: string | null): string | null {
   if (remoteUrl.length === 0) return 'Enter the remote URL first';
   if (token.length === 0) return 'Enter an access token first';
-  return lookupRefused ? 'Correct the URL or the token first: the repository refused them' : null;
+  return refusal;
 }

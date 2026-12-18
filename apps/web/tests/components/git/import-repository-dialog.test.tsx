@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ImportRepositoryDialog } from '@/components/git/import-repository-dialog';
 import { ApiError } from '@/lib/api/transport';
+import { describeRemoteLookupFailure } from '@/components/git/repository-error-messages';
+import { tooltipOf } from '../../helpers/tooltip';
 import { REMOTE_BRANCH_LOOKUP_DEBOUNCE_MS } from '@/hooks/use-remote-branch-lookup';
 import type { GitProvider } from '@asciidocollab/shared';
 import { openOptions, pickOption } from '../../helpers/select';
@@ -705,6 +707,24 @@ describe('ImportRepositoryDialog token pre-check gate', () => {
     expect(submitButton()).toBeDisabled();
     fireEvent.click(submitButton());
     expect(mockImportRepository).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a host the server may not reach', new ApiError(422, 'remote_host_not_allowed', 'nope')],
+    ['an address the server may not reach', new ApiError(422, 'remote_address_not_permitted', 'nope')],
+    ['a server that is not Bitbucket Data Center', new ApiError(422, 'not_bitbucket_datacenter_server', 'nope')],
+    ['Data Center servers being turned off', new ApiError(422, 'datacenter_servers_disabled', 'nope')],
+    ['a rejected token', new ApiError(401, 'authentication_failed', 'nope')],
+  ])('gives the disabled Start import the reason shown above the buttons after %s, never a generic "refused them"', async (_label, refusal) => {
+    mockListRemoteBranches.mockRejectedValue(refusal);
+    renderDialog();
+    fillValidForm();
+    await settleLookup();
+
+    const reason = tooltipOf(submitButton());
+    expect(reason).toBe(describeRemoteLookupFailure(refusal, screen.getByLabelText(/remote url/i).getAttribute('value') ?? ''));
+    expect(reason).not.toMatch(/refused them/);
+    expect(screen.getAllByRole('alert').some((alert) => alert.textContent?.includes(reason))).toBe(true);
   });
 
   test.each([

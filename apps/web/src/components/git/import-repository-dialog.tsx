@@ -274,7 +274,11 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
             <Button
               type="submit"
               busy={pending}
-              disabledReason={describeBlockedSubmit(remoteUrl.trim(), token, remoteLookupBlocksSubmit(lookup))}
+              disabledReason={describeBlockedSubmit(
+                remoteUrl.trim(),
+                token,
+                remoteLookupBlocksSubmit(lookup) ? lookupFailure : null,
+              )}
             >
               {pending ? 'Starting…' : 'Start import'}
             </Button>

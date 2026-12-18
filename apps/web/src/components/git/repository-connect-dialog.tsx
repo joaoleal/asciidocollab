@@ -314,8 +314,12 @@ function ConnectOrInitializeForm({ projectId, mode, onOpenChange, onSucceeded }:
   // not held.
   const canSubmit =
     trimmedRemoteUrl.length > 0 && form.token.length > 0 && !pending && !remoteLookupBlocksSubmit(lookup);
-  const submitBlockedBy = describeBlockedSubmit(trimmedRemoteUrl, form.token, remoteLookupBlocksSubmit(lookup));
   const lookupFailure = lookup.status === 'failed' ? describeRemoteLookupFailure(lookup.error, trimmedRemoteUrl) : null;
+  const submitBlockedBy = describeBlockedSubmit(
+    trimmedRemoteUrl,
+    form.token,
+    remoteLookupBlocksSubmit(lookup) ? lookupFailure : null,
+  );
   const canStartOAuth = mode === 'connect' && trimmedRemoteUrl.length > 0 && !pending;
   const oauthAvailableForProvider = mode === 'connect' && (oauthProviders?.includes(form.provider) ?? false);
 
