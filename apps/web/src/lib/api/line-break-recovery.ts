@@ -10,7 +10,7 @@ import { apiRequest } from '@/lib/api/transport';
  * @throws {ApiError} When the server refuses or fails.
  */
 export async function listLineBreakRecoveries(projectId: string): Promise<LineBreakRecoveryListingDto[]> {
-  const { data } = await apiRequest<{ data: LineBreakRecoveryListingDto[] }>(`/api/projects/${projectId}/line-break-recoveries`);
+  const { data } = await apiRequest<{ data: LineBreakRecoveryListingDto[] }>(`/projects/${projectId}/line-break-recoveries`);
   return data;
 }
 
@@ -24,7 +24,7 @@ export async function listLineBreakRecoveries(projectId: string): Promise<LineBr
  */
 export async function getLineBreakRecovery(projectId: string, fileNodeId: string): Promise<LineBreakRecoveryDto> {
   const { data } = await apiRequest<{ data: LineBreakRecoveryDto }>(
-    `/api/projects/${projectId}/files/${fileNodeId}/line-break-recovery`,
+    `/projects/${projectId}/files/${fileNodeId}/line-break-recovery`,
   );
   return data;
 }
@@ -40,7 +40,7 @@ export async function getLineBreakRecovery(projectId: string, fileNodeId: string
  * @throws {ApiError} When the server refuses or fails.
  */
 export async function restoreLineBreakText(projectId: string, fileNodeId: string, body: RestoreLineBreakTextRequestDto): Promise<void> {
-  await apiRequest<{ ok: true }>(`/api/projects/${projectId}/files/${fileNodeId}/line-break-recovery/restore`, {
+  await apiRequest<{ ok: true }>(`/projects/${projectId}/files/${fileNodeId}/line-break-recovery/restore`, {
     method: 'POST',
     body: JSON.stringify(body),
   });
@@ -55,5 +55,5 @@ export async function restoreLineBreakText(projectId: string, fileNodeId: string
  * @throws {ApiError} When the server refuses or fails.
  */
 export async function markLineBreakRecoveryReviewed(projectId: string, fileNodeId: string): Promise<void> {
-  await apiRequest<{ ok: true }>(`/api/projects/${projectId}/files/${fileNodeId}/line-break-recovery/reviewed`, { method: 'POST' });
+  await apiRequest<{ ok: true }>(`/projects/${projectId}/files/${fileNodeId}/line-break-recovery/reviewed`, { method: 'POST' });
 }
