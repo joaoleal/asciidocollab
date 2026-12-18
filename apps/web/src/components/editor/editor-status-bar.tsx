@@ -28,12 +28,17 @@ interface EditorStatusBarProperties {
   /** The collaborative document being edited, whose text the collaboration server saves. */
   document?: Y.Doc | null;
   onRetry: () => void;
-  /** Live word count; omitted ⇒ not shown. */
+  /** Live word count; omitted ⇒ not shown, as for a file that is not prose. */
   wordCount?: number;
   /** Estimated reading time in minutes; omitted ⇒ not shown. */
   readingTimeMin?: number;
   /** Grammar status readout (on-device indicator + per-category counts); omitted ⇒ not shown. */
   grammarStatus?: React.ReactNode;
+}
+
+/** A count with its noun, singular for exactly one: "1 line", "2 lines". */
+function counted(count: number, noun: string): string {
+  return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }
 
 /** Compact status bar showing cursor position, document metrics, and save state. */
@@ -53,8 +58,8 @@ export function EditorStatusBar({
       <div className="min-w-0 overflow-hidden">
         <div className="-ml-3 flex flex-wrap *:whitespace-nowrap *:border-l *:px-3">
           <span>Ln {line}, Col {col}</span>
-          <span>{totalLines} lines</span>
-          {wordCount !== undefined && <span data-testid="editor-word-count">{wordCount} words</span>}
+          <span data-testid="editor-line-count">{counted(totalLines, 'line')}</span>
+          {wordCount !== undefined && <span data-testid="editor-word-count">{counted(wordCount, 'word')}</span>}
           {readingTimeMin !== undefined && <span data-testid="editor-reading-time">{readingTimeMin} min read</span>}
         </div>
       </div>
