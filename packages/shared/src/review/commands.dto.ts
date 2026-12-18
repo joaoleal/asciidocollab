@@ -13,11 +13,6 @@ export interface CreateAnchorInput {
   lineHint?: number;
   /** Enclosing section symbol id. */
   sectionId?: string;
-  /**
-   * The document format `relPos` was taken in (`COLLAB_DOCUMENT_FORMAT`). Positions without it come
-   * from a page loaded before the format changed, and are refused.
-   */
-  documentFormat?: string;
 }
 
 /** Create a root comment or task on a document passage. */

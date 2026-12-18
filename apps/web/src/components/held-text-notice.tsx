@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button';
 import { ConfirmationDialog } from '@/components/confirmation-dialog';
 import { CopyTextButton } from '@/components/editor/copy-text-button';
 import { useHeldTexts } from '@/hooks/use-unsent-text';
-import { reloadPage } from '@/lib/navigate';
 import { discardHeldText, keepOnlySessionsOf, readHeldText, type HeldText } from '@/lib/collab/document-sessions';
 
 interface HeldTextNoticeProperties {
@@ -14,18 +13,13 @@ interface HeldTextNoticeProperties {
   userId: string;
 }
 
-function explain({ fileName, state, keptForReload }: HeldText): string {
+function explain({ fileName, state }: HeldText): string {
   switch (state) {
     case 'waiting': {
       return `What you typed last in “${fileName}” is not saved yet. It is sent as soon as that is possible; keep this page open.`;
     }
     case 'blocked': {
       return `The server does not accept what you typed last in “${fileName}”. Keep this page open to go on trying, or copy the text.`;
-    }
-    case 'outdated': {
-      return keptForReload === true
-        ? `This page is older than the server, which no longer accepts what you typed last in “${fileName}”. This browser keeps the text and offers it again when you open the file after the reload.`
-        : `This page is older than the server, which no longer accepts what you typed last in “${fileName}”. Copy the text, reload the page and paste it in again.`;
     }
     case 'deleted': {
       return `“${fileName}” was deleted before what you typed last in it was saved. Copy the text if you still need it.`;
@@ -52,10 +46,7 @@ export function HeldTextNotice({ userId }: HeldTextNoticeProperties) {
         <div key={held.id} className="flex flex-wrap items-center gap-2 px-6 py-2 text-sm">
           <span>{explain(held)}</span>
           {held.state !== 'waiting' && <CopyTextButton getText={() => readHeldText(held.id)} />}
-          {held.state === 'outdated' && (
-            <Button size="compact" variant="outline" onClick={reloadPage}>Reload page</Button>
-          )}
-          {(held.state === 'blocked' || held.state === 'outdated') && (
+          {held.state === 'blocked' && (
             <Button size="compact" variant="outline" onClick={() => setDiscarding(held)}>Discard text</Button>
           )}
           {held.state === 'deleted' && (

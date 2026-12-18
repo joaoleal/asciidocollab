@@ -1,12 +1,8 @@
 import * as Y from 'yjs';
 import { HocuspocusProvider } from '@hocuspocus/provider';
 import type { Awareness } from 'y-protocols/awareness';
-import {
-  COLLAB_REFUSED_DURING_GIT_OPERATION,
-  COLLAB_REFUSED_OUTDATED_CLIENT,
-  type CollabDocumentInfo,
-} from '@asciidocollab/shared';
-import { COLLAB_SYNC_TIMEOUT_MS, COLLAB_YTEXT_KEY, collabDocumentUrl, collabRoomName } from '@/lib/editor-config';
+import { COLLAB_REFUSED_DURING_GIT_OPERATION, type CollabDocumentInfo } from '@asciidocollab/shared';
+import { COLLAB_URL, COLLAB_SYNC_TIMEOUT_MS, COLLAB_YTEXT_KEY, collabRoomName } from '@/lib/editor-config';
 import { getCollabDocumentInfo } from '@/lib/api/collab';
 
 /**
@@ -15,11 +11,8 @@ import { getCollabDocumentInfo } from '@/lib/api/collab';
  */
 export type ConnectionState = 'connecting' | 'synced' | 'reconnecting' | 'offline' | 'refused';
 
-/**
- * Why there is no editing session: git is changing the project, the file is gone, this page runs code
- * older than the server's, or the server did not say.
- */
-export type SessionRefusal = 'git-operation' | 'file-deleted' | 'outdated' | 'not-accepted';
+/** Why there is no editing session: git is changing the project, the file is gone, or the server did not say. */
+export type SessionRefusal = 'git-operation' | 'file-deleted' | 'not-accepted';
 
 /** Waits between attempts to get a refused session accepted; the last one repeats. */
 const ASK_AGAIN_DELAYS_MS = [2000, 5000, 10_000, 15_000];
@@ -126,10 +119,12 @@ function readStatus(payload: unknown): string | undefined {
 }
 
 function readRefusal(payload: unknown): SessionRefusal {
-  const reason = typeof payload === 'object' && payload !== null && 'reason' in payload ? payload.reason : undefined;
-  if (reason === COLLAB_REFUSED_DURING_GIT_OPERATION) return 'git-operation';
-  if (reason === COLLAB_REFUSED_OUTDATED_CLIENT) return 'outdated';
-  return 'not-accepted';
+  const byGit =
+    typeof payload === 'object' &&
+    payload !== null &&
+    'reason' in payload &&
+    payload.reason === COLLAB_REFUSED_DURING_GIT_OPERATION;
+  return byGit ? 'git-operation' : 'not-accepted';
 }
 
 function readSyncedState(payload: unknown): boolean {
@@ -179,7 +174,7 @@ export class DocumentSession {
    */
   constructor(readonly options: DocumentSessionOptions, private readonly onChange: () => void) {
     this.provider = (options.createProvider ?? createHocuspocusProvider)({
-      url: collabDocumentUrl(),
+      url: COLLAB_URL,
       name: collabRoomName(options.projectId, options.yjsStateId),
       document: this.doc,
     });
@@ -237,8 +232,7 @@ export class DocumentSession {
   }
 
   private handleStatus(payload: unknown): void {
-    const { refusal } = this.view;
-    if (readStatus(payload) !== 'disconnected' || refusal === 'file-deleted' || refusal === 'outdated') return;
+    if (readStatus(payload) !== 'disconnected' || this.view.refusal === 'file-deleted') return;
     // The provider asks by itself when the connection is back; until then there is nobody to ask.
     this.stopAsking();
     this.startOfflineTimer();
@@ -246,18 +240,13 @@ export class DocumentSession {
   }
 
   private handleRefused(payload: unknown): void {
-    if (this.view.refusal === 'file-deleted' || this.view.refusal === 'outdated') return;
+    if (this.view.refusal === 'file-deleted') return;
     this.stopOfflineTimer();
     this.stopAsking();
-    const refusal = readRefusal(payload);
-    if (refusal === 'outdated') {
-      // Asking again cannot help: only loading the page anew brings code the server accepts.
-      this.show({ connectionState: 'refused', refusal });
-      return;
-    }
     const delay = ASK_AGAIN_DELAYS_MS[Math.min(this.refusals, ASK_AGAIN_DELAYS_MS.length - 1)];
     this.askAgainTimer = setTimeout(() => this.ask(), delay);
     this.refusals += 1;
+    const refusal = readRefusal(payload);
     this.show({ connectionState: 'refused', refusal });
     if (refusal === 'not-accepted') void this.checkFileExists();
   }

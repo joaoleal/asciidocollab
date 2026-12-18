@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useCollabDocument, type ConnectionState, type SessionRefusal } from '@/hooks/use-collab-document';
-import { useKeptForReload, useUnsentState } from '@/hooks/use-unsent-text';
+import { useUnsentState } from '@/hooks/use-unsent-text';
 import { useProjectPresence } from '@/hooks/use-project-presence';
 import { useCurrentUser } from '@/contexts/current-user-context';
 import { getDocumentContent } from '@/lib/api/file-content';
@@ -40,8 +40,6 @@ interface ManagedCollab {
   editorRefusal: SessionRefusal | null;
   /** True when there is no session and the document has typing the server has not received. */
   editorKeepsTyping: boolean;
-  /** True when that typing was refused as coming from an outdated page and is kept for after the reload. */
-  editorKeptForReload: boolean;
   /** Set when there is no session and the saved text could not be read either. */
   editorContentError: string | null;
   /** True while neither the synced document nor the saved text is there to be shown. */
@@ -123,7 +121,6 @@ export function useManagedCollab({
 
   // Followed only while there is no session: with one, this changes with every burst of typing.
   const keepsTyping = useUnsentState(noSession ? doc : null) !== null;
-  const keptForReload = useKeptForReload(noSession ? doc : null);
 
   // With no session and no synced document, the file opens read-only with the text the project holds.
   const showsSavedText = noSession && !documentReady;
@@ -184,7 +181,6 @@ export function useManagedCollab({
     editorConnectionState,
     editorRefusal: collabInfo ? refusal : null,
     editorKeepsTyping: keepsTyping,
-    editorKeptForReload: keptForReload,
     editorContentError,
     editorPending,
   };

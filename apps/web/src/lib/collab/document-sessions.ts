@@ -1,15 +1,12 @@
 import type * as Y from 'yjs';
 import { collabRoomName } from '@/lib/editor-config';
 import { DocumentSession, type DocumentSessionOptions, type SessionFile } from '@/lib/collab/document-session';
-import { forgetOutdatedPageText, keepOutdatedPageText, readOutdatedPageText } from '@/lib/collab/outdated-page-text';
 
 /*
  * Every open document session of this page. One document has at most one, so an edit can never end up in
  * two diverging copies. An editor that closes lets go of its session; it is then closed as well, unless the
  * server has not acknowledged all of its text. In that case it stays here, working in the background, until
- * the server has. Nothing is kept beyond this page, with one exception: text that a page older than the
- * server could not deliver is kept in browser storage for its user, because only a reload brings code the
- * server accepts, and the editor offers it again after that (see `outdated-page-text.ts`).
+ * the server has. Nothing is kept beyond this page: text is never written to browser storage.
  */
 
 /** How far unsent text has got: on its way to the server, or held up until it can be sent. */
@@ -21,13 +18,8 @@ export interface HeldText {
   readonly id: string;
   /** The file it was typed in. */
   readonly fileName: string;
-  /**
-   * `waiting` gets through by itself, `blocked` needs the server to change its mind, `outdated` needs the
-   * page reloaded and the text typed in again, `deleted` never gets through.
-   */
-  readonly state: 'waiting' | 'blocked' | 'outdated' | 'deleted';
-  /** Whether an `outdated` text is kept in the browser, to be offered again after the reload. */
-  readonly keptForReload?: boolean;
+  /** `waiting` gets through by itself, `blocked` needs the server to change its mind, `deleted` never does. */
+  readonly state: 'waiting' | 'blocked' | 'deleted';
 }
 
 interface Entry {
@@ -46,17 +38,9 @@ const undeliverable = new Map<string, { fileName: string; text: string }>();
 const listeners = new Set<() => void>();
 let heldTexts: readonly HeldText[] = NOTHING_HELD;
 let nextUndeliverableId = 1;
-/** The text each outdated session has kept in browser storage, so that giving it up forgets it there too. */
-const keptForReload = new WeakMap<DocumentSession, string>();
 
 function askBeforeLeaving(event: Event): void {
   event.preventDefault();
-}
-
-function heldState(session: DocumentSession): HeldText['state'] {
-  const { refusal } = session.view;
-  if (refusal === 'outdated') return 'outdated';
-  return session.readOnly || refusal === 'not-accepted' ? 'blocked' : 'waiting';
 }
 
 function listHeldTexts(): HeldText[] {
@@ -65,31 +49,13 @@ function listHeldTexts(): HeldText[] {
     // Connected and accepted, it is on its way: not worth mentioning after every quick file switch.
     const onItsWay = session.view.connectionState === 'synced' && !session.readOnly;
     if (users > 0 || onItsWay) continue;
-    const state = heldState(session);
-    const fileName = session.options.file?.name ?? 'a file';
-    held.push(state === 'outdated' ? { id, fileName, state, keptForReload: keptForReload.has(session) } : { id, fileName, state });
+    const blocked = session.readOnly || session.view.refusal === 'not-accepted';
+    held.push({ id, fileName: session.options.file?.name ?? 'a file', state: blocked ? 'blocked' : 'waiting' });
   }
   return held;
 }
 
-/** Keeps the text of a session the server refused as outdated, once, while somebody may still want it. */
-function keepForReload({ session, abandoned }: Entry): void {
-  if (abandoned || !session.unsent || session.view.refusal !== 'outdated' || keptForReload.has(session)) return;
-  const text = session.text();
-  if (keepOutdatedPageText(session.options, text)) keptForReload.set(session, text);
-}
-
-/** Gives up a session's text, also where it was kept for a reload. */
-function abandon(entry: Entry): void {
-  entry.abandoned = true;
-  const kept = keptForReload.get(entry.session);
-  if (kept === undefined) return;
-  forgetOutdatedPageText(entry.session.options, kept);
-  keptForReload.delete(entry.session);
-}
-
 function update(): void {
-  for (const entry of entries.values()) keepForReload(entry);
   for (const [room, entry] of entries) {
     const { session } = entry;
     if (entry.users > 0) continue;
@@ -163,14 +129,14 @@ export function keepOnlySessionsOf(userId: string | undefined): void {
     ({ session }) => session.options.userId !== undefined && session.options.userId !== userId,
   );
   if (foreign.length === 0) return;
-  for (const entry of foreign) abandon(entry);
+  for (const entry of foreign) entry.abandoned = true;
   undeliverable.clear();
   update();
 }
 
 /** Gives up all unsent text of this page, as signing out does. Open editors close theirs when they go. */
 export function abandonAllSessions(): void {
-  for (const entry of entries.values()) abandon(entry);
+  for (const entry of entries.values()) entry.abandoned = true;
   undeliverable.clear();
   update();
 }
@@ -236,7 +202,7 @@ export function readHeldText(id: string): string {
 export function discardHeldText(id: string): void {
   undeliverable.delete(id);
   const entry = entries.get(id);
-  if (entry) abandon(entry);
+  if (entry) entry.abandoned = true;
   update();
 }
 
@@ -253,47 +219,4 @@ export function findSessionFile(projectId: string, nodeId: string): SessionFile 
     if (!abandoned && session.options.projectId === projectId && file?.nodeId === nodeId) return file;
   }
   return null;
-}
-
-/**
- * Whether the text of a document this page could not deliver, because the server refused the page as
- * outdated, is kept in the browser to be offered again after the reload.
- *
- * @param sharedDocument - The document of an open editor.
- * @returns False as well when nothing needed keeping or the browser refused to store it.
- */
-export function isKeptForReload(sharedDocument: Y.Doc | null | undefined): boolean {
-  const session = sharedDocument ? entriesByDocument.get(sharedDocument)?.session : undefined;
-  return session !== undefined && keptForReload.has(session);
-}
-
-/**
- * Text an earlier, outdated page could not deliver for a document, to be offered to its author. Only
- * offered once the document is open for editing here, and only when it differs from what the document
- * now holds.
- *
- * @param sharedDocument - The document of an open editor.
- * @returns The whole text as it was typed then, or null when there is nothing to offer.
- */
-export function offeredOutdatedPageText(sharedDocument: Y.Doc | null | undefined): string | null {
-  const session = sharedDocument ? entriesByDocument.get(sharedDocument)?.session : undefined;
-  if (session === undefined || keptForReload.has(session)) return null;
-  const { view } = session;
-  if (!view.hasSynced || view.connectionState !== 'synced' || view.refusal !== null || session.readOnly) return null;
-  const kept = readOutdatedPageText(session.options);
-  return kept === null || kept === session.text() ? null : kept;
-}
-
-/**
- * Forgets text that was offered with {@link offeredOutdatedPageText}, once it is restored or given up.
- * Text kept again since then stays.
- *
- * @param sharedDocument - The document it was offered for.
- * @param text - The text that was offered.
- */
-export function forgetOfferedOutdatedPageText(sharedDocument: Y.Doc, text: string): void {
-  const session = entriesByDocument.get(sharedDocument)?.session;
-  if (session === undefined) return;
-  forgetOutdatedPageText(session.options, text);
-  update();
 }

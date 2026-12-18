@@ -27,10 +27,7 @@ for binary assets). The result selects one of two paths:
 - **Unsent text is never dropped.** Sessions live in a registry outside React (`src/lib/collab/document-sessions.ts`),
   one per document. Closing a file or leaving the project keeps its session until the server has acknowledged everything,
   and reopening returns to the same `Y.Doc`. A refused session shows the text read-only and retries by itself. No
-  document text goes into browser storage, with one exception: a page the server refuses as outdated can never deliver
-  its unsent text, so that text is kept in `localStorage` under the user and the room (`outdated-page-text.ts`), and
-  after the reload `OutdatedPageTextOffer` offers it. Restoring it is the author's choice, never automatic, because
-  the file may have changed since.
+  document text goes into browser storage.
 - **Legacy mode** (binary assets, non-collaborative files, offline fallback): unchanged `GET`/`PUT /content` REST
   load/save.
 

@@ -1,18 +1,16 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { COLLAB_REFUSED_OUTDATED_CLIENT, type CollabDocumentInfo } from '@asciidocollab/shared';
+import type { CollabDocumentInfo } from '@asciidocollab/shared';
 import {
   abandonAllSessions,
   acquireSession,
   findSessionFile,
   getHeldTexts,
   hasUnsentText,
-  isKeptForReload,
   keepOnlySessionsOf,
   releaseSession,
   unsentStateOf,
 } from '@/lib/collab/document-sessions';
 import type { DocumentSession } from '@/lib/collab/document-session';
-import { readOutdatedPageText } from '@/lib/collab/outdated-page-text';
 import { HeldTextNotice } from '@/components/held-text-notice';
 import { EditorStatusBar } from '@/components/editor/editor-status-bar';
 import { UserMenu } from '@/components/user-menu';
@@ -27,8 +25,6 @@ jest.mock('@/lib/api', () => ({ authApi: { logout: () => mockLogout() } }));
 const mockPush = jest.fn();
 jest.mock('next/navigation', () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock('@/components/avatar', () => ({ Avatar: () => null }));
-const mockReloadPage = jest.fn();
-jest.mock('@/lib/navigate', () => ({ reloadPage: () => mockReloadPage() }));
 
 const COLLAB: CollabDocumentInfo = { yjsStateId: 'y1', documentId: 'd1', role: 'editor' };
 const FILE = { nodeId: 'n1', name: 'guide.adoc', collab: COLLAB };
@@ -56,7 +52,6 @@ function leaveUnsentText() {
 const notice = () => screen.queryByTestId('held-text-notice');
 
 beforeEach(() => {
-  localStorage.clear();
   mockGetCollabInfo.mockReset().mockResolvedValue(COLLAB);
   mockLogout.mockReset().mockResolvedValue({ message: 'ok' });
   mockPush.mockReset();
@@ -108,33 +103,6 @@ describe('text typed in a file that is closed before the server has it', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard text' }));
     expect(provider.destroyed).toBe(true);
     expect(notice()).not.toBeInTheDocument();
-  });
-
-  test('on a page older than the server, is offered for copying before a reload, and never asked for again', async () => {
-    const writeText = jest.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    mockReloadPage.mockClear();
-    jest.useFakeTimers();
-    try {
-      render(<HeldTextNotice userId="ada" />);
-      const { provider } = leaveUnsentText();
-      await act(async () => { provider.connect(); provider.refuse(COLLAB_REFUSED_OUTDATED_CLIENT); await jest.advanceTimersByTimeAsync(0); });
-      expect(notice()).toHaveTextContent('This page is older than the server, which no longer accepts what you typed last in “guide.adoc”');
-      expect(hasUnsentText()).toBe(true);
-      expect(provider.destroyed).toBe(false);
-      expect(mockGetCollabInfo).not.toHaveBeenCalled();
-
-      act(() => { provider.drop(); jest.advanceTimersByTime(120_000); });
-      expect(provider.timesAsked).toBe(0);
-      expect(notice()).toHaveTextContent('This page is older than the server');
-
-      fireEvent.click(screen.getByRole('button', { name: 'Copy text' }));
-      expect(writeText).toHaveBeenCalledWith('typed offline');
-      fireEvent.click(screen.getByRole('button', { name: 'Reload page' }));
-      expect(mockReloadPage).toHaveBeenCalledTimes(1);
-    } finally {
-      jest.useRealTimers();
-    }
   });
 
   test('says so when copying is not possible', async () => {
@@ -277,47 +245,3 @@ describe('signing out', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
-
-describe('text typed on a page the server refuses as outdated', () => {
-  const ADA_IN_GUIDE = { userId: 'ada', projectId: 'p1', yjsStateId: 'y1' };
-
-  test('is kept in the browser for its author, and the notice says it is offered again after the reload', async () => {
-    render(<HeldTextNotice userId="ada" />);
-    const { session, provider } = leaveUnsentText();
-    expect(readOutdatedPageText(ADA_IN_GUIDE)).toBeNull();
-
-    await act(async () => { provider.connect(); provider.refuse(COLLAB_REFUSED_OUTDATED_CLIENT); });
-
-    expect(readOutdatedPageText(ADA_IN_GUIDE)).toBe('typed offline');
-    expect(readOutdatedPageText({ ...ADA_IN_GUIDE, userId: 'bob' })).toBeNull();
-    expect(isKeptForReload(session.doc)).toBe(true);
-    expect(notice()).toHaveTextContent('This browser keeps the text and offers it again when you open the file after the reload');
-  });
-
-  test('is forgotten in the browser as well when its author discards it', async () => {
-    render(<HeldTextNotice userId="ada" />);
-    const { provider } = leaveUnsentText();
-    await act(async () => { provider.connect(); provider.refuse(COLLAB_REFUSED_OUTDATED_CLIENT); });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Discard text' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard text' }));
-
-    expect(readOutdatedPageText(ADA_IN_GUIDE)).toBeNull();
-    expect(provider.destroyed).toBe(true);
-  });
-
-  test('keeps nothing when everything typed had reached the server', async () => {
-    const { session, provider } = open();
-    await act(async () => {
-      provider.connect();
-      provider.accept();
-      provider.drop();
-      provider.connect();
-      provider.refuse(COLLAB_REFUSED_OUTDATED_CLIENT);
-    });
-
-    expect(readOutdatedPageText(ADA_IN_GUIDE)).toBeNull();
-    expect(isKeptForReload(session.doc)).toBe(false);
-  });
-});
-

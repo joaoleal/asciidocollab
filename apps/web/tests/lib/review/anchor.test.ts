@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import type { AnchorDto } from '@asciidocollab/shared';
-import { COLLAB_DOCUMENT_FORMAT, unpackRelativePositionPair } from '@asciidocollab/shared';
+import { unpackRelativePositionPair } from '@asciidocollab/shared';
 import {
   QUOTE_CONTEXT_LEN,
   MAX_ANCHOR_LEN,
@@ -94,14 +94,6 @@ describe('extractQuote', () => {
 });
 
 describe('captureAnchor', () => {
-  it('names the document format its positions were taken in, without which the server refuses them', () => {
-    const document = new Y.Doc();
-    const ytext = document.getText('codemirror');
-    ytext.insert(0, 'the quick brown fox');
-
-    expect(captureAnchor(ytext, 4, 9, ytext.toString(), 1).documentFormat).toBe(COLLAB_DOCUMENT_FORMAT);
-  });
-
   test('captures a normal selection with bounded quote context', () => {
     const long = 'x'.repeat(100);
     const documentText = `${long}SELECTED${long}`;

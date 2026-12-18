@@ -5,7 +5,6 @@ import {
   type CollabProvider,
   type CreateCollabProvider,
 } from '@/hooks/use-collab-document';
-import { COLLAB_DOCUMENT_FORMAT, COLLAB_DOCUMENT_FORMAT_PARAMETER, COLLAB_REFUSED_OUTDATED_CLIENT } from '@asciidocollab/shared';
 import { COLLAB_SYNC_TIMEOUT_MS } from '@/lib/editor-config';
 
 // Mock the real provider so the default factory (used when no `createProvider` is
@@ -232,12 +231,6 @@ describe('useCollabDocument', () => {
     expect(hocuspocusConstructor).toHaveBeenCalledWith(expect.objectContaining({ name: 'p1/y1' }));
   });
 
-  test('tells the server which document format the page edits in', () => {
-    renderHook(() => useCollabDocument({ projectId: 'p1', yjsStateId: 'y1', enabled: true }));
-    const [{ url }] = hocuspocusConstructor.mock.lastCall;
-    expect(new URL(url).searchParams.get(COLLAB_DOCUMENT_FORMAT_PARAMETER)).toBe(COLLAB_DOCUMENT_FORMAT);
-  });
-
   // readStatus line 83 `: undefined` path — payload has a non-string `status` key.
   test('ignores a status event whose status field is present but not a string', () => {
     const { view, getProvider } = setup();
@@ -321,19 +314,6 @@ describe('useCollabDocument — an editing session the server turns away', () =>
     act(() => getProvider().emit('authenticationFailed', payload));
     expect(view.result.current.connectionState).toBe('refused');
     expect(view.result.current.refusal).toBe('not-accepted');
-  });
-
-  test('a page older than the server stays refused, asks no more, and does not go offline', () => {
-    const { view, getProvider } = setup();
-    act(() => getProvider().emit('authenticationFailed', { reason: COLLAB_REFUSED_OUTDATED_CLIENT }));
-    expect(view.result.current.connectionState).toBe('refused');
-    expect(view.result.current.refusal).toBe('outdated');
-    act(() => getProvider().drop());
-    act(() => getProvider().emit('authenticationFailed', { reason: 'Policy Violation' }));
-    act(() => { jest.advanceTimersByTime(COLLAB_SYNC_TIMEOUT_MS + 60_000); });
-    expect(getProvider().askAgain).not.toHaveBeenCalled();
-    expect(view.result.current.connectionState).toBe('refused');
-    expect(view.result.current.refusal).toBe('outdated');
   });
 
   test('asks again by itself until it is let in', () => {

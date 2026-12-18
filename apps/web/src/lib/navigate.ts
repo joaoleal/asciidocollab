@@ -9,12 +9,3 @@
 export function navigateTo(url: string): void {
   globalThis.location.href = url;
 }
-
-/**
- * Loads the present page anew, which brings the newest code from the server. A page whose code the
- * collaboration server no longer accepts has no other way back to editing. Here for the same reason as
- * {@link navigateTo}: a test mocks this module instead of the browser's `Location`.
- */
-export function reloadPage(): void {
-  globalThis.location.reload();
-}

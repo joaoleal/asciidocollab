@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import type { AnchorDto, AnchorQuoteDto, AnchorState, CreateAnchorInput } from '@asciidocollab/shared';
-import { COLLAB_DOCUMENT_FORMAT, packRelativePositionPair, unpackRelativePositionPair } from '@asciidocollab/shared';
+import { packRelativePositionPair, unpackRelativePositionPair } from '@asciidocollab/shared';
 
 /**
  * The primary anchor core for feature 038 review comments: encode/decode the Yjs
@@ -131,7 +131,6 @@ export function captureAnchor(
     relPos: encodeRelativePositions(relativeStart, relativeEnd),
     quote: extractQuote(documentText, start, end, QUOTE_CONTEXT_LEN),
     lineHint,
-    documentFormat: COLLAB_DOCUMENT_FORMAT,
   };
 }
 

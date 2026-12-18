@@ -40,7 +40,6 @@ import type { ProjectSymbolIndex } from '@/lib/codemirror/asciidoc-symbol-index'
 import type { XrefTarget } from '@/lib/codemirror/asciidoc-link-handler';
 import type { CursorSymbol } from '@/lib/codemirror/asciidoc-symbol-at-cursor';
 import { EditorBanners } from './editor-banners';
-import { OutdatedPageTextOffer } from './outdated-page-text-offer';
 import { EditorStatusBar } from './editor-status-bar';
 import { computeMetrics } from '@/lib/codemirror/asciidoc-metrics';
 import { EditorChrome } from './editor-chrome';
@@ -900,9 +899,6 @@ export function AsciiDocEditor({
         onGoToSymbol={onGoToSymbol}
         onRefactor={onRefactor}
       />
-      {collab && (
-        <OutdatedPageTextOffer doc={collab.doc} getView={() => viewReference.current} canEdit={effectiveCanEdit} />
-      )}
       <EditorBanners
         externalChange={externalChangeBanner}
         draftContent={draftContent}
