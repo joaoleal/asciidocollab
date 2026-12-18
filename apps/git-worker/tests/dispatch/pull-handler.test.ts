@@ -12,6 +12,7 @@ import {
   Role,
   RemoteHostNotAllowedError,
   RemoteRequiresHttpsError,
+  RepositoryHasReservedNamesError,
   RepositoryUnreachableError,
   UserId,
 } from '@asciidocollab/domain';
@@ -330,6 +331,17 @@ describe('createPullHandler', () => {
     expect(await harness.handler(buildPullOperation(projectId))).toEqual({ kind: 'failed', errorCode });
   });
 
+  test('a remote holding a name reserved for the platform fails with the code that says so', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingPull(harness, projectId);
+    harness.commandRunner.seedFetchFailure(projectId, new RepositoryHasReservedNamesError(['docs/.git']));
+
+    const outcome = await harness.handler(buildPullOperation(projectId));
+
+    expect(outcome).toEqual({ kind: 'failed', errorCode: 'repository_has_reserved_names' });
+  });
+
   test('a rejected credential fails the fetch with the mapped safe code', async () => {
     const harness = buildHarness();
     const projectId = ProjectId.create(randomUUID());
@@ -397,5 +409,32 @@ describe('createPullHandler', () => {
     // Git has moved already: a failed operation could neither be undone nor finished.
     expect(outcome).toEqual({ kind: 'unfinished' });
     expect(harness.reconciler.calls).toHaveLength(1);
+  });
+  test('finishes what an earlier run left in git before anything else, and succeeds on it', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingPull(harness, projectId);
+    harness.commandRunner.seedInterrupted(projectId, {
+      success: true,
+      value: { status: 'finished', headCommit: 'b'.repeat(40), changes: [] },
+    });
+
+    const outcome = await harness.handler(buildPullOperation(projectId));
+
+    expect(outcome).toEqual({ kind: 'succeeded' });
+    expect(harness.commandRunner.finishInterruptedCalls).toHaveLength(1);
+    expect(harness.commandRunner.fetchCalls).toHaveLength(0);
+  });
+
+  test('is claimed again, touching nothing, while what an earlier run left can not be finished', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingPull(harness, projectId);
+    harness.commandRunner.seedInterrupted(projectId, { success: false, error: new GitCommandFailedError('index.lock is held') });
+
+    const outcome = await harness.handler(buildPullOperation(projectId));
+
+    expect(outcome).toEqual({ kind: 'unfinished' });
+    expect(harness.commandRunner.fetchCalls).toHaveLength(0);
   });
 });

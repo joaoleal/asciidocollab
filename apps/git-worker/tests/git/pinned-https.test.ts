@@ -1,17 +1,21 @@
-import type { IncomingHttpHeaders } from 'node:http';
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import https, { type Server } from 'node:https';
-import { createPinnedHttpsTransport, loadTrustedCertificates } from '../../src/git/pinned-https.js';
+import { createPinnedHttpsTransport, loadTrustedCertificates, pinnedHttpsOptions } from '../../src/git/pinned-https.js';
 import { createTestCertificateAuthority } from '../helpers/test-certificate-authority.js';
 
 /** A server on `address` whose certificate is issued for `certifiedFor`, and the CA that signed it. */
-async function startServer(address: string, certifiedFor: string) {
+async function startServer(
+  address: string,
+  certifiedFor: string,
+  answer: (request: IncomingMessage, response: ServerResponse) => void = (_request, response) => response.end('answered'),
+) {
   const authority = await createTestCertificateAuthority(certifiedFor);
   const received: IncomingHttpHeaders[] = [];
   const server: Server = https.createServer(
     { key: authority.serverKey, cert: authority.serverCertificate },
     (request, response) => {
       received.push(request.headers);
-      response.end('answered');
+      answer(request, response);
     },
   );
   await new Promise<void>((resolve) => server.listen(0, address, resolve));
@@ -71,5 +75,74 @@ describe('createPinnedHttpsTransport', () => {
     } finally {
       await close();
     }
+  });
+  it('sends a body, and passes back every header with a repeated one joined', async () => {
+    const bodies: string[] = [];
+    const { port, send, close } = await startServer('127.0.0.1', '127.0.0.1', (request, response) => {
+      let body = '';
+      request.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
+      request.on('end', () => {
+        bodies.push(body);
+        response.setHeader('Set-Cookie', ['one=1', 'two=2']);
+        response.end('created');
+      });
+    });
+    try {
+      const answer = await send({ url: `https://127.0.0.1:${port}/hooks`, address: '127.0.0.1', method: 'POST', body: '{"a":1}', timeoutMs: 5000 });
+
+      expect(bodies).toEqual(['{"a":1}']);
+      expect(answer.bodyText).toBe('created');
+      expect(answer.headers?.['set-cookie']).toBe('one=1, two=2');
+    } finally {
+      await close();
+    }
+  });
+
+  it('reads no more than a mebibyte of an answer, and passes back none of it then', async () => {
+    const { port, send, close } = await startServer('127.0.0.1', '127.0.0.1', (_request, response) => {
+      response.end('x'.repeat(2 * 1024 * 1024));
+    });
+    try {
+      const answer = await send({ url: `https://127.0.0.1:${port}/`, address: '127.0.0.1', method: 'GET', timeoutMs: 5000 });
+
+      expect(answer).toMatchObject({ status: 200, bodyText: '' });
+    } finally {
+      await close();
+    }
+  });
+
+  it('gives up on a server that does not answer in time', async () => {
+    const { port, send, close } = await startServer('127.0.0.1', '127.0.0.1', () => undefined);
+    try {
+      await expect(send({ url: `https://127.0.0.1:${port}/`, address: '127.0.0.1', method: 'GET', timeoutMs: 200 })).rejects.toThrow(
+        /timed out/,
+      );
+    } finally {
+      await close();
+    }
+  });
+
+  it('refuses to send anything over plain HTTP', async () => {
+    const send = createPinnedHttpsTransport(await loadTrustedCertificates(null));
+
+    await expect(send({ url: 'http://127.0.0.1/', address: '127.0.0.1', method: 'GET', timeoutMs: 5000 })).rejects.toThrow(/HTTPS only/);
+  });
+});
+
+describe('pinnedHttpsOptions', () => {
+  it('connects to the HTTPS port when the URL names none', () => {
+    expect(pinnedHttpsOptions(new URL('https://bitbucket.test/rest'), '127.0.0.1', []).port).toBe(443);
+  });
+
+  it.each([
+    ['one address', false, ['10.0.0.7', 4]],
+    ['every address', true, [[{ address: '10.0.0.7', family: 4 }]]],
+  ])('answers a lookup asking for %s with the vetted address only', (_label, all, expected) => {
+    const { lookup } = pinnedHttpsOptions(new URL('https://bitbucket.test/'), '10.0.0.7', []);
+    const answers: unknown[][] = [];
+
+    lookup?.('elsewhere.test', { all }, (_error: unknown, ...answer: unknown[]) => answers.push(answer));
+
+    expect(answers).toEqual([expected]);
   });
 });

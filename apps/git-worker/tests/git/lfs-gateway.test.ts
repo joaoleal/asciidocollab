@@ -240,4 +240,120 @@ describe('openLfsGateway', () => {
     expect(received[0]?.url).toBe('/scm/DOCS/repo.git/info/lfs/locks/verify');
     expect(JSON.parse(answer.text)).toEqual({ ours: [], theirs: [] });
   });
+  it('passes on the error the server gives for an object, and says something for one it gives no detail of', async () => {
+    offerObjects([
+      { oid: OID, size: 25, error: { code: 404, message: 'Object does not exist' } },
+      { oid: 'b'.repeat(64), size: 3, error: {} },
+    ]);
+
+    const answer = await batch();
+
+    expect(JSON.parse(answer.text).objects).toEqual([
+      { oid: OID, size: 25, error: { code: 404, message: 'Object does not exist' } },
+      { oid: 'b'.repeat(64), size: 3, error: { code: 422, message: 'The server refused this object.' } },
+    ]);
+  });
+
+  it('leaves out what is no object, and offers nothing for an object the server has nothing to do with', async () => {
+    offerObjects([
+      'not an object',
+      { oid: OID },
+      { oid: OID, size: 25 },
+      { oid: 'b'.repeat(64), size: 3, actions: { download: null, upload: { href: `${origin()}/up` }, verify: { href: `${origin()}/verify` } } },
+      { oid: 'c'.repeat(64), size: 4, actions: { upload: 'not an action' } },
+    ]);
+
+    const answer = await batch();
+
+    expect(JSON.parse(answer.text).objects).toEqual([
+      { oid: OID, size: 25 },
+      {
+        oid: 'b'.repeat(64),
+        size: 3,
+        authenticated: true,
+        actions: { upload: { href: expect.stringContaining(gateway.endpoint) }, verify: { href: expect.stringContaining(gateway.endpoint) } },
+      },
+      { oid: 'c'.repeat(64), size: 4, error: { code: 422, message: expect.any(String) } },
+    ]);
+  });
+
+  it('carries an upload only with the method the server offered it for', async () => {
+    offerObjects([{ oid: OID, size: 25, actions: { upload: { href: `${origin()}/up/${OID}` } } }]);
+    const offered = await batch();
+    const [object] = JSON.parse(offered.text).objects;
+    const address: string = object.actions.upload.href;
+
+    const wrongMethod = await send(address, 'GET');
+    const upload = await send(address, 'PUT', 'the uploaded bytes', { 'Content-Type': 'application/octet-stream' });
+
+    expect(wrongMethod.status).toBe(404);
+    expect(upload.status).toBe(200);
+    expect(received.map((entry) => entry.url)).toEqual(['/scm/DOCS/repo.git/info/lfs/objects/batch', `/up/${OID}`]);
+    expect(received[1]?.headers['content-type']).toBe('application/octet-stream');
+  });
+
+  it('answers git-lfs with the server’s refusal of a transfer', async () => {
+    offerObjects([{ oid: OID, size: 25, actions: { download: { href: `${origin()}/storage/${OID}` } } }]);
+    const address = await offeredAddress();
+    respond = (_request, response) => {
+      response.writeHead(500);
+      response.end('the server broke');
+    };
+
+    const answer = await send(address, 'GET');
+
+    expect(answer.status).toBe(500);
+    expect(answer.text).not.toContain('the server broke');
+  });
+
+  it('drops the connection of a transfer the server breaks off halfway', async () => {
+    offerObjects([{ oid: OID, size: 25, actions: { download: { href: `${origin()}/storage/${OID}` } } }]);
+    const address = await offeredAddress();
+    respond = (_request, response) => {
+      response.writeHead(200, { 'Content-Length': '1000' });
+      response.write('only the start');
+      setTimeout(() => response.socket?.destroy(), 20);
+    };
+
+    await expect(send(address, 'GET')).rejects.toThrow(/aborted|socket hang up|ECONNRESET/);
+  }, 5000);
+
+  it.each([
+    ['something that is not JSON', 'not json'],
+    ['JSON that is no batch', JSON.stringify({ objects: 'none' })],
+    ['larger than any batch answer', JSON.stringify({ objects: [], padding: 'x'.repeat(4 * 1024 * 1024) })],
+  ])('refuses a batch answer that is %s', async (_label, body) => {
+    respond = (_request, response) => response.end(body);
+
+    const answer = await batch();
+
+    expect(answer.status).toBe(422);
+  });
+
+  it.each([
+    ['batch', 'objects/batch'],
+    ['lock verification', 'locks/verify'],
+  ])('refuses a %s request larger than any it needs, without asking the server', async (_label, route) => {
+    const answer = await send(`${gateway.endpoint}/${route}`, 'POST', 'x'.repeat(4 * 1024 * 1024 + 1));
+
+    expect(answer.status).toBe(413);
+    expect(received).toEqual([]);
+  });
+
+  it('passes on the server’s refusal of a lock verification, and refuses an answer that says nothing', async () => {
+    const statuses: number[] = [];
+    for (const [status, body] of [
+      [404, '{}'],
+      [200, '[]'],
+    ] as const) {
+      respond = (_request, response) => {
+        response.writeHead(status);
+        response.end(body);
+      };
+      const answer = await send(`${gateway.endpoint}/locks/verify`, 'POST', '{}');
+      statuses.push(answer.status);
+    }
+
+    expect(statuses).toEqual([404, 422]);
+  });
 });

@@ -24,6 +24,34 @@ async function connectThrough(proxyUrl: string, authority: string): Promise<{ st
   });
 }
 
+/** A loopback port nothing listens on: one that was just given back. */
+async function closedPort(): Promise<number> {
+  const server = net.createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('probe server not listening');
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return address.port;
+}
+
+/** Sends `text` raw over a new connection to the proxy and collects everything it answers until it closes or `until` matches. */
+async function rawExchange(proxyUrl: string, text: string, until: RegExp): Promise<string> {
+  const proxy = new URL(proxyUrl);
+  return new Promise((resolve, reject) => {
+    let answer = '';
+    const socket = net.connect({ host: proxy.hostname, port: Number(proxy.port) }, () => socket.write(text));
+    socket.on('data', (chunk) => {
+      answer += chunk.toString('utf8');
+      if (until.test(answer)) {
+        socket.destroy();
+        resolve(answer);
+      }
+    });
+    socket.on('end', () => resolve(answer));
+    socket.on('error', reject);
+  });
+}
+
 async function roundTrip(socket: net.Socket, text: string): Promise<string> {
   return new Promise((resolve) => {
     socket.once('data', (chunk) => resolve(chunk.toString('utf8')));
@@ -101,5 +129,55 @@ describe('pinned CONNECT proxy', () => {
   it('listens on loopback only', async () => {
     const proxyUrl = await proxy.route({ host: 'bitbucket.invalid', port: echo.port, addresses: ['127.0.0.1'] });
     expect(new URL(proxyUrl).hostname).toBe('127.0.0.1');
+  });
+  it.each(['bitbucket.invalid', ':443', 'bitbucket.invalid:0', 'bitbucket.invalid:70000', 'bitbucket.invalid:https'])(
+    'refuses the malformed authority %p',
+    async (authority) => {
+      const proxyUrl = await proxy.route({ host: 'bitbucket.invalid', port: 443, addresses: ['127.0.0.1'] });
+
+      const { status, socket } = await connectThrough(proxyUrl, authority);
+
+      expect(status).toBe(403);
+      socket.destroy();
+    },
+  );
+
+  it('matches an admitted IPv6 server whether or not its address is in brackets', async () => {
+    const proxyUrl = await proxy.route({ host: '[FD00::1]', port: echo.port, addresses: ['127.0.0.1'] });
+
+    const { status, socket } = await connectThrough(proxyUrl, `[fd00::1]:${echo.port}`);
+
+    expect(status).toBe(200);
+    socket.destroy();
+  });
+
+  it('passes on what the client sent along with its CONNECT request', async () => {
+    const proxyUrl = await proxy.route({ host: 'bitbucket.invalid', port: echo.port, addresses: ['127.0.0.1'] });
+    const authority = `bitbucket.invalid:${echo.port}`;
+
+    const answer = await rawExchange(proxyUrl, `CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n\r\nearly`, /echo:early/);
+
+    expect(answer).toMatch(/^HTTP\/1\.1 200 /);
+    expect(answer).toContain('echo:early');
+  });
+
+  it('answers 502 when the vetted address can not be reached', async () => {
+    const port = await closedPort();
+    const proxyUrl = await proxy.route({ host: 'bitbucket.invalid', port, addresses: ['127.0.0.1'] });
+
+    const { status, socket } = await connectThrough(proxyUrl, `bitbucket.invalid:${port}`);
+
+    expect(status).toBe(502);
+    socket.destroy();
+  });
+
+  it('refuses a target without any vetted address', async () => {
+    await expect(proxy.route({ host: 'bitbucket.invalid', port: 443, addresses: [] })).rejects.toThrow(/at least one vetted address/);
+  });
+
+  it('closes without ever having listened', async () => {
+    const unused = createPinnedConnectProxy();
+
+    await expect(unused.close()).resolves.toBeUndefined();
   });
 });

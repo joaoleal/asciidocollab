@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import {
   AuthenticationFailedError,
   BranchExistsOnRemoteError,
+  GitCommandFailedError,
   GitOperation,
   GitOperationId,
   GitProvider,
@@ -19,6 +20,7 @@ import type { Logger } from '@asciidocollab/domain';
 import {
   createPushHandler,
   PUSH_CREDENTIAL_NOT_FOUND_ERROR_CODE,
+  PUSH_FAILED_ERROR_CODE,
   PUSH_REPOSITORY_NOT_FOUND_ERROR_CODE,
 } from '../../src/dispatch/push-handler.js';
 import { InMemoryProjectMemberRepository } from '../helpers/in-memory-project-member-repository.js';
@@ -199,6 +201,17 @@ describe('createPushHandler', () => {
     const outcome = await harness.handler(buildPushOperation(projectId));
 
     expect(outcome).toEqual({ kind: 'failed', errorCode: 'authentication_failed' });
+  });
+
+  test('any other push failure falls back to the stable failure code', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingPush(harness, projectId);
+    harness.commandRunner.seedPushFailure(projectId, new GitCommandFailedError('pack-objects died'));
+
+    const outcome = await harness.handler(buildPushOperation(projectId));
+
+    expect(outcome).toEqual({ kind: 'failed', errorCode: PUSH_FAILED_ERROR_CODE });
   });
 
   test('missing GitRepository row fails without throwing, and never attempts a push', async () => {

@@ -1,5 +1,6 @@
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   GitOperationId,
@@ -178,6 +179,13 @@ class ReadSnapshotFailsForOneOperation implements ConflictStageStore {
 
   async clear(operationId: GitOperationId): ReturnType<ConflictStageStore['clear']> {
     return this.delegate.clear(operationId);
+  }
+}
+
+/** A real store whose snapshots can not be cleared, as when its disk is away. */
+class SnapshotsCanNotBeCleared extends FilesystemConflictStageStore {
+  override async clear(): ReturnType<ConflictStageStore['clear']> {
+    throw new Error('the conflict store is away');
   }
 }
 
@@ -433,5 +441,62 @@ describe('undo-ref sweeper', () => {
     // falling through to pick the older op as "the one to keep" and reclaiming everything else.
     expect(await readReferenceOrNull(cwd, backupReference(newerOperationId))).toBe(head);
     expect(await readReferenceOrNull(cwd, backupReference(olderOperationId))).toBe(head);
+  });
+  it('leaves alone a ref of an operation nobody knows or that names no operation, and goes on past a ref it can not remove', async () => {
+    const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440530');
+    const storageRoot = await createTemporaryStorageRootWithProject(projectId.value);
+    const cwd = path.join(storageRoot, projectId.value);
+    await execFile('git', ['commit', '-q', '--allow-empty', '-m', 'init'], { cwd });
+    const headResult = await execFile('git', ['rev-parse', 'HEAD'], { cwd });
+    const head = headResult.stdout.trim();
+    const operationRepository = new InMemoryGitOperationRepository();
+    const store = new SnapshotsCanNotBeCleared(await createTestTemporaryDirectory('git-worker-test-conflict-store-'));
+    const staleOperationId = await seedSucceededOperation(operationRepository, projectId, 'PULL');
+    await waitPastAMillisecond();
+    const keepOperationId = await seedSucceededOperation(operationRepository, projectId, 'PULL');
+    await store.writeSnapshot(staleOperationId, { preOpHead: head, branch: 'main' });
+    await store.writeSnapshot(keepOperationId, { preOpHead: head, branch: 'main' });
+    const unknown = '550e8400-e29b-41d4-a716-446655440531';
+    for (const name of [staleOperationId.value, keepOperationId.value, unknown, 'not-an-operation']) {
+      await execFile('git', ['update-ref', `refs/adc/undo/${name}`, head], { cwd });
+    }
+    // A lock another git process holds on the stale ref: removing it fails.
+    await writeFile(path.join(cwd, '.git', 'refs', 'adc', 'undo', `${staleOperationId.value}.lock`), '');
+    const errors: string[] = [];
+
+    await createUndoReferenceSweeper({
+      storageRoot,
+      gitOperationRepository: operationRepository,
+      conflictStageStore: store,
+      logger: { warn(): void {}, error: (_fields: unknown, message: string) => errors.push(message) },
+    }).sweep(makeRepository(projectId));
+
+    expect(errors).toEqual([
+      'undo-ref-sweep: failed to remove a stale undo ref',
+      'undo-ref-sweep: failed to clear a stale undo snapshot',
+    ]);
+    for (const name of [staleOperationId.value, keepOperationId.value, unknown, 'not-an-operation']) {
+      expect(await readReferenceOrNull(cwd, `refs/adc/undo/${name}`)).toBe(head);
+    }
+  });
+
+  it('does nothing in a project without any undo ref', async () => {
+    const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440532');
+    const storageRoot = await createTemporaryStorageRootWithProject(projectId.value);
+    const operationRepository = new InMemoryGitOperationRepository();
+    const store = await createTemporaryConflictStageStore();
+    const keepOperationId = await seedSucceededOperation(operationRepository, projectId, 'PULL');
+    await store.writeSnapshot(keepOperationId, { preOpHead: 'a'.repeat(40), branch: 'main' });
+    const reads = jest.spyOn(store, 'readSnapshot');
+
+    await createUndoReferenceSweeper({
+      storageRoot,
+      gitOperationRepository: operationRepository,
+      conflictStageStore: store,
+      logger: silentLogger,
+    }).sweep(makeRepository(projectId));
+
+    expect(reads).not.toHaveBeenCalled();
+    expect(await store.readSnapshot(keepOperationId)).toMatchObject({ success: true, value: { branch: 'main' } });
   });
 });

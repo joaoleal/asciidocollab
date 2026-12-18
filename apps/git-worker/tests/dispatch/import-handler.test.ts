@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import {
   AuthenticationFailedError,
+  GitCommandFailedError,
   GitOperation,
   GitOperationId,
   GitProvider,
@@ -12,6 +13,7 @@ import {
   NotBitbucketDataCenterServerError,
   RemoteAddressNotPermittedError,
   RemoteHostNotAllowedError,
+  RepositoryHasReservedNamesError,
   UserDataCenterServersDisabledError,
   RepositoryTooLargeError,
   RepositoryUnreachableError,
@@ -21,6 +23,7 @@ import type { ClonedRepository, Logger } from '@asciidocollab/domain';
 import {
   createImportHandler,
   IMPORT_CREDENTIAL_NOT_FOUND_ERROR_CODE,
+  IMPORT_FAILED_ERROR_CODE,
   IMPORT_REPOSITORY_NOT_FOUND_ERROR_CODE,
 } from '../../src/dispatch/import-handler.js';
 import { InMemoryProjectRepository } from '../helpers/in-memory-project-repository.js';
@@ -265,6 +268,21 @@ describe('createImportHandler', () => {
     const outcome = await harness.handler(buildImportOperation(projectId));
 
     expect(outcome).toEqual({ kind: 'failed', errorCode: 'repository_too_large' });
+    expect(await harness.projectMemberRepository.findByCompositeKey(projectId, ACTOR_ID)).toBeNull();
+  });
+
+  test.each([
+    [new RepositoryHasReservedNamesError(['.git/config']), 'repository_has_reserved_names'],
+    [new GitCommandFailedError('the clone broke off'), IMPORT_FAILED_ERROR_CODE],
+  ])('clone failure %p fails with its safe code and grants no membership', async (failure, errorCode) => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    seedPendingImport(harness, projectId);
+    harness.commandRunner.seedCloneFailure(REMOTE_URL, failure);
+
+    const outcome = await harness.handler(buildImportOperation(projectId));
+
+    expect(outcome).toEqual({ kind: 'failed', errorCode });
     expect(await harness.projectMemberRepository.findByCompositeKey(projectId, ACTOR_ID)).toBeNull();
   });
 

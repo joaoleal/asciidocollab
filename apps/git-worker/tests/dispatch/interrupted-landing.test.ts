@@ -10,7 +10,7 @@ import {
   type ResumeOperationInput,
   type Result,
 } from '@asciidocollab/domain';
-import { leaveUnfinished } from '../../src/dispatch/interrupted-landing.js';
+import { leaveUnfinished, pickUpInterruptedLanding } from '../../src/dispatch/interrupted-landing.js';
 import { createResumedActionHandler } from '../../src/dispatch/resumed-action-handler.js';
 
 const MINUTE = 60_000;
@@ -94,5 +94,65 @@ describe('picking up an operation whose changes have not reached the whole proje
     const { outcome } = await pickUp(runningFor(1), async () => ({ success: false, error: new GitCommandFailedError('nothing was undone') }));
 
     expect(outcome).toEqual({ kind: 'failed', errorCode: 'ACTION_INTERRUPTED' });
+  });
+  it('keeps counting from the first time it was left unfinished, however often that happens', async () => {
+    const operation = runningFor(50);
+    leaveUnfinished(operation);
+    leaveUnfinished(operation);
+
+    const { asked } = await pickUp(operation, async () => ({ success: true, value: { anomalies: [] } }));
+
+    expect(asked).toMatchObject({ settleForLess: false });
+  });
+
+  it('tells its logger why the operation is tried again, whatever was thrown', async () => {
+    const warnings: { message: string; meta?: Record<string, unknown> }[] = [];
+    const logger = { warn: (message: string, meta?: Record<string, unknown>) => warnings.push({ message, meta }) };
+    const operation = runningFor(1);
+
+    const outcomes = [
+      await pickUpInterruptedLanding({
+        operation,
+        resume: async () => {
+          throw new Error('the database is away');
+        },
+        errorCodeFor: () => 'UNUSED',
+        logger,
+      }),
+      await pickUpInterruptedLanding({
+        operation,
+        resume: async () => {
+          throw 'a bare string';
+        },
+        errorCodeFor: () => 'UNUSED',
+        logger,
+      }),
+    ];
+
+    expect(outcomes).toEqual([{ outcome: { kind: 'unfinished' } }, { outcome: { kind: 'unfinished' } }]);
+    expect(warnings.map((warning) => warning.meta?.error)).toEqual(['the database is away', 'a bare string']);
+    expect(warnings.every((warning) => warning.meta?.operationId === operation.id.value)).toBe(true);
+  });
+  it('counts from when the operation was queued when no start was recorded', async () => {
+    const queued = new Date(Date.now() - 16 * MINUTE);
+    const operation = new GitOperation(
+      GitOperationId.create('550e8400-e29b-41d4-a716-446655440004'),
+      ProjectId.create('550e8400-e29b-41d4-a716-446655440002'),
+      'UNDO_PULL',
+      'RUNNING',
+      UserId.create('550e8400-e29b-41d4-a716-446655440001'),
+      null,
+      0,
+      null,
+      null,
+      null,
+      null,
+      queued,
+    );
+
+    const { outcome, asked } = await pickUp(operation, unfinished);
+
+    expect(asked).toMatchObject({ settleForLess: true });
+    expect(outcome).toEqual({ kind: 'failed', errorCode: 'LANDING_NOT_FINISHED' });
   });
 });

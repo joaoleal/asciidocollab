@@ -11,7 +11,7 @@ import {
   Role,
   UserId,
 } from '@asciidocollab/domain';
-import { RepositoryUnreachableError } from '@asciidocollab/domain';
+import { AuthenticationFailedError, RemoteHostNotAllowedError, RepositoryHasReservedNamesError, RepositoryUnreachableError } from '@asciidocollab/domain';
 import type {
   DomainError,
   FileChangeReconciler,
@@ -278,6 +278,23 @@ describe('createSwitchBranchHandler', () => {
     expect(harness.commandRunner.checkoutCalls).toHaveLength(0);
   });
 
+  test.each([
+    [new AuthenticationFailedError(), 'authentication_failed'],
+    [new RemoteHostNotAllowedError(), 'remote_host_not_allowed'],
+    [new RepositoryHasReservedNamesError(['docs/.collab']), 'repository_has_reserved_names'],
+  ])('a large-file download refused with %p fails with the code that says why', async (refusal, errorCode) => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingSwitch(harness, projectId);
+    harness.credentialSource.seed(projectId, 'switch-token');
+    harness.largeFiles.result = { success: false, error: refusal };
+
+    const outcome = await harness.handler(buildSwitchOperation(projectId, TARGET_BRANCH));
+
+    expect(outcome).toEqual({ kind: 'failed', errorCode });
+    expect(harness.commandRunner.checkoutCalls).toHaveLength(0);
+  });
+
   test('a large-file download failing for another reason fails with the stable switch code', async () => {
     const harness = buildHarness();
     const projectId = ProjectId.create(randomUUID());
@@ -319,5 +336,32 @@ describe('createSwitchBranchHandler', () => {
     // Git is on the other branch already: a failed operation could neither be undone nor finished.
     expect(outcome).toEqual({ kind: 'unfinished' });
     expect(harness.reconciler.calls).toHaveLength(1);
+  });
+  test('finishes what an earlier run left in git before anything else, and succeeds on it', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingSwitch(harness, projectId);
+    harness.commandRunner.seedInterrupted(projectId, {
+      success: true,
+      value: { status: 'finished', headCommit: 'b'.repeat(40), changes: [] },
+    });
+
+    const outcome = await harness.handler(buildSwitchOperation(projectId, TARGET_BRANCH));
+
+    expect(outcome).toEqual({ kind: 'succeeded' });
+    expect(harness.commandRunner.finishInterruptedCalls).toHaveLength(1);
+    expect(harness.commandRunner.checkoutCalls).toHaveLength(0);
+  });
+
+  test('is claimed again, touching nothing, while what an earlier run left can not be finished', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingSwitch(harness, projectId);
+    harness.commandRunner.seedInterrupted(projectId, { success: false, error: new GitCommandFailedError('index.lock is held') });
+
+    const outcome = await harness.handler(buildSwitchOperation(projectId, TARGET_BRANCH));
+
+    expect(outcome).toEqual({ kind: 'unfinished' });
+    expect(harness.commandRunner.checkoutCalls).toHaveLength(0);
   });
 });

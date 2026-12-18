@@ -1,7 +1,7 @@
 import pino from 'pino';
-import { ProjectId, UserId } from '@asciidocollab/domain';
+import { IllegalGitOperationTransitionError, ProjectId, UserId } from '@asciidocollab/domain';
 import type { GitOperation } from '@asciidocollab/domain';
-import { confirmClaim } from '../src/claim.js';
+import { ClaimLostError, confirmClaim } from '../src/claim.js';
 import { createGitWorkerLoop } from '../src/worker-loop.js';
 import type { GitOperationHandlerRegistry } from '../src/dispatch/git-operation-dispatcher.js';
 import { InMemoryGitOperationRepository } from './helpers/in-memory-git-operation-repository.js';
@@ -644,5 +644,70 @@ describe('git-worker run loop with several projects', () => {
     await loop.stop();
 
     expect(await gitOperationRepository.findById(enqueued.id)).toMatchObject({ state: 'RUNNING' });
+  });
+  it.each([
+    ['a failure', 'FAILED', { kind: 'failed', errorCode: 'X' }],
+    ['a conflict', 'AWAITING_CONFLICT', { kind: 'awaitingConflict' }],
+  ] as const)('records nothing more when the move to the state of %s is refused', async (_label, toState, outcome) => {
+    const { loop, gitOperationRepository, auditLogRepository } = buildLoop({ handlers: { PULL: async () => outcome } });
+    const enqueued = await gitOperationRepository.enqueue({ projectId, kind: 'PULL', triggeredByUserId: user });
+    const transition = jest
+      .spyOn(gitOperationRepository, 'transition')
+      .mockResolvedValueOnce({ success: false, error: new IllegalGitOperationTransitionError('RUNNING', toState) });
+
+    loop.start();
+    try {
+      await waitUntil(() => transition.mock.calls.length === 1);
+    } finally {
+      await loop.stop();
+    }
+
+    expect(transition.mock.calls[0]?.[1]).toBe(toState);
+    expect(await auditLogRepository.findAll()).toEqual([]);
+    expect(await gitOperationRepository.findById(enqueued.id)).toMatchObject({ state: 'RUNNING' });
+  });
+
+  it('leaves an operation to be picked up again when another worker took it over during the recovery', async () => {
+    const handlerCalls: string[] = [];
+    const recoverWorkingTree = jest.fn(async () => {
+      throw new ClaimLostError();
+    });
+    const { loop, gitOperationRepository, auditLogRepository } = buildLoop({
+      recoverWorkingTree,
+      handlers: {
+        PULL: async (op) => {
+          handlerCalls.push(op.id.value);
+          return { kind: 'succeeded' };
+        },
+      },
+    });
+    const enqueued = await gitOperationRepository.enqueue({ projectId, kind: 'PULL', triggeredByUserId: user });
+
+    loop.start();
+    try {
+      await waitUntil(() => recoverWorkingTree.mock.calls.length > 0);
+    } finally {
+      await loop.stop();
+    }
+
+    expect(handlerCalls).toEqual([]);
+    expect(await auditLogRepository.findAll()).toEqual([]);
+    expect(await gitOperationRepository.findById(enqueued.id)).toMatchObject({ state: 'RUNNING' });
+  });
+
+  it('runs one loop however often it is started', async () => {
+    const { loop, gitOperationRepository } = buildLoop({ pollIntervalMs: 60_000 });
+    const claims = jest.spyOn(gitOperationRepository, 'claimNextQueued');
+
+    loop.start();
+    loop.start();
+    try {
+      await waitUntil(() => claims.mock.calls.length > 0);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } finally {
+      await loop.stop();
+    }
+
+    expect(claims).toHaveBeenCalledTimes(1);
   });
 });
