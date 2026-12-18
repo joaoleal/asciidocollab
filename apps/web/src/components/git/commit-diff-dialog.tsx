@@ -27,6 +27,7 @@ import { FileList, FileListViewToggle, useRememberedFileListView } from '@/compo
 import type { ChangeKind, FileListEntry } from '@/components/git/pending-changes-model';
 import { listChangedFiles } from '@/lib/api/git';
 import { membersApi } from '@/lib/api/members';
+import { compareFilePaths } from '@/lib/file-name-order';
 
 /** What the header says about the commit being shown. */
 export interface CommitSummary {
@@ -145,7 +146,8 @@ function OpenCommitDiff({ projectId, onOpenChange, commit, focus }: Omit<CommitD
         if (!active) return;
         setFiles(result.files);
         const focused = result.files.find((file) => file.path === focusPath);
-        setSelectedPath(focused?.path ?? result.files[0]?.path ?? null);
+        const firstShown = result.files.map((file) => file.path).toSorted(compareFilePaths)[0];
+        setSelectedPath(focused?.path ?? firstShown ?? null);
       })
       .catch((error: unknown) => {
         if (active) setListError(describeDiffLoadFailure(error, "Couldn't load these changes."));

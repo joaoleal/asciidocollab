@@ -395,6 +395,7 @@ const question = () => screen.getByRole('group', { name: 'Before you lose work' 
 
 /** Opens the merge editor of the open file and decides its conflict, leaving the merge unsaved. */
 async function startMerge(path: string): Promise<void> {
+  if (screen.queryByRole('region', { name: path }) === null) openFile(path);
   fireEvent.click(within(details(path)).getByRole('button', { name: /open merge editor/i }));
   await screen.findByRole('textbox', { name: /result/i });
   fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: /^use ours$/i }));
@@ -503,6 +504,7 @@ describe('ConflictPanel never throws merge work away unasked', () => {
 
     it('says which merges an undo would throw away', async () => {
       const { undo } = renderPanel({ files: THREE, sideLabels: PULL_LABELS });
+      openFile('one.adoc');
       fireEvent.click(within(details('one.adoc')).getByRole('button', { name: /open merge editor/i }));
       await screen.findByRole('textbox', { name: /result/i });
       fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: /^use yours$/i }));
@@ -571,27 +573,39 @@ describe('ConflictPanel unresolved-file navigation', () => {
     { path: 'docs/a.adoc', isBinary: false, resolved: false },
   ];
 
-  it('follows the flat list\'s order in list view', () => {
-    renderPanel({ files: NESTED });
-    expect(details('z.adoc')).toBeInTheDocument();
+  it('follows the flat list\'s order in list view: by path, numbers by value, not the order the API sent', () => {
+    renderPanel({
+      files: [
+        { path: 'page-10.adoc', isBinary: false, resolved: false },
+        { path: 'docs/b.adoc', isBinary: false, resolved: false },
+        { path: 'page-2.adoc', isBinary: false, resolved: false },
+        { path: 'a.adoc', isBinary: false, resolved: false },
+      ],
+    });
+    expect(details('a.adoc')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next unresolved file' }));
     expect(details('docs/b.adoc')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next unresolved file' }));
-    expect(details('docs/a.adoc')).toBeInTheDocument();
+    expect(details('page-2.adoc')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next unresolved file' }));
+    expect(details('page-10.adoc')).toBeInTheDocument();
   });
 
-  it('follows the folder tree\'s order in tree view, starting from the first unresolved file it shows', () => {
-    renderPanel({ files: NESTED });
+  it('follows the folder tree\'s order in tree view', () => {
+    // The flat list shows a.adoc first; the tree shows the docs folder before it.
+    renderPanel({ files: NESTED.map((file) => (file.path === 'a.adoc' ? { ...file, resolved: false } : file)) });
     fireEvent.click(screen.getByRole('button', { name: 'Folder tree' }));
 
+    // a.adoc, first in the flat list, stays open; from there the tree goes on to z.adoc, then wraps.
+    expect(details('a.adoc')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next unresolved file' }));
+    expect(details('z.adoc')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next unresolved file' }));
     expect(details('docs/a.adoc')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next unresolved file' }));
     expect(details('docs/b.adoc')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Next unresolved file' }));
-    expect(details('z.adoc')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Previous unresolved file' }));
-    expect(details('docs/b.adoc')).toBeInTheDocument();
+    expect(details('docs/a.adoc')).toBeInTheDocument();
   });
 
   it('opens on the first unresolved file the folder tree shows', () => {

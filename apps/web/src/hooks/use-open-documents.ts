@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { fetchProjectFileTree } from '@/lib/api/file-tree';
 import type { FileTreeNode } from '@/components/file-tree/types';
 import type { ParticipantPresence } from '@/hooks/use-collab-presence';
+import { compareFilePaths } from '@/lib/file-name-order';
 
 /** How the viewer is named in an {@link OpenDocument}'s `openBy` list. */
 export const YOU = 'you';
@@ -106,7 +107,7 @@ export function useOpenDocuments({
     }
     const resolved: OpenDocument[] = [...byPath]
       .map(([path, openBy]) => ({ path, openBy }))
-      .toSorted((a, b) => Number(b.openBy[0] === YOU) - Number(a.openBy[0] === YOU) || a.path.localeCompare(b.path));
+      .toSorted((a, b) => Number(b.openBy[0] === YOU) - Number(a.openBy[0] === YOU) || compareFilePaths(a.path, b.path));
     return unresolved.size > 0 && paths !== null
       ? [...resolved, { path: null, openBy: [...unresolved] }]
       : resolved;

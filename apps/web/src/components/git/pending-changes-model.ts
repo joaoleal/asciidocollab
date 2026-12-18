@@ -7,6 +7,7 @@
  * number of paths.
  */
 import type { GitStatusDto, PendingChangeDto } from '@asciidocollab/shared';
+import { compareFileNames, compareFilePaths } from '@/lib/file-name-order';
 
 /** What a pending path is relative to the last commit. `untracked` is a file git has never seen. */
 export type ChangeKind = 'added' | 'modified' | 'deleted' | 'renamed' | 'copied' | 'untracked';
@@ -72,12 +73,6 @@ export const FILE_STATUS_STYLES: Readonly<Record<FileStatusKind, ChangeKindStyle
   resolved: { letter: '✓', label: 'Resolved', className: 'text-[hsl(var(--success))]' },
 };
 
-/** Orders two strings by UTF-16 code unit, the way git itself orders paths. */
-function compareCodeUnits(left: string, right: string): number {
-  if (left === right) return 0;
-  return left < right ? -1 : 1;
-}
-
 /** Maps a wire change type onto the list's kind; an untracked file's wire type is always `added`. */
 function kindOf(change: PendingChangeDto, untracked: boolean): ChangeKind {
   if (untracked) return 'untracked';
@@ -109,7 +104,7 @@ export function toChangeEntries(status: GitStatusDto): ChangeEntry[] {
   add(status.staged, false);
   add(status.unstaged, false);
   add(status.untracked, true);
-  return [...byPath.values()].toSorted((left, right) => compareCodeUnits(left.path, right.path));
+  return listOrder([...byPath.values()]);
 }
 
 /** Splits a path (a whole-folder entry keeps its `/` off the name) into its name and the folder it sits in. */
@@ -194,13 +189,11 @@ function drawsAsFolder(node: ChangeTreeNode<FileListEntry>): boolean {
   return node.type === 'folder' || node.directory;
 }
 
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-
 /** Folders before files; within each, by name as a person would order them (numbers numerically). */
 function compareNodes(left: ChangeTreeNode<FileListEntry>, right: ChangeTreeNode<FileListEntry>): number {
   const leftFolder = drawsAsFolder(left);
   if (leftFolder !== drawsAsFolder(right)) return leftFolder ? -1 : 1;
-  return collator.compare(left.name, right.name);
+  return compareFileNames(left.name, right.name);
 }
 
 /**
@@ -251,6 +244,17 @@ export function buildChangeTree<Entry extends FileListEntry = ChangeEntry>(
   }
 
   return sortTree(roots);
+}
+
+/**
+ * The entries in the order the flat list shows them: by path, folder by folder, numbers by value
+ * (`compareFilePaths`), whatever order the server sent them in.
+ *
+ * @param entries - The listed paths, in any order.
+ * @returns The same entries, reordered.
+ */
+export function listOrder<Entry extends FileListEntry>(entries: readonly Entry[]): Entry[] {
+  return entries.toSorted((left, right) => compareFilePaths(left.path, right.path));
 }
 
 /**

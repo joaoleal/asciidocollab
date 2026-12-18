@@ -17,13 +17,14 @@ import type { FileTreeNode as FileTreeNodeType, NodeActionKind, NodeActionReques
 import type { ParticipantPresence } from '@/hooks/use-collab-presence';
 import type { FileGitStatus, FileTreeEventDto } from '@asciidocollab/shared';
 import { API_BASE_URL } from '@/lib/api/base-url';
+import { compareFileNames } from '@/lib/file-name-order';
 
-// Folders are grouped before files; within each group, entries are ordered alphabetically
-// (case-insensitive). This single comparator governs both the initial load and every real-time
+// Folders are grouped before files; within each group, entries are ordered by name the way every
+// git file list orders them (`compareFileNames`: numbers by value, case-insensitive). This single comparator governs both the initial load and every real-time
 // SSE mutation, so the folders-first invariant holds after creates, renames and moves too.
 const sortComparator = (a: FileTreeNodeType, b: FileTreeNodeType) => {
   if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
-  return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  return compareFileNames(a.name, b.name);
 };
 
 function sortChildren(node: FileTreeNodeType): FileTreeNodeType {

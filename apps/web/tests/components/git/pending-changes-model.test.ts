@@ -54,6 +54,20 @@ describe('toChangeEntries', () => {
     ]);
   });
 
+  test('orders numbered files by number, the way the lists show them', () => {
+    const entries = toChangeEntries(
+      status({
+        unstaged: [
+          { path: 'page-1000.adoc', changeType: 'modified' },
+          { path: 'page-10.adoc', changeType: 'modified' },
+        ],
+        untracked: [{ path: 'page-2.adoc', changeType: 'added' }],
+      }),
+    );
+
+    expect(entries.map((entry) => entry.path)).toEqual(['page-2.adoc', 'page-10.adoc', 'page-1000.adoc']);
+  });
+
   test('a file staged and then edited again is listed once, by what it is relative to the last commit', () => {
     const entries = toChangeEntries(
       status({

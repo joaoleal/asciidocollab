@@ -40,7 +40,7 @@ import {
   FileListViewToggle,
   useRememberedFileListView,
 } from '@/components/git/file-list';
-import { treeOrder, type FileListEntry } from '@/components/git/pending-changes-model';
+import { listOrder, treeOrder, type FileListEntry } from '@/components/git/pending-changes-model';
 import { ApiError } from '@/lib/api/transport';
 import { LANDING_UNFINISHED_MESSAGE } from '@/lib/git/landing-unfinished';
 import { DEFAULT_CONFLICT_SIDE_LABELS, type ConflictSideLabels } from '@/lib/git/conflict-side-labels';
@@ -345,9 +345,9 @@ export function ConflictPanel({
   );
   // The files in the order the list shows them, so "next" and "previous" walk what the user sees.
   const orderedFiles = useMemo(() => {
-    if (view === 'list') return files;
     const byPath = new Map(files.map((file) => [file.path, file]));
-    return treeOrder(entries).flatMap((entry) => byPath.get(entry.path) ?? []);
+    const shown = view === 'list' ? listOrder(entries) : treeOrder(entries);
+    return shown.flatMap((entry) => byPath.get(entry.path) ?? []);
   }, [view, files, entries]);
   const resolvedCount = useMemo(() => files.filter((file) => file.resolved).length, [files]);
   const selected =

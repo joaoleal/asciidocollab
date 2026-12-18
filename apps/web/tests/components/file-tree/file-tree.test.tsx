@@ -544,6 +544,30 @@ describe('FileTree', () => {
     expect(names).toEqual(sorted);
   });
 
+  it('orders numbered names by number, as the git file lists do', async () => {
+    const numberedRoot = {
+      id: 'root-1',
+      name: 'root',
+      type: 'folder' as const,
+      path: '/',
+      parentId: null,
+      children: ['page-1000.adoc', 'page-10.adoc', 'page-2.adoc', 'page-100.adoc'].map((name) => ({
+        id: `f-${name}`,
+        name,
+        type: 'file' as const,
+        path: `/${name}`,
+        parentId: 'root-1',
+        children: [],
+      })),
+    };
+    mockFetch(numberedRoot);
+    render(<FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId={null} />);
+    await waitFor(() => expect(screen.getByTestId('node-page-2.adoc')).toBeInTheDocument());
+
+    const names = screen.getAllByTestId(/^node-/).map((n) => n.dataset['testid']!.replace('node-', ''));
+    expect(names).toEqual(['page-2.adoc', 'page-10.adoc', 'page-100.adoc', 'page-1000.adoc']);
+  });
+
   // folders are grouped before files, regardless of name
   it('renders all folders before any files on initial load', async () => {
     const mixedRoot = {

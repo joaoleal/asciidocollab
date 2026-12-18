@@ -24,6 +24,7 @@ import {
   buildChangeTree,
   distinguishingFolders,
   FILE_STATUS_STYLES,
+  listOrder,
   pathsUnder,
   selectedCountsByFolder,
   selectionFromCount,
@@ -199,7 +200,7 @@ export function FileList<Entry extends FileListEntry>({
 
   const rows = useMemo<readonly ChangeTreeRow<Entry>[]>(() => {
     if (view === 'tree') return visibleRows(tree, collapsed);
-    return entries.map((entry) => ({
+    return listOrder(entries).map((entry) => ({
       node: { type: 'file', name: splitPath(entry.path).name, path: entry.path, directory: entry.path.endsWith('/'), entry },
       depth: 0,
     }));

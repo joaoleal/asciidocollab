@@ -252,3 +252,34 @@ describe('FileListSection', () => {
     expect(onExpandedChange).toHaveBeenLastCalledWith(true);
   });
 });
+
+describe('FileList order', () => {
+  const NUMBERED: FileListEntry[] = [
+    { path: 'pages/page-1000.adoc' },
+    { path: 'pages/page-10.adoc' },
+    { path: 'pages/page-2.adoc' },
+    { path: 'pages/page-100.adoc' },
+  ];
+
+  test('lists numbered files by number in the flat list, whatever order they arrived in', () => {
+    render(<FileList entries={NUMBERED} view="list" label="Changes" />);
+
+    expect(rows().map((row) => row.getAttribute('title'))).toEqual([
+      'pages/page-2.adoc',
+      'pages/page-10.adoc',
+      'pages/page-100.adoc',
+      'pages/page-1000.adoc',
+    ]);
+  });
+
+  test('lists numbered files by number in the folder tree', () => {
+    render(<FileList entries={NUMBERED} view="tree" label="Changes" />);
+
+    expect(rows().slice(1).map((row) => row.getAttribute('title'))).toEqual([
+      'pages/page-2.adoc',
+      'pages/page-10.adoc',
+      'pages/page-100.adoc',
+      'pages/page-1000.adoc',
+    ]);
+  });
+});
