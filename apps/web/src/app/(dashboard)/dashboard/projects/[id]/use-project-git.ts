@@ -29,8 +29,10 @@ interface UseProjectGitOptions {
 export interface UndoableGitAction {
   /** Which kind of clean operation this is — only these two ever reach a success callback undoably. */
   kind: 'pull' | 'branch-switch';
-  /** The status-bar label, e.g. `'Pulled'` or `'Switched to main'`. */
+  /** The full sentence for the tooltip and screen readers, e.g. `'Pulled'` or `'Switched to main'`. */
   label: string;
+  /** The branch a switch went to, when known: the one word the note must never cut off. */
+  branch?: string;
   /** The operation it was, so that undoing it can never take back a newer one. */
   operationId: string;
 }
@@ -294,7 +296,11 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
     handlePullSucceeded();
     const target = switchBranchTargetReference.current;
     setUndoMessage(null);
-    setUndoable({ kind: 'branch-switch', label: target ? `Switched to ${target}` : 'Switched branch', operationId });
+    setUndoable(
+      target
+        ? { kind: 'branch-switch', label: `Switched to ${target}`, branch: target, operationId }
+        : { kind: 'branch-switch', label: 'Switched branch', operationId },
+    );
   }, [handlePullSucceeded]);
   const branchesInternal = useBranches(projectId, handleBranchSwitchSucceeded, handleOperationPaused);
   // Clears the affordance the MOMENT a switch is attempted — before the two possible synchronous

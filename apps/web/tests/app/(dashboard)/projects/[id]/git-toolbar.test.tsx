@@ -1,5 +1,6 @@
 import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
-import { GitToolbar } from '@/app/(dashboard)/dashboard/projects/[id]/git-toolbar';
+import { GitToolbar, UndoableNote } from '@/app/(dashboard)/dashboard/projects/[id]/git-toolbar';
+import { hoverTooltipOf } from '../../../../helpers/tooltip';
 import { useProjectGit } from '@/app/(dashboard)/dashboard/projects/[id]/use-project-git';
 
 // The toolbar is rendered from the REAL `useProjectGit` (so its `git` prop is the genuine shape), with
@@ -111,5 +112,35 @@ describe('GitToolbar for a connected repository whose working tree is missing', 
     renderToolbar(true);
 
     expect(screen.queryByText('Repository needs to be re-attached')).not.toBeInTheDocument();
+  });
+});
+
+describe('UndoableNote after a branch switch', () => {
+  it('shows the branch name whole, on its own, with only two words before it', () => {
+    render(
+      <UndoableNote
+        undoable={{ kind: 'branch-switch', label: 'Switched to onboarding-tips', branch: 'onboarding-tips', operationId: 'op-1' }}
+      />,
+    );
+
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent(/^Now on\s*onboarding-tips$/);
+    expect(screen.getByText('onboarding-tips')).toBeInTheDocument();
+  });
+
+  it('gives the full sentence in its tooltip', async () => {
+    render(
+      <UndoableNote
+        undoable={{ kind: 'branch-switch', label: 'Switched to onboarding-tips', branch: 'onboarding-tips', operationId: 'op-1' }}
+      />,
+    );
+
+    expect(await hoverTooltipOf(screen.getByRole('status'))).toContain('Switched to onboarding-tips');
+  });
+
+  it('says only "Pulled" after a pull', () => {
+    render(<UndoableNote undoable={{ kind: 'pull', label: 'Pulled', operationId: 'op-2' }} />);
+
+    expect(screen.getByRole('status')).toHaveTextContent(/^Pulled$/);
   });
 });

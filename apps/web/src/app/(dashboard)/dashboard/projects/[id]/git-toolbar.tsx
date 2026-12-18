@@ -6,7 +6,7 @@ import { GitConnectionStatusBar } from '@/components/git/git-connection-status-b
 import { GitActivityIndicator } from '@/components/git/git-activity-indicator';
 import { BranchSwitcher } from '@/components/git/branch-switcher';
 import { ReattachRepositoryNotice } from '@/components/git/reattach-repository-notice';
-import type { useProjectGit } from './use-project-git';
+import type { UndoableGitAction, useProjectGit } from './use-project-git';
 
 interface GitToolbarProperties {
   git: ReturnType<typeof useProjectGit>;
@@ -88,16 +88,7 @@ export function GitToolbar({ git, canEdit }: GitToolbarProperties) {
       </div>
       {canEdit && git.undoable && (
         <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-sm">
-          <Tooltip content={git.undoable.label}>
-            <span
-              role="status"
-              aria-live="polite"
-              className="flex min-w-0 items-center gap-1.5 text-[hsl(var(--success))]"
-            >
-              <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="max-w-[10rem] truncate">{git.undoable.label}</span>
-            </span>
-          </Tooltip>
+          <UndoableNote undoable={git.undoable} />
           <Button
             size="toolbar"
             variant="outline"
@@ -112,5 +103,38 @@ export function GitToolbar({ git, canEdit }: GitToolbarProperties) {
         </span>
       )}
     </div>
+  );
+}
+
+/**
+ * The transient note beside Undo. After a branch switch it reads "Now on <branch>": the verb is cut
+ * to two words so that the branch, the one thing the note is there to say, keeps the width the
+ * compact header has for it; a name too long even for that ends in "…" and the tooltip has it whole.
+ *
+ * @param props - What the note describes.
+ * @param props.undoable - The pull or switch that Undo would take back.
+ * @returns A status element holding a check mark and the text.
+ */
+export function UndoableNote({ undoable }: { undoable: UndoableGitAction }) {
+  return (
+    <Tooltip content={undoable.label}>
+      <span
+        role="status"
+        aria-live="polite"
+        className="flex min-w-0 items-center gap-1.5 text-[hsl(var(--success))]"
+      >
+        <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+        {undoable.branch === undefined ? (
+          <span className="max-w-[10rem] truncate">{undoable.label}</span>
+        ) : (
+          <>
+            <span className="shrink-0">Now on</span>
+            <span className="max-w-[12rem] truncate font-medium" data-testid="undoable-branch">
+              {undoable.branch}
+            </span>
+          </>
+        )}
+      </span>
+    </Tooltip>
   );
 }
