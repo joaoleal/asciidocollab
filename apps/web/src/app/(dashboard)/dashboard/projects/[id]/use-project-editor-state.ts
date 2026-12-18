@@ -19,9 +19,6 @@ interface ProjectEditorState {
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
   sidebarResize: ReturnType<typeof usePanelResize>;
-  /** Preview-panel visibility, restored from / persisted to sessionStorage. */
-  previewOpen: boolean;
-  togglePreview: () => void;
   /** Live editor content so the preview reflects what the user is typing. */
   liveContent: string;
   /**
@@ -37,7 +34,7 @@ interface ProjectEditorState {
 }
 
 /**
- * Layout-shell + live-content state: the main-file selection, sidebar + preview panel visibility,
+ * Layout-shell + live-content state: the main-file selection, sidebar visibility,
  * and the live editor buffer that feeds the preview (with the edit-tracking guard that stops
  * server-pushed updates from clobbering in-progress edits).
  */
@@ -51,7 +48,6 @@ export function useProjectEditorState({
   const sidebarResize = usePanelResize({
     initialWidth: 256, min: 160, max: 480, side: 'start', storageKey: 'asciidoc-filetree-width',
   });
-  const [previewOpen, setPreviewOpen] = useState(false);
   // Track live editor content so the preview reflects what the user is typing.
   const [liveContent, setLiveContent] = useState('');
   // True once the user has typed in the current file — prevents server updates from
@@ -83,27 +79,12 @@ export function useProjectEditorState({
     }
   }, [content]);
 
-  useEffect(() => {
-    const stored = sessionStorage.getItem('asciidoc-preview-open');
-    if (stored === 'true') setPreviewOpen(true);
-  }, []);
-
-  const togglePreview = useCallback(() => {
-    setPreviewOpen((previous) => {
-      const next = !previous;
-      sessionStorage.setItem('asciidoc-preview-open', String(next));
-      return next;
-    });
-  }, []);
-
   return {
     mainFile,
     setMainFile,
     sidebarOpen,
     setSidebarOpen,
     sidebarResize,
-    previewOpen,
-    togglePreview,
     liveContent,
     // The open file's content to OVERLAY onto its cached copy: the live editor buffer once the user
     // has typed, otherwise the loaded server content (`content`), and `null` only while that content

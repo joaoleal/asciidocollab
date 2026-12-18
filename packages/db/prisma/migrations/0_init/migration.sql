@@ -390,7 +390,7 @@ CREATE TABLE "editor_preferences" (
     "theme" TEXT NOT NULL DEFAULT 'default',
     "scrollSyncEnabled" BOOLEAN NOT NULL DEFAULT false,
     "softWrap" BOOLEAN NOT NULL DEFAULT true,
-    "previewStyle" TEXT NOT NULL DEFAULT 'asciidocollab',
+    "previewStyle" TEXT NOT NULL DEFAULT 'print',
     "spellcheckEnabled" BOOLEAN NOT NULL DEFAULT true,
     "minimapEnabled" BOOLEAN NOT NULL DEFAULT false,
     "privateCommitEmail" BOOLEAN NOT NULL DEFAULT false,

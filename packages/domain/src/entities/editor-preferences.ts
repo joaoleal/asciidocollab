@@ -24,7 +24,7 @@ export class EditorPreferences {
    * @param scrollSyncEnabled - When true, preview scrolls to match editor scroll position.
    * @param timestamps - Optional creation/update timestamps; defaults to now.
    * @param softWrap - When true, the editor wraps long lines instead of scrolling horizontally.
-   * @param previewStyle - Selected preview rendering style; defaults to the brand look.
+   * @param previewStyle - Selected preview rendering style; defaults to the Print look.
    * @param spellcheckEnabled - When false, spellcheck produces no diagnostics. The
    *  spellcheck language is a project-level setting, not a user preference.
    * @param minimapEnabled - When true, the editor shows the document text-preview (minimap).

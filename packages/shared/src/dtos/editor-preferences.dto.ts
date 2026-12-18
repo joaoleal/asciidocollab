@@ -10,7 +10,7 @@ export interface EditorPreferencesDto {
   scrollSyncEnabled: boolean;
   /** When true, the editor wraps long lines. Defaults to true. */
   softWrap?: boolean;
-  /** Preview rendering style token. Defaults to 'asciidocollab'. */
+  /** Preview rendering style token. Defaults to 'print'. */
   previewStyle?: PreviewStyleValue;
   /** When false, spellcheck is disabled. The language is a project-level setting. Defaults to true. */
   spellcheckEnabled?: boolean;

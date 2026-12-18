@@ -29,7 +29,7 @@ export class PreviewStyle {
     };
   }
 
-  /** Returns the default preview style (the brand "Asciidocollab" look). */
+  /** Returns the default preview style (the Print look, matching the PDF export). */
   static default(): PreviewStyle {
     return new PreviewStyle(DEFAULT_PREVIEW_STYLE);
   }

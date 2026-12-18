@@ -46,6 +46,18 @@ describe('GetEditorPreferencesUseCase', () => {
     }
   });
 
+  // Restated as the literal on purpose: the constant above would follow any change to the default,
+  // and this is the line that says what a new user actually sees.
+  test('a user who has never saved preferences previews in the Print style', async () => {
+    const repo = new InMemoryEditorPreferencesRepository();
+    const result = await new GetEditorPreferencesUseCase(repo).execute(userId);
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.value.previewStyle.value).toBe('print');
+    }
+  });
+
   test('returns existing record previewStyle when set', async () => {
     const repo = new InMemoryEditorPreferencesRepository();
     const id = EditorPreferencesId.create('660e8400-e29b-41d4-a716-446655440001');

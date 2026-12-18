@@ -19,7 +19,7 @@ export function editorPreferences(
     theme: 'default',
     scrollSyncEnabled: false,
     softWrap: true,
-    previewStyle: 'asciidocollab',
+    previewStyle: 'print',
     spellIgnore: [],
     spellcheckEnabled: true,
     minimapEnabled: false,
@@ -29,6 +29,7 @@ export function editorPreferences(
     showIncludedFiles: false,
     outlineScope: 'full',
     commentsPanelOpen: false,
+    previewPanelOpen: true,
     setFontSize: jest.fn(),
     setTheme: jest.fn(),
     setScrollSyncEnabled: jest.fn(),
@@ -43,6 +44,7 @@ export function editorPreferences(
     setShowIncludedFiles: jest.fn(),
     setOutlineScope: jest.fn(),
     setCommentsPanelOpen: jest.fn(),
+    setPreviewPanelOpen: jest.fn(),
     ...overrides,
   };
 }

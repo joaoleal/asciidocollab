@@ -91,7 +91,7 @@ describe('SaveEditorPreferencesUseCase', () => {
     }
   });
 
-  test('previewStyle defaults to the brand style when omitted', async () => {
+  test('previewStyle defaults to the Print style when omitted', async () => {
     const repo = new InMemoryEditorPreferencesRepository();
     const saveUseCase = new SaveEditorPreferencesUseCase(repo);
     const getUseCase = new GetEditorPreferencesUseCase(repo);
@@ -101,7 +101,7 @@ describe('SaveEditorPreferencesUseCase', () => {
     const getResult = await getUseCase.execute(userId);
     expect(getResult.success).toBe(true);
     if (getResult.success) {
-      expect(getResult.value.previewStyle.value).toBe('asciidocollab');
+      expect(getResult.value.previewStyle.value).toBe('print');
     }
   });
 

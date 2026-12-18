@@ -115,12 +115,11 @@ export function ProjectEditorLayout({
   // it reads as "first open" — harmless, because the auto-select is an effect that only runs client-side.
   const [isFirstOpen] = useState(() => readLastSelection(userId, projectId) === null);
 
-  // Layout-shell + live-content state: main-file selection, sidebar + preview visibility, and the
-  // live editor buffer that feeds the preview.
+  // Layout-shell + live-content state: main-file selection, sidebar visibility, and the live editor
+  // buffer that feeds the preview.
   const {
     mainFile, setMainFile,
     sidebarOpen, setSidebarOpen, sidebarResize,
-    previewOpen, togglePreview,
     liveContent, liveOverlayContent, handleChange,
   } = useProjectEditorState({
     mainFileNodeId,
@@ -129,7 +128,11 @@ export function ProjectEditorLayout({
   });
 
   // Editor preferences (preview style, outline scope/visibility, included-file display).
-  const { scrollSyncEnabled, setScrollSyncEnabled, previewStyle, setPreviewStyle, leftPanelTab, setLeftPanelTab, rightPanelTab, setRightPanelTab, showIncludedFiles, setShowIncludedFiles, outlineScope, setOutlineScope, commentsPanelOpen, setCommentsPanelOpen } = useEditorPreferences();
+  const { scrollSyncEnabled, setScrollSyncEnabled, previewStyle, setPreviewStyle, leftPanelTab, setLeftPanelTab, rightPanelTab, setRightPanelTab, showIncludedFiles, setShowIncludedFiles, outlineScope, setOutlineScope, commentsPanelOpen, setCommentsPanelOpen, previewPanelOpen, setPreviewPanelOpen } = useEditorPreferences();
+  // Whether the preview panel is shown: a remembered preference, open until the user closes it.
+  const previewOpen = previewPanelOpen;
+  const collapsePreview = useCallback(() => setPreviewPanelOpen(false), [setPreviewPanelOpen]);
+  const expandPreview = useCallback(() => setPreviewPanelOpen(true), [setPreviewPanelOpen]);
 
   // The project's render options, the attributes every document starts from: an `image::` target
   // resolves under the project's `imagesdir` where no document line sets one, in the editor as in the
@@ -715,7 +718,7 @@ export function ProjectEditorLayout({
                     openFilePath={previewOpenPath}
                     outsideMainTree={openFileOutsideMainTree}
                     scrollToLine={scrollRequest}
-                    onCollapse={togglePreview}
+                    onCollapse={collapsePreview}
                     scrollSyncEnabled={scrollSyncEnabled}
                     onToggleScrollSync={() => setScrollSyncEnabled(!scrollSyncEnabled)}
                     previewStyle={previewStyle}
@@ -762,7 +765,7 @@ export function ProjectEditorLayout({
                     outsideMainTree={openFileOutsideMainTree}
                     scrollSyncEnabled={scrollSyncEnabled}
                     onToggleScrollSync={() => setScrollSyncEnabled(!scrollSyncEnabled)}
-                    onCollapse={togglePreview}
+                    onCollapse={collapsePreview}
                     className="h-full rounded-none border-0"
                   />
                 )}
@@ -781,7 +784,7 @@ export function ProjectEditorLayout({
                 label="expand preview"
                 tooltip="Show preview"
                 icon={<ChevronLeft />}
-                onClick={togglePreview}
+                onClick={expandPreview}
               />
             </div>
           )}

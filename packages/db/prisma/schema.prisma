@@ -565,7 +565,7 @@ model EditorPreferences {
   theme             String   @default("default")
   scrollSyncEnabled Boolean  @default(false)
   softWrap          Boolean  @default(true)
-  previewStyle      String   @default("asciidocollab")
+  previewStyle      String   @default("print")
   spellcheckEnabled Boolean  @default(true)
   minimapEnabled    Boolean  @default(false)
   // Per-user opt-in: when true, a commit authored by this user records a deterministic

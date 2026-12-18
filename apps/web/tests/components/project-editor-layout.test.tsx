@@ -97,9 +97,20 @@ jest.mock('@/hooks/use-file-selection', () => ({
   useFileSelection: jest.fn(),
 }));
 
-jest.mock('@/hooks/use-editor-preferences', () => ({
-  useEditorPreferences: jest.fn(),
-}));
+// Whether the preview panel starts shown: open, as for a user who never closed it, unless a spec
+// starts from one who did. Real state on top of each spec's stubbed preferences, so the layout's own
+// collapse and expand calls take effect.
+let mockPreviewPanelOpen = true;
+const mockPreferenceValues = jest.fn();
+jest.mock('@/hooks/use-editor-preferences', () => {
+  const react: typeof React = jest.requireActual('react');
+  return {
+    useEditorPreferences: () => {
+      const [previewPanelOpen, setPreviewPanelOpen] = react.useState(mockPreviewPanelOpen);
+      return { ...mockPreferenceValues(), previewPanelOpen, setPreviewPanelOpen };
+    },
+  };
+});
 
 jest.mock('react-resizable-panels', () => ({
   PanelGroup: ({ children, ...props }: { children: React.ReactNode; direction: string }) => (
@@ -112,9 +123,8 @@ jest.mock('react-resizable-panels', () => ({
 }));
 
 import { useFileSelection } from '@/hooks/use-file-selection';
-import { useEditorPreferences } from '@/hooks/use-editor-preferences';
 const mockUseFileSelection = useFileSelection as jest.Mock;
-const mockUseEditorPreferences = useEditorPreferences as jest.Mock;
+const mockUseEditorPreferences = mockPreferenceValues;
 
 import { ProjectEditorLayout } from '@/app/(dashboard)/dashboard/projects/[id]/project-editor-layout';
 
@@ -140,8 +150,7 @@ beforeEach(() => {
     setTheme: jest.fn(),
     setScrollSyncEnabled: jest.fn(),
   });
-  // Reset session storage
-  sessionStorage.clear();
+  mockPreviewPanelOpen = true;
 });
 
 const defaultProps: React.ComponentProps<typeof ProjectEditorLayout> = {
@@ -231,7 +240,6 @@ describe('ProjectEditorLayout — onLineClick', () => {
       setTheme: jest.fn(),
       setScrollSyncEnabled: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
 
@@ -261,7 +269,6 @@ describe('ProjectEditorLayout — onScrollLine', () => {
       setTheme: jest.fn(),
       setScrollSyncEnabled: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
 
@@ -286,7 +293,6 @@ describe('ProjectEditorLayout — collapse preview', () => {
       contentState: makeContentState(),
       selectFile: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
 
@@ -300,7 +306,6 @@ describe('ProjectEditorLayout — collapse preview', () => {
       contentState: makeContentState(),
       selectFile: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
     expect(screen.getByTestId('panel-group')).toBeInTheDocument();
@@ -326,7 +331,6 @@ describe('ProjectEditorLayout — resizable panels', () => {
       contentState: makeContentState(),
       selectFile: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
 
@@ -340,7 +344,6 @@ describe('ProjectEditorLayout — resizable panels', () => {
       contentState: makeContentState(),
       selectFile: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
 
@@ -354,7 +357,8 @@ describe('ProjectEditorLayout — resizable panels', () => {
       contentState: makeContentState(),
       selectFile: jest.fn(),
     });
-    // previewOpen = false (default)
+    // A user who closed the preview.
+    mockPreviewPanelOpen = false;
 
     render(<ProjectEditorLayout {...defaultProps} />);
 
@@ -422,7 +426,6 @@ describe('ProjectEditorLayout — live preview content', () => {
       contentState: makeContentState({ content: '= Hello' }),
       selectFile: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
 
@@ -435,7 +438,6 @@ describe('ProjectEditorLayout — live preview content', () => {
       contentState: makeContentState({ content: '= Hello' }),
       selectFile: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
 

@@ -20,17 +20,17 @@ describe('PreviewStyle', () => {
     if (result.success) expect(result.value.value).toBe('print');
   });
 
-  test('the default for a user who has never chosen is unchanged by the third style', () => {
-    expect(PreviewStyle.default().value).toBe('asciidocollab');
-    expect(PreviewStyle.parseOrDefault(undefined).value).toBe('asciidocollab');
-    expect(PreviewStyle.parseOrDefault(null).value).toBe('asciidocollab');
+  test('a user who has never chosen previews in the Print style', () => {
+    expect(PreviewStyle.default().value).toBe('print');
+    expect(PreviewStyle.parseOrDefault(undefined).value).toBe('print');
+    expect(PreviewStyle.parseOrDefault(null).value).toBe('print');
   });
 
   test('parseOrDefault still falls back for an unrecognised stored value', () => {
     // A user who picked Print and then had the feature rolled back holds a token the older code
     // would not know; that path is this one, and it must stay a fallback rather than a failure.
-    expect(PreviewStyle.parseOrDefault('markdown').value).toBe('asciidocollab');
-    expect(PreviewStyle.parseOrDefault('').value).toBe('asciidocollab');
+    expect(PreviewStyle.parseOrDefault('markdown').value).toBe('print');
+    expect(PreviewStyle.parseOrDefault('').value).toBe('print');
   });
 
   test('a stored value naming an existing style still resolves to that style', () => {

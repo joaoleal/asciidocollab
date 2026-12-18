@@ -36,9 +36,9 @@ describe('EditorPreferences entity', () => {
     expect(() => new EditorPreferences(validId, validUserId, 32, defaultTheme)).not.toThrow();
   });
 
-  test('previewStyle defaults to the brand style when omitted', () => {
+  test('previewStyle defaults to the Print style when omitted', () => {
     const prefs = new EditorPreferences(validId, validUserId, 14, defaultTheme);
-    expect(prefs.previewStyle.value).toBe('asciidocollab');
+    expect(prefs.previewStyle.value).toBe('print');
   });
 
   test('previewStyle reflects the provided value', () => {

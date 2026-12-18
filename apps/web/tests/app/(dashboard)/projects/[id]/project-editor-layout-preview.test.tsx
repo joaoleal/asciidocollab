@@ -241,8 +241,11 @@ jest.mock('@/hooks/use-editor-preferences', () => {
     useEditorPreferences: () => {
       const [showIncludedFiles, setShowIncludedFiles] = react.useState(false);
       const [scrollSyncEnabled, setScrollSyncEnabled] = react.useState(mockScrollSync);
+      // Open, as it is for a user who never closed it; real state so a collapse takes effect.
+      const [previewPanelOpen, setPreviewPanelOpen] = react.useState(true);
       return {
         scrollSyncEnabled, setScrollSyncEnabled,
+        previewPanelOpen, setPreviewPanelOpen,
         previewStyle: mockPreviewStyle, setPreviewStyle: jest.fn(),
         commentsPanelOpen: false, setCommentsPanelOpen: jest.fn(),
         leftPanelTab: 'files', setLeftPanelTab: jest.fn(),
@@ -293,8 +296,6 @@ beforeEach(() => {
   mockExportHtml.mockClear();
   mockRefreshIndex.mockClear();
   mockGetFiles.mockClear();
-  sessionStorage.clear();
-  sessionStorage.setItem('asciidoc-preview-open', 'true');
 });
 
 function switchToPdfPreview() {

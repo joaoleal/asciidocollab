@@ -121,16 +121,26 @@ jest.mock('@/hooks/use-file-selection', () => ({
   })),
 }));
 
-jest.mock('@/hooks/use-editor-preferences', () => ({
-  useEditorPreferences: jest.fn(() => ({
-    fontSize: 14,
-    theme: 'default',
-    scrollSyncEnabled: false,
-    setFontSize: jest.fn(),
-    setTheme: jest.fn(),
-    setScrollSyncEnabled: jest.fn(),
-  })),
-}));
+// The preview panel's visibility is real state here, starting open as it does for a user who never
+// closed it, so the layout's own collapse and expand calls take effect.
+jest.mock('@/hooks/use-editor-preferences', () => {
+  const react: typeof React = jest.requireActual('react');
+  return {
+    useEditorPreferences: jest.fn(() => {
+      const [previewPanelOpen, setPreviewPanelOpen] = react.useState(true);
+      return {
+        fontSize: 14,
+        theme: 'default',
+        scrollSyncEnabled: false,
+        setFontSize: jest.fn(),
+        setTheme: jest.fn(),
+        setScrollSyncEnabled: jest.fn(),
+        previewPanelOpen,
+        setPreviewPanelOpen,
+      };
+    }),
+  };
+});
 
 const mockReadLastSelection = jest.fn(() => null as unknown);
 const mockRememberFile = jest.fn();
@@ -282,8 +292,6 @@ describe('ProjectEditorLayout', () => {
 
     const { AsciiDocPreview } = jest.requireMock('@/components/asciidoc-preview');
     render(<ProjectEditorLayout {...defaultProps} mainFileNodeId="id-main" />);
-    // The preview starts collapsed; expand it so the HTML preview (AsciiDocPreview) mounts.
-    fireEvent.click(await screen.findByLabelText('expand preview'));
 
     await waitFor(() => expect(AsciiDocPreview).toHaveBeenCalled());
     // The HTML preview received the standalone-root signal: outsideMainTree true, rootFilePath null.
@@ -312,7 +320,6 @@ describe('ProjectEditorLayout', () => {
 
     const { AsciiDocPreview } = jest.requireMock('@/components/asciidoc-preview');
     render(<ProjectEditorLayout {...defaultProps} mainFileNodeId="id-main" />);
-    fireEvent.click(await screen.findByLabelText('expand preview'));
 
     await waitFor(() => expect(AsciiDocPreview).toHaveBeenCalled());
     expect(AsciiDocPreview.mock.calls.at(-1)?.[0].outsideMainTree).toBe(false);
@@ -533,9 +540,7 @@ describe('ProjectEditorLayout', () => {
 
     const { rerender } = render(<ProjectEditorLayout {...defaultProps} />);
 
-    // Open the preview panel
-    const expandButton = await screen.findByRole('button', { name: /expand preview/i });
-    fireEvent.click(expandButton);
+    // The preview panel is open from the start.
     await waitFor(() => expect(screen.getByTestId('asciidoc-preview')).toBeInTheDocument());
 
     // Trigger onChange (simulates user typing)
@@ -576,8 +581,6 @@ describe('ProjectEditorLayout', () => {
     });
 
     const { rerender } = render(<ProjectEditorLayout {...defaultProps} />);
-    const expandButton = await screen.findByRole('button', { name: /expand preview/i });
-    fireEvent.click(expandButton);
     await waitFor(() => expect(screen.getByTestId('asciidoc-preview')).toBeInTheDocument());
 
     const firstPreviewElement = screen.getByTestId('asciidoc-preview');

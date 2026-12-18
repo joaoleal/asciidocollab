@@ -27,7 +27,7 @@ function buildTestServer(
               theme: { value: currentPrefs.theme },
               scrollSyncEnabled: currentPrefs.scrollSyncEnabled ?? false,
               softWrap: true,
-              previewStyle: { value: currentPrefs.previewStyle ?? 'asciidocollab' },
+              previewStyle: { value: currentPrefs.previewStyle ?? 'print' },
               spellcheckEnabled: currentPrefs.spellcheckEnabled ?? true,
               privateCommitEmail: currentPrefs.privateCommitEmail ?? false,
             }
@@ -113,11 +113,11 @@ describe('Editor Preferences Routes', () => {
     expect(body).toHaveProperty('scrollSyncEnabled', false);
   });
 
-  test('GET returns previewStyle defaulting to asciidocollab when no record exists', async () => {
+  test('GET returns the Print previewStyle for a user who has never saved preferences', async () => {
     const app = buildTestServer(null);
     const response = await app.inject({ method: 'GET', url: '/auth/me/editor-preferences' });
     expect(response.statusCode).toBe(200);
-    expect(JSON.parse(response.body)).toHaveProperty('previewStyle', 'asciidocollab');
+    expect(JSON.parse(response.body)).toHaveProperty('previewStyle', 'print');
   });
 
   test('GET returns the stored previewStyle', async () => {
