@@ -296,6 +296,9 @@ export async function connectViaUi(
 
 // ─── Commit / push ────────────────────────────────────────────────────────────────────────────────
 
+/** How long one click of {@link clickGitAction} may wait before that attempt counts as failed. */
+const GIT_ACTION_ATTEMPT_MS = 5000;
+
 /** Locates the open `Commit changes` dialog. */
 /**
  * Clicks a git action wherever the header currently puts it. The header shows ONE primary action
@@ -303,6 +306,18 @@ export async function connectViaUi(
  * action into the "Git actions" menu, so the same action is a button in one state and a menu item in
  * another. Retries until the action is offered AND enabled (Commit is disabled while nothing has
  * changed, until the edit's write-back lands), closing the menu between attempts.
+ *
+ * The place can change between finding the action and clicking it: right after a commit the
+ * ahead count and the working-tree status are two reads that land in either order, so Push can be a
+ * menu item for a moment and then the primary button, and an edit's write-back moves it back. No
+ * click in an attempt may wait for longer than that attempt: an open menu hides every other control
+ * from the accessibility tree, so a click on an item that has just left the menu would wait for good
+ * and the next attempt could not even find the menu's button. A failed attempt closes the menu
+ * before the next one starts.
+ *
+ * @param page - The project page whose header offers the action.
+ * @param name - The action's accessible name; a string matches it exactly.
+ * @param options - `timeout` bounds all attempts together (30 s by default).
  */
 export async function clickGitAction(
   page: Page,
@@ -313,18 +328,19 @@ export async function clickGitAction(
   await expect(async () => {
     const button = page.getByRole('button', { name, exact });
     if ((await button.isVisible()) && (await button.isEnabled())) {
-      await button.click();
+      await button.click({ timeout: GIT_ACTION_ATTEMPT_MS });
       return;
     }
-    await page.getByRole('button', { name: 'Git actions' }).click();
+    await page.getByRole('button', { name: 'Git actions' }).click({ timeout: GIT_ACTION_ATTEMPT_MS });
     const item = page.getByRole('menuitem', { name, exact });
     try {
       await expect(item).toBeEnabled({ timeout: 2000 });
+      await item.click({ timeout: GIT_ACTION_ATTEMPT_MS });
     } catch (error) {
       await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toHaveCount(0);
       throw error;
     }
-    await item.click();
   }).toPass({ timeout: options.timeout ?? 30_000 });
 }
 
