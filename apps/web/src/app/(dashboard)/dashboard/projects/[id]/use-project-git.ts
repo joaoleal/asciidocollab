@@ -302,7 +302,14 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
         : { kind: 'branch-switch', label: 'Switched branch', operationId },
     );
   }, [handlePullSucceeded]);
-  const branchesInternal = useBranches(projectId, handleBranchSwitchSucceeded, handleOperationPaused);
+  // A landed fetch — "Check for updates", the background one, or one a webhook delivery asked for —
+  // moves `lastSyncAt` on the polled behind/ahead read, and may have brought new remote branches.
+  const branchesInternal = useBranches(
+    projectId,
+    handleBranchSwitchSucceeded,
+    handleOperationPaused,
+    behindAhead === null ? undefined : behindAhead.lastSyncAt,
+  );
   // Clears the affordance the MOMENT a switch is attempted — before the two possible synchronous
   // confirm-needed refusals could even fire — since it is `switchBranch` itself that reaches
   // `AWAITING_CONFLICT`, not `handleConfirmed`'s later retry. See the `undoable` comment above.

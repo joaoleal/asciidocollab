@@ -154,6 +154,70 @@ describe('useBranches list load', () => {
   });
 });
 
+/** Renders the hook with a remote revision a test can move by re-rendering. */
+function renderWithRevision(initial: string | null | undefined) {
+  return renderHook(({ revision }: { revision: string | null | undefined }) => useBranches('proj1', jest.fn(), undefined, revision), {
+    initialProps: { revision: initial },
+  });
+}
+
+describe('useBranches after a fetch of the remote', () => {
+  const WITH_NEW_REMOTE_BRANCH = {
+    current: 'main',
+    branches: [...BRANCH_LIST.branches, { name: 'feature', isCurrent: false, isRemoteOnly: true }],
+  };
+
+  test('lists a branch the fetch brought in, without a loading state', async () => {
+    const { result, rerender } = renderWithRevision('2026-12-01T10:00:00.000Z');
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    mockGetBranches.mockResolvedValue(WITH_NEW_REMOTE_BRANCH);
+
+    rerender({ revision: '2026-12-01T10:05:00.000Z' });
+
+    expect(result.current.loading).toBe(false);
+    await waitFor(() => expect(result.current.branches).toEqual(WITH_NEW_REMOTE_BRANCH.branches));
+    expect(mockGetBranches).toHaveBeenCalledTimes(2);
+  });
+
+  test('does not load again when the first fetch time arrives, nor when it stays the same', async () => {
+    const { result, rerender } = renderWithRevision(undefined);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    rerender({ revision: '2026-12-01T10:00:00.000Z' });
+    rerender({ revision: '2026-12-01T10:00:00.000Z' });
+    await act(async () => undefined);
+
+    expect(mockGetBranches).toHaveBeenCalledTimes(1);
+  });
+
+  test('loads again after the very first fetch of a never-fetched repository', async () => {
+    const { result, rerender } = renderWithRevision(null);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    mockGetBranches.mockResolvedValue(WITH_NEW_REMOTE_BRANCH);
+
+    rerender({ revision: '2026-12-01T10:00:00.000Z' });
+
+    await waitFor(() => expect(result.current.branches).toEqual(WITH_NEW_REMOTE_BRANCH.branches));
+  });
+
+  test.each([
+    ['answers with an error', () => mockGetBranches.mockRejectedValueOnce(new ApiError(500, 'INTERNAL_ERROR', 'boom'))],
+    ['fails on the network', () => mockGetBranches.mockRejectedValueOnce(new TypeError('Failed to fetch'))],
+  ])('keeps the list on screen, with no error, when the re-read %s', async (_label, arrange) => {
+    const { result, rerender } = renderWithRevision('2026-12-01T10:00:00.000Z');
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    arrange();
+
+    rerender({ revision: '2026-12-01T10:05:00.000Z' });
+    await waitFor(() => expect(mockGetBranches).toHaveBeenCalledTimes(2));
+    await act(async () => undefined);
+
+    expect(result.current.branches).toEqual(BRANCH_LIST.branches);
+    expect(result.current.current).toBe('main');
+    expect(result.current.error).toBeNull();
+  });
+});
+
 describe('useBranches createBranch', () => {
   test('success creates the branch and refetches the list', async () => {
     const { result } = renderHook(() => useBranches('proj1', jest.fn()));

@@ -104,8 +104,19 @@ const NOT_CONNECTED_STATUSES: ReadonlySet<number> = new Set([404]);
  * own poll has stopped, and `onSucceeded` never fires for a paused switch) and the conflict-
  * resolution entry point that status gates would stay hidden while the paused message claims
  * otherwise. Mirrors `usePull`'s callback of the same name.
+ * @param remoteRevision - Changes whenever a fetch of the remote has landed — the time of the last
+ * fetch, as the frequently polled behind/ahead read reports it; undefined until that read has
+ * answered. A fetch brings in remote branches (someone pushed a new one, or deleted one), and the
+ * switcher would otherwise list them only after a reload. Each change re-reads the list quietly:
+ * no loading state, and a failed re-read keeps the list on screen. That covers "Check for updates",
+ * the background fetch, and a fetch a webhook delivery asked for alike.
  */
-export function useBranches(projectId: string, onSucceeded: (operationId: string) => void, onPaused?: () => void): UseBranches {
+export function useBranches(
+  projectId: string,
+  onSucceeded: (operationId: string) => void,
+  onPaused?: () => void,
+  remoteRevision?: string | null,
+): UseBranches {
   const [current, setCurrent] = useState<string | null>(null);
   const [branches, setBranches] = useState<BranchDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -123,11 +134,13 @@ export function useBranches(projectId: string, onSucceeded: (operationId: string
   const loadSeq = useRef(0);
 
   const load = useCallback(
-    async (active: () => boolean) => {
+    async (active: () => boolean, quiet = false) => {
       const seq = ++loadSeq.current;
       const isCurrent = () => active() && seq === loadSeq.current;
-      setLoading(true);
-      setError(null);
+      if (!quiet) {
+        setLoading(true);
+        setError(null);
+      }
       try {
         const result = await getBranches(projectId);
         if (!isCurrent()) return;
@@ -136,7 +149,7 @@ export function useBranches(projectId: string, onSucceeded: (operationId: string
         setCurrent(typeof result.current === 'string' ? result.current : null);
         setBranches(Array.isArray(result.branches) ? result.branches : []);
       } catch (error_) {
-        if (!isCurrent()) return;
+        if (!isCurrent() || quiet) return;
         setCurrent(null);
         setBranches([]);
         if (error_ instanceof ApiError && NOT_CONNECTED_STATUSES.has(error_.status)) {
@@ -163,6 +176,15 @@ export function useBranches(projectId: string, onSucceeded: (operationId: string
   const refetch = useCallback(() => load(() => true), [load]);
   // Someone else's branch switch changes the current branch, and may bring branches with it.
   useFileTreeEvents(projectId, { onTreeChanged: () => void refetch() });
+
+  const seenRemoteRevision = useRef(remoteRevision);
+  useEffect(() => {
+    const previous = seenRemoteRevision.current;
+    seenRemoteRevision.current = remoteRevision;
+    // The first answer only says when the last fetch was; the mount's own load already covers it.
+    if (previous === undefined || remoteRevision === undefined || previous === remoteRevision) return;
+    void load(() => true, true);
+  }, [remoteRevision, load]);
 
   const createBranch = useCallback(
     async (name: string) => {
