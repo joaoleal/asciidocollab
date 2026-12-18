@@ -36,6 +36,8 @@ export {
   resolveAttributeReferences,
   resolveAttributeScope,
   resolveAttributeScopesAt,
+  resolveRenderedAttributeScopesAt,
+  type DocumentStartAttributes,
   type ResolvedAttributeReference,
 } from './attribute-scope';
 export {

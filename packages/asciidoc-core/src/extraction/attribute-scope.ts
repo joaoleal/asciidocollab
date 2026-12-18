@@ -218,3 +218,41 @@ export function resolveAttributeScopesAt(
   }
   return scopes;
 }
+
+/** What a document starts from before its own first line, for {@link resolveRenderedAttributeScopesAt}. */
+export interface DocumentStartAttributes {
+  /**
+   * The project's render options as attribute values (lowercase name → value, without the `@`
+   * soft-default marker): the defaults every document line and every includer replaces.
+   */
+  readonly projectDefaults?: ReadonlyMap<string, string>;
+  /**
+   * What the files that include this one set above the include point (lowercase name → value), as
+   * `buildIncludeGraphWithInheritance` reports it for the include point the walk reaches first.
+   */
+  readonly inherited?: ReadonlyMap<string, string>;
+}
+
+/**
+ * The attributes Asciidoctor renders each position of a file with: the project's render options, then
+ * what the main file and the includers set above the include point, then the file's own lines above
+ * the position. This is the one composition every reader of an `image::` target uses (the editor's
+ * navigation, completion and drop, the PDF asset scan, the server's rename rewrite), so they resolve
+ * the target against the same `imagesdir` the preview renders it with.
+ *
+ * @param content - The file's full text.
+ * @param positions - Character offsets into `content`, in any order.
+ * @param start - The project defaults and the inherited attributes the file starts from.
+ * @returns One attribute map per position, in the order of `positions`.
+ */
+export function resolveRenderedAttributeScopesAt(
+  content: string,
+  positions: readonly number[],
+  start: DocumentStartAttributes,
+): Array<ReadonlyMap<string, string>> {
+  const seed = new Map<string, string>();
+  for (const layer of [start.projectDefaults, start.inherited]) {
+    for (const [name, value] of layer ?? []) seed.set(name.toLowerCase(), value);
+  }
+  return resolveAttributeScopesAt(content, positions, seed);
+}

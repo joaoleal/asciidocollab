@@ -6,6 +6,7 @@ import {
   resolveAttributeReferences,
   resolveAttributeScope,
   resolveAttributeScopesAt,
+  resolveRenderedAttributeScopesAt,
   extractSymbols,
   definitionSymbols,
   tracePersistedLevelOffset,
@@ -248,5 +249,35 @@ describe('resolveAttributeScopesAt', () => {
     const verbatimOnly = '----\n:imagesdir: hidden\n----\nx\n';
     const [kept] = resolveAttributeScopesAt(verbatimOnly, [verbatimOnly.indexOf('x')], new Map([['imagesdir', 'seeded']]));
     expect(kept.get('imagesdir')).toBe('seeded');
+  });
+});
+
+describe('resolveRenderedAttributeScopesAt', () => {
+  // Asciidoctor.js 4.0.8, render option `imagesdir=proj@`, main.adoc `:imagesdir: a`, include of
+  // ch.adoc, which holds `image::x.png[]`, `:imagesdir: c`, `image::y.png[]`: the sources are
+  // `a/x.png` then `c/y.png`; with no `:imagesdir:` in main.adoc they are `proj/x.png` then `c/y.png`.
+  const chapter = 'image::x.png[]\n\n:imagesdir: c\n\nimage::y.png[]\n';
+  const positions = [chapter.indexOf('image::x'), chapter.indexOf('image::y')];
+  const projectDefaults = new Map([['imagesdir', 'proj']]);
+
+  test('an includer above the include point replaces the project render option', () => {
+    const scopes = resolveRenderedAttributeScopesAt(chapter, positions, {
+      projectDefaults,
+      inherited: new Map([['imagesdir', 'a']]),
+    });
+    expect(scopes.map((scope) => scope.get('imagesdir'))).toEqual(['a', 'c']);
+  });
+
+  test('the project render option applies where nothing in the document sets the value', () => {
+    const scopes = resolveRenderedAttributeScopesAt(chapter, positions, { projectDefaults });
+    expect(scopes.map((scope) => scope.get('imagesdir'))).toEqual(['proj', 'c']);
+  });
+
+  test('names are matched without regard to case', () => {
+    const [scope] = resolveRenderedAttributeScopesAt('image::x.png[]\n', [0], {
+      projectDefaults: new Map([['ImagesDir', 'proj']]),
+      inherited: new Map([['IMAGESDIR', 'a']]),
+    });
+    expect([...scope]).toEqual([['imagesdir', 'a']]);
   });
 });

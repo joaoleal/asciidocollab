@@ -15,7 +15,7 @@ import {
   extractReferences,
   referenceFormOf,
   referenceTargetFor,
-  resolveAttributeScopesAt,
+  resolveRenderedAttributeScopesAt,
   restoreLineEndings,
   substitutePathAttributes,
 } from '@asciidocollab/asciidoc-core';
@@ -193,8 +193,10 @@ export async function rewriteReferencesForPathChanges(
 
     const references = extractReferences(node.id.value, content)
       .filter((reference): reference is PathReference => reference.kind !== 'attributeRef');
-    const seed = new Map([...projectSeed, ...(inherited.get(node.id.value) ?? NO_DOCUMENT_ATTRIBUTES)]);
-    const scopes = resolveAttributeScopesAt(content, references.map((reference) => reference.range.from), seed);
+    const scopes = resolveRenderedAttributeScopesAt(content, references.map((reference) => reference.range.from), {
+      projectDefaults: projectSeed,
+      inherited: inherited.get(node.id.value) ?? NO_DOCUMENT_ATTRIBUTES,
+    });
 
     const edits: ReferenceEdit[] = [];
     for (const [index, reference] of references.entries()) {
