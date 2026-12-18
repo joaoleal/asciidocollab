@@ -16,6 +16,8 @@ import {
   UserId,
 } from '@asciidocollab/domain';
 import type { User, UserRepository } from '@asciidocollab/domain';
+import { DatabasePasswordMissingError } from '@asciidocollab/infrastructure';
+import { startScramOnlyPostgres } from '@asciidocollab/testing';
 import {
   compositionRoot,
   createConnectOpFunction,
@@ -32,8 +34,13 @@ import { InMemoryGitOperationRepository } from './helpers/in-memory-git-operatio
 import { InMemoryProjectMemberRepository } from './helpers/in-memory-project-member-repository.js';
 import { InMemoryAuditLogRepository } from './helpers/in-memory-audit-log-repository.js';
 
-/** How many TCP sockets the process holds open right now. */
-function openTcpSockets(): number {
+/**
+ * How many TCP sockets the process holds open once the ones already closing are gone. A refused
+ * connection releases its socket a tick after the refusal, so counting at once also counts sockets
+ * that are on their way out; a socket that is really left open is still there 50 ms later.
+ */
+async function openTcpSockets(): Promise<number> {
+  await new Promise((resolve) => setTimeout(resolve, 50));
   return process.getActiveResourcesInfo().filter((resource) => resource === 'TCPSocketWrap').length;
 }
 
@@ -63,14 +70,31 @@ describe('git-worker composition root', () => {
     expect(app.isRunning()).toBe(false);
   });
 
+  it('refuses to start when the database asks for a password the URL does not give', async () => {
+    const socketsBefore = await openTcpSockets();
+    const postgres = await startScramOnlyPostgres();
+    const previousPassword = process.env.PGPASSWORD;
+    delete process.env.PGPASSWORD;
+    process.env.ASCIIDOCOLLAB_DATABASE_URL = postgres.url;
+    try {
+      await expect(compositionRoot()).rejects.toBeInstanceOf(DatabasePasswordMissingError);
+    } finally {
+      process.env.ASCIIDOCOLLAB_DATABASE_URL = 'postgresql://git-worker-test:unused@127.0.0.1:1/git_worker_test';
+      if (previousPassword !== undefined) process.env.PGPASSWORD = previousPassword;
+      await postgres.close();
+    }
+    // The stand-in has hung up on the refused client, so nothing of the attempt is left open.
+    expect(await openTcpSockets()).toBe(socketsBefore);
+  });
+
   it('leaves no socket open once it has shut down', async () => {
-    const socketsBefore = openTcpSockets();
+    const socketsBefore = await openTcpSockets();
     const app = await compositionRoot();
 
     await app.start();
     await app.shutdown();
 
-    expect(openTcpSockets()).toBe(socketsBefore);
+    expect(await openTcpSockets()).toBe(socketsBefore);
   });
 });
 

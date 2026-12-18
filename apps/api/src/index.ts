@@ -1,7 +1,6 @@
 import Fastify from 'fastify';
 import path from 'path';
 import { PrismaClient } from '@prisma/client';
-import { PrismaPg } from '@prisma/adapter-pg';
 import type {
   SessionEncryption,
   PrismaSessionStore,
@@ -68,6 +67,7 @@ import { createInternalServer } from './internal-server';
 import type { GitCredentialRenewal } from './lib/git-credential-renewal';
 import { createShutdown } from './lib/graceful-shutdown';
 import { provisionDemoProject } from './bootstrap/demo-project';
+import { openDatabase } from './bootstrap/database';
 
 /** Dependency container passed to `buildServer` to wire repositories and services. */
 export interface AppContainer {
@@ -283,7 +283,7 @@ async function start() {
 
   const appConfig = getConfig();
   const databaseUrl = process.env.ASCIIDOCOLLAB_DATABASE_URL ?? 'postgresql://localhost:5432/dev';
-  const prisma = new PrismaClient({ adapter: new PrismaPg(databaseUrl) });
+  const prisma = await openDatabase(databaseUrl);
   const app = await buildServer({ prisma });
   await registerAllRoutes(app);
 

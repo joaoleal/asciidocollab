@@ -279,6 +279,9 @@ importers:
         specifier: ^10.3.1
         version: 10.3.1
     devDependencies:
+      '@asciidocollab/testing':
+        specifier: workspace:*
+        version: link:../../packages/testing
       '@jest/globals':
         specifier: ^30.5.2
         version: 30.5.2

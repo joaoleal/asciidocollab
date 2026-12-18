@@ -72,6 +72,7 @@ import {
   FilesystemProjectFileStore,
   HttpCollaborativeContentEditor,
   SessionEncryption,
+  verifyDatabaseCredentials,
 } from '@asciidocollab/infrastructure';
 import type {
   CompleteMergeWireResult,
@@ -254,6 +255,9 @@ export async function compositionRoot() {
   );
 
   const prisma = new PrismaClient({ adapter: new PrismaPg(config.get('databaseUrl')) });
+  // Refuse to start when the database asks for a password the URL does not give: every query would
+  // fail, and the driver keeps the refused socket open, so the process would not stop on SIGTERM.
+  await verifyDatabaseCredentials(prisma);
 
   // A member's commit/discard/amend/undo/… (every synchronous guarded action served over RPC) waits
   // out a background remote refresh holding the project's single operation slot instead of being

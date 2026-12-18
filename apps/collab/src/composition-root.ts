@@ -13,6 +13,7 @@ import {
   PrismaGitContentChangeMonitor,
   PrismaProjectContentWrites,
   Re2RegexEngine,
+  verifyDatabaseCredentials,
 } from '@asciidocollab/infrastructure';
 import { OpenCollaborationSessionUseCase, CloseCollaborationSessionUseCase } from '@asciidocollab/domain';
 import { PersistenceExtension } from './extensions/persistence.js';
@@ -32,6 +33,9 @@ export async function compositionRoot() {
   config.validate({ allowed: 'strict' });
 
   const prisma = new PrismaClient({ adapter: new PrismaPg(config.get('databaseUrl')) });
+  // Refuse to start when the database asks for a password the URL does not give: every query would
+  // fail, and the driver keeps the refused socket open, so the process would not stop on SIGTERM.
+  await verifyDatabaseCredentials(prisma);
 
   const storagePath = config.get('storagePath');
 
