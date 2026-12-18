@@ -180,17 +180,25 @@ test.describe('the Print preview applies the project theme', () => {
     //
     // The wait belongs here and not in `openPrintPreview`: a helper that guaranteed the fonts were
     // loaded is the fact under test, and this would then be asserting its own setup.
+    //
+    // The application ships a Noto Serif of its own for its other preview styles: a variable face,
+    // weight `100 900`, which the browser loads the moment any of those styles draws a paragraph. A
+    // check on the family name alone was satisfied by THAT face whenever the page had shown another
+    // style first, and so passed without the renderer's face ever being looked at. The renderer's
+    // faces are static instances, one per weight, so the weight is what tells the two apart. The
+    // family is read without the quotes Chromium puts around a name with a space in it when it
+    // serialises a face added through the font-loading API.
     await expect
       .poll(
         async () =>
           page.evaluate(() =>
             [...document.fonts]
               .filter((face) => face.family.includes('Noto Serif'))
-              .map((face) => `${face.family} ${face.status}`),
+              .map((face) => `${face.family.replaceAll('"', '')} ${face.style} ${face.weight} ${face.status}`),
           ),
         { timeout: 15_000 },
       )
-      .toContain('Noto Serif loaded');
+      .toContain('Noto Serif normal 400 loaded');
     expect(await computed(page, 'p', 'font-family')).toContain('Noto Serif');
   });
 
