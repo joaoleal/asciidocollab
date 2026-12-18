@@ -396,9 +396,12 @@ identity; a single worker needs none.
 |-------------------------------|------------------------------------------------------------------------------------------|
 | `ASCIIDOCOLLAB_GIT_WORKER_ID` | This worker's identity (default `git-worker`): letters, digits, `.`, `_` or `-`, at most 64 |
 
-A running operation is only ever resumed by the worker identity that started it. Another worker that
-finds it without a heartbeat can not tell a crashed worker from a suspended one (a paused container, a
-machine asleep), and a suspended worker that resumes would write over whatever happened since. So:
+A running operation is only ever resumed by the worker identity that started it, and a project a
+worker holds for a short action (a commit, a stage, a discard) is only ever taken back by that identity.
+Another worker, or the API, that finds either without a heartbeat can not tell a crashed worker from a
+suspended one (a paused container, a machine asleep), and a suspended worker that resumes would write
+over whatever happened since. Until the worker is back, git actions on that project answer "a git
+operation is in progress". So:
 
 - **Keep an identity across restarts** of the same worker. A restarted worker picks up its own
   unfinished operations.
@@ -417,7 +420,8 @@ machine asleep), and a suspended worker that resumes would write over whatever h
 
   With Docker: `docker compose -f docker/docker-compose.prod.yml run --rm git-worker node
   dist/release-worker.js <worker id>`. The command refuses while that identity was renewed within the
-  stale-heartbeat window. The next worker to look finishes the released operations.
+  stale-heartbeat window. The next worker to look finishes the released operations, and the projects
+  the worker held are free at once.
 
 ### Background remote refresh
 

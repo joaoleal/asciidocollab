@@ -21,7 +21,7 @@ export interface WorkerReleaseStore {
    * Lists what an identity holds.
    *
    * @param workerId - The identity.
-   * @returns Its recorded process and its running operations.
+   * @returns Its recorded process, its running operations and its project guard leases.
    */
   holdings(workerId: string): Promise<GitWorkerHoldings>;
   /**
@@ -29,7 +29,7 @@ export interface WorkerReleaseStore {
    *
    * @param workerId - The identity.
    * @param aliveSince - The start of the alive window.
-   * @returns The released operations, or the refusal.
+   * @returns The released operations and leased projects, or the refusal.
    */
   release(workerId: string, aliveSince: Date): Promise<GitWorkerReleaseOutcome>;
 }
@@ -53,11 +53,12 @@ const USAGE =
   'Without the flag it only lists what the worker holds.';
 
 /**
- * The release command: hands the running operations of a git worker that will not come back (it was
- * scaled down, or its machine is gone) to the workers that remain.
+ * The release command: hands the running operations and the projects of a git worker that will not
+ * come back (it was scaled down, or its machine is gone) to the workers that remain.
  *
- * No other worker resumes them by itself, because a worker that looks dead may only be suspended, and
- * would go on writing once it resumes. Only the operator can know that it is stopped for good, so the
+ * No other worker resumes them by itself, and neither another worker nor the API takes over a project
+ * guard lease it held, because a worker that looks dead may only be suspended, and would go on writing
+ * once it resumes. Only the operator can know that it is stopped for good, so the
  * command changes nothing until they say so with {@link WORKER_STOPPED_CONFIRMATION}, and refuses even
  * then while the worker's heartbeat is still moving.
  *
@@ -92,8 +93,14 @@ export async function releaseWorker(options: ReleaseWorkerOptions): Promise<numb
         kind: operation.kind,
         lastHeartbeatAt: operation.heartbeatAt?.toISOString() ?? null,
       })),
+      projectLeases: holdings.projectLeases.map((lease) => ({
+        projectId: lease.projectId,
+        expiresAt: lease.expiresAt.toISOString(),
+      })),
     },
-    `Worker "${workerId}" holds ${holdings.operations.length} running operation(s); no other worker resumes them.`,
+    `Worker "${workerId}" holds ${holdings.operations.length} running operation(s) and ` +
+      `${holdings.projectLeases.length} project lease(s); no other worker resumes them, and git actions on ` +
+      'those projects are refused as busy until it is back or released.',
   );
   if (!confirmed) {
     logger.warn(
@@ -115,8 +122,9 @@ export async function releaseWorker(options: ReleaseWorkerOptions): Promise<numb
     return RELEASE_EXIT.notReleased;
   }
   logger.info(
-    { workerId, operationIds: outcome.operationIds },
-    `Released worker "${workerId}": the next worker to look resumes its ${outcome.operationIds.length} operation(s).`,
+    { workerId, operationIds: outcome.operationIds, leaseProjectIds: outcome.leaseProjectIds },
+    `Released worker "${workerId}": the next worker to look resumes its ${outcome.operationIds.length} operation(s) ` +
+      `and the ${outcome.leaseProjectIds.length} project(s) it kept to itself are free again.`,
   );
   return RELEASE_EXIT.released;
 }

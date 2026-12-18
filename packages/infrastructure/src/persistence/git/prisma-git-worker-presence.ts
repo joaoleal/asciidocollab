@@ -22,17 +22,27 @@ export interface HeldGitOperation {
   readonly heartbeatAt: Date | null;
 }
 
-/** What a worker identity leaves behind: its presence, if any, and the operations it holds. */
+/** A project guard lease (`GitProjectLock`) that a worker identity holds, as the release command lists it. */
+export interface HeldGitProjectLease {
+  /** The project it keeps every other worker and the API out of. */
+  readonly projectId: string;
+  /** When it runs out; past that, only the same identity takes it over. */
+  readonly expiresAt: Date;
+}
+
+/** What a worker identity leaves behind: its presence, if any, the operations and the project leases it holds. */
 export interface GitWorkerHoldings {
   /** The process that last ran under the identity, or null when none is recorded. */
   readonly presence: GitWorkerPresenceRecord | null;
   /** Its `RUNNING` operations, which no other identity resumes. */
   readonly operations: readonly HeldGitOperation[];
+  /** Its project guard leases, which no other identity takes over. */
+  readonly projectLeases: readonly HeldGitProjectLease[];
 }
 
 /** What {@link PrismaGitWorkerPresence.release} did. */
 export type GitWorkerReleaseOutcome =
-  | { readonly released: true; readonly operationIds: readonly string[] }
+  | { readonly released: true; readonly operationIds: readonly string[]; readonly leaseProjectIds: readonly string[] }
   | { readonly released: false; readonly lastHeartbeatAt: Date };
 
 /**
@@ -121,30 +131,36 @@ export class PrismaGitWorkerPresence {
    * Lists what an identity holds, for an operator deciding whether to release it.
    *
    * @param workerId - The identity.
-   * @returns Its recorded process and its running operations, oldest first.
+   * @returns Its recorded process, its running operations, oldest first, and its project guard leases.
    */
   async holdings(workerId: string): Promise<GitWorkerHoldings> {
-    const [presence, operations] = await Promise.all([
+    const [presence, operations, projectLeases] = await Promise.all([
       this.read(workerId),
       this.prisma.gitOperation.findMany({
         where: { workerId, state: 'RUNNING' },
         select: { id: true, projectId: true, kind: true, heartbeatAt: true },
         orderBy: { createdAt: 'asc' },
       }),
+      this.prisma.gitProjectLock.findMany({
+        where: { workerId },
+        select: { projectId: true, expiresAt: true },
+        orderBy: { createdAt: 'asc' },
+      }),
     ]);
-    return { presence, operations };
+    return { presence, operations, projectLeases };
   }
 
   /**
-   * Releases an identity that will not come back: forgets its process and hands its running operations
-   * to whichever worker claims them next. Only for an identity whose process has stopped for good,
+   * Releases an identity that will not come back: forgets its process, hands its running operations
+   * to whichever worker claims them next and deletes its project guard leases, so the next guarded
+   * action or enqueue takes the project. Only for an identity whose process has stopped for good,
    * which the database can not tell, so the operator confirms it; refused while the process evidently
    * still runs. Each operation gets a new claim, so should the old process resume all the same, it
-   * stops at its next heartbeat.
+   * stops at its next heartbeat; a lease it held is gone, so it can renew none.
    *
    * @param workerId - The identity.
    * @param aliveSince - A heartbeat at or after this time counts as a process that is still running.
-   * @returns The released operations, or the refusal with the last heartbeat.
+   * @returns The released operations and leased projects, or the refusal with the last heartbeat.
    */
   async release(workerId: string, aliveSince: Date): Promise<GitWorkerReleaseOutcome> {
     return this.prisma.$transaction(async (transaction) => {
@@ -168,7 +184,10 @@ export class PrismaGitWorkerPresence {
         where: { id: { in: operationIds }, workerId, state: 'RUNNING' },
         data: { workerId: null, heartbeatAt: null, claimId: randomUUID() },
       });
-      return { released: true, operationIds };
+      const leases = await transaction.gitProjectLock.findMany({ where: { workerId }, select: { projectId: true } });
+      const leaseProjectIds = leases.map(({ projectId }) => projectId);
+      await transaction.gitProjectLock.deleteMany({ where: { projectId: { in: leaseProjectIds }, workerId } });
+      return { released: true, operationIds, leaseProjectIds };
     });
   }
 }

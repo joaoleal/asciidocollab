@@ -265,6 +265,7 @@ CREATE TABLE "GitWorker" (
 CREATE TABLE "GitProjectLock" (
     "projectId" UUID NOT NULL,
     "holderId" UUID NOT NULL,
+    "workerId" TEXT,
     "expiresAt" TIMESTAMP(3) NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 

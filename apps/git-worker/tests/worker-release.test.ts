@@ -14,6 +14,7 @@ const HELD: GitWorkerHoldings = {
       heartbeatAt: new Date(NOW - 10 * 60_000),
     },
   ],
+  projectLeases: [{ projectId: '550e8400-e29b-41d4-a716-446655440a04', expiresAt: new Date(NOW - 9 * 60_000) }],
 };
 
 /** A store that records what was asked of it and answers as told. */
@@ -40,7 +41,13 @@ async function run(commandLine: string[], outcome?: GitWorkerReleaseOutcome) {
       },
     },
   );
-  const { store, released } = storeAnswering(outcome ?? { released: true, operationIds: [HELD.operations[0].id] });
+  const { store, released } = storeAnswering(
+    outcome ?? {
+      released: true,
+      operationIds: [HELD.operations[0].id],
+      leaseProjectIds: [HELD.projectLeases[0].projectId],
+    },
+  );
   const code = await releaseWorker({ args: commandLine, store, aliveWindowMs: ALIVE_WINDOW_MS, logger, now: () => NOW });
   // The messages themselves, unescaped, and every field logged with them.
   const output = messages
@@ -59,6 +66,8 @@ describe('the command that releases a worker that will not come back', () => {
     expect(code).toBe(RELEASE_EXIT.notReleased);
     expect(released).toEqual([]);
     expect(output).toContain(HELD.operations[0].id);
+    expect(output).toContain(HELD.projectLeases[0].projectId);
+    expect(output).toContain('holds 1 running operation(s) and 1 project lease(s)');
     expect(output).toContain('Nothing was changed');
     expect(output).toContain('NOT stopped');
     expect(output).toContain(WORKER_STOPPED_CONFIRMATION);
@@ -70,6 +79,8 @@ describe('the command that releases a worker that will not come back', () => {
     expect(code).toBe(RELEASE_EXIT.released);
     expect(released).toEqual([{ workerId: 'git-worker-b', aliveSince: new Date(NOW - ALIVE_WINDOW_MS) }]);
     expect(output).toContain('Released worker "git-worker-b"');
+    expect(output).toContain('1 operation(s) and the 1 project(s) it kept to itself');
+    expect(output).toContain(HELD.projectLeases[0].projectId);
   });
 
   it('accepts the confirmation before the identity too', async () => {
@@ -104,8 +115,12 @@ describe('the command that releases a worker that will not come back', () => {
     const messages: string[] = [];
     const logger = pino({ level: 'info' }, { write: (line: string) => void messages.push(line) });
     const store: WorkerReleaseStore = {
-      holdings: async () => ({ presence: null, operations: [{ ...HELD.operations[0], heartbeatAt: null }] }),
-      release: async () => ({ released: true, operationIds: [] }),
+      holdings: async () => ({
+        presence: null,
+        operations: [{ ...HELD.operations[0], heartbeatAt: null }],
+        projectLeases: [],
+      }),
+      release: async () => ({ released: true, operationIds: [], leaseProjectIds: [] }),
     };
 
     const code = await releaseWorker({ args: ['git-worker-b'], store, aliveWindowMs: ALIVE_WINDOW_MS, logger });

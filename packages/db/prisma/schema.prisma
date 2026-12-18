@@ -398,11 +398,15 @@ model GitWorker {
 // here, so an action can never wait on its own guard (guarding by a lock on the GitRepository row
 // did exactly that). No database transaction is held for the lease's lifetime: it is a plain row,
 // renewed by its holder while the action runs, released by deleting it, and taken over once
-// `expiresAt` has passed — so a holder that crashed blocks the project for one lease lifetime at most.
+// `expiresAt` has passed. A lease a git worker holds is taken over only by that worker's identity (its
+// restart) or once an operator released the identity, because a worker that looks dead may only be
+// suspended and would go on writing; a lease the API holds (no identity) by anyone, once it expired.
 model GitProjectLock {
   projectId String   @id @db.Uuid
   // Random per acquisition, so a holder only ever renews or releases its own lease, never a successor's.
   holderId  String   @db.Uuid
+  // The git-worker identity (ASCIIDOCOLLAB_GIT_WORKER_ID) of the holder, or null for the API.
+  workerId  String?
   expiresAt DateTime
   createdAt DateTime @default(now())
 

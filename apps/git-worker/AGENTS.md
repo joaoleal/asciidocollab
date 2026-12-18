@@ -63,8 +63,13 @@ it into the schema DSL). `PrismaGitOperationRepository#withGuard` backstops sync
 for the whole guarded action; `enqueue` takes the same lease around its insert, so neither a second guard nor a queued op
 can start meanwhile, from any process. The lease is typed Prisma only (insert = acquire, PK conflict = busy, conditional
 `updateMany` = renew / take over an expired lease, conditional `deleteMany` = release) and holds **no DB transaction**
-while the action does git/network work; a crashed holder blocks its project for one lease lifetime (30 s default),
-renewed every 5 s while the action runs. Never guard by locking a ROW the action may write (the old `SERIALIZABLE`
+while the action does git/network work; it lives 30 s by default, renewed every 5 s while the action runs. The row
+records its holder's worker identity (`GitProjectLock.workerId`, null for the API). **An expired lease is taken over
+only by the same identity** (the worker restarted), never while an action of that same process still holds it, or by
+anyone once `release-worker` deleted it; another worker or the API answers busy (`409 git_operation_in_progress`)
+meanwhile, for the reason given under the claim rule below. An expired API lease is anybody's: the API has no identity
+that comes back. Its queued insert is fenced (`HeldProjectLock.writeWhileHeld`: one transaction that renews the lease
+first, so it commits only while the lease is the caller's, and locks the row against a takeover until then). Never guard by locking a ROW the action may write (the old `SERIALIZABLE`
 `GitRepository` "self-touch" did, and every action that wrote that row — disconnect, undo — deadlocked on its own guard
 until Prisma's 30 s P2028), and don't bring back the advisory lock that replaced it: it needed raw SQL the architecture
 constitution only allows for `claimNextQueued`, and it held a transaction open for the whole action. A "guard"
@@ -102,10 +107,13 @@ claimed: a row renewed within the stale window is watched that long, and any ren
 the worker refuses to start; a renewal that finds the row taken stops the process at once; a clean shutdown deletes
 the row. An identity that will never come back (scaled down) keeps its operations until an operator runs
 `node dist/release-worker.js <id> --the-worker-is-stopped-for-good` (`src/worker-release.ts`), which refuses while the
-identity still renews its row and gives every released operation a new claim. **What remains is an assumption:** one
-identity never runs in two processes at once. Docker stops a container before restarting it, but two machines or two
-containers given one identity, or a release confirmed for a worker that is only paused, reopen the window. The
-project guard lease (`GitProjectLock`) is still taken over after it expires, by any process.
+identity still renews its row, gives every released operation a new claim and deletes the identity's project guard
+leases. **What remains:** (1) an assumption, that one identity never runs in two processes at once. Docker stops a
+container before restarting it, but two machines or two containers given one identity, or a release confirmed for a
+worker that is only paused, reopen the window. (2) The API's guarded writes other than the queued insert: an
+initialize's `beforeQueued` (the repository link and credential) and a disconnect (webhook removal through the worker,
+credential and link deletes, audit) run under an API lease and are not fenced, so an API process stalled past its
+lease still lands them after a takeover. They touch the connection, never project files.
 
 **Always-revertible, never-lossy sync (the feature's core invariant):** Only **pull** and **branch switch** replay
 other changes over the user's work, so only they can conflict. The working tree is the live content store: **nothing

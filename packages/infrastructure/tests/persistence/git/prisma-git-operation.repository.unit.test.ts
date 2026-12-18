@@ -336,19 +336,27 @@ describe('PrismaGitOperationRepository', () => {
       );
     });
 
-    it('inserts while holding the project’s guard lease, then releases it, with no transaction and no raw SQL', async () => {
+    it('inserts while holding the project’s guard lease, in a transaction that renews that lease first, then releases it, with no raw SQL', async () => {
       const { client, locks, fake } = fakePrismaClient();
       const repo = new PrismaGitOperationRepository(client);
 
       await repo.enqueue({ projectId: projA, kind: 'PUSH', triggeredByUserId: user });
 
       const [acquiredAt] = fake.gitProjectLock.create.mock.invocationCallOrder;
+      const [transactionAt] = fake.$transaction.mock.invocationCallOrder;
+      const [renewedAt] = fake.gitProjectLock.updateMany.mock.invocationCallOrder;
       const [insertedAt] = fake.gitOperation.create.mock.invocationCallOrder;
       const [releasedAt] = fake.gitProjectLock.deleteMany.mock.invocationCallOrder;
-      expect(acquiredAt).toBeLessThan(insertedAt!);
+      expect(acquiredAt).toBeLessThan(transactionAt!);
+      expect(transactionAt).toBeLessThan(renewedAt!);
+      expect(renewedAt).toBeLessThan(insertedAt!);
       expect(insertedAt).toBeLessThan(releasedAt!);
+      const { holderId } = fake.gitProjectLock.create.mock.calls[0]![0].data;
+      expect(fake.gitProjectLock.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { projectId: projA.value, holderId } }),
+      );
+      expect(fake.$transaction).toHaveBeenCalledTimes(1);
       expect(locks.has(projA.value)).toBe(false);
-      expect(client.$transaction).not.toHaveBeenCalled();
       expect(client.$queryRaw).not.toHaveBeenCalled();
     });
 

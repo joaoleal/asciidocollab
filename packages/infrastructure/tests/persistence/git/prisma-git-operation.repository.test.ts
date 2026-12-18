@@ -82,9 +82,30 @@ function enqueueReportingRefusal(repo: GitOperationRepository, projectId: Projec
   );
 }
 
-/** Leaves a lease row behind the way a process that died mid-action would have. */
-async function leaveLeaseBehind(client: PrismaClient, projectId: string, expiresAt: Date): Promise<void> {
-  await client.gitProjectLock.create({ data: { projectId, holderId: randomUUID(), expiresAt } });
+/**
+ * Leaves a lease row behind the way a process that died, or stopped answering, mid-action would have:
+ * the API when `workerId` is null, otherwise the git worker running under that identity.
+ */
+async function leaveLeaseBehind(
+  client: PrismaClient,
+  projectId: string,
+  expiresAt: Date,
+  workerId: string | null = null,
+): Promise<string> {
+  const holderId = randomUUID();
+  await client.gitProjectLock.create({ data: { projectId, holderId, expiresAt, workerId } });
+  return holderId;
+}
+
+/** Whether the project's guard lets a guarded action and an enqueue in, in that order. */
+async function guardAndEnqueueLetIn(
+  repository: GitOperationRepository,
+  projectId: ProjectId,
+  userId: UserId,
+): Promise<{ guarded: boolean; enqueued: boolean }> {
+  const guard = await repository.withGuard(projectId, async () => 'ran');
+  const enqueued = await enqueueReportingRefusal(repository, projectId, userId);
+  return { guarded: guard.success, enqueued };
 }
 
 /** Leaves the operation's heartbeat older than any stale threshold the tests use, as a worker that stopped would. */
@@ -949,6 +970,102 @@ describe('PrismaGitOperationRepository', () => {
         const enqueued = await repo.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id });
         expect(enqueued.state).toBe('QUEUED');
         expect(await client.gitProjectLock.findUnique({ where: { projectId: project.id.value } })).toBeNull();
+      });
+
+      it('records which git worker holds the lease, and none for the API', async () => {
+        const { project } = await setupConnectedProject();
+        const worker = new PrismaGitOperationRepository(client, { workerId: 'git-worker-a' });
+        const holders: (string | null | undefined)[] = [];
+        const readHolder = async () => {
+          const lease = await client.gitProjectLock.findUnique({ where: { projectId: project.id.value } });
+          holders.push(lease?.workerId);
+        };
+
+        await worker.withGuard(project.id, readHolder);
+        await repo.withGuard(project.id, readHolder);
+
+        expect(holders).toEqual(['git-worker-a', null]);
+      });
+
+      it('never lets another worker or the API take over the expired lease of a git worker, which may only be suspended', async () => {
+        const { project, owner } = await setupConnectedProject();
+        const holderId = await leaveLeaseBehind(client, project.id.value, new Date(Date.now() - 60_000), 'git-worker-a');
+        const otherWorker = new PrismaGitOperationRepository(client, { workerId: 'git-worker-b' });
+
+        expect(await guardAndEnqueueLetIn(otherWorker, project.id, owner.id)).toEqual({ guarded: false, enqueued: false });
+        expect(await guardAndEnqueueLetIn(repo, project.id, owner.id)).toEqual({ guarded: false, enqueued: false });
+        expect(await repo.findActiveOperation(project.id)).toBeNull();
+        expect(await client.gitProjectLock.findUnique({ where: { projectId: project.id.value } })).toMatchObject({
+          holderId,
+          workerId: 'git-worker-a',
+        });
+      });
+
+      it('lets the same worker identity take over its own expired lease, as it does once restarted', async () => {
+        const { project, owner } = await setupConnectedProject();
+        await leaveLeaseBehind(client, project.id.value, new Date(Date.now() - 1000), 'git-worker-a');
+        const restarted = new PrismaGitOperationRepository(client, { workerId: 'git-worker-a' });
+
+        expect(await guardAndEnqueueLetIn(restarted, project.id, owner.id)).toEqual({ guarded: true, enqueued: true });
+      });
+
+      it('waits for an unexpired lease even when it is the worker’s own identity', async () => {
+        const { project, owner } = await setupConnectedProject();
+        await leaveLeaseBehind(client, project.id.value, new Date(Date.now() + 60_000), 'git-worker-a');
+        const restarted = new PrismaGitOperationRepository(client, { workerId: 'git-worker-a' });
+
+        expect(await guardAndEnqueueLetIn(restarted, project.id, owner.id)).toEqual({ guarded: false, enqueued: false });
+      });
+
+      it('lets a git worker take over an expired lease the API held', async () => {
+        const { project, owner } = await setupConnectedProject();
+        await leaveLeaseBehind(client, project.id.value, new Date(Date.now() - 1000));
+        const worker = new PrismaGitOperationRepository(client, { workerId: 'git-worker-b' });
+
+        expect(await guardAndEnqueueLetIn(worker, project.id, owner.id)).toEqual({ guarded: true, enqueued: true });
+      });
+
+      it('does not take over its own expired lease while an action of this same process still holds it', async () => {
+        const { project, owner } = await setupConnectedProject();
+        const worker = new PrismaGitOperationRepository(client, { workerId: 'git-worker-a' });
+        const held = holdOpen();
+
+        const guarded = worker.withGuard(project.id, async () => {
+          held.markEntered();
+          await held.released;
+          return 'still running';
+        });
+        await held.entered;
+        // Renewals that did not get through for a whole lease lifetime, a database outage for instance.
+        await client.gitProjectLock.update({
+          where: { projectId: project.id.value },
+          data: { expiresAt: new Date(Date.now() - 1000) },
+        });
+        const contending = await guardAndEnqueueLetIn(worker, project.id, owner.id);
+        held.release();
+
+        expect(contending).toEqual({ guarded: false, enqueued: false });
+        expect(await guarded).toEqual({ success: true, value: 'still running' });
+      });
+
+      it('queues nothing once its lease was taken over, however late the insert arrives', async () => {
+        const { project, owner } = await setupConnectedProject();
+
+        const queued = repo.enqueue({
+          projectId: project.id,
+          kind: 'PULL',
+          triggeredByUserId: owner.id,
+          // Stands in for a holder that stalled after deciding to queue, long enough to be taken over.
+          beforeQueued: async () => {
+            await client.gitProjectLock.update({
+              where: { projectId: project.id.value },
+              data: { holderId: randomUUID(), workerId: 'git-worker-b' },
+            });
+          },
+        });
+
+        await expect(queued).rejects.toBeInstanceOf(GitOperationInProgressError);
+        expect(await repo.findActiveOperation(project.id)).toBeNull();
       });
 
       it('refuses a guard and an enqueue while another holder’s lease has not expired', async () => {

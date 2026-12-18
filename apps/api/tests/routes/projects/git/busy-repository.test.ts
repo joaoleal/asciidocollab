@@ -6,6 +6,7 @@ import {
   BackgroundFetchYieldingGitOperationRepository,
   PrismaGitOperationRepository,
   PrismaGitRepositoryRepository,
+  PrismaGitWorkerPresence,
 } from '@asciidocollab/infrastructure';
 import { startTestContainer, stopTestContainer, type TestContainer } from '@asciidocollab/testing';
 import { gitPullRoutes } from '../../../../src/routes/projects/git/pull';
@@ -128,6 +129,37 @@ describe('a git route on a project whose guard another process holds', () => {
     expect(refused.statusCode).toBe(409);
     expect(refused.json()).toMatchObject({ error: { code: 'git_operation_in_progress' } });
     expect(await testContext.client.gitRepository.findUnique({ where: { projectId: projectId.value } })).not.toBeNull();
+  });
+
+  it('answers 409 for as long as a git worker that stopped answering holds the project, however long ago its lease ran out, and serves the request once an operator released that worker', async () => {
+    const projectId = await connectedProject();
+    // A worker suspended mid-action: its lease ran out long ago, but it may still resume and write.
+    await testContext.client.gitProjectLock.create({
+      data: {
+        projectId: projectId.value,
+        holderId: randomUUID(),
+        workerId: 'git-worker-b',
+        expiresAt: new Date(Date.now() - 10 * 60_000),
+      },
+    });
+
+    const pull = () => app.inject({ method: 'POST', url: `/api/projects/${projectId.value}/git/pull`, payload: {} });
+    const disconnect = () =>
+      app.inject({ method: 'POST', url: `/api/projects/${projectId.value}/git/disconnect`, payload: {} });
+    const refusedPull = await pull();
+    const refusedDisconnect = await disconnect();
+    const released = await new PrismaGitWorkerPresence(testContext.client).release(
+      'git-worker-b',
+      new Date(Date.now() - 60_000),
+    );
+    const acceptedPull = await pull();
+
+    expect(refusedPull.statusCode).toBe(409);
+    expect(refusedPull.json()).toMatchObject({ error: { code: 'git_operation_in_progress' } });
+    expect(refusedDisconnect.statusCode).toBe(409);
+    expect(refusedDisconnect.json()).toMatchObject({ error: { code: 'git_operation_in_progress' } });
+    expect(released).toEqual({ released: true, operationIds: [], leaseProjectIds: [projectId.value] });
+    expect(acceptedPull.statusCode).toBe(202);
   });
 
   it('answers 200 to a disconnect on a free project, whose guarded action deletes the repository link without waiting on its own guard', async () => {

@@ -32,6 +32,7 @@ describe('PrismaGitWorkerPresence', () => {
 
   beforeEach(async () => {
     await client.gitWorker.deleteMany();
+    await client.gitProjectLock.deleteMany();
     await client.gitOperation.deleteMany();
     await client.project.deleteMany();
     await client.user.deleteMany();
@@ -111,6 +112,45 @@ describe('PrismaGitWorkerPresence', () => {
       expect(holdings.operations.map(({ id, kind }) => ({ id, kind }))).toEqual([{ id: mine.id.value, kind: 'PULL' }]);
     });
 
+    it('lists the project guard leases it holds, and gives them up on release so another worker takes the project', async () => {
+      const owner = createTestUser();
+      await userRepo.save(owner);
+      const project = createTestProject();
+      await projectRepo.save(project);
+      const expiresAt = new Date(Date.now() - 10 * 60_000);
+      await client.gitProjectLock.create({
+        data: { projectId: project.id.value, holderId: randomUUID(), workerId: WORKER, expiresAt },
+      });
+      const workerB = new PrismaGitOperationRepository(client, { workerId: 'worker-b' });
+      const beforeRelease = await workerB.withGuard(project.id, async () => 'before release');
+      const holdings = await presence.holdings(WORKER);
+      const outcome = await presence.release(WORKER, new Date(Date.now() - ALIVE_WINDOW_MS));
+
+      expect(beforeRelease.success).toBe(false);
+      expect(holdings.projectLeases).toEqual([{ projectId: project.id.value, expiresAt }]);
+      expect(outcome).toEqual({ released: true, operationIds: [], leaseProjectIds: [project.id.value] });
+      expect(await workerB.withGuard(project.id, async () => 'after release')).toEqual({
+        success: true,
+        value: 'after release',
+      });
+    });
+
+    it('keeps its project guard leases while its process still renews it', async () => {
+      const project = createTestProject();
+      await projectRepo.save(project);
+      await client.gitProjectLock.create({
+        data: { projectId: project.id.value, holderId: randomUUID(), workerId: WORKER, expiresAt: new Date(Date.now() - 1000) },
+      });
+      await presence.take(WORKER, randomUUID(), null);
+
+      const outcome = await presence.release(WORKER, new Date(Date.now() - ALIVE_WINDOW_MS));
+
+      expect(outcome.released).toBe(false);
+      expect(await client.gitProjectLock.findUnique({ where: { projectId: project.id.value } })).toMatchObject({
+        workerId: WORKER,
+      });
+    });
+
     it('refuses while its process still renews it, changing nothing', async () => {
       const workerA = new PrismaGitOperationRepository(client, { workerId: WORKER });
       const held = await runningPull(workerA);
@@ -138,7 +178,7 @@ describe('PrismaGitWorkerPresence', () => {
 
       const outcome = await presence.release(WORKER, new Date(Date.now() - ALIVE_WINDOW_MS));
 
-      expect(outcome).toEqual({ released: true, operationIds: [held.id.value] });
+      expect(outcome).toEqual({ released: true, operationIds: [held.id.value], leaseProjectIds: [] });
       expect(await presence.read(WORKER)).toBeNull();
       expect(await presence.beat(WORKER, stopped)).toBe(false);
       expect(await workerA.heartbeat(held.id, held.claimId ?? undefined)).toBe(false);
@@ -156,6 +196,7 @@ describe('PrismaGitWorkerPresence', () => {
       expect(await presence.release(WORKER, new Date(Date.now() - ALIVE_WINDOW_MS))).toEqual({
         released: true,
         operationIds: [held.id.value],
+        leaseProjectIds: [],
       });
     });
 
@@ -167,6 +208,7 @@ describe('PrismaGitWorkerPresence', () => {
       expect(await presence.release(WORKER, new Date(Date.now() - ALIVE_WINDOW_MS))).toEqual({
         released: true,
         operationIds: [],
+        leaseProjectIds: [],
       });
       expect(await client.gitOperation.findUniqueOrThrow({ where: { id: held.id.value } })).toMatchObject({
         state: 'AWAITING_CONFLICT',

@@ -37,8 +37,9 @@ import type { WithdrawableFetchRepository } from './background-fetch-yielding-gi
  */
 export interface PrismaGitOperationRepositoryOptions {
   /**
-   * How long a guard lease stays valid without renewal — the longest a process that crashed
-   * mid-action keeps its project blocked. Default 30000 ms.
+   * How long a guard lease stays valid without renewal — the longest an API process that crashed
+   * mid-action keeps its project blocked (a git worker's lease waits for that worker or its release).
+   * Default 30000 ms.
    */
   guardLeaseTtlMs?: number;
   /** How often a running guarded action renews its lease. Default 5000 ms. */
@@ -48,8 +49,10 @@ export interface PrismaGitOperationRepositoryOptions {
   /**
    * The git-worker identity (`ASCIIDOCOLLAB_GIT_WORKER_ID`) this repository claims for. Every operation
    * it moves into `RUNNING` is recorded as that identity's, and {@link PrismaGitOperationRepository.claimNextQueued}
-   * resumes a stale `RUNNING` operation only when it is this identity's or nobody's. Omitted (the API),
-   * operations it starts belong to nobody and it resumes only those.
+   * resumes a stale `RUNNING` operation only when it is this identity's or nobody's. The project guard
+   * leases it takes are recorded under it too, and an expired one is taken over likewise only when it
+   * is this identity's or nobody's. Omitted (the API), operations and leases it takes belong to nobody
+   * and it resumes or takes over only those.
    */
   workerId?: string;
 }
@@ -164,6 +167,7 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
       leaseTtlMs: options.guardLeaseTtlMs ?? DEFAULT_GUARD_LEASE_TTL_MS,
       renewEveryMs: options.guardLeaseRenewEveryMs ?? DEFAULT_GUARD_LEASE_RENEW_EVERY_MS,
       whileHeld: options.runGuarded,
+      workerId: options.workerId,
     });
   }
 
@@ -178,11 +182,12 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
    * insert's only foreign key, which is reported as `ProjectNotFoundError`.
    *
    * `input.beforeQueued` runs under the same lease, after a read has found no active operation, so
-   * what it writes can only be read by the operation queued right after it.
+   * what it writes can only be read by the operation queued right after it. The insert itself commits
+   * only while the lease is still this call's, so a caller that stalled past its lease queues nothing.
    */
   async enqueue(input: EnqueueGitOperationInput): Promise<GitOperation> {
     try {
-      const outcome = await this.guardLock.runExclusive(input.projectId.value, async () => {
+      const outcome = await this.guardLock.runExclusive(input.projectId.value, async (lease) => {
         if (input.beforeQueued !== undefined) {
           const active = await this.prisma.gitOperation.findFirst({
             where: { projectId: input.projectId.value, state: { in: [...ACTIVE_GIT_OPERATION_STATES] } },
@@ -191,14 +196,20 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
           if (active) throw new GitOperationInProgressError();
           await input.beforeQueued();
         }
-        return this.prisma.gitOperation.create({
-          data: {
-            projectId: input.projectId.value,
-            kind: input.kind,
-            triggeredByUserId: input.triggeredByUserId.value,
-            branch: input.branch ?? null,
-          },
-        });
+        // Fenced by the lease: a holder that stalled until somebody else took its lease over queues
+        // nothing beside whatever that successor runs.
+        const inserted = await lease.writeWhileHeld((transaction) =>
+          transaction.gitOperation.create({
+            data: {
+              projectId: input.projectId.value,
+              kind: input.kind,
+              triggeredByUserId: input.triggeredByUserId.value,
+              branch: input.branch ?? null,
+            },
+          }),
+        );
+        if (!inserted.held) throw new GitOperationInProgressError();
+        return inserted.value;
       });
       if (!outcome.acquired) throw new GitOperationInProgressError();
       return toDomainGitOperation(outcome.value);

@@ -27,6 +27,7 @@ export {
   type GitWorkerHoldings,
   type GitWorkerReleaseOutcome,
   type HeldGitOperation,
+  type HeldGitProjectLease,
 } from './persistence/git/prisma-git-worker-presence';
 export { PrismaProjectContentWrites } from './persistence/git/prisma-project-content-writes';
 export { PrismaGitCredentialStore, type DecryptedGitCredential } from './persistence/git/prisma-git-credential-store';
