@@ -7,12 +7,52 @@ const redos = require('eslint-plugin-redos');
 const security = require('eslint-plugin-security');
 const globals = require('globals');
 
+/**
+ * The repository's own rules. `no-inline-config` refuses every comment that configures ESLint from
+ * inside a file (`eslint-disable`, `eslint-disable-next-line`, `/* eslint rule: … *\/`, `/* global *\/`, …):
+ * a rule that has to give way does so here, for the files that need it, with the reason beside it.
+ * It asks ESLint itself which comments are directives, so it agrees with ESLint on every spelling.
+ * Tested by `apps/web/tests/lint/no-inline-config-rule.test.ts`.
+ */
+const repositoryRules = {
+  rules: {
+    'no-inline-config': {
+      meta: {
+        type: 'problem',
+        docs: { description: 'Refuse comments that configure ESLint from inside a file.' },
+        schema: [],
+        messages: {
+          refused:
+            'Configure ESLint in eslint.config.js, not in a comment: fix the cause, or scope the rule there to the files that need it and say why.',
+        },
+      },
+      create(context) {
+        return {
+          Program() {
+            for (const comment of context.sourceCode.getInlineConfigNodes()) {
+              context.report({ loc: comment.loc, messageId: 'refused' });
+            }
+          },
+        };
+      },
+    },
+  },
+};
+
 module.exports = tseslint.config(
   // Design-sync working artifacts (also .gitignored): generated .jsx/CSS not part of any tsconfig
   // project, so linting them errors out. Keep in sync with the design-sync entries in .gitignore.
   { ignores: ['**/dist/**', '**/*.generated.ts', 'node_modules/**', '**/coverage/**', '**/*.js', '**/*.cjs', '**/*.mjs', '**/*.d.ts', '**/specs/**', '**/.next/**', '**/.next-dev/**', '**/next-env.d.ts', '**/public/vendor/**', '**/prisma.config.ts', '**/scripts/**', '.claude/**', 'ds-bundle/**', '.ds-sync/**', '.design-sync/**'] },
 
   eslint.configs.recommended,
+
+  // No file configures ESLint for itself. `noInlineConfig` makes such a comment inert, so it cannot
+  // switch this rule off either, and the rule turns it into an error.
+  {
+    linterOptions: { noInlineConfig: true },
+    plugins: { asciidocollab: repositoryRules },
+    rules: { 'asciidocollab/no-inline-config': 'error' },
+  },
 
   ...tseslint.configs.recommended,
 
