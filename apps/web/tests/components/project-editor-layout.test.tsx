@@ -45,12 +45,16 @@ jest.mock('@/components/editor/asciidoc-editor', () => ({
     onScrollLine,
     onLineClick,
     onChange,
+    isAsciiDoc,
+    canEdit,
   }: {
     onScrollLine?: (line: number) => void;
     onLineClick?: (line: number) => void;
     onChange?: (value: string) => void;
+    isAsciiDoc?: boolean;
+    canEdit?: boolean;
   }) => (
-    <div data-testid="asciidoc-editor">
+    <div data-testid="asciidoc-editor" data-asciidoc={String(isAsciiDoc)} data-can-edit={String(canEdit)}>
       {onScrollLine && (
         <button data-testid="editor-scroll-line" onClick={() => onScrollLine(10)} />
       )}
@@ -193,6 +197,22 @@ describe('ProjectEditorLayout — ContentArea states', () => {
 
     expect(screen.getByText('Preview not available for binary files.')).toBeInTheDocument();
     expect(screen.queryByTestId('asciidoc-editor')).not.toBeInTheDocument();
+  });
+
+  it('opens a .gitignore that is a text document in the editor, editable, as text that is not AsciiDoc, with no preview', () => {
+    mockUseFileSelection.mockReturnValue({
+      selectedFile: { nodeId: 'ignore-1', nodeName: '.gitignore', path: '/.gitignore', nodeType: 'file' as const },
+      contentState: makeContentState({ content: 'node_modules/\n' }),
+      selectFile: jest.fn(),
+    });
+
+    render(<ProjectEditorLayout {...defaultProps} />);
+
+    const editor = screen.getByTestId('asciidoc-editor');
+    expect(editor).toHaveAttribute('data-asciidoc', 'false');
+    expect(editor).toHaveAttribute('data-can-edit', 'true');
+    expect(screen.queryByText('Preview not available for binary files.')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('asciidoc-preview')).not.toBeInTheDocument();
   });
 
   it('shows ImagePreview when a binary image file is selected', () => {

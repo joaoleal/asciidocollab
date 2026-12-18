@@ -30,6 +30,10 @@ for binary assets). The result selects one of two paths:
   document text goes into browser storage.
 - **Legacy mode** (binary assets, non-collaborative files, offline fallback): unchanged `GET`/`PUT /content` REST
   load/save.
+- **Any text file is a document**, not only AsciiDoc (the server's rule is in `apps/git-worker/AGENTS.md`, *What a file
+  is*). A non-AsciiDoc one opens in the same editor without the AsciiDoc language and features
+  (`asciidocEditing: false`), highlighted by `lib/codemirror/file-language.ts` or as plain text; spelling, grammar and
+  the word count apply only to prose (`lib/editor/prose-file.ts`). It has no preview panel.
 
 ---
 

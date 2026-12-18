@@ -89,6 +89,12 @@ export interface BuildEditorExtensionsOptions {
   compartments: EditorCompartments;
   /** Whether the editor is editable at mount (drives the readOnly compartment's initial value). */
   canEdit: boolean;
+  /**
+   * Whether the open file is AsciiDoc. Every AsciiDoc-specific extension (language, structure,
+   * completions, diagnostics, paste conversion, formatting keys) is installed only then; any other text
+   * file starts with no language, which the mount hook fills in once its parser has loaded.
+   */
+  asciidocEditing: boolean;
   /** Whether soft-wrap is enabled at mount (drives the lineWrap compartment's initial value). */
   softWrap: boolean;
   /** Whether the minimap (text-preview) is enabled at mount (drives the minimap compartment). */
@@ -173,6 +179,7 @@ export function buildEditorExtensions(options: BuildEditorExtensionsOptions): Ex
   const {
     compartments,
     canEdit,
+    asciidocEditing,
     softWrap,
     minimapEnabled,
     blameEnabled,
@@ -200,6 +207,8 @@ export function buildEditorExtensions(options: BuildEditorExtensionsOptions): Ex
   const nativeHistory = collabActive ? [] : [history()];
   const nativeHistoryKeymap = collabActive ? [] : historyKeymap;
   const collab = collabExtension ? [collabExtension] : [];
+  /** The extensions only an AsciiDoc file gets; for any other file nothing at all. */
+  const forAsciiDocument = (...extensions: Extension[]): Extension[] => (asciidocEditing ? extensions : []);
 
   return [
     // The open file's inherited-attribute seed, read by the rename detector and xref completion to
@@ -208,11 +217,13 @@ export function buildEditorExtensions(options: BuildEditorExtensionsOptions): Ex
     inheritedAttributesField,
     // The language lives in a compartment so the source-highlight loader can
     // reconfigure it (forcing a re-parse) once an embedded language loads.
-    compartments.language.of(asciidoc()),
+    compartments.language.of(asciidocEditing ? asciidoc() : []),
     // `{ fresh: true }`: reconfiguring with a NEW Language is what forces CodeMirror to restart
     // parsing so the just-loaded embedded parser is injected (see asciidoc-language.ts).
-    asciidocSourceHighlight((view) =>
-      view.dispatch({ effects: compartments.language.reconfigure(asciidoc({ fresh: true })) }),
+    ...forAsciiDocument(
+      asciidocSourceHighlight((view) =>
+        view.dispatch({ effects: compartments.language.reconfigure(asciidoc({ fresh: true })) }),
+      ),
     ),
     // asciidocTheme (Prec.highest, below) already includes syntaxHighlighting for the 030 style;
     // the legacy asciidocHighlightStyle registration was removed to prevent its span-level fontSize
@@ -222,11 +233,11 @@ export function buildEditorExtensions(options: BuildEditorExtensionsOptions): Ex
     ...nativeHistory,
     // List auto-continuation Enter command — registered before defaultKeymap (and at
     // Prec.high) so it handles list lines first and all other lines fall through.
-    listContinuationKeymap,
+    ...forAsciiDocument(listContinuationKeymap),
     // The author's configurable shortcuts (formatting, folding, review comment), bound before
     // defaultKeymap so they win without overriding save/find/undo.
     compartments.shortcuts.of([]),
-    autoWrapInputHandler,
+    ...forAsciiDocument(autoWrapInputHandler),
     keymap.of([...defaultKeymap, ...nativeHistoryKeymap, ...searchKeymap]),
     search({ top: true }),
     // Style the stock find/replace panel from design tokens (behaviour/keymap unchanged).
@@ -242,12 +253,12 @@ export function buildEditorExtensions(options: BuildEditorExtensionsOptions): Ex
     // foldable line, so folding needs no separate column (it also carries codeFolding(), the fold state).
     lineNumbersWithFold(),
     highlightActiveLine(),
-    asciidocFold,
+    ...forAsciiDocument(asciidocFold),
     // Whole-document fold controls (fold-all/unfold-all/to-level) + per-file
     // fold persistence.
     foldPersistence(foldStorageKey),
     // Paste/drop conveniences: URL→link, HTML→AsciiDoc, image→upload+image::.
-    asciidocPasteHandlers({ uploadImage }),
+    ...forAsciiDocument(asciidocPasteHandlers({ uploadImage })),
     // Prose spell-check + cross-file/structural diagnostics:
     // each is its own lint source so they merge in the gutter/underlines.
     lintGutter(),
@@ -257,63 +268,68 @@ export function buildEditorExtensions(options: BuildEditorExtensionsOptions): Ex
     // Grammar check (Harper): empty until the engine loads, then reconfigured live by the mount hook,
     // which also empties the spell-check compartment while grammar is active (research R8).
     compartments.grammar.of(createGrammarLinter(grammarLinterDeps)),
-    linter(asciidocDiagnosticsSource(projectIndexAccessor)),
-    // Effective heading-level styling: raw level + in-file :leveloffset:.
-    // Inherited (cross-file) offset is wired from the symbol index.
-    asciidocHeadingLevels(getInheritedOffset, getIncludeContext),
-    // Expose the same inherited offset to the outline StateField so it derives effective levels
-    // (and the beyond-max / leveloffset rules) identically to the heading highlight.
-    inheritedHeadingOffsetFacet.of(getInheritedOffset),
-    // {attr} collapse-to-value display fold — source text unchanged. Seeded with the
-    // attributes inherited from including documents so cross-file references collapse too.
-    asciidocAttributeFold(getInheritedAttributes),
-    // Mark `{name}` references that resolve in the file's RESOLVED cross-document scope,
-    // so the theme can distinguish known cross-document references from unknown ones. The accessor is
-    // read lazily; a refresh effect re-evaluates the marks live as the symbol index resolves values.
-    asciidocCrossDocumentAttributes(getCrossDocumentAttributeNames),
-    // Dim the content of inactive conditional branches (`ifdef`/`ifndef`/`ifeval`) so the editor
-    // matches what the preview renders. The branch active/inactive decision evaluates
-    // each region against the SAME resolved cross-document scope the outline uses to exclude
-    // inactive-branch headings (`getOutlineResolvedScope` = inherited attributes + the file's own
-    // definitions), so the dimming and the outline never disagree — e.g. a branch gated on a
-    // locally-defined `:flag:` is both shown in the outline and left undimmed. It recomputes live on a
-    // document edit and on the shared cross-document refresh effect (dispatched when the scope changes).
-    asciidocConditionalDimming(getOutlineResolvedScope),
-    // Give role spans `[.role]#…#` with a KNOWN inline style (built-in or registered) a distinct
-    // emphasis on top of the grammar's generic role-span highlight. Registering a new
-    // role needs no change here — the decoration recomputes from the registry on each update.
-    asciidocInlineStyleEmphasis(),
-    // Recede block-title `.` markers and table `|` separators, and bold table header cells, layered
-    // over the grammar's token colours.
-    asciidocBlockDecorations(),
-    // Feed the section outline the file's resolved cross-document scope so it resolves `{attr}` titles
-    // and excludes inactive conditional-branch headings; read lazily so the shared
-    // refreshHeadingLevelsEffect re-evaluates it when the scope changes without a document edit.
-    outlineResolvedScopeFacet.of(getOutlineResolvedScope),
-    // Give the outline the SAME include-resolution context the heading decorations use, so it traces
-    // `include::` directives and folds an included file's persisting `:leveloffset:` into the levels of
-    // the headings below the include — keeping the outline and the styled headings in lockstep on an
-    // include-induced offset. Falls back to no include tracing when the project index is unavailable.
-    outlineIncludeContextFacet.of(getIncludeContext ?? (() => null)),
-    outlineField,
+    ...forAsciiDocument(
+      linter(asciidocDiagnosticsSource(projectIndexAccessor)),
+      // Effective heading-level styling: raw level + in-file :leveloffset:.
+      // Inherited (cross-file) offset is wired from the symbol index.
+      asciidocHeadingLevels(getInheritedOffset, getIncludeContext),
+      // Expose the same inherited offset to the outline StateField so it derives effective levels
+      // (and the beyond-max / leveloffset rules) identically to the heading highlight.
+      inheritedHeadingOffsetFacet.of(getInheritedOffset),
+      // {attr} collapse-to-value display fold — source text unchanged. Seeded with the
+      // attributes inherited from including documents so cross-file references collapse too.
+      asciidocAttributeFold(getInheritedAttributes),
+      // Mark `{name}` references that resolve in the file's RESOLVED cross-document scope,
+      // so the theme can distinguish known cross-document references from unknown ones. The accessor is
+      // read lazily; a refresh effect re-evaluates the marks live as the symbol index resolves values.
+      asciidocCrossDocumentAttributes(getCrossDocumentAttributeNames),
+      // Dim the content of inactive conditional branches (`ifdef`/`ifndef`/`ifeval`) so the editor
+      // matches what the preview renders. The branch active/inactive decision evaluates
+      // each region against the SAME resolved cross-document scope the outline uses to exclude
+      // inactive-branch headings (`getOutlineResolvedScope` = inherited attributes + the file's own
+      // definitions), so the dimming and the outline never disagree — e.g. a branch gated on a
+      // locally-defined `:flag:` is both shown in the outline and left undimmed. It recomputes live on a
+      // document edit and on the shared cross-document refresh effect (dispatched when the scope changes).
+      asciidocConditionalDimming(getOutlineResolvedScope),
+      // Give role spans `[.role]#…#` with a KNOWN inline style (built-in or registered) a distinct
+      // emphasis on top of the grammar's generic role-span highlight. Registering a new
+      // role needs no change here — the decoration recomputes from the registry on each update.
+      asciidocInlineStyleEmphasis(),
+      // Recede block-title `.` markers and table `|` separators, and bold table header cells, layered
+      // over the grammar's token colours.
+      asciidocBlockDecorations(),
+      // Feed the section outline the file's resolved cross-document scope so it resolves `{attr}` titles
+      // and excludes inactive conditional-branch headings; read lazily so the shared
+      // refreshHeadingLevelsEffect re-evaluates it when the scope changes without a document edit.
+      outlineResolvedScopeFacet.of(getOutlineResolvedScope),
+      // Give the outline the SAME include-resolution context the heading decorations use, so it traces
+      // `include::` directives and folds an included file's persisting `:leveloffset:` into the levels of
+      // the headings below the include — keeping the outline and the styled headings in lockstep on an
+      // include-induced offset. Falls back to no include tracing when the project index is unavailable.
+      outlineIncludeContextFacet.of(getIncludeContext ?? (() => null)),
+      outlineField,
+    ),
+    // Installed for every file: the table toolbar reads it unguarded, and outside AsciiDoc it finds no table.
     tableContextField,
     // Text-preview (minimap), gated behind its compartment and off unless the user opts in.
     compartments.minimap.of(minimapEnabled ? minimapExtension() : []),
     // Per-line authorship (blame) gutter + its backing field, gated behind its compartment and off
     // unless the toolbar toggle turns blame on. Empty when off, so the blame column takes no width.
     compartments.blame.of(blameEnabled ? blameExtension() : []),
-    autocompletion({
-      override: [
-        createAttributeCompletionSource(projectIndexAccessor),
-        sourceLanguageCompletionSource,
-        createXrefCompletionSource(projectIndexAccessor),
-        createIncludeCompletionSource(getIncludePaths, getCurrentFilePath),
-        createImageCompletionSource(getImagePaths, getCurrentAttributes),
-        tableSnippetCompletionSource,
-        tableCellCompletionSource,
-        captionCompletionSource,
-      ],
-    }),
+    ...forAsciiDocument(
+      autocompletion({
+        override: [
+          createAttributeCompletionSource(projectIndexAccessor),
+          sourceLanguageCompletionSource,
+          createXrefCompletionSource(projectIndexAccessor),
+          createIncludeCompletionSource(getIncludePaths, getCurrentFilePath),
+          createImageCompletionSource(getImagePaths, getCurrentAttributes),
+          tableSnippetCompletionSource,
+          tableCellCompletionSource,
+          captionCompletionSource,
+        ],
+      }),
+    ),
     ...collab,
     ...hookExtensions,
     // Brand editor theme (chrome + syntax via --syntax-* vars), following light/dark

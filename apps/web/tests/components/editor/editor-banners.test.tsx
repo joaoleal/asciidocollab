@@ -42,7 +42,7 @@ describe('EditorBanners connection-state strips', () => {
     render(<EditorBanners {...baseProperties} collabUnavailable notCoEditableType />);
     const banner = screen.getByTestId('collab-banner-not-co-editable');
     expect(banner).toHaveTextContent(/read-only/i);
-    expect(banner).toHaveTextContent(/only AsciiDoc documents and PDF themes are edited here/i);
+    expect(banner).toHaveTextContent(/only UTF-8 text files up to 4 MB are edited here/i);
     expect(banner).not.toHaveTextContent(/unavailable|reload|reachable/i);
     expect(screen.queryByTestId('collab-banner-unavailable')).not.toBeInTheDocument();
   });

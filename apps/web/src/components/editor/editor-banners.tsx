@@ -19,10 +19,10 @@ interface EditorBannersProperties {
   /** True when this text document has no collaborative backing and is therefore read-only. */
   collabUnavailable?: boolean;
   /**
-   * True when that is because of the file's type: only AsciiDoc documents and themes are edited
-   * together, so a Markdown or plain-text file imported or uploaded as a file is shown read-only by
-   * design, and saying the collaboration service is unreachable would send its reader looking for a
-   * fault that is not there.
+   * True when that is because of the file itself: every UTF-8 text file up to 4 MB is edited together,
+   * and anything else (larger text, another encoding) is kept as a file and shown read-only by design.
+   * Saying the collaboration service is unreachable would send its reader looking for a fault that is
+   * not there.
    */
   notCoEditableType?: boolean;
   /** A display message when the inline blame gutter's load was refused, or null/undefined for none. */
@@ -50,7 +50,7 @@ export function ConnectionBanner({
   if (collabUnavailable && notCoEditableType) {
     return (
       <div role="status" data-testid="collab-banner-not-co-editable" className={INFO_CLASS}>
-        <span>This file is shown read-only: only AsciiDoc documents and PDF themes are edited here.</span>
+        <span>This file is shown read-only: only UTF-8 text files up to 4 MB are edited here.</span>
       </div>
     );
   }

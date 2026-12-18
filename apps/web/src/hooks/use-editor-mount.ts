@@ -33,6 +33,7 @@ import {
 } from '@/lib/codemirror/harper/included-file-lint';
 import { resetDocumentScope, setDocumentScope } from '@/lib/codemirror/harper/document-scope-store';
 import { asciidocLanguage } from '@/lib/codemirror/asciidoc-language';
+import { loadFileLanguage } from '@/lib/codemirror/file-language';
 import { DEFAULT_GRAMMAR_DIALECT, type GrammarDialect } from '@/lib/codemirror/harper/dialect';
 import { grammarDiagnosticsListener, type PositionedGrammarDiagnostic } from '@/lib/codemirror/harper/grammar-diagnostics';
 import type { LintScope } from '@/lib/codemirror/harper/harper-linter-source';
@@ -99,6 +100,13 @@ function toLowercaseNames(scope: ReadonlyMap<string, string>): ReadonlySet<strin
 interface UseEditorMountOptions {
   content: string;
   canEdit: boolean;
+  /**
+   * Whether the open file is AsciiDoc, which gets the AsciiDoc language and every AsciiDoc feature.
+   * Defaults to true. Any other text file gets the language its name matches, or plain text.
+   */
+  asciidocEditing?: boolean;
+  /** The open file's project-relative path, which picks a non-AsciiDoc file's language. */
+  languagePath?: string | null;
   softWrap?: boolean;
   /** When true, shows the document text-preview (minimap). Defaults to false. */
   minimapEnabled?: boolean;
@@ -277,6 +285,8 @@ interface UseEditorMountOptions {
 export function useEditorMount({
   content,
   canEdit,
+  asciidocEditing = true,
+  languagePath = null,
   softWrap = true,
   minimapEnabled = false,
   blameEnabled = false,
@@ -505,6 +515,7 @@ export function useEditorMount({
           shortcuts: shortcutsCompartment.current,
         },
         canEdit,
+        asciidocEditing,
         softWrap,
         minimapEnabled,
         blameEnabled,
@@ -571,6 +582,13 @@ export function useEditorMount({
 
     const view = new EditorView({ state, parent: containerReference.current });
     viewReference.current = view;
+    // Any other text file is highlighted in the language its name matches, once that parser has
+    // loaded; until then, and for a name no language matches, it is plain text.
+    if (!asciidocEditing && languagePath) {
+      void loadFileLanguage(languagePath).then((language) => {
+        if (viewReference.current === view) view.dispatch({ effects: languageCompartment.current.reconfigure(language) });
+      });
+    }
     try { onOutlineChange(view.state.field(outlineField)); } catch { /* field not installed */ }
     // A seeded collab view starts with its content already in place, so the update listener's
     // `docChanged` branch never runs for it and the host would keep the stale/empty text it last saw.

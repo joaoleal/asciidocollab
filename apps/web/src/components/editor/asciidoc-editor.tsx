@@ -42,6 +42,7 @@ import type { CursorSymbol } from '@/lib/codemirror/asciidoc-symbol-at-cursor';
 import { EditorBanners } from './editor-banners';
 import { EditorStatusBar } from './editor-status-bar';
 import { computeMetrics } from '@/lib/codemirror/asciidoc-metrics';
+import { isProseFile } from '@/lib/editor/prose-file';
 import { EditorChrome } from './editor-chrome';
 
 /**
@@ -181,7 +182,10 @@ interface AsciiDocEditorProperties {
    *  so it works from first load without requiring a save first.
    */
   initialEtag?: string | null;
-  /** When false, hides the AsciiDoc toolbar and outline panel (e.g. For plain-text files). */
+  /**
+   * When false, the file is another kind of text (Markdown, `.gitignore`, JSON…): the AsciiDoc toolbar,
+   * language and features are off and the file gets the language its name matches, or plain text.
+   */
   isAsciiDoc?: boolean;
   /** When true (default), enables line wrapping in the editor. */
   softWrap?: boolean;
@@ -430,7 +434,10 @@ export function AsciiDocEditor({
   // Gate on `loaded` too: until the render-config has actually been read, `enabled` reflects the
   // "unset ⇒ default-on" assumption, which would warm up the WASM engine for a grammar-DISABLED
   // project only to tear it down when the real config arrives. Wait for the real value first.
-  const grammarEnabled = Boolean(projectId) && grammarSettings.loaded && grammarSettings.enabled;
+  // Spelling and grammar are checked, and words counted, only in prose; a `.gitignore`, a JSON file or a
+  // script would be all false alarms. Without a path, the file kind is all there is to go on.
+  const prose = openPath ? isProseFile(openPath) : isAsciiDoc;
+  const grammarEnabled = prose && Boolean(projectId) && grammarSettings.loaded && grammarSettings.enabled;
   const dictionary = useProjectDictionary(projectId ?? '');
   // Observers get a read-only editor that still renders live remote edits. A text doc with
   // no collaborative backing is also forced read-only so it can never be edited via legacy autosave.
@@ -570,8 +577,10 @@ export function AsciiDocEditor({
     blameEnabled: blameEnabled && blameAvailable,
     foldStorageKey: projectId && fileNodeId ? `asciidocollab:folds:${projectId}:${fileNodeId}` : undefined,
     spellIgnore,
+    asciidocEditing: isAsciiDoc,
+    languagePath: openPath ?? null,
     spellcheckLanguage: effectiveSpellcheckLanguage,
-    spellcheckEnabled,
+    spellcheckEnabled: spellcheckEnabled && prose,
     grammarEnabled,
     grammarLanguageIsEnglish: grammarSettings.languageIsEnglish,
     grammarDialect: grammarSettings.dialect,
@@ -910,7 +919,7 @@ export function AsciiDocEditor({
         readOnly={collab?.role === 'observer'}
         collabUnavailable={collabUnavailable}
         // Every AsciiDoc document is co-editable, so one without a collaborative document is a fault;
-        // any other file this editor shows (Markdown, plain text) is a file, read-only by design.
+        // any other text without one is stored as a file, which happens to text too large to edit.
         notCoEditableType={!isAsciiDoc}
         blameError={blameEnabled ? blameError : null}
       />
@@ -926,8 +935,8 @@ export function AsciiDocEditor({
             saveState={saveState}
             document={collab?.doc}
             onRetry={handleRetry}
-            wordCount={metrics.words}
-            readingTimeMin={metrics.readingTimeMin}
+            wordCount={prose ? metrics.words : undefined}
+            readingTimeMin={prose ? metrics.readingTimeMin : undefined}
             // The check-scope toggle lives in the Writing panel's own controls, not here: it
             // configures that panel, so it belongs beside it rather than in the shared status bar.
             grammarStatus={<GrammarStatus counts={grammarCounts} engineReady={grammarEngineReady} />}
