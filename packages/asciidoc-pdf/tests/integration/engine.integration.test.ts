@@ -311,7 +311,6 @@ describe('Asciidoctor-PDF engine (real wasm)', () => {
     expect(summary.sourceMap.allEntriesValid).toBe(true);
 
     // The emitted sample is surfaced here so the coordinates are visible in the run log.
-    // eslint-disable-next-line no-console
     console.info('Emitted source map sample:', JSON.stringify(summary.sourceMap.sample));
 
     for (const entry of summary.sourceMap.sample) {
@@ -338,7 +337,6 @@ describe('Asciidoctor-PDF engine (real wasm)', () => {
     // shifted every later `lineno` by −7, cumulatively, so scroll sync drifted further off with each
     // block. The rewrite therefore has to preserve each block's line span.
     expect(summary.alignment.lineCountPreserved).toBe(true);
-    // eslint-disable-next-line no-console
     console.info('Alignment rows:', JSON.stringify(summary.alignment.rows));
     for (const row of summary.alignment.rows) {
       expect(`${row.needle}:${String(row.mapped)}`).toBe(`${row.needle}:true`);

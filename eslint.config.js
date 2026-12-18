@@ -288,12 +288,39 @@ module.exports = tseslint.config(
     },
   },
 
+  // A `*.tool.ts` is a Playwright tool run by hand (`playwright.tools.config.ts`), not a check: what it
+  // prints to the console is its output, the paths and values its user asked for.
+  {
+    files: ['apps/web/e2e/**/*.tool.ts'],
+    rules: {
+      'no-console': 'off',
+    },
+  },
+
+  // The asciidoc-pdf engine integration test prints the source-map sample and alignment rows it
+  // checks, so a failing run in CI shows the coordinates without a re-run.
+  {
+    files: ['packages/asciidoc-pdf/tests/integration/engine.integration.test.ts'],
+    rules: {
+      'no-console': 'off',
+    },
+  },
+
   // The browser has no server log and the web app no client-side logger, so a failure only the
   // browser sees is written to its console. Every module reports through this one file.
   {
     files: ['apps/web/src/lib/browser-console.ts'],
     rules: {
       'no-console': 'off',
+    },
+  },
+
+  // The print-fidelity spec asserts what the preview SHOWS, which is `innerText`: `textContent` also
+  // reads an element hidden with `display: none`, the very line the spec asserts is not shown.
+  {
+    files: ['apps/web/e2e/pdf-parity/print-fidelity/print-fidelity.spec.ts'],
+    rules: {
+      'unicorn/prefer-dom-node-text-content': 'off',
     },
   },
 
@@ -307,6 +334,16 @@ module.exports = tseslint.config(
     ],
     rules: {
       'redos/no-vulnerable': 'off',
+    },
+  },
+
+  // Third boundary of the same kind as the two below: `T` is the success payload each git-worker RPC
+  // declares, and there is no runtime schema to check an arbitrary `T` against. The worker and its
+  // client share the envelope by construction, so the one `body.data as T` in this file stays.
+  {
+    files: ['packages/infrastructure/src/services/git-worker-envelope.ts'],
+    rules: {
+      '@typescript-eslint/consistent-type-assertions': 'off',
     },
   },
 

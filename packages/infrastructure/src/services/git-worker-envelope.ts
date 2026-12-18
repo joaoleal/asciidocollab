@@ -52,9 +52,7 @@ export function parseEnvelope<T>(body: unknown): GitWorkerResult<T> {
   if (body.ok) {
     // `T` is the caller-declared success payload shape for this specific RPC; there is no runtime
     // schema to validate an arbitrary `T` against here, and the worker/client share this envelope
-    // contract by construction. Same unavoidable-cast shape as the carve-outs already granted
-    // elsewhere in eslint.config.js (e.g. wasi-bridge.ts, pdf-preview-link-service.ts).
-    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- see comment above
+    // contract by construction. eslint.config.js allows the assertion in this file for that reason.
     return { ok: true, data: body.data as T };
   }
   if (typeof body.error !== 'string') {

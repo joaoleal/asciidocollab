@@ -111,7 +111,6 @@ async function emitReference(
   rmSync(work, { recursive: true, force: true });
 
   const genCount = readdirSync(buildDirectory).length;
-  // eslint-disable-next-line no-console
   console.log(`${fixtureName}: emitted reference.pdf (${genCount} project files: rewritten doc + .gen assets)`);
 }
 
@@ -136,7 +135,6 @@ test.describe('emit reference inputs (math + diagrams)', () => {
       });
       const { files, diagnostics } = await preprocessOurs(snapshotFor(fixtureName), shims);
       if (diagnostics.length > 0) {
-        // eslint-disable-next-line no-console
         console.log(`${fixtureName} preprocess diagnostics:`, JSON.stringify(diagnostics, null, 2));
       }
       await emitReference(fixtureName, files);

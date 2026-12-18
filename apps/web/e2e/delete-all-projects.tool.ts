@@ -36,6 +36,5 @@ test('ENV CLEANUP: delete all projects', async ({ page }) => {
       deleted += 1;
     }
   }
-  // eslint-disable-next-line no-console
   console.log(`[env-cleanup] deleted ${deleted} projects`);
 });

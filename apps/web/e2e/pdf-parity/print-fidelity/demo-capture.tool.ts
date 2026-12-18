@@ -242,7 +242,6 @@ ${rendered.html}
         },
       });
     }
-    // eslint-disable-next-line no-console -- this is a capture tool; the paths are its output
     console.log(`captured ${slices} slices of ${Math.round(box.height)}px into ${OUT_DIR}`);
   });
 });
