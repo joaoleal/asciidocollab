@@ -10,6 +10,7 @@ import type { GitOperationTransitionTarget, GitOperationTransitionInput } from '
 import { Claim, ClaimLostError, runUnderClaim } from './claim.js';
 import { dispatchGitOperation, WORKING_TREE_RECOVERY_FAILED_ERROR_CODE } from './dispatch/git-operation-dispatcher.js';
 import type { GitOperationHandlerRegistry, GitOperationOutcome } from './dispatch/git-operation-dispatcher.js';
+import type { OperationsHeldHere } from './operations-held-here.js';
 
 /**
  * Operation kinds whose handlers only move refs — a `FETCH` updates remote-tracking refs, a `PUSH`
@@ -91,6 +92,11 @@ export interface GitWorkerLoopDeps {
    * most one active operation, which the database enforces.
    */
   maxConcurrentOperations: number;
+  /**
+   * The operations this process runs outside the loop (over the internal RPC). One of them that the
+   * loop claims again goes on where it runs, under the new claim, rather than being started twice.
+   */
+  heldHere?: OperationsHeldHere;
 }
 
 /** The running git-worker poll loop: claim → dispatch → heartbeat → terminal state + audit. */
@@ -241,6 +247,10 @@ export function createGitWorkerLoop(deps: GitWorkerLoopDeps): GitWorkerLoop {
       alreadyRunning.operation = operation;
       alreadyRunning.claim.replace(heartbeatOf(operation));
       deps.logger.warn({ operationId: key }, 'git-worker: claimed an operation that is still running here');
+      return false;
+    }
+    if (deps.heldHere?.handOver(operation)) {
+      deps.logger.warn({ operationId: key }, 'git-worker: claimed an operation that a request is still running here');
       return false;
     }
     const running: RunningOperation = {

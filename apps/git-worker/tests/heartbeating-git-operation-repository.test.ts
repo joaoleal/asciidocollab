@@ -2,6 +2,7 @@ import { ProjectId, UserId } from '@asciidocollab/domain';
 import type { GitOperation, GitOperationRepository } from '@asciidocollab/domain';
 import { ClaimLostError, confirmClaim } from '../src/claim.js';
 import { HeartbeatingGitOperationRepository } from '../src/heartbeating-git-operation-repository.js';
+import { OperationsHeldHere } from '../src/operations-held-here.js';
 import { InMemoryGitOperationRepository } from './helpers/in-memory-git-operation-repository.js';
 
 const PROJECT_ID = ProjectId.create('550e8400-e29b-41d4-a716-446655440900');
@@ -136,6 +137,71 @@ describe('HeartbeatingGitOperationRepository', () => {
     expect(refused.success).toBe(false);
     expect(await inner.findById(operation.id)).toMatchObject({ state: 'RUNNING' });
     repository.stopAll();
+  });
+
+  it('goes on under the new claim when the run loop of this same process claims the operation again', async () => {
+    const inner = new InMemoryGitOperationRepository();
+    const operation = await seedAwaitingConflict(inner);
+    const heldHere = new OperationsHeldHere();
+    const repository = new HeartbeatingGitOperationRepository(inner, { ...OPTIONS, heldHere });
+    const changed: string[] = [];
+
+    const work = repository.run(async () => {
+      await repository.transition(operation.id, 'RUNNING');
+      // Suspended for longer than the stale threshold; only this worker identity resumes its operations,
+      // so the claim comes from this very process.
+      jest.setSystemTime(Date.now() + STALE_AFTER_MS * 2);
+      const reclaimed = await inner.claimNextQueued(STALE_AFTER_MS);
+      if (reclaimed === null) throw new Error('expected the stale operation to be claimed');
+      expect(heldHere.handOver(reclaimed)).toBe(true);
+      await confirmClaim();
+      changed.push('after');
+      return repository.transition(operation.id, 'SUCCEEDED');
+    });
+
+    const ended = await work;
+    expect(changed).toEqual(['after']);
+    expect(ended.success).toBe(true);
+    expect(await inner.findById(operation.id)).toMatchObject({ state: 'SUCCEEDED' });
+  });
+
+  it('heartbeats under the claim it was handed', async () => {
+    const inner = new InMemoryGitOperationRepository();
+    const operation = await seedAwaitingConflict(inner);
+    const heldHere = new OperationsHeldHere();
+    const repository = new HeartbeatingGitOperationRepository(inner, { ...OPTIONS, heldHere });
+    const heartbeat = jest.spyOn(inner, 'heartbeat');
+    try {
+      await repository.transition(operation.id, 'RUNNING');
+      jest.setSystemTime(Date.now() + STALE_AFTER_MS * 2);
+      const reclaimed = await inner.claimNextQueued(STALE_AFTER_MS);
+      if (reclaimed === null) throw new Error('expected the stale operation to be claimed');
+      heldHere.handOver(reclaimed);
+
+      await jest.advanceTimersByTimeAsync(HEARTBEAT_INTERVAL_MS);
+
+      expect(heartbeat).toHaveBeenLastCalledWith(operation.id, reclaimed.claimId);
+      await expect(heartbeat.mock.results.at(-1)?.value).resolves.toBe(true);
+    } finally {
+      repository.stopAll();
+    }
+  });
+
+  it('tells the run loop once an operation no longer runs here', async () => {
+    const inner = new InMemoryGitOperationRepository();
+    const operation = await seedAwaitingConflict(inner);
+    const heldHere = new OperationsHeldHere();
+    const repository = new HeartbeatingGitOperationRepository(inner, { ...OPTIONS, heldHere });
+    await repository.transition(operation.id, 'RUNNING');
+    const running = await inner.findById(operation.id);
+    if (running === null) throw new Error('expected the operation');
+
+    await repository.transition(operation.id, 'AWAITING_CONFLICT');
+    expect(heldHere.handOver(running)).toBe(false);
+
+    await repository.transition(operation.id, 'RUNNING');
+    repository.stopAll();
+    expect(heldHere.handOver(running)).toBe(false);
   });
 
   it('keeps an operation that it began itself', async () => {

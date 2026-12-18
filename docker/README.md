@@ -390,7 +390,9 @@ docker compose -f docker/docker-compose.prod.yml exec postgres psql -U asciidoco
   that machine, so treat host access as the real boundary.
 - **One instance of each service, on one host.** No replication or failover, and
   the collaboration server keeps open documents in memory, so it cannot simply be
-  scaled to multiple replicas. Backups are not shipped off-host, and there is no
+  scaled to multiple replicas. A second git worker needs an
+  `ASCIIDOCOLLAB_GIT_WORKER_ID` of its own and is never a replica of the first (see
+  [Several git workers](../CONFIGURATION.md#several-git-workers)). Backups are not shipped off-host, and there is no
   log aggregation or metrics — connect those to your own infrastructure.
 - **Upgrades apply database migrations automatically.** Take a backup first; see
   [Upgrading](#upgrading).

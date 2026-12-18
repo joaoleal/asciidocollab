@@ -229,6 +229,7 @@ CREATE TABLE "GitOperation" (
     "progress" INTEGER NOT NULL DEFAULT 0,
     "heartbeatAt" TIMESTAMP(3),
     "claimId" UUID,
+    "workerId" TEXT,
     "errorCode" TEXT,
     "driftSummary" JSONB,
     "startedAt" TIMESTAMP(3),
@@ -249,6 +250,15 @@ CREATE TABLE "GitConflict" (
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "GitConflict_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "GitWorker" (
+    "id" TEXT NOT NULL,
+    "instanceId" UUID NOT NULL,
+    "heartbeatAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "GitWorker_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable

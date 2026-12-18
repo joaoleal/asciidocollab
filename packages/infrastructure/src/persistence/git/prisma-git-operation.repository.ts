@@ -45,6 +45,13 @@ export interface PrismaGitOperationRepositoryOptions {
   guardLeaseRenewEveryMs?: number;
   /** Runs each guarded action; see {@link GitProjectLockOptions.whileHeld}. */
   runGuarded?: RunWhileHeld;
+  /**
+   * The git-worker identity (`ASCIIDOCOLLAB_GIT_WORKER_ID`) this repository claims for. Every operation
+   * it moves into `RUNNING` is recorded as that identity's, and {@link PrismaGitOperationRepository.claimNextQueued}
+   * resumes a stale `RUNNING` operation only when it is this identity's or nobody's. Omitted (the API),
+   * operations it starts belong to nobody and it resumes only those.
+   */
+  workerId?: string;
 }
 
 const DEFAULT_GUARD_LEASE_TTL_MS = 30_000;
@@ -61,6 +68,7 @@ type GitOperationRow = {
   progress: number;
   heartbeatAt: Date | null;
   claimId: string | null;
+  workerId: string | null;
   errorCode: string | null;
   driftSummary: Prisma.JsonValue | null;
   startedAt: Date | null;
@@ -141,6 +149,7 @@ type GitConflictRow = {
  */
 export class PrismaGitOperationRepository implements WithdrawableFetchRepository {
   private readonly guardLock: PrismaGitProjectLock;
+  private readonly workerId: string | null;
 
   /**
    * @param prisma - The Prisma client used for database operations.
@@ -150,6 +159,7 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
     private readonly prisma: PrismaClient,
     options: PrismaGitOperationRepositoryOptions = {},
   ) {
+    this.workerId = options.workerId ?? null;
     this.guardLock = new PrismaGitProjectLock(prisma, {
       leaseTtlMs: options.guardLeaseTtlMs ?? DEFAULT_GUARD_LEASE_TTL_MS,
       renewEveryMs: options.guardLeaseRenewEveryMs ?? DEFAULT_GUARD_LEASE_RENEW_EVERY_MS,
@@ -218,6 +228,7 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
           heartbeatAt: now,
           startedAt: now,
           claimId: randomUUID(),
+          workerId: this.workerId,
         },
       });
       return toDomainGitOperation(record);
@@ -232,6 +243,10 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
    * Atomically claims the oldest QUEUED operation, or — if none is queued — the oldest RUNNING
    * operation whose heartbeat is stale, via one `SELECT … FOR UPDATE SKIP LOCKED` folded into the
    * claiming `UPDATE`. See the class docs for why this is the one place raw SQL is used.
+   *
+   * A stale RUNNING operation is resumed only by the worker identity that claimed it, or by anyone once
+   * nobody holds it (an operator released it). Another identity's never: its worker may only be
+   * suspended, and a step it had already confirmed would still land after the takeover.
    */
   async claimNextQueued(staleHeartbeatAfterMs: number): Promise<GitOperation | null> {
     const now = new Date();
@@ -245,6 +260,7 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
            OR (
              "state" = 'RUNNING'::"GitOperationState"
              AND ("heartbeatAt" IS NULL OR "heartbeatAt" < ${staleBefore})
+             AND ("workerId" IS NULL OR "workerId" = ${this.workerId})
            )
         ORDER BY ("state" = 'QUEUED'::"GitOperationState") DESC, "createdAt" ASC
         FOR UPDATE SKIP LOCKED
@@ -255,12 +271,13 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
         "state" = 'RUNNING'::"GitOperationState",
         "heartbeatAt" = ${now},
         "claimId" = ${randomUUID()}::uuid,
+        "workerId" = ${this.workerId},
         "startedAt" = COALESCE(g."startedAt", ${now})
       FROM candidate
       WHERE g."id" = candidate."id"
       RETURNING
         g."id", g."projectId", g."kind", g."state", g."branch", g."triggeredByUserId",
-        g."progress", g."heartbeatAt", g."claimId", g."errorCode", g."driftSummary", g."startedAt", g."finishedAt", g."createdAt";
+        g."progress", g."heartbeatAt", g."claimId", g."workerId", g."errorCode", g."driftSummary", g."startedAt", g."finishedAt", g."createdAt";
     `;
 
     const [row] = rows;
@@ -320,7 +337,7 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
         // so without this a second worker could re-claim and double-execute the operation.
         // It is a claim like any other, so it gets an id of its own, and the time spent waiting for the
         // user is no running time.
-        ...(toState === 'RUNNING' ? { heartbeatAt: now, startedAt: now, claimId: randomUUID() } : {}),
+        ...(toState === 'RUNNING' ? { heartbeatAt: now, startedAt: now, claimId: randomUUID(), workerId: this.workerId } : {}),
         errorCode: toState === 'FAILED' ? (input.errorCode ?? null) : null,
         // Recorded only on a terminal SUCCEEDED move carrying a summary (a pull whose reconcile hit
         // drift); every other move clears it back to null so a row's summary reflects its final run.

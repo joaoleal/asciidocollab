@@ -33,6 +33,7 @@ import { InMemoryGitCommandRunner } from './helpers/in-memory-git-command-runner
 import { InMemoryGitOperationRepository } from './helpers/in-memory-git-operation-repository.js';
 import { InMemoryProjectMemberRepository } from './helpers/in-memory-project-member-repository.js';
 import { InMemoryAuditLogRepository } from './helpers/in-memory-audit-log-repository.js';
+import { InMemoryWorkerPresence } from './helpers/in-memory-worker-presence.js';
 
 /**
  * How many TCP sockets the process holds open once the ones already closing are gone. A refused
@@ -59,15 +60,46 @@ describe('git-worker composition root', () => {
   });
 
   it('constructs, starts, and cleanly shuts down without throwing', async () => {
-    const app = await compositionRoot();
+    const workerPresence = new InMemoryWorkerPresence();
+    const app = await compositionRoot({ workerPresence });
 
     expect(app.isRunning()).toBe(false);
 
     await app.start();
     expect(app.isRunning()).toBe(true);
+    expect(workerPresence.records.has('git-worker')).toBe(true);
 
     await app.shutdown();
     expect(app.isRunning()).toBe(false);
+    expect(workerPresence.records.has('git-worker')).toBe(false);
+  });
+
+  it('refuses to start while another process runs under its worker identity', async () => {
+    const workerPresence = new InMemoryWorkerPresence();
+    workerPresence.records.set('git-worker', { instanceId: 'the-other-process', heartbeatAt: new Date() });
+    // The other process renews it while this one looks.
+    workerPresence.onRead = () => workerPresence.renewAsOther('git-worker', 'the-other-process');
+    process.env.ASCIIDOCOLLAB_GIT_WORKER_HEARTBEAT_INTERVAL_MS = '10';
+    try {
+      const app = await compositionRoot({ workerPresence });
+
+      await expect(app.start()).rejects.toThrow('Another git worker is running as "git-worker"');
+      expect(app.isRunning()).toBe(false);
+      await app.shutdown();
+    } finally {
+      delete process.env.ASCIIDOCOLLAB_GIT_WORKER_HEARTBEAT_INTERVAL_MS;
+    }
+  });
+
+  it('claims nothing and leaves no socket open when it can not reach the database to take its identity', async () => {
+    const socketsBefore = await openTcpSockets();
+    const app = await compositionRoot();
+
+    await expect(app.start()).rejects.toThrow("Can't reach database server");
+    expect(app.isRunning()).toBe(false);
+    await app.shutdown();
+
+    expect(await openTcpSockets()).toBe(socketsBefore);
   });
 
   it('refuses to start when the database asks for a password the URL does not give', async () => {
@@ -89,7 +121,7 @@ describe('git-worker composition root', () => {
 
   it('leaves no socket open once it has shut down', async () => {
     const socketsBefore = await openTcpSockets();
-    const app = await compositionRoot();
+    const app = await compositionRoot({ workerPresence: new InMemoryWorkerPresence() });
 
     await app.start();
     await app.shutdown();

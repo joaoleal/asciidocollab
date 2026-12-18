@@ -77,6 +77,21 @@ function httpUrl(value: unknown): void {
   }
 }
 
+/** The longest worker identity accepted; it is a database key and shows up in every log line about it. */
+const WORKER_ID_MAX_LENGTH = 64;
+
+/**
+ * Validates a worker identity: letters, digits, `.`, `_` and `-`, so it can be typed on a command line
+ * and read in a log without quoting.
+ *
+ * @throws {Error} When it is anything else.
+ */
+export function workerIdentity(value: unknown): void {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9._-]+$/.test(value) || value.length > WORKER_ID_MAX_LENGTH) {
+    throw new Error(`must be 1 to ${WORKER_ID_MAX_LENGTH} letters, digits, '.', '_' or '-'`);
+  }
+}
+
 /** Like {@link httpUrl}, but empty is also accepted — it means "webhooks disabled". */
 function optionalPublicBaseUrl(value: unknown): void {
   if (value === '') return;
@@ -143,6 +158,13 @@ export interface GitWorkerConfig {
    * and read back here at job execution time.
    */
   credentialEncryptionKey: string;
+
+  /**
+   * This worker's identity. A running operation is only ever resumed by the identity that claimed it,
+   * so every worker process that runs at the same time needs its own, and a restarted worker keeps
+   * the one it had. Two live processes may never share one: the second refuses to start.
+   */
+  workerId: string;
 
   /** How long the run loop sleeps between claim attempts when there is nothing queued to claim. */
   pollIntervalMs: number;
@@ -376,6 +398,12 @@ export function createGitWorkerConfig() {
       default: '',
       sensitive: true,
       env: 'ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY',
+    },
+    workerId: {
+      doc: "This worker's identity: a running operation is only resumed by the worker that claimed it. Give every worker that runs at the same time its own, and keep it across restarts; two live processes never share one (the second refuses to start). A worker that will not come back is released with `node dist/release-worker.js`.",
+      format: workerIdentity,
+      default: 'git-worker',
+      env: 'ASCIIDOCOLLAB_GIT_WORKER_ID',
     },
     pollIntervalMs: {
       doc: 'Milliseconds the run loop sleeps between claim attempts when there is nothing queued.',

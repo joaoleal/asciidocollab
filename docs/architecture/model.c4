@@ -317,7 +317,11 @@ model {
         description '''
           Claims queued operations, each for a different project, and renews a
           heartbeat while they run. An operation whose worker died, or whose
-          changes did not all reach the project, is claimed again.
+          changes did not all reach the project, is claimed again, only by a
+          worker with the same identity: one that merely looks dead may still
+          write. The worker holds its identity in the database, refuses to start
+          while another live process has it, and an operator releases the
+          operations of one that will not come back with release-worker.
         '''
       }
       handlers = module 'dispatch' {

@@ -302,7 +302,10 @@ model {
         summary 'One active operation per project, held by an index.'
         description '''
           A partial unique index keeps one active operation per project, and a
-          lease row guards callers that hold no operation. Wrapped by
+          lease row guards callers that hold no operation. A running operation
+          records the worker identity that claimed it, and only that identity
+          resumes it; PrismaGitWorkerPresence keeps one live process per
+          identity, and releases one that will not come back. Wrapped by
           BackgroundFetchYieldingGitOperationRepository, so a member's action
           does not wait for a background refresh that has not started.
         '''

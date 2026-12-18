@@ -118,7 +118,9 @@ export interface GitOperationRepository {
    * Atomically claims the next unit of work for a worker: the oldest `QUEUED`
    * operation, or — if none is queued — the oldest `RUNNING` operation whose
    * heartbeat has gone stale (its worker is presumed crashed). A `RUNNING`
-   * operation whose heartbeat is still fresh is left alone.
+   * operation whose heartbeat is still fresh is left alone, and so is a stale one that
+   * another worker identity claimed: that worker may only be suspended, and resumes it
+   * itself. One that no identity holds any more (an operator released it) is anybody's.
    *
    * @param staleHeartbeatAfterMs - How long a `RUNNING` operation may go
    *   without a heartbeat before it is considered abandoned and reclaimable.

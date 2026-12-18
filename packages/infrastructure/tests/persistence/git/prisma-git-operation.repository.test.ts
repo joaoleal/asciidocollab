@@ -87,6 +87,11 @@ async function leaveLeaseBehind(client: PrismaClient, projectId: string, expires
   await client.gitProjectLock.create({ data: { projectId, holderId: randomUUID(), expiresAt } });
 }
 
+/** Leaves the operation's heartbeat older than any stale threshold the tests use, as a worker that stopped would. */
+async function goStale(client: PrismaClient, operationId: string): Promise<void> {
+  await client.gitOperation.update({ where: { id: operationId }, data: { heartbeatAt: new Date(Date.now() - 31_000) } });
+}
+
 describe('PrismaGitOperationRepository', () => {
   let container: TestContainer;
   let client: PrismaClient;
@@ -254,6 +259,92 @@ describe('PrismaGitOperationRepository', () => {
       // With the QUEUED one now claimed, the next call reclaims the stale RUNNING one.
       const reclaimed = await repo.claimNextQueued(30_000);
       expect(reclaimed?.id.value).toBe(running.id.value);
+    });
+  });
+
+  describe('an operation whose worker stopped renewing it', () => {
+    it('is not resumed by a worker with another identity, which may take only queued work', async () => {
+      const workerA = new PrismaGitOperationRepository(client, { workerId: 'worker-a' });
+      const workerB = new PrismaGitOperationRepository(client, { workerId: 'worker-b' });
+      const { project, owner } = await setupProjectAndUser();
+      const running = await workerA.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id });
+      const claimed = await workerA.claimNextQueued(30_000);
+      await goStale(client, running.id.value);
+      const otherProject = createTestProject();
+      await projectRepo.save(otherProject);
+      const queued = await workerA.enqueue({ projectId: otherProject.id, kind: 'PUSH', triggeredByUserId: owner.id });
+
+      expect(await workerB.claimNextQueued(30_000)).toHaveProperty('id.value', queued.id.value);
+      expect(await workerB.claimNextQueued(30_000)).toBeNull();
+      const untouched = await client.gitOperation.findUniqueOrThrow({ where: { id: running.id.value } });
+      expect(untouched).toMatchObject({ state: 'RUNNING', workerId: 'worker-a', claimId: claimed?.claimId });
+      expect(await workerA.heartbeat(running.id, claimed?.claimId ?? undefined)).toBe(true);
+    });
+
+    it('is resumed by the same identity, a restarted worker included, under a new claim', async () => {
+      const workerA = new PrismaGitOperationRepository(client, { workerId: 'worker-a' });
+      const { project, owner } = await setupProjectAndUser();
+      const running = await workerA.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id });
+      const claimed = await workerA.claimNextQueued(30_000);
+      await goStale(client, running.id.value);
+
+      const restarted = new PrismaGitOperationRepository(client, { workerId: 'worker-a' });
+      const resumed = await restarted.claimNextQueued(30_000);
+
+      expect(resumed?.id.value).toBe(running.id.value);
+      expect(resumed?.claimId).not.toBe(claimed?.claimId);
+      expect(await client.gitOperation.findUniqueOrThrow({ where: { id: running.id.value } })).toMatchObject({
+        workerId: 'worker-a',
+      });
+    });
+
+    it('is not resumed by a repository without an identity', async () => {
+      const workerA = new PrismaGitOperationRepository(client, { workerId: 'worker-a' });
+      const { project, owner } = await setupProjectAndUser();
+      const running = await workerA.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id });
+      await workerA.claimNextQueued(30_000);
+      await goStale(client, running.id.value);
+
+      expect(await repo.claimNextQueued(30_000)).toBeNull();
+    });
+
+    it('is resumed by any worker once nobody holds it any more', async () => {
+      const workerA = new PrismaGitOperationRepository(client, { workerId: 'worker-a' });
+      const workerB = new PrismaGitOperationRepository(client, { workerId: 'worker-b' });
+      const { project, owner } = await setupProjectAndUser();
+      const running = await workerA.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id });
+      await workerA.claimNextQueued(30_000);
+      await client.gitOperation.update({ where: { id: running.id.value }, data: { workerId: null, heartbeatAt: null } });
+
+      expect(await workerB.claimNextQueued(30_000)).toHaveProperty('id.value', running.id.value);
+      expect(await client.gitOperation.findUniqueOrThrow({ where: { id: running.id.value } })).toMatchObject({
+        workerId: 'worker-b',
+      });
+    });
+
+    it('belongs to the worker that began it', async () => {
+      const workerA = new PrismaGitOperationRepository(client, { workerId: 'worker-a' });
+      const workerB = new PrismaGitOperationRepository(client, { workerId: 'worker-b' });
+      const { project, owner } = await setupProjectAndUser();
+      const discard = await workerA.begin({ projectId: project.id, kind: 'DISCARD', triggeredByUserId: owner.id });
+      await goStale(client, discard.id.value);
+
+      expect(await workerB.claimNextQueued(30_000)).toBeNull();
+      expect(await workerA.claimNextQueued(30_000)).toHaveProperty('id.value', discard.id.value);
+    });
+
+    it('belongs, once resumed after its conflicts, to the worker that resumed it', async () => {
+      const workerA = new PrismaGitOperationRepository(client, { workerId: 'worker-a' });
+      const workerB = new PrismaGitOperationRepository(client, { workerId: 'worker-b' });
+      const { project, owner } = await setupProjectAndUser();
+      const pull = await workerA.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id });
+      await workerA.claimNextQueued(30_000);
+      await workerA.transition(pull.id, 'AWAITING_CONFLICT');
+      await workerB.transition(pull.id, 'RUNNING');
+      await goStale(client, pull.id.value);
+
+      expect(await workerA.claimNextQueued(30_000)).toBeNull();
+      expect(await workerB.claimNextQueued(30_000)).toHaveProperty('id.value', pull.id.value);
     });
   });
 

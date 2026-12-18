@@ -387,6 +387,38 @@ Raise it when many projects wait for each other and the worker has CPU, disk and
 lower it on a small host. On shutdown the worker claims nothing more and waits for the operations it is
 running.
 
+### Several git workers
+
+More git workers can run side by side, against one database and one storage. Give each its own
+identity; a single worker needs none.
+
+| Variable                      | Purpose                                                                                  |
+|-------------------------------|------------------------------------------------------------------------------------------|
+| `ASCIIDOCOLLAB_GIT_WORKER_ID` | This worker's identity (default `git-worker`): letters, digits, `.`, `_` or `-`, at most 64 |
+
+A running operation is only ever resumed by the worker identity that started it. Another worker that
+finds it without a heartbeat can not tell a crashed worker from a suspended one (a paused container, a
+machine asleep), and a suspended worker that resumes would write over whatever happened since. So:
+
+- **Keep an identity across restarts** of the same worker. A restarted worker picks up its own
+  unfinished operations.
+- **Never give two running processes, or two machines, the same identity.** A worker refuses to start,
+  and exits with an error, while another process still renews the identity. After a crash it waits up
+  to `ASCIIDOCOLLAB_GIT_WORKER_STALE_HEARTBEAT_AFTER_MS` (60 s) to be sure the old process is gone; after
+  a clean stop it starts at once.
+- **When you remove a worker for good**, the projects it was in the middle of stay locked until you
+  release it. First make sure it is stopped: its container removed, or its machine off. A paused or
+  unreachable worker is not stopped. Then, from wherever a worker runs:
+
+  ```bash
+  node dist/release-worker.js <worker id>                                   # lists what it holds, changes nothing
+  node dist/release-worker.js <worker id> --the-worker-is-stopped-for-good  # releases it
+  ```
+
+  With Docker: `docker compose -f docker/docker-compose.prod.yml run --rm git-worker node
+  dist/release-worker.js <worker id>`. The command refuses while that identity was renewed within the
+  stale-heartbeat window. The next worker to look finishes the released operations.
+
 ### Background remote refresh
 
 The git worker fetches each connected repository in the background so the editor can show "N to

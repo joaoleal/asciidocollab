@@ -356,6 +356,7 @@ model GitOperation {
   progress          Int               @default(0) // 0..100
   heartbeatAt       DateTime? // worker liveness; a stale heartbeat on a non-terminal op → swept to FAILED
   claimId           String?           @db.Uuid // random per claim: a worker whose operation was taken over finds another one here, and stops
+  workerId          String? // the git-worker identity (ASCIIDOCOLLAB_GIT_WORKER_ID) that claimed it; only that identity resumes it, or anyone once an operator released it (null)
   errorCode         String? // typed domain error code (safe, no internals)
   driftSummary      Json? // set on a SUCCEEDED pull/switch whose reconcile hit drift: { total, droppedCount, anomalies[] } — surfaced to the user who has no log access
   startedAt         DateTime?
@@ -377,6 +378,17 @@ model GitOperation {
   // row here; they are excluded by the GitProjectLock lease below, which enqueue takes too.
 
   @@index([projectId])
+}
+
+// One git-worker identity (ASCIIDOCOLLAB_GIT_WORKER_ID) and the process running under it. A RUNNING
+// GitOperation is only ever resumed by the identity that claimed it, so two live processes must never
+// share one: a worker refuses to start while this row's heartbeat still moves, and stops once another
+// process has taken the row. Deleted on a clean shutdown, and by the release command for an identity
+// that will not come back.
+model GitWorker {
+  id          String   @id
+  instanceId  String   @db.Uuid // random per process start
+  heartbeatAt DateTime
 }
 
 // The per-project lease a synchronous guarded git action (stage, commit, discard, amend, connect,

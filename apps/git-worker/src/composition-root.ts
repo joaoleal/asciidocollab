@@ -73,6 +73,7 @@ import {
   HttpCollaborativeContentEditor,
   SessionEncryption,
   verifyDatabaseCredentials,
+  PrismaGitWorkerPresence,
 } from '@asciidocollab/infrastructure';
 import type {
   CompleteMergeWireResult,
@@ -94,6 +95,8 @@ import { configureGitCaBundle } from './git/run-git-command.js';
 import { FilesystemConflictStageStore } from './git/filesystem-conflict-stage-store.js';
 import { recoverInterruptedGitState, resolveWorkingTreePath } from './git/working-tree.js';
 import { createGitWorkerLoop, type GitWorkerLoop } from './worker-loop.js';
+import { OperationsHeldHere } from './operations-held-here.js';
+import { holdWorkerIdentity, type HeldWorkerIdentity, type WorkerPresence } from './worker-identity.js';
 import { createRemoteRefreshScheduler, type RemoteRefreshScheduler } from './remote-refresh-scheduler.js';
 import { createProjectActivityTracker } from './project-activity-tracker.js';
 import { createUndoReferenceSweeper } from './undo-reference-sweeper.js';
@@ -196,6 +199,12 @@ export interface GitWorkerApp {
   isRunning(): boolean;
 }
 
+/** What a caller of {@link compositionRoot} may put in place of the adapter it would build. */
+export interface CompositionRootOptions {
+  /** Where the worker identity is held; the `GitWorker` table unless given. */
+  readonly workerPresence?: WorkerPresence;
+}
+
 /** For how long a guarded action trusts that it still holds the project's lease; well below the lease's lifetime. */
 const GUARD_LEASE_CONFIRMED_FOR_MS = 10_000;
 
@@ -215,12 +224,13 @@ const GUARD_LEASE_CONFIRMED_FOR_MS = 10_000;
  * `gitIgnorePatterns`, read through the `projectRepository` wired into `gitCommandRunner` below: on
  * initialize, on connect, and on every status read whose `.gitignore` no longer matches them.
  *
+ * @param options - Replacements for the adapters a test can not reach otherwise.
  * @returns The composed application, ready to start. Structurally satisfies `GitWorkerApp` plus a
  *   few extra fields (below) exposed for tests and future use-case wiring — no explicit
  *   `Promise<GitWorkerApp>` return type is declared so those extras aren't excess-property-checked
  *   away.
  */
-export async function compositionRoot() {
+export async function compositionRoot(options: CompositionRootOptions = {}) {
   const logger = pino();
   const config = createGitWorkerConfig();
   config.validate({ allowed: 'strict' });
@@ -264,6 +274,9 @@ export async function compositionRoot() {
   // refused by it; the scheduler's own FETCH enqueues are never made to wait.
   const gitOperationRepository = new BackgroundFetchYieldingGitOperationRepository(
     new PrismaGitOperationRepository(prisma, {
+      // A running operation is resumed only by the identity that claimed it: another worker that finds
+      // it stale can not tell a crashed worker from a suspended one, which would go on writing.
+      workerId: config.get('workerId'),
       runGuarded: (isStillHeld, work) =>
         runUnderClaim(new Claim(isStillHeld, { confirmedForMs: GUARD_LEASE_CONFIRMED_FOR_MS }), work),
     }),
@@ -652,12 +665,14 @@ export async function compositionRoot() {
   // Each has an operation in RUNNING while it does the git work in-line, outside the run loop that
   // heartbeats queued jobs; each call therefore gets its own heartbeating view of the repository, or a
   // resolve slower than the stale threshold would be reclaimed (and its merge aborted) mid-flight.
+  const operationsHeldHere = new OperationsHeldHere();
   const withOperationHeartbeat = async <T>(run: (operations: HeartbeatingGitOperationRepository) => Promise<T>): Promise<T> => {
     const operations = new HeartbeatingGitOperationRepository(gitOperationRepository, {
       heartbeatIntervalMs: config.get('heartbeatIntervalMs'),
       confirmedForMs: config.get('staleHeartbeatAfterMs') / 2,
       onHeartbeatError: (error, operationId) =>
         logger.warn({ err: error, operationId: operationId.value }, 'git-worker heartbeat refresh failed'),
+      heldHere: operationsHeldHere,
     });
     return operations.run(() => run(operations));
   };
@@ -980,6 +995,7 @@ export async function compositionRoot() {
     heartbeatIntervalMs: config.get('heartbeatIntervalMs'),
     staleHeartbeatAfterMs: config.get('staleHeartbeatAfterMs'),
     maxConcurrentOperations: config.get('maxConcurrentOperations'),
+    heldHere: operationsHeldHere,
   });
 
   // Periodically enqueues a FETCH GitOperation for every connected repository so a "behind by N —
@@ -1014,10 +1030,22 @@ export async function compositionRoot() {
   });
 
   let running = false;
+  let identity: HeldWorkerIdentity | null = null;
 
   return {
     async start() {
       logger.info('git-worker starting');
+      // Before anything is claimed: this identity's stale operations are resumed by this process alone.
+      identity = await holdWorkerIdentity({
+        workerId: config.get('workerId'),
+        presence: options.workerPresence ?? new PrismaGitWorkerPresence(prisma),
+        aliveWindowMs: config.get('staleHeartbeatAfterMs'),
+        beatIntervalMs: config.get('heartbeatIntervalMs'),
+        logger,
+        // Another process resumes this one's operations now; anything this one still did would land
+        // over its work.
+        onLost: () => process.exit(1),
+      });
       loop.start();
       remoteRefreshScheduler.start();
       running = true;
@@ -1026,6 +1054,7 @@ export async function compositionRoot() {
       logger.info('git-worker shutting down');
       await loop.stop();
       await remoteRefreshScheduler.stop();
+      await identity?.leave();
       await prisma.$disconnect();
       running = false;
     },

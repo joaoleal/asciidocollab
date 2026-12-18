@@ -3,6 +3,7 @@ import { IllegalGitOperationTransitionError, ProjectId, UserId } from '@asciidoc
 import type { GitOperation } from '@asciidocollab/domain';
 import { ClaimLostError, confirmClaim } from '../src/claim.js';
 import { createGitWorkerLoop } from '../src/worker-loop.js';
+import { OperationsHeldHere } from '../src/operations-held-here.js';
 import type { GitOperationHandlerRegistry } from '../src/dispatch/git-operation-dispatcher.js';
 import { InMemoryGitOperationRepository } from './helpers/in-memory-git-operation-repository.js';
 import { InMemoryAuditLogRepository } from './helpers/in-memory-audit-log-repository.js';
@@ -36,6 +37,7 @@ function buildLoop(overrides: {
   heartbeatIntervalMs?: number;
   staleHeartbeatAfterMs?: number;
   maxConcurrentOperations?: number;
+  heldHere?: OperationsHeldHere;
 }) {
   const gitOperationRepository = overrides.gitOperationRepository ?? new InMemoryGitOperationRepository();
   const auditLogRepository = overrides.auditLogRepository ?? new InMemoryAuditLogRepository();
@@ -51,6 +53,7 @@ function buildLoop(overrides: {
     heartbeatIntervalMs: overrides.heartbeatIntervalMs ?? 10,
     staleHeartbeatAfterMs: overrides.staleHeartbeatAfterMs ?? 30_000,
     maxConcurrentOperations: overrides.maxConcurrentOperations ?? 1,
+    ...(overrides.heldHere ? { heldHere: overrides.heldHere } : {}),
   });
 
   return { loop, gitOperationRepository, auditLogRepository, recoverWorkingTree };
@@ -572,6 +575,60 @@ describe('git-worker run loop with several projects', () => {
       await loop.stop();
     }
     expect(await auditLogRepository.findAll()).toHaveLength(1);
+  });
+
+  it('hands an operation that a request still runs here the new claim instead of running it a second time', async () => {
+    const ran: GitOperation[] = [];
+    const heldHere = new OperationsHeldHere();
+    const { loop, gitOperationRepository } = buildLoop({
+      handlers: {
+        DISCARD: async (operation) => {
+          ran.push(operation);
+          return { kind: 'succeeded' };
+        },
+      },
+      heldHere,
+      staleHeartbeatAfterMs: 5,
+    });
+    // A discard served over the internal RPC: running here, outside the loop, its heartbeats unrecorded.
+    const discard = await gitOperationRepository.begin({ projectId, kind: 'DISCARD', triggeredByUserId: user });
+    const handedOver: GitOperation[] = [];
+    heldHere.hold(discard.id.value, (operation) => handedOver.push(operation));
+    loop.start();
+    try {
+      await waitUntil(() => handedOver.length > 0);
+    } finally {
+      await loop.stop();
+    }
+    expect(handedOver[0].id.value).toBe(discard.id.value);
+    expect(handedOver[0].claimId).not.toBe(discard.claimId);
+    expect(ran).toHaveLength(0);
+    expect(await gitOperationRepository.findById(discard.id)).toMatchObject({ state: 'RUNNING' });
+  });
+
+  it('runs an operation that a request left behind here once it no longer runs', async () => {
+    const ran: GitOperation[] = [];
+    const heldHere = new OperationsHeldHere();
+    const { loop, gitOperationRepository } = buildLoop({
+      handlers: {
+        DISCARD: async (operation) => {
+          ran.push(operation);
+          return { kind: 'succeeded' };
+        },
+      },
+      heldHere,
+      staleHeartbeatAfterMs: 5,
+    });
+    const discard = await gitOperationRepository.begin({ projectId, kind: 'DISCARD', triggeredByUserId: user });
+    heldHere.hold(discard.id.value, () => {});
+    heldHere.letGo(discard.id.value);
+    loop.start();
+    try {
+      await waitUntil(() => ran.length === 1);
+    } finally {
+      await loop.stop();
+    }
+    expect(await gitOperationRepository.findById(discard.id)).toMatchObject({ state: 'SUCCEEDED' });
   });
 
   it('goes on after the outcome of an operation could not be recorded', async () => {

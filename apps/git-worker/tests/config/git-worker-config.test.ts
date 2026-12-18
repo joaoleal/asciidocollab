@@ -13,6 +13,7 @@ describe('createGitWorkerConfig', () => {
     delete process.env.ASCIIDOCOLLAB_STORAGE_PATH;
     delete process.env.ASCIIDOCOLLAB_DATABASE_URL;
     delete process.env.ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY;
+    delete process.env.ASCIIDOCOLLAB_GIT_WORKER_ID;
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_POLL_INTERVAL_MS;
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_HEARTBEAT_INTERVAL_MS;
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_STALE_HEARTBEAT_AFTER_MS;
@@ -37,6 +38,17 @@ describe('createGitWorkerConfig', () => {
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_VERIFY_INTERVAL_MS;
     delete process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_GITHUB_API_URL;
     delete process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_BITBUCKET_API_URL;
+  });
+
+  it('runs as one fixed worker identity unless told otherwise, so a single worker needs no setting', () => {
+    expect(createGitWorkerConfig().get('workerId')).toBe('git-worker');
+    process.env.ASCIIDOCOLLAB_GIT_WORKER_ID = 'git-worker-2';
+    expect(createGitWorkerConfig().get('workerId')).toBe('git-worker-2');
+  });
+
+  it.each(['', 'two words', 'x'.repeat(65), 'ü'])('refuses the worker identity %j', (workerId) => {
+    process.env.ASCIIDOCOLLAB_GIT_WORKER_ID = workerId;
+    expect(() => createGitWorkerConfig().validate({ allowed: 'strict' })).toThrow();
   });
 
   it('runs four operations at a time unless told otherwise', () => {

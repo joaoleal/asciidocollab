@@ -21,6 +21,13 @@ export {
   type BackgroundFetchYieldingOptions,
 } from './persistence/git/background-fetch-yielding-git-operation.repository';
 export { PrismaGitContentChangeMonitor } from './persistence/git/prisma-git-content-change-monitor';
+export {
+  PrismaGitWorkerPresence,
+  type GitWorkerPresenceRecord,
+  type GitWorkerHoldings,
+  type GitWorkerReleaseOutcome,
+  type HeldGitOperation,
+} from './persistence/git/prisma-git-worker-presence';
 export { PrismaProjectContentWrites } from './persistence/git/prisma-project-content-writes';
 export { PrismaGitCredentialStore, type DecryptedGitCredential } from './persistence/git/prisma-git-credential-store';
 export {

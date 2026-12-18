@@ -8,7 +8,7 @@ components in `apps/web` point here, so this is the single place these decisions
 `git`/`git-lfs`, and — with the deployer's network-layer egress allowlist around it — the only one that talks to a
 remote. It works two ways at once: it **polls the `GitOperation` work queue** for the long, content-touching
 operations (import, initialize, pull, push, branch switch), running at most one per project with a heartbeat so a
-crashed worker's op is reclaimed rather than stuck; and it **serves an internal RPC endpoint** (
+crashed worker's op is resumed by that worker's identity rather than stuck; and it **serves an internal RPC endpoint** (
 `src/internal-git-server.ts`) that `apps/api` calls for the short synchronous ops (status, stage/unstage, commit,
 connect, list branches, history, diff, blame, conflict resolution, pull/push previews). Access tokens are decrypted only
 inside this process, at job time, and handed to `git` out-of-band via `GIT_ASKPASS` — never a CLI argument, a remote
@@ -88,14 +88,24 @@ worker does not notice that by itself, so all work runs under a `Claim` and ever
 (`underClaim` in the composition root), every git command and every direct file write (`confirmClaim()`) confirms it
 first. Wrap a new writing adapter the same way. A guarded action confirms its lease likewise. Work that was stopped
 leaves its operation `RUNNING` (`{ kind: 'unfinished' }`) for whoever claims it next, so **every handler must be safe to
-run again** from any point. **Open gap, not closed:** a confirmation is a check, not a fence. A step that has
-been confirmed still lands if the worker is stopped after the confirmation and resumes after the takeover: one
-file write, one database statement or collab request already sent (a TCP retransmission can deliver it minutes
-later), or a git process already running. If that happens after the new holder finished and someone edited the
-file, the late write replaces the edit. This was reproduced with a real `SIGSTOP` between `confirmClaim()` and a
-`FilesystemProjectFileStore.write`. Only a fencing token that every store checks can close it: Postgres, the
-content store, the working tree and collab's `apply-edits`. The filesystem stores cannot check one. Do not call
-this window harmless.
+run again** from any point. **Only the worker that claimed an operation resumes it:** a confirmation is a check, not a fence. A step confirmed
+just before a worker was suspended (one file write, one database statement or collab request already sent, a git
+process already running) still lands when it resumes, and once another worker had finished the operation and someone
+edited the file, that late write replaced the edit (reproduced with `SIGSTOP`). Since no store can check a fencing
+token, no other worker may take a running operation over at all. Each process runs under an identity
+(`ASCIIDOCOLLAB_GIT_WORKER_ID`, default `git-worker`, kept across restarts) that `claimNextQueued`, `begin` and the
+move back to `RUNNING` record as `GitOperation.workerId`; a stale `RUNNING` operation is resumed only by its own
+identity, or by anyone once nobody holds it. Queued work is anybody's, as before. Within one process, the loop hands a
+fresh claim to a run already under way (its own, or an RPC run announced in `OperationsHeldHere`) instead of starting
+it twice. `src/worker-identity.ts` takes the identity's `GitWorker` row (`PrismaGitWorkerPresence`) before anything is
+claimed: a row renewed within the stale window is watched that long, and any renewal means another live process, so
+the worker refuses to start; a renewal that finds the row taken stops the process at once; a clean shutdown deletes
+the row. An identity that will never come back (scaled down) keeps its operations until an operator runs
+`node dist/release-worker.js <id> --the-worker-is-stopped-for-good` (`src/worker-release.ts`), which refuses while the
+identity still renews its row and gives every released operation a new claim. **What remains is an assumption:** one
+identity never runs in two processes at once. Docker stops a container before restarting it, but two machines or two
+containers given one identity, or a release confirmed for a worker that is only paused, reopen the window. The
+project guard lease (`GitProjectLock`) is still taken over after it expires, by any process.
 
 **Always-revertible, never-lossy sync (the feature's core invariant):** Only **pull** and **branch switch** replay
 other changes over the user's work, so only they can conflict. The working tree is the live content store: **nothing
@@ -167,7 +177,7 @@ already tracked stay tracked, as in git: a pattern only keeps new files out.
 running one's remote and token alone, and re-attaching restores a repository's own `origin` if it fails.
 
 **The queue:** one worker runs up to `ASCIIDOCOLLAB_GIT_WORKER_MAX_CONCURRENT_OPERATIONS` operations at once, each for
-a different project and each with its own heartbeat. A member's action does not wait for a background refresh that has
+a different project and each with its own heartbeat. More workers may run side by side, each with its own `ASCIIDOCOLLAB_GIT_WORKER_ID`. A member's action does not wait for a background refresh that has
 not started: the queued `FETCH` is withdrawn (`BackgroundFetchYieldingGitOperationRepository`) and the scheduler queues
 the next one.
 

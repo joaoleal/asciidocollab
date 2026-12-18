@@ -17,11 +17,13 @@ import type {
   Result,
 } from '@asciidocollab/domain';
 import { Claim, runUnderClaim, type ClaimOptions } from './claim.js';
+import type { OperationsHeldHere } from './operations-held-here.js';
 
 /** A held operation's claim and the timer that keeps it. */
 interface HeldOperation {
   readonly claim: Claim;
-  readonly claimId: string | null;
+  /** Replaced when the run loop of this same process claims the operation again. */
+  claimId: string | null;
   readonly timer: ReturnType<typeof setInterval>;
   /** The refresh that is under way, if any; never rejects. */
   refreshing: Promise<void>;
@@ -38,6 +40,11 @@ export interface HeartbeatingOptions extends ClaimOptions {
    * @param operationId - The operation it was for.
    */
   readonly onHeartbeatError?: (error: unknown, operationId: GitOperationId) => void;
+  /**
+   * Where the operations held here are announced to the run loop of this process, which hands them a
+   * new claim instead of starting them a second time.
+   */
+  readonly heldHere?: OperationsHeldHere;
 }
 
 /**
@@ -95,7 +102,10 @@ export class HeartbeatingGitOperationRepository implements GitOperationRepositor
 
   /** Stops every heartbeat this instance started. Idempotent. */
   stopAll(): void {
-    for (const { timer } of this.held.values()) clearInterval(timer);
+    for (const [operationId, { timer }] of this.held) {
+      clearInterval(timer);
+      this.options.heldHere?.letGo(operationId);
+    }
     this.held.clear();
   }
 
@@ -124,6 +134,7 @@ export class HeartbeatingGitOperationRepository implements GitOperationRepositor
     if (!result.success) return result;
     if (holding) clearInterval(holding.timer);
     this.held.delete(operationId.value);
+    this.options.heldHere?.letGo(operationId.value);
     if (toState === 'RUNNING') this.hold(result.value);
     return result;
   }
@@ -152,6 +163,10 @@ export class HeartbeatingGitOperationRepository implements GitOperationRepositor
       }, this.options.heartbeatIntervalMs),
     };
     this.held.set(id.value, holding);
+    this.options.heldHere?.hold(id.value, (reclaimed) => {
+      holding.claimId = reclaimed.claimId;
+      claim.replace(() => this.inner.heartbeat(id, reclaimed.claimId ?? undefined));
+    });
   }
 
   /**
