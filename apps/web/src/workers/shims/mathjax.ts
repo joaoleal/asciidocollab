@@ -28,6 +28,7 @@ import { SVG } from '@mathjax/src/js/output/svg.js';
 import mathjaxPackage from '@mathjax/src/package.json';
 
 import { ALL_TEX_PACKAGES } from './mathjax-tex-packages';
+import { ROOT_SVG_EX_SIZE_RE, STROKE_WIDTH_ELEMENT_RE, SVG_ROOT_OPEN_RE } from './bounded-svg-patterns';
 
 import type { DiagnosticCode, RenderShim, ShimAssetFormat, ShimInput, ShimKind, ShimOutput } from '@asciidocollab/asciidoc-pdf';
 
@@ -194,11 +195,6 @@ export function createMathJaxSvgConverter(): MathSvgConverter {
  */
 const POINTS_PER_EX = 4.5;
 
-// Matches the root `<svg>`'s `ex`-based width/height (MathJax emits them adjacent, width then height).
-// The scanned input is our own MathJax-produced SVG (bounded), never an attacker-controlled stream, so
-// the lazy `[^>]*?` before the dimensions cannot be driven into pathological backtracking here.
-// eslint-disable-next-line redos/no-vulnerable -- bounded MathJax-produced input, see note above.
-const ROOT_SVG_EX_SIZE_RE = /(<svg\b[^>]*?)\swidth="([\d.]+)ex"\s+height="([\d.]+)ex"/;
 
 /**
  * Rewrite the root `<svg>`'s `ex`-based width/height to absolute `pt` so prawn-svg renders the math at
@@ -255,14 +251,6 @@ function neutralizeGlyphStroke(svg: string): string {
   return svg.replaceAll(GLYPH_STROKE_PAINT, NO_STROKE_PAINT);
 }
 
-/**
- * Any SVG shape element MathJax may draw a real (non-zero-width) stroke with — the enclosure/strike
- * primitives of `menclose`/`\boxed`/`\cancel` (`rect`, `line`, `path`, …). Matched as a whole opening tag
- * so its attributes can be inspected. The scanned input is our own MathJax-produced SVG (bounded), so the
- * `[^>]*` runs cannot be driven into pathological backtracking.
- */
-// eslint-disable-next-line redos/no-vulnerable -- bounded MathJax-produced input, see note above.
-const STROKE_WIDTH_ELEMENT_RE = /<(rect|line|path|ellipse|circle|polyline|polygon)\b[^>]*\bstroke-width="([^"]+)"[^>]*>/g;
 
 /**
  * The opening tag's explicit stroke PAINT (the value of a `stroke="…"` attribute, never `stroke-width`),
@@ -299,10 +287,6 @@ function restoreNonZeroStrokes(svg: string): string {
 /** Matches the root `<svg>`'s `viewBox` so the selectable text layer can be stretched over the glyphs. */
 const VIEWBOX_RE = /viewBox="(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)"/;
 
-// Matches the root `<svg>` open tag. The scanned input is our own MathJax-produced SVG (bounded), never
-// an attacker-controlled stream, so the `[^>]*` run cannot be driven into pathological backtracking.
-// eslint-disable-next-line redos/no-vulnerable -- bounded MathJax-produced input, see note above.
-const SVG_ROOT_OPEN_RE = /(<svg\b[^>]*>)/;
 
 /** Escape a string for safe placement as SVG/XML text content. */
 function escapeXmlText(value: string): string {

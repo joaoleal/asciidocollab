@@ -297,6 +297,19 @@ module.exports = tseslint.config(
     },
   },
 
+  // Patterns whose worst case is polynomial but whose input is one formula's or one diagram's SVG,
+  // produced in the worker, or one diagram block's source. Each file holds those patterns and nothing
+  // else (see its header), so the code that uses them stays under the check.
+  {
+    files: [
+      'apps/web/src/workers/shims/bounded-svg-patterns.ts',
+      'packages/asciidoc-pdf/src/pipeline/stages/bounded-diagram-patterns.ts',
+    ],
+    rules: {
+      'redos/no-vulnerable': 'off',
+    },
+  },
+
   // Import-boundary: the browser-only PDF leaf must stay inward-only. It may depend on the
   // shared asciidoc-core primitive and external libraries, but must NEVER reach outward into an
   // application/delivery package (web/api/collab) or any code under apps/ — app-specific wiring
