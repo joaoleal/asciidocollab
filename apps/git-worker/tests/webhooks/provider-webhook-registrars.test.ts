@@ -163,10 +163,10 @@ describe('GitHub webhook registrar', () => {
     expect(outcome).toEqual({ ok: false, reason, detail: 'no' });
   });
 
-  it("keeps GitHub's validation errors as the refusal's detail", async () => {
+  it("keeps GitHub's validation errors, not the generic sentence around them, as the refusal's detail", async () => {
     provider.next = { status: 422, body: { message: 'Validation Failed', errors: [{ resource: 'Hook', code: 'custom', message: 'Hook already exists on this repository' }] } };
     const outcome = await registrarFor('github').register({ remoteUrl, callbackUrl: CALLBACK, secret: SECRET, credential: CREDENTIAL });
-    expect(outcome).toEqual({ ok: false, reason: 'provider_rejected', detail: 'Validation Failed; Hook already exists on this repository' });
+    expect(outcome).toEqual({ ok: false, reason: 'provider_rejected', detail: 'Hook already exists on this repository' });
   });
 
   it('never repeats the token or the webhook secret a provider echoes back', async () => {
@@ -346,17 +346,23 @@ describe('Bitbucket Cloud webhook registrar', () => {
     });
   });
 
-  it('says why Bitbucket refused a callback URL it cannot resolve, not only that it refused', async () => {
+  it('says why Bitbucket refused a callback URL, which it puts under the field, not in its generic message', async () => {
     provider.next = {
       status: 400,
-      body: { type: 'error', error: { message: 'Not an allowed webhook destination: URL resolution failed', fields: { url: ['Invalid URL'] } } },
+      body: { type: 'error', error: { message: 'Bad request', fields: { url: ['Not an allowed webhook destination: not a publicly routable URL'] } } },
     };
     const outcome = await registrarFor('bitbucket').register({ remoteUrl, callbackUrl: CALLBACK, secret: SECRET, credential: CREDENTIAL });
     expect(outcome).toEqual({
       ok: false,
       reason: 'provider_rejected',
-      detail: 'Not an allowed webhook destination: URL resolution failed',
+      detail: 'url: Not an allowed webhook destination: not a publicly routable URL',
     });
+  });
+
+  it("keeps Bitbucket's message when its refusal names no field", async () => {
+    provider.next = { status: 400, body: { type: 'error', error: { message: 'Not an allowed webhook destination: URL resolution failed' } } };
+    const outcome = await registrarFor('bitbucket').register({ remoteUrl, callbackUrl: CALLBACK, secret: SECRET, credential: CREDENTIAL });
+    expect(outcome).toEqual({ ok: false, reason: 'provider_rejected', detail: 'Not an allowed webhook destination: URL resolution failed' });
   });
 });
 

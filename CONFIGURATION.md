@@ -672,10 +672,12 @@ What the repository settings show while a repository polls:
 | The repository has too many webhooks to check for an existing one, so none was added. | Remove unused hooks on the provider |
 
 When the provider explained a refusal in its answer, the settings add a line with the provider's
-own words, for example `The provider said: “Not an allowed webhook destination: URL resolution
-failed”` (Bitbucket could not resolve `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL`'s host). The
-worker logs the same text as `providerDetail`, with the project and the reason, on every failed
-attempt. Before it is stored or logged, control characters are removed, the token and the webhook
+own words, for example `The provider said: “url: Not an allowed webhook destination: not a publicly
+routable URL”` (Bitbucket will not deliver to `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` because its
+host resolves to a private address). A field-level error (Bitbucket's `error.fields`, GitHub's
+`errors`, GitLab's `message` object) is shown in place of the generic sentence around it, such as
+"Bad request" or "Validation Failed". The worker logs the same text as `providerDetail`, with the
+project and the reason, on every failed attempt. Before it is stored or logged, control characters are removed, the token and the webhook
 secret are replaced with `[redacted]`, and the text is cut to 300 characters.
 
 A registered webhook is not taken on trust. The settings show:
