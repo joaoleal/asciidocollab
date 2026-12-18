@@ -19,6 +19,7 @@ import {
   itemUrl,
   projectItemsUrl,
 } from './harness';
+import { COLLAB_DOCUMENT_FORMAT } from '@asciidocollab/shared';
 
 const validAnchor = { quote: { exact: 'selected passage' }, lineHint: 3 };
 
@@ -61,10 +62,29 @@ describe('review CRUD happy paths', () => {
       const response = await app.inject({
         method: 'POST',
         url: documentItemsUrl,
-        payload: { kind: 'comment', body: 'anchored', anchor: { ...validAnchor, relPos: relativePos } },
+        payload: { kind: 'comment', body: 'anchored', anchor: { ...validAnchor, relPos: relativePos, documentFormat: COLLAB_DOCUMENT_FORMAT } },
       });
       expect(response.statusCode).toBe(201);
       expect(response.json().data.anchor.relPos).toBe(relativePos);
+      await app.close();
+    });
+
+    test.each([
+      ['names no document format', {}],
+      ['names an earlier document format', { documentFormat: 'crlf-counted-as-two' }],
+    ])('409 CLIENT_OUTDATED — refuses positions from a page that %s, and saves nothing', async (_case, format) => {
+      const create = jest.fn(async () => undefined);
+      const app = await buildServer({ reviewComment: { create } });
+      const response = await app.inject({
+        method: 'POST',
+        url: documentItemsUrl,
+        payload: { kind: 'comment', body: 'typed on an old page', anchor: { ...validAnchor, relPos: Buffer.from([1, 2, 3, 4]).toString('base64'), ...format } },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.code).toBe('CLIENT_OUTDATED');
+      expect(response.json().error.message).toMatch(/reload/i);
+      expect(create).not.toHaveBeenCalled();
+      expect(emitMock(app)).not.toHaveBeenCalled();
       await app.close();
     });
 
@@ -211,6 +231,20 @@ describe('review CRUD happy paths', () => {
       });
       expect(response.statusCode).toBe(200);
       expect(response.json().data.anchor.state).toBe('located');
+      await app.close();
+    });
+
+    test('409 CLIENT_OUTDATED — refuses positions from a page that names no document format', async () => {
+      const update = jest.fn(async () => undefined);
+      const app = await buildServer({ reviewComment: { update } });
+      const response = await app.inject({
+        method: 'POST',
+        url: `${itemUrl()}/reanchor`,
+        payload: { anchor: { quote: { exact: 'new passage' }, relPos: Buffer.from([1, 2, 3, 4]).toString('base64') } },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.code).toBe('CLIENT_OUTDATED');
+      expect(update).not.toHaveBeenCalled();
       await app.close();
     });
   });

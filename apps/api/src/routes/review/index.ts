@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   CreateReviewCommentUseCase,
   ReplyToThreadUseCase,
@@ -27,7 +27,7 @@ import {
   REVIEW_BODY_MAX_LEN,
   type ReviewComment,
 } from '@asciidocollab/domain';
-import { isAllowedReactionEmoji } from '@asciidocollab/shared';
+import { COLLAB_DOCUMENT_FORMAT, isAllowedReactionEmoji } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { sendReviewError } from './errors';
@@ -77,8 +77,38 @@ const anchorSchema = {
     },
     lineHint: { type: 'integer' },
     sectionId: { type: 'string' },
+    documentFormat: { type: 'string' },
   },
 } as const;
+
+/** The anchor a create or reanchor request carries, as its schema admits it. */
+interface AnchorBody {
+  relPos?: string;
+  quote: { prefix?: string; exact: string; suffix?: string };
+  lineHint?: number;
+  sectionId?: string;
+  documentFormat?: string;
+}
+
+/**
+ * Refuses an anchor whose positions a page took in another document format than the server's. A page
+ * loaded before the shared text changed format counts positions the earlier way, so they would point
+ * at the wrong passage; the collaboration server refuses that page too. The page keeps what was typed
+ * and shows the message.
+ *
+ * @param reply - Fastify reply the refusal is sent on.
+ * @param anchor - The anchor from the request body.
+ * @returns The reply when the anchor was refused, or null when it may be saved.
+ */
+function refuseOutdatedAnchor(reply: FastifyReply, anchor: AnchorBody): FastifyReply | null {
+  if (anchor.relPos === undefined || anchor.documentFormat === COLLAB_DOCUMENT_FORMAT) return null;
+  return reply.status(409).send({
+    error: {
+      code: 'CLIENT_OUTDATED',
+      message: 'This page is out of date and can no longer place comments. Copy your text, reload the page and add it again.',
+    },
+  });
+}
 
 /** Extracts the authenticated actor's UserId from a request. */
 function actorOf(request: FastifyRequest): UserId {
@@ -135,7 +165,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     Body: {
       kind: string;
       body: string;
-      anchor: { relPos?: string; quote: { prefix?: string; exact: string; suffix?: string }; lineHint?: number; sectionId?: string };
+      anchor: AnchorBody;
     };
   }>(
     '/projects/:projectId/documents/:documentId/review-items',
@@ -163,6 +193,8 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       const documentId = DocumentId.create(request.params.documentId);
       const { kind, body, anchor } = request.body;
       if (!isReviewItemKind(kind)) return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'invalid kind' } });
+      const outdated = refuseOutdatedAnchor(reply, anchor);
+      if (outdated) return outdated;
 
       const useCase = new CreateReviewCommentUseCase(
         request.server.repos.reviewComment,
@@ -416,7 +448,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
   // ── Manually reattach a section/detached item ─────────────────────────────
   app.post<{
     Params: { projectId: string; id: string };
-    Body: { anchor: { relPos?: string; quote: { prefix?: string; exact: string; suffix?: string }; lineHint?: number; sectionId?: string } };
+    Body: { anchor: AnchorBody };
   }>(
     '/projects/:projectId/review-items/:id/reanchor',
     {
@@ -433,6 +465,8 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const projectId = ProjectId.create(request.params.projectId);
       const { anchor } = request.body;
+      const outdated = refuseOutdatedAnchor(reply, anchor);
+      if (outdated) return outdated;
       const useCase = new ReanchorReviewItemUseCase(
         request.server.repos.reviewComment,
         request.server.repos.projectMember,
