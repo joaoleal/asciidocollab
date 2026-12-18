@@ -151,8 +151,9 @@ describe('createConnectOpFunction', () => {
 
     expect(result.success).toBe(true);
     if (!result.success) return;
-    // eslint-disable-next-line unicorn/prefer-structured-clone -- intentionally testing JSON.stringify wire serialization (no {_value} leaking through), not a deep clone; structuredClone would not exercise the same semantics.
-    const roundTripped = JSON.parse(JSON.stringify(result.value));
+    // What crosses the wire is the JSON text, so the check reads that text back rather than cloning.
+    const wire = JSON.stringify(result.value);
+    const roundTripped = JSON.parse(wire);
     expect(roundTripped.repository).toEqual({
       id: expect.any(String),
       projectId: PROJECT_ID.value,

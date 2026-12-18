@@ -1,7 +1,12 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- installs canvas globals absent in the node runtime. */
 import { projectAssetUrl, fetchProjectAsset } from '@/lib/pdf/fetch-project-asset';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+
+/**
+ * The canvas globals the raster path reads, seen as optional slots so a test can install and remove
+ * them: the node runtime has neither.
+ */
+const canvasGlobals: { createImageBitmap?: unknown; OffscreenCanvas?: unknown } = globalThis;
 
 /** The bytes the mocked canvas re-encodes any raster image to. */
 const REENCODED = new Uint8Array([9, 8, 7]);
@@ -13,8 +18,8 @@ function installCanvas(options: { context?: unknown } = {}): {
 } {
   const close = jest.fn();
   const blobTypes: string[] = [];
-  (globalThis as any).createImageBitmap = jest.fn(async () => ({ width: 2, height: 2, close }));
-  (globalThis as any).OffscreenCanvas = class {
+  canvasGlobals.createImageBitmap = jest.fn(async () => ({ width: 2, height: 2, close }));
+  canvasGlobals.OffscreenCanvas = class {
     constructor(public width: number, public height: number) {}
     getContext(): unknown {
       return options.context === undefined ? { drawImage: jest.fn() } : options.context;
@@ -30,8 +35,8 @@ function installCanvas(options: { context?: unknown } = {}): {
 }
 
 function uninstallCanvas(): void {
-  delete (globalThis as any).createImageBitmap;
-  delete (globalThis as any).OffscreenCanvas;
+  delete canvasGlobals.createImageBitmap;
+  delete canvasGlobals.OffscreenCanvas;
 }
 
 /** A minimal fetch Response stub for an asset request. */
@@ -111,7 +116,7 @@ describe('fetchProjectAsset', () => {
       const result = await fetchProjectAsset('p1', 'New Folder/shot.png');
 
       expect(result).toEqual(REENCODED);
-      expect((globalThis as any).createImageBitmap).toHaveBeenCalledTimes(1);
+      expect(canvasGlobals.createImageBitmap).toHaveBeenCalledTimes(1);
       expect(blobTypes).toEqual(['image/png']);
     });
 
@@ -133,7 +138,7 @@ describe('fetchProjectAsset', () => {
       const result = await fetchProjectAsset('p1', 'diagram.webp');
 
       expect(result).toEqual(webp);
-      expect((globalThis as any).createImageBitmap).not.toHaveBeenCalled();
+      expect(canvasGlobals.createImageBitmap).not.toHaveBeenCalled();
     });
 
     it('leaves an SVG untouched (vector — never rasterised)', async () => {
@@ -144,7 +149,7 @@ describe('fetchProjectAsset', () => {
       const result = await fetchProjectAsset('p1', 'diagram.svg');
 
       expect(result).toEqual(svg);
-      expect((globalThis as any).createImageBitmap).not.toHaveBeenCalled();
+      expect(canvasGlobals.createImageBitmap).not.toHaveBeenCalled();
     });
 
     it('leaves a non-image asset (font) untouched', async () => {
@@ -155,12 +160,12 @@ describe('fetchProjectAsset', () => {
       const result = await fetchProjectAsset('p1', 'fonts/Brand.ttf');
 
       expect(result).toEqual(ttf);
-      expect((globalThis as any).createImageBitmap).not.toHaveBeenCalled();
+      expect(canvasGlobals.createImageBitmap).not.toHaveBeenCalled();
     });
 
     it('falls back to the original bytes when the image cannot be decoded', async () => {
       installCanvas();
-      (globalThis as any).createImageBitmap = jest.fn(async () => {
+      canvasGlobals.createImageBitmap = jest.fn(async () => {
         throw new Error('undecodable');
       });
       const original = new Uint8Array([5, 6, 7]);

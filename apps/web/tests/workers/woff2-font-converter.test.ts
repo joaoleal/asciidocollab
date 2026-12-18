@@ -3,8 +3,6 @@
 // the `window` stand-in a dedicated worker needs (and its cleanup), the decoded-sfnt passthrough, and
 // memo reset so a failed init can be retried.
 
-/* eslint-disable @typescript-eslint/no-explicit-any -- the isolated-module handles are dynamically typed. */
-
 jest.mock('fonteditor-core', () => ({
   woff2: {
     init: jest.fn(async () => undefined),
@@ -17,23 +15,25 @@ const DECODED_SFNT = new Uint8Array([0x00, 0x01, 0x00, 0x00]);
 
 /** Freshly load the converter + its mocked codec so the module-level init memo starts empty per test. */
 function load() {
-  let converterModule: any;
-  let fonteditor: any;
+  let converterModule: { createWoff2FontConverter: () => { woff2ToTtf: (bytes: Uint8Array) => Promise<Uint8Array> } } | undefined;
+  let fonteditor: { woff2: { init: jest.Mock; decode: jest.Mock } } | undefined;
   jest.isolateModules(() => {
     converterModule = require('@/workers/woff2-font-converter');
     fonteditor = require('fonteditor-core');
   });
+  if (converterModule === undefined || fonteditor === undefined) throw new Error('the converter or its codec did not load');
   return {
-    createWoff2FontConverter: converterModule.createWoff2FontConverter as () => {
-      woff2ToTtf: (bytes: Uint8Array) => Promise<Uint8Array>;
-    },
-    init: fonteditor.woff2.init as jest.Mock,
-    decode: fonteditor.woff2.decode as jest.Mock,
+    createWoff2FontConverter: converterModule.createWoff2FontConverter,
+    init: fonteditor.woff2.init,
+    decode: fonteditor.woff2.decode,
   };
 }
 
+/** The global `window` slot, which a worker lacks and the converter fills in during init. */
+const windowSlot: { window?: unknown } = globalThis;
+
 afterEach(() => {
-  delete (globalThis as { window?: unknown }).window;
+  delete windowSlot.window;
 });
 
 describe('createWoff2FontConverter', () => {
@@ -63,7 +63,7 @@ describe('createWoff2FontConverter', () => {
     const { createWoff2FontConverter, init } = load();
     let windowDuringInit: unknown;
     init.mockImplementation(async () => {
-      windowDuringInit = (globalThis as any).window;
+      windowDuringInit = windowSlot.window;
     });
 
     expect('window' in globalThis).toBe(false);
@@ -75,17 +75,17 @@ describe('createWoff2FontConverter', () => {
 
   it('leaves a pre-existing window untouched and restores it after init', async () => {
     const existingWindow = { marker: 'main-thread' };
-    (globalThis as any).window = existingWindow;
+    windowSlot.window = existingWindow;
     const { createWoff2FontConverter, init } = load();
     let windowDuringInit: unknown;
     init.mockImplementation(async () => {
-      windowDuringInit = (globalThis as any).window;
+      windowDuringInit = windowSlot.window;
     });
 
     await createWoff2FontConverter().woff2ToTtf(WOFF2_BYTES);
 
     expect(windowDuringInit).toBe(existingWindow);
-    expect((globalThis as any).window).toBe(existingWindow);
+    expect(windowSlot.window).toBe(existingWindow);
   });
 
   it('rejects and clears the memo on init failure so a later font retries initialization', async () => {

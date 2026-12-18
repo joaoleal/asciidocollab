@@ -1,4 +1,4 @@
-import { EventEmitter } from 'node:events';
+import { createServer, type Server } from 'node:net';
 
 // The mTLS listener's security posture lives entirely in the OPTIONS object handed to
 // https.createServer: `requestCert` decides whether a client certificate is asked for at all and
@@ -17,10 +17,8 @@ jest.unstable_mockModule('node:https', () => ({ default: mockHttps }));
 
 const { startInternalEditServer } = await import('../src/internal-edit-server');
 
-/** A stand-in for the created server: a real EventEmitter, so listener bookkeeping is real too. */
-interface FakeServer extends EventEmitter {
-  listen: jest.Mock;
-}
+/** A stand-in for the created server: a real, never-bound node server, so listener bookkeeping is real too. */
+type FakeServer = Server & { listen: jest.Mock };
 
 /**
  * Builds the fake server node's createServer would return. `autoListen: false` leaves it hanging in
@@ -31,11 +29,10 @@ interface FakeServer extends EventEmitter {
  */
 function fakeServer(options: { autoListen?: boolean } = {}): FakeServer {
   // The unit under test drives node's EventEmitter API (`once`, `removeListener`) and the assertions
-  // read `listenerCount`; EventTarget has none of those, and hand-rolling them would test this
-  // file's own bookkeeping instead of node's.
-  // eslint-disable-next-line unicorn/prefer-event-target -- see above: node server API, not a DOM target
-  const server = new EventEmitter() as FakeServer;
-  server.listen = jest.fn(() => {
+  // read `listenerCount`, so the stand-in is a node server whose `listen` only pretends to bind.
+  const listen = jest.fn();
+  const server: FakeServer = Object.assign(createServer(), { listen });
+  listen.mockImplementation(() => {
     if (options.autoListen !== false) setImmediate(() => server.emit('listening'));
     return server;
   });

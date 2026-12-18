@@ -28,8 +28,9 @@ describe('mapOperationId', () => {
 
     const mapped = mapOperationId({ status: 'resolved' as const, operationId, headCommit: 'abc123' });
     const envelope = { ok: true, data: mapped };
-    // eslint-disable-next-line unicorn/prefer-structured-clone -- intentionally testing JSON.stringify wire serialization (no {_value} leaking through), not a deep clone; structuredClone would not exercise the same semantics.
-    const roundTripped = JSON.parse(JSON.stringify(envelope));
+    // What crosses the wire is the JSON text, so the check reads that text back rather than cloning.
+    const wire = JSON.stringify(envelope);
+    const roundTripped = JSON.parse(wire);
 
     expect(typeof roundTripped.data.operationId).toBe('string');
     expect(roundTripped.data.operationId).toBe(uuid);
@@ -73,8 +74,9 @@ describe('mapGitRepositoryToWire', () => {
     );
 
     const mapped = mapGitRepositoryToWire(repository);
-    // eslint-disable-next-line unicorn/prefer-structured-clone -- intentionally testing JSON.stringify wire serialization (no {_value} leaking through), not a deep clone; structuredClone would not exercise the same semantics.
-    const roundTripped = JSON.parse(JSON.stringify({ ok: true, data: { repository: mapped } }));
+    // What crosses the wire is the JSON text, so the check reads that text back rather than cloning.
+    const wire = JSON.stringify({ ok: true, data: { repository: mapped } });
+    const roundTripped = JSON.parse(wire);
 
     expect(roundTripped).toEqual({
       ok: true,
@@ -129,8 +131,9 @@ describe('mapHistoryCommitsToWire', () => {
     ];
 
     const mapped = mapHistoryCommitsToWire(commits);
-    // eslint-disable-next-line unicorn/prefer-structured-clone -- intentionally testing JSON.stringify wire serialization (no {_value} leaking through), not a deep clone; structuredClone would not exercise the same semantics.
-    const roundTripped = JSON.parse(JSON.stringify(mapped));
+    // What crosses the wire is the JSON text, so the check reads that text back rather than cloning.
+    const wire = JSON.stringify(mapped);
+    const roundTripped = JSON.parse(wire);
 
     expect(roundTripped).toEqual([
       {
