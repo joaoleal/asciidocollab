@@ -19,7 +19,7 @@
  * render pipeline's own image-guard stage warns about those references separately.
  */
 
-import { resolveThemePath } from '@asciidocollab/shared';
+import { resolveThemePath, stripSoftDefault } from '@asciidocollab/shared';
 import { literalImagePath, resolveImageTarget } from '@/lib/asciidoc/include-path';
 import { resolveSandboxedPath } from '@/lib/asciidoc/sandbox-path';
 
@@ -59,7 +59,10 @@ const RENDERER_FONT_DIR_PLACEHOLDERS: readonly string[] = ['GEM_FONTS_DIR'];
 export interface CollectReferencedAssetsInput {
   /** The reachable project text files (project-relative path → content) to scan for asset references. */
   readonly files: Readonly<Record<string, string>>;
-  /** The render attribute seed (lowercase name → value); supplies `:imagesdir:` and `:pdf-theme:`. */
+  /**
+   * The render attribute seed (lowercase name → value); supplies `:imagesdir:` and `:pdf-theme:`. A
+   * value may end in the soft-default `@`, which is read off as Asciidoctor reads it.
+   */
   readonly attributes: ReadonlyMap<string, string>;
   /**
    * The attributes Asciidoctor renders positions of a file with (the project's render options, then
@@ -85,6 +88,15 @@ export type ImageAttributesAt = (
   positions: readonly number[],
 ) => ReadonlyArray<ReadonlyMap<string, string>> | undefined;
 
+/**
+ * The render seed as Asciidoctor reads it: a project render option carries the `@` that lets a
+ * document override it, and Asciidoctor drops the marker from the value, so `images@` is the folder
+ * `images`.
+ */
+function seedValues(input: CollectReferencedAssetsInput): ReadonlyMap<string, string> {
+  return new Map([...input.attributes].map(([name, value]) => [name, stripSoftDefault(value)]));
+}
+
 /** One image macro: its target as written, and the attributes that target resolves against. */
 interface ImageMacro {
   readonly target: string;
@@ -97,6 +109,7 @@ interface ImageMacro {
  */
 function imageMacros(input: CollectReferencedAssetsInput): ImageMacro[] {
   const macros: ImageMacro[] = [];
+  const seed = seedValues(input);
   for (const [path, content] of Object.entries(input.files)) {
     const found: Array<{ position: number; target: string }> = [];
     IMAGE_MACRO_PATTERN.lastIndex = 0;
@@ -108,7 +121,7 @@ function imageMacros(input: CollectReferencedAssetsInput): ImageMacro[] {
     if (found.length === 0) continue;
     const scopes = input.attributesAt?.(path, content, found.map(({ position }) => position));
     for (const [index, { target }] of found.entries()) {
-      macros.push({ target, attributes: scopes?.[index] ?? input.attributes });
+      macros.push({ target, attributes: scopes?.[index] ?? seed });
     }
   }
   return macros;
@@ -119,7 +132,7 @@ function imageMacros(input: CollectReferencedAssetsInput): ImageMacro[] {
  * directory. An explicit `:pdf-theme:` wins; otherwise the first `*-theme.<yml|yaml>` in sorted order.
  */
 function discoverThemePath(input: CollectReferencedAssetsInput): string | null {
-  const explicit = input.attributes.get('pdf-theme')?.trim();
+  const explicit = seedValues(input).get('pdf-theme')?.trim();
   const declared = explicit !== undefined && explicit !== '';
   const resolved = resolveThemePath(explicit, Object.keys(input.files));
   if (resolved === undefined) return null;
