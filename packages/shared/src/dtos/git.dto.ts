@@ -343,6 +343,13 @@ export type GitLiveUpdatesReason =
   | 'too_many_hooks';
 
 /**
+ * Whether a registered webhook's deliveries are known to reach the server: none has yet
+ * (`awaiting_first`), they do (`arriving`), or a fetch found a remote change no delivery announced
+ * (`missed`), so changes in practice arrive by the periodic safety-net fetch.
+ */
+export type GitLiveUpdatesDelivery = 'awaiting_first' | 'arriving' | 'missed';
+
+/**
  * How remote changes reach a connected project: pushed to it by a provider webhook (`webhook`, with
  * an infrequent safety-net fetch behind it) or discovered by periodic background fetches (`polling`).
  */
@@ -351,6 +358,15 @@ export interface GitLiveUpdatesDto {
   readonly mode: 'webhook' | 'polling';
   /** Why polling is in effect; null while `mode` is `webhook`. */
   readonly reason: GitLiveUpdatesReason | null;
+  /** Whether the webhook's deliveries are known to arrive; null unless `mode` is `webhook`. */
+  readonly delivery: GitLiveUpdatesDelivery | null;
+  /**
+   * The provider's own explanation of why it refused the last registration, stripped of control
+   * characters and credentials by the server; null when it gave none.
+   */
+  readonly failureDetail: string | null;
+  /** When a verified delivery last arrived (ISO 8601), or null if none has. */
+  readonly lastDeliveryAt: string | null;
   /** The connected repository's provider, so a client can phrase permission advice for it. */
   readonly provider: GitProvider;
 }

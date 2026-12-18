@@ -114,6 +114,7 @@ export type {
   RepositoryWebhookRegistrarRegistry,
   RepositoryWebhookDeregistrar,
   WebhookProviderFailureReason,
+  WebhookProviderFailure,
   WebhookProviderCredential,
   WebhookRegistrationRequest,
   WebhookDeregistrationRequest,

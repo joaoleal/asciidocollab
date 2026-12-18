@@ -2,9 +2,11 @@ import type {
   DomainError,
   GitCommandRunner,
   GitOperation,
+  GitRepository,
   GitRepositoryRepository,
   Logger,
   ProjectId,
+  RepositoryWebhookRepository,
 } from '@asciidocollab/domain';
 import {
   AuthenticationFailedError,
@@ -55,6 +57,14 @@ export interface FetchHandlerDeps {
   credentialSource: FetchCredentialSource;
   /** Optional sink for best-effort diagnostics. Never receives the decrypted token. */
   logger?: Logger;
+  /**
+   * Told when this fetch finds a remote change no webhook delivery announced, so the settings page
+   * stops promising instant updates the provider is not in fact delivering. Omitted where webhooks
+   * are not in play.
+   */
+  webhookRepository?: Pick<RepositoryWebhookRepository, 'findByProjectId' | 'recordMissedDelivery'>;
+  /** Reads the current time; overridden only by tests. */
+  now?: () => Date;
 }
 
 /**
@@ -145,6 +155,33 @@ export function createFetchHandler(deps: FetchHandlerDeps): (operation: GitOpera
       return { kind: 'failed', errorCode: mapFetchErrorToCode(result.error) };
     }
 
+    await noteUnannouncedChange(deps, gitRepository, result.value.lastKnownRemoteHead);
     return { kind: 'succeeded' };
   };
+}
+
+/**
+ * Records a missed webhook delivery when this fetch moved the remote head past the one the previous
+ * synchronisation saw and no verified delivery arrived since then. Best effort: a failure here is
+ * logged and never fails the fetch, whose result is already stored.
+ */
+async function noteUnannouncedChange(
+  deps: FetchHandlerDeps,
+  before: GitRepository,
+  remoteHead: string | null,
+): Promise<void> {
+  const webhooks = deps.webhookRepository;
+  const previousFetchAt = before.lastSyncAt;
+  if (webhooks === undefined || previousFetchAt === null) return;
+  if (before.lastKnownRemoteHead === null || remoteHead === null || remoteHead === before.lastKnownRemoteHead) return;
+  try {
+    const webhook = await webhooks.findByProjectId(before.projectId);
+    if (webhook === null || !webhook.missedChangeSince(previousFetchAt)) return;
+    await webhooks.recordMissedDelivery(webhook.id, (deps.now ?? (() => new Date()))());
+  } catch (error) {
+    deps.logger?.warn('could not record a remote change no webhook delivery announced', {
+      projectId: before.projectId.value,
+      error: error instanceof Error ? error.name : 'unknown',
+    });
+  }
 }

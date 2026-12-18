@@ -4,7 +4,12 @@
  * One line in the connected repository view saying how remote changes reach this project: instantly,
  * through a push webhook the server registered on the provider, or periodically, by background
  * fetches — and, when it is the latter because the provider refused the webhook, what the token or
- * account would need for live updates. The permission advice comes from the provider's descriptor
+ * account would need for live updates, with the provider's own explanation when it gave one.
+ *
+ * A registered webhook is not called instant until a verified delivery has actually arrived: until
+ * then it is "waiting for its first delivery". And when a fetch found a remote change no delivery
+ * announced, it says updates arrive by periodic check — a webhook the provider cannot deliver to
+ * (a callback URL it cannot resolve or reach) would otherwise be reported as working forever. The permission advice comes from the provider's descriptor
  * (`@/lib/git/git-provider-descriptors`), so a new provider brings its own wording.
  *
  * A repository connected through guided sign-in before that sign-in asked for webhook access holds a
@@ -84,6 +89,27 @@ export const LIVE_UPDATES_PENDING_SLOW_POLL_MS = 60_000;
 /** Replaces the "setting up" wording once setup has plainly not happened in the expected time. */
 const OVERDUE_EXPLANATION = 'Instant updates are not set up yet.';
 
+/** Said while a registered webhook has not yet delivered anything. */
+const AWAITING_FIRST_DELIVERY =
+  'Webhook registered — waiting for its first delivery. Until one arrives, remote changes are checked periodically.';
+
+/** Said once a fetch found a remote change the webhook never delivered. */
+const MISSED_DELIVERY =
+  "Webhook registered, but a recent remote change arrived without its delivery, so updates arrive by periodic check. Check the webhook's recent deliveries on the provider and that it can reach this server.";
+
+/** Whether an answer may still change on its own soon, so it is worth reading again. */
+function isUnsettled(value: GitLiveUpdatesDto): boolean {
+  if (value.mode === 'polling') return value.reason === 'pending';
+  return value.delivery === 'awaiting_first';
+}
+
+/** The last delivery's time in the reader's locale, or null when there is none to show. */
+function formatDeliveryTime(lastDeliveryAt: string | null | undefined): string | null {
+  if (lastDeliveryAt === null || lastDeliveryAt === undefined) return null;
+  const at = new Date(lastDeliveryAt);
+  return Number.isNaN(at.getTime()) ? null : at.toLocaleString();
+}
+
 /**
  * Reads the project's live-update mode on mount and renders it. While the answer is not settled —
  * still `pending`, or not readable — it reads again, every {@link LIVE_UPDATES_PENDING_POLL_MS} at
@@ -108,7 +134,7 @@ export function GitLiveUpdatesIndicator({ projectId }: GitLiveUpdatesIndicatorPr
         (value) => {
           if (cancelled) return;
           setState({ kind: 'loaded', value });
-          if (value.mode === 'polling' && value.reason === 'pending') scheduleNext();
+          if (isUnsettled(value)) scheduleNext();
         },
         () => {
           if (cancelled) return;
@@ -141,12 +167,22 @@ export function GitLiveUpdatesIndicator({ projectId }: GitLiveUpdatesIndicatorPr
     return <p className="text-xs text-muted-foreground">Live update status is unavailable.</p>;
   }
 
-  const { mode, reason, provider } = state.value;
+  const { mode, reason, provider, delivery, failureDetail } = state.value;
   if (mode === 'webhook') {
+    if (delivery === 'awaiting_first' || delivery === 'missed') {
+      return (
+        <p className="flex items-center gap-1 text-xs text-muted-foreground">
+          <Timer className="h-3 w-3" aria-hidden="true" />
+          {delivery === 'awaiting_first' ? AWAITING_FIRST_DELIVERY : MISSED_DELIVERY}
+        </p>
+      );
+    }
+    const lastDelivery = formatDeliveryTime(state.value.lastDeliveryAt);
     return (
       <p className="flex items-center gap-1 text-xs text-muted-foreground">
         <Radio className="h-3 w-3" aria-hidden="true" />
         Remote changes arrive instantly through a provider webhook.
+        {lastDelivery !== null && ` Last delivery: ${lastDelivery}.`}
       </p>
     );
   }
@@ -160,6 +196,9 @@ export function GitLiveUpdatesIndicator({ projectId }: GitLiveUpdatesIndicatorPr
         <Timer className="h-3 w-3" aria-hidden="true" />
         Remote changes are checked periodically. {overdueSetup ? OVERDUE_EXPLANATION : explanation}
       </p>
+      {failureDetail !== null && failureDetail !== undefined && failureDetail !== '' && (
+        <p>The provider said: “{failureDetail}”</p>
+      )}
       {reason === 'insufficient_permission' && <p>{GIT_PROVIDER_DESCRIPTORS[provider].webhookPermissionHint}</p>}
       {offerSignIn && (
         <p>

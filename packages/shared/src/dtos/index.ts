@@ -94,6 +94,7 @@ export type {
   PullPreviewDto,
   PushPreviewDto,
   GitLiveUpdatesDto,
+  GitLiveUpdatesDelivery,
   GitLiveUpdatesReason,
   GitProviderAvailabilityReason,
   GitProviderAvailabilityDto,

@@ -12,7 +12,7 @@ export { DEFAULT_GIT_SYNC_STATUS } from './git-sync-status';
 export type { GitDriftSummary, GitDriftAnomaly } from './git-drift-summary';
 export { buildGitDriftSummary } from './git-drift-summary';
 export type { ConflictResolution } from './conflict-resolution';
-export type { RepositoryWebhookStatus, RepositoryWebhookFailureReason, LiveUpdateMode } from './repository-webhook';
+export type { RepositoryWebhookStatus, RepositoryWebhookFailureReason, LiveUpdateMode, LiveUpdateDelivery } from './repository-webhook';
 export { REPOSITORY_WEBHOOK_FAILURE_REASONS } from './repository-webhook';
 // AsciiDoc structural DTOs — cross-boundary type contracts (re-exported type-only by shared).
 export type {

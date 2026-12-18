@@ -46,6 +46,16 @@ export const REPOSITORY_WEBHOOK_FAILURE_REASONS: readonly RepositoryWebhookFailu
 ];
 
 /**
+ * Whether an active webhook's deliveries are known to reach this server:
+ * - `awaiting_first` — registered, but no verified delivery has arrived yet, so nothing proves the
+ *   provider can reach this server;
+ * - `arriving` — verified deliveries arrive, and none was found missing since the last one;
+ * - `missed` — a fetch found a remote change no delivery announced (and none has arrived since), so
+ *   the repository is in practice kept current by the periodic safety-net fetch.
+ */
+export type LiveUpdateDelivery = 'awaiting_first' | 'arriving' | 'missed';
+
+/**
  * How a connected repository's remote changes reach this server: `webhook` when the provider pushes
  * a notification on every push, `polling` when the background refresh has to ask. `reason` explains a
  * `polling` mode — `pending` while a registration is still owed — and is null for `webhook`.
@@ -55,4 +65,13 @@ export interface LiveUpdateMode {
   readonly mode: 'webhook' | 'polling';
   /** Why the repository is polled, or null when a webhook is active. */
   readonly reason: RepositoryWebhookFailureReason | 'pending' | null;
+  /** Whether a registered webhook's deliveries are known to arrive; null unless `mode` is `webhook`. */
+  readonly delivery: LiveUpdateDelivery | null;
+  /**
+   * The provider's own words for why it refused the last registration, already stripped of control
+   * characters and credentials; null when it gave none or the webhook did not fail.
+   */
+  readonly failureDetail: string | null;
+  /** When a verified delivery last arrived, or null if none has. */
+  readonly lastDeliveryAt: Date | null;
 }

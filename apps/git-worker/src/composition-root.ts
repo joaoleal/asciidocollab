@@ -439,6 +439,7 @@ export async function compositionRoot(options: CompositionRootOptions = {}) {
       verifyIntervalMs: config.get('webhookVerifyIntervalMs'),
     }),
     credentialSource: orNoCredential(renewingCredentials),
+    logger,
   });
   // The scheduler's sweep keeps webhooks registered; a new connection settles its own at once, so the
   // settings page never claims to be setting up updates this server does not offer.
@@ -556,6 +557,7 @@ export async function compositionRoot(options: CompositionRootOptions = {}) {
       commandRunner: gitCommandRunner,
       credentialSource: renewingCredentials,
       logger: useCaseLogger,
+      webhookRepository: repositoryWebhookRepository,
     }),
   };
 

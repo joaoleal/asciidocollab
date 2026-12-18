@@ -5,6 +5,7 @@ import {
   LIVE_UPDATES_PENDING_POLL_MS,
   LIVE_UPDATES_PENDING_SLOW_POLL_MS,
 } from '@/components/git/git-live-updates-indicator';
+import type { GitLiveUpdatesDto } from '@asciidocollab/shared';
 import { ApiError } from '@/lib/api/transport';
 import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
 
@@ -19,6 +20,18 @@ jest.mock('@/lib/api/git', () => ({
 
 const PROJECT_ID = 'proj-1';
 
+/** A complete answer: deliveries arriving for a webhook, nothing more for polling, unless overridden. */
+function liveUpdates(
+  answer: Pick<GitLiveUpdatesDto, 'mode' | 'reason' | 'provider'> & Partial<GitLiveUpdatesDto>,
+): GitLiveUpdatesDto {
+  return {
+    delivery: answer.mode === 'webhook' ? 'arriving' : null,
+    failureDetail: null,
+    lastDeliveryAt: null,
+    ...answer,
+  };
+}
+
 beforeEach(() => {
   mockGetGitLiveUpdates.mockReset();
   mockGetOAuthProviders.mockReset();
@@ -29,7 +42,7 @@ const RECONNECT_HINT = /reconnect with gitlab sign-in/i;
 
 describe('GitLiveUpdatesIndicator', () => {
   it('says changes arrive instantly when the provider webhook is registered', async () => {
-    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'webhook', reason: null, provider: 'github' });
+    mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'webhook', reason: null, provider: 'github' }));
 
     render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
 
@@ -37,8 +50,52 @@ describe('GitLiveUpdatesIndicator', () => {
     expect(mockGetGitLiveUpdates).toHaveBeenCalledWith(PROJECT_ID);
   });
 
+  it('names when the last delivery arrived', async () => {
+    const lastDeliveryAt = '2026-12-01T10:00:00.000Z';
+    mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'webhook', reason: null, provider: 'github', lastDeliveryAt }));
+
+    render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
+
+    const expected = `Last delivery: ${new Date(lastDeliveryAt).toLocaleString()}.`;
+    expect(await screen.findByText((_content, element) => element?.tagName === 'P' && (element.textContent ?? '').endsWith(expected))).toBeInTheDocument();
+  });
+
+  it('does not call a registered webhook instant until its first delivery arrives', async () => {
+    mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'webhook', reason: null, provider: 'bitbucket', delivery: 'awaiting_first' }));
+
+    render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
+
+    expect(await screen.findByText(/webhook registered — waiting for its first delivery/i)).toBeInTheDocument();
+    expect(screen.queryByText(/arrive instantly/i)).not.toBeInTheDocument();
+  });
+
+  it('says updates arrive by periodic check once a remote change came without its delivery', async () => {
+    mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'webhook', reason: null, provider: 'bitbucket', delivery: 'missed' }));
+
+    render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
+
+    expect(await screen.findByText(/without its delivery, so updates arrive by periodic check/i)).toBeInTheDocument();
+    expect(screen.queryByText(/arrive instantly/i)).not.toBeInTheDocument();
+  });
+
+  it("shows the provider's own explanation of a refused registration", async () => {
+    mockGetGitLiveUpdates.mockResolvedValue(
+      liveUpdates({
+        mode: 'polling',
+        reason: 'provider_rejected',
+        provider: 'bitbucket',
+        failureDetail: 'Not an allowed webhook destination: URL resolution failed',
+      }),
+    );
+
+    render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
+
+    expect(await screen.findByText(/rejected the webhook registration/i)).toBeInTheDocument();
+    expect(screen.getByText('The provider said: “Not an allowed webhook destination: URL resolution failed”')).toBeInTheDocument();
+  });
+
   it('explains which permission is missing, in the provider’s own terms, when registration was refused', async () => {
-    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'polling', reason: 'insufficient_permission', provider: 'gitlab' });
+    mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'polling', reason: 'insufficient_permission', provider: 'gitlab' }));
 
     render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
 
@@ -47,7 +104,7 @@ describe('GitLiveUpdatesIndicator', () => {
   });
 
   it('suggests reconnecting through sign-in when the server offers it for the provider, since older sign-ins did not grant webhook access', async () => {
-    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'polling', reason: 'insufficient_permission', provider: 'gitlab' });
+    mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'polling', reason: 'insufficient_permission', provider: 'gitlab' }));
     mockGetOAuthProviders.mockResolvedValue({ providers: ['github', 'gitlab'] });
 
     render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
@@ -57,7 +114,7 @@ describe('GitLiveUpdatesIndicator', () => {
   });
 
   it('does not suggest sign-in when this server has no guided sign-in for the provider', async () => {
-    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'polling', reason: 'insufficient_permission', provider: 'gitlab' });
+    mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'polling', reason: 'insufficient_permission', provider: 'gitlab' }));
     mockGetOAuthProviders.mockResolvedValue({ providers: ['github'] });
 
     render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
@@ -72,7 +129,7 @@ describe('GitLiveUpdatesIndicator', () => {
     ['answers with an error', () => mockGetOAuthProviders.mockRejectedValue(new ApiError(500, 'INTERNAL_ERROR', 'An unexpected error occurred'))],
     ['fails on the network', () => mockGetOAuthProviders.mockRejectedValue(new TypeError('Failed to fetch'))],
   ])('still explains the refusal, without the sign-in suggestion, when the sign-in availability read %s', async (_label, arrange) => {
-    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'polling', reason: 'insufficient_permission', provider: 'gitlab' });
+    mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'polling', reason: 'insufficient_permission', provider: 'gitlab' }));
     arrange();
 
     render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
@@ -84,7 +141,7 @@ describe('GitLiveUpdatesIndicator', () => {
   });
 
   it('does not suggest sign-in for a reason a new permission would not fix', async () => {
-    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'polling', reason: 'provider_unreachable', provider: 'gitlab' });
+    mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'polling', reason: 'provider_unreachable', provider: 'gitlab' }));
     mockGetOAuthProviders.mockResolvedValue({ providers: ['gitlab'] });
 
     render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
@@ -95,7 +152,7 @@ describe('GitLiveUpdatesIndicator', () => {
   });
 
   it('says setup is still in progress while registration is pending', async () => {
-    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'polling', reason: 'pending', provider: 'github' });
+    mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'polling', reason: 'pending', provider: 'github' }));
 
     render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
 
@@ -104,7 +161,7 @@ describe('GitLiveUpdatesIndicator', () => {
   });
 
   it('says the server has webhooks turned off rather than blaming the token', async () => {
-    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'polling', reason: 'webhooks_disabled', provider: 'github' });
+    mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'polling', reason: 'webhooks_disabled', provider: 'github' }));
 
     render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
 
@@ -113,7 +170,7 @@ describe('GitLiveUpdatesIndicator', () => {
   });
 
   it('says the webhook was deleted on the provider and is being set up again, without blaming the token', async () => {
-    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'polling', reason: 'hook_missing', provider: 'github' });
+    mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'polling', reason: 'hook_missing', provider: 'github' }));
 
     render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
 
@@ -122,7 +179,7 @@ describe('GitLiveUpdatesIndicator', () => {
   });
 
   it('says why no webhook was added to a repository with too many to check', async () => {
-    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'polling', reason: 'too_many_hooks', provider: 'github' });
+    mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'polling', reason: 'too_many_hooks', provider: 'github' }));
 
     render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
 
@@ -162,8 +219,8 @@ describe('GitLiveUpdatesIndicator while registration is pending', () => {
 
   it('reads again shortly after a "pending" answer and shows the settled reason without a reload', async () => {
     mockGetGitLiveUpdates
-      .mockResolvedValueOnce({ mode: 'polling', reason: 'pending', provider: 'github' })
-      .mockResolvedValue({ mode: 'polling', reason: 'webhooks_disabled', provider: 'github' });
+      .mockResolvedValueOnce(liveUpdates({ mode: 'polling', reason: 'pending', provider: 'github' }))
+      .mockResolvedValue(liveUpdates({ mode: 'polling', reason: 'webhooks_disabled', provider: 'github' }));
 
     render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
     expect(await screen.findByText(/setting up instant updates/i)).toBeInTheDocument();
@@ -181,11 +238,26 @@ describe('GitLiveUpdatesIndicator while registration is pending', () => {
     expect(mockGetGitLiveUpdates).toHaveBeenCalledTimes(reads);
   });
 
+  it('reads again while a registered webhook waits for its first delivery, and says instant once one arrived', async () => {
+    mockGetGitLiveUpdates
+      .mockResolvedValueOnce(liveUpdates({ mode: 'webhook', reason: null, provider: 'github', delivery: 'awaiting_first' }))
+      .mockResolvedValue(liveUpdates({ mode: 'webhook', reason: null, provider: 'github', delivery: 'arriving' }));
+
+    render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
+    expect(await screen.findByText(/waiting for its first delivery/i)).toBeInTheDocument();
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(LIVE_UPDATES_PENDING_POLL_MS);
+    });
+
+    expect(screen.getByText(/arrive instantly/i)).toBeInTheDocument();
+  });
+
   it('keeps the last answer through a failed re-read', async () => {
     mockGetGitLiveUpdates
-      .mockResolvedValueOnce({ mode: 'polling', reason: 'pending', provider: 'github' })
+      .mockResolvedValueOnce(liveUpdates({ mode: 'polling', reason: 'pending', provider: 'github' }))
       .mockRejectedValueOnce(new TypeError('Failed to fetch'))
-      .mockResolvedValue({ mode: 'webhook', reason: null, provider: 'github' });
+      .mockResolvedValue(liveUpdates({ mode: 'webhook', reason: null, provider: 'github' }));
 
     render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
     expect(await screen.findByText(/setting up instant updates/i)).toBeInTheDocument();
@@ -202,7 +274,7 @@ describe('GitLiveUpdatesIndicator while registration is pending', () => {
   });
 
   it('stops claiming to set anything up once that is overdue, and still settles later without a reload', async () => {
-    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'polling', reason: 'pending', provider: 'github' });
+    mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'polling', reason: 'pending', provider: 'github' }));
 
     render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
     expect(await screen.findByText(/setting up instant updates/i)).toBeInTheDocument();
@@ -221,7 +293,7 @@ describe('GitLiveUpdatesIndicator while registration is pending', () => {
     expect(mockGetGitLiveUpdates.mock.calls.length - reads).toBeLessThanOrEqual(10);
 
     // …but never gives up, so a late answer still replaces the line.
-    mockGetGitLiveUpdates.mockResolvedValue({ mode: 'polling', reason: 'webhooks_disabled', provider: 'github' });
+    mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'polling', reason: 'webhooks_disabled', provider: 'github' }));
     await act(async () => {
       await jest.advanceTimersByTimeAsync(LIVE_UPDATES_PENDING_SLOW_POLL_MS);
     });
@@ -231,7 +303,7 @@ describe('GitLiveUpdatesIndicator while registration is pending', () => {
   it('recovers from a failed first read on its own', async () => {
     mockGetGitLiveUpdates
       .mockRejectedValueOnce(new ApiError(500, 'INTERNAL_ERROR', 'An unexpected error occurred'))
-      .mockResolvedValue({ mode: 'polling', reason: 'webhooks_disabled', provider: 'github' });
+      .mockResolvedValue(liveUpdates({ mode: 'polling', reason: 'webhooks_disabled', provider: 'github' }));
 
     render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} />);
     expect(await screen.findByText(/live update status is unavailable/i)).toBeInTheDocument();

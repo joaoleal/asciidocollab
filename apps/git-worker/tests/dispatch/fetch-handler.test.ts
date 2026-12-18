@@ -11,6 +11,8 @@ import {
   ProjectId,
   RemoteHostNotAllowedError,
   RepositoryUnreachableError,
+  RepositoryWebhook,
+  RepositoryWebhookId,
   UserId,
 } from '@asciidocollab/domain';
 import {
@@ -22,6 +24,7 @@ import {
 import { InMemoryGitRepositoryRepository } from '../helpers/in-memory-git-repository-repository.js';
 import { InMemoryGitCommandRunner } from '../helpers/in-memory-git-command-runner.js';
 import { FakePushCredentialSource } from '../helpers/fake-push-credential-source.js';
+import { InMemoryRepositoryWebhookRepository } from '../helpers/in-memory-repository-webhook-repository.js';
 
 const ACTOR_ID = UserId.create('550e8400-e29b-41d4-a716-446655440001');
 const REMOTE_URL = 'https://github.com/example/handbook.git';
@@ -301,5 +304,84 @@ describe('createFetchHandler', () => {
       expect(warning.message).not.toContain(TOKEN);
       expect(JSON.stringify(warning.meta ?? {})).not.toContain(TOKEN);
     }
+  });
+});
+
+describe('a remote change no webhook delivery announced', () => {
+  const previousFetchAt = new Date('2026-12-01T10:00:00.000Z');
+  const fetchedAt = new Date('2026-12-01T10:30:00.000Z');
+  const previousHead = 'previous-remote-head-commit-hash';
+
+  async function scenario(options: { remoteHead: string; delivery: Date | null; active?: boolean; lastSyncAt?: Date | null }) {
+    const projectId = ProjectId.create(randomUUID());
+    const repositoryId = GitRepositoryId.create(randomUUID());
+    const gitRepositoryRepository = new InMemoryGitRepositoryRepository();
+    await gitRepositoryRepository.save(
+      new GitRepository(
+        repositoryId,
+        projectId,
+        GitProvider.create('github'),
+        REMOTE_URL,
+        projectId.value,
+        CURRENT_BRANCH,
+        'UP_TO_DATE',
+        'main',
+        previousHead,
+        options.lastSyncAt === undefined ? previousFetchAt : options.lastSyncAt,
+        new Date('2024-01-01T00:00:00.000Z'),
+        ACTOR_ID,
+      ),
+    );
+    const commandRunner = new InMemoryGitCommandRunner();
+    commandRunner.seedFetch(projectId, { remoteHead: options.remoteHead });
+    commandRunner.seedBehindAhead(projectId, { behind: 1, ahead: 0 });
+    const credentialSource = new FakePushCredentialSource();
+    credentialSource.seed(projectId, TOKEN);
+    const webhooks = new InMemoryRepositoryWebhookRepository();
+    const pending = RepositoryWebhook.pending(RepositoryWebhookId.create(randomUUID()), projectId, repositoryId, GitProvider.create('github'));
+    let webhook = options.active === false ? pending : pending.activated('7', new Date('2026-11-01T00:00:00.000Z'));
+    if (options.delivery !== null) webhook = webhook.withDelivery(options.delivery, true);
+    await webhooks.save(webhook);
+    const handler = createFetchHandler({
+      gitRepositoryRepository,
+      commandRunner,
+      credentialSource,
+      webhookRepository: webhooks,
+      now: () => fetchedAt,
+    });
+
+    const outcome = await handler(buildFetchOperation(projectId));
+    return { outcome, stored: await webhooks.findByProjectId(projectId) };
+  }
+
+  test('is recorded when the head moved and no delivery arrived since the previous fetch', async () => {
+    const { outcome, stored } = await scenario({ remoteHead: REMOTE_HEAD, delivery: new Date('2026-12-01T09:00:00.000Z') });
+    expect(outcome).toEqual({ kind: 'succeeded' });
+    expect(stored?.missedDeliveryAt).toEqual(fetchedAt);
+  });
+
+  test('is recorded for a webhook that never delivered at all', async () => {
+    const { stored } = await scenario({ remoteHead: REMOTE_HEAD, delivery: null });
+    expect(stored?.missedDeliveryAt).toEqual(fetchedAt);
+  });
+
+  test('is not recorded when a delivery announced the change', async () => {
+    const { stored } = await scenario({ remoteHead: REMOTE_HEAD, delivery: new Date('2026-12-01T10:20:00.000Z') });
+    expect(stored?.missedDeliveryAt).toBeNull();
+  });
+
+  test('is not recorded when the head did not move', async () => {
+    const { stored } = await scenario({ remoteHead: previousHead, delivery: null });
+    expect(stored?.missedDeliveryAt).toBeNull();
+  });
+
+  test('is not recorded for a webhook that is not registered', async () => {
+    const { stored } = await scenario({ remoteHead: REMOTE_HEAD, delivery: null, active: false });
+    expect(stored?.missedDeliveryAt).toBeNull();
+  });
+
+  test('is not recorded on the first fetch, which has nothing to compare with', async () => {
+    const { stored } = await scenario({ remoteHead: REMOTE_HEAD, delivery: null, lastSyncAt: null });
+    expect(stored?.missedDeliveryAt).toBeNull();
   });
 });

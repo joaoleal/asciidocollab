@@ -3,6 +3,7 @@ import { ProjectId } from '../value-objects/ids/project-id';
 import { GitRepositoryId } from '../value-objects/ids/git-repository-id';
 import { GitProvider } from '../value-objects/project/git-provider';
 import type {
+  LiveUpdateDelivery,
   LiveUpdateMode,
   RepositoryWebhookFailureReason,
   RepositoryWebhookStatus,
@@ -16,6 +17,13 @@ const REASONS_DECIDED_BEFORE_ANY_PROVIDER_CALL: ReadonlySet<RepositoryWebhookFai
 ]);
 
 /**
+ * How long a delivery may trail the fetch that saw its change before the webhook is reported as
+ * missing deliveries, in ms. A provider sends within seconds of a push, so a fetch that raced a
+ * fresh push is answered by its delivery long before this.
+ */
+export const MISSED_DELIVERY_GRACE_MS = 120_000;
+
+/**
  * The push webhook a connected repository's provider calls on every push, so the server fetches the
  * remote when something changed instead of polling it every few seconds. At most one per repository.
  *
@@ -25,6 +33,7 @@ const REASONS_DECIDED_BEFORE_ANY_PROVIDER_CALL: ReadonlySet<RepositoryWebhookFai
  *
  * @invariant An `ACTIVE` webhook carries the provider's hook id and no failure reason.
  * @invariant A `FAILED` webhook carries a failure reason.
+ * @invariant Only a `FAILED` webhook carries a failure detail.
  */
 export class RepositoryWebhook {
   /**
@@ -53,12 +62,23 @@ export class RepositoryWebhook {
     public readonly refreshRequestedAt: Date | null = null,
     /** When the provider last confirmed an active hook still exists, or null if never checked. */
     public readonly lastVerifiedAt: Date | null = null,
+    /** The provider's own sanitised explanation of the last failed registration, or null. */
+    public readonly failureDetail: string | null = null,
+    /**
+     * When a fetch last found a remote change no delivery had announced, or null. It no longer counts
+     * once a delivery arrives after it, or a registration is attempted after it — so only the
+     * dedicated repository write ever sets it, and no registration save has to clear it.
+     */
+    public readonly missedDeliveryAt: Date | null = null,
   ) {
     if (status === 'ACTIVE' && (providerHookId === null || failureReason !== null)) {
       throw new Error('An active repository webhook needs a provider hook id and no failure reason');
     }
     if (status === 'FAILED' && failureReason === null) {
       throw new Error('A failed repository webhook needs a failure reason');
+    }
+    if (status !== 'FAILED' && failureDetail !== null) {
+      throw new Error('Only a failed repository webhook carries a failure detail');
     }
   }
 
@@ -86,16 +106,29 @@ export class RepositoryWebhook {
    * @returns This webhook, registered.
    */
   activated(providerHookId: string, at: Date): RepositoryWebhook {
-    return this.with({ status: 'ACTIVE', providerHookId, failureReason: null, lastAttemptAt: at });
+    return this.with({
+      status: 'ACTIVE',
+      providerHookId,
+      failureReason: null,
+      failureDetail: null,
+      lastAttemptAt: at,
+    });
   }
 
   /**
    * @param reason - Why the registration did not happen.
    * @param at - When it was attempted.
+   * @param detail - The provider's sanitised explanation, when it gave one.
    * @returns This webhook, failed — the repository stays on polling until a retry succeeds.
    */
-  failed(reason: RepositoryWebhookFailureReason, at: Date): RepositoryWebhook {
-    return this.with({ status: 'FAILED', providerHookId: null, failureReason: reason, lastAttemptAt: at });
+  failed(reason: RepositoryWebhookFailureReason, at: Date, detail: string | null = null): RepositoryWebhook {
+    return this.with({
+      status: 'FAILED',
+      providerHookId: null,
+      failureReason: reason,
+      failureDetail: detail,
+      lastAttemptAt: at,
+    });
   }
 
   /**
@@ -114,7 +147,7 @@ export class RepositoryWebhook {
    */
   rearmed(): RepositoryWebhook {
     if (this.status === 'ACTIVE') return this;
-    return this.with({ status: 'PENDING', providerHookId: null, failureReason: null, lastAttemptAt: null });
+    return this.with({ status: 'PENDING', providerHookId: null, failureReason: null, failureDetail: null, lastAttemptAt: null });
   }
 
   /**
@@ -124,6 +157,16 @@ export class RepositoryWebhook {
    */
   withDelivery(at: Date, refreshRequested: boolean): RepositoryWebhook {
     return this.with({ lastDeliveryAt: at, refreshRequestedAt: refreshRequested ? at : this.refreshRequestedAt });
+  }
+
+  /**
+   * @param seenAt - When a fetch found a remote change no delivery had announced.
+   * @returns This webhook with the missed delivery recorded; any webhook but an active one is
+   *   returned unchanged, since nothing was expected of it.
+   */
+  withMissedDelivery(seenAt: Date): RepositoryWebhook {
+    if (this.status !== 'ACTIVE') return this;
+    return this.with({ missedDeliveryAt: seenAt });
   }
 
   /**
@@ -180,21 +223,57 @@ export class RepositoryWebhook {
     return lastFetchEnqueuedAt === null || this.refreshRequestedAt.getTime() > lastFetchEnqueuedAt.getTime();
   }
 
-  /** @returns How this repository's remote changes reach the server, and why when it is polled. */
-  get liveUpdateMode(): LiveUpdateMode {
-    if (this.status === 'ACTIVE') return { mode: 'webhook', reason: null };
-    if (this.status === 'PENDING') return { mode: 'polling', reason: 'pending' };
-    return { mode: 'polling', reason: this.failureReason };
+  /**
+   * Whether a remote change a fetch just found should have been announced by a delivery that never
+   * came: the webhook is active, and no verified delivery has arrived since the fetch before it.
+   *
+   * @param previousFetchAt - When the repository's previous successful fetch ran; the change
+   *   happened after it.
+   * @returns True when the change went unannounced.
+   */
+  missedChangeSince(previousFetchAt: Date): boolean {
+    if (this.status !== 'ACTIVE') return false;
+    return this.lastDeliveryAt === null || this.lastDeliveryAt.getTime() < previousFetchAt.getTime();
+  }
+
+  /**
+   * How this repository's remote changes reach the server, why when it is polled, and whether an
+   * active webhook's deliveries are known to arrive.
+   *
+   * @param now - The current time: a missed delivery counts only once
+   *   {@link MISSED_DELIVERY_GRACE_MS} has passed without a delivery catching up.
+   * @returns Webhook or polling, the polling reason and provider explanation, and the delivery state.
+   */
+  liveUpdateModeAt(now: Date): LiveUpdateMode {
+    const lastDeliveryAt = this.lastDeliveryAt;
+    if (this.status === 'ACTIVE') {
+      return { mode: 'webhook', reason: null, delivery: this.deliveryAt(now), failureDetail: null, lastDeliveryAt };
+    }
+    const reason = this.status === 'PENDING' ? 'pending' : this.failureReason;
+    return { mode: 'polling', reason, delivery: null, failureDetail: this.failureDetail, lastDeliveryAt };
+  }
+
+  private deliveryAt(now: Date): LiveUpdateDelivery {
+    const missedAt = this.missedDeliveryAt;
+    if (missedAt !== null) {
+      const caughtUp =
+        (this.lastDeliveryAt !== null && this.lastDeliveryAt.getTime() >= missedAt.getTime()) ||
+        (this.lastAttemptAt !== null && this.lastAttemptAt.getTime() >= missedAt.getTime());
+      if (!caughtUp && now.getTime() - missedAt.getTime() >= MISSED_DELIVERY_GRACE_MS) return 'missed';
+    }
+    return this.lastDeliveryAt === null ? 'awaiting_first' : 'arriving';
   }
 
   private with(changes: {
     status?: RepositoryWebhookStatus;
     providerHookId?: string | null;
     failureReason?: RepositoryWebhookFailureReason | null;
+    failureDetail?: string | null;
     lastAttemptAt?: Date | null;
     lastDeliveryAt?: Date | null;
     refreshRequestedAt?: Date | null;
     lastVerifiedAt?: Date | null;
+    missedDeliveryAt?: Date | null;
   }): RepositoryWebhook {
     return new RepositoryWebhook(
       this.id,
@@ -208,6 +287,8 @@ export class RepositoryWebhook {
       changes.lastDeliveryAt === undefined ? this.lastDeliveryAt : changes.lastDeliveryAt,
       changes.refreshRequestedAt === undefined ? this.refreshRequestedAt : changes.refreshRequestedAt,
       changes.lastVerifiedAt === undefined ? this.lastVerifiedAt : changes.lastVerifiedAt,
+      changes.failureDetail === undefined ? this.failureDetail : changes.failureDetail,
+      changes.missedDeliveryAt === undefined ? this.missedDeliveryAt : changes.missedDeliveryAt,
     );
   }
 }

@@ -58,6 +58,17 @@ export interface RepositoryWebhookRepository {
   recordDelivery(id: RepositoryWebhookId, receivedAt: Date, refreshRequested: boolean): Promise<void>;
 
   /**
+   * Records that a fetch found a remote change no delivery announced, without rewriting the rest of
+   * the record (a registration or a delivery may be writing it at the same moment). Only an `ACTIVE`
+   * webhook is marked: any other is not expected to deliver.
+   *
+   * @param id - The webhook the change should have come through.
+   * @param seenAt - When the fetch saw the change.
+   * @returns Resolves once recorded; a webhook deleted or no longer active meanwhile is left as is.
+   */
+  recordMissedDelivery(id: RepositoryWebhookId, seenAt: Date): Promise<void>;
+
+  /**
    * Takes the right to call the provider for this webhook, across every process: a registration
    * or a verification runs only while holding it, so two workers (or two sweeps) never create two
    * hooks for one repository. Creates the record (as given) when there is none yet — a concurrent

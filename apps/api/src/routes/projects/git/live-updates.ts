@@ -10,7 +10,10 @@ import { sendGitErrorResponse } from '../../../lib/git-error-response';
  * Registers `GET /api/projects/:projectId/git/live-updates` — how remote changes currently reach the
  * project: by provider webhook (`mode: 'webhook'`, a push lands within seconds and background
  * fetching drops to an infrequent safety net) or by background polling (`mode: 'polling'`, with the
- * `reason` webhooks are not in use — still pending, or refused by the provider for a stated cause).
+ * `reason` webhooks are not in use — still pending, or refused by the provider for a stated cause,
+ * with the provider's own sanitised words when it gave any). A registered webhook also says whether
+ * its deliveries are known to arrive: none yet, arriving, or found missing by a fetch that saw a
+ * remote change no delivery announced.
  *
  * A cheap read of stored state: registration itself happens in the git-worker, the only process
  * allowed to call a provider's API. Any project member (viewer tier and up) may read it; the route
@@ -52,13 +55,20 @@ export async function gitLiveUpdatesRoutes(app: FastifyInstance): Promise<void> 
         return sendGitErrorResponse(reply, result.error.name);
       }
 
-      const { mode, reason, provider } = result.value;
+      const { mode, reason, delivery, failureDetail, lastDeliveryAt, provider } = result.value;
       const wireProvider: GitProvider | undefined = isGitProvider(provider) ? provider : undefined;
       if (wireProvider === undefined) {
         // A stored provider the wire contract does not know would be a schema drift, not a user error.
         throw new TypeError('Stored git provider is not a known wire provider');
       }
-      const dto: GitLiveUpdatesDto = { mode, reason, provider: wireProvider };
+      const dto: GitLiveUpdatesDto = {
+        mode,
+        reason,
+        delivery,
+        failureDetail,
+        lastDeliveryAt: lastDeliveryAt === null ? null : lastDeliveryAt.toISOString(),
+        provider: wireProvider,
+      };
       return reply.status(200).send(dto);
     },
   );

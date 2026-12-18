@@ -3,6 +3,7 @@ import type {
   WebhookDeregistrationOutcome,
   WebhookLookupOutcome,
   WebhookProviderCredential,
+  WebhookProviderFailure,
   WebhookRegistrationOutcome,
   WebhookVerificationOutcome,
 } from '@asciidocollab/domain';
@@ -12,6 +13,7 @@ import {
   type ProviderApiRequest,
   type ProviderApiResponse,
 } from './provider-api-client.js';
+import { providerRefusalDetail } from './provider-refusal-detail.js';
 
 /**
  * The most listing pages a lookup reads (at 100 hooks a page, 2,000 hooks). A repository with more is
@@ -190,7 +192,7 @@ export function createProviderWebhookRegistrar(api: ProviderWebhookApi, client: 
       const { response } = located;
       if (response.kind === 'failed') return { ok: false, reason: response.reason };
       if (response.status < 200 || response.status >= 300) {
-        return { ok: false, reason: failureReasonForStatus(response.status) };
+        return refusedBy(response.status, response.body, [request.credential.token, request.secret]);
       }
       const providerHookId = api.hookIdFrom(response.body);
       return providerHookId === null ? { ok: false, reason: 'provider_rejected' } : { ok: true, providerHookId };
@@ -205,7 +207,7 @@ export function createProviderWebhookRegistrar(api: ProviderWebhookApi, client: 
       if (response.kind === 'failed') return { ok: false, reason: response.reason };
       // A hook the provider no longer has is exactly the outcome deregistration wants.
       if ((response.status >= 200 && response.status < 300) || response.status === 404) return { ok: true };
-      return { ok: false, reason: failureReasonForStatus(response.status) };
+      return refusedBy(response.status, response.body, [request.credential.token]);
     },
 
     async findHooks(request): Promise<WebhookLookupOutcome> {
@@ -220,7 +222,9 @@ export function createProviderWebhookRegistrar(api: ProviderWebhookApi, client: 
       for (let page = 0; page < MAX_HOOK_LISTING_PAGES; page += 1) {
         if (page > 0) response = await send({ method: 'GET', url }, request.remoteUrl, request.credential);
         if (response.kind === 'failed') return { ok: false, reason: response.reason };
-        if (response.status < 200 || response.status >= 300) return { ok: false, reason: failureReasonForStatus(response.status) };
+        if (response.status < 200 || response.status >= 300) {
+          return refusedBy(response.status, response.body, [request.credential.token]);
+        }
         const hooks = api.listedHooks(response.body);
         // An answer that is not a listing must not read as "no hooks": that would create a duplicate.
         if (hooks === null) return { ok: false, reason: 'provider_rejected' };
@@ -246,9 +250,19 @@ export function createProviderWebhookRegistrar(api: ProviderWebhookApi, client: 
       // GitHub and GitLab also answer 404 to a token that lost admin rights. Reading that as "gone"
       // is safe: the re-registration that follows lists the hooks first and adopts the one still there.
       if (response.status === 404) return { ok: true, exists: false };
-      return { ok: false, reason: failureReasonForStatus(response.status) };
+      return refusedBy(response.status, response.body, [request.credential.token]);
     },
   };
+}
+
+/**
+ * A provider's refusal: the reason its status means, with the explanation its answer gave, if any —
+ * already stripped of the credential and secret the call carried.
+ */
+function refusedBy(status: number, body: unknown, secrets: readonly string[]): WebhookProviderFailure {
+  const detail = providerRefusalDetail(body, secrets);
+  const reason = failureReasonForStatus(status);
+  return detail === undefined ? { ok: false, reason } : { ok: false, reason, detail };
 }
 
 /** Whether `candidate` is an absolute URL on exactly `reference`'s scheme, host and port. */

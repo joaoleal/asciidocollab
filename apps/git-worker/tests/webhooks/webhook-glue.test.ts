@@ -52,6 +52,14 @@ class RecordingRegistrar implements RepositoryWebhookRegistrar {
   }
 }
 
+/** Refuses every registration the way Bitbucket refuses a callback URL it cannot resolve. */
+class RefusingRegistrar extends RecordingRegistrar {
+  override async register(request: WebhookRegistrationRequest): Promise<WebhookRegistrationOutcome> {
+    this.registrations.push(request);
+    return { ok: false, reason: 'provider_rejected', detail: 'Not an allowed webhook destination: URL resolution failed' };
+  }
+}
+
 function credentialSource(credential: { token: string; accountUsername: string | null; serverUrl: string | null } | null) {
   const calls: string[] = [];
   return {
@@ -83,6 +91,39 @@ describe('webhook reconciler', () => {
     expect(registrar.registrations[0].credential).toEqual({ token: 'tok', accountUsername: null, serverUrl: null });
     const recorded = await webhooks.findByProjectId(PROJECT_ID);
     expect(recorded?.status).toBe('ACTIVE');
+  });
+
+  it("logs a failed registration with the provider's explanation, and nothing when none was attempted", async () => {
+    const refusing = new RefusingRegistrar();
+    const warnings: Array<{ object: object; message: string }> = [];
+    let clock = AT;
+    const reconciler = createWebhookReconciler({
+      ensure: new EnsureRepositoryWebhookUseCase(
+        new InMemoryRepositoryWebhookRepository(),
+        { forProvider: () => refusing },
+        { callbackUrlFor: () => 'https://x.example/hook', retryIntervalMs: 60_000 },
+      ),
+      credentialSource: credentialSource({ token: 'tok', accountUsername: null, serverUrl: null }),
+      now: () => clock,
+      logger: { warn: (object, message) => warnings.push({ object, message }) },
+    });
+
+    await reconciler.reconcile(REPOSITORY);
+    clock = new Date(AT.getTime() + 1000);
+    await reconciler.reconcile(REPOSITORY);
+
+    expect(warnings).toEqual([
+      {
+        object: {
+          projectId: PROJECT_ID.value,
+          provider: 'gitlab',
+          reason: 'provider_rejected',
+          providerDetail: 'Not an allowed webhook destination: URL resolution failed',
+        },
+        message: expect.stringMatching(/webhook registration failed/),
+      },
+    ]);
+    expect(JSON.stringify(warnings)).not.toContain('tok');
   });
 
   it('hands a Data Center registrar the server the connection named', async () => {

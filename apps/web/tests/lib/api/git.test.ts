@@ -265,7 +265,7 @@ describe('commitChanges', () => {
 
 describe('getGitLiveUpdates', () => {
   test('GETs the project-scoped live-updates endpoint', async () => {
-    const body = { mode: 'polling', reason: 'insufficient_permission', provider: 'github' };
+    const body = { mode: 'polling', reason: 'insufficient_permission', delivery: null, failureDetail: null, lastDeliveryAt: null, provider: 'github' };
     okOnce(body);
 
     const result = await getGitLiveUpdates('proj1');

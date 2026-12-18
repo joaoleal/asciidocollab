@@ -669,6 +669,26 @@ What the repository settings show while a repository polls:
 | Instant updates are not available for this remote. | The remote URL has a shape the provider's hook API can not be derived from |
 | The repository has too many webhooks to check for an existing one, so none was added. | Remove unused hooks on the provider |
 
+When the provider explained a refusal in its answer, the settings add a line with the provider's
+own words, for example `The provider said: “Not an allowed webhook destination: URL resolution
+failed”` (Bitbucket could not resolve `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL`'s host). The
+worker logs the same text as `providerDetail`, with the project and the reason, on every failed
+attempt. Before it is stored or logged, control characters are removed, the token and the webhook
+secret are replaced with `[redacted]`, and the text is cut to 300 characters.
+
+A registered webhook is not taken on trust. The settings show:
+
+| Shown | When |
+|---|---|
+| Webhook registered — waiting for its first delivery. Until one arrives, remote changes are checked periodically. | The provider accepted the webhook, but no verified delivery has arrived yet |
+| Remote changes arrive instantly through a provider webhook. Last delivery: <time>. | Verified deliveries arrive. The worker records the time of each one |
+| Webhook registered, but a recent remote change arrived without its delivery, so updates arrive by periodic check. | A fetch found the remote branch moved, no verified delivery had arrived since the fetch before it, and none arrived in the two minutes after. The next delivery or registration clears it |
+
+If the "waiting" or "without its delivery" line persists, look at the hook's recent deliveries on
+the provider. The usual causes are a public base URL the provider cannot resolve or reach, a proxy
+in front of the API that does not forward `/api/git/webhooks/`, and a TLS certificate the provider
+does not trust.
+
 Registration is single-flight per repository across worker processes (a short claim on the
 webhook row), and before creating a hook the worker lists the repository's hooks and adopts one
 already pointing at this repository's callback URL, deleting any duplicates, so a crash between

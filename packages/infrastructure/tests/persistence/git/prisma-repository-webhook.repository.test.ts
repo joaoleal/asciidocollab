@@ -68,6 +68,40 @@ describe('PrismaRepositoryWebhookRepository (database)', () => {
     expect(row?.encryptedSecret).not.toBe('secret');
   });
 
+  it("keeps the provider's explanation of a failed registration, and drops it once registered", async () => {
+    const repository = await connectedRepository();
+    const id = RepositoryWebhookId.create('550e8400-e29b-41d4-a716-446655440010');
+    const pending = RepositoryWebhook.pending(id, repository.projectId, repository.id, repository.provider);
+    await webhooks.save(pending.failed('provider_rejected', AT, 'Not an allowed webhook destination: URL resolution failed'), 'secret');
+
+    const read1 = await webhooks.findById(id);
+    expect(read1?.failureDetail).toBe('Not an allowed webhook destination: URL resolution failed');
+
+    await webhooks.save(pending.activated('5', AT));
+    const read2 = await webhooks.findById(id);
+    expect(read2?.failureDetail).toBeNull();
+  });
+
+  it('records a missed delivery on an active webhook only, and no registration save reverts it', async () => {
+    const repository = await connectedRepository();
+    const id = RepositoryWebhookId.create('550e8400-e29b-41d4-a716-446655440010');
+    const pending = RepositoryWebhook.pending(id, repository.projectId, repository.id, repository.provider);
+    await webhooks.save(pending, 'secret');
+    const seenAt = new Date(AT.getTime() + 60_000);
+
+    await webhooks.recordMissedDelivery(id, seenAt);
+    const read3 = await webhooks.findById(id);
+    expect(read3?.missedDeliveryAt).toBeNull();
+
+    const active = pending.activated('5', AT);
+    await webhooks.save(active);
+    await webhooks.recordMissedDelivery(id, seenAt);
+    await webhooks.save(active.verified(new Date(seenAt.getTime() + 1)));
+
+    const read4 = await webhooks.findById(id);
+    expect(read4?.missedDeliveryAt).toEqual(seenAt);
+  });
+
   it('reports the link as not connected when it was deleted before the webhook was recorded', async () => {
     const repository = await connectedRepository();
     await new PrismaGitRepositoryRepository(client).delete(repository.id);

@@ -1,4 +1,4 @@
-import { RepositoryWebhook } from '../../src/entities/repository-webhook';
+import { MISSED_DELIVERY_GRACE_MS, RepositoryWebhook } from '../../src/entities/repository-webhook';
 import { RepositoryWebhookId } from '../../src/value-objects/ids/repository-webhook-id';
 import { ProjectId } from '../../src/value-objects/ids/project-id';
 import { GitRepositoryId } from '../../src/value-objects/ids/git-repository-id';
@@ -8,6 +8,7 @@ const WEBHOOK_ID = RepositoryWebhookId.create('550e8400-e29b-41d4-a716-446655440
 const PROJECT_ID = ProjectId.create('550e8400-e29b-41d4-a716-446655440000');
 const REPOSITORY_ID = GitRepositoryId.create('550e8400-e29b-41d4-a716-446655440099');
 const AT = new Date('2026-12-01T10:00:00Z');
+const LATER = new Date('2026-12-01T10:05:00Z');
 
 function pending(): RepositoryWebhook {
   return RepositoryWebhook.pending(WEBHOOK_ID, PROJECT_ID, REPOSITORY_ID, GitProvider.create('github'));
@@ -146,20 +147,116 @@ describe('RepositoryWebhook', () => {
     });
   });
 
-  describe('liveUpdateMode', () => {
-    it('reports webhook mode while active', () => {
-      expect(pending().activated('1', AT).liveUpdateMode).toEqual({ mode: 'webhook', reason: null });
-    });
+  describe('liveUpdateModeAt', () => {
+    const noDelivery = { delivery: null, failureDetail: null, lastDeliveryAt: null };
 
     it('reports polling with the pending reason while a registration is owed', () => {
-      expect(pending().liveUpdateMode).toEqual({ mode: 'polling', reason: 'pending' });
+      expect(pending().liveUpdateModeAt(AT)).toEqual({ mode: 'polling', reason: 'pending', ...noDelivery });
     });
 
     it('reports polling with the failure reason after a failed registration', () => {
-      expect(pending().failed('webhooks_disabled', AT).liveUpdateMode).toEqual({
+      expect(pending().failed('webhooks_disabled', AT).liveUpdateModeAt(AT)).toEqual({
         mode: 'polling',
         reason: 'webhooks_disabled',
+        ...noDelivery,
       });
+    });
+
+    it("carries the provider's own explanation of a refused registration", () => {
+      const refused = pending().failed('provider_rejected', AT, 'Not an allowed webhook destination: URL resolution failed');
+      expect(refused.liveUpdateModeAt(AT)).toEqual({
+        mode: 'polling',
+        reason: 'provider_rejected',
+        delivery: null,
+        failureDetail: 'Not an allowed webhook destination: URL resolution failed',
+        lastDeliveryAt: null,
+      });
+    });
+
+    it('forgets the explanation once a registration succeeds, or is re-armed', () => {
+      const refused = pending().failed('provider_rejected', AT, 'nope');
+      expect(refused.activated('1', AT).failureDetail).toBeNull();
+      expect(refused.rearmed().failureDetail).toBeNull();
+    });
+
+    it('refuses an explanation on a webhook that did not fail', () => {
+      const base = pending();
+      expect(
+        () =>
+          new RepositoryWebhook(base.id, base.projectId, base.gitRepositoryId, base.provider, 'PENDING', null, null, null, null, null, null, 'why'),
+      ).toThrow(/failure detail/);
+    });
+
+    it('reports an active webhook as waiting for its first delivery until one arrives', () => {
+      expect(pending().activated('1', AT).liveUpdateModeAt(AT)).toEqual({
+        mode: 'webhook',
+        reason: null,
+        delivery: 'awaiting_first',
+        failureDetail: null,
+        lastDeliveryAt: null,
+      });
+    });
+
+    it('reports deliveries as arriving once a verified one has, with its time', () => {
+      const delivered = pending().activated('1', AT).withDelivery(LATER, false);
+      expect(delivered.liveUpdateModeAt(LATER)).toEqual({
+        mode: 'webhook',
+        reason: null,
+        delivery: 'arriving',
+        failureDetail: null,
+        lastDeliveryAt: LATER,
+      });
+    });
+
+    describe('a remote change no delivery announced', () => {
+      const missedAt = new Date(LATER.getTime() + 60_000);
+      const missed = pending().activated('1', AT).withDelivery(LATER, false).withMissedDelivery(missedAt);
+
+      it('is not reported while a delivery may still be on its way', () => {
+        expect(missed.liveUpdateModeAt(new Date(missedAt.getTime() + MISSED_DELIVERY_GRACE_MS - 1)).delivery).toBe('arriving');
+      });
+
+      it('is reported as missed once the grace has passed', () => {
+        expect(missed.liveUpdateModeAt(new Date(missedAt.getTime() + MISSED_DELIVERY_GRACE_MS)).delivery).toBe('missed');
+      });
+
+      it('is forgotten when a delivery arrives after it', () => {
+        const caughtUp = missed.withDelivery(new Date(missedAt.getTime() + 1), true);
+        expect(caughtUp.liveUpdateModeAt(new Date(missedAt.getTime() + MISSED_DELIVERY_GRACE_MS)).delivery).toBe('arriving');
+      });
+
+      it('is not recorded on a webhook that is not active', () => {
+        expect(pending().withMissedDelivery(missedAt).missedDeliveryAt).toBeNull();
+      });
+
+      it('is forgotten when the hook is registered again', () => {
+        const registeredAgain = missed.activated('2', new Date(missedAt.getTime() + 1));
+        expect(registeredAgain.liveUpdateModeAt(new Date(missedAt.getTime() + MISSED_DELIVERY_GRACE_MS)).delivery).toBe('arriving');
+      });
+
+      it('is reported for a webhook that never delivered at all', () => {
+        const neverDelivered = pending().activated('1', AT).withMissedDelivery(missedAt);
+        expect(neverDelivered.liveUpdateModeAt(new Date(missedAt.getTime() + MISSED_DELIVERY_GRACE_MS)).delivery).toBe('missed');
+      });
+    });
+  });
+
+  describe('missedChangeSince', () => {
+    const previousFetchAt = new Date(LATER.getTime() + 10_000);
+
+    it('is true for an active webhook with no delivery since the previous fetch', () => {
+      expect(pending().activated('1', AT).withDelivery(LATER, false).missedChangeSince(previousFetchAt)).toBe(true);
+      expect(pending().activated('1', AT).missedChangeSince(previousFetchAt)).toBe(true);
+    });
+
+    it('is false once a delivery arrived after the previous fetch', () => {
+      const announced = pending().activated('1', AT).withDelivery(new Date(previousFetchAt.getTime() + 1), true);
+      expect(announced.missedChangeSince(previousFetchAt)).toBe(false);
+    });
+
+    it('is false for a webhook that is not active: nothing was expected of it', () => {
+      expect(pending().missedChangeSince(previousFetchAt)).toBe(false);
+      expect(pending().failed('provider_rejected', AT).missedChangeSince(previousFetchAt)).toBe(false);
     });
   });
 });

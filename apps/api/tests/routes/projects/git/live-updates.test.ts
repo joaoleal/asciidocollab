@@ -69,7 +69,38 @@ describe('GET /api/projects/:projectId/git/live-updates', () => {
     const response = await getLiveUpdates(app);
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ mode: 'webhook', reason: null, provider: 'github' });
+    expect(response.json()).toEqual({
+      mode: 'webhook',
+      reason: null,
+      delivery: 'awaiting_first',
+      failureDetail: null,
+      lastDeliveryAt: null,
+      provider: 'github',
+    });
+    await app.close();
+  });
+
+  it('says when the last verified delivery arrived', async () => {
+    const deliveredAt = new Date('2026-12-01T10:00:00.000Z');
+    const app = await buildServer({ stored: webhook('ACTIVE').withDelivery(deliveredAt, false) });
+
+    const response = await getLiveUpdates(app);
+
+    expect(response.json()).toMatchObject({ delivery: 'arriving', lastDeliveryAt: '2026-12-01T10:00:00.000Z' });
+    await app.close();
+  });
+
+  it("passes on the provider's explanation of a refused registration", async () => {
+    const refused = webhook('FAILED').failed('provider_rejected', new Date(), 'Not an allowed webhook destination: URL resolution failed');
+    const app = await buildServer({ stored: refused });
+
+    const response = await getLiveUpdates(app);
+
+    expect(response.json()).toMatchObject({
+      mode: 'polling',
+      reason: 'provider_rejected',
+      failureDetail: 'Not an allowed webhook destination: URL resolution failed',
+    });
     await app.close();
   });
 
@@ -79,7 +110,14 @@ describe('GET /api/projects/:projectId/git/live-updates', () => {
     const response = await getLiveUpdates(app);
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ mode: 'polling', reason: 'insufficient_permission', provider: 'github' });
+    expect(response.json()).toEqual({
+      mode: 'polling',
+      reason: 'insufficient_permission',
+      delivery: null,
+      failureDetail: null,
+      lastDeliveryAt: null,
+      provider: 'github',
+    });
     await app.close();
   });
 
@@ -88,7 +126,14 @@ describe('GET /api/projects/:projectId/git/live-updates', () => {
 
     const response = await getLiveUpdates(app);
 
-    expect(response.json()).toEqual({ mode: 'polling', reason: 'pending', provider: 'github' });
+    expect(response.json()).toEqual({
+      mode: 'polling',
+      reason: 'pending',
+      delivery: null,
+      failureDetail: null,
+      lastDeliveryAt: null,
+      provider: 'github',
+    });
     await app.close();
   });
 

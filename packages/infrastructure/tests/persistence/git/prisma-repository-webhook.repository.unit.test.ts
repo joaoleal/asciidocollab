@@ -67,6 +67,7 @@ class FakeRowStore implements RepositoryWebhookRowStore {
     const existing = this.rows.get(where.id);
     if (existing === undefined) return { count: 0 };
     if ('claimToken' in where && existing.claimToken !== where.claimToken) return { count: 0 };
+    if ('status' in where && existing.status !== where.status) return { count: 0 };
     if ('OR' in where) {
       const free = existing.claimExpiresAt === null || existing.claimExpiresAt === undefined;
       const lapsed = !free && existing.claimExpiresAt !== null && existing.claimExpiresAt !== undefined
@@ -145,6 +146,40 @@ describe('PrismaRepositoryWebhookRepository', () => {
     const found = await repository.findById(WEBHOOK_ID);
     expect(found?.lastDeliveryAt).toEqual(later);
     expect(found?.refreshRequestedAt).toEqual(AT);
+  });
+
+  it('records a missed delivery on an active webhook only, without a registration save reverting it', async () => {
+    const { repository } = build();
+    await repository.save(pending, 's');
+    await repository.recordMissedDelivery(WEBHOOK_ID, AT);
+    const read1 = await repository.findById(WEBHOOK_ID);
+    expect(read1?.missedDeliveryAt).toBeNull();
+
+    const active = pending.activated('1', AT);
+    await repository.save(active);
+    const seenAt = new Date(AT.getTime() + 1000);
+    await repository.recordMissedDelivery(WEBHOOK_ID, seenAt);
+    await repository.save(active.verified(new Date(seenAt.getTime() + 1)));
+
+    const read2 = await repository.findById(WEBHOOK_ID);
+    expect(read2?.missedDeliveryAt).toEqual(seenAt);
+  });
+
+  it("round-trips the provider's explanation of a failed registration", async () => {
+    const { repository } = build();
+    await repository.save(pending.failed('provider_rejected', AT, 'Not an allowed webhook destination'), 's');
+    const read3 = await repository.findById(WEBHOOK_ID);
+    expect(read3?.failureDetail).toBe('Not an allowed webhook destination');
+  });
+
+  it('drops a stored explanation from a row that is not a failed registration', async () => {
+    const { repository, rows } = build();
+    await repository.save(pending.activated('1', AT), 's');
+    const row = rows.rows.get(WEBHOOK_ID.value);
+    if (row === undefined) throw new Error('row missing');
+    rows.rows.set(WEBHOOK_ID.value, { ...row, failureDetail: 'left behind' });
+    const read4 = await repository.findById(WEBHOOK_ID);
+    expect(read4?.failureDetail).toBeNull();
   });
 
   it('reads an unrecognized stored failure reason back as a provider rejection', async () => {

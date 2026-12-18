@@ -160,7 +160,25 @@ describe('GitHub webhook registrar', () => {
   ])('maps a %s answer to %s', async (status, reason) => {
     provider.next = { status, body: { message: 'no' } };
     const outcome = await registrarFor('github').register({ remoteUrl, callbackUrl: CALLBACK, secret: SECRET, credential: CREDENTIAL });
-    expect(outcome).toEqual({ ok: false, reason });
+    expect(outcome).toEqual({ ok: false, reason, detail: 'no' });
+  });
+
+  it("keeps GitHub's validation errors as the refusal's detail", async () => {
+    provider.next = { status: 422, body: { message: 'Validation Failed', errors: [{ resource: 'Hook', code: 'custom', message: 'Hook already exists on this repository' }] } };
+    const outcome = await registrarFor('github').register({ remoteUrl, callbackUrl: CALLBACK, secret: SECRET, credential: CREDENTIAL });
+    expect(outcome).toEqual({ ok: false, reason: 'provider_rejected', detail: 'Validation Failed; Hook already exists on this repository' });
+  });
+
+  it('never repeats the token or the webhook secret a provider echoes back', async () => {
+    provider.next = { status: 422, body: { message: `Secret ${SECRET} is not valid for token ${TOKEN}` } };
+    const outcome = await registrarFor('github').register({ remoteUrl, callbackUrl: CALLBACK, secret: SECRET, credential: CREDENTIAL });
+    expect(outcome).toEqual({ ok: false, reason: 'provider_rejected', detail: 'Secret [redacted] is not valid for token [redacted]' });
+  });
+
+  it('reports a refusal whose answer explains nothing without a detail', async () => {
+    provider.next = { status: 422 };
+    const outcome = await registrarFor('github').register({ remoteUrl, callbackUrl: CALLBACK, secret: SECRET, credential: CREDENTIAL });
+    expect(outcome).toEqual({ ok: false, reason: 'provider_rejected' });
   });
 
   it('never follows a redirect, so the token cannot be carried to another host', async () => {
@@ -237,7 +255,21 @@ describe('GitLab webhook registrar', () => {
       body: { error: 'insufficient_scope', error_description: 'The request requires higher privileges than provided by the access token.', scope: 'api' },
     };
     const outcome = await registrarFor('gitlab').register({ remoteUrl: gitlabRemoteUrl(), callbackUrl: CALLBACK, secret: SECRET, credential: CREDENTIAL });
-    expect(outcome).toEqual({ ok: false, reason: 'insufficient_permission' });
+    expect(outcome).toEqual({
+      ok: false,
+      reason: 'insufficient_permission',
+      detail: 'insufficient_scope; The request requires higher privileges than provided by the access token.',
+    });
+  });
+
+  it("keeps GitLab's field errors for a refused callback URL as the refusal's detail", async () => {
+    provider.next = { status: 422, body: { message: { url: ['is blocked: Requests to the local network are not allowed'] } } };
+    const outcome = await registrarFor('gitlab').register({ remoteUrl: gitlabRemoteUrl(), callbackUrl: CALLBACK, secret: SECRET, credential: CREDENTIAL });
+    expect(outcome).toEqual({
+      ok: false,
+      reason: 'provider_rejected',
+      detail: 'url is blocked: Requests to the local network are not allowed',
+    });
   });
 
   it('refuses an API host that resolves to a loopback address unless it is exempted', async () => {
@@ -307,7 +339,24 @@ describe('Bitbucket Cloud webhook registrar', () => {
       body: { type: 'error', error: { message: 'Your credentials lack one or more required privilege scopes.', detail: { required: ['webhook'], granted: ['repository', 'repository:write'] } } },
     };
     const outcome = await registrarFor('bitbucket').register({ remoteUrl, callbackUrl: CALLBACK, secret: SECRET, credential: CREDENTIAL });
-    expect(outcome).toEqual({ ok: false, reason: 'insufficient_permission' });
+    expect(outcome).toEqual({
+      ok: false,
+      reason: 'insufficient_permission',
+      detail: 'Your credentials lack one or more required privilege scopes.',
+    });
+  });
+
+  it('says why Bitbucket refused a callback URL it cannot resolve, not only that it refused', async () => {
+    provider.next = {
+      status: 400,
+      body: { type: 'error', error: { message: 'Not an allowed webhook destination: URL resolution failed', fields: { url: ['Invalid URL'] } } },
+    };
+    const outcome = await registrarFor('bitbucket').register({ remoteUrl, callbackUrl: CALLBACK, secret: SECRET, credential: CREDENTIAL });
+    expect(outcome).toEqual({
+      ok: false,
+      reason: 'provider_rejected',
+      detail: 'Not an allowed webhook destination: URL resolution failed',
+    });
   });
 });
 
@@ -510,7 +559,7 @@ describe('finding the hooks that deliver to a callback URL', () => {
       callbackUrl: CALLBACK,
       credential: CREDENTIAL,
     });
-    expect(outcome).toEqual({ ok: false, reason: 'insufficient_permission' });
+    expect(outcome).toEqual({ ok: false, reason: 'insufficient_permission', detail: 'Must have admin rights to Repository.' });
   });
 
   it('treats an answer that is not a hook list as a rejection, never as "no hooks"', async () => {
@@ -673,6 +722,7 @@ describe('verifying a registered hook still exists', () => {
     expect(await registrarFor('github').verify({ remoteUrl, providerHookId: '5', credential: CREDENTIAL })).toEqual({
       ok: false,
       reason: 'insufficient_permission',
+      detail: 'Bad credentials',
     });
     provider.next = { status: 503 };
     expect(await registrarFor('github').verify({ remoteUrl, providerHookId: '5', credential: CREDENTIAL })).toEqual({

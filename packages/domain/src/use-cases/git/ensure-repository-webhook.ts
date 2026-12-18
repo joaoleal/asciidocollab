@@ -6,6 +6,7 @@ import { GitProvider } from '../../value-objects/project/git-provider';
 import { RepositoryWebhookRepository } from '../../ports/git/repository-webhook-repository';
 import {
   RepositoryWebhookRegistrarRegistry,
+  WebhookProviderFailure,
   WebhookProviderCredential,
 } from '../../ports/git/repository-webhook-registrar';
 import { DomainError } from '../../errors/domain-error';
@@ -150,7 +151,7 @@ export class EnsureRepositoryWebhookUseCase {
     await this.webhookRepository.save(pending, secret);
 
     const found = await this.call(() => registrar.findHooks({ remoteUrl: repository.remoteUrl, callbackUrl, credential }));
-    if (!found.ok) return this.record(pending.failed(found.reason, now));
+    if (!found.ok) return this.record(pending.failed(found.reason, now, found.detail ?? null));
     const [adopted, ...strays] = found.providerHookIds;
     if (adopted !== undefined) {
       // A hook delivering to this webhook's own URL was created by an earlier attempt with this same
@@ -162,7 +163,9 @@ export class EnsureRepositoryWebhookUseCase {
     }
 
     const outcome = await this.call(() => registrar.register({ remoteUrl: repository.remoteUrl, callbackUrl, secret, credential }));
-    return this.record(outcome.ok ? pending.activated(outcome.providerHookId, now) : pending.failed(outcome.reason, now));
+    return this.record(
+      outcome.ok ? pending.activated(outcome.providerHookId, now) : pending.failed(outcome.reason, now, outcome.detail ?? null),
+    );
   }
 
   /** Looks an active hook up on the provider once its verification is due. */
@@ -209,7 +212,7 @@ export class EnsureRepositoryWebhookUseCase {
 
   private async call<Outcome>(
     providerCall: () => Promise<Outcome>,
-  ): Promise<Outcome | { readonly ok: false; readonly reason: 'provider_unreachable' }> {
+  ): Promise<Outcome | WebhookProviderFailure> {
     try {
       return await providerCall();
     } catch {

@@ -42,6 +42,12 @@ export class InMemoryRepositoryWebhookRepository implements RepositoryWebhookRep
     this.storage.set(id.value, existing.withDelivery(receivedAt, refreshRequested));
   }
 
+  async recordMissedDelivery(id: RepositoryWebhookId, seenAt: Date): Promise<void> {
+    const existing = this.storage.get(id.value);
+    if (existing === undefined) return;
+    this.storage.set(id.value, existing.withMissedDelivery(seenAt));
+  }
+
   async claimRegistration(webhook: RepositoryWebhook, until: Date, now: Date): Promise<string | null> {
     const existing = await this.findByProjectId(webhook.projectId);
     if (existing === null) {

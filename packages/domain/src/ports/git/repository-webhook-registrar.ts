@@ -12,6 +12,21 @@ export type WebhookProviderFailureReason = Exclude<
   'webhooks_disabled' | 'credential_missing' | 'hook_missing'
 >;
 
+/**
+ * A provider call that did not do what was asked: why, and — when the provider explained itself in
+ * its answer — its own words, so an administrator can see, for example, that Bitbucket refused the
+ * callback URL as "Not an allowed webhook destination". The detail is stripped of control characters
+ * and of the credential and secret the call carried, and bounded in length, before it gets here.
+ */
+export interface WebhookProviderFailure {
+  /** Always false: the discriminant of every provider outcome. */
+  readonly ok: false;
+  /** The category the UI words its advice by. */
+  readonly reason: WebhookProviderFailureReason;
+  /** The provider's explanation, sanitised; absent when it gave none. */
+  readonly detail?: string;
+}
+
 /** The decrypted credential a registrar authenticates to the provider's API with. Never logged. */
 export interface WebhookProviderCredential {
   /** The plaintext access token. */
@@ -67,22 +82,22 @@ export type WebhookVerificationRequest = WebhookDeregistrationRequest;
  */
 export type WebhookLookupOutcome =
   | { readonly ok: true; readonly providerHookIds: readonly string[] }
-  | { readonly ok: false; readonly reason: WebhookProviderFailureReason };
+  | WebhookProviderFailure;
 
 /** Whether the provider still has a hook, or why it could not be asked. */
 export type WebhookVerificationOutcome =
   | { readonly ok: true; readonly exists: boolean }
-  | { readonly ok: false; readonly reason: WebhookProviderFailureReason };
+  | WebhookProviderFailure;
 
 /** The outcome of a registration: the provider's hook id, or why there is none. */
 export type WebhookRegistrationOutcome =
   | { readonly ok: true; readonly providerHookId: string }
-  | { readonly ok: false; readonly reason: WebhookProviderFailureReason };
+  | WebhookProviderFailure;
 
 /** The outcome of a deregistration. A hook the provider no longer has counts as removed. */
 export type WebhookDeregistrationOutcome =
   | { readonly ok: true }
-  | { readonly ok: false; readonly reason: WebhookProviderFailureReason };
+  | WebhookProviderFailure;
 
 /**
  * Creates and deletes a repository's push webhook through ONE provider's REST API. Each provider has

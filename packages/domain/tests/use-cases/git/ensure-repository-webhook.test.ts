@@ -155,6 +155,28 @@ describe('EnsureRepositoryWebhookUseCase', () => {
     expect(stored?.lastAttemptAt).toEqual(NOW);
   });
 
+  it("keeps the provider's explanation of a refused registration", async () => {
+    const refusal = { ok: false as const, reason: 'provider_rejected' as const, detail: 'Not an allowed webhook destination: URL resolution failed' };
+    const { useCase, webhooks } = build({ registrar: new RecordingRegistrar(refusal) });
+
+    await useCase.execute({ repository: REPOSITORY, loadCredential, now: NOW });
+
+    const stored = await webhooks.findByProjectId(PROJECT_ID);
+    expect(stored?.failureReason).toBe('provider_rejected');
+    expect(stored?.failureDetail).toBe('Not an allowed webhook destination: URL resolution failed');
+  });
+
+  it("keeps the provider's explanation of a refused hook listing", async () => {
+    const registrar = new RecordingRegistrar({ ok: true, providerHookId: '1' });
+    registrar.lookupOutcome = { ok: false, reason: 'insufficient_permission', detail: 'Forbidden' };
+    const { useCase, webhooks } = build({ registrar });
+
+    await useCase.execute({ repository: REPOSITORY, loadCredential, now: NOW });
+
+    const read1 = await webhooks.findByProjectId(PROJECT_ID);
+    expect(read1?.failureDetail).toBe('Forbidden');
+  });
+
   it('treats a registrar that throws as an unreachable provider', async () => {
     const { useCase, webhooks } = build({ registrar: new RecordingRegistrar(new Error('socket hang up')) });
     const result = await useCase.execute({ repository: REPOSITORY, loadCredential, now: NOW });
@@ -341,7 +363,7 @@ describe('EnsureRepositoryWebhookUseCase', () => {
       expect(registrar.requests).toHaveLength(0);
       const stored = await webhooks.findByProjectId(PROJECT_ID);
       expect(stored?.failureReason).toBe('too_many_hooks');
-      expect(stored?.liveUpdateMode).toEqual({ mode: 'polling', reason: 'too_many_hooks' });
+      expect(stored?.liveUpdateModeAt(NOW)).toMatchObject({ mode: 'polling', reason: 'too_many_hooks' });
     });
   });
 
@@ -382,7 +404,7 @@ describe('EnsureRepositoryWebhookUseCase', () => {
 
       const checked = await useCase.execute({ repository: REPOSITORY, loadCredential, now: later });
       expect(checked.success && checked.value.failureReason).toBe('hook_missing');
-      expect(checked.success && checked.value.liveUpdateMode).toEqual({ mode: 'polling', reason: 'hook_missing' });
+      expect(checked.success && checked.value.liveUpdateModeAt(later)).toMatchObject({ mode: 'polling', reason: 'hook_missing' });
       expect(registrar.requests).toHaveLength(0);
 
       await useCase.execute({ repository: REPOSITORY, loadCredential, now: new Date(later.getTime() + 1) });

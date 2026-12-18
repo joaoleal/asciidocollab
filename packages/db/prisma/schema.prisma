@@ -266,6 +266,9 @@ model GitRepositoryWebhook {
   providerHookId     String?
   // Why the last registration attempt failed (a RepositoryWebhookFailureReason), or null.
   failureReason      String?
+  // The provider's own explanation of that failure, stripped of control characters and of the
+  // credential and secret the call carried, and at most a few hundred characters. Null if none.
+  failureDetail      String?
   // AES-256-GCM ciphertext (iv:tag:ciphertext) of the shared secret; NEVER logged or returned to clients.
   encryptedSecret    String?
   lastAttemptAt      DateTime?
@@ -276,6 +279,9 @@ model GitRepositoryWebhook {
   // When the provider last confirmed an ACTIVE hook still exists (checked every
   // webhookVerifyIntervalMs); a hook found gone is re-registered.
   lastVerifiedAt     DateTime?
+  // When a fetch of an ACTIVE webhook's repository last found a remote change no delivery had
+  // announced since the fetch before it. Superseded by a later delivery or registration attempt.
+  missedDeliveryAt   DateTime?
   // The cross-process claim a worker holds while it calls the provider for this webhook, so two
   // workers (or two sweeps) never register two hooks for one repository. Taken by a conditional
   // update (no transaction is held), released by its holder, and taken over once claimExpiresAt has

@@ -40,16 +40,31 @@ export interface RepositoryWebhookRow {
   refreshRequestedAt: Date | null;
   /** When the provider last confirmed the hook still exists. */
   lastVerifiedAt: Date | null;
+  /** The provider's sanitised explanation of the last failed registration; null/absent when none. */
+  failureDetail?: string | null;
+  /** When a fetch last found a remote change no delivery announced; null/absent when none has. */
+  missedDeliveryAt?: Date | null;
   /** The token of the registration claim currently held, or null/absent. */
   claimToken?: string | null;
   /** When the held claim lapses, or null/absent. */
   claimExpiresAt?: Date | null;
 }
 
-/** The writable state columns — everything but the keys, the secret and the delivery timestamps. */
+/**
+ * The writable state columns — everything but the keys, the secret, the delivery timestamps and the
+ * missed-delivery time, which only their dedicated conditional writes set.
+ */
 type RepositoryWebhookStateColumns = Pick<
   RepositoryWebhookRow,
-  'gitRepositoryId' | 'projectId' | 'provider' | 'status' | 'providerHookId' | 'failureReason' | 'lastAttemptAt' | 'lastVerifiedAt'
+  | 'gitRepositoryId'
+  | 'projectId'
+  | 'provider'
+  | 'status'
+  | 'providerHookId'
+  | 'failureReason'
+  | 'failureDetail'
+  | 'lastAttemptAt'
+  | 'lastVerifiedAt'
 >;
 
 /** Selects one row by its id or by its project. */
@@ -76,11 +91,12 @@ export interface RepositoryWebhookRowCreate {
 
 /**
  * Which row a conditional update matches: by id alone (a delivery, which must survive a concurrent
- * registration save), by id when its claim is free or lapsed (taking a claim), or by id and claim
- * token (releasing one's own claim).
+ * registration save), by id while active (a missed delivery), by id when its claim is free or lapsed
+ * (taking a claim), or by id and claim token (releasing one's own claim).
  */
 export type RepositoryWebhookRowFilter =
   | { id: string }
+  | { id: string; status: 'ACTIVE' }
   | { id: string; OR: [{ claimExpiresAt: null }, { claimExpiresAt: { lt: Date } }] }
   | { id: string; claimToken: string };
 
@@ -88,9 +104,10 @@ export type RepositoryWebhookRowFilter =
 export interface RepositoryWebhookRowUpdate {
   /** The row and the condition it must meet. */
   where: RepositoryWebhookRowFilter;
-  /** The delivery timestamps, or the claim columns, to write. */
+  /** The delivery timestamps, the missed-delivery time, or the claim columns, to write. */
   data:
     | { lastDeliveryAt: Date; refreshRequestedAt?: Date }
+    | { missedDeliveryAt: Date }
     | { claimToken: string | null; claimExpiresAt: Date | null };
 }
 
@@ -175,6 +192,9 @@ export function repositoryWebhookFromRow(row: RepositoryWebhookRow): RepositoryW
     row.lastDeliveryAt,
     row.refreshRequestedAt,
     row.lastVerifiedAt,
+    // A detail is only meaningful on a failed registration; one left on another row is dropped.
+    row.status === 'FAILED' ? (row.failureDetail ?? null) : null,
+    row.missedDeliveryAt ?? null,
   );
 }
 
@@ -187,6 +207,7 @@ function stateColumnsOf(webhook: RepositoryWebhook): RepositoryWebhookStateColum
     status: webhook.status,
     providerHookId: webhook.providerHookId,
     failureReason: webhook.failureReason,
+    failureDetail: webhook.failureDetail,
     lastAttemptAt: webhook.lastAttemptAt,
     lastVerifiedAt: webhook.lastVerifiedAt,
   };
@@ -279,6 +300,18 @@ export class PrismaRepositoryWebhookRepository implements RepositoryWebhookRepos
       where: { id: id.value },
       data: refreshRequested ? { lastDeliveryAt: receivedAt, refreshRequestedAt: receivedAt } : { lastDeliveryAt: receivedAt },
     });
+  }
+
+  /**
+   * Records a remote change no delivery announced — a conditional update that matches only an
+   * `ACTIVE` row, written alone so a concurrent registration save or delivery is never reverted.
+   *
+   * @param id - Identifies the webhook the change should have come through.
+   * @param seenAt - When the fetch saw the change.
+   * @returns Resolves once written; a row deleted or no longer active meanwhile is left as is.
+   */
+  async recordMissedDelivery(id: RepositoryWebhookId, seenAt: Date): Promise<void> {
+    await this.rows.updateMany({ where: { id: id.value, status: 'ACTIVE' }, data: { missedDeliveryAt: seenAt } });
   }
 
   /**

@@ -146,7 +146,7 @@ beforeEach(() => {
   mockGetOAuthProviders.mockResolvedValue({ providers: [] });
   mockGetGitProviders.mockResolvedValue({ providers: [] });
   mockStartGitOAuth.mockResolvedValue({ authorizeUrl: 'https://github.com/login/oauth/authorize?mock=1' });
-  mockGetGitLiveUpdates.mockResolvedValue({ mode: 'webhook', reason: null, provider: 'github' });
+  mockGetGitLiveUpdates.mockResolvedValue({ mode: 'webhook', reason: null, delivery: 'arriving', failureDetail: null, lastDeliveryAt: null, provider: 'github' });
 });
 
 afterEach(() => {

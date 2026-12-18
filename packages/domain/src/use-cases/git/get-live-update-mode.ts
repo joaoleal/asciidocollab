@@ -28,10 +28,12 @@ export class GetLiveUpdateModeUseCase {
   /**
    * @param gitRepositoryRepository - Confirms the project is connected and supplies its provider.
    * @param webhookRepository - Reads the repository's webhook state.
+   * @param now - Reads the current time, which decides whether a missed delivery has had its grace.
    */
   constructor(
     private readonly gitRepositoryRepository: GitRepositoryRepository,
     private readonly webhookRepository: RepositoryWebhookRepository,
+    private readonly now: () => Date = () => new Date(),
   ) {}
 
   /**
@@ -43,7 +45,13 @@ export class GetLiveUpdateModeUseCase {
     if (repository === null) return { success: false, error: new RepositoryNotConnectedError() };
 
     const webhook = await this.webhookRepository.findByProjectId(input.projectId);
-    const mode: LiveUpdateMode = webhook?.liveUpdateMode ?? { mode: 'polling', reason: 'pending' };
+    const mode: LiveUpdateMode = webhook?.liveUpdateModeAt(this.now()) ?? {
+      mode: 'polling',
+      reason: 'pending',
+      delivery: null,
+      failureDetail: null,
+      lastDeliveryAt: null,
+    };
     return { success: true, value: { ...mode, provider: repository.provider.value } };
   }
 }
