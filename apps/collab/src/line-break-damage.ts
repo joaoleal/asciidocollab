@@ -18,6 +18,11 @@ interface Piece {
   readonly length: number;
   /** Whether it was deleted. */
   readonly deleted: boolean;
+  /**
+   * Whether it was put into a text that had never held anything: with nothing to its left or right when
+   * it was inserted. Typing always lands next to something already there, so it cannot do this.
+   */
+  readonly intoEmptyText: boolean;
 }
 
 /** Moves one character typed into the wrong place to the place it was typed at. */
@@ -58,6 +63,7 @@ function piecesOf(text: Y.Text): Piece[] {
       text: content instanceof Y.ContentString ? content.str : null,
       length: item.length,
       deleted: item.deleted,
+      intoEmptyText: item.origin === null && item.rightOrigin === null,
     });
   }
   return pieces;
@@ -145,24 +151,15 @@ export function assessLineBreakDamage(document: Y.Doc): LineBreakAssessment {
 }
 
 /**
- * The client that put the file's text in: of the clients whose pieces stand in the order they wrote
- * them, as one insertion does, the one that wrote the most. Undefined when two wrote equally much.
+ * The client that put the file's text in: the one whose insertion went into the text while it had never
+ * held anything. The earlier server put a file's text in with one insertion into a new document; what an
+ * editor typed went in next to that text, so Yjs keeps a left or right neighbour for it, however much was
+ * typed. Undefined when no client, or more than one, did so.
  */
 function seedingClient(pieces: readonly Piece[]): number | undefined {
-  const written = new Map<number, { length: number; lastClock: number; inOrder: boolean }>();
-  for (const piece of pieces) {
-    const client = written.get(piece.client) ?? { length: 0, lastClock: -1, inOrder: true };
-    client.inOrder &&= piece.clock > client.lastClock;
-    client.lastClock = piece.clock;
-    client.length += piece.length;
-    written.set(piece.client, client);
-  }
-  const ranked = [...written.entries()]
-    .filter(([, client]) => client.inOrder)
-    .toSorted(([, left], [, right]) => right.length - left.length);
-  const [first, second] = ranked;
-  if (first === undefined || (second !== undefined && second[1].length === first[1].length)) return undefined;
-  return first[0];
+  const clients = new Set(pieces.filter((piece) => piece.intoEmptyText).map((piece) => piece.client));
+  const [seeder] = clients;
+  return clients.size === 1 ? seeder : undefined;
 }
 
 /**

@@ -126,6 +126,35 @@ describe('what the saved state shows once editors that miscounted Windows line b
     expect(assessLostWindowsLineBreaks(document)).toEqual({ kind: 'uncertain', firstOpened: null });
   });
 
+  it.each([
+    ['bb\r\n', 2, 1, 'YYYY', 'bYYYYb\n'],
+    ['= Title\r\n', 7, 7, ' a longer sentence typed after', '= Title a longer sentence typed after\n'],
+  ])('suspects %j however much was typed after its carriage return was deleted', (file, carriageReturn, at, typed, saved) => {
+    const server = seeded(file);
+    const editor = oldEditor(server);
+    editor.text.delete(carriageReturn, 1);
+    // Typed one key at a time at one cursor: each piece follows the last, as the file's own text does.
+    for (const [offset, key] of [...typed].entries()) editor.text.insert(at + offset, key);
+    editor.sync();
+    const document = loaded(server);
+
+    expect(document.getText('codemirror').toString()).toBe(saved);
+    expect(assessLostWindowsLineBreaks(document)).toEqual({ kind: 'uncertain', firstOpened: null });
+  });
+
+  it('does not take what an editor typed for the file, however much it typed', () => {
+    const server = seeded('ab\n');
+    const editor = oldEditor(server);
+    // More than the file held, typed in order, with the character before its own line break deleted.
+    for (const [offset, key] of [...'hello\nworld'].entries()) editor.text.insert(3 + offset, key);
+    editor.text.delete(7, 1);
+    editor.sync();
+    const document = loaded(server);
+
+    expect(document.getText('codemirror').toString()).toBe('ab\nhell\nworld');
+    expect(assessLostWindowsLineBreaks(document)).toEqual({ kind: 'intact' });
+  });
+
   it('still knows the first text when the deleted characters were kept', () => {
     const server = new Y.Doc({ gc: false });
     server.getText('codemirror').insert(0, 'a\r\nb\r\n');
