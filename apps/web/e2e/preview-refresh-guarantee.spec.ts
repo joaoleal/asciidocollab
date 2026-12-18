@@ -12,6 +12,7 @@ import {
   editorContent,
   expandPreview,
   getEditorText,
+  showPreview,
 } from './helpers/editor';
 import { requirePrerequisite } from './helpers/prerequisites';
 
@@ -756,7 +757,7 @@ test.describe('preview refresh during sustained typing', () => {
     await openFile(page, 'slow.adoc', /Slow Document/);
     await expect(editorContent(page)).toHaveAttribute('contenteditable', 'true', { timeout: 60_000 });
 
-    await page.getByRole('button', { name: /expand preview/i }).click();
+    await showPreview(page);
     await expect(page.getByTestId('asciidoc-output')).toContainText('Markers land here.', {
       timeout: SLOW_FIRST_RENDER_TIMEOUT_MS,
     });

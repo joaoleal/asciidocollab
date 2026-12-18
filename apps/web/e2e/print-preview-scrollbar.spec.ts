@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject, createTestFile } from './helpers/test-project';
 import { resetEditorPreferences, setEditorPreferences } from './helpers/editor-preferences';
+import { showPreview } from './helpers/editor';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
@@ -45,7 +46,7 @@ async function openPreview(page: Page, projectId: string, fileName: string): Pro
   await page.getByTestId(`tree-node-${fileName}`).click();
   // The preview renders the collaboratively-synced document, so wait for the sync before expanding.
   await expect(page.locator('.cm-editor .cm-content')).toContainText('Body text', { timeout: 30_000 });
-  await page.getByRole('button', { name: /expand preview/i }).click();
+  await showPreview(page);
   await expect(page.getByTestId('asciidoc-output')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('asciidoc-output')).toContainText('Body text', { timeout: 15_000 });
 }

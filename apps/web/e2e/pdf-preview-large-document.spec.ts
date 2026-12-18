@@ -4,7 +4,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { MAX_PAGE_FORMAT_SOURCE_BYTES, sourceByteLength } from '@asciidocollab/asciidoc-pdf';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject } from './helpers/test-project';
-import { createAdocFile, setMainFile, openProject, openFile, editorContent } from './helpers/editor';
+import { createAdocFile, setMainFile, openProject, openFile, editorContent, showPreview } from './helpers/editor';
 import { requirePrerequisite } from './helpers/prerequisites';
 
 // The page-formatted render now declares how large a document it supports, and this spec is what makes
@@ -190,7 +190,7 @@ async function openPageFormattedPreview(
   await openFile(page, fileName, expectText);
   await expect(editorContent(page)).toHaveAttribute('contenteditable', 'true', { timeout: 60_000 });
 
-  await page.getByRole('button', { name: /expand preview/i }).click();
+  await showPreview(page);
   await page.getByTestId('preview-mode-pdf').click();
   await expect(pdfPreview(page)).toBeVisible();
 }

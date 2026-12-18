@@ -8,6 +8,7 @@ import {
   openFile,
   editorContent,
   collapsePreview,
+  showPreview,
 } from './helpers/editor';
 
 // The render engine is built once and held across everything that would otherwise throw it away, and
@@ -381,14 +382,15 @@ async function previewPanelViolations(page: Page): Promise<readonly PanelViolati
 }
 
 /**
- * Open the preview panel and measure how long it took for the document to appear in it.
+ * Show the preview panel (expanding it only if it is collapsed) and measure how long it took for the
+ * document to appear in it.
  *
  * @param page - The page whose panel is expanded.
  * @param needle - Text that appears only in the document being waited for.
  * @returns The elapsed milliseconds.
  */
 async function millisecondsToExpandAndShow(page: Page, needle: string): Promise<number> {
-  await page.getByRole('button', { name: /expand preview/i }).click();
+  await showPreview(page);
   return millisecondsUntilPreviewShows(page, needle);
 }
 

@@ -3,6 +3,7 @@ import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject, createTestFile } from './helpers/test-project';
 import { resetEditorPreferences } from './helpers/editor-preferences';
 import { selectPreviewStyle } from './helpers/preview';
+import { showPreview } from './helpers/editor';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
@@ -80,7 +81,7 @@ async function openPrintPreview(page: Page, projectId: string, fileName: string)
   await expect(page.getByText(/loading\.\.\./i)).not.toBeVisible({ timeout: 10_000 });
   await page.getByTestId(`tree-node-${fileName}`).click();
   await expect(page.locator('.cm-editor .cm-content')).toContainText('Body text', { timeout: 30_000 });
-  await page.getByRole('button', { name: /expand preview/i }).click();
+  await showPreview(page);
   await expect(page.getByTestId('asciidoc-output')).toContainText('Body text', { timeout: 20_000 });
   await selectPreviewStyle(page, 'print');
 }

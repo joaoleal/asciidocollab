@@ -211,7 +211,24 @@ export async function typeAtEnd(page: Page, text: string): Promise<void> {
   await page.keyboard.type(text);
 }
 
-/** Toggle the HTML preview open (expand) / closed. */
+/**
+ * Make sure the preview panel is shown, whichever state the page opened it in.
+ *
+ * The panel is open for a user who never closed it, and remembers being closed: a spec cannot know
+ * which it will find without reading the page, so it reads the page. Waits for one of the two
+ * controls to settle the question, then clicks the expand control only when the panel is collapsed.
+ *
+ * @param page - The editor page.
+ */
+export async function showPreview(page: Page): Promise<void> {
+  const expand = page.getByRole('button', { name: /expand preview/i });
+  const collapse = page.getByRole('button', { name: /collapse preview/i });
+  await expect(expand.or(collapse).first()).toBeVisible();
+  if (await expand.isVisible()) await expand.click();
+  await expect(collapse.first()).toBeVisible();
+}
+
+/** Make sure the HTML preview is shown, and wait for its first render. */
 export async function expandPreview(page: Page): Promise<void> {
   // Collapse the pre-sync race systemically: expanding while the collaborative (Yjs) document is
   // still empty schedules NO preview render, so the panel would stay blank and cross-file assertions
@@ -225,7 +242,7 @@ export async function expandPreview(page: Page): Promise<void> {
     .catch(() => {
       /* genuinely empty document — expand anyway */
     });
-  await page.getByRole('button', { name: /expand preview/i }).click();
+  await showPreview(page);
   // Cold-start tolerant: the first preview render must spin up the AsciiDoc→HTML web worker (bundle
   // load + Asciidoctor init), which under gate load occasionally exceeds a tighter budget on the
   // first attempt (warm on retry). Kept within the per-test timeout so it absorbs the cold start.

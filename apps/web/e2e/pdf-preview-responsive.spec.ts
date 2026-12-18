@@ -3,7 +3,7 @@ import path from 'node:path';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject } from './helpers/test-project';
-import { createAdocFile, openProject, openFile, editorContent, getEditorText } from './helpers/editor';
+import { createAdocFile, openProject, openFile, editorContent, getEditorText, showPreview } from './helpers/editor';
 import { requirePrerequisite } from './helpers/prerequisites';
 
 // The live PDF preview renders the document inside a Web Worker (the vendored asciidoctor-pdf wasm),
@@ -144,7 +144,7 @@ async function openEditorWithLivePreview(page: Page, projectId: string): Promise
 
   // The PDF preview is a mode of the single shared preview panel: open the panel, then switch it to
   // PDF mode via the header toggle.
-  await page.getByRole('button', { name: /expand preview/i }).click();
+  await showPreview(page);
   await page.getByTestId('preview-mode-pdf').click();
   await expect(page.locator('[aria-label="PDF preview"]')).toBeVisible();
   // A produced PDF un-hides the canvas — the first engine render completed off-thread.

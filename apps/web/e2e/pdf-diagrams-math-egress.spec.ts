@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test, expect, type Request } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject } from './helpers/test-project';
-import { createAdocFile, setMainFile, openProject, openFile, waitCollabSynced } from './helpers/editor';
+import { createAdocFile, setMainFile, openProject, openFile, waitCollabSynced, showPreview } from './helpers/editor';
 import { requirePrerequisite } from './helpers/prerequisites';
 
 // Zero source-egress guard for the three new diagram/math render surfaces — the client-side PDF export,
@@ -254,7 +254,7 @@ test.describe('diagram and math rendering keeps all source in the browser', () =
     // Open the (default HTML) preview; the render worker emits inert `.adc-diagram` placeholders and the
     // main-thread pass renders each engine's SVG in place. The self-contained diagrams render; the
     // remote-data vega is skipped with a console warning (no fetch).
-    await page.getByRole('button', { name: /expand preview/i }).click();
+    await showPreview(page);
     const output = page.getByTestId('asciidoc-output');
     await expect(output).toBeVisible({ timeout: 25_000 });
 
