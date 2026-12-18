@@ -50,6 +50,29 @@ describe('GitLiveUpdatesIndicator', () => {
     expect(mockGetGitLiveUpdates).toHaveBeenCalledWith(PROJECT_ID);
   });
 
+  it.each([
+    ['a registered webhook', liveUpdates({ mode: 'webhook', reason: null, provider: 'github' }), true],
+    ['polling', liveUpdates({ mode: 'polling', reason: 'webhooks_disabled', provider: 'github' }), false],
+  ])('tells the page whether a webhook is registered for %s', async (_case, answer, registered) => {
+    mockGetGitLiveUpdates.mockResolvedValue(answer);
+    const onWebhookRegisteredChange = jest.fn();
+
+    render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} onWebhookRegisteredChange={onWebhookRegisteredChange} />);
+
+    expect(await screen.findByText(/arrive instantly|checked periodically/i)).toBeInTheDocument();
+    expect(onWebhookRegisteredChange).toHaveBeenLastCalledWith(registered);
+  });
+
+  it('tells the page nothing while the answer is unknown', async () => {
+    mockGetGitLiveUpdates.mockRejectedValue(new Error('offline'));
+    const onWebhookRegisteredChange = jest.fn();
+
+    render(<GitLiveUpdatesIndicator projectId={PROJECT_ID} onWebhookRegisteredChange={onWebhookRegisteredChange} />);
+
+    expect(await screen.findByText(/unavailable/i)).toBeInTheDocument();
+    expect(onWebhookRegisteredChange).not.toHaveBeenCalled();
+  });
+
   it('names when the last delivery arrived', async () => {
     const lastDeliveryAt = '2026-12-01T10:00:00.000Z';
     mockGetGitLiveUpdates.mockResolvedValue(liveUpdates({ mode: 'webhook', reason: null, provider: 'github', lastDeliveryAt }));

@@ -85,13 +85,25 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
     gitConnection.readRepository,
   );
   const { connection, refetch: refetchConnection } = gitConnection;
-  const refetch = useCallback(() => {
-    void refetchConnection();
-    void refetchStatus();
-  }, [refetchConnection, refetchStatus]);
   const [openDialog, setOpenDialog] = useState<OpenDialog>(null);
   // The last rotation's confirmation: undefined until one succeeds, then the hint it returned (or null).
+  // It describes the connection it was made on, so it goes whenever the connection is read again.
   const [rotatedHint, setRotatedHint] = useState<string | null | undefined>(undefined);
+  // The connection is read first and the status only if that read still finds a repository: read
+  // together, the status request would go out while `readRepository` still held the value from
+  // before a disconnect, and the API answers a project without a repository with a 404.
+  // Whether the live-update line last found a registered webhook, which the rotate and disconnect
+  // dialogs then mention. Like the hint, it belongs to the connection it was read for.
+  const [webhookRegistered, setWebhookRegistered] = useState(false);
+  const refetch = useCallback(async () => {
+    setRotatedHint(undefined);
+    setWebhookRegistered(false);
+    const state = await refetchConnection();
+    if (state === 'connected' || state === 'failed') await refetchStatus();
+  }, [refetchConnection, refetchStatus]);
+  const reloadAfterChange = useCallback(() => {
+    void refetch();
+  }, [refetch]);
   // A rotation re-registers a webhook the old token could not: the live-update line is read again so
   // it says at once whether the new token may manage webhooks, instead of the old token's state.
   const [rotations, setRotations] = useState(0);
@@ -111,7 +123,7 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
     // connected, so the repair is offered instead.
     return (
       <div className="space-y-4">
-        <ReattachRepositoryNotice projectId={projectId} canReattach onReattached={refetch} />
+        <ReattachRepositoryNotice projectId={projectId} canReattach onReattached={reloadAfterChange} />
       </div>
     );
   }
@@ -138,7 +150,7 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
           onOpenChange={(open) => {
             if (!open) closeDialog();
           }}
-          onSucceeded={refetch}
+          onSucceeded={reloadAfterChange}
         />
         <ConnectOrInitializeDialog
           projectId={projectId}
@@ -147,7 +159,7 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
           onOpenChange={(open) => {
             if (!open) closeDialog();
           }}
-          onSucceeded={refetch}
+          onSucceeded={reloadAfterChange}
         />
       </div>
     );
@@ -179,7 +191,7 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
         </dl>
       )}
 
-      <GitLiveUpdatesIndicator key={rotations} projectId={projectId} />
+      <GitLiveUpdatesIndicator key={rotations} projectId={projectId} onWebhookRegisteredChange={setWebhookRegistered} />
 
       <div className="flex gap-3">
         <Button
@@ -207,6 +219,7 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
       <RotateCredentialDialog
         projectId={projectId}
         provider={status?.provider ?? null}
+        webhookRegistered={webhookRegistered}
         open={openDialog === 'rotate'}
         onOpenChange={(open) => {
           if (!open) closeDialog();
@@ -215,11 +228,12 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
       />
       <DisconnectDialog
         projectId={projectId}
+        webhookRegistered={webhookRegistered}
         open={openDialog === 'disconnect'}
         onOpenChange={(open) => {
           if (!open) closeDialog();
         }}
-        onDisconnected={refetch}
+        onDisconnected={reloadAfterChange}
       />
     </div>
   );

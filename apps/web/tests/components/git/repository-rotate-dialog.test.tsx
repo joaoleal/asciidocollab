@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { RotateCredentialDialog } from '@/components/git/repository-rotate-dialog';
+import { RotateCredentialDialog, ROTATE_KEEPS_WEBHOOK } from '@/components/git/repository-rotate-dialog';
 import { ApiError } from '@/lib/api/transport';
 import type { GitProvider } from '@asciidocollab/shared';
 
@@ -27,11 +27,18 @@ function deferred(): { promise: Promise<unknown>; resolve: (value: unknown) => v
   return { promise, resolve, reject };
 }
 
-function renderDialog(provider: GitProvider | null = 'github') {
+function renderDialog(provider: GitProvider | null = 'github', webhookRegistered?: boolean) {
   const onOpenChange = jest.fn();
   const onRotated = jest.fn();
   const view = render(
-    <RotateCredentialDialog projectId={PROJECT_ID} provider={provider} open onOpenChange={onOpenChange} onRotated={onRotated} />,
+    <RotateCredentialDialog
+      projectId={PROJECT_ID}
+      provider={provider}
+      webhookRegistered={webhookRegistered}
+      open
+      onOpenChange={onOpenChange}
+      onRotated={onRotated}
+    />,
   );
   return { onOpenChange, onRotated, unmount: view.unmount, rerender: view.rerender };
 }
@@ -41,6 +48,18 @@ const tokenField = () => screen.getByLabelText(/new access token/i);
 beforeEach(() => {
   jest.clearAllMocks();
   mockRotateGitCredential.mockResolvedValue({ tokenHint: '…a1b2' });
+});
+
+describe('RotateCredentialDialog webhook wording', () => {
+  test('says the registered webhook keeps working and that the new token must be allowed to manage it', () => {
+    renderDialog('github', true);
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription(expect.stringContaining(ROTATE_KEEPS_WEBHOOK));
+  });
+
+  test.each([[false], [undefined]])('says nothing about a webhook when none is known to be registered (%p)', (registered) => {
+    renderDialog('github', registered);
+    expect(screen.getByRole('dialog')).not.toHaveAccessibleDescription(expect.stringContaining('webhook'));
+  });
 });
 
 describe('RotateCredentialDialog submission', () => {

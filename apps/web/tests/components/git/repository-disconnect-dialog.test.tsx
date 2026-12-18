@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { DisconnectDialog } from '@/components/git/repository-disconnect-dialog';
+import { DISCONNECT_REMOVES_WEBHOOK, DisconnectDialog } from '@/components/git/repository-disconnect-dialog';
 import { ApiError } from '@/lib/api/transport';
 
 /** Placeholder for a deferred handle before its promise executor assigns the real one. */
@@ -26,12 +26,13 @@ function deferred(): { promise: Promise<unknown>; resolve: (value: unknown) => v
   return { promise, resolve, reject };
 }
 
-function renderDialog() {
+function renderDialog(webhookRegistered?: boolean) {
   const onOpenChange = jest.fn();
   const onDisconnected = jest.fn();
   const view = render(
     <DisconnectDialog
       projectId={PROJECT_ID}
+      webhookRegistered={webhookRegistered}
       open
       onOpenChange={onOpenChange}
       onDisconnected={onDisconnected}
@@ -45,6 +46,18 @@ const confirmButton = () => screen.getByRole('button', { name: /^disconnect$/i }
 beforeEach(() => {
   jest.clearAllMocks();
   mockDisconnectRepository.mockResolvedValue({ ok: true });
+});
+
+describe('DisconnectDialog webhook wording', () => {
+  test('says the registered webhook is removed from the repository', () => {
+    renderDialog(true);
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription(expect.stringContaining(DISCONNECT_REMOVES_WEBHOOK));
+  });
+
+  test.each([[false], [undefined]])('says nothing about a webhook when none is known to be registered (%p)', (registered) => {
+    renderDialog(registered);
+    expect(screen.getByRole('dialog')).not.toHaveAccessibleDescription(expect.stringContaining('webhook'));
+  });
 });
 
 describe('DisconnectDialog confirmation', () => {

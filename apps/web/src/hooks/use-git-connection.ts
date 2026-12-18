@@ -28,8 +28,12 @@ export interface UseGitConnection {
    * known to be connected, or when the read failed and nobody knows.
    */
   readRepository: boolean;
-  /** Reads the connection again — after connecting, disconnecting or re-attaching. */
-  refetch: () => Promise<void>;
+  /**
+   * Reads the connection again — after connecting, disconnecting or re-attaching — and resolves
+   * with what that read found, so a caller can decide whether to read the repository before this
+   * hook's state reaches the next render.
+   */
+  refetch: () => Promise<GitConnectionState>;
 }
 
 /**
@@ -45,23 +49,23 @@ export function useGitConnection(projectId: string): UseGitConnection {
   const requestSeq = useRef(0);
   const mounted = useRef(true);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<GitConnectionState> => {
     const seq = ++requestSeq.current;
     const isCurrent = () => mounted.current && seq === requestSeq.current;
     try {
       const result = await getGitConnection(projectId);
-      if (!isCurrent()) return;
-      if (result.connected) {
-        setConnection(result);
-        setState('connected');
-      } else {
-        setConnection(null);
-        setState('not-connected');
+      const found: GitConnectionState = result.connected ? 'connected' : 'not-connected';
+      if (isCurrent()) {
+        setConnection(result.connected ? result : null);
+        setState(found);
       }
+      return found;
     } catch {
-      if (!isCurrent()) return;
-      setConnection(null);
-      setState('failed');
+      if (isCurrent()) {
+        setConnection(null);
+        setState('failed');
+      }
+      return 'failed';
     }
   }, [projectId]);
 

@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { RepositorySection } from '@/components/git/repository-section';
 import { ApiError } from '@/lib/api/transport';
+import { DISCONNECT_REMOVES_WEBHOOK } from '@/components/git/repository-disconnect-dialog';
+import { ROTATE_KEEPS_WEBHOOK } from '@/components/git/repository-rotate-dialog';
 import { pickOption } from '../../helpers/select';
 
 const mockConnectRepository = jest.fn();
@@ -115,6 +117,9 @@ jest.mock('@/hooks/use-git-status', () => ({
 
 const mockRefetchConnection = jest.fn();
 
+/** Placeholder for a deferred answer's handle before its promise executor assigns the real one. */
+const ignoreAnswer = (_state: string) => undefined;
+
 /** The connected remote the connection read reports while `gitStatus.connected` is true. */
 const gitConnection: {
   loading: boolean;
@@ -169,6 +174,8 @@ beforeEach(() => {
   gitStatus.needsReattach = false;
   gitConnection.loading = false;
   gitConnection.connection = null;
+  // The connection read finds a repository unless a test says otherwise, as it does after a connect.
+  mockRefetchConnection.mockResolvedValue('connected');
   mockConnectRepository.mockResolvedValue({ repository: {} });
   mockInitializeRepository.mockResolvedValue({ operationId: 'op1', projectId: PROJECT_ID });
   mockDisconnectRepository.mockResolvedValue({ ok: true });
@@ -572,6 +579,7 @@ describe('RepositorySection — connected', () => {
   });
 
   test('disconnecting only happens on the explicit confirm button', async () => {
+    mockRefetchConnection.mockResolvedValue('not-connected');
     renderSection();
     fireEvent.click(screen.getByRole('button', { name: /^disconnect$/i }));
     expect(mockDisconnectRepository).not.toHaveBeenCalled();
@@ -580,8 +588,87 @@ describe('RepositorySection — connected', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: /^disconnect$/i }));
 
     await waitFor(() => expect(mockDisconnectRepository).toHaveBeenCalledWith(PROJECT_ID));
+    await waitFor(() => expect(mockRefetchConnection).toHaveBeenCalled());
+  });
+
+  test('after a disconnect, reads the connection and not the status of a project that has no repository any more', async () => {
+    let answerConnection: (state: string) => void = ignoreAnswer;
+    mockRefetchConnection.mockReturnValue(
+      new Promise<string>((resolve) => {
+        answerConnection = resolve;
+      }),
+    );
+    renderSection();
+    fireEvent.click(screen.getByRole('button', { name: /^disconnect$/i }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^disconnect$/i }));
+    await waitFor(() => expect(mockRefetchConnection).toHaveBeenCalled());
+
+    // The status is not read alongside the connection, while the old "connected" answer still stands.
+    expect(mockRefetch).not.toHaveBeenCalled();
+    await act(async () => {
+      answerConnection('not-connected');
+    });
+    expect(mockRefetch).not.toHaveBeenCalled();
+  });
+
+  test.each([['connected'], ['failed']])('after a re-read that finds the project %s, reads its status too', async (state) => {
+    mockRefetchConnection.mockResolvedValue(state);
+    renderSection();
+    fireEvent.click(screen.getByRole('button', { name: /^disconnect$/i }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^disconnect$/i }));
     await waitFor(() => expect(mockRefetch).toHaveBeenCalled());
-    expect(mockRefetchConnection).toHaveBeenCalled();
+  });
+
+  test('drops the last rotation confirmation once the repository is disconnected', async () => {
+    mockRefetchConnection.mockResolvedValue('not-connected');
+    const view = renderSection();
+    fireEvent.click(screen.getByRole('button', { name: /rotate credential/i }));
+    fireEvent.change(screen.getByLabelText(/new access token/i), { target: { value: 'ghp_new_secret_value' } });
+    fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/credential updated/i);
+
+    fireEvent.click(screen.getByRole('button', { name: /^disconnect$/i }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^disconnect$/i }));
+    await waitFor(() => expect(mockRefetchConnection).toHaveBeenCalled());
+
+    // Not connected, then connected again: the old token's hint must not come back.
+    gitStatus.connected = false;
+    view.rerender(<RepositorySection projectId={PROJECT_ID} />);
+    gitStatus.connected = true;
+    view.rerender(<RepositorySection projectId={PROJECT_ID} />);
+    expect(screen.queryByText(/credential updated/i)).not.toBeInTheDocument();
+  });
+
+  test('the disconnect and rotate dialogs say what happens to a registered webhook', async () => {
+    renderSection();
+    expect(await screen.findByText(/arrive instantly/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^disconnect$/i }));
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription(expect.stringContaining(DISCONNECT_REMOVES_WEBHOOK));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /cancel/i }));
+
+    fireEvent.click(screen.getByRole('button', { name: /rotate credential/i }));
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription(expect.stringContaining(ROTATE_KEEPS_WEBHOOK));
+  });
+
+  test('the disconnect and rotate dialogs say nothing of a webhook while the project polls', async () => {
+    mockGetGitLiveUpdates.mockResolvedValue({
+      mode: 'polling',
+      reason: 'webhooks_disabled',
+      delivery: null,
+      failureDetail: null,
+      lastDeliveryAt: null,
+      provider: 'github',
+    });
+    renderSection();
+    expect(await screen.findByText(/checked periodically/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^disconnect$/i }));
+    expect(screen.getByRole('dialog')).not.toHaveAccessibleDescription(expect.stringContaining('webhook'));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /cancel/i }));
+
+    fireEvent.click(screen.getByRole('button', { name: /rotate credential/i }));
+    expect(screen.getByRole('dialog')).not.toHaveAccessibleDescription(expect.stringContaining('webhook'));
   });
 
   test('cancelling the disconnect dialog does not call disconnect', () => {

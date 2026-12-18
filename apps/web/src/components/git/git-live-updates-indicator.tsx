@@ -27,6 +27,13 @@ import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
 export interface GitLiveUpdatesIndicatorProperties {
   /** The connected project whose live-update mode to show. */
   projectId: string;
+  /**
+   * Told whether a provider webhook is registered each time an answer says so, so the section's
+   * rotate and disconnect dialogs can say what happens to it.
+   *
+   * @param registered - True when the answer's mode is `webhook`.
+   */
+  onWebhookRegisteredChange?: (registered: boolean) => void;
 }
 
 /** Why each polling reason applies, in words a project owner can act on. */
@@ -118,9 +125,14 @@ function formatDeliveryTime(lastDeliveryAt: string | null | undefined): string |
  * line rather than lingering on "Checking…"; a failed re-read keeps the last answer. The information
  * is advisory, so it never blocks the rest of the section.
  */
-export function GitLiveUpdatesIndicator({ projectId }: GitLiveUpdatesIndicatorProperties) {
+export function GitLiveUpdatesIndicator({ projectId, onWebhookRegisteredChange }: GitLiveUpdatesIndicatorProperties) {
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
   const [overdue, setOverdue] = useState(false);
+  const webhookRegistered = state.kind === 'loaded' ? state.value.mode === 'webhook' : null;
+
+  useEffect(() => {
+    if (webhookRegistered !== null) onWebhookRegisteredChange?.(webhookRegistered);
+  }, [webhookRegistered, onWebhookRegisteredChange]);
 
   useEffect(() => {
     let cancelled = false;

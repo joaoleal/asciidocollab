@@ -12,15 +12,19 @@ import { Button } from '@/components/ui/button';
 import { disconnectRepository } from '@/lib/api/git';
 import { describeDisconnectFailure } from './repository-error-messages';
 
+/** Added to the disconnect dialog's description while a provider webhook is registered. */
+export const DISCONNECT_REMOVES_WEBHOOK = 'The webhook registered for instant updates is removed from the repository.';
+
 interface DisconnectConfirmFormProperties {
   projectId: string;
+  webhookRegistered: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDisconnected: () => void;
 }
 
 /** The disconnect dialog's interactive body: confirms, then calls the disconnect endpoint. */
-function DisconnectConfirmForm({ projectId, open, onOpenChange, onDisconnected }: DisconnectConfirmFormProperties) {
+function DisconnectConfirmForm({ projectId, webhookRegistered, open, onOpenChange, onDisconnected }: DisconnectConfirmFormProperties) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,7 +64,7 @@ function DisconnectConfirmForm({ projectId, open, onOpenChange, onDisconnected }
       tone="destructive"
       risk="The stored access credential is deleted, and commits you have not pushed are no longer tracked against the remote."
       title="Disconnect this repository?"
-      description="Unlinks the remote from this project. Your files stay exactly as they are, and you can connect or initialize again afterwards."
+      description={`Unlinks the remote from this project. Your files stay exactly as they are, and you can connect or initialize again afterwards.${webhookRegistered ? ` ${DISCONNECT_REMOVES_WEBHOOK}` : ''}`}
       error={error}
       footer={
         <>
@@ -78,6 +82,8 @@ function DisconnectConfirmForm({ projectId, open, onOpenChange, onDisconnected }
 
 interface DisconnectDialogProperties {
   projectId: string;
+  /** Whether a provider webhook is registered, which disconnecting removes; false when unknown. */
+  webhookRegistered?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDisconnected: () => void;
@@ -88,9 +94,21 @@ interface DisconnectDialogProperties {
  * dismiss it, so a stray click can't fire an irreversible action; only Cancel or the explicit
  * Disconnect button closes it.
  */
-export function DisconnectDialog({ projectId, open, onOpenChange, onDisconnected }: DisconnectDialogProperties) {
+export function DisconnectDialog({
+  projectId,
+  webhookRegistered = false,
+  open,
+  onOpenChange,
+  onDisconnected,
+}: DisconnectDialogProperties) {
   if (!open) return null;
   return (
-    <DisconnectConfirmForm projectId={projectId} open={open} onOpenChange={onOpenChange} onDisconnected={onDisconnected} />
+    <DisconnectConfirmForm
+      projectId={projectId}
+      webhookRegistered={webhookRegistered}
+      open={open}
+      onOpenChange={onOpenChange}
+      onDisconnected={onDisconnected}
+    />
   );
 }

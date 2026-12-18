@@ -68,6 +68,23 @@ describe('useGitConnection', () => {
     expect(mockGetGitConnection).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ['not-connected', () => mockGetGitConnection.mockResolvedValueOnce({ connected: false })],
+    ['connected', () => mockGetGitConnection.mockResolvedValueOnce(CONNECTED)],
+    ['failed', () => mockGetGitConnection.mockRejectedValueOnce(new Error('offline'))],
+  ])('resolves a refetch with what it found (%s), before that state reaches a render', async (expected, answer) => {
+    mockGetGitConnection.mockResolvedValueOnce(CONNECTED);
+    const { result } = renderHook(() => useGitConnection('proj1'));
+    await waitFor(() => expect(result.current.state).toBe('connected'));
+    answer();
+    let found: string | undefined;
+    await act(async () => {
+      found = await result.current.refetch();
+    });
+    expect(found).toBe(expected);
+    expect(result.current.state).toBe(expected);
+  });
+
   it('keeps the newer answer when an older read resolves after it', async () => {
     let resolveOlder: (value: GitConnectionDto) => void = ignoreAnswer;
     mockGetGitConnection

@@ -24,12 +24,17 @@ import { describeRotateFailure } from './repository-error-messages';
 
 const ROTATE_TOKEN_FIELD_ID = 'repository-rotate-token';
 
+/** Added to the rotate dialog's description while a provider webhook is registered. */
+export const ROTATE_KEEPS_WEBHOOK =
+  'The registered webhook keeps working; the new token must also be allowed to manage webhooks, so the webhook can be removed when you disconnect.';
+
 /** The token placeholder while the connected provider is not known yet. */
 const UNKNOWN_PROVIDER_TOKEN_PLACEHOLDER = 'Access token';
 
 interface RotateCredentialFormProperties {
   projectId: string;
   provider: GitProvider | null;
+  webhookRegistered: boolean;
   onOpenChange: (open: boolean) => void;
   onRotated: (tokenHint: string | null) => void;
 }
@@ -42,7 +47,7 @@ interface RotateCredentialFormProperties {
  * corrected and resubmitted. The form remounts on every open (the dialog unmounts it on close), so
  * nothing typed lingers into the next one.
  */
-function RotateCredentialForm({ projectId, provider, onOpenChange, onRotated }: RotateCredentialFormProperties) {
+function RotateCredentialForm({ projectId, provider, webhookRegistered, onOpenChange, onRotated }: RotateCredentialFormProperties) {
   const [token, setToken] = useState('');
   const [tokenKind, setTokenKind] = useState(() => (provider === null ? '' : defaultTokenKind(provider)));
   const [accountUsername, setAccountUsername] = useState('');
@@ -94,7 +99,7 @@ function RotateCredentialForm({ projectId, provider, onOpenChange, onRotated }: 
       onOpenChange={onOpenChange}
       icon={KeyRound}
       title="Rotate access credential"
-      description="Replaces the access token stored for this repository's connection. The new token is checked against the repository first; the current one stays in place unless it works."
+      description={`Replaces the access token stored for this repository's connection. The new token is checked against the repository first; the current one stays in place unless it works.${webhookRegistered ? ` ${ROTATE_KEEPS_WEBHOOK}` : ''}`}
       error={error}
       onSubmit={handleSubmit}
       footer={
@@ -143,6 +148,8 @@ interface RotateCredentialDialogProperties {
    * asked; null while the status has not named one.
    */
   provider: GitProvider | null;
+  /** Whether a provider webhook is registered, which the new token must be able to manage; false when unknown. */
+  webhookRegistered?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /**
@@ -157,7 +164,22 @@ interface RotateCredentialDialogProperties {
  * Rotates the connected repository's stored access credential. Escape and outside clicks never
  * dismiss it, same as the other dialogs here, so a half-typed token is never lost to a stray click.
  */
-export function RotateCredentialDialog({ projectId, provider, open, onOpenChange, onRotated }: RotateCredentialDialogProperties) {
+export function RotateCredentialDialog({
+  projectId,
+  provider,
+  webhookRegistered = false,
+  open,
+  onOpenChange,
+  onRotated,
+}: RotateCredentialDialogProperties) {
   if (!open) return null;
-  return <RotateCredentialForm projectId={projectId} provider={provider} onOpenChange={onOpenChange} onRotated={onRotated} />;
+  return (
+    <RotateCredentialForm
+      projectId={projectId}
+      provider={provider}
+      webhookRegistered={webhookRegistered}
+      onOpenChange={onOpenChange}
+      onRotated={onRotated}
+    />
+  );
 }
