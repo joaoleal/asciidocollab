@@ -31,8 +31,6 @@ export { InvitationAlreadyPendingError } from './members/invitation-already-pend
 export { CannotRemoveSelfError } from './members/cannot-remove-self';
 export { CannotModifySelfAdminError } from './members/cannot-modify-self-admin';
 export { ContentNotFoundError } from './content/content-not-found';
-export { LineBreakRecoveryNotFoundError } from './content/line-break-recovery-not-found';
-export { ContentChangedSinceShownError } from './content/content-changed-since-shown';
 export { CollabConnectionDeniedError } from './content/collab-connection-denied';
 export type { CollabConnectionDenialReason } from './content/collab-connection-denied';
 export { KeyBindingConflictError } from './editor/key-binding-conflict';

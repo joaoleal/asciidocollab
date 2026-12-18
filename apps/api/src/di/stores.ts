@@ -3,7 +3,6 @@ import {
   FilesystemPdfExtensionSource,
   FilesystemProjectFileStore,
   FilesystemYjsStateStore,
-  FilesystemLineBreakRecoveryStore,
   HttpCollaborativeContentEditor,
   HttpGitWorkerClient,
   HttpStructuredCollaborativeEditor,
@@ -46,7 +45,6 @@ export function createStores(
   return {
     fileStore: new FilesystemProjectFileStore(storagePath),
     yjsStateStore: new FilesystemYjsStateStore(storagePath),
-    lineBreakRecoveryStore: new FilesystemLineBreakRecoveryStore(storagePath),
     collaborativeContentEditor: new HttpCollaborativeContentEditor(collabConfig),
     structuredCollaborativeEditor: new HttpStructuredCollaborativeEditor(collabConfig),
     regexEngine: new Re2RegexEngine(),

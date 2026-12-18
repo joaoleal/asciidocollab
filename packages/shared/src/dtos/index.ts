@@ -43,12 +43,6 @@ export type { EditorPreferencesDto, SpellcheckLanguageDto } from './editor-prefe
 export type { AuditLogDto, AuditLogPageDto } from './audit-log.dto';
 export type { CollabAuthRole, CollabDocumentAuthResponse, CollabPresenceAuthResponse, CollabDocumentInfo } from './collab.dto';
 export type {
-  LineBreakVerdictDto,
-  LineBreakRecoveryListingDto,
-  LineBreakRecoveryDto,
-  RestoreLineBreakTextRequestDto,
-} from './line-break-recovery.dto';
-export type {
   SearchMode,
   SearchQueryDto,
   SearchMatchDto,

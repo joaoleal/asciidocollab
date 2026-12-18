@@ -66,7 +66,6 @@ export { PrismaReviewReactionRepository } from './persistence/review/prisma-revi
 // storage/
 export { FilesystemProjectFileStore } from './persistence/storage/filesystem-project-file-store';
 export { FilesystemYjsStateStore } from './persistence/storage/filesystem-yjs-state-store';
-export { FilesystemLineBreakRecoveryStore } from './persistence/storage/filesystem-line-break-recovery-store';
 
 // auth-tokens/
 export { PrismaEmailChangeTokenRepository } from './persistence/auth-tokens/prisma-email-change-token.repository';

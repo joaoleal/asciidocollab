@@ -150,13 +150,7 @@ model {
         description 'The bytes of every project file.'
       }
       yjsStore = port 'YjsStateStore' {
-        summary 'The saved Yjs state of each document.'
-        description '''
-          The saved Yjs state of each document, and LineBreakRecoveryStore:
-          the copy kept of a document before its Windows line breaks were
-          corrected, which the line break recovery use cases list, compare
-          and restore from.
-        '''
+        description 'The saved Yjs state of each document.'
       }
       collabContent = port 'Collaborative content' {
         summary 'Reads or changes a document somebody may have open.'
@@ -323,7 +317,6 @@ model {
       }
       filesystemYjs = adapter 'FilesystemYjsStateStore' {
         summary 'State files under the storage root.'
-        description 'FilesystemYjsStateStore, and FilesystemLineBreakRecoveryStore, which keeps each corrected document\'s copy as JSON beside its state.'
       }
       filesystemExtensions = adapter 'FilesystemPdfExtensionSource' {
         description 'Scans the extension folder, within limits set in the configuration.'
