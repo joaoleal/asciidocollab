@@ -130,6 +130,9 @@ function toPushFailure(
       return branchWasFetched ? new NonFastForwardError() : new BranchExistsOnRemoteError();
     }
     if (error.networkFailureKind === 'unreachable') return new RepositoryUnreachableError();
+    // A token that may read but not write is refused with a 403 (GitLab "You are not allowed to
+    // upload code", GitHub "Permission to … denied"): rotating it to a "valid" token would not help.
+    if (error.remoteRefusalKind === 'access-denied') return new RemoteAccessDeniedError();
     if (error.networkFailureKind === 'authentication-failed') return new AuthenticationFailedError();
   }
   return new GitCommandFailedError('The push could not be completed.');
@@ -151,6 +154,7 @@ function toInitializeFailure(
 ): RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError {
   if (error instanceof GitProcessError) {
     if (error.networkFailureKind === 'unreachable') return new RepositoryUnreachableError();
+    if (error.remoteRefusalKind === 'access-denied') return new RemoteAccessDeniedError();
     if (error.networkFailureKind === 'authentication-failed') return new AuthenticationFailedError();
   }
   return new GitCommandFailedError('The project could not be initialized and published.');

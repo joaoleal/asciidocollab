@@ -127,6 +127,10 @@ export const CONNECTED_REMOTE_FAILURE_MESSAGES: Readonly<Record<string, string>>
   remote_requires_https:
     'The connected repository has an http:// address, which would send the access token unencrypted. In the project settings, an owner can disconnect it and connect it again with its https:// address.',
   authentication_failed: 'The stored credential was rejected. Rotate it and try again.',
+  remote_access_denied:
+    "The stored credential is valid but lacks permission for this — a push needs write access to the repository. Grant the token write access, or rotate it to one that has it, and try again.",
+  remote_repository_not_found:
+    "The repository was not found at its URL, or the stored credential can't see it. Check that it still exists and that the token can reach it.",
   connection_expired: CONNECTION_EXPIRED_MESSAGE,
   repository_has_reserved_names: RESERVED_NAMES_MESSAGE,
 };

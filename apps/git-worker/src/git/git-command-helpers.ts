@@ -4,6 +4,7 @@ import {
   AuthenticationFailedError,
   GitCommandFailedError,
   NotBitbucketDataCenterServerError,
+  RemoteAccessDeniedError,
   RemoteAddressNotPermittedError,
   RemoteHostNotAllowedError,
   RemoteHostPrivateAddressError,
@@ -63,6 +64,7 @@ export function toFetchFailure(
 ): RepositoryUnreachableError | AuthenticationFailedError | GitCommandFailedError {
   if (error instanceof GitProcessError) {
     if (error.networkFailureKind === 'unreachable') return new RepositoryUnreachableError();
+    if (error.remoteRefusalKind === 'access-denied') return new RemoteAccessDeniedError();
     if (error.networkFailureKind === 'authentication-failed') return new AuthenticationFailedError();
   }
   return new GitCommandFailedError('The repository could not be fetched.');

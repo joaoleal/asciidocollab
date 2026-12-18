@@ -12,6 +12,7 @@ import {
   ProjectId,
   ProjectMember,
   Role,
+  RemoteAccessDeniedError,
   RemoteHostNotAllowedError,
   RepositoryUnreachableError,
   UserId,
@@ -201,6 +202,17 @@ describe('createPushHandler', () => {
     const outcome = await harness.handler(buildPushOperation(projectId));
 
     expect(outcome).toEqual({ kind: 'failed', errorCode: 'authentication_failed' });
+  });
+
+  test('a credential that may read but not push fails as access denied, not as a rejected token', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingPush(harness, projectId);
+    harness.commandRunner.seedPushFailure(projectId, new RemoteAccessDeniedError());
+
+    const outcome = await harness.handler(buildPushOperation(projectId));
+
+    expect(outcome).toEqual({ kind: 'failed', errorCode: 'remote_access_denied' });
   });
 
   test('any other push failure falls back to the stable failure code', async () => {

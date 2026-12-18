@@ -26,6 +26,11 @@ export interface GitHttpServerOptions {
    * being served — a host that accepts the credential's identity but refuses it (403), say.
    */
   readonly answerAuthenticatedWith?: number;
+  /**
+   * If set, an authenticated push (any `git-receive-pack` request) is answered with this status and
+   * body while fetches are still served — a token that may read but not write.
+   */
+  readonly refusePushWith?: { readonly status: number; readonly body: string };
   /** If set, the server speaks HTTPS with this key and certificate instead of plain HTTP. */
   readonly tls?: { readonly key: string; readonly cert: string };
   /** The host name the returned `url` uses (the certificate's name, for a TLS server). Defaults to `127.0.0.1`. */
@@ -135,6 +140,12 @@ export async function startGitHttpServer(options: GitHttpServerOptions): Promise
     if (options.answerAuthenticatedWith !== undefined) {
       response.writeHead(options.answerAuthenticatedWith);
       response.end();
+      return;
+    }
+
+    if (options.refusePushWith !== undefined && (request.url ?? '').includes('git-receive-pack')) {
+      response.writeHead(options.refusePushWith.status, { 'Content-Type': 'text/plain' });
+      response.end(options.refusePushWith.body);
       return;
     }
 

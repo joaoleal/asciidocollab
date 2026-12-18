@@ -374,8 +374,14 @@ export type RemoteRefusalKind = 'access-denied' | 'repository-not-found';
 /** Stderr substrings showing the host accepted the credential's identity but denied it access. */
 const ACCESS_DENIED_PATTERNS: readonly RegExp[] = [
   /returned error: 403\b/i,
+  // GitHub: "remote: Permission to owner/repo.git denied to user."
   /permission to \S+ denied/i,
-  /you are not allowed to (download|push|read)/i,
+  // GitLab: "remote: You are not allowed to upload code." (and download/push/read for the other verbs)
+  /you are not allowed to (download|push|read|upload)/i,
+  // Bitbucket Cloud: "remote: Your credentials lack one or more required privilege scopes."
+  /credentials lack one or more required privilege scopes/i,
+  // Bitbucket Data Center: "remote: You are not permitted to push to this repository" and the like.
+  /you are not permitted to/i,
 ];
 
 /** Stderr substrings showing the host found no repository at the requested URL. */

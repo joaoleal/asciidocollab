@@ -2,7 +2,7 @@ import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { ProjectId } from '@asciidocollab/domain';
+import { AuthenticationFailedError, ProjectId, RemoteAccessDeniedError } from '@asciidocollab/domain';
 import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
 import { type HostAddressResolver } from '../../src/git/egress-allowlist.js';
 import {
@@ -88,5 +88,35 @@ describe('RealGitCommandRunner.push (real git, real served remote)', () => {
     // after the push, instead of keeping "ahead 1" until the background fetch reconciles the ref.
     const behindAhead = await runner.getBehindAhead(projectId, 'main');
     expect(behindAhead).toEqual({ success: true, value: { behind: 0, ahead: 0, published: true } });
+  });
+
+  it.each([
+    ['GitLab', 'You are not allowed to upload code.'],
+    ['GitHub', 'Permission to acme/docs.git denied to reader.'],
+    ['Bitbucket Cloud', 'Your credentials lack one or more required privilege scopes.'],
+  ])('reports a %s token that may read but not push as access denied, not as a rejected token', async (_provider, body) => {
+    const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440067');
+    const storageRoot = await createTemporaryStorageRootWithProject(projectId.value);
+    const cwd = path.join(storageRoot, projectId.value);
+    await writeFile(path.join(cwd, 'document.adoc'), '= Title\n\nFirst.\n');
+    await commitAll(cwd, 'initial');
+    const bareRemote = await createTemporaryBareRemote();
+    await execFile('git', ['push', '-q', bareRemote, 'HEAD:refs/heads/main'], { cwd });
+    await writeFile(path.join(cwd, 'document.adoc'), '= Title\n\nSecond.\n');
+    await commitAll(cwd, 'second');
+    server = await startGitHttpServer({
+      projectRoot: path.join(bareRemote, '..'),
+      requireAuth: { username: USERNAME, password: TOKEN },
+      refusePushWith: { status: 403, body },
+    });
+
+    const runner = new RealGitCommandRunner(storageRoot, [LOOPBACK_HOST], resolveToPublicAddress);
+    const result = await runner.push(projectId, { remoteUrl: `${server.url}/repo.git`, token: TOKEN, username: USERNAME, branch: 'main' });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toBeInstanceOf(RemoteAccessDeniedError);
+      expect(result.error).toBeInstanceOf(AuthenticationFailedError);
+    }
   });
 });

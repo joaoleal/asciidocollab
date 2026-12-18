@@ -416,6 +416,8 @@ describe('describeFailedOperation', () => {
     ['remote_requires_https', /http:\/\/ address.*https:\/\/ address/],
     ['remote_address_not_permitted', /not one this service may reach/],
     ['authentication_failed', /credential was rejected/],
+    ['remote_access_denied', /valid but lacks permission.*write access/],
+    ['remote_repository_not_found', /not found at its URL/],
   ])('says what to do about %s', (code, advice) => {
     expect(describeFailedOperation(code, 'The pull failed.')).toMatch(advice);
   });

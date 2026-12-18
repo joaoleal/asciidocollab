@@ -523,6 +523,18 @@ describe('runGitCommand', () => {
       );
     });
 
+    it.each([
+      ['GitLab', 'remote: You are not allowed to upload code.\nfatal: unable to access \'https://gitlab.example.com/g/p.git/\': The requested URL returned error: 403'],
+      ['GitLab, without the status line', 'remote: You are not allowed to upload code.'],
+      ['GitHub', 'remote: Permission to acme/docs.git denied to reader.\nfatal: unable to access \'https://github.com/acme/docs.git/\': The requested URL returned error: 403'],
+      ['GitHub, without the status line', 'remote: Permission to acme/docs.git denied to reader.'],
+      ['Bitbucket Cloud', 'remote: Your credentials lack one or more required privilege scopes.\nfatal: unable to access \'https://bitbucket.org/ws/repo.git/\': The requested URL returned error: 403'],
+      ['Bitbucket Cloud, without the status line', 'remote: Your credentials lack one or more required privilege scopes.'],
+      ['Bitbucket Data Center', 'remote: You are not permitted to push to this repository.'],
+    ])('classifies a refused push on %s as access denied', (_provider, stderr) => {
+      expect(classifyRemoteRefusal(stderr)).toBe('access-denied');
+    });
+
     it('classifies a missing repository as not found', () => {
       expect(
         classifyRemoteRefusal("remote: Repository not found.\nfatal: repository 'https://example.invalid/x.git/' not found"),

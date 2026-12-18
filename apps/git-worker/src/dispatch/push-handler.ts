@@ -17,6 +17,7 @@ import {
 } from '@asciidocollab/domain';
 import type { GitErrorCode } from '@asciidocollab/shared';
 import { egressRefusalCode } from './egress-refusal-code.js';
+import { remoteRefusalCode } from './remote-refusal-code.js';
 import type { GitOperationOutcome } from './git-operation-dispatcher.js';
 import type { DecryptedCredential } from './decrypted-credential.js';
 
@@ -73,6 +74,8 @@ function mapPushErrorToCode(error: DomainError): string {
   // only an administrator (or a corrected server URL) can fix, so the client must be able to say so.
   const egressCode = egressRefusalCode(error);
   if (egressCode !== null) return egressCode;
+  const refusalCode = remoteRefusalCode(error);
+  if (refusalCode !== null) return refusalCode;
   if (error instanceof RepositoryUnreachableError) {
     const code: GitErrorCode = 'repository_unreachable';
     return code;
