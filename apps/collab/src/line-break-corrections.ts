@@ -9,8 +9,14 @@ import {
   type YjsStateId,
 } from '@asciidocollab/domain';
 import { packRelativePositionPair, unpackRelativePositionPair } from '@asciidocollab/shared';
-import { applyLineBreakRepair, assessLineBreakDamage, type LineBreakAssessment, type LineBreakRepair } from './line-break-damage.js';
-import { settleLineEndings } from './line-endings.js';
+import {
+  applyLineBreakRepair,
+  assessLineBreakDamage,
+  assessLostWindowsLineBreaks,
+  type LineBreakAssessment,
+  type LineBreakRepair,
+} from './line-break-damage.js';
+import { lineBreaksSettled, markLineBreaksSettled, settleLineEndings } from './line-endings.js';
 import { lineNumberAt } from './extensions/review-anchor-hints.js';
 import type { DocumentByYjsStateLookup } from './server.js';
 
@@ -103,7 +109,10 @@ export class LineBreakCorrections {
   }
 
   /**
-   * Corrects a document just loaded from its saved state, when it holds carriage returns.
+   * Corrects a document just loaded from its saved state, when it holds carriage returns. One that an
+   * earlier server saved without any is looked at once for signs that editors deleted every Windows
+   * line break in it, and kept as `may-be-affected` when it shows them; a copy kept before is never
+   * replaced that way.
    *
    * @param projectId - The project that owns the document.
    * @param yjsStateId - The document's shared state.
@@ -113,13 +122,24 @@ export class LineBreakCorrections {
    */
   async settle(projectId: ProjectId, yjsStateId: YjsStateId, document: Y.Doc): Promise<boolean> {
     const asSaved = document.getText(CODEMIRROR_TEXT).toString();
-    if (!asSaved.includes('\r')) return false;
+    if (!asSaved.includes('\r')) return this.checkOnce(projectId, yjsStateId, document, asSaved);
     const assessment = assessLineBreakDamage(document);
     await this.keepCopy(projectId, yjsStateId, asSaved, assessment);
     const anchors = await this.anchorsToRealign(projectId, yjsStateId, document);
     if (assessment.kind === 'repairable') applyLineBreakRepair(document, assessment.repair);
     settleLineEndings(document);
     await this.realign(anchors, document);
+    return true;
+  }
+
+  /** Looks once at a document an earlier server saved without carriage returns; see {@link settle}. */
+  private async checkOnce(projectId: ProjectId, yjsStateId: YjsStateId, document: Y.Doc, asSaved: string): Promise<boolean> {
+    if (lineBreaksSettled(document)) return false;
+    const assessment = assessLostWindowsLineBreaks(document);
+    if (assessment.kind !== 'intact' && !(await this.options.recoveryStore.load(projectId, yjsStateId))) {
+      await this.keepCopy(projectId, yjsStateId, asSaved, assessment);
+    }
+    markLineBreaksSettled(document);
     return true;
   }
 

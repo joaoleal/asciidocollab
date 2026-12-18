@@ -223,6 +223,93 @@ describe('a document saved while editors miscounted Windows line breaks', () => 
   });
 });
 
+/** `bb\r\n` after the editor deleted what it took for the line break, then typed between the b's. */
+function damaged(): Buffer {
+  return savedByOldEditor('bb\r\n', (text) => {
+    text.delete(2, 1);
+    text.insert(1, 'Y');
+  });
+}
+
+describe('a document saved after editors that miscounted Windows line breaks deleted every carriage return', () => {
+  it('keeps the file as may be affected, and leaves its text as it is', async () => {
+    await withSaved(damaged(), 'bYb\n', async ({ project, store }) => {
+      const opened = await open(project);
+      await opened.close();
+
+      expect(opened.text).toBe('bYb\n');
+      expect(await store.load(project.projectId, project.yjsStateId)).toEqual({
+        verdict: 'may-be-affected',
+        recordedAt: new Date('2026-12-17T10:00:00.000Z'),
+        asSaved: 'bYb\n',
+        firstOpened: null,
+        repaired: null,
+        replaced: null,
+        reviewedAt: null,
+      } satisfies LineBreakRecovery);
+    });
+  });
+
+  it('never replaces a copy kept before', async () => {
+    await withSaved(damaged(), 'bYb\n', async ({ project, store }) => {
+      const earlier: LineBreakRecovery = {
+        verdict: 'repaired',
+        recordedAt: new Date('2026-12-01T10:00:00.000Z'),
+        asSaved: 'earlier\n',
+        firstOpened: null,
+        repaired: 'earlier!\n',
+        replaced: null,
+        reviewedAt: new Date('2026-12-02T10:00:00.000Z'),
+      };
+      await store.save(project.projectId, project.yjsStateId, earlier);
+      const opened = await open(project);
+      await opened.close();
+
+      expect(await store.load(project.projectId, project.yjsStateId)).toEqual(earlier);
+    });
+  });
+
+  it('looks only once, at the state the earlier server saved, and not at what is typed since', async () => {
+    const state = savedByOldEditor('abc\n', () => {});
+    await withSaved(state, 'abc\n', async ({ project, store }) => {
+      const first = await open(project);
+      await first.close();
+      // Deleting the last character of the only line leaves the shape a deleted carriage return leaves.
+      const editing = await project.server.hocuspocus.openDirectConnection(project.roomName);
+      await editing.transact((document) => document.getText('codemirror').delete(2, 1));
+      await editing.disconnect();
+      const again = await open(project);
+      await again.close();
+
+      expect(again.text).toBe('ab\n');
+      expect(await store.list(project.projectId)).toEqual([]);
+    });
+  });
+
+  it('never suspects a document this server put the file into', async () => {
+    const project = await persistedDocumentFixture(undefined, undefined, {
+      settle: (projectId: ProjectId, yjsStateId: YjsStateId, document: Y.Doc) => new LineBreakCorrections({
+        recoveryStore: new FilesystemLineBreakRecoveryStore(project.storageRoot),
+        documentRepo: { findByYjsStateId: async () => project.document },
+        logger: pino({ level: 'silent' }),
+      }).settle(projectId, yjsStateId, document),
+    });
+    try {
+      await project.fileStore.write(project.projectId, INTRO, Buffer.from('abc\n', 'utf8'));
+      const editing = await project.server.hocuspocus.openDirectConnection(project.roomName);
+      await editing.transact((document) => document.getText('codemirror').delete(2, 1));
+      await editing.disconnect();
+      const again = await open(project);
+      await again.close();
+
+      expect(again.text).toBe('ab\n');
+      expect(await new FilesystemLineBreakRecoveryStore(project.storageRoot).list(project.projectId)).toEqual([]);
+    } finally {
+      await project.cleanup();
+    }
+  });
+});
+
 describe('review comments made in a file with Windows line breaks', () => {
   it('point at the quoted passage again, with its line, open and resolved alike', async () => {
     const reviews = new ReviewItems();

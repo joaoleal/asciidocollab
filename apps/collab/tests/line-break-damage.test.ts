@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import { applyLineBreakRepair, assessLineBreakDamage } from '../src/line-break-damage';
+import { applyLineBreakRepair, assessLineBreakDamage, assessLostWindowsLineBreaks } from '../src/line-break-damage';
 
 const FILE = 'one\r\ntwo\r\nthree\r\n';
 
@@ -109,5 +109,46 @@ describe('what the saved state proves about edits made while Windows line breaks
     editor.sync();
 
     expect(assessLineBreakDamage(loaded(server))).toEqual({ kind: 'uncertain', firstOpened: FILE });
+  });
+});
+
+describe('what the saved state shows once editors that miscounted Windows line breaks deleted every carriage return', () => {
+  it('suspects a text whose every remaining line break of the file comes after a deleted character', () => {
+    const server = seeded('bb\r\n');
+    const editor = oldEditor(server);
+    // The editor meant to join the line with the next one; it deleted the \r, then typed between the b's.
+    editor.text.delete(2, 1);
+    editor.text.insert(1, 'Y');
+    editor.sync();
+    const document = loaded(server);
+
+    expect(document.getText('codemirror').toString()).toBe('bYb\n');
+    expect(assessLostWindowsLineBreaks(document)).toEqual({ kind: 'uncertain', firstOpened: null });
+  });
+
+  it('still knows the first text when the deleted characters were kept', () => {
+    const server = new Y.Doc({ gc: false });
+    server.getText('codemirror').insert(0, 'a\r\nb\r\n');
+    const editor = new Y.Doc({ gc: false });
+    Y.applyUpdate(editor, Y.encodeStateAsUpdate(server));
+    editor.getText('codemirror').delete(4, 1);
+    editor.getText('codemirror').delete(1, 1);
+    Y.applyUpdate(server, Y.encodeStateAsUpdate(editor, Y.encodeStateVector(server)));
+
+    expect(assessLostWindowsLineBreaks(loaded(server, false))).toEqual({ kind: 'uncertain', firstOpened: 'a\r\nb\r\n' });
+  });
+
+  it.each([
+    ['an empty line of the file is still there', 'title\n\nbody\n', (text: Y.Text) => text.delete(4, 1)],
+    ['a line kept its last character', 'one\ntwo\n', (text: Y.Text) => text.delete(2, 1)],
+    ['the file starts with a line break', '\nab\n', (text: Y.Text) => text.delete(2, 1)],
+    ['nothing was deleted', 'one\ntwo\n', (text: Y.Text) => text.insert(2, 'X')],
+  ])('finds nothing to suspect in a file with Unix line breaks when %s', (_case, file, change) => {
+    const server = seeded(file);
+    const editor = oldEditor(server);
+    change(editor.text);
+    editor.sync();
+
+    expect(assessLostWindowsLineBreaks(loaded(server))).toEqual({ kind: 'intact' });
   });
 });

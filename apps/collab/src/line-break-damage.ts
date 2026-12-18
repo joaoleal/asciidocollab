@@ -14,6 +14,8 @@ interface Piece {
   readonly clock: number;
   /** Its characters, or null when it was deleted and garbage collection dropped them. */
   readonly text: string | null;
+  /** How many characters it is, which Yjs keeps after it dropped them. */
+  readonly length: number;
   /** Whether it was deleted. */
   readonly deleted: boolean;
 }
@@ -54,6 +56,7 @@ function piecesOf(text: Y.Text): Piece[] {
       client: item.id.client,
       clock: item.id.clock,
       text: content instanceof Y.ContentString ? content.str : null,
+      length: item.length,
       deleted: item.deleted,
     });
   }
@@ -139,6 +142,68 @@ export function assessLineBreakDamage(document: Y.Doc): LineBreakAssessment {
     return { kind: 'repairable', repair: { from: index, text: edit.text, to: indexForEditorPosition(textBefore, index) }, firstOpened };
   }
   return { kind: 'intact' };
+}
+
+/**
+ * The client that put the file's text in: of the clients whose pieces stand in the order they wrote
+ * them, as one insertion does, the one that wrote the most. Undefined when two wrote equally much.
+ */
+function seedingClient(pieces: readonly Piece[]): number | undefined {
+  const written = new Map<number, { length: number; lastClock: number; inOrder: boolean }>();
+  for (const piece of pieces) {
+    const client = written.get(piece.client) ?? { length: 0, lastClock: -1, inOrder: true };
+    client.inOrder &&= piece.clock > client.lastClock;
+    client.lastClock = piece.clock;
+    client.length += piece.length;
+    written.set(piece.client, client);
+  }
+  const ranked = [...written.entries()]
+    .filter(([, client]) => client.inOrder)
+    .toSorted(([, left], [, right]) => right.length - left.length);
+  const [first, second] = ranked;
+  if (first === undefined || (second !== undefined && second[1].length === first[1].length)) return undefined;
+  return first[0];
+}
+
+/**
+ * Reads, from the saved state of a document that holds no carriage return, whether every Windows line
+ * break the file put in may have been deleted by an editor that miscounted them, leaving what was typed
+ * around them in the wrong place with nothing left to show it.
+ *
+ * Such an editor deleted the `\r` of a Windows line break where it meant the `\n`, so once all of them
+ * are gone, every line break of the file's text that is still there comes right after a deleted
+ * character. A file with Unix line breaks almost always keeps one that does not: an empty line, a line
+ * whose last character was left alone, or a line break at the very start. The text the file put in is
+ * the one insertion of its client, so the character before a line break of it is the one written just
+ * before it by the same client, whether or not Yjs still knows what it was.
+ *
+ * A document that mixed both kinds of line break, and kept a Unix one, is not caught: that would flag
+ * every file whose lines had their last character edited.
+ *
+ * @param document - The document as it was saved, with no carriage return in its text.
+ * @returns `uncertain` when the text may hold misplaced edits, else `intact`.
+ */
+export function assessLostWindowsLineBreaks(document: Y.Doc): LineBreakAssessment {
+  const pieces = piecesOf(document.getText(CODEMIRROR_TEXT));
+  const seeder = seedingClient(pieces);
+  if (seeder === undefined) return { kind: 'intact' };
+  /** What the seeding client wrote at each clock: its character, or null for one deleted. */
+  const written = new Map<number, string | null>();
+  for (const piece of pieces) {
+    if (piece.client !== seeder) continue;
+    for (let offset = 0; offset < piece.length; offset++) {
+      written.set(piece.clock + offset, piece.deleted ? null : (piece.text?.[offset] ?? null));
+    }
+  }
+  let afterDeleted = 0;
+  for (const [clock, character] of written) {
+    if (character !== '\n') continue;
+    const before = written.get(clock - 1);
+    // A line break with a kept character or nothing before it cannot have followed a `\r`.
+    if (before === undefined || before !== null) return { kind: 'intact' };
+    afterDeleted += 1;
+  }
+  return afterDeleted === 0 ? { kind: 'intact' } : { kind: 'uncertain', firstOpened: firstOpenedText(pieces, seeder) };
 }
 
 /**
