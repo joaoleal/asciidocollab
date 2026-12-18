@@ -11,6 +11,8 @@ import { createPushedRepoPair, createTemporaryBareRemote, pushBranch } from '../
 import { startGitHttpServer, type GitHttpServer } from '../helpers/git-http-server.js';
 import { withArgvCapturingGit } from '../helpers/argv-capturing-git.js';
 import { createTestTemporaryDirectory } from '../helpers/temporary-directory.js';
+import { bitbucketCloudRepositoryLocator, createRepositoryLookup } from '../../src/git/repository-lookup.js';
+import type { ProviderApiClient, ProviderApiRequest } from '../../src/webhooks/provider-api-client.js';
 
 /** The out-of-band credential the served remote demands (its username is git-worker's fixed one). */
 const USERNAME = 'x-access-token';
@@ -160,5 +162,92 @@ describe('verifying a token against a remote reports why it was refused', () => 
     const result = await runner.checkRemoteAccess({ remoteUrl: `${server.url}/repo.git`, token: TOKEN, username: USERNAME });
 
     expect(result).toEqual({ success: true, value: undefined });
+  });
+});
+
+/** A provider REST API that answers every repository read with `status`, recording what it was asked. */
+function restApiAnswering(status: number): ProviderApiClient & { readonly asked: ProviderApiRequest[] } {
+  const asked: ProviderApiRequest[] = [];
+  return {
+    asked,
+    async send(request) {
+      asked.push(request);
+      return { kind: 'answered', status, body: { type: 'error', error: { message: 'Repository not found' } } };
+    },
+  };
+}
+
+async function runnerAsking(api: ProviderApiClient): Promise<RealGitCommandRunner> {
+  const storageRoot = await createTestTemporaryDirectory('git-worker-test-repository-lookup-');
+  const lookup = createRepositoryLookup([bitbucketCloudRepositoryLocator('https://api.example.test/2.0', LOOPBACK_HOST)], api);
+  return new RealGitCommandRunner(storageRoot, [LOOPBACK_HOST], resolveToPublicAddress, undefined, 500, 10_485_760, [], undefined, undefined, lookup);
+}
+
+describe('a valid token on a repository that does not exist, on a host that answers git with 401', () => {
+  let server: GitHttpServer | undefined;
+
+  afterEach(async () => {
+    await server?.close();
+    server = undefined;
+  });
+
+  async function serveRefusingEveryToken(): Promise<string> {
+    const { remoteProjectRoot } = await createPushedRepoPair();
+    server = await startGitHttpServer({
+      projectRoot: remoteProjectRoot,
+      requireAuth: { username: USERNAME, password: TOKEN },
+      answerAuthenticatedWith: 401,
+    });
+    return `${server.url}/workspace/missing.git`;
+  }
+
+  it('reports the repository as not found when the REST API accepts the token and has no such repository', async () => {
+    const remoteUrl = await serveRefusingEveryToken();
+    const api = restApiAnswering(404);
+    const runner = await runnerAsking(api);
+
+    const checked = await runner.checkRemoteAccess({ remoteUrl, token: TOKEN, username: USERNAME });
+    const listed = await runner.listRemoteBranches({ remoteUrl, token: TOKEN, username: USERNAME });
+
+    for (const result of [checked, listed]) {
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(RemoteRepositoryNotFoundError);
+    }
+    expect(api.asked[0]).toMatchObject({
+      method: 'GET',
+      url: 'https://api.example.test/2.0/repositories/workspace/missing',
+      remoteUrl,
+      token: TOKEN,
+    });
+  });
+
+  it('keeps "the token was rejected" when the REST API rejects the token too', async () => {
+    const remoteUrl = await serveRefusingEveryToken();
+    const runner = await runnerAsking(restApiAnswering(401));
+
+    const result = await runner.checkRemoteAccess({ remoteUrl, token: TOKEN, username: USERNAME });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toBeInstanceOf(AuthenticationFailedError);
+      expect(result.error).not.toBeInstanceOf(RemoteRepositoryNotFoundError);
+    }
+  });
+
+  it('asks the REST API nothing when git already said why it refused', async () => {
+    const { remoteProjectRoot } = await createPushedRepoPair();
+    server = await startGitHttpServer({
+      projectRoot: remoteProjectRoot,
+      requireAuth: { username: USERNAME, password: TOKEN },
+      answerAuthenticatedWith: 403,
+    });
+    const api = restApiAnswering(404);
+    const runner = await runnerAsking(api);
+
+    const result = await runner.checkRemoteAccess({ remoteUrl: `${server.url}/workspace/repo.git`, token: TOKEN, username: USERNAME });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(RemoteAccessDeniedError);
+    expect(api.asked).toHaveLength(0);
   });
 });

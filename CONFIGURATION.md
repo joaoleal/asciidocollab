@@ -765,7 +765,8 @@ show the code):
 | `not_bitbucket_datacenter_server` | The server at that address didn't identify itself as Bitbucket Data Center. | The URL points at the Data Center server, and `/rest/api/1.0/application-properties` answers without login |
 | `repository_unreachable` | The repository could not be reached ... | DNS, network policy, the CA bundle, the provider's status; for guided connections, token renewal |
 | `authentication_failed` | The token was rejected ... | The token, its expiry, and for a Data Center personal token the username |
-| `remote_access_denied` | The token is valid but doesn't have access to this repository ... | The token's repository permissions |
+| `remote_access_denied` | The token is valid but doesn't have access to this repository ... (on a connected repository: ... lacks permission for this — a push needs write access ...) | The token's repository permissions; for a refused push, write access (GitLab "You are not allowed to upload code", GitHub "Permission to … denied", Bitbucket's scope and permission refusals) |
+| `remote_repository_not_found` | No repository was found at this URL, or the token can't see it. ... | The URL, and that the token can see the repository. Bitbucket Cloud answers git with 401 for a repository that does not exist even to a valid token, so the worker asks Bitbucket's REST API (`ASCIIDOCOLLAB_GIT_WEBHOOK_BITBUCKET_API_URL`) and reports a 404 there as this |
 | `connection_expired` | The connection to the git provider has expired ... | The provider refused to renew a guided token; reconnect |
 | `repository_too_large` | The repository is larger than this server's size limit for imports ... | `ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB` |
 | `oauth_not_configured` | Guided connect is not available for this provider. | `ASCIIDOCOLLAB_GIT_OAUTH_<P>_CLIENT_ID` |

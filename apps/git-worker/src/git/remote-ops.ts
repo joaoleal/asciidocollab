@@ -60,6 +60,7 @@ import {
 import { measureWorkingTreeSizeBytes, repoSizeExceedsLimit } from './repo-size.js';
 import { GitProcessError, runGitCommand } from './run-git-command.js';
 import { resolveWorkingTreePath } from './working-tree.js';
+import type { RepositoryLookup } from './repository-lookup.js';
 import { confirmClaim } from '../claim.js';
 
 /** The branch {@link RealGitCommandRunner.initializeAndPublish} publishes a project without history under when `input.branch` is omitted. */
@@ -501,11 +502,29 @@ export class RemoteOps {
     private readonly maxRepoSizeMB: number,
     loopbackExemptHosts: readonly string[] = [],
     egressGuard?: RemoteEgressGuard,
+    private readonly repositoryLookup?: RepositoryLookup,
   ) {
     this.egressGuard = egressGuard ?? new RemoteEgressGuard({ allowedHosts, resolveHost, loopbackExemptHosts });
   }
 
   private readonly egressGuard: RemoteEgressGuard;
+
+  /**
+   * Reads a refused probe more closely where git alone cannot: a plain "authentication failed" from
+   * a provider that answers git with 401 for a repository that does not exist is checked against
+   * the provider's REST API, and becomes a `RemoteRepositoryNotFoundError` when that API accepts the
+   * token and has no repository at the URL. Every other failure is returned as it is.
+   */
+  private async refined<Failure>(
+    failure: Failure,
+    access: { readonly remoteUrl: string; readonly token: string },
+  ): Promise<Failure | RemoteRepositoryNotFoundError> {
+    if (this.repositoryLookup === undefined) return failure;
+    // Only the coarse reading: an access-denied or not-found refusal already says what is wrong.
+    if (!(failure instanceof AuthenticationFailedError) || failure.constructor !== AuthenticationFailedError) return failure;
+    const answer = await this.repositoryLookup.lookUp(access.remoteUrl, access.token);
+    return answer === 'missing' ? new RemoteRepositoryNotFoundError() : failure;
+  }
 
   /**
    * Gates a git network operation on the egress policy before any `git` process is spawned (see
@@ -551,7 +570,7 @@ export class RemoteOps {
       await listRemoteReferences({ ...check, admitted });
       return { success: true, value: undefined };
     } catch (error) {
-      return { success: false, error: toRemoteAccessFailure(error) };
+      return { success: false, error: await this.refined(toRemoteAccessFailure(error), check) };
     }
   }
 
@@ -579,7 +598,7 @@ export class RemoteOps {
       const listed = await listRemoteReferences({ ...check, admitted }, ['--symref'], ['HEAD', 'refs/heads/*']);
       return { success: true, value: parseLsRemoteBranches(listed) };
     } catch (error) {
-      return { success: false, error: toRemoteAccessFailure(error) };
+      return { success: false, error: await this.refined(toRemoteAccessFailure(error), check) };
     }
   }
 
@@ -640,7 +659,7 @@ export class RemoteOps {
           credential: { username: input.username, token: input.token },
         });
       } catch (error) {
-        return { success: false, error: toCloneFailure(error) };
+        return { success: false, error: await this.refined(toCloneFailure(error), input) };
       }
 
       // Null when the remote's `HEAD` names a branch that does not exist (a bare repository created
@@ -865,7 +884,7 @@ export class RemoteOps {
         return await recordPublishedBranch(cwd, branch, input.remoteUrl);
       }
     } catch (error) {
-      return { success: false, error: toRemoteAccessFailure(error) };
+      return { success: false, error: await this.refined(toRemoteAccessFailure(error), input) };
     }
 
     let previous: RepositoryState | null = null;
@@ -949,7 +968,7 @@ export class RemoteOps {
       branch = input.branch ?? listing.defaultBranch ?? 'main';
       remoteHasBranch = listing.branches.includes(branch);
     } catch (error) {
-      return { success: false, error: toRemoteAccessFailure(error) };
+      return { success: false, error: await this.refined(toRemoteAccessFailure(error), input) };
     }
     const remoteReference = `refs/heads/${branch}`;
 

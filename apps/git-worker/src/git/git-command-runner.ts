@@ -67,6 +67,7 @@ import {
 import { BranchOps } from './branch-ops.js';
 import { type HostAddressResolver } from './egress-allowlist.js';
 import { RemoteEgressGuard, type InternalHostPolicy, type UserDataCenterServerPolicy } from './remote-egress-guard.js';
+import type { RepositoryLookup } from './repository-lookup.js';
 import { FileDiffReads } from './file-diff-reads.js';
 import { LocalReadOps } from './local-read-ops.js';
 import { MergeConflictOps } from './merge-conflict-ops.js';
@@ -123,6 +124,9 @@ export class RealGitCommandRunner implements GitCommandRunner {
    *   server is then reached only when allowlisted.
    * @param internalHosts - The administrator's internal servers: allowlisted hosts that may resolve to
    *   private networks, reached only through address pinning. Omitted means none.
+   * @param repositoryLookup - Asks a provider's REST API whether a repository a git probe could not
+   *   authenticate to exists, so a valid token on a missing repository is not reported as rejected.
+   *   Omitted means git's own reading stands.
    */
   constructor(
     storageRoot: string,
@@ -134,6 +138,7 @@ export class RealGitCommandRunner implements GitCommandRunner {
     loopbackExemptHosts: readonly string[] = [],
     userDataCenterServers?: UserDataCenterServerPolicy,
     internalHosts?: InternalHostPolicy,
+    repositoryLookup?: RepositoryLookup,
   ) {
     this.storageRoot = storageRoot;
     const egressGuard = new RemoteEgressGuard({
@@ -150,6 +155,7 @@ export class RealGitCommandRunner implements GitCommandRunner {
       maxRepoSizeMB,
       loopbackExemptHosts,
       egressGuard,
+      repositoryLookup,
     );
     this.stagingOps = new StagingOps(storageRoot, lfsThresholdBytes);
     this.mergeConflictOps = new MergeConflictOps(storageRoot, conflictStageStore);

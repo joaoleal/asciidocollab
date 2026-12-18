@@ -117,6 +117,7 @@ import {
 } from './git/remote-egress-guard.js';
 import { createWebhookRegistrarRegistry } from './webhooks/webhook-registrar-registry.js';
 import { createWebhookReconciler } from './webhooks/webhook-reconciler.js';
+import { bitbucketCloudRepositoryLocator, createRepositoryLookup } from './git/repository-lookup.js';
 import { createWebhookCleanup } from './webhooks/webhook-cleanup.js';
 import { createDeregisterWebhookOpFunction, withWebhookRearmedOnRotation } from './webhooks/webhook-op-functions.js';
 import {
@@ -316,6 +317,26 @@ export async function compositionRoot(options: CompositionRootOptions = {}) {
   // a store nested inside one would be committed or deleted while a conflict awaits resolution.
   const conflictStageStore = underClaim(new FilesystemConflictStageStore(config.get('conflictStoreRoot')));
   const projectRepository = underClaim(new PrismaProjectRepository(prisma));
+  // Provider REST calls (webhooks, and telling a missing repository from a rejected token) run here,
+  // the only process allowed to reach a provider, under the same egress rules as git itself.
+  const providerApiClient = createProviderApiClient({
+    allowedHosts: config.get('egressAllowedHosts'),
+    loopbackExemptHosts: config.get('devLoopbackRemoteHosts'),
+    timeoutMs: config.get('webhookProviderTimeoutMs'),
+    egressGuard: new RemoteEgressGuard({
+      allowedHosts: config.get('egressAllowedHosts'),
+      loopbackExemptHosts: config.get('devLoopbackRemoteHosts'),
+      userDataCenterServers,
+      internalHosts,
+    }),
+    pinnedTransport,
+  });
+  // Bitbucket Cloud answers git with 401 for a repository that does not exist, even to a valid
+  // token; its REST API answers 404, which is what the user needs to hear.
+  const repositoryLookup = createRepositoryLookup(
+    [bitbucketCloudRepositoryLocator(config.get('webhookBitbucketCloudApiUrl'))],
+    providerApiClient,
+  );
   const gitCommandRunner = new RealGitCommandRunner(
     storageRoot,
     config.get('egressAllowedHosts'),
@@ -326,6 +347,7 @@ export async function compositionRoot(options: CompositionRootOptions = {}) {
     config.get('devLoopbackRemoteHosts'),
     userDataCenterServers,
     internalHosts,
+    repositoryLookup,
   );
 
   // Adapts this app's structured pino logger to the domain's minimal `Logger` port (best-effort
@@ -413,18 +435,7 @@ export async function compositionRoot(options: CompositionRootOptions = {}) {
   // egress allowlist and SSRF guard as git itself. The secret is encrypted with the credential key.
   const repositoryWebhookRepository = new PrismaRepositoryWebhookRepository(prisma.gitRepositoryWebhook, credentialEncryption);
   const webhookRegistrars = createWebhookRegistrarRegistry(
-    createProviderApiClient({
-      allowedHosts: config.get('egressAllowedHosts'),
-      loopbackExemptHosts: config.get('devLoopbackRemoteHosts'),
-      timeoutMs: config.get('webhookProviderTimeoutMs'),
-      egressGuard: new RemoteEgressGuard({
-        allowedHosts: config.get('egressAllowedHosts'),
-        loopbackExemptHosts: config.get('devLoopbackRemoteHosts'),
-        userDataCenterServers,
-        internalHosts,
-      }),
-      pinnedTransport,
-    }),
+    providerApiClient,
     { github: config.get('webhookGithubApiUrl'), bitbucketCloud: config.get('webhookBitbucketCloudApiUrl') },
   );
   const buildCallbackUrl = webhookCallbackUrlBuilder(config.get('webhookPublicBaseUrl'));
