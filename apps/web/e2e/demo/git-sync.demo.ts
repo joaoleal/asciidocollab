@@ -108,6 +108,18 @@ function dialogTitled(page: Page, title: string): Locator {
   return page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: title }) });
 }
 
+/**
+ * Reads the tooltip the pointer is resting on, so a scene can quote why a held button is disabled.
+ *
+ * @param page - The recorded page whose pointer is on the button.
+ * @returns The tooltip's text.
+ */
+async function tooltipText(page: Page): Promise<string> {
+  const tooltip = page.getByRole('tooltip');
+  await expect(tooltip).toBeVisible({ timeout: 5000 });
+  return (await tooltip.textContent()) ?? '';
+}
+
 /** Opens `fileName` in the unrecorded setup page and waits until the shared document has synced. */
 async function setupOpen(setup: Page, projectId: string, fileName: string): Promise<void> {
   await openFileInEditor(setup, projectId, fileName);
@@ -575,6 +587,7 @@ test('G05 useful warnings, Commit only when there is something to commit', async
       'Commit becoming enabled on its own after typing — no reopening.',
       'The warning: a "Switch to …?" title and three short bold points, then each open document and who has it open.',
       'One "Switch" and the switch lands; the uncommitted line moves with every switch, to main and back.',
+      'The note beside Undo after the switch: "Now on" and the branch name, not cut off.',
     ],
   });
   const page = demo.page;
@@ -608,6 +621,17 @@ test('G05 useful warnings, Commit only when there is something to commit', async
   });
   await demo.point(page.getByRole('button', { name: 'Switch branch' }), 1200);
   await demo.say('Switched in one step — and the uncommitted edit came along to the new branch.', 3500);
+  const note = page.getByRole('status').filter({ has: page.getByTestId('undoable-branch') });
+  await expect(note).toBeVisible({ timeout: 10_000 });
+  const noteBranch = note.getByTestId('undoable-branch');
+  const cut = await noteBranch.evaluate((element) => element.scrollWidth > element.clientWidth);
+  await demo.point(note, 1500);
+  await demo.say(
+    cut
+      ? `The note beside Undo reads “Now on ${(await noteBranch.textContent()) ?? ''}”, and the branch name is still cut off.`
+      : `The note beside Undo reads “Now on ${(await noteBranch.textContent()) ?? ''}”: two short words, then the branch name in full.`,
+    4500,
+  );
   await expect(page.locator('.cm-editor .cm-content')).toContainText('Ask for access on day one.', { timeout: 30_000 });
   await demo.point(page.locator('.cm-line', { hasText: 'Ask for access' }), 1500);
   await switchTo(demo, 'main', async (dialog) => {
@@ -771,6 +795,7 @@ test('G08 discard uncommitted changes, even thousands of them', async ({ setup, 
       'Discard stays disabled until the complete list of what will be lost is there; the list then never changes under you.',
       'What each file loses, beside the list.',
       'The discard dialog: bounded height, a visible scrollbar, a tree with the deleted folder.',
+      'Numbered files in number order (page-0, page-10, page-20 …), not text order (page-10, page-100, page-1000 …).',
       'The edit reverting in place and the reference folder coming back.',
     ],
   });
@@ -813,6 +838,13 @@ test('G08 discard uncommitted changes, even thousands of them', async ({ setup, 
   await demo.beat(1500);
   await page.keyboard.press('Home');
   await demo.beat(800);
+  const firstNames = await list.evaluate((element) =>
+    [...element.querySelectorAll('[data-testid="file-list-row"]')]
+      .slice(0, 6)
+      .map((row) => row.querySelector('span.truncate')?.textContent ?? ''),
+  );
+  await demo.point(list.getByTestId('file-list-row').nth(2), 1200);
+  await demo.say(`Numbered files are in number order: ${firstNames.join(', ')} …`, 5500);
   await demo.click(dialog.getByRole('button', { name: 'Folder tree' }));
   await demo.say('As a tree, the deleted folder is one row you can open.', 3500);
   await demo.point(list.getByRole('treeitem', { name: /reference/ }).first(), 1500);
@@ -1168,7 +1200,7 @@ test('G10 a teammate\'s push shows up within seconds; hundreds of conflicts; bac
 // ─── G11 ─────────────────────────────────────────────────────────────────────────────────────────
 
 test('G11 rotating the token verifies it first; disconnect', async ({ setup, record }) => {
-  const { projectId } = await publishedProject(setup, 'Field Guide');
+  const { projectId, repo } = await publishedProject(setup, 'Field Guide');
 
   const demo = await record({
     id: 'G11',
@@ -1179,6 +1211,7 @@ test('G11 rotating the token verifies it first; disconnect', async ({ setup, rec
       'The refusal message for a wrong token, directly above the buttons, with the typed value still in the field.',
       'The dialog closing on its own once the token works, and the confirmation line naming the new token\'s last characters.',
       'Disconnect finishing promptly.',
+      'The connected provider and remote URL, shown in the section.',
       'The one-line ".gitignore" pointer with its "Open .gitignore" button in place of an ignore-patterns form.',
       'The rotate dialog dismissed with "Cancel", like Disconnect.',
     ],
@@ -1187,10 +1220,34 @@ test('G11 rotating the token verifies it first; disconnect', async ({ setup, rec
   await page.goto(`/dashboard/projects/${projectId}/settings?section=repository`);
   await expect(page.getByRole('button', { name: 'Disconnect' })).toBeVisible({ timeout: 30_000 });
   await demo.say('The Repository section of a connected project.', 2500);
+  await demo.point(page.getByText(localRemoteUrl(repo), { exact: true }), 1500);
+  await demo.say('It names the provider and the remote URL the project is connected to.', 3500);
   const openGitignore = page.getByRole('button', { name: 'Open .gitignore' });
   await demo.point(openGitignore, 1500);
   await demo.say('What git ignores is the project\'s own .gitignore: this opens it in the editor, an ordinary file you edit and commit.', 5000);
-  await demo.say('Now replace the stored token.', 2000);
+  await demo.say('This project has no .gitignore yet, so the button creates one at the root and opens it.', 4000);
+  await demo.click(openGitignore);
+  await expect(page.getByTestId('tree-node-.gitignore')).toBeVisible({ timeout: 30_000 });
+  const gitignoreEditor = page.locator('.asciidoc-editor');
+  const readOnlyBanner = page.getByText('This file is shown read-only');
+  await expect(gitignoreEditor.and(page.locator('[data-collab-state="synced"]')).or(readOnlyBanner)).toBeVisible({
+    timeout: 30_000,
+  });
+  if (await readOnlyBanner.isVisible()) {
+    await demo.point(readOnlyBanner, 1500);
+    await demo.say('It opens read-only: the .gitignore cannot be edited here.', 4500);
+  } else {
+    await demo.point(page.getByTestId('tree-node-.gitignore'), 1000);
+    await demo.say('It is open in the editor like any other file. Type the patterns straight in.', 3500);
+    await demo.click(page.locator('.cm-editor .cm-content'));
+    await demo.typeHere('build/\n*.pdf\n', 60);
+    await expect(page.getByRole('button', { name: 'Commit', exact: true })).toBeEnabled({ timeout: 30_000 });
+    await demo.point(page.getByRole('button', { name: 'Commit', exact: true }), 1200);
+    await demo.say('Git sees the new .gitignore as a change, committed like any other.', 3500);
+  }
+  await page.goto(`/dashboard/projects/${projectId}/settings?section=repository`);
+  await expect(page.getByRole('button', { name: 'Disconnect' })).toBeVisible({ timeout: 30_000 });
+  await demo.say('Back in the Repository section: now replace the stored token.', 2500);
   await demo.click(page.getByRole('button', { name: 'Rotate credential' }));
   const rotate = page.getByRole('dialog').filter({ has: page.getByText('New access token') });
   const field = rotate.getByLabel('New access token');
@@ -1241,6 +1298,7 @@ test('G12 a refused token holds Start import until something is edited; a click 
       'The refusal directly above the buttons, and Start import disabled after it.',
       'Every field keeping its value; fixing only the token and clicking Start import at once still starts the import.',
       'The blocked-host message — specific, naming the host and who can fix it — in the same place, with Initialize & publish held back.',
+      'The held button\'s tooltip repeating that reason, not a generic "the repository refused them".',
     ],
   });
   const page = demo.page;
@@ -1258,7 +1316,7 @@ test('G12 a refused token holds Start import until something is edited; a click 
   await demo.say(`Checked as soon as it is typed and refused, just above the buttons: “${(await refusal.textContent()) ?? ''}”`, 5000);
   await expect(start).toBeDisabled();
   await demo.point(start, 1500);
-  await demo.say('Start import is held now the check refused: an import that cannot succeed is never queued.', 4500);
+  await demo.say(`Start import is held now the check refused, and its tooltip says why: “${await tooltipText(page)}”`, 5500);
   await demo.point(dialog.getByLabel('Remote URL'), 900);
   await demo.point(dialog.getByLabel('Access token'), 900);
   await expect(dialog.getByLabel('Remote URL')).toHaveValue(localRemoteUrl('handbook'));
@@ -1290,6 +1348,7 @@ test('G12 a refused token holds Start import until something is edited; a click 
   await expect(publish).toBeDisabled();
   await demo.point(publish, 1500);
   await demo.say('And, like the refused token, it holds Initialize & publish until the URL changes. Nothing left the server.', 4500);
+  await demo.say(`Hovering the held button gives the same reason: “${await tooltipText(page)}”`, 5500);
 });
 
 // ─── G13 ─────────────────────────────────────────────────────────────────────────────────────────
@@ -1305,10 +1364,10 @@ test('G13 provider select, Data Center token type, and a real connect', async ({
     summary:
       'The connect dialog\'s provider select (the import and initialize dialogs share it). Bitbucket Data Center asks no separate server URL: the server is read from the clone URL, and a URL that is not a clone URL is explained beside the field. Instead of a hint to read, it asks which token you hold: a personal token reveals a required username field, a project or repository token asks for nothing more. No Data Center server exists locally, so the dialog is pointed at the local git server (which is not Bitbucket) to show a server refusal. Finally the local remote is connected as GitHub, for real: the project is linked to the branch and its files are kept.',
     lookFor: [
-      'Four providers, each changing the URL placeholder, the token placeholder and the token guide link.',
+      'The select starting with no provider chosen, then four providers, each changing the URL placeholder, the token placeholder and the token guide link.',
       'Data Center: no server URL field; the "Token type" choice, defaulting to "Personal token (mine)" with "Your Bitbucket username".',
       'A browse URL (no /scm/) explained beside the Remote URL field once you leave it.',
-      'The server refusal in the error region directly above the buttons; Connect held back.',
+      'The server refusal in the error region directly above the buttons; Connect held back, its tooltip giving the same reason.',
       'Connect succeeding: the dialog closes and the section shows Connected with the branch.',
     ],
   });
@@ -1323,6 +1382,13 @@ test('G13 provider select, Data Center token type, and a real connect', async ({
   const providers = dialog.getByRole('combobox', { name: 'Provider', exact: true });
   await demo.point(providers, 1200);
   await demo.say('The provider select — the same one the import and initialize dialogs use.', 3500);
+  const startsWith = ((await providers.textContent()) ?? '').trim();
+  await demo.say(
+    /GitHub|GitLab|Bitbucket/.test(startsWith)
+      ? `It starts on “${startsWith}”.`
+      : `It starts with no provider chosen (“${startsWith}”), so nothing is assumed for a server it does not recognise.`,
+    4500,
+  );
   const remoteUrl = dialog.getByLabel('Remote URL');
   for (const name of ['GitHub', 'GitLab', 'Bitbucket Cloud']) {
     await providers.click();
@@ -1368,6 +1434,7 @@ test('G13 provider select, Data Center token type, and a real connect', async ({
   await demo.say(`The server is asked to identify itself first, and refuses just above the buttons: “${(await refusal.textContent()) ?? ''}”`, 6500);
   await demo.point(connect, 1200);
   await demo.say(`Connect is ${(await connect.isDisabled()) ? 'held back' : 'still enabled'} until the address changes.`, 3000);
+  await demo.say(`Its tooltip gives the same reason: “${await tooltipText(page)}”`, 5500);
 
   await demo.say('To finish, connect for real: the local remote, as GitHub.', 3000);
   await selectProviderInDialog(dialog, 'github');

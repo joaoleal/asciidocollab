@@ -75,6 +75,12 @@ const OVERLAY_SCRIPT = `
     const caption = document.createElement('div'); caption.id = 'demo-caption';
     const badge = document.createElement('div'); badge.id = 'demo-badge';
     document.body.append(cursor, caption, badge);
+    // A full page load can replace the body's children while the app hydrates, taking the overlay
+    // with them; put it back before every update so captions, badge and pointer never silently vanish.
+    const ensure = () => {
+      if (!style.isConnected) document.head.appendChild(style);
+      if (!caption.isConnected || !cursor.isConnected || !badge.isConnected) document.body.append(cursor, caption, badge);
+    };
     const saved = sessionStorage.getItem('demo-state');
     if (saved) { const s = JSON.parse(saved); caption.textContent = s.caption || ''; badge.textContent = s.badge || '';
       caption.classList.toggle('ff', !!s.ff); if (s.x !== undefined) { cursor.style.transition = 'none';
@@ -82,6 +88,7 @@ const OVERLAY_SCRIPT = `
     const persist = (patch) => { const s = JSON.parse(sessionStorage.getItem('demo-state') || '{}');
       sessionStorage.setItem('demo-state', JSON.stringify({ ...s, ...patch })); };
     window.__demoSet = (patch) => {
+      ensure();
       if ('caption' in patch) caption.textContent = patch.caption;
       if ('badge' in patch) badge.textContent = patch.badge;
       if ('ff' in patch) caption.classList.toggle('ff', patch.ff);
@@ -94,7 +101,7 @@ const OVERLAY_SCRIPT = `
       }
       persist(patch);
     };
-    window.__demoMove = (x, y) => { cursor.style.left = x + 'px'; cursor.style.top = y + 'px'; persist({ x, y }); };
+    window.__demoMove = (x, y) => { ensure(); cursor.style.left = x + 'px'; cursor.style.top = y + 'px'; persist({ x, y }); };
     document.addEventListener('mousedown', (e) => { cursor.classList.add('down');
       const r = document.createElement('div'); r.className = 'demo-ripple'; r.style.left = e.clientX + 'px'; r.style.top = e.clientY + 'px';
       document.body.appendChild(r); setTimeout(() => r.remove(), 700); }, true);
