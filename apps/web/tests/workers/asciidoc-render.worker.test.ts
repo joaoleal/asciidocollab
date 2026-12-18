@@ -51,7 +51,8 @@ import type { OnDemandGrammar } from '@/workers/hljs-languages.generated';
 import type { LanguageFn } from 'highlight.js';
 
 // The engine exposes `load` as a module function, not a processor factory, and it resolves a promise.
-jest.mock('asciidoctor', () => ({ __esModule: true, load: mockLoad }));
+// The preview's converter extends the engine's HTML converter, so the stand-in engine supplies one.
+jest.mock('asciidoctor', () => ({ __esModule: true, load: mockLoad, Html5Converter: class {} }));
 
 function makeBlock(options: {
   lineNumber: number | null;
@@ -306,6 +307,25 @@ describe('asciidoc-render.worker', () => {
     await sendMessage({ requestId: 55, content: '= Doc', imagesDir: 'https://api/projects/p1/images' });
     const { html } = postMessageMock.mock.calls[0][0];
     expect(html).toContain('data="https://api/projects/p1/images/diagram.svg"');
+  });
+
+  it('renders with the converter that keeps an image address unambiguous', async () => {
+    mockFindBy.mockReturnValueOnce([]);
+    require('@/workers/asciidoc-render.worker');
+    const { PreviewHtml5Converter } = require('@/workers/preview-html5-converter');
+    await sendMessage({ requestId: 58, content: 'image::50% off%20.png[]', imagesDir: 'https://api/projects/p1/images' });
+    expect(mockLoad.mock.calls[0][1]).toEqual(expect.objectContaining({ converter: PreviewHtml5Converter }));
+  });
+
+  it('shows no picture for an address the editor and the PDF export refuse', async () => {
+    // Asciidoctor.js 4.0.8, through the preview's converter, writes `image::50% off%20.png[]` under
+    // imagesdir `pics` as this address; it reads back to the target as written, which holds an escape.
+    mockConvert.mockResolvedValueOnce('<img src="pics/50%25%20off%2520.png" alt="50% off%20">');
+    mockFindBy.mockReturnValueOnce([]);
+    require('@/workers/asciidoc-render.worker');
+    await sendMessage({ requestId: 59, content: 'image::50% off%20.png[]', imagesDir: 'https://api/projects/p1/images' });
+    const { html } = postMessageMock.mock.calls[0][0];
+    expect(html).toContain('<img src="" alt="50% off%20">');
   });
 
   it('omits the imagesdir attribute when no imagesDir is provided', async () => {

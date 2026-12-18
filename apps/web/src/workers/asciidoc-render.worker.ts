@@ -7,6 +7,7 @@ import { resolveAttributeScope, effectiveLevelOffset } from '@asciidocollab/asci
 import { RENDER_INTRINSIC_ATTRIBUTES } from '../lib/asciidoc/render-intrinsics';
 import { resolveSandboxedPath } from '../lib/asciidoc/sandbox-path';
 import { encodeProjectPath, projectPathOfImageSource } from '../lib/asciidoc/image-source';
+import { PreviewHtml5Converter } from './preview-html5-converter';
 import { blockStartLine } from '../lib/asciidoc/block-start-line';
 import type { RenderRequest, RenderResult, RenderDocumentDetails, RenderTimings } from './render-protocol';
 import { SYNTHETIC_BLOCK_ID_PREFIX, SYNTHETIC_DIAGRAM_ID_PREFIX } from './render-protocol';
@@ -1105,6 +1106,9 @@ onmessage = async function (event: MessageEvent<RenderRequest>) {
       safe: 'safe',
       sourcemap: true,
       attributes,
+      // An image path that does not decode is handed to Asciidoctor with its `%` escaped, so the address
+      // it writes reads back to the target as written (rewriteImageSources below).
+      converter: PreviewHtml5Converter,
     });
     const parseMs = performance.now() - parseStartedAt;
 

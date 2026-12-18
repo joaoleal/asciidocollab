@@ -31,4 +31,10 @@
 // the import in the worker does not change either way.
 declare module 'asciidoctor' {
   export const load: typeof import('../../node_modules/asciidoctor/types/index.js').load;
+  export const Html5Converter: typeof import('../../node_modules/asciidoctor/types/index.js').Html5Converter;
+  export type Html5Converter = import('../../node_modules/asciidoctor/types/index.js').Html5Converter;
+  export const Block: typeof import('../../node_modules/asciidoctor/types/index.js').Block;
+  export type Block = import('../../node_modules/asciidoctor/types/index.js').Block;
+  export const Inline: typeof import('../../node_modules/asciidoctor/types/index.js').Inline;
+  export type Inline = import('../../node_modules/asciidoctor/types/index.js').Inline;
 }

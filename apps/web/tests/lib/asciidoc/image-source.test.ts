@@ -1,4 +1,5 @@
-import { encodeProjectPath, projectPathOfImageSource } from '@/lib/asciidoc/image-source';
+import { encodeProjectPath, projectPathOfImageSource, unambiguousImageTarget } from '@/lib/asciidoc/image-source';
+import { resolveImageTarget } from '@/lib/asciidoc/include-path';
 
 describe('projectPathOfImageSource', () => {
   it.each([
@@ -40,3 +41,39 @@ describe('encodeProjectPath', () => {
     expect(encodeProjectPath('New Folder/50%.png')).toBe('New%20Folder/50%25.png');
   });
 });
+
+describe('unambiguousImageTarget', () => {
+  it.each([
+    ['a b.png', null, null],
+    ['a%20b.png', 'pics', null],
+    ['50% off%20.png', null, '50%25 off%2520.png'],
+    ['50% off .png', 'pics', 'pics/50%25 off .png'],
+    ['a%20b.png', '50% pics', '50%25 pics/a%2520b.png'],
+    ['https://example.com/50%.png', null, null],
+    ['data:image/png;base64,%%', null, null],
+    ['/abs/50%.png', null, null],
+    ['50%.png', 'https://cdn.example.com/img', null],
+  ])('hands Asciidoctor %j under imagesdir %j as %j', (target, directory, expected) => {
+    expect(unambiguousImageTarget(target, directory)).toBe(expected);
+  });
+
+  // Asciidoctor writes an image address as the folder and the target joined, spaces encoded as `%20`,
+  // nothing else escaped (Asciidoctor.js 4.0.8, `PathResolver#webPath`). Given the unambiguous target,
+  // that address reads back to the file the editor and the PDF export resolve the target to, or to
+  // nothing where they refuse it.
+  const targets = ['50% off%20.png', '50% off .png', 'x%zz%20y.png', 'x%zz y.png', '50%%20.png', '50%.png', 'a b.png',
+    'a%20b.png', '100%25.png', '%C3%9Cbersicht.png', 'sub/../50% off%20.png', 'a#b.png'];
+  const directories = [null, 'pics', 'my pics', '50% pics'];
+  const cases: Array<[string, string | null]> = directories.flatMap((directory) =>
+    targets.map((target): [string, string | null] => [target, directory]));
+  it.each(cases)(
+    'the preview shows for %j under imagesdir %j what the editor and the PDF export resolve',
+    (target, directory) => {
+      const joined = directory === null ? target : `${directory}/${target}`;
+      const address = (unambiguousImageTarget(target, directory) ?? joined).replaceAll(' ', '%20');
+      const editor = resolveImageTarget(target, new Map(directory === null ? [] : [['imagesdir', directory]]));
+      expect(projectPathOfImageSource(address)).toBe(editor.ok ? editor.path : null);
+    },
+  );
+});
+
