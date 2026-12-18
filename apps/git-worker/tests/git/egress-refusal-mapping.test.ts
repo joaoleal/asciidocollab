@@ -1,6 +1,7 @@
 import {
   ProjectId,
   RemoteHostNotAllowedError,
+  RemoteHostPrivateAddressError,
   RemoteRequiresHttpsError,
   RepositoryUnreachableError,
   type DomainError,
@@ -72,12 +73,13 @@ describe('egress refusals surface as their own typed error, distinct from an unr
   });
 
   it.each(NETWORK_CALLS)(
-    '%s refuses an allowlisted host that resolves to a private address as not allowed',
+    '%s refuses an allowlisted host that resolves to a private address as one needing the internal listing',
     async (_name, call) => {
       const runner = new RealGitCommandRunner(await newStorageRoot(), ['git.example.com'], privateResolver);
 
       const { error, gitCalls } = await runAgainst(runner, call, ALLOWED_REMOTE);
 
+      expect(error).toBeInstanceOf(RemoteHostPrivateAddressError);
       expect(error).toBeInstanceOf(RemoteHostNotAllowedError);
       expect(gitCalls).toEqual([]);
     },

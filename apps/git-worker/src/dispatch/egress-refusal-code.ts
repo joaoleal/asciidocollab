@@ -2,6 +2,7 @@ import {
   NotBitbucketDataCenterServerError,
   RemoteAddressNotPermittedError,
   RemoteHostNotAllowedError,
+  RemoteHostPrivateAddressError,
   RemoteRequiresHttpsError,
   UserDataCenterServersDisabledError,
   type DomainError,
@@ -23,6 +24,7 @@ export function egressRefusalCode(error: DomainError): GitErrorCode | null {
   if (error instanceof RemoteAddressNotPermittedError) return 'remote_address_not_permitted';
   if (error instanceof UserDataCenterServersDisabledError) return 'datacenter_servers_disabled';
   if (error instanceof NotBitbucketDataCenterServerError) return 'not_bitbucket_datacenter_server';
+  if (error instanceof RemoteHostPrivateAddressError) return 'remote_host_private_address';
   if (error instanceof RemoteHostNotAllowedError) return 'remote_host_not_allowed';
   return null;
 }

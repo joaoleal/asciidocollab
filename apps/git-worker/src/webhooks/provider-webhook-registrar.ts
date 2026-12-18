@@ -6,7 +6,12 @@ import type {
   WebhookRegistrationOutcome,
   WebhookVerificationOutcome,
 } from '@asciidocollab/domain';
-import { failureReasonForStatus, type ProviderApiClient, type ProviderApiRequest } from './provider-api-client.js';
+import {
+  failureReasonForStatus,
+  type ProviderApiClient,
+  type ProviderApiRequest,
+  type ProviderApiResponse,
+} from './provider-api-client.js';
 
 /**
  * The most listing pages a lookup reads (at 100 hooks a page, 2,000 hooks). A repository with more is
@@ -31,6 +36,14 @@ export interface ListedHook {
   readonly callbackUrl: string;
 }
 
+/** One place a repository's hook collection may be (see {@link ProviderWebhookApi.hooksUrlCandidates}). */
+export interface HooksLocationCandidate {
+  /** The hook collection's URL if the repository is here. */
+  readonly hooksUrl: string;
+  /** The repository's own API URL there, which answers 2xx only if it is. */
+  readonly projectUrl: string;
+}
+
 /**
  * Everything that differs between providers' webhook REST APIs — where a repository's hooks live,
  * what a creation request looks like, and where the new hook's id is in the answer. The common
@@ -46,6 +59,19 @@ export interface ProviderWebhookApi {
    *   repository this provider's API can address.
    */
   hooksUrl(remoteUrl: string): string | null;
+  /**
+   * Lists every place the repository's hook collection may be, most likely first, for a provider
+   * whose remote URL alone cannot tell (a self-managed GitLab served under a sub-path such as
+   * `https://host/gitlab/group/project.git`, whose API is `https://host/gitlab/api/v4`). The first
+   * candidate is used as is; only when the provider answers 404 there does the registrar ask each
+   * other candidate's project, remembering the first that answers. Omitted when
+   * {@link hooksUrl} is always right.
+   *
+   * @param remoteUrl - The repository's remote URL.
+   * @returns The candidates, each with the URL of the project it addresses; empty when the remote
+   *   names no repository this provider's API can address.
+   */
+  hooksUrlCandidates?(remoteUrl: string): readonly HooksLocationCandidate[];
   /**
    * Locates one hook in the collection.
    *
@@ -120,15 +146,48 @@ export function createProviderWebhookRegistrar(api: ProviderWebhookApi, client: 
     });
   }
 
+  /** Where each remote's hooks were found under a sub-path, so the candidates are asked once per worker. */
+  const locatedHooks = new Map<string, string>();
+
+  /**
+   * Makes one call against the repository's hook collection. The collection is where
+   * {@link ProviderWebhookApi.hooksUrl} says, or where an earlier call found it. When the provider
+   * answers 404 there and the remote leaves room for a sub-path, every other candidate's project is
+   * asked in turn; the first that answers is remembered and the call is made again there. Otherwise
+   * the first answer stands, so the common case costs no extra request.
+   */
+  async function atHooks(
+    remoteUrl: string,
+    credential: WebhookProviderCredential,
+    call: (hooksUrl: string) => Promise<ProviderApiResponse>,
+  ): Promise<{ readonly hooksUrl: string; readonly response: ProviderApiResponse } | null> {
+    const known = locatedHooks.get(remoteUrl);
+    const candidates = known === undefined ? (api.hooksUrlCandidates?.(remoteUrl) ?? []) : [];
+    const hooksUrl = known ?? candidates[0]?.hooksUrl ?? api.hooksUrl(remoteUrl);
+    if (hooksUrl === null) return null;
+    const response = await call(hooksUrl);
+    if (response.kind !== 'answered' || response.status !== 404) return { hooksUrl, response };
+    for (const candidate of candidates.slice(1)) {
+      const project = await send({ method: 'GET', url: candidate.projectUrl }, remoteUrl, credential);
+      if (project.kind !== 'answered' || (project.status !== 404 && (project.status < 200 || project.status >= 300))) break;
+      if (project.status === 404) continue;
+      locatedHooks.set(remoteUrl, candidate.hooksUrl);
+      return { hooksUrl: candidate.hooksUrl, response: await call(candidate.hooksUrl) };
+    }
+    return { hooksUrl, response };
+  }
+
   return {
     async register(request): Promise<WebhookRegistrationOutcome> {
-      const hooksUrl = api.hooksUrl(request.remoteUrl);
-      if (hooksUrl === null) return { ok: false, reason: 'unsupported_remote' };
-      const response = await send(
-        { method: 'POST', url: hooksUrl, body: api.registrationBody(request.callbackUrl, request.secret) },
-        request.remoteUrl,
-        request.credential,
+      const located = await atHooks(request.remoteUrl, request.credential, (hooksUrl) =>
+        send(
+          { method: 'POST', url: hooksUrl, body: api.registrationBody(request.callbackUrl, request.secret) },
+          request.remoteUrl,
+          request.credential,
+        ),
       );
+      if (located === null) return { ok: false, reason: 'unsupported_remote' };
+      const { response } = located;
       if (response.kind === 'failed') return { ok: false, reason: response.reason };
       if (response.status < 200 || response.status >= 300) {
         return { ok: false, reason: failureReasonForStatus(response.status) };
@@ -138,13 +197,11 @@ export function createProviderWebhookRegistrar(api: ProviderWebhookApi, client: 
     },
 
     async deregister(request): Promise<WebhookDeregistrationOutcome> {
-      const hooksUrl = api.hooksUrl(request.remoteUrl);
-      if (hooksUrl === null) return { ok: false, reason: 'unsupported_remote' };
-      const response = await send(
-        { method: 'DELETE', url: api.hookUrl(hooksUrl, request.providerHookId) },
-        request.remoteUrl,
-        request.credential,
+      const located = await atHooks(request.remoteUrl, request.credential, (hooksUrl) =>
+        send({ method: 'DELETE', url: api.hookUrl(hooksUrl, request.providerHookId) }, request.remoteUrl, request.credential),
       );
+      if (located === null) return { ok: false, reason: 'unsupported_remote' };
+      const { response } = located;
       if (response.kind === 'failed') return { ok: false, reason: response.reason };
       // A hook the provider no longer has is exactly the outcome deregistration wants.
       if ((response.status >= 200 && response.status < 300) || response.status === 404) return { ok: true };
@@ -152,12 +209,16 @@ export function createProviderWebhookRegistrar(api: ProviderWebhookApi, client: 
     },
 
     async findHooks(request): Promise<WebhookLookupOutcome> {
-      const hooksUrl = api.hooksUrl(request.remoteUrl);
-      if (hooksUrl === null) return { ok: false, reason: 'unsupported_remote' };
+      const located = await atHooks(request.remoteUrl, request.credential, (hooksUrl) =>
+        send({ method: 'GET', url: api.listUrl(hooksUrl) }, request.remoteUrl, request.credential),
+      );
+      if (located === null) return { ok: false, reason: 'unsupported_remote' };
+      const { hooksUrl } = located;
+      let response = located.response;
       const matching: string[] = [];
       let url = api.listUrl(hooksUrl);
       for (let page = 0; page < MAX_HOOK_LISTING_PAGES; page += 1) {
-        const response = await send({ method: 'GET', url }, request.remoteUrl, request.credential);
+        if (page > 0) response = await send({ method: 'GET', url }, request.remoteUrl, request.credential);
         if (response.kind === 'failed') return { ok: false, reason: response.reason };
         if (response.status < 200 || response.status >= 300) return { ok: false, reason: failureReasonForStatus(response.status) };
         const hooks = api.listedHooks(response.body);
@@ -175,13 +236,11 @@ export function createProviderWebhookRegistrar(api: ProviderWebhookApi, client: 
     },
 
     async verify(request): Promise<WebhookVerificationOutcome> {
-      const hooksUrl = api.hooksUrl(request.remoteUrl);
-      if (hooksUrl === null) return { ok: false, reason: 'unsupported_remote' };
-      const response = await send(
-        { method: 'GET', url: api.hookUrl(hooksUrl, request.providerHookId) },
-        request.remoteUrl,
-        request.credential,
+      const located = await atHooks(request.remoteUrl, request.credential, (hooksUrl) =>
+        send({ method: 'GET', url: api.hookUrl(hooksUrl, request.providerHookId) }, request.remoteUrl, request.credential),
       );
+      if (located === null) return { ok: false, reason: 'unsupported_remote' };
+      const { response } = located;
       if (response.kind === 'failed') return { ok: false, reason: response.reason };
       if (response.status >= 200 && response.status < 300) return { ok: true, exists: true };
       // GitHub and GitLab also answer 404 to a token that lost admin rights. Reading that as "gone"

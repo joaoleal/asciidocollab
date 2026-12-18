@@ -689,3 +689,129 @@ describe('verifying a registered hook still exists', () => {
     expect(onlyRequest()).toMatchObject({ method: 'GET', path: '/bitbucket/rest/api/latest/projects/DOCS/repos/handbook/webhooks/10' });
   });
 });
+
+/** A GitLab remote on the fake provider, served under the `/gitlab` sub-path. */
+function subPathRemote(): string {
+  return `http://127.0.0.1:${provider.port}/gitlab/group/project.git`;
+}
+
+describe('GitLab served under a sub-path', () => {
+  it('finds the API under the sub-path when the root answers 404, by asking each other split for its project', async () => {
+    provider.queue.push({ status: 404, body: { message: '404 Not Found' } }, { status: 200, body: { id: 12 } });
+    provider.next = { status: 201, body: { id: 7, url: CALLBACK } };
+
+    const outcome = await registrarFor('gitlab').register({
+      remoteUrl: subPathRemote(),
+      callbackUrl: CALLBACK,
+      secret: SECRET,
+      credential: CREDENTIAL,
+    });
+
+    expect(outcome).toEqual({ ok: true, providerHookId: '7' });
+    expect(provider.received.map((request) => `${request.method} ${request.path}`)).toEqual([
+      'POST /api/v4/projects/gitlab%2Fgroup%2Fproject/hooks',
+      'GET /gitlab/api/v4/projects/group%2Fproject',
+      'POST /gitlab/api/v4/projects/group%2Fproject/hooks',
+    ]);
+  });
+
+  it('keeps the root answer when no other split names a project', async () => {
+    provider.queue.push({ status: 404 }, { status: 404 });
+
+    const outcome = await registrarFor('gitlab').register({
+      remoteUrl: subPathRemote(),
+      callbackUrl: CALLBACK,
+      secret: SECRET,
+      credential: CREDENTIAL,
+    });
+
+    expect(outcome).toMatchObject({ ok: false, reason: 'insufficient_permission' });
+    expect(provider.received.map((request) => `${request.method} ${request.path}`)).toEqual([
+      'POST /api/v4/projects/gitlab%2Fgroup%2Fproject/hooks',
+      'GET /gitlab/api/v4/projects/group%2Fproject',
+    ]);
+  });
+
+  it('remembers where it found the project, so later calls go there at once', async () => {
+    const registrar = registrarFor('gitlab');
+    provider.queue.push({ status: 404 }, { status: 200, body: { id: 12 } }, { status: 200, body: [] });
+    await registrar.findHooks({ remoteUrl: subPathRemote(), callbackUrl: CALLBACK, credential: CREDENTIAL });
+    provider.received.length = 0;
+    provider.next = { status: 204 };
+
+    await registrar.deregister({ remoteUrl: subPathRemote(), providerHookId: '7', credential: CREDENTIAL });
+
+    expect(provider.received.map((request) => `${request.method} ${request.path}`)).toEqual([
+      'DELETE /gitlab/api/v4/projects/group%2Fproject/hooks/7',
+    ]);
+  });
+
+  it('asks no other split when the root answers anything but 404', async () => {
+    provider.queue.push({ status: 401 });
+
+    const outcome = await registrarFor('gitlab').register({
+      remoteUrl: subPathRemote(),
+      callbackUrl: CALLBACK,
+      secret: SECRET,
+      credential: CREDENTIAL,
+    });
+
+    expect(outcome).toMatchObject({ ok: false, reason: 'insufficient_permission' });
+    expect(provider.received).toHaveLength(1);
+  });
+});
+
+/**
+ * A GitLab registrar whose remote host the administrator listed as internal: its API host is
+ * resolved and vetted by the egress guard, and every call goes to the vetted address.
+ */
+function internalHostRegistrar(resolveHost: HostAddressResolver) {
+  const sent: PinnedHttpsRequest[] = [];
+  const client = createProviderApiClient({
+    allowedHosts: ['gitlab.internal'],
+    loopbackExemptHosts: [],
+    timeoutMs: 5000,
+    resolveHost,
+    egressGuard: new RemoteEgressGuard({
+      allowedHosts: ['gitlab.internal'],
+      resolveHost,
+      internalHosts: { hosts: ['gitlab.internal'], trustedCertificates: [] },
+    }),
+    pinnedTransport: async (request) => {
+      sent.push(request);
+      return HOOK_CREATED;
+    },
+  });
+  const registrar = createWebhookRegistrarRegistry(client, { github: 'https://api.github.com', bitbucketCloud: 'https://api.bitbucket.org/2.0' })
+    .forProvider(GitProvider.create('gitlab'));
+  if (registrar === undefined) throw new Error('no GitLab registrar');
+  return { registrar, sent };
+}
+
+describe('GitLab webhook registrar on an internal server', () => {
+  const REMOTE = 'https://gitlab.internal/docs/handbook.git';
+
+  it('registers on a server on a private network through the vetted address', async () => {
+    const { registrar, sent } = internalHostRegistrar(async () => [{ address: '10.20.30.40' }]);
+
+    const outcome = await registrar.register({ remoteUrl: REMOTE, callbackUrl: CALLBACK, secret: SECRET, credential: CREDENTIAL });
+
+    expect(outcome).toEqual({ ok: true, providerHookId: '7' });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      method: 'POST',
+      url: 'https://gitlab.internal/api/v4/projects/docs%2Fhandbook/hooks',
+      address: '10.20.30.40',
+    });
+    expect(provider.received).toEqual([]);
+  });
+
+  it('refuses a server that resolves to the metadata address, sending nothing', async () => {
+    const { registrar, sent } = internalHostRegistrar(async () => [{ address: '169.254.169.254' }]);
+
+    const outcome = await registrar.register({ remoteUrl: REMOTE, callbackUrl: CALLBACK, secret: SECRET, credential: CREDENTIAL });
+
+    expect(outcome).toMatchObject({ ok: false, reason: 'host_not_allowed' });
+    expect(sent).toEqual([]);
+  });
+});

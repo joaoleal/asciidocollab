@@ -4,6 +4,7 @@ import {
   nextLinkFromHeader,
   objectMember,
   withQueryParameter,
+  type HooksLocationCandidate,
   type ProviderWebhookApi,
 } from './provider-webhook-registrar.js';
 import { locateRemote, pathSegment, withoutTrailingSlashes } from './remote-locator.js';
@@ -56,7 +57,8 @@ export function githubWebhookApi(githubApiUrl: string): ProviderWebhookApi {
  * GitLab (GitLab.com or self-managed): `POST /api/v4/projects/:id/hooks`, the project addressed by
  * its URL-encoded full path, subscribed to push events only, with the secret GitLab echoes back in
  * `X-Gitlab-Token`; the answer's `id` deletes it via `DELETE /api/v4/projects/:id/hooks/:hook_id`.
- * Needs the Maintainer role and the `api` token scope (`write_repository` cannot use the API).
+ * Needs the Maintainer role and the `api` token scope (`write_repository` cannot use the API). A GitLab
+ * served under a sub-path is found by asking each possible split of the remote's path for its project.
  *
  * @returns GitLab's webhook API description.
  */
@@ -66,6 +68,21 @@ export function gitlabWebhookApi(): ProviderWebhookApi {
       const location = locateRemote(remoteUrl);
       if (location === null || location.segments.length < 2) return null;
       return `${location.origin}/api/v4/projects/${pathSegment(location.segments.join('/'))}/hooks`;
+    },
+    // A self-managed GitLab may be served under a sub-path (its `relative_url_root`):
+    // `https://host/gitlab/group/project.git` is project `group/project` of the API at
+    // `https://host/gitlab/api/v4`. The URL alone cannot tell a sub-path from a top-level group, so
+    // every split that leaves a namespace and a project is a candidate, the root first.
+    hooksUrlCandidates(remoteUrl) {
+      const location = locateRemote(remoteUrl);
+      if (location === null || location.segments.length < 2) return [];
+      const candidates: HooksLocationCandidate[] = [];
+      for (let split = 0; split <= location.segments.length - 2; split += 1) {
+        const subPath = location.segments.slice(0, split).map((segment) => `/${pathSegment(segment)}`).join('');
+        const projectUrl = `${location.origin}${subPath}/api/v4/projects/${pathSegment(location.segments.slice(split).join('/'))}`;
+        candidates.push({ hooksUrl: `${projectUrl}/hooks`, projectUrl });
+      }
+      return candidates;
     },
     hookUrl: (hooksUrl, providerHookId) => `${hooksUrl}/${pathSegment(providerHookId)}`,
     registrationBody: (callbackUrl, secret) => ({

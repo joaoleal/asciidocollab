@@ -1,7 +1,7 @@
 import https, { type RequestOptions } from 'node:https';
 import { isIP } from 'node:net';
 import { readFile } from 'node:fs/promises';
-import { rootCertificates } from 'node:tls';
+import { getCACertificates, rootCertificates, setDefaultCACertificates } from 'node:tls';
 import type { LookupAddress } from 'node:dns';
 
 /** Responses larger than this are not read — no answer this worker expects comes close. */
@@ -61,6 +61,21 @@ export type PinnedHttpsTransport = (request: PinnedHttpsRequest) => Promise<Pinn
 export async function loadTrustedCertificates(caBundlePath: string | null): Promise<readonly string[]> {
   if (caBundlePath === null || caBundlePath.length === 0) return rootCertificates;
   return [...rootCertificates, await readFile(caBundlePath, 'utf8')];
+}
+
+/**
+ * Adds the operator's private CA bundle (`ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH`) to the CAs every TLS client
+ * of this process trusts when it names none of its own — Node's `fetch` above all, which the provider
+ * API calls to a public host use. Without it those calls trust the platform's roots alone while git
+ * trusts the bundle. The CAs already trusted by default (`NODE_EXTRA_CA_CERTS` included) are kept.
+ *
+ * @param caBundlePath - The configured CA bundle path, or null/empty for none (nothing changes).
+ * @returns Resolves once the bundle is trusted.
+ * @throws {Error} When the bundle cannot be read.
+ */
+export async function trustCaBundleForProviderCalls(caBundlePath: string | null): Promise<void> {
+  if (caBundlePath === null || caBundlePath.length === 0) return;
+  setDefaultCACertificates([...getCACertificates('default'), await readFile(caBundlePath, 'utf8')]);
 }
 
 /** The IP family of a literal, as `dns.lookup` reports it. */

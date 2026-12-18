@@ -21,6 +21,7 @@ describe('git error codes', () => {
       'commit_already_pushed',
       'repository_too_large',
       'remote_host_not_allowed',
+      'remote_host_private_address',
       'remote_access_denied',
       'remote_repository_not_found',
       'remote_requires_https',

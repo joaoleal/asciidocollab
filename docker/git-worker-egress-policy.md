@@ -31,12 +31,27 @@ here is listed with its default and an example in
 Add the server's host name to `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` (on the worker and the API)
 and to the network-layer fragment you use, for example `.gitlab.example.com` in the Squid ACL or
 `matchName: gitlab.example.com` in the Cilium policy. The host must resolve to a **public**
-address: the runtime check refuses private, loopback and link-local answers even for an
-allowlisted host, and no setting lifts that in production. A server reachable only on a private
-network (`gitlab.internal` at `10.0.0.5`) can therefore not be connected; users see "This server is
-not allowed to reach gitlab.internal". `ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS` only exempts
-loopback, and the worker refuses to start with it when `NODE_ENV=production`. Bitbucket Data Center
-is the one exception, below.
+address unless the administrator also lists it on `ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS`.
+
+A server reachable only on a private network (`gitlab.internal` at `10.0.12.7`) is connected that
+way:
+
+```sh
+ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS=github.com,gitlab.com,bitbucket.org,gitlab.internal
+ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS=gitlab.internal
+ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH=/run/git-ca/company-ca.pem   # if your own CA signed it
+```
+
+The worker then contains it like a user-named Data Center server, without the Bitbucket probe: every
+address the host resolves to is checked (private networks allowed; loopback, link-local, cloud
+metadata, unspecified and multicast refused), and git, git-lfs and the webhook calls are pinned to
+the checked addresses through the worker's own CONNECT proxy, LFS gateway and pinned HTTPS
+connections. Those connections **ignore `HTTPS_PROXY`**, so the network layer must let the worker
+reach the server directly, on its HTTPS port, for example a Cilium `toCIDR: [10.0.12.7/32]` rule
+or a NetworkPolicy `ipBlock`. Without the internal listing, users see "gitlab.internal resolves to
+a private network address" and the code `remote_host_private_address`.
+`ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS` only exempts loopback, and the worker refuses to start
+with it when `NODE_ENV=production`.
 
 ## Bitbucket Data Center (self-hosted)
 
@@ -136,13 +151,14 @@ calls go to hosts git itself never contacts:
 Do **not** add the API hosts to `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`: that list names the
 *remotes* a project may connect to, and the worker only calls an API host on behalf of a remote
 that is already on it. The API host gets the same private/loopback/link-local address check as a
-remote, redirects are not followed, and each call has a timeout
+remote (an internal host's API is reached at its checked address, like its git traffic), redirects
+are not followed, and each call has a timeout
 (`ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_PROVIDER_TIMEOUT_MS`). Only the network layer needs the API
 hosts: the Squid ACL below already covers them (`.github.com` and `.bitbucket.org` match
 subdomains), while the Cilium policy lists them explicitly.
 
-These calls use Node's built-in `fetch`, which ignores `HTTPS_PROXY` unless
-`NODE_USE_ENV_PROXY=1` is set (Node 24). Behind an egress proxy, set it as in the fragment below,
+Calls to a public API host use Node's built-in `fetch`, which ignores `HTTPS_PROXY` unless
+`NODE_USE_ENV_PROXY=1` is set (Node 24), and trusts `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH` like git. Behind an egress proxy, set it as in the fragment below,
 or the calls fail and every repository stays on polling. Git itself reads `HTTPS_PROXY` either way.
 
 If the API host is unreachable, registration is recorded as `provider_unreachable` and retried

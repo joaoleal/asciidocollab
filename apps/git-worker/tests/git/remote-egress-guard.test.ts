@@ -189,3 +189,97 @@ describe('RemoteEgressGuard — a user-named Bitbucket Data Center server', () =
     expect(await off.admitUserServerForApi(REMOTE, SERVER)).toBeNull();
   });
 });
+
+/** A guard whose allowlist and internal hosts name `gitlab.internal` unless told otherwise. */
+function internalGuard(
+  resolveHost: HostAddressResolver,
+  options: { allowedHosts?: readonly string[]; internalHosts?: readonly string[]; connectProxy?: PinnedConnectProxy } = {},
+): RemoteEgressGuard {
+  return new RemoteEgressGuard({
+    allowedHosts: options.allowedHosts ?? ['gitlab.internal'],
+    resolveHost,
+    internalHosts: {
+      hosts: options.internalHosts ?? ['gitlab.internal'],
+      trustedCertificates: [],
+      connectProxy: options.connectProxy ?? recordingProxy(),
+    },
+  });
+}
+
+describe('RemoteEgressGuard — an internal server the administrator listed', () => {
+  const GITLAB_REMOTE = 'https://gitlab.internal/docs/handbook.git';
+
+  it('admits a host on a private network and pins git to every vetted address', async () => {
+    const proxy = recordingProxy();
+    const guard = internalGuard(async () => [{ address: '10.20.30.40' }, { address: 'fd12::40' }], { connectProxy: proxy });
+
+    const { config } = await guard.admitGitRemote(GITLAB_REMOTE);
+
+    expect(config).toEqual([
+      'http.curloptResolve=gitlab.internal:443:10.20.30.40,[fd12::40]',
+      `http.proxy=${PROXY_URL}`,
+    ]);
+    expect(proxy.routed).toEqual([{ host: 'gitlab.internal', port: 443, addresses: ['10.20.30.40', 'fd12::40'] }]);
+  });
+
+  it('pins a public address too, so a second DNS answer cannot redirect the connection', async () => {
+    const guard = internalGuard(async () => [{ address: '93.184.216.34' }]);
+
+    const { config } = await guard.admitGitRemote('https://gitlab.internal:8443/docs/handbook.git');
+
+    expect(config[0]).toBe('http.curloptResolve=gitlab.internal:8443:93.184.216.34');
+  });
+
+  it.each([
+    ['loopback', '127.0.0.1'],
+    ['the cloud metadata address', '169.254.169.254'],
+    ['an IPv6 link-local address', 'fe80::1'],
+    ['the AWS metadata service over IPv6', 'fd00:ec2::254'],
+    ['an unspecified address', '0.0.0.0'],
+    ['a multicast address', '224.0.0.5'],
+  ])('still refuses %s', async (_name, address) => {
+    const guard = internalGuard(async () => [{ address: '10.20.30.40' }, { address }]);
+
+    expect(await refusalReason(guard.admitGitRemote(GITLAB_REMOTE))).toBe('address_not_permitted');
+  });
+
+  it('refuses a plain http address', async () => {
+    const guard = internalGuard(async () => [{ address: '10.20.30.40' }]);
+
+    expect(await refusalReason(guard.admitGitRemote('http://gitlab.internal/docs/handbook.git'))).toBe('insecure_transport');
+  });
+
+  it('reports a host that does not resolve as unresolvable', async () => {
+    const guard = internalGuard(async () => {
+      throw new Error('ENOTFOUND');
+    });
+
+    expect(await refusalReason(guard.admitGitRemote(GITLAB_REMOTE))).toBe('unresolvable');
+  });
+
+  it('leaves an allowlisted host that is not listed as internal to the public-address rule', async () => {
+    const guard = internalGuard(async () => [{ address: '10.20.30.40' }], {
+      allowedHosts: ['gitlab.internal', 'git.corp.example'],
+    });
+
+    expect(await refusalReason(guard.admitGitRemote('https://git.corp.example/docs/handbook.git'))).toBe('private_address');
+  });
+
+  it('never treats an internal host missing from the allowlist as allowed', async () => {
+    const guard = internalGuard(async () => [{ address: '10.20.30.40' }], { allowedHosts: [] });
+
+    expect(await refusalReason(guard.admitGitRemote(GITLAB_REMOTE))).toBe('not_allowlisted');
+  });
+
+  it('admits the API host of a provider call the same way, and nothing for any other host', async () => {
+    const guard = internalGuard(async () => [{ address: '10.20.30.40' }]);
+
+    expect(await guard.admitInternalHostForApi('https://gitlab.internal/api/v4/projects/docs%2Fhandbook/hooks')).toEqual({
+      serverUrl: 'https://gitlab.internal',
+      host: 'gitlab.internal',
+      port: 443,
+      addresses: ['10.20.30.40'],
+    });
+    expect(await guard.admitInternalHostForApi('https://gitlab.com/api/v4/projects/1/hooks')).toBeNull();
+  });
+});

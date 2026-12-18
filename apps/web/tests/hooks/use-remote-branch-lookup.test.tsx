@@ -360,6 +360,7 @@ describe('remoteLookupBlocksSubmit', () => {
     'remote_access_denied',
     'remote_repository_not_found',
     'remote_host_not_allowed',
+    'remote_host_private_address',
     'remote_address_not_permitted',
     'not_bitbucket_datacenter_server',
     'datacenter_servers_disabled',

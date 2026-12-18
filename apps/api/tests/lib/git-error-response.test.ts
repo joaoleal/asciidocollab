@@ -17,6 +17,7 @@ describe('gitErrorResponse', () => {
     ['InvalidResolutionError', 422, 'validation_error'],
     ['RepositoryUnreachableError', 422, 'repository_unreachable'],
     ['RemoteHostNotAllowedError', 422, 'remote_host_not_allowed'],
+    ['RemoteHostPrivateAddressError', 422, 'remote_host_private_address'],
     ['RemoteRequiresHttpsError', 422, 'remote_requires_https'],
     ['BranchExistsOnRemoteError', 409, 'branch_exists_on_remote'],
     ['RepositoryHasReservedNamesError', 422, 'repository_has_reserved_names'],

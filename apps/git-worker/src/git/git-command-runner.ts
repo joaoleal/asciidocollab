@@ -66,7 +66,7 @@ import {
 } from '@asciidocollab/domain';
 import { BranchOps } from './branch-ops.js';
 import { type HostAddressResolver } from './egress-allowlist.js';
-import { RemoteEgressGuard, type UserDataCenterServerPolicy } from './remote-egress-guard.js';
+import { RemoteEgressGuard, type InternalHostPolicy, type UserDataCenterServerPolicy } from './remote-egress-guard.js';
 import { FileDiffReads } from './file-diff-reads.js';
 import { LocalReadOps } from './local-read-ops.js';
 import { MergeConflictOps } from './merge-conflict-ops.js';
@@ -121,6 +121,8 @@ export class RealGitCommandRunner implements GitCommandRunner {
    * @param userDataCenterServers - The administrator's policy for the Bitbucket Data Center server a
    *   connection names (the per-connection egress exemption). Omitted means switched off: such a
    *   server is then reached only when allowlisted.
+   * @param internalHosts - The administrator's internal servers: allowlisted hosts that may resolve to
+   *   private networks, reached only through address pinning. Omitted means none.
    */
   constructor(
     storageRoot: string,
@@ -131,9 +133,16 @@ export class RealGitCommandRunner implements GitCommandRunner {
     lfsThresholdBytes: number = 10_485_760,
     loopbackExemptHosts: readonly string[] = [],
     userDataCenterServers?: UserDataCenterServerPolicy,
+    internalHosts?: InternalHostPolicy,
   ) {
     this.storageRoot = storageRoot;
-    const egressGuard = new RemoteEgressGuard({ allowedHosts, resolveHost, loopbackExemptHosts, userDataCenterServers });
+    const egressGuard = new RemoteEgressGuard({
+      allowedHosts,
+      resolveHost,
+      loopbackExemptHosts,
+      userDataCenterServers,
+      internalHosts,
+    });
     this.remoteOps = new RemoteOps(
       storageRoot,
       allowedHosts,

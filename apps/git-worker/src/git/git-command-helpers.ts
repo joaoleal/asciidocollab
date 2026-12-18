@@ -6,6 +6,7 @@ import {
   NotBitbucketDataCenterServerError,
   RemoteAddressNotPermittedError,
   RemoteHostNotAllowedError,
+  RemoteHostPrivateAddressError,
   RemoteRequiresHttpsError,
   RepositoryHasReservedNamesError,
   RepositoryUnreachableError,
@@ -30,7 +31,8 @@ export const SERVICE_COMMIT_IDENTITY = { name: 'AsciiDoc Collab', email: 'norepl
  * must allow it; a plain `RepositoryUnreachableError` when the host merely could not be resolved.
  * A user-named Bitbucket Data Center server has three narrower refusals of its own: an address
  * that exemption never reaches, the administrator having turned the exemption off, and a server
- * that did not identify itself as Bitbucket. None carries the host or any resolved address — those
+ * that did not identify itself as Bitbucket. An allowlisted host that resolves to a private network
+ * is told apart too, since it needs the administrator's internal listing rather than the allowlist. None carries the host or any resolved address — those
  * stay in this process.
  *
  * @param error - Whatever the egress check rejected with.
@@ -40,6 +42,7 @@ export function toEgressRefusal(error: unknown): RepositoryUnreachableError {
   if (error instanceof EgressRefusal) {
     if (error.reason === 'insecure_transport') return new RemoteRequiresHttpsError();
     if (error.reason === 'address_not_permitted') return new RemoteAddressNotPermittedError();
+    if (error.reason === 'private_address') return new RemoteHostPrivateAddressError();
     if (error.reason === 'user_servers_disabled') return new UserDataCenterServersDisabledError();
     if (error.reason === 'not_bitbucket_server') return new NotBitbucketDataCenterServerError();
   }

@@ -71,9 +71,12 @@ export interface ProviderApiClientOptions {
   readonly resolveHost?: HostAddressResolver;
   /** The fetch implementation; the global one by default. */
   readonly fetchImpl?: typeof fetch;
-  /** Admits a connection's own Data Center server; omitted means user-named servers are not reached. */
+  /**
+   * Admits a connection's own Data Center server and the administrator's internal servers; omitted
+   * means neither is reached.
+   */
   readonly egressGuard?: RemoteEgressGuard;
-  /** Sends a call to a vetted address (the user-named server path). */
+  /** Sends a call to a vetted address (the user-named and internal server paths). */
   readonly pinnedTransport?: PinnedHttpsTransport;
 }
 
@@ -127,19 +130,15 @@ export function createProviderApiClient(options: ProviderApiClientOptions): Prov
       if (remoteHost === null || apiHost === null || !isHostAllowed(remoteHost, options.allowedHosts)) {
         return { kind: 'failed', reason: 'host_not_allowed' };
       }
+      const viaInternalHost = await sendToInternalHost(request, options);
+      if (viaInternalHost !== null) return viaInternalHost;
       try {
         await assertRemoteHostAllowed(request.url, [apiHost], options.resolveHost, options.loopbackExemptHosts);
       } catch (error) {
         return { kind: 'failed', reason: isEgressPolicyRefusal(error) ? 'host_not_allowed' : 'provider_unreachable' };
       }
 
-      const headers: Record<string, string> = {
-        Accept: 'application/json',
-        'User-Agent': USER_AGENT,
-        ...request.headers,
-        Authorization: `Bearer ${request.token}`,
-      };
-      if (request.body !== undefined) headers['Content-Type'] = 'application/json';
+      const headers = requestHeaders(request);
 
       try {
         const response = await fetchImpl(request.url, {
@@ -187,7 +186,32 @@ async function sendToUserServer(
     return { kind: 'failed', reason: isEgressPolicyRefusal(error) ? 'host_not_allowed' : 'provider_unreachable' };
   }
   if (admitted === null) return null;
+  return sendPinned(request, admitted.addresses[0], options.pinnedTransport, options.timeoutMs);
+}
 
+/**
+ * Sends a call whose API host the administrator listed as an internal server: the guard vets every
+ * address the host resolves to (private networks allowed, loopback, link-local and metadata never) and
+ * the request goes to a vetted address. Returns null when the host is not internal, so the caller
+ * uses the public allowlist path.
+ */
+async function sendToInternalHost(
+  request: ProviderApiRequest,
+  options: ProviderApiClientOptions,
+): Promise<ProviderApiResponse | null> {
+  if (options.egressGuard === undefined || options.pinnedTransport === undefined) return null;
+  let admitted;
+  try {
+    admitted = await options.egressGuard.admitInternalHostForApi(request.url);
+  } catch (error) {
+    return { kind: 'failed', reason: isEgressPolicyRefusal(error) ? 'host_not_allowed' : 'provider_unreachable' };
+  }
+  if (admitted === null) return null;
+  return sendPinned(request, admitted.addresses[0], options.pinnedTransport, options.timeoutMs);
+}
+
+/** The headers of every provider call: content negotiation, the User-Agent, and the Bearer token. */
+function requestHeaders(request: ProviderApiRequest): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'User-Agent': USER_AGENT,
@@ -195,14 +219,24 @@ async function sendToUserServer(
     Authorization: `Bearer ${request.token}`,
   };
   if (request.body !== undefined) headers['Content-Type'] = 'application/json';
+  return headers;
+}
+
+/** Sends a call to one vetted address; a transport or TLS failure is `provider_unreachable`. */
+async function sendPinned(
+  request: ProviderApiRequest,
+  address: string,
+  transport: PinnedHttpsTransport,
+  timeoutMs: number,
+): Promise<ProviderApiResponse> {
   try {
-    const response = await options.pinnedTransport({
+    const response = await transport({
       url: request.url,
-      address: admitted.addresses[0],
+      address,
       method: request.method,
-      headers,
+      headers: requestHeaders(request),
       ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
-      timeoutMs: options.timeoutMs,
+      timeoutMs,
     });
     return {
       kind: 'answered',

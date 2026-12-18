@@ -42,6 +42,19 @@ export function describeHostNotAllowed(remoteUrl: string): string {
 }
 
 /**
+ * Explains that the host IS allowed but resolves to a private network address, which this server
+ * reaches only for hosts an administrator lists as internal servers — so asking for the allowlist,
+ * which already has it, would send the administrator the wrong way.
+ *
+ * @param remoteUrl - The remote URL that was submitted; empty names "the repository's host".
+ * @returns The sentence shown on the form.
+ */
+export function describeHostPrivateAddress(remoteUrl: string): string {
+  const host = remoteHostOf(remoteUrl) ?? "The repository's host";
+  return `${host} resolves to a private network address. This server reaches a private network only for hosts an administrator lists as internal git servers (ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS); ask them to add it there.`;
+}
+
+/**
  * Said when the host accepted the token as a real identity but refused it access to the repository —
  * a scope or permission problem, which "the token was rejected" would mislead about.
  */
@@ -56,15 +69,15 @@ const NOT_FOUND_MESSAGE =
   "No repository was found at this URL, or the token can't see it. Check the URL and the token's repository access.";
 
 /**
- * The three refusals of a Bitbucket Data Center server the user named, keyed by the backend's typed
- * code. None of them names an address: the server never reveals what a host resolved to, and the
+ * The three refusals of a Bitbucket Data Center server the user named (the address one also refuses
+ * an administrator's internal server), keyed by the backend's typed code. None of them names an address: the server never reveals what a host resolved to, and the
  * user already knows the URL they typed.
  */
 export const DATA_CENTER_SERVER_REFUSAL_MESSAGES: Readonly<Record<string, string>> = {
   not_bitbucket_datacenter_server:
     "The server at that address didn't identify itself as Bitbucket Data Center. Check the remote URL.",
   remote_address_not_permitted:
-    "The server's address is not one this service may reach (only private-network addresses are allowed). Check the remote URL, or ask an administrator.",
+    "The server's address is not one this service may reach (loopback, link-local and cloud metadata addresses never are). Check the remote URL, or ask an administrator.",
   datacenter_servers_disabled:
     'An administrator has turned off connecting to Bitbucket Data Center servers by URL. Ask them to allow this server.',
 };
@@ -92,6 +105,10 @@ export const CONNECTION_EXPIRED_MESSAGE =
 const RESERVED_NAMES_MESSAGE =
   'The repository holds files inside a .git or .collab folder, names this platform keeps for itself, so it can not be brought into the project. Rename or remove them in the repository, then try again.';
 
+/** Said when the repository's files are larger than the server lets an import bring in. */
+const REPOSITORY_TOO_LARGE_MESSAGE =
+  "The repository is larger than this server's size limit for imports, so nothing was imported. Ask an administrator to raise the limit (ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB), or import a smaller repository.";
+
 /** Said on a form when the address typed there is a plain http one. */
 const HTTPS_NEEDED_MESSAGE =
   'The remote URL starts with http://, which would send the access token unencrypted. Use the https:// address of the repository.';
@@ -106,6 +123,7 @@ export const CONNECTED_REMOTE_FAILURE_MESSAGES: Readonly<Record<string, string>>
   repository_unreachable: 'The repository could not be reached. Try again shortly.',
   remote_host_not_allowed:
     "This server is not allowed to reach the repository's host. Ask an administrator to add it to the git egress allowlist.",
+  remote_host_private_address: describeHostPrivateAddress(''),
   remote_requires_https:
     'The connected repository has an http:// address, which would send the access token unencrypted. In the project settings, an owner can disconnect it and connect it again with its https:// address.',
   authentication_failed: 'The stored credential was rejected. Rotate it and try again.',
@@ -137,6 +155,7 @@ const OPERATION_FAILURE_MESSAGES: Record<string, string> = {
   remote_repository_not_found: NOT_FOUND_MESSAGE,
   remote_requires_https: HTTPS_NEEDED_MESSAGE,
   repository_has_reserved_names: RESERVED_NAMES_MESSAGE,
+  repository_too_large: REPOSITORY_TOO_LARGE_MESSAGE,
 };
 
 /** Said for a `FAILED` initialize whose error code carries no specific wording of its own. */
@@ -160,6 +179,7 @@ export interface OperationFailureContext {
  */
 export function describeOperationFailure(errorCode: string | null, context: OperationFailureContext = {}): string {
   if (errorCode === 'remote_host_not_allowed') return describeHostNotAllowed(context.remoteUrl ?? '');
+  if (errorCode === 'remote_host_private_address') return describeHostPrivateAddress(context.remoteUrl ?? '');
   const serverRefusal = describeDataCenterServerRefusal(errorCode);
   if (serverRefusal !== null) return serverRefusal;
   if (errorCode && errorCode in OPERATION_FAILURE_MESSAGES) {
@@ -193,6 +213,9 @@ export function describeConnectFailure(caught: unknown, remoteUrl = ''): string 
     }
     case 'remote_host_not_allowed': {
       return describeHostNotAllowed(remoteUrl);
+    }
+    case 'remote_host_private_address': {
+      return describeHostPrivateAddress(remoteUrl);
     }
     case 'remote_requires_https': {
       return HTTPS_NEEDED_MESSAGE;
@@ -309,6 +332,9 @@ export function describeRotateFailure(caught: unknown): string {
     case 'remote_host_not_allowed': {
       return describeHostNotAllowed('');
     }
+    case 'remote_host_private_address': {
+      return `${describeHostPrivateAddress('')} ${CREDENTIAL_UNCHANGED}`;
+    }
     case 'remote_requires_https': {
       return `${CONNECTED_REMOTE_FAILURE_MESSAGES.remote_requires_https} ${CREDENTIAL_UNCHANGED}`;
     }
@@ -355,6 +381,9 @@ export function describeRemoteLookupFailure(caught: unknown, remoteUrl = ''): st
     }
     case 'remote_host_not_allowed': {
       return describeHostNotAllowed(remoteUrl);
+    }
+    case 'remote_host_private_address': {
+      return describeHostPrivateAddress(remoteUrl);
     }
     case 'remote_requires_https': {
       return HTTPS_NEEDED_MESSAGE;

@@ -3,6 +3,7 @@ import {
   RemoteHostNotAllowedError,
   assertRemoteHostAllowed,
   classifyUserServerAddress,
+  extractRemoteHost,
   isEgressPolicyRefusal,
   isHostAllowed,
   isLoopbackAddress,
@@ -32,6 +33,21 @@ export interface UserDataCenterServerPolicy {
    * The loopback CONNECT proxy that tunnels to the vetted addresses only. Defaults to the
    * process-wide proxy; overridden by tests.
    */
+  readonly connectProxy?: PinnedConnectProxy;
+}
+
+/**
+ * The administrator's internal servers (`ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS`): allowlisted hosts — a
+ * self-managed GitLab, a GitHub Enterprise Server — that may resolve to private networks. Each
+ * connection to one is pinned to the addresses vetted for it, exactly as for a user-named Data Center
+ * server.
+ */
+export interface InternalHostPolicy {
+  /** Hosts that may resolve to private addresses; each is also on the egress allowlist. */
+  readonly hosts: readonly string[];
+  /** The certificates the gateway carrying large files verifies a server against. */
+  readonly trustedCertificates: readonly string[];
+  /** The loopback CONNECT proxy; defaults to the process-wide one, overridden by tests. */
   readonly connectProxy?: PinnedConnectProxy;
 }
 
@@ -74,6 +90,43 @@ export interface AdmittedGitRemote {
   withLargeFiles<T>(credential: RemoteCredential, run: (config: readonly string[]) => Promise<T>): Promise<T>;
 }
 
+/** What pinning a remote's connections needs: the proxy that tunnels them and the CAs large-file transfers trust. */
+interface PinningPolicy {
+  readonly trustedCertificates: readonly string[];
+  readonly connectProxy?: PinnedConnectProxy;
+}
+
+/**
+ * Admits a remote whose every connection is pinned to the addresses vetted for its server: git through
+ * `http.curloptResolve` and the loopback CONNECT proxy, git-lfs through a gateway that lives as long as
+ * the one call that moves large files.
+ */
+async function pinnedRemote(
+  remoteUrl: string,
+  server: AdmittedUserServer,
+  policy: PinningPolicy,
+): Promise<AdmittedGitRemote> {
+  const proxy = policy.connectProxy ?? sharedPinnedConnectProxy();
+  const proxyUrl = await proxy.route({ host: server.host, port: server.port, addresses: server.addresses });
+  const config = [curlResolveEntry(server), `http.proxy=${proxyUrl}`];
+  return {
+    config,
+    async withLargeFiles(credential, run) {
+      const gateway = await openLfsGateway({
+        ...credential,
+        endpoint: deriveLfsEndpoint(remoteUrl),
+        address: server.addresses[0],
+        trustedCertificates: policy.trustedCertificates,
+      });
+      try {
+        return await run([...config, ...lfsEndpointConfig(gateway.endpoint, 'none')]);
+      } finally {
+        await gateway.close();
+      }
+    },
+  };
+}
+
 /** Admits a remote whose LFS objects git-lfs fetches itself, from the endpoint derived from the remote. */
 function admitDirectly(remoteUrl: string): AdmittedGitRemote {
   return {
@@ -92,6 +145,8 @@ export interface RemoteEgressGuardOptions {
   readonly loopbackExemptHosts?: readonly string[];
   /** The user-named Data Center server policy, or null/omitted to treat the switch as off. */
   readonly userDataCenterServers?: UserDataCenterServerPolicy | null;
+  /** The administrator's internal servers, or null/omitted for none. */
+  readonly internalHosts?: InternalHostPolicy | null;
 }
 
 /** The `-c` value that pins git's (libcurl's) connection for `host:port` to the vetted addresses. */
@@ -103,11 +158,15 @@ function curlResolveEntry(server: AdmittedUserServer): string {
 
 /**
  * The one place that decides whether, and how, the worker may contact a git remote or its provider's
- * API. Two paths:
+ * API. Three paths:
  *
  * - **Allowlist** (every remote that names no Data Center server, and Data Center servers when the
  *   administrator switch is off): the host must be on the administrator's allowlist and resolve only
  *   to public addresses (see `assertRemoteHostAllowed`).
+ * - **Internal server** (an allowlisted host the administrator also listed as internal): HTTPS only;
+ *   every resolved address must be public or a private network — loopback, link-local/metadata,
+ *   unspecified and multicast stay refused — and every connection is pinned
+ *   to the vetted addresses the same way as for a user-named server below.
  * - **User-named Data Center server** (switch on, the connection's stored `serverUrl` set): the
  *   remote must be an `/scm/` URL under that server (re-validated here, never trusted from the
  *   caller), HTTPS only; every resolved address must be public or a private network (RFC 1918,
@@ -139,34 +198,79 @@ export class RemoteEgressGuard {
    * @throws {RemoteHostNotAllowedError} When the remote is refused; its `reason` says why.
    */
   async admitGitRemote(remoteUrl: string, serverUrl?: string | null): Promise<AdmittedGitRemote> {
+    const internalPolicy = this.options.internalHosts;
+    const policy = this.options.userDataCenterServers;
+    const namesUserServer = serverUrl !== null && serverUrl !== undefined && policy?.enabled === true;
+    if (!namesUserServer && internalPolicy) {
+      const internal = await this.admitInternalHost(remoteUrl, internalPolicy);
+      if (internal !== null) return pinnedRemote(remoteUrl, internal, internalPolicy);
+    }
     if (serverUrl === null || serverUrl === undefined) {
       await assertRemoteHostAllowed(remoteUrl, this.options.allowedHosts, this.resolveHost, this.loopbackExemptHosts);
       return admitDirectly(remoteUrl);
     }
-    const policy = this.options.userDataCenterServers;
     if (!policy?.enabled) {
       await this.assertAllowlistedOrDisabled(remoteUrl);
       return admitDirectly(remoteUrl);
     }
     const server = await this.admitUserServer(remoteUrl, serverUrl, policy);
-    const proxy = policy.connectProxy ?? sharedPinnedConnectProxy();
-    const proxyUrl = await proxy.route({ host: server.host, port: server.port, addresses: server.addresses });
-    const config = [curlResolveEntry(server), `http.proxy=${proxyUrl}`];
+    return pinnedRemote(remoteUrl, server, policy);
+  }
+
+  /**
+   * Admits the host of a provider API URL as an internal server, for a REST call on the internal path.
+   *
+   * @param apiUrl - The API URL the call is about to request.
+   * @returns The admitted host and the addresses the call must connect to, or null when the host is
+   *   not an internal server (the caller then uses the allowlist path).
+   * @throws {RemoteHostNotAllowedError} When the internal host is refused; its `reason` says why.
+   */
+  async admitInternalHostForApi(apiUrl: string): Promise<AdmittedUserServer | null> {
+    const policy = this.options.internalHosts;
+    return policy ? this.admitInternalHost(apiUrl, policy) : null;
+  }
+
+  /**
+   * Resolves and vets a remote or API URL whose host the administrator listed as internal (and on the
+   * allowlist). Returns null for any other host. Refuses plain HTTP, an unresolvable host, and any
+   * resolved address the internal path never reaches.
+   */
+  private async admitInternalHost(url: string, policy: InternalHostPolicy): Promise<AdmittedUserServer | null> {
+    const host = extractRemoteHost(url);
+    if (host === null || !isHostAllowed(host, policy.hosts) || !isHostAllowed(host, this.options.allowedHosts)) {
+      return null;
+    }
+    if (!URL.canParse(url) || new URL(url).protocol !== 'https:') {
+      throw new RemoteHostNotAllowedError('An internal server is only contacted over HTTPS.', 'insecure_transport');
+    }
+    const parsed = new URL(url);
+    const hostname = parsed.hostname.startsWith('[') ? parsed.hostname.slice(1, -1) : parsed.hostname;
+
+    let resolved: readonly { readonly address: string }[];
+    try {
+      resolved = await this.resolveHost(hostname);
+    } catch {
+      throw new RemoteHostNotAllowedError(`Internal server "${host}" could not be resolved.`, 'unresolvable');
+    }
+    if (resolved.length === 0) {
+      throw new RemoteHostNotAllowedError(`Internal server "${host}" resolved to no addresses.`, 'unresolvable');
+    }
+    const loopbackExempt = isHostAllowed(hostname, this.loopbackExemptHosts);
+    const addresses = resolved.map(({ address }) => address);
+    for (const address of addresses) {
+      if (loopbackExempt && isLoopbackAddress(address)) continue;
+      if (classifyUserServerAddress(address, []) === 'refused') {
+        throw new RemoteHostNotAllowedError(
+          `Internal server "${host}" resolved to an address that is never reached.`,
+          'address_not_permitted',
+        );
+      }
+    }
     return {
-      config,
-      async withLargeFiles(credential, run) {
-        const gateway = await openLfsGateway({
-          ...credential,
-          endpoint: deriveLfsEndpoint(remoteUrl),
-          address: server.addresses[0],
-          trustedCertificates: policy.trustedCertificates,
-        });
-        try {
-          return await run([...config, ...lfsEndpointConfig(gateway.endpoint, 'none')]);
-        } finally {
-          await gateway.close();
-        }
-      },
+      serverUrl: parsed.origin,
+      host: parsed.hostname,
+      port: parsed.port === '' ? 443 : Number(parsed.port),
+      addresses,
     };
   }
 

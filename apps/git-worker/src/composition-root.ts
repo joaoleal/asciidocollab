@@ -85,6 +85,8 @@ import type {
   HistoryRequest,
 } from './internal-git-server.js';
 import {
+  assertCredentialEncryptionKey,
+  assertInternalHostsAllowlisted,
   assertLoopbackExemptionOutsideProduction,
   assertReadableCaBundle,
   createGitWorkerConfig,
@@ -103,8 +105,16 @@ import { createUndoReferenceSweeper } from './undo-reference-sweeper.js';
 import { createProviderApiClient } from './webhooks/provider-api-client.js';
 import { parseCidrBlock, type CidrBlock } from './git/egress-allowlist.js';
 import { createBitbucketServerProbe } from './git/bitbucket-server-probe.js';
-import { createPinnedHttpsTransport, loadTrustedCertificates } from './git/pinned-https.js';
-import { RemoteEgressGuard, type UserDataCenterServerPolicy } from './git/remote-egress-guard.js';
+import {
+  createPinnedHttpsTransport,
+  loadTrustedCertificates,
+  trustCaBundleForProviderCalls,
+} from './git/pinned-https.js';
+import {
+  RemoteEgressGuard,
+  type InternalHostPolicy,
+  type UserDataCenterServerPolicy,
+} from './git/remote-egress-guard.js';
 import { createWebhookRegistrarRegistry } from './webhooks/webhook-registrar-registry.js';
 import { createWebhookReconciler } from './webhooks/webhook-reconciler.js';
 import { createWebhookCleanup } from './webhooks/webhook-cleanup.js';
@@ -232,6 +242,8 @@ export async function compositionRoot(options: CompositionRootOptions = {}) {
   const logger = pino();
   const config = createGitWorkerConfig();
   config.validate({ allowed: 'strict' });
+  assertCredentialEncryptionKey(config.get('credentialEncryptionKey'));
+  assertInternalHostsAllowlisted(config.get('internalHosts'), config.get('egressAllowedHosts'));
   assertLoopbackExemptionOutsideProduction(config.get('devLoopbackRemoteHosts'), process.env.NODE_ENV);
   if (config.get('devLoopbackRemoteHosts').length > 0) {
     logger.warn(
@@ -247,6 +259,9 @@ export async function compositionRoot(options: CompositionRootOptions = {}) {
   // reached without an allowlist entry, under the narrow checks `RemoteEgressGuard` documents. The
   // probe and REST calls use a pinned HTTPS transport trusting the same CA bundle git does.
   const trustedCertificates = await loadTrustedCertificates(config.get('caBundlePath'));
+  // Provider API calls to a public host go through Node's `fetch`, which verifies against the
+  // process's default CAs: they get the operator's bundle too, as git and the pinned calls do.
+  await trustCaBundleForProviderCalls(config.get('caBundlePath'));
   const pinnedTransport = createPinnedHttpsTransport(trustedCertificates);
   const userDataCenterServers: UserDataCenterServerPolicy = {
     enabled: config.get('userDataCenterServers') === 'enabled',
@@ -261,6 +276,12 @@ export async function compositionRoot(options: CompositionRootOptions = {}) {
     { userDataCenterServers: config.get('userDataCenterServers') },
     'User-named Bitbucket Data Center servers',
   );
+  // Allowlisted hosts the administrator lets resolve to private networks (a self-managed GitLab or
+  // GitHub Enterprise Server); reached only through the same address pinning as a Data Center server.
+  const internalHosts: InternalHostPolicy = { hosts: config.get('internalHosts'), trustedCertificates };
+  if (internalHosts.hosts.length > 0) {
+    logger.info({ internalHosts: internalHosts.hosts }, 'Internal git servers that may resolve to private networks');
+  }
 
   const prisma = new PrismaClient({ adapter: new PrismaPg(config.get('databaseUrl')) });
   // Refuse to start when the database asks for a password the URL does not give: every query would
@@ -304,6 +325,7 @@ export async function compositionRoot(options: CompositionRootOptions = {}) {
     config.get('lfsThresholdBytes'),
     config.get('devLoopbackRemoteHosts'),
     userDataCenterServers,
+    internalHosts,
   );
 
   // Adapts this app's structured pino logger to the domain's minimal `Logger` port (best-effort
@@ -399,6 +421,7 @@ export async function compositionRoot(options: CompositionRootOptions = {}) {
         allowedHosts: config.get('egressAllowedHosts'),
         loopbackExemptHosts: config.get('devLoopbackRemoteHosts'),
         userDataCenterServers,
+        internalHosts,
       }),
       pinnedTransport,
     }),

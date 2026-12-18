@@ -3,6 +3,7 @@ import {
   NotBitbucketDataCenterServerError,
   RemoteAddressNotPermittedError,
   RemoteHostNotAllowedError,
+  RemoteHostPrivateAddressError,
   RemoteRequiresHttpsError,
   RepositoryUnreachableError,
   UserDataCenterServersDisabledError,
@@ -15,6 +16,7 @@ describe('egressRefusalCode', () => {
     [new RemoteAddressNotPermittedError(), 'remote_address_not_permitted'],
     [new UserDataCenterServersDisabledError(), 'datacenter_servers_disabled'],
     [new NotBitbucketDataCenterServerError(), 'not_bitbucket_datacenter_server'],
+    [new RemoteHostPrivateAddressError(), 'remote_host_private_address'],
     [new RemoteHostNotAllowedError(), 'remote_host_not_allowed'],
   ])('names %p by its own code', (error, code) => {
     expect(egressRefusalCode(error)).toBe(code);

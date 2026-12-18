@@ -51,12 +51,34 @@ describe('git-worker composition root', () => {
   // pg driver fail inside the handshake and keep that socket open past `$disconnect()`, which held
   // the jest worker open after the run. Nothing listens on port 1, so the connection is refused.
   const previousDatabaseUrl = process.env.ASCIIDOCOLLAB_DATABASE_URL;
+  const previousKey = process.env.ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY;
   beforeAll(() => {
     process.env.ASCIIDOCOLLAB_DATABASE_URL = 'postgresql://git-worker-test:unused@127.0.0.1:1/git_worker_test';
+    process.env.ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY = Buffer.alloc(32, 3).toString('base64');
   });
   afterAll(() => {
     if (previousDatabaseUrl === undefined) delete process.env.ASCIIDOCOLLAB_DATABASE_URL;
     else process.env.ASCIIDOCOLLAB_DATABASE_URL = previousDatabaseUrl;
+    if (previousKey === undefined) delete process.env.ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY;
+    else process.env.ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY = previousKey;
+  });
+
+  it('refuses to start without a credential encryption key, before it touches the database', async () => {
+    process.env.ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY = '';
+    try {
+      await expect(compositionRoot()).rejects.toThrow(/ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY is not set/);
+    } finally {
+      process.env.ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY = Buffer.alloc(32, 3).toString('base64');
+    }
+  });
+
+  it('refuses to start with an internal host the allowlist does not name', async () => {
+    process.env.ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS = 'gitlab.internal';
+    try {
+      await expect(compositionRoot()).rejects.toThrow(/ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS lists gitlab\.internal/);
+    } finally {
+      delete process.env.ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS;
+    }
   });
 
   it('constructs, starts, and cleanly shuts down without throwing', async () => {

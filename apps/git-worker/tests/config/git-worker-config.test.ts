@@ -1,6 +1,8 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
+  assertCredentialEncryptionKey,
+  assertInternalHostsAllowlisted,
   assertLoopbackExemptionOutsideProduction,
   assertReadableCaBundle,
   createGitWorkerConfig,
@@ -31,6 +33,7 @@ describe('createGitWorkerConfig', () => {
     delete process.env.ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH;
     delete process.env.ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS;
     delete process.env.ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS;
+    delete process.env.ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS;
     delete process.env.ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL;
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_SAFETY_NET_INTERVAL_MS;
     delete process.env.ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_REGISTRATION_RETRY_INTERVAL_MS;
@@ -430,5 +433,58 @@ describe('assertReadableCaBundle', () => {
     await expect(assertReadableCaBundle('/nonexistent/asciidocollab/ca.pem')).rejects.toThrow(
       /ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH/,
     );
+  });
+});
+
+describe('internal git servers', () => {
+  afterEach(() => {
+    delete process.env.ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS;
+  });
+
+  it('lists none by default', () => {
+    const config = createGitWorkerConfig();
+    expect(config.get('internalHosts')).toEqual([]);
+  });
+
+  it('reads a comma-separated list from ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS', () => {
+    process.env.ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS = 'gitlab.internal, ghe.corp.example';
+    const config = createGitWorkerConfig();
+    expect(config.get('internalHosts')).toEqual(['gitlab.internal', 'ghe.corp.example']);
+  });
+
+  it('refuses to start with an internal host missing from the allowlist, naming it', () => {
+    expect(() => assertInternalHostsAllowlisted(['gitlab.internal', 'ghe.corp.example'], ['GitLab.Internal'])).toThrow(
+      /ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS lists ghe\.corp\.example, which ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS does not/,
+    );
+  });
+
+  it('starts when every internal host is allowlisted', () => {
+    expect(() => assertInternalHostsAllowlisted(['gitlab.internal'], ['github.com', 'gitlab.internal'])).not.toThrow();
+    expect(() => assertInternalHostsAllowlisted([], [])).not.toThrow();
+  });
+});
+
+describe('assertCredentialEncryptionKey', () => {
+  it('refuses to start without a key, saying which setting and how to make one', () => {
+    expect(() => assertCredentialEncryptionKey('')).toThrow(
+      /ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY is not set.*same value as the API's.*openssl rand -base64 32/,
+    );
+  });
+
+  it.each([
+    ['too short', Buffer.alloc(16).toString('base64')],
+    ['not base64', 'not base64 at all!! and wrong length too'],
+    ['followed by a newline', `${Buffer.alloc(32).toString('base64')}\n`],
+  ])('refuses a key that is %s', (_label, key) => {
+    expect(() => assertCredentialEncryptionKey(key)).toThrow(/must be 32 bytes, base64-encoded/);
+  });
+
+  it('accepts a 32-byte base64 key', () => {
+    expect(() => assertCredentialEncryptionKey(Buffer.alloc(32, 7).toString('base64'))).not.toThrow();
+  });
+
+  it('never repeats the key in its message', () => {
+    const key = Buffer.from('a key that is too short').toString('base64');
+    expect(() => assertCredentialEncryptionKey(key)).toThrow(expect.objectContaining({ message: expect.not.stringContaining(key) }));
   });
 });

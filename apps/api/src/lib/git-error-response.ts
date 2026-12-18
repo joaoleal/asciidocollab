@@ -146,6 +146,13 @@ const GIT_ERROR_TABLE: Readonly<Record<string, GitErrorTableEntry>> = {
     code: 'remote_host_not_allowed',
     message: "The server is not allowed to contact the remote repository's host",
   },
+  // The host is on the allowlist but resolves to a private network, and the administrator has not
+  // listed it as an internal server. Never names the address.
+  RemoteHostPrivateAddressError: {
+    status: 422,
+    code: 'remote_host_private_address',
+    message: "The remote repository's host resolves to a private network address the server is not allowed to reach",
+  },
   // The stored address is a plain http one, so the token would travel unencrypted.
   RemoteRequiresHttpsError: {
     status: 422,

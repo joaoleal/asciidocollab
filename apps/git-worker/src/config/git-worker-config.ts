@@ -293,6 +293,14 @@ export interface GitWorkerConfig {
   userDataCenterDenyCidrs: string[];
 
   /**
+   * Allowlisted hosts that may resolve to private networks (RFC 1918, CGNAT, IPv6 unique-local): a
+   * self-managed GitLab or GitHub Enterprise Server inside the company network. Every connection to
+   * one is pinned to the addresses vetted for it; loopback, link-local and metadata addresses stay
+   * refused. Each entry must also be on `egressAllowedHosts`.
+   */
+  internalHosts: string[];
+
+  /**
    * Configuration for reaching the collab server's internal edit endpoint — used by
    * `CommitChangesUseCase` to read (and by a future flush) each staged open document's current
    * collaborative text before recording a commit. Field shapes and env var names copy
@@ -528,6 +536,12 @@ export function createGitWorkerConfig() {
       default: 'enabled',
       env: 'ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS',
     },
+    internalHosts: {
+      doc: 'Comma-separated hosts from ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS that may resolve to private networks (RFC 1918, CGNAT, IPv6 unique-local), such as a self-managed GitLab or GitHub Enterprise Server inside the company network. Connections to them are HTTPS only and pinned to the addresses vetted for them; loopback, link-local and cloud metadata addresses stay refused. Empty by default.',
+      format: 'comma-separated-strings',
+      default: [],
+      env: 'ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS',
+    },
     userDataCenterDenyCidrs: {
       doc: 'Comma-separated CIDRs (IPv4 or IPv6) a user-named Bitbucket Data Center server may never resolve into, e.g. the networks of internal services that must not be reached.',
       format: 'comma-separated-cidrs',
@@ -665,6 +679,47 @@ export function assertLoopbackExemptionOutsideProduction(
   if (nodeEnvironment === 'production' && loopbackHosts.length > 0) {
     throw new Error(
       'ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS is a development-only setting and must be empty when NODE_ENV=production.',
+    );
+  }
+}
+
+/**
+ * Refuses to start with an internal host that is not on the egress allowlist: the internal list only
+ * relaxes which addresses an allowed host may resolve to, so such an entry would silently do nothing.
+ *
+ * @param internalHosts - The configured `internalHosts`.
+ * @param allowedHosts - The configured `egressAllowedHosts`.
+ * @throws {Error} Naming every internal host missing from the allowlist.
+ */
+export function assertInternalHostsAllowlisted(
+  internalHosts: readonly string[],
+  allowedHosts: readonly string[],
+): void {
+  const allowed = new Set(allowedHosts.map((host) => host.toLowerCase()));
+  const missing = internalHosts.filter((host) => !allowed.has(host.toLowerCase()));
+  if (missing.length > 0) {
+    throw new Error(
+      `ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS lists ${missing.join(', ')}, which ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS does not. Add each internal host to the allowlist too.`,
+    );
+  }
+}
+
+/**
+ * Refuses to start without a usable credential encryption key: every stored token is decrypted with
+ * it, so a worker without one would start, claim operations and fail each of them on its credential.
+ *
+ * @param key - The configured `credentialEncryptionKey`.
+ * @throws {Error} When the key is empty or does not decode to 32 bytes.
+ */
+export function assertCredentialEncryptionKey(key: string): void {
+  if (key.length === 0) {
+    throw new Error(
+      "ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY is not set. The git worker decrypts every stored access token with it; set it to the same value as the API's (openssl rand -base64 32).",
+    );
+  }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(key) || Buffer.from(key, 'base64').length !== 32) {
+    throw new Error(
+      "ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY must be 32 bytes, base64-encoded (openssl rand -base64 32), and the same value as the API's.",
     );
   }
 }

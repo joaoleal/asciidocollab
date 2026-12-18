@@ -230,3 +230,14 @@ batch answer names and never proxies loopback, so for a user-named server it onl
 `lfs-gateway.ts`, which refuses any address off the admitted server. The admin switch is
 `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS`, and the residual risk is written up in `CONFIGURATION.md`.
 
+**Internal servers (`ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS`):** an allowlisted host the administrator also
+lists as internal (a self-managed GitLab or GitHub Enterprise on a private network) takes the same
+pinned path through `RemoteEgressGuard` (`pinnedRemote`), without the Bitbucket probe: every resolved
+address must be public or private (`classifyUserServerAddress`), git gets `curloptResolve` + the
+CONNECT proxy, git-lfs the gateway, and provider REST calls (`provider-api-client.ts`,
+`sendToInternalHost`) the pinned transport. The internal list only relaxes the address rule; the
+startup check refuses an internal host missing from the allowlist. An allowlisted host that resolves
+to a private address without the listing is `private_address` → `RemoteHostPrivateAddressError` →
+`remote_host_private_address`, never the "add it to the allowlist" refusal. Provider calls to a
+public host use `fetch`, which trusts the CA bundle through `trustCaBundleForProviderCalls`.
+

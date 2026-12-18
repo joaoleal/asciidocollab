@@ -1,7 +1,13 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import https, { type Server } from 'node:https';
-import { createPinnedHttpsTransport, loadTrustedCertificates, pinnedHttpsOptions } from '../../src/git/pinned-https.js';
-import { createTestCertificateAuthority } from '../helpers/test-certificate-authority.js';
+import { getCACertificates, setDefaultCACertificates } from 'node:tls';
+import {
+  createPinnedHttpsTransport,
+  loadTrustedCertificates,
+  pinnedHttpsOptions,
+  trustCaBundleForProviderCalls,
+} from '../../src/git/pinned-https.js';
+import { createTestCertificateAuthority, type TestCertificateAuthority } from '../helpers/test-certificate-authority.js';
 
 /** A server on `address` whose certificate is issued for `certifiedFor`, and the CA that signed it. */
 async function startServer(
@@ -144,5 +150,45 @@ describe('pinnedHttpsOptions', () => {
     lookup?.('elsewhere.test', { all }, (_error: unknown, ...answer: unknown[]) => answers.push(answer));
 
     expect(answers).toEqual([expected]);
+  });
+});
+
+describe('trusting the CA bundle for provider calls made with fetch', () => {
+  let authority: TestCertificateAuthority;
+  let server: https.Server;
+  let url: string;
+  const defaults = getCACertificates('default');
+
+  beforeAll(async () => {
+    authority = await createTestCertificateAuthority('127.0.0.1');
+    server = https.createServer({ key: authority.serverKey, cert: authority.serverCertificate }, (_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end('{"ok":true}');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (address === null || typeof address === 'string') throw new Error('not listening');
+    url = `https://127.0.0.1:${address.port}/api/v4/version`;
+  });
+
+  afterAll(async () => {
+    setDefaultCACertificates(defaults);
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it('changes nothing when no bundle is configured', async () => {
+    await trustCaBundleForProviderCalls('');
+
+    await expect(fetch(url)).rejects.toThrow();
+  });
+
+  it('lets fetch verify a provider signed by the private CA, which it refused before', async () => {
+    await expect(fetch(url)).rejects.toThrow();
+
+    await trustCaBundleForProviderCalls(authority.caPath);
+
+    const response = await fetch(url);
+    expect(response.status).toBe(200);
   });
 });

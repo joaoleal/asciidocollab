@@ -4,6 +4,7 @@ import {
   describeDisconnectFailure,
   describeFailedOperation,
   describeHostNotAllowed,
+  describeHostPrivateAddress,
   describeInitializeStartFailure,
   describeOAuthStartFailure,
   describeOperationFailure,
@@ -421,5 +422,39 @@ describe('describeFailedOperation', () => {
 
   it.each(['git_command_failed', null])('keeps to the general sentence for %s', (code) => {
     expect(describeFailedOperation(code, 'The pull failed.')).toBe('The pull failed.');
+  });
+});
+
+describe('an allowlisted host that resolves to a private network', () => {
+  const remoteUrl = 'https://gitlab.internal/team/notes.git';
+
+  it('names the host and asks for the internal listing, never the allowlist it is already on', () => {
+    const sentence = describeHostPrivateAddress(remoteUrl);
+    expect(sentence).toMatch(/^gitlab\.internal resolves to a private network address\./);
+    expect(sentence).toMatch(/ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS/);
+    expect(sentence).not.toMatch(/allowlist/);
+  });
+
+  it('starts the sentence properly when no host can be read', () => {
+    expect(describeHostPrivateAddress('')).toMatch(/^The repository's host resolves to a private network address\./);
+  });
+
+  it('is said by the import, the connect form, the branch lookup, a rotation and a failed pull', () => {
+    const advice = /resolves to a private network address.*internal git servers/;
+    const refusal = new ApiError(422, 'remote_host_private_address', 'nope');
+    expect(describeOperationFailure('remote_host_private_address', { remoteUrl })).toMatch(advice);
+    expect(describeConnectFailure(refusal, remoteUrl)).toMatch(advice);
+    expect(describeRemoteLookupFailure(refusal, remoteUrl)).toMatch(advice);
+    expect(describeRotateFailure(refusal)).toMatch(advice);
+    expect(describeRotateFailure(refusal)).toMatch(/The current credential is unchanged\./);
+    expect(describeFailedOperation('remote_host_private_address', 'The pull failed.')).toMatch(advice);
+  });
+});
+
+describe('a repository larger than the import limit', () => {
+  it('says the size limit stopped the import and who can raise it', () => {
+    expect(describeOperationFailure('repository_too_large', { fallback: 'The import failed.' })).toMatch(
+      /larger than this server's size limit.*nothing was imported.*administrator.*ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB/,
+    );
   });
 });

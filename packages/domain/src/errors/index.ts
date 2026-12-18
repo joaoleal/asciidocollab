@@ -49,6 +49,7 @@ export { InsufficientRoleError } from './git/insufficient-role';
 export { RepositoryUnreachableError } from './git/repository-unreachable';
 export { RemoteHostNotAllowedError } from './git/remote-host-not-allowed';
 export { RemoteAddressNotPermittedError } from './git/remote-address-not-permitted';
+export { RemoteHostPrivateAddressError } from './git/remote-host-private-address';
 export { UserDataCenterServersDisabledError } from './git/user-data-center-servers-disabled';
 export { NotBitbucketDataCenterServerError } from './git/not-bitbucket-data-center-server';
 export { AuthenticationFailedError } from './git/authentication-failed';
