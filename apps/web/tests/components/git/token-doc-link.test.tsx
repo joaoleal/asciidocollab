@@ -55,4 +55,13 @@ describe('TokenDocLink', () => {
     rerender(<TokenDocLink provider="bitbucket-datacenter" />);
     expect(screen.getByRole('link')).toHaveTextContent("Read Bitbucket Data Center's guide");
   });
+
+  test('asks for a provider instead of naming any guide while none is chosen', () => {
+    const { rerender } = render(<TokenDocLink provider={null} />);
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.getByText(/choose a provider first/i)).toBeInTheDocument();
+    expect(screen.queryByText(/github/i)).not.toBeInTheDocument();
+    rerender(<TokenDocLink provider="gitlab" />);
+    expect(screen.getByRole('link')).toHaveTextContent("Read GitLab's guide");
+  });
 });

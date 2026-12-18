@@ -119,6 +119,21 @@ afterEach(() => {
   jest.clearAllTimers();
 });
 
+describe('ConnectOrInitializeDialog token guide', () => {
+  test.each(['connect', 'initialize'] as const)(
+    'the %s dialog names no provider guide until a provider is chosen, then names that one',
+    (mode) => {
+      renderDialog(mode);
+      expect(screen.getByText(/choose a provider first/i)).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /guide/i })).not.toBeInTheDocument();
+
+      pickOption(screen.getByRole('combobox', { name: 'Provider' }), 'GitLab');
+      expect(screen.getByRole('link', { name: /guide/i })).toHaveTextContent("Read GitLab's guide");
+      expect(screen.queryByText(/choose a provider first/i)).not.toBeInTheDocument();
+    },
+  );
+});
+
 describe('ConnectOrInitializeDialog submission guards', () => {
   test('submitting an empty form sends no request', async () => {
     renderDialog();

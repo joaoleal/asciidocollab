@@ -91,6 +91,15 @@ describe('ImportRepositoryDialog form', () => {
     ]);
   });
 
+  test('names no provider guide for the token until a provider is chosen, then names that one', () => {
+    renderDialog();
+    expect(screen.getByText(/choose a provider first/i)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /guide/i })).not.toBeInTheDocument();
+
+    chooseProvider('bitbucket');
+    expect(screen.getByRole('link', { name: /guide/i })).toHaveTextContent("Read Bitbucket Cloud's guide");
+  });
+
   test('renders the token field as a password input', () => {
     renderDialog();
     expect(tokenField()).toHaveAttribute('type', 'password');

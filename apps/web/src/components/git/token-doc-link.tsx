@@ -3,8 +3,9 @@
  * connect/initialize/import dialogs. The remote URL and token are the two things a person has to
  * supply by hand, and the token is the one they most often don't know how to create — so this points
  * straight at the selected provider's official page for generating the exact credential this form
- * asks for. Keyed off the same `provider` the radio group already drives, so it follows the
- * selection with no extra state. The guide each provider points at lives in its descriptor
+ * asks for. Keyed off the same `provider` the picker already drives, so it follows the
+ * selection with no extra state; until a provider is picked there is no guide to name, so it asks
+ * for one instead of pointing at a provider the user may not use. The guide each provider points at lives in its descriptor
  * (`@/lib/git/git-provider-descriptors`).
  */
 import { ExternalLink } from 'lucide-react';
@@ -13,8 +14,8 @@ import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
 
 /** Props for {@link TokenDocLink}. */
 export interface TokenDocLinkProperties {
-  /** The currently selected provider, whose token guide the link points to. */
-  provider: GitProvider;
+  /** The currently selected provider, whose token guide the link points to; null while none is chosen. */
+  provider: GitProvider | null;
 }
 
 /**
@@ -23,6 +24,9 @@ export interface TokenDocLinkProperties {
  * `rel="noopener noreferrer"` keeps the opened page from reaching back through `window.opener`.
  */
 export function TokenDocLink({ provider }: TokenDocLinkProperties) {
+  if (provider === null) {
+    return <p className="text-xs text-muted-foreground">Need a token? Choose a provider first to see how to create one.</p>;
+  }
   const { href, label } = GIT_PROVIDER_DESCRIPTORS[provider].tokenGuide;
   return (
     <p className="text-xs text-muted-foreground">

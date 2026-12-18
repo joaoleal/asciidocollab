@@ -199,7 +199,7 @@ function RepositoryConnectionFields({
           autoComplete="off"
           disabled={pending}
         />
-        <TokenDocLink provider={form.provider} />
+        <TokenDocLink provider={form.providerUnchosen ? null : form.provider} />
       </div>
 
       <TokenTypeField

@@ -341,7 +341,7 @@ function ImportRepositoryForm({ onOpenChange }: ImportRepositoryFormProperties) 
               autoComplete="off"
               disabled={pending}
             />
-            <TokenDocLink provider={provider} />
+            <TokenDocLink provider={providerUnchosen ? null : provider} />
           </div>
 
           <TokenTypeField
