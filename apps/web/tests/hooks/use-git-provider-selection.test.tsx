@@ -104,6 +104,23 @@ describe('useGitProviderSelection', () => {
     expect(result.current.providerUnchosen).toBe(true);
   });
 
+  it('asks the user to choose when the server turns off a provider a URL named before its answer arrived', () => {
+    const { result, rerender } = renderHook(
+      ({ availability }: { availability: Parameters<typeof useGitProviderSelection>[0] }) =>
+        useGitProviderSelection(availability),
+      { initialProps: { availability: {} } },
+    );
+    act(() => result.current.noteRemoteUrl('https://bitbucket.example.com/scm/docs/handbook.git'));
+    expect(result.current.providerUnchosen).toBe(false);
+
+    rerender({
+      availability: {
+        'bitbucket-datacenter': { provider: 'bitbucket-datacenter', available: false, reason: 'datacenter_servers_disabled' },
+      },
+    });
+    expect(result.current.providerUnchosen).toBe(true);
+  });
+
   it('never asks again after the user picked a provider', () => {
     const { result } = renderHook(() => useGitProviderSelection());
     act(() => result.current.chooseProvider('github'));

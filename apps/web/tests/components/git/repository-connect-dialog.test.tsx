@@ -102,11 +102,17 @@ function providerSelect() {
   return screen.getByRole('combobox', { name: 'Provider' });
 }
 
-/** Waits until the read of which providers this server offers has settled and been rendered. */
+/**
+ * Waits until the read of which providers this server offers has settled and been rendered. The
+ * answer is awaited inside `act`, so the state it sets renders before this returns: settled outside
+ * `act` (say, during a `waitFor`), React would queue that render on the scheduler's real `setTimeout`,
+ * captured before fake timers were installed, so whether it had rendered by the next step would
+ * depend on wall-clock time.
+ */
 async function settleProviders() {
-  await waitFor(() => expect(mockGetGitProviders).toHaveBeenCalled());
+  expect(mockGetGitProviders).toHaveBeenCalledTimes(1);
   await act(async () => {
-    jest.advanceTimersByTime(0);
+    await Promise.allSettled(mockGetGitProviders.mock.results.map((result) => result.value));
   });
 }
 
@@ -979,6 +985,23 @@ describe('ConnectOrInitializeDialog providers this server limits', () => {
 
     expect(providerSelect()).toHaveTextContent(/^Choose the provider$/);
     expect(providerSelect()).not.toHaveTextContent(/Bitbucket Data Center/);
+  });
+
+  test('stops following a pasted /scm/ URL once the answer saying that provider is turned off arrives', async () => {
+    const answer = deferred();
+    mockGetGitProviders.mockReturnValue(answer.promise);
+    renderDialog('connect');
+
+    fireEvent.change(screen.getByLabelText(/remote url/i), { target: { value: 'https://bitbucket.example.com/scm/docs/handbook.git' } });
+    expect(providerSelect()).toHaveTextContent(/^Bitbucket Data Center$/);
+
+    await act(async () => {
+      answer.resolve({
+        providers: [{ provider: 'bitbucket-datacenter', available: false, reason: 'datacenter_servers_disabled' }],
+      });
+      await answer.promise;
+    });
+    expect(providerSelect()).toHaveTextContent(/^Choose the provider$/);
   });
 
   test('offers every provider when the availability read fails', async () => {

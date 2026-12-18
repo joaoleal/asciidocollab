@@ -17,8 +17,9 @@ export interface GitProviderSelection {
   provider: GitProvider;
   /**
    * True until a typed URL names its provider or the user picks one, and again whenever the URL moves
-   * to a self-hosted server the user has not named: the provider select then shows no choice, and
-   * nothing may be looked up or submitted.
+   * to a self-hosted server the user has not named, or names a provider this server turns off (also
+   * when that answer arrives after the URL): the provider select then shows no choice, and nothing
+   * may be looked up or submitted.
    */
   providerUnchosen: boolean;
   /**
@@ -99,9 +100,13 @@ export function useGitProviderSelection(availability: GitProviderAvailabilityMap
     [chosenExplicitly, availability, select],
   );
 
+  // The answer about which providers this server offers can arrive after a pasted URL already named
+  // one: a provider it turns off then stops counting as chosen, exactly as if the answer had come first.
+  const suggestedProviderUnavailable = availability[selection.provider]?.available === false;
+
   return {
     provider: selection.provider,
-    providerUnchosen: awaitingChoice && !chosenExplicitly,
+    providerUnchosen: (awaitingChoice || suggestedProviderUnavailable) && !chosenExplicitly,
     chooseProvider,
     noteRemoteUrl,
     tokenKind: selection.tokenKind,

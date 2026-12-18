@@ -125,8 +125,12 @@ describe('ImportRepositoryDialog form', () => {
       providers: [{ provider: 'bitbucket-datacenter', available: false, reason: 'datacenter_servers_disabled' }],
     });
     renderDialog();
-    await waitFor(() => expect(mockGetGitProviders).toHaveBeenCalled());
-    await act(async () => {});
+    // Awaited inside `act` so the answer renders now: settled during a `waitFor`, its render would be
+    // queued on the scheduler's real timer and race the next step.
+    expect(mockGetGitProviders).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await Promise.allSettled(mockGetGitProviders.mock.results.map((result) => result.value));
+    });
     openOptions(providerSelect());
     expect(screen.getByRole('option', { name: 'Bitbucket Data Center (turned off on this server)' })).toBeDisabled();
   });
