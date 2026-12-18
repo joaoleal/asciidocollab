@@ -1,7 +1,7 @@
 import { FilePath } from '@asciidocollab/domain';
 import * as Y from 'yjs';
 import { applyEditsToDocument, readDocumentContent, replaceDocumentContent } from '../src/apply-edits';
-import { rememberedLineEnding, rememberLineEnding, settleLineEndings } from '../src/line-endings';
+import { rememberedLineEnding, rememberLineEnding } from '../src/line-endings';
 import { persistedDocumentFixture } from './helpers/persisted-document';
 
 const INTRO = FilePath.create('/intro.adoc');
@@ -82,69 +82,19 @@ describe('editing a file with Windows line endings', () => {
     });
   });
 
+  it('remembers the line ending of a document whose file is gone', async () => {
+    await withProject(WINDOWS, async (project) => {
+      await inEditor(project, () => undefined);
+      await project.fileStore.remove(project.projectId, INTRO);
+      await inEditor(project, typeBefore('three', 'X'));
+      expect(await project.fileText('/intro.adoc')).toBe('one\r\ntwo\r\nXthree\r\n');
+    });
+  });
+
   it('leaves files with Unix line endings as they are', async () => {
     await withProject('one\ntwo\n', async (project) => {
       await inEditor(project, typeBefore('two', 'X'));
       expect(await project.fileText('/intro.adoc')).toBe('one\nXtwo\n');
-    });
-  });
-});
-
-/** Saves a live state as the server did before it knew about line endings; returns a comment on "three". */
-async function saveOldState(project: Fixture, content: string): Promise<Y.RelativePosition> {
-  const old = new Y.Doc();
-  const text = old.getText('codemirror');
-  text.insert(0, content);
-  const position = Y.createRelativePositionFromTypeIndex(text, content.indexOf('three'));
-  await project.yjsStateStore.save(project.projectId, project.yjsStateId, Buffer.from(Y.encodeStateAsUpdate(old)));
-  old.destroy();
-  return position;
-}
-
-describe('opening a document that was saved with Windows line endings in its live state', () => {
-  it('corrects the state, for good, before anybody sees it', async () => {
-    await withProject(WINDOWS, async (project) => {
-      await saveOldState(project, WINDOWS);
-      const editor = await project.server.hocuspocus.openDirectConnection(project.roomName);
-      try {
-        expect(await project.persistedText()).toBe('one\ntwo\nthree\n');
-      } finally {
-        await editor.disconnect();
-      }
-      expect(await inEditor(project, typeBefore('three', 'X'))).toBe('one\ntwo\nXthree\n');
-      expect(await project.fileText('/intro.adoc')).toBe('one\r\ntwo\r\nXthree\r\n');
-    });
-  });
-
-  it('shows a lone carriage return as the line break the editor showed before', async () => {
-    await withProject('one\rtwo\r\nthree\r\n', async (project) => {
-      await saveOldState(project, 'one\rtwo\r\nthree\r\n');
-      expect(await inEditor(project, () => undefined)).toBe('one\ntwo\nthree\n');
-      expect(await project.fileText('/intro.adoc')).toBe('one\rtwo\r\nthree\r\n');
-    });
-  });
-
-  it('keeps comments on the text they were made on', async () => {
-    await withProject(WINDOWS, async (project) => {
-      const comment = await saveOldState(project, WINDOWS);
-      const editor = await project.server.hocuspocus.openDirectConnection(project.roomName);
-      try {
-        await editor.transact((document) => {
-          const place = Y.createAbsolutePositionFromRelativePosition(comment, document);
-          expect(place?.index).toBe('one\ntwo\n'.length);
-        });
-      } finally {
-        await editor.disconnect();
-      }
-    });
-  });
-
-  it('remembers the line ending of a document whose file is gone', async () => {
-    await withProject(WINDOWS, async (project) => {
-      await saveOldState(project, WINDOWS);
-      await project.fileStore.remove(project.projectId, INTRO);
-      await inEditor(project, typeBefore('three', 'X'));
-      expect(await project.fileText('/intro.adoc')).toBe('one\r\ntwo\r\nXthree\r\n');
     });
   });
 });
@@ -221,20 +171,9 @@ describe('what a document remembers about its file', () => {
     const document = new Y.Doc();
     document.getText('codemirror').insert(0, 'one\ntwo\n');
     const before = Y.encodeStateAsUpdate(document);
-    expect(settleLineEndings(document)).toBe(false);
     rememberLineEnding(document, 'one\ntwo\n');
     rememberLineEnding(document, 'a single line');
     expect(Y.encodeStateAsUpdate(document)).toEqual(before);
-  });
-
-  it('is settled quickly in a long document', () => {
-    const document = new Y.Doc();
-    document.getText('codemirror').insert(0, 'a line of text\r\n'.repeat(20_000));
-    const start = performance.now();
-    expect(settleLineEndings(document)).toBe(true);
-    expect(performance.now() - start).toBeLessThan(5000);
-    expect(document.getText('codemirror').toString()).toBe('a line of text\n'.repeat(20_000));
-    expect(rememberedLineEnding(document)).toBe('\r\n');
   });
 });
 

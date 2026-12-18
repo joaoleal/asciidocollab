@@ -19,18 +19,13 @@ import {
 } from '@asciidocollab/domain';
 import { UnloadGuardExtension } from '../../src/extensions/unload-guard';
 import { PersistenceExtension } from '../../src/extensions/persistence';
-import type { LineBreakCorrections } from '../../src/line-break-corrections';
 
 /**
  * A collab server wired to the REAL persistence extension over real filesystem stores, holding one
  * document whose file node can be moved — so a test sees exactly what a reopened room loads (the
  * persisted Yjs state, which outranks the file) and what its writeback puts on disk.
  */
-export async function persistedDocumentFixture(
-  gitActivity?: GitContentChangeMonitor,
-  contentWrites?: ProjectContentWrites,
-  lineBreakCorrections?: Pick<LineBreakCorrections, 'settle'>,
-) {
+export async function persistedDocumentFixture(gitActivity?: GitContentChangeMonitor, contentWrites?: ProjectContentWrites) {
   const storageRoot = await mkdtemp(path.join(tmpdir(), 'collab-landing-'));
   const projectId = ProjectId.create('770e8400-e29b-41d4-a716-446655440003');
   const yjsStateId = YjsStateId.create('11111111-e29b-41d4-a716-446655440111');
@@ -67,17 +62,13 @@ export async function persistedDocumentFixture(
   };
   const yjsStateStore = new FilesystemYjsStateStore(storageRoot);
   const fileStore = new FilesystemProjectFileStore(storageRoot);
-  const persistence = new PersistenceExtension(
-    yjsStateStore, fileStore, documentRepository, fileNodeRepository, gitActivity, contentWrites, lineBreakCorrections,
-  );
+  const persistence = new PersistenceExtension(yjsStateStore, fileStore, documentRepository, fileNodeRepository, gitActivity, contentWrites);
   const server = new Server({ port: 0, debounce: 5, maxDebounce: 50, extensions: [new UnloadGuardExtension(), persistence] });
   const roomName = `${projectId.value}/${yjsStateId.value}`;
 
   return {
     server,
     persistence,
-    storageRoot,
-    document,
     yjsStateStore,
     projectId,
     yjsStateId,

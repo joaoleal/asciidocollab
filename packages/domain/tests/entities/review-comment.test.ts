@@ -162,26 +162,6 @@ describe('ReviewComment.refreshAnchorLineHint', () => {
   });
 });
 
-describe('ReviewComment.realignAnchor', () => {
-  test('attaches the anchor elsewhere, keeping what the reviewer wrote and when', async () => {
-    const item = rootComment();
-    const updatedAt = item.updatedAt.getTime();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-
-    item.realignAnchor(new Uint8Array([4, 5]), 17);
-
-    expect([...item.anchor!.relPos!]).toEqual([4, 5]);
-    expect(item.anchor?.lineHint).toBe(17);
-    expect(item.anchor?.quote?.exact).toBe('passage');
-    expect(item.updatedAt.getTime()).toBe(updatedAt);
-  });
-
-  test('throws for an item with no anchor', () => {
-    const reply = new ReviewComment(REPLY, PROJECT, DOCUMENT, ROOT, 'comment', 'r', AUTHOR);
-    expect(() => reply.realignAnchor(new Uint8Array([1]), 1)).toThrow(ReviewOperationInvalidError);
-  });
-});
-
 describe('ReviewComment structural rejections', () => {
   test('a reply is rejected for each task field it carries', () => {
     expect(

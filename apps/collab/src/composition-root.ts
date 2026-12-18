@@ -4,7 +4,6 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import {
   PrismaCollaborationSessionRepository,
   FilesystemYjsStateStore,
-  FilesystemLineBreakRecoveryStore,
   FilesystemProjectFileStore,
   PrismaSystemSettingRepository,
   PrismaDocumentRepository,
@@ -17,7 +16,6 @@ import {
 } from '@asciidocollab/infrastructure';
 import { OpenCollaborationSessionUseCase, CloseCollaborationSessionUseCase } from '@asciidocollab/domain';
 import { PersistenceExtension } from './extensions/persistence.js';
-import { LineBreakCorrections } from './line-break-corrections.js';
 import { AuthHookExtension } from './extensions/auth-hook.js';
 import { ConnectionLimitExtension } from './extensions/connection-limit.js';
 import { ChangeNotifierExtension } from './extensions/change-notifier.js';
@@ -92,12 +90,6 @@ export async function compositionRoot() {
     fileNodeRepository,
     new PrismaGitContentChangeMonitor(prisma),
     new PrismaProjectContentWrites(prisma),
-    new LineBreakCorrections({
-      recoveryStore: new FilesystemLineBreakRecoveryStore(storagePath),
-      documentRepo: documentRepository,
-      reviewCommentRepo: reviewCommentRepository,
-      logger,
-    }),
   );
 
   // Re-measures each review anchor's stored line hint on write-back, so the cross-file comments &

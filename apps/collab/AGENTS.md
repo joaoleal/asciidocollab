@@ -31,11 +31,10 @@ wait until git is done, the Yjs state is still saved. Every such write is announ
 the lock is looked up, because git waits for announced writes.
 
 **Line endings:** the shared `Y.Text` holds `\n` only, because CodeMirror counts a line break as one character; a `\r`
-in it shifts every offset behind it. Text that enters a document goes through `seedFromFile`, `settleLineEndings` or
+in it shifts every offset behind it. Text that enters a document goes through `seedFromFile` or
 `withUnixLineEndings`, and text that leaves it for a file or the API through `PersistenceExtension.fileText`. That puts
 the file's endings back line by line from the file itself, and falls back on the usual one kept in the document's
-`file` map (`src/line-endings.ts`). The same map holds `lineBreaksSettled`: a document without it was last saved by a server that
-kept `\r` in the text, and is checked once (`LineBreakCorrections`) for line breaks old editors deleted.
+`file` map (`src/line-endings.ts`).
 
 **Hocuspocus gaps we close; do not remove these without the tests in `apps/collab/tests/`:**
 

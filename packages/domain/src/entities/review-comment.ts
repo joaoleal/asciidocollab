@@ -327,20 +327,6 @@ export class ReviewComment {
     return true;
   }
 
-  /**
-   * Attaches the anchor to the place its quote says was meant, when its relative positions were taken
-   * in the wrong place. Like {@link refreshAnchorLineHint} it repairs where the item is shown, not what
-   * anybody wrote, so it does not touch `updatedAt`.
-   *
-   * @param relativePos - The encoded relative-position pair of the passage's place.
-   * @param lineHint - The 1-based line the passage starts on.
-   * @throws {ReviewOperationInvalidError} If this item has no anchor.
-   */
-  realignAnchor(relativePos: Uint8Array, lineHint: number): void {
-    if (this._anchor === null) throw new ReviewOperationInvalidError('item has no anchor');
-    this._anchor = this._anchor.withPosition(relativePos, lineHint);
-  }
-
   /** Single writer of the resolution stamp (shared by task-status and comment-resolve paths). */
   private _stampResolved(resolverId: UserId | null): void {
     this._resolvedAt = new Date();
