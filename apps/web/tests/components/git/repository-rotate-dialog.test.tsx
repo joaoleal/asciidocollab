@@ -156,6 +156,8 @@ describe('RotateCredentialDialog submission', () => {
     fireEvent.click(screen.getByRole('button', { name: /^rotate credential$/i }));
 
     expect(await screen.findByRole('button', { name: /checking token/i })).toBeDisabled();
+    // Cancelling could not take back a rotation the server is already checking.
+    expect(screen.getByRole('button', { name: /^cancel$/i })).toBeDisabled();
     await act(async () => {
       pending.resolve({ tokenHint: '…a1b2' });
     });
@@ -206,10 +208,11 @@ describe('RotateCredentialDialog rotations that settle after dismissal', () => {
 });
 
 describe('RotateCredentialDialog dismissal', () => {
-  test('asks to close when the Close button is pressed', () => {
+  test('is dismissed with Cancel, as every git dialog that asks for an action is', () => {
     const { onOpenChange } = renderDialog();
 
-    fireEvent.click(screen.getByRole('button', { name: /^close$/i }));
+    expect(screen.queryByRole('button', { name: /^close$/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
 
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });

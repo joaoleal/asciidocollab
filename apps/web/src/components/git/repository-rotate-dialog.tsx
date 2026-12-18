@@ -99,8 +99,8 @@ function RotateCredentialForm({ projectId, provider, onOpenChange, onRotated }: 
       onSubmit={handleSubmit}
       footer={
         <>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Close
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabledReason={pending && 'Checking the token…'}>
+            Cancel
           </Button>
           <Button type="submit" busy={pending} disabledReason={token.length === 0 && 'Enter the new access token first'}>
             {pending ? 'Checking token…' : 'Rotate credential'}
