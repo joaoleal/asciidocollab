@@ -22,7 +22,21 @@ This is enforced at two layers, and both are required — neither alone is suffi
 
 Whichever fragment is adopted, keep its allowlist identical to
 `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` — the runtime config is the single source of truth for
-which hosts are permitted; the network layer only needs to agree with it.
+which hosts are permitted; the network layer only needs to agree with it. Every setting named
+here is listed with its default and an example in
+[Git repository sync](../CONFIGURATION.md#git-repository-sync).
+
+## Self-hosted GitLab and GitHub Enterprise Server
+
+Add the server's host name to `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` (on the worker and the API)
+and to the network-layer fragment you use, for example `.gitlab.example.com` in the Squid ACL or
+`matchName: gitlab.example.com` in the Cilium policy. The host must resolve to a **public**
+address: the runtime check refuses private, loopback and link-local answers even for an
+allowlisted host, and no setting lifts that in production. A server reachable only on a private
+network (`gitlab.internal` at `10.0.0.5`) can therefore not be connected; users see "This server is
+not allowed to reach gitlab.internal". `ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS` only exempts
+loopback, and the worker refuses to start with it when `NODE_ENV=production`. Bitbucket Data Center
+is the one exception, below.
 
 ## Bitbucket Data Center (self-hosted)
 

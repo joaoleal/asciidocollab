@@ -299,6 +299,9 @@ services:
   # The only service that runs git and talks to GitHub, GitLab or Bitbucket. It is on its own outbound
   # network, not `edge`: nothing reaches it from outside. The worker refuses every host that is not
   # allowed; git-worker-egress-policy.md adds the same rule at the network layer.
+  # Only the settings below come from docker/.env. The others (worker identity, concurrency, refresh
+  # intervals, ...) are listed in CONFIGURATION.md, "Git repository sync"; set them in an override
+  # file. Never scale this service with --scale: the copies would share one worker identity.
   git-worker:
     build: {<<: *build, target: git-worker}
     image: asciidocollab/git-worker:latest

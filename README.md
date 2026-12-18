@@ -153,7 +153,7 @@ See **[CONFIGURATION.md](CONFIGURATION.md)** for the full reference, or
 Git repository sync (import/commit/push/pull/branch against GitHub, GitLab, Bitbucket Cloud or Bitbucket Data Center) has its own
 delivery app, `apps/git-worker` — see [`apps/git-worker/README.md`](apps/git-worker/README.md) to run
 it, and the [Git repository sync](CONFIGURATION.md#git-repository-sync) section of the configuration
-reference for its security config and the operator actions it requires before real use.
+reference for every setting, with defaults and examples.
 
 ---
 
@@ -164,15 +164,14 @@ external services required — you need a PostgreSQL database, a way to send ema
 and somewhere to run Node.js.
 
 The supported path is the Docker stack in **[docker/README.md](docker/README.md)**:
-Postgres, the API, the collaboration server, the web app and a reverse proxy with
+Postgres, the API, the collaboration server, the git worker, the web app and a reverse proxy with
 automatic HTTPS. Secrets and internal certificates are generated for you; you
 supply a domain and SMTP credentials.
 
 Git repository sync runs in its own delivery app, `apps/git-worker` — the only part of
-the deployment that shells out to `git`/`git-lfs` and talks to a remote. It is **not**
-included in the default production compose file; to enable git sync you add the service
-yourself (a ready-made compose fragment, including the egress-proxy sidecar its host
-allowlist needs, ships in `docker/git-worker-egress-policy.md`). See
+the deployment that shells out to `git`/`git-lfs` and talks to a remote. The production
+compose file runs it as the `git-worker` service. Its network-layer egress allowlist is an
+optional proxy you add from `docker/git-worker-egress-policy.md`. See
 [`apps/git-worker/README.md`](apps/git-worker/README.md) and the
 [Git repository sync](CONFIGURATION.md#git-repository-sync) configuration reference.
 

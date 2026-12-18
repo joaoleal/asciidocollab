@@ -19,6 +19,7 @@ secrets and the compose file derives the URLs from your domain.
 | `ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY` | Session encryption key (`openssl rand -base64 32`)                     |
 | `ASCIIDOCOLLAB_API_FRONTEND_URL`            | Public frontend URL — embedded in password-reset and invitation emails |
 | `ASCIIDOCOLLAB_AUTH_EMAIL_FROM`             | From address for outbound email; the API refuses to start without it   |
+| `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY` | Encrypts stored git tokens (`openssl rand -base64 32`). The API refuses to start without it, even if nobody uses git sync; the git worker needs the same value. See [Git repository sync](#git-repository-sync) |
 
 ## Real-time collaboration
 
@@ -45,7 +46,7 @@ Two constraints that are easy to miss:
 
 `ASCIIDOCOLLAB_STORAGE_PATH` sets the root directory for project files.
 
-The API and the collab server **must point at the same directory**. They both
+The API, the collab server and the git worker **must point at the same directory**. They both
 write document content, so if the paths diverge, edits are written to two
 different places and silently overwrite one another. The collab server verifies
 this at startup and refuses to run if the check fails.
@@ -171,80 +172,206 @@ affected members reload; the next render will not load it.
 
 ## Git repository sync
 
-Connects a project to a remote Git repository (GitHub, GitLab, Bitbucket Cloud, Bitbucket Data
-Center, or a compatible self-hosted instance) for import, commit, push, pull, branching and conflict resolution. The actual
-`git`/`git-lfs` commands run in a separate app, `apps/git-worker` — see
-[`apps/git-worker/README.md`](apps/git-worker/README.md) for how to run and deploy it. This section
-covers the security-relevant configuration, most of which lives on `apps/api` and is mirrored by the
-worker.
+Connects a project to a remote Git repository for import, commit, push, pull, branches and conflict
+resolution. Supported hosts: GitHub (github.com, and GitHub Enterprise Server as described below),
+GitLab (gitlab.com or self-managed), Bitbucket Cloud and Bitbucket Data Center.
 
-> **Operator actions required before enabling git sync.** These are not optional hardening — each
-> one blocks a real (non-mock, non-dev) deployment from working correctly or safely.
+Two processes take part:
+
+- **`apps/api`** stores each connection's token, encrypted, serves the git routes to the browser,
+  runs the guided OAuth sign-in, renews expiring OAuth tokens and receives provider webhooks.
+- **`apps/git-worker`** is the only process that runs `git`/`git-lfs` or contacts a remote. It runs
+  queued operations (import, initialize, pull, push, branch switch, background fetch) and answers
+  the API's short requests (status, stage, commit, diff, ...) over an internal channel. How to run it:
+  [`apps/git-worker/README.md`](apps/git-worker/README.md).
+
+The Docker stack (`docker/docker-compose.prod.yml`) runs both and wires the internal channels with
+mTLS. [`docker/README.md`](docker/README.md#git-sync-settings) lists which of these settings the
+compose file lets you set from `docker/.env`.
+
+> **Before you open git sync to real users.**
 >
-> - **A pending database migration.** `EditorPreferences` (table `editor_preferences`) gained a
->   `privateCommitEmail Boolean @default(false)` column in `packages/db/prisma/schema.prisma` with
->   **no migration file generated yet**, by this project's migration policy (schema-only changes
->   are checked in first; a human generates and applies the migration separately). The per-user
->   privacy-preserving commit email opt-in will not work against a real database until you run
->   `prisma migrate dev` (or your usual migration workflow) to generate and apply it.
->
->   A second change is captured but **deliberately withheld** even further: "one active git
->   operation per project" is meant to be enforced by a partial unique index on `GitOperation`
->   (`projectId`, scoped to the `QUEUED`/`RUNNING`/`AWAITING_CONFLICT` states) — Prisma 7.9's schema
->   DSL cannot express a partial *unique* index, so there is no schema line to generate a migration
->   from yet. The exact `CREATE UNIQUE INDEX ... WHERE ...` statement is kept at
->   `packages/infrastructure/src/persistence/git/git-operation-active-op-unique-index.sql` so it
->   isn't lost; it must be added to a migration once one is authorized for this feature. Until then,
->   single-flight is enforced defensively in application code (a `SERIALIZABLE` transaction around
->   the claim), not by the database.
->
-> - **Guided OAuth connect returns to the browser it was started in.** Starting the flow leaves a
+> - **Guided OAuth returns to the browser it was started in.** Starting the flow leaves a
 >   short-lived cookie (`SameSite=Lax`, removed on return) in the browser, and the callback refuses
->   any browser without it. So each provider's `redirectUri` must use the same host name as the
+>   any browser without it. So each provider's redirect URI must use the same host name as the
 >   address the browser reaches the API under; in a production deployment that is the one public
 >   origin. The session cookie stays `strict`; do not relax `auth.session.cookie.sameSite`.
->
-> - **The OAuth flow has only been verified against a mock provider.** Before enabling it against a
->   real GitHub/GitLab/Bitbucket, it needs a human security review and verification against the real
->   provider's authorize/token endpoints, in addition to registering an OAuth application with that
->   provider (see [below](#oauth-guided-connect)).
+> - **The OAuth flow and the webhook integration have been verified only against simulated
+>   providers.** Check them against your real provider before you depend on them.
+> - **Anyone who may connect a repository can make the worker contact servers on your private
+>   network** while user-named Bitbucket Data Center servers are enabled (the default). Read
+>   [Bitbucket Data Center](#bitbucket-data-center-self-hosted) and decide.
+
+### Every git sync setting
+
+The tables below are the complete list. Each setting is an environment variable. "Read by" says
+which process uses it; where both read it, set the same value on both. A malformed value (a
+non-number where a number is expected, an unknown choice, a bad CIDR or URL) stops the process at
+startup with a configuration error that names the setting.
+
+#### Keys and storage
+
+| Variable | Read by | Default | Format, example | What it does, and what a mistake looks like |
+|---|---|---|---|---|
+| `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY` | api, git-worker | none | base64 of 32 bytes: `openssl rand -base64 32` | Encrypts stored access tokens, refresh tokens and webhook secrets (AES-256-GCM). **Required by the API even if nobody uses git sync**: without it the API does not start (`git.credentialEncryptionKey: must not be empty`). The worker must have the identical value. The worker does not check it at startup: with an empty or different key, every operation that needs a token fails (the import or pull fails, the worker log shows a decryption error). Never change it on a live instance: stored tokens can not be read with a new key, and every repository has to be connected again |
+| `ASCIIDOCOLLAB_STORAGE_PATH` | api, collab, git-worker | `./storage` | directory: `/data/storage` | Project files and each project's git working tree. All three processes must see the same directory |
+| `ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT` | git-worker | `./storage-git-conflicts` (Docker image: `/data/git/conflicts`) | directory: `/data/git/conflicts` | Conflicting versions captured by a pull or switch, and the undo snapshot of the last pull. Must be **outside** `ASCIIDOCOLLAB_STORAGE_PATH`'s project directories: inside one, a pull would commit it and an import would delete it. Nothing checks this at startup. Back it up with the database and the storage |
+| `ASCIIDOCOLLAB_DATABASE_URL` | api, collab, git-worker | none | `postgresql://user:pass@host:5432/db` | The shared database. A worker whose password is refused exits at startup |
+| `TMPDIR` | git-worker | system temp | directory: `/data/git/tmp` | Scratch clones. The Docker image points it at the worker's volume, because its root file system is read-only |
+
+#### Which servers the worker may reach
+
+| Variable | Read by | Default | Format, example | What it does, and what a mistake looks like |
+|---|---|---|---|---|
+| `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` | git-worker (enforces), api | `github.com,gitlab.com,bitbucket.org` | comma-separated host names, exact match, no wildcards: `github.com,gitlab.com,bitbucket.org,gitlab.example.com` | The hosts a remote may be on. Setting it **replaces** the default, so keep the hosted providers you still want. A host must also resolve to a public address (see [Egress allowlist](#egress-allowlist)). A refused host shows in the connect, import and initialize dialogs as "This server is not allowed to reach `<host>`. Ask an administrator to add the host to the git egress allowlist." (code `remote_host_not_allowed`). The API reads it only to tell the dialogs whether Bitbucket Data Center can be used while user-named servers are disabled |
+| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS` | git-worker (enforces), api | `enabled` | `enabled` or `disabled` | Whether a Bitbucket Data Center connection may reach the server it names without that host being on the allowlist, private networks included. The API reads it to show Data Center as "turned off on this server" in the provider list. If the worker has `disabled` and the API `enabled`, users fill in the form and the worker then refuses with "An administrator has turned off connecting to Bitbucket Data Center servers by URL." (code `datacenter_servers_disabled`) |
+| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS` | git-worker | empty | comma-separated IPv4/IPv6 CIDRs: `10.20.0.0/16,fd00:1234::/32` | Networks a user-named Data Center server may never resolve into, on top of the built-in refusals. A refused server shows "The server's address is not one this service may reach" (code `remote_address_not_permitted`). A malformed entry stops the worker at startup |
+| `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH` | git-worker | empty (system trust store) | absolute path to a PEM file: `/run/git-ca/company-ca.pem` | Extra CA certificates git and git-lfs trust, and the worker's calls to a user-named Data Center server, for a server whose certificate comes from your own CA. Webhook calls to an allowlisted server (a self-managed GitLab, GitHub Enterprise) do not use it: for those, also set `NODE_EXTRA_CA_CERTS` to the same file. A path that can not be read stops the worker at startup (`ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH points at a file that cannot be read`). Without it, such a server fails as "The repository could not be reached" (code `repository_unreachable`). There is no setting that turns certificate checks off |
+| `ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS` | git-worker | empty | comma-separated host names: `127.0.0.1` | **Development only.** Allowlisted hosts that may resolve to loopback, so a git server on the developer's machine can stand in for a provider (`scripts/dev.sh` sets it). The worker refuses to start with it set when `NODE_ENV=production` |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | git-worker | unset | URL: `http://git-egress-proxy:3128` | A forward proxy for the worker's outbound traffic, the usual way to enforce the allowlist at the network layer ([`docker/git-worker-egress-policy.md`](docker/git-worker-egress-policy.md)). git uses them. Calls to a user-named Data Center server ignore them |
+| `NODE_USE_ENV_PROXY` | git-worker | unset | `1` | Makes the worker's provider API calls (registering, checking and deleting webhooks) use the proxy variables above. Node ignores `HTTPS_PROXY` without it, so behind a proxy without this, webhooks are never registered (the repository settings say "The provider could not be reached to register a webhook") and repositories keep polling |
+
+#### The channels between the API and the worker
+
+| Variable | Read by | Default | Format, example | What it does, and what a mistake looks like |
+|---|---|---|---|---|
+| `ASCIIDOCOLLAB_GIT_WORKER_URL` | api | `http://127.0.0.1:4010` | URL: `https://git-worker:4010` | Where the API reaches the worker's internal endpoint. If it is wrong, every git action in the browser says "The git service is unavailable. Try again shortly." (HTTP 502, code `git_worker_unavailable`). The API sends every short request to this one worker |
+| `ASCIIDOCOLLAB_GIT_WORKER_SECRET` | api | empty | random string: `openssl rand -base64 32` | Shared secret the API sends on that channel. Must equal the worker's `ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_SECRET`. A mismatch looks exactly like an unreachable worker (`git_worker_unavailable`); neither side logs it |
+| `ASCIIDOCOLLAB_GIT_WORKER_TIMEOUT_MS` | api | `30000` | milliseconds | How long the API waits for one short request. Connecting and the pull/push previews contact the remote inside it, so raise it for very slow remotes. A timeout shows as `git_worker_unavailable` |
+| `ASCIIDOCOLLAB_GIT_WORKER_TLS_CERT` / `_KEY` / `_CA` | api | empty | PEM file paths: `/run/pki/api.crt`, `/run/pki/api.key`, `/run/pki/ca.crt` | The API's client certificate for that channel, and the CA it checks the worker against. All empty means plain HTTP, for loopback only |
+| `ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_HOST` | git-worker | `127.0.0.1` | address: `0.0.0.0` | Where the worker's internal endpoint listens. Leave it on loopback unless the API runs elsewhere; then set the secret and mTLS too |
+| `ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_PORT` | git-worker | `4010` | port | Port of that endpoint |
+| `ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_SECRET` | git-worker | empty | random string | Secret required on every request; empty disables the check (loopback development only). Requests without it get `401` |
+| `ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_TLS_CERT` / `_KEY` / `_CLIENT_CA` | git-worker | empty | PEM file paths: `/run/pki/git-worker.crt`, `/run/pki/git-worker.key`, `/run/pki/ca.crt` | The worker's server certificate and the CA client certificates must come from. All empty means plain HTTP |
+| `ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_URL` | git-worker | `http://127.0.0.1:4001` | URL: `https://api:4001` | The API's internal server (the one bound by `ASCIIDOCOLLAB_COLLAB_INTERNAL_HOST`/`_PORT`), asked to renew a guided connection's access token before it runs out (`POST /internal/git/credential-renewal`). That server has no secret: loopback or mTLS decides who may call it. If it is wrong, tokens are not renewed: once one has expired, pulls and pushes fail with "The repository could not be reached" and the worker logs `could not ask the API to renew a git access token`. Nothing is lost; it works again once the URL is fixed |
+| `ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_TLS_CERT` / `_KEY` / `_CA` | git-worker | empty | PEM file paths | The worker's client certificate for the API's internal server. Required when that server uses mTLS, as in the Docker stack |
+| `ASCIIDOCOLLAB_COLLAB_EDIT_URL`, `ASCIIDOCOLLAB_COLLAB_EDIT_SECRET`, `ASCIIDOCOLLAB_COLLAB_EDIT_TLS_CERT` / `_KEY` / `_CA` | api, git-worker | `http://127.0.0.1:4003`, empty | as in [Internal API ↔ collab channel](#internal-api--collab-channel) | The worker reads open documents' live text before a commit, and hands pulled changes to open documents, through collab's internal edit endpoint. Same values as the API's |
+
+#### The worker's queue and identity
+
+| Variable | Read by | Default | Format, example | What it does, and what a mistake looks like |
+|---|---|---|---|---|
+| `ASCIIDOCOLLAB_GIT_WORKER_ID` | git-worker | `git-worker` | 1 to 64 letters, digits, `.`, `_`, `-`: `git-worker-2` | This worker's identity. Give every worker that runs at the same time its own, and keep it across restarts. A second process with an identity that is in use exits at startup with `Another git worker is running as "<id>" (ASCIIDOCOLLAB_GIT_WORKER_ID)`. See [Several git workers](#several-git-workers) |
+| `ASCIIDOCOLLAB_GIT_WORKER_MAX_CONCURRENT_OPERATIONS` | git-worker | `4` | positive integer | How many queued operations one worker runs at the same time, each for a different project. See [Concurrent operations](#concurrent-operations) |
+| `ASCIIDOCOLLAB_GIT_WORKER_POLL_INTERVAL_MS` | git-worker | `2000` | milliseconds | How long the worker sleeps when the queue is empty. Higher values delay the start of queued operations |
+| `ASCIIDOCOLLAB_GIT_WORKER_HEARTBEAT_INTERVAL_MS` | git-worker | `15000` | milliseconds | How often a running operation, and the worker's identity, are renewed. Keep it well below the next one |
+| `ASCIIDOCOLLAB_GIT_WORKER_STALE_HEARTBEAT_AFTER_MS` | git-worker | `60000` | milliseconds | How long without a heartbeat before a worker counts as gone. A restarted worker may wait this long before it starts work, and `release-worker` refuses while the worker was seen within it |
+
+#### Limits
+
+| Variable | Read by | Default | Format, example | What it does, and what a mistake looks like |
+|---|---|---|---|---|
+| `ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB` | git-worker (the API accepts it but does not use it) | `500` | positive integer, megabytes | Largest repository an import or connect brings in. A bigger one fails with code `repository_too_large`; the import dialog says only "The import failed." |
+| `ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES` | git-worker (the API accepts it but does not use it) | `10485760` (10 MiB) | positive integer, bytes | Files at or above this size are committed as Git LFS objects |
+| `ASCIIDOCOLLAB_GIT_RATE_LIMIT_MAX` | api | `30` | integer | Requests per client address per window on each rate-limited git route (import, commit, push, pull, branches, remote branch lookup and similar). Each route counts separately. Over the limit: HTTP 429, code `RATE_LIMITED` |
+| `ASCIIDOCOLLAB_GIT_RATE_LIMIT_WINDOW` | api | `60000` | milliseconds | The window for the limit above |
+
+#### Background refresh and webhooks
+
+| Variable | Read by | Default | Format, example | What it does, and what a mistake looks like |
+|---|---|---|---|---|
+| `ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_ENABLED` | git-worker | `true` | `true` or `false` | Whether the worker fetches connected repositories in the background. `false`: "N to pull" only appears after someone presses "Check for updates" |
+| `ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_INTERVAL_MS` | git-worker | `10000` | milliseconds | Fetch interval for a repository somebody has open; also how often the worker looks for work to schedule |
+| `ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_IDLE_INTERVAL_MS` | git-worker | `300000` | milliseconds | Fetch interval for a repository nobody has open |
+| `ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_ACTIVE_WINDOW_MS` | git-worker | `60000` | milliseconds | How long after the last status read from an open tab a project still counts as open |
+| `ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_MAX_CONCURRENCY` | git-worker | `4` | positive integer | How many repositories one sweep queues at a time (database work only; the fetches themselves run under `..._MAX_CONCURRENT_OPERATIONS`) |
+| `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` | git-worker | empty (webhooks off) | `http(s)://` origin with an optional path, no credentials, query or fragment: `https://docs.example.com` | The address providers deliver push notifications to: `<base>/api/git/webhooks/<provider>/<id>`. Empty: every repository polls, and its settings say "Instant updates are not enabled on this server." If the provider can not reach the address, the hook is registered but no delivery arrives; the repository is still fetched every `..._SAFETY_NET_INTERVAL_MS` |
+| `ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_SAFETY_NET_INTERVAL_MS` | git-worker | `600000` | milliseconds | Fetch interval for a repository whose webhook is active, to catch a lost delivery |
+| `ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_REGISTRATION_RETRY_INTERVAL_MS` | git-worker | `3600000` | milliseconds | Wait before retrying a refused or failed registration. Rotating the credential retries at once |
+| `ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_VERIFY_INTERVAL_MS` | git-worker | `3600000` | milliseconds | How often an active webhook is checked to still exist on the provider |
+| `ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_PROVIDER_TIMEOUT_MS` | git-worker | `10000` | milliseconds | Timeout of one provider API call |
+| `ASCIIDOCOLLAB_GIT_WEBHOOK_GITHUB_API_URL` | git-worker | `https://api.github.com` | URL | GitHub's REST API for github.com remotes. Any other GitHub host uses `https://<host>/api/v3` |
+| `ASCIIDOCOLLAB_GIT_WEBHOOK_BITBUCKET_API_URL` | git-worker | `https://api.bitbucket.org/2.0` | URL | Bitbucket Cloud's REST API. GitLab and Data Center are called on the remote's own host |
+| `ASCIIDOCOLLAB_GIT_WEBHOOK_MAX_BODY_BYTES` | api | `2097152` (2 MiB) | positive integer, bytes | Largest delivery accepted; a bigger one gets `413` |
+| `ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_MAX` | api | `300` | positive integer | Deliveries per client address per window. Providers deliver from a few addresses, so keep it well above your busiest push rate. Over it: `429`, and the provider retries or drops the delivery |
+| `ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_WINDOW` | api | `60000` | milliseconds | The window for the limit above |
+
+#### Guided OAuth sign-in
+
+`<P>` is `GITHUB`, `GITLAB` or `BITBUCKET` (Bitbucket Cloud). Bitbucket Data Center has no guided
+sign-in: Atlassian documents its OAuth tokens for the REST API only, not for git over HTTPS, so a
+Data Center connection always uses an HTTP access token.
+
+| Variable | Read by | Default | Format, example | What it does, and what a mistake looks like |
+|---|---|---|---|---|
+| `ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY` | api | empty | base64 of 32 bytes: `openssl rand -base64 32` | Encrypts the `state` parameter of the sign-in. Required as soon as any `..._CLIENT_ID` is set: the API does not start otherwise (`ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY is required once any git.oauth.<provider>.clientId is configured`) |
+| `ASCIIDOCOLLAB_GIT_OAUTH_<P>_CLIENT_ID` | api | empty | the OAuth app's client id | Turns on "Connect with <provider>" for that provider. Empty hides the button; access tokens work either way. Asked for while it is empty: "Guided connect is not available for this provider." (code `oauth_not_configured`) |
+| `ASCIIDOCOLLAB_GIT_OAUTH_<P>_CLIENT_SECRET` | api | empty | the OAuth app's client secret | Used to exchange the code and to renew tokens. Never logged or sent to a browser. A wrong one fails the sign-in: the browser returns to the project settings with `?gitOAuth=failed`, and the API logs `git oauth token exchange failed` |
+| `ASCIIDOCOLLAB_GIT_OAUTH_<P>_REDIRECT_URI` | api | empty | `https://<your domain>/api/git/oauth/<github\|gitlab\|bitbucket>/callback` | Must equal the redirect URI registered with the provider, character for character, and use the host name the browser reaches the API under. A mismatch is refused by the provider before the user returns, or fails the sign-in (`?gitOAuth=failed`, or `/dashboard?gitOAuthError=1` when the return reaches another browser or host; the API logs `git oauth callback rejected` with `reason: browser_mismatch`) |
+| `ASCIIDOCOLLAB_GIT_OAUTH_<P>_SCOPES` | api | GitHub `repo`; GitLab `read_repository write_repository api`; Bitbucket `repository repository:write webhook` | space-separated scopes | The permissions asked for. Setting it **replaces** the whole default. See the scope table under [OAuth (guided connect)](#oauth-guided-connect) |
+| `ASCIIDOCOLLAB_GIT_OAUTH_<P>_AUTHORIZE_URL` | api | GitHub `https://github.com/login/oauth/authorize`; GitLab `https://gitlab.com/oauth/authorize`; Bitbucket `https://bitbucket.org/site/oauth2/authorize` | URL | Where the browser is sent to sign in. Point it at a self-managed GitLab (`https://gitlab.example.com/oauth/authorize`) to sign in there instead of gitlab.com |
+| `ASCIIDOCOLLAB_GIT_OAUTH_<P>_TOKEN_URL` | api | GitHub `https://github.com/login/oauth/access_token`; GitLab `https://gitlab.com/oauth/token`; Bitbucket `https://bitbucket.org/site/oauth2/access_token` | URL | Where the API exchanges the code and renews tokens. The **API** calls it, not the worker, so the API needs outbound HTTPS to it |
 
 ### Egress allowlist
 
-| Variable                                  | Purpose                                                                                              |
-|--------------------------------------------|--------------------------------------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`  | Comma-separated hostnames git-worker's outbound git operations may reach (default `github.com,gitlab.com,bitbucket.org`) |
+The worker refuses to contact a remote unless all of these hold:
 
-Deny-by-default: a remote whose host is not on this list is rejected before any network attempt is
-made. This is enforced at the application layer (`apps/git-worker` resolves and checks the remote's
-host, and separately rejects private/link-local addresses and cross-host redirects) **and** must
-additionally be enforced at the network layer by whoever deploys the stack — a compromised worker
-process must not be able to reach an arbitrary host just because the application-layer check can be
-bypassed from inside the container. See
-[`docker/git-worker-egress-policy.md`](docker/git-worker-egress-policy.md) for ready-made
-docker-compose and Kubernetes fragments; keep both layers' allowlists identical.
+1. The remote is `https://`. A plain `http://` remote is refused before anything is sent ("Use an
+   https:// address", code `remote_requires_https`), except on the machine itself during
+   development.
+2. Its host is on `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` (exact, case-insensitive match).
+3. Every address the host resolves to is public. Private (`10/8`, `172.16/12`, `192.168/16`,
+   `100.64/10`, `fc00::/7`), loopback, link-local and cloud metadata addresses are refused, even
+   for an allowlisted host. This stops a DNS answer from turning an allowed name into a path to
+   your internal network.
 
-A remote is contacted over `https://` only: every operation sends the connection's token. The one
-exception is a server on the machine itself (`localhost`, `127.0.0.1`, `[::1]`) for development, which
-the worker also refuses unless `ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS` names it. The worker does
-not start with that setting when `NODE_ENV=production`.
+Refusals 2 and 3 both reach the user as `remote_host_not_allowed`: "This server is not allowed to
+reach `<host>`. Ask an administrator to add the host to the git egress allowlist." The message is
+the same when the host *is* on the list but resolves to a private address. A host that does not
+resolve at all is "The repository could not be reached" (`repository_unreachable`).
 
-#### Bitbucket Data Center (self-hosted)
+Redirects to another host are never followed. Enforce the same list at the network layer as well,
+so a compromised worker can not bypass the check:
+[`docker/git-worker-egress-policy.md`](docker/git-worker-egress-policy.md) has docker-compose and
+Kubernetes fragments.
 
-A Data Center server has no fixed host, so each connection names its own. The connect, import and
-initialize forms ask for the **Data Center server URL** (`https://host[:port][/context]`, pre-filled
-from a pasted `/scm/` clone URL). The repository URL must be an `/scm/PROJECT/repo.git` URL under
-that server, for example server `https://bitbucket.example.com:7990/bitbucket` with repository
-`https://bitbucket.example.com:7990/bitbucket/scm/PROJECT/repo.git`. The server URL is stored with
-the credential, shown read-only when the token is rotated, and recorded in the audit log on
-connect, import, initialize and rotation.
+#### Self-hosted GitLab or GitHub Enterprise Server
 
-| Variable | Purpose |
-|---|---|
-| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS` | `enabled` (default) or `disabled`. Set it to the same value on `apps/git-worker` and `apps/api`: the worker enforces it, and the API reads it (with `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`) to tell the connect, initialize and import dialogs, through `GET /api/git/providers`, that Data Center is turned off before anything is typed. When enabled, the server a Data Center connection names is reached without being on `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`, and may be on a private network. When disabled, the allowlist and public-address rule apply as before, and a server off the list is refused with `datacenter_servers_disabled` |
-| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS` | Comma-separated IPv4/IPv6 CIDRs (`10.20.0.0/16,fd00:ec2::254/128`) a user-named server may never resolve into, on top of the built-in refusals. Empty by default. Set on `apps/git-worker`; a malformed entry stops the worker at startup |
+Choose **GitLab** or **GitHub** in the dialog and paste the repository's HTTPS clone URL. Then:
 
-When enabled, the worker contains each such connection:
+```sh
+# on the git-worker (and the API, to keep them equal)
+ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS=github.com,gitlab.com,bitbucket.org,gitlab.example.com
+# if gitlab.example.com has a certificate from your own CA (the second line is for webhooks)
+ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH=/run/git-ca/company-ca.pem
+NODE_EXTRA_CA_CERTS=/run/git-ca/company-ca.pem
+```
+
+- **The server must have a public address.** A GitLab or GitHub Enterprise server that resolves
+  only to a private address (`gitlab.internal` → `10.0.0.5`) can not be used, whatever the
+  allowlist says: rule 3 above refuses it, and there is no setting that lifts that rule in
+  production. `ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS` exempts loopback only, and only outside
+  production. Only Bitbucket Data Center may be reached on a private network (next section).
+- **Webhooks** call the remote's own host: GitLab at `/api/v4` (so GitLab must be served at the
+  root of its host, not under a sub-path), GitHub Enterprise at `/api/v3`. The server must be able
+  to reach `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL`.
+- **Guided OAuth** works against one server per provider: setting
+  `ASCIIDOCOLLAB_GIT_OAUTH_GITLAB_AUTHORIZE_URL` and `..._TOKEN_URL` to your GitLab replaces
+  gitlab.com for guided sign-in. Access tokens work for both either way.
+- GitHub Enterprise Server is not a separate provider and has not been tested against a real
+  server. git authenticates with the token exactly as on github.com.
+
+### Bitbucket Data Center (self-hosted)
+
+A Data Center server has no fixed host, so each connection names its own: the server is read from
+the repository's clone URL, everything before `/scm/`. The repository URL must be an
+`/scm/PROJECT/repo.git` URL, for example
+`https://bitbucket.example.com:7990/bitbucket/scm/PROJECT/repo.git` (server
+`https://bitbucket.example.com:7990/bitbucket`). The server URL is stored with the credential and
+recorded in the audit log on connect, import, initialize and credential rotation.
+
+There are two ways to let users reach Data Center servers.
+
+**User-named servers (the default, `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=enabled`).** No
+allowlist entry is needed, and the server may be on a private network:
+
+```sh
+# Nothing to set for https://bitbucket.example.com:7990 at 10.0.0.5.
+# Fence off networks users must never reach through this, for example:
+ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS=10.0.20.0/24,10.0.30.0/24
+```
+
+The worker contains each such connection:
 
 - It applies to provider `bitbucket-datacenter` only, to the exact host and port of the stored server
   URL, and to operations on that connection only.
@@ -253,8 +380,9 @@ When enabled, the worker contains each such connection:
   IPv4 embedded in IPv6. So are the deny CIDRs, and the cloud host-service addresses that sit in
   ranges otherwise allowed: AWS `fd00:ec2::254` (IPv6 metadata) and `fd00:ec2::253` (IPv6 DNS), GCP
   `fd20:ce::254`, Oracle Cloud `fd00:c1::a9fe:a9fe`, Azure's WireServer `168.63.129.16` and Alibaba
-  Cloud `100.100.100.200`. Private (RFC 1918, `100.64.0.0/10`, `fc00::/7`) and
-  public addresses are allowed.
+  Cloud `100.100.100.200`. Private (RFC 1918, `100.64.0.0/10`, `fc00::/7`) and public addresses are
+  allowed. A refused address: "The server's address is not one this service may reach"
+  (`remote_address_not_permitted`).
 - The vetted address is pinned for the operation, so a later DNS answer cannot redirect it: git
   through `http.curloptResolve` and a loopback CONNECT proxy inside the worker (`http.proxy`), which
   tunnels only to the admitted server and only to its vetted address; the probe and webhook calls
@@ -267,8 +395,8 @@ When enabled, the worker contains each such connection:
 - HTTPS only, no redirects, certificate verification always on.
 - Before any token is sent, the worker asks the server's unauthenticated
   `/rest/api/1.0/application-properties` and requires a Bitbucket answer. Otherwise the connection
-  fails with `not_bitbucket_datacenter_server`; the server's answer is never shown. An address
-  refusal reports `remote_address_not_permitted`.
+  fails with "The server at that address didn't identify itself as Bitbucket Data Center."
+  (`not_bitbucket_datacenter_server`); the server's answer is never shown.
 
 > **Residual risk.** With the switch enabled, anyone who may connect a repository can make the
 > worker open HTTPS connections to any internal host and port outside the deny list. The probe goes
@@ -276,69 +404,59 @@ When enabled, the worker contains each such connection:
 > and whether it looks like Bitbucket. The probe recognises Bitbucket by the shape of its answer; it
 > cannot tell a real server from an impostor that copies it, though an impostor only receives the
 > token its own user typed. A user-named Data Center server is reached through the worker's own
-> pinning proxy and gateway, never through a deployment forward proxy (`HTTPS_PROXY` is ignored for it); the
-> network-layer policy must therefore let the worker reach that server directly. Only the
-> cloud host-service addresses listed above are refused by exact address; a provider that adds another one inside a private range is reachable until you
-> add it to the deny list. Keep the network-layer policy
-> ([`docker/git-worker-egress-policy.md`](docker/git-worker-egress-policy.md)) as the outer bound,
-> list sensitive internal ranges in `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS`, or set
-> `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled` and allowlist your servers:
->
-> ```sh
-> ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS=github.com,gitlab.com,bitbucket.org,bitbucket.example.com
-> ```
+> pinning proxy and gateway, never through a deployment forward proxy (`HTTPS_PROXY` is ignored for
+> it); the network-layer policy must therefore let the worker reach that server directly. Only the
+> cloud host-service addresses listed above are refused by exact address; a provider that adds
+> another one inside a private range is reachable until you add it to the deny list. Keep the
+> network-layer policy ([`docker/git-worker-egress-policy.md`](docker/git-worker-egress-policy.md))
+> as the outer bound, list sensitive internal ranges in
+> `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS`, or switch user-named servers off.
 
-Credentials are Data Center **HTTP access tokens**. A *personal* token authenticates as its owner, so
-the connect/import/initialize forms ask for that account's username (sent as the git username); a
-*project* or *repository* token needs no username (git sends `x-token-auth`). Bitbucket Cloud
-(`bitbucket.org`) never needs a username: API tokens and access tokens all authenticate as
-`x-token-auth` for git, and as `Authorization: Bearer` for the REST API. App passwords are not
-supported.
+**Approved servers only (`ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled`).** Set it on the
+worker **and** the API, and allowlist each server:
+
+```sh
+ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled
+ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS=github.com,gitlab.com,bitbucket.org,bitbucket.example.com
+```
+
+The ordinary allowlist rules then apply, so the server must resolve to a **public** address. No
+probe is made. A server that is not on the list is refused with "An administrator has turned off
+connecting to Bitbucket Data Center servers by URL. Ask them to allow this server."
+(`datacenter_servers_disabled`). The provider list in the dialogs says "This server reaches only
+the Bitbucket Data Center servers an administrator has approved." while the allowlist names a host
+other than the hosted providers', and "turned off on this server" when it names none. A Data
+Center server on a private network can only be used with the switch enabled.
+
+**Tokens.** Data Center connections use **HTTP access tokens**. A *personal* token authenticates as
+its owner, so the forms ask for that account's username (sent as the git username); a *project* or
+*repository* token needs no username (git sends `x-token-auth`). Bitbucket Cloud (`bitbucket.org`)
+never needs a username: API tokens and access tokens all authenticate as `x-token-auth` for git, and
+as `Authorization: Bearer` for the REST API. App passwords are not supported.
 
 ### TLS trust
 
-| Variable                            | Purpose |
-|-------------------------------------|---------|
-| `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH`  | Absolute path (inside the git-worker container) to a PEM bundle of extra CA certificates git trusts — for a Data Center or other self-hosted server whose certificate is issued by a private CA. Empty (the default) uses the system trust store. Set on `apps/git-worker`; the worker refuses to start if the file is not readable |
-
 Certificate verification is always on: the worker pins `http.sslVerify=true` in git's command-line
-config and strips `GIT_SSL_NO_VERIFY` from git's environment, and there is deliberately **no** setting
-that disables it. A remote presenting an untrusted certificate fails as `repository_unreachable`;
-trust its CA through the bundle above instead.
+config and strips `GIT_SSL_NO_VERIFY` from git's environment, and there is deliberately **no**
+setting that disables it. A remote presenting an untrusted certificate fails as
+`repository_unreachable`; trust its CA with `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH` instead. In the
+Docker stack, put the PEM file in `docker/git-ca/` and set `/run/git-ca/<file>`.
 
 ### Credential encryption
 
-| Variable                                       | Purpose                                                                                    |
-|--------------------------------------------------|-----------------------------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY`  | Base64, 32-byte AES-256-GCM key encrypting stored git credential tokens (`openssl rand -base64 32`) |
-
-A dedicated key, separate from the session encryption key, so a leak of one does not expose the
-other. Personal access tokens and OAuth tokens are stored encrypted at rest and decrypted only at the
-moment a git operation needs them; the plaintext token is handed to the real `git` CLI out-of-band via
-`GIT_ASKPASS`/environment — never as a command-line argument, never embedded in a remote URL, and
-never written into `.git/config` or a log line. `apps/git-worker` needs the identical key
-(`ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY` on that app) to decrypt what this one encrypts.
-
-### Rate limiting
-
-| Variable                             | Purpose                                                        |
-|----------------------------------------|--------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_GIT_RATE_LIMIT_MAX`   | Maximum git operation requests per project per window (default 30) |
-| `ASCIIDOCOLLAB_GIT_RATE_LIMIT_WINDOW`| Window length in milliseconds (default 60000)                      |
-
-Applied per project on the mutating/expensive git routes (import, commit, push, pull, branch
-operations, and similar). Exceeding it returns `429` with `{ "code": "RATE_LIMITED" }`.
+`ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY` is a dedicated key, separate from the session
+encryption key, so a leak of one does not expose the other. Access tokens and OAuth tokens are stored
+encrypted and decrypted only inside the worker, at the moment an operation needs them. The worker
+hands the token to `git` through `GIT_ASKPASS`: never as a command-line argument, never in a remote
+URL, never in `.git/config` or a log line. The API needs the key too: it encrypts what users enter,
+and it checks webhook deliveries against secrets stored with it. `generate-secrets.sh` never rotates
+it.
 
 ### Repository size and Git LFS
 
-| Variable                                  | Purpose                                                                                    |
-|----------------------------------------------|-------------------------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB`      | Maximum repository size in megabytes permitted for import/connect (default 500)           |
-| `ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES`   | File size in bytes at or above which a tracked file is handled as a Git LFS object rather than stored inline (default 10485760 — 10 MiB) |
-
-An import or clone whose repository exceeds `maxRepoSizeMB` fails gracefully with a
-`repository_too_large` error rather than exhausting worker memory or disk. A staged file at or over
-`lfsThresholdBytes` is tracked as a Git LFS pointer instead of being committed inline.
+An import or connect whose repository is larger than `ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB` fails with
+`repository_too_large` instead of filling the worker's disk or memory. A staged file at or over
+`ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES` is committed as a Git LFS object.
 
 Connecting a project to a remote that tracks files with LFS (its `.gitattributes` declares
 `filter=lfs`) installs the LFS filter in the project's repository and downloads the objects the
@@ -359,80 +477,91 @@ toolbar and the repository settings show "Repository needs to be re-attached" wi
 button (editors and owners). Re-attaching uses the stored credential, tracks the branch the project
 was on, and leaves every project file as it is.
 
-### The internal RPC channel to the git worker
+### The internal channel to the git worker
 
-| Variable                             | Purpose                                                                                          |
-|----------------------------------------|-------------------------------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_GIT_WORKER_URL`       | Base URL of `apps/git-worker`'s internal RPC endpoint (default `http://127.0.0.1:4010`)          |
-| `ASCIIDOCOLLAB_GIT_WORKER_SECRET`    | Shared secret sent on that channel; must match the worker's `ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_SECRET` |
-| `ASCIIDOCOLLAB_GIT_WORKER_TLS_CERT` / `_KEY` / `_CA` | Client mTLS material for that channel; all empty disables mTLS (loopback HTTP)   |
-
-The API reaches the worker over this channel for short synchronous operations (status, stage,
-unstage, commit, connect, branches, history, diff, blame, conflict resolution, pull/push previews).
-It is authenticated with the shared secret above and never logged; secure it the same way as the
-api↔collab internal channel once the two run on separate hosts — see
-[`apps/git-worker/README.md`](apps/git-worker/README.md).
+The API reaches the worker for short operations (status, stage, unstage, commit, connect, branches,
+history, diff, blame, conflict resolution, pull/push previews). On one host with the defaults, both
+sides use loopback and need nothing. Once they run on separate hosts or containers, set
+`ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_HOST`, the shared secret on both sides and mTLS, as the Docker
+stack does. Whatever goes wrong on this channel (worker down, wrong URL, wrong secret, certificate
+refused, timeout) reaches users as "The git service is unavailable. Try again shortly."
 
 ### Concurrent operations
 
 Imports, pulls, pushes, branch switches and background fetches are queued, and the git worker runs
 several of them side by side, so one project's large import does not hold up everybody else's pull.
-A single project never has more than one active operation, whatever this is set to.
-
-| Variable                                             | Purpose                                                                           |
-|------------------------------------------------------|-----------------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_GIT_WORKER_MAX_CONCURRENT_OPERATIONS` | How many queued operations one worker process runs at the same time (default 4)   |
-
-Raise it when many projects wait for each other and the worker has CPU, disk and network to spare;
-lower it on a small host. On shutdown the worker claims nothing more and waits for the operations it is
-running.
+A single project never has more than one active operation, whatever
+`ASCIIDOCOLLAB_GIT_WORKER_MAX_CONCURRENT_OPERATIONS` is set to. Raise it when many projects wait for
+each other and the worker has CPU, disk and network to spare; lower it on a small host. On shutdown
+the worker claims nothing more and waits for the operations it is running (the Docker stack gives it
+60 seconds).
 
 ### Several git workers
 
-More git workers can run side by side, against one database and one storage. Give each its own
-identity; a single worker needs none.
+One worker is enough for most installs, and it needs no identity setting. More workers can run side
+by side against one database and one storage, each with its own `ASCIIDOCOLLAB_GIT_WORKER_ID`.
+The API sends every short request to the single worker at `ASCIIDOCOLLAB_GIT_WORKER_URL`; the
+others only take queued operations.
 
-| Variable                      | Purpose                                                                                  |
-|-------------------------------|------------------------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_GIT_WORKER_ID` | This worker's identity (default `git-worker`): letters, digits, `.`, `_` or `-`, at most 64 |
+**Why identities exist.** A running operation is only ever resumed by the identity that started it,
+and a project a worker holds for a short action (a commit, a stage, a discard) is only ever taken
+back by that identity. Another worker, or the API, that finds either without a heartbeat can not
+tell a crashed worker from a suspended one (a paused container, a machine asleep), and a suspended
+worker that resumes would write over whatever happened since. Until the worker is back, git actions
+on that project are refused as busy (`409 git_operation_in_progress`; the browser says another git
+operation is still running).
 
-A running operation is only ever resumed by the worker identity that started it, and a project a
-worker holds for a short action (a commit, a stage, a discard) is only ever taken back by that identity.
-Another worker, or the API, that finds either without a heartbeat can not tell a crashed worker from a
-suspended one (a paused container, a machine asleep), and a suspended worker that resumes would write
-over whatever happened since. Until the worker is back, git actions on that project answer "a git
-operation is in progress". So:
+**The lifecycle.**
 
-- **Keep an identity across restarts** of the same worker. A restarted worker picks up its own
-  unfinished operations.
-- **Never give two running processes, or two machines, the same identity.** A worker refuses to start,
-  and exits with an error, while another process still renews the identity. After a crash it waits up
-  to `ASCIIDOCOLLAB_GIT_WORKER_STALE_HEARTBEAT_AFTER_MS` (60 s) to be sure the old process is gone; after
-  a clean stop it starts at once.
-- **When you remove a worker for good**, the projects it was in the middle of stay locked until you
-  release it. First make sure it is stopped: its container removed, or its machine off. A paused or
-  unreachable worker is not stopped. Then, from wherever a worker runs:
+- **Start.** The worker records its identity in the database before it claims anything, and renews
+  it every `ASCIIDOCOLLAB_GIT_WORKER_HEARTBEAT_INTERVAL_MS`. If the identity was renewed recently
+  (the process crashed a moment ago, or another one runs), it logs `another process ran under this
+  identity until recently; waiting to see whether it still runs` and watches for up to
+  `ASCIIDOCOLLAB_GIT_WORKER_STALE_HEARTBEAT_AFTER_MS` (60 s). If the identity is still being
+  renewed, it exits with `Another git worker is running as "<id>"`. Otherwise it logs `running under
+  its identity` and resumes its own unfinished operations.
+- **Restart.** Keep the identity. A restarted worker picks up its own unfinished operations. After
+  a clean stop it starts at once; after a crash it may wait up to 60 s first.
+- **While it runs.** If a renewal finds the identity taken by another process, or released, the
+  worker logs `another process has taken over this identity, or it was released; stopping at once`
+  and exits.
+- **Clean stop.** The worker finishes or records what it was doing and removes its identity row.
+- **Removed for good (scaled down, machine gone).** Projects it was in the middle of stay locked
+  until you release the identity with `release-worker`.
 
-  ```bash
-  node dist/release-worker.js <worker id>                                   # lists what it holds, changes nothing
-  node dist/release-worker.js <worker id> --the-worker-is-stopped-for-good  # releases it
-  ```
+**Rules that follow.**
 
-  With Docker: `docker compose -f docker/docker-compose.prod.yml run --rm git-worker node
-  dist/release-worker.js <worker id>`. The command refuses while that identity was renewed within the
-  stale-heartbeat window. The next worker to look finishes the released operations, and the projects
-  the worker held are free at once.
+- One identity per process, and never the same identity on two processes or two machines at once.
+- Do not scale the worker with replicas (`docker compose --scale`, a Kubernetes Deployment with
+  `replicas > 1`): the copies share one identity, and every copy but one exits. Add a separate
+  service per worker instead, each with its own identity.
+- On Kubernetes, use a StatefulSet and set the identity from the pod name, which stays the same
+  across restarts. A Deployment gives each restarted pod a new name, so every restart leaves the old
+  identity's projects locked until you release it.
+
+**Releasing a worker that will not come back.** First make sure it is stopped: its container
+removed, or its machine off. A paused or unreachable worker is not stopped. Then, from wherever a
+worker could run (the command reads the same database settings):
+
+```bash
+node dist/release-worker.js <worker id>                                   # lists what it holds, changes nothing
+node dist/release-worker.js <worker id> --the-worker-is-stopped-for-good  # releases it
+```
+
+With Docker: `docker compose -f docker/docker-compose.prod.yml run --rm git-worker node
+dist/release-worker.js <worker id> --the-worker-is-stopped-for-good`.
+
+The command logs what the identity holds (running operations and project leases). Without the flag
+it changes nothing and exits with `1`. With the flag it refuses, changes nothing and exits with `1`
+while the identity was renewed within `ASCIIDOCOLLAB_GIT_WORKER_STALE_HEARTBEAT_AFTER_MS` ("Refused:
+worker ... still runs"); stop the worker, wait that long, and run it again. A wrong command line or
+an identity that is not valid exits with `2`. On success it exits with `0`: the next worker to look
+resumes the released operations, and the projects the worker held are free at once.
 
 ### Background remote refresh
 
 The git worker fetches each connected repository in the background so the editor can show "N to
 pull" without anyone pressing "Check for updates".
-
-| Variable                                                       | Purpose                                                                 |
-|----------------------------------------------------------------|-------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_INTERVAL_MS`      | Fetch interval for a repository somebody has open (default 10000)       |
-| `ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_IDLE_INTERVAL_MS` | Fetch interval for a repository nobody has open (default 300000)        |
-| `ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_ACTIVE_WINDOW_MS` | How long a project counts as open after its last status read (default 60000) |
 
 The interval is **per repository, never per viewer**: the worker reads the repository's last fetch
 from the operation history before queuing another, so ten members with the project open still cause
@@ -442,48 +571,33 @@ tab, and not while the tab is hidden. At the 10 s default an open repository cos
 an hour against the provider — well inside GitHub's, GitLab's and Bitbucket's limits for one token,
 but raise the interval if many repositories share one token. A repository with an active provider
 webhook skips both intervals and is fetched only when a push arrives, plus a safety-net fetch every
-10 minutes (see [Live updates by provider webhook](#live-updates-by-provider-webhook)). Open-project tracking lives in the
-worker process that serves the RPC channel; with several workers, the others fall back to the idle
-interval.
+10 minutes. Open-project tracking lives in the worker that serves the internal channel; other
+workers treat every repository as idle.
 
 ### Live updates by provider webhook
 
 Polling is the fallback. Where the provider allows it, the git worker registers a **push webhook** on
 the repository, and the provider tells the API about each push within seconds. The repository is then
-fetched on the next scheduler sweep (at most 10 s later), and background polling for it drops to a
-safety-net interval. Webhooks are **off** until the worker knows the public address that reaches the
-API.
-
-| Variable (on `apps/git-worker`) | Purpose |
-|---|---|
-| `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` | Public origin the provider can reach the API at, e.g. `https://docs.example.com` (no query, fragment or credentials). Deliveries go to `<base>/api/git/webhooks/<provider>/<id>`. Empty (the default) disables webhooks: every repository polls |
-| `ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_SAFETY_NET_INTERVAL_MS` | Fetch interval for a repository whose webhook is active, open or not (default 600000). It catches a missed or disabled delivery |
-| `ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_REGISTRATION_RETRY_INTERVAL_MS` | How long to wait before retrying a refused or failed registration (default 3600000). Rotating the credential retries at once |
-| `ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_VERIFY_INTERVAL_MS` | How often an active webhook is checked to still exist on the provider (default 3600000). A hook someone deleted there is marked `hook_missing` and registered again on the next sweep |
-| `ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_PROVIDER_TIMEOUT_MS` | Timeout for one provider API call (default 10000) |
-| `ASCIIDOCOLLAB_GIT_WEBHOOK_GITHUB_API_URL` | GitHub's REST API root (default `https://api.github.com`). A GitHub Enterprise Server remote uses `https://<its host>/api/v3` automatically |
-| `ASCIIDOCOLLAB_GIT_WEBHOOK_BITBUCKET_API_URL` | Bitbucket Cloud's REST API root (default `https://api.bitbucket.org/2.0`). GitLab and Bitbucket Data Center serve the API on the remote's own host |
-
-| Variable (on `apps/api`) | Purpose |
-|---|---|
-| `ASCIIDOCOLLAB_GIT_WEBHOOK_MAX_BODY_BYTES` | Largest delivery body accepted (default 2097152); a bigger one gets `413` |
-| `ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_MAX` / `..._WINDOW` | Deliveries per client IP per window (defaults 300 per 60000 ms). Providers deliver from a few addresses, so keep this well above your busiest push rate |
+fetched on the next scheduler sweep (at most 10 s later), and background polling for it drops to the
+safety-net interval. Webhooks are **off** until `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` is set on
+the worker.
 
 What it needs:
 
-- **The API's `/api/git/webhooks/` path reachable from the internet** (or from your self-hosted
-  provider), over HTTPS. The endpoint takes no session; each delivery is checked against a random
-  per-repository secret, stored encrypted with `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY`, which
-  is why the API needs that key as well as the worker. Behind a reverse proxy, set
-  `ASCIIDOCOLLAB_API_TRUST_PROXY` so the rate limit keys on the real client address.
-- **The provider API hosts on the worker's network allowlist**: `api.github.com` and
-  `api.bitbucket.org` are hosts the worker did not need before. GitLab and Data Center use the
-  remote's host, which is already allowed. See
+- **The API's `/api/git/webhooks/` path reachable from the provider**, over HTTPS. The endpoint takes
+  no session; each delivery is checked against a random per-repository secret, stored encrypted with
+  `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY`. Every refused delivery gets the same `401`. Behind
+  a reverse proxy, set `ASCIIDOCOLLAB_API_TRUST_PROXY` so the rate limit keys on the real client
+  address.
+- **The provider API hosts reachable at the network layer**: `api.github.com` and
+  `api.bitbucket.org` are hosts git itself never contacts. GitLab, GitHub Enterprise and Data
+  Center use the remote's host. Do not add the API hosts to `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`.
+  Behind a forward proxy, set `NODE_USE_ENV_PROXY=1` on the worker. See
   [`docker/git-worker-egress-policy.md`](docker/git-worker-egress-policy.md).
 - **A token allowed to manage webhooks.** Without the permission, registration is refused, the
   repository keeps polling, and the repository settings say why:
-  - GitHub: admin rights on the repository, plus a classic token or OAuth token with `repo` (or the narrower `admin:repo_hook`) or a
-    fine-grained token with "Webhooks" read and write.
+  - GitHub: admin rights on the repository, plus a classic token or OAuth token with `repo` (or the
+    narrower `admin:repo_hook`) or a fine-grained token with "Webhooks" read and write.
   - GitLab: the Maintainer or Owner role, plus a token with the `api` scope.
   - Bitbucket Cloud: a repository or workspace access token with the webhook permission, or an
     API token (tied to an Atlassian account) with the `read:webhook:bitbucket`,
@@ -491,11 +605,23 @@ What it needs:
     `Bearer`, which Atlassian documents as not needing the account email.
   - Bitbucket Data Center: an HTTP access token with repository admin permission.
 
-  Guided OAuth connect asks for webhook management by default (see the `..._SCOPES` row below), so
-  an OAuth connection gets live updates as long as the signed-in account has the role above. A
-  repository connected through OAuth before the scope was added, or one whose user declined it,
-  holds a token that cannot register a webhook: it keeps polling, and the repository settings
-  suggest disconnecting and reconnecting with the provider's sign-in to grant the permission.
+  Guided OAuth asks for webhook management by default (see the scope table below), so an OAuth
+  connection gets live updates as long as the signed-in account has the role above. A repository
+  connected through OAuth before the scope was added, or one whose user declined it, holds a token
+  that cannot register a webhook: it keeps polling, and the repository settings suggest
+  disconnecting and reconnecting with the provider's sign-in to grant the permission.
+
+What the repository settings show while a repository polls:
+
+| Shown | Cause |
+|---|---|
+| Instant updates are not enabled on this server. | `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` is empty |
+| The provider refused to register a webhook with this token. | The token or the account lacks the permission listed above |
+| The provider rejected the webhook registration. | The provider refused for another reason, for example a callback address it will not deliver to |
+| The provider could not be reached to register a webhook; it will be retried. | No route to the provider API: network policy, or a proxy without `NODE_USE_ENV_PROXY=1` |
+| This server is not allowed to reach the provider's API. | The API host resolved to a private or otherwise refused address |
+| Instant updates are not available for this remote. | The remote URL has a shape the provider's hook API can not be derived from |
+| The repository has too many webhooks to check for an existing one, so none was added. | Remove unused hooks on the provider |
 
 Registration is single-flight per repository across worker processes (a short claim on the
 webhook row), and before creating a hook the worker lists the repository's hooks and adopts one
@@ -504,19 +630,24 @@ the provider call and saving its id never leaves a second hook behind. Deleting 
 its hook too: the API records the hook for removal before the project is deleted (deletion never
 waits on the provider), and the worker deletes it on its next sweep, retrying with back-off.
 
-The webhook integration has been verified only against simulated providers, not a real GitHub,
-GitLab or Bitbucket.
-
 ### OAuth (guided connect)
 
-| Variable                                                  | Purpose                                                                                    |
-|--------------------------------------------------------------|-------------------------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY`            | Base64, 32-byte AES-256-GCM key encrypting the OAuth `state` parameter. Empty unless at least one provider below is configured — **required** the moment any is (the API refuses to start otherwise) |
-| `ASCIIDOCOLLAB_GIT_OAUTH_<GITHUB\|GITLAB\|BITBUCKET>_CLIENT_ID` | The provider's OAuth app client id (`BITBUCKET` is Bitbucket Cloud). Empty (the default) means guided connect is unavailable for that provider — manual personal-access-token connect keeps working regardless. Bitbucket Data Center has no guided connect: Atlassian documents its OAuth tokens for the REST API only, not for git over HTTPS, so Data Center connects with an HTTP access token |
-| `..._CLIENT_SECRET`                                       | The OAuth app's client secret. Never logged, never returned to a client                    |
-| `..._REDIRECT_URI`                                        | The exact redirect URI registered with the provider's OAuth app                            |
-| `..._SCOPES`                                              | Space-separated OAuth scopes requested. Defaults: `repo` for GitHub; `read_repository write_repository api` for GitLab; `repository repository:write webhook` for Bitbucket. See the scope table below |
-| `..._AUTHORIZE_URL` / `..._TOKEN_URL`                     | The provider's authorize/token endpoints. Default to the real provider (e.g. `https://github.com/login/oauth/authorize` / `.../access_token`) — override for a self-hosted GitLab/Bitbucket instance |
+To turn on "Connect with <provider>":
+
+1. Register an OAuth application with the provider. Its callback (redirect) URL is
+   `https://<your domain>/api/git/oauth/<github|gitlab|bitbucket>/callback`. The Docker stack sets
+   `..._REDIRECT_URI` to exactly that.
+2. Set `ASCIIDOCOLLAB_GIT_OAUTH_<P>_CLIENT_ID`, `..._CLIENT_SECRET`, `..._REDIRECT_URI` and
+   `ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY` on the API, and restart it.
+
+Example for GitHub:
+
+```sh
+ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY=<openssl rand -base64 32>
+ASCIIDOCOLLAB_GIT_OAUTH_GITHUB_CLIENT_ID=Iv1.0123456789abcdef
+ASCIIDOCOLLAB_GIT_OAUTH_GITHUB_CLIENT_SECRET=<from the OAuth app>
+ASCIIDOCOLLAB_GIT_OAUTH_GITHUB_REDIRECT_URI=https://docs.example.com/api/git/oauth/github/callback
+```
 
 What each default scope is for, and what removing it costs:
 
@@ -534,30 +665,56 @@ user can reach — and is the only way GitLab lets an OAuth token manage webhook
 be asked for it; OAuth-connected GitLab repositories then poll. Overriding `..._SCOPES` replaces
 the whole default, so keep the git scopes when you narrow it.
 
-To enable guided OAuth connect for a provider, register an OAuth application with that provider using
-the exact `redirectUri` you configure here, then set that provider's `CLIENT_ID`/`CLIENT_SECRET` plus
-`ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY`. See **Operator actions required** above for the
-host name the `redirectUri` must use and the security review this flow needs before it is exposed to real users.
-
 #### Renewing access tokens
 
 GitLab and Bitbucket Cloud let the access token of a guided connection expire after two hours and hand
 out a refresh token to obtain the next one with. Both are stored encrypted with
 `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY`. Before it uses a token with less than five minutes left,
-the git worker asks the API to renew it: the API holds the client secrets, which the worker never needs.
-Nothing has to be configured while both run on one host with the default ports. Otherwise, point the
-worker at the server the API binds with `ASCIIDOCOLLAB_COLLAB_INTERNAL_PORT` / `_HOST`:
+the git worker asks the API to renew it (`ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_URL`): the API holds
+the client secrets, which the worker never needs, and the new token goes to the database, never over
+that channel. Nothing has to be configured while both run on one host with the default ports.
 
-| Variable (git worker)                                             | Purpose                                                                                     |
-|-------------------------------------------------------------------|---------------------------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_URL`                       | Base URL of the API's internal server (default `http://127.0.0.1:4001`)                     |
-| `ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_TLS_CERT` / `_KEY` / `_CA` | Client mTLS material for it. Required when that server has mTLS on, as in the Docker stack  |
+When a provider refuses to renew a token (the user withdrew the access, or Bitbucket's refresh token
+lay unused for three months), the repository shows "The connection to the git provider has
+expired." (`connection_expired`), and an owner has to disconnect and connect it again or rotate the
+credential to an access token. When the API or the provider can not be reached, nothing changes and
+the operation fails as `repository_unreachable`; it works again once they can. Keep `..._CLIENT_ID`,
+`..._CLIENT_SECRET`, `..._TOKEN_URL` and `..._REDIRECT_URI` set for as long as guided connections
+exist: without them tokens cannot be renewed. A connection made by a version that did not store
+refresh tokens has to be made once more.
 
-When a provider refuses to renew a token (the user withdrew the access, or Bitbucket's refresh token lay
-unused for three months), the repository shows "Reconnect needed", and an owner has to disconnect and
-connect it again or enter an access token. Keep `..._CLIENT_ID`, `..._CLIENT_SECRET`, `..._TOKEN_URL` and
-`..._REDIRECT_URI` set for as long as guided connections exist: without them tokens cannot be renewed. A
-connection made by a version that did not store refresh tokens has to be made once more.
+### When something goes wrong
+
+What users see, keyed by the error code the API returns (the browser's network tab and the API log
+show the code):
+
+| Code | Users see | Check |
+|---|---|---|
+| `git_worker_unavailable` | The git service is unavailable. Try again shortly. | The worker runs; `ASCIIDOCOLLAB_GIT_WORKER_URL`; the secret on both sides; the mTLS files; `ASCIIDOCOLLAB_GIT_WORKER_TIMEOUT_MS` for slow remotes |
+| `remote_host_not_allowed` | This server is not allowed to reach `<host>`. Ask an administrator to add the host to the git egress allowlist. | The host is on the worker's `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` **and** resolves to a public address |
+| `remote_requires_https` | The remote URL starts with http:// ... | Use the `https://` clone URL |
+| `remote_address_not_permitted` | The server's address is not one this service may reach ... | A user-named Data Center server resolved to loopback, link-local, a cloud service address or a deny CIDR |
+| `datacenter_servers_disabled` | An administrator has turned off connecting to Bitbucket Data Center servers by URL ... | `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS`, and the allowlist |
+| `not_bitbucket_datacenter_server` | The server at that address didn't identify itself as Bitbucket Data Center. | The URL points at the Data Center server, and `/rest/api/1.0/application-properties` answers without login |
+| `repository_unreachable` | The repository could not be reached ... | DNS, network policy, the CA bundle, the provider's status; for guided connections, token renewal |
+| `authentication_failed` | The token was rejected ... | The token, its expiry, and for a Data Center personal token the username |
+| `remote_access_denied` | The token is valid but doesn't have access to this repository ... | The token's repository permissions |
+| `connection_expired` | The connection to the git provider has expired ... | The provider refused to renew a guided token; reconnect |
+| `repository_too_large` | The import failed. | `ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB` |
+| `oauth_not_configured` | Guided connect is not available for this provider. | `ASCIIDOCOLLAB_GIT_OAUTH_<P>_CLIENT_ID` |
+| `RATE_LIMITED` (429) | Too many ... | `ASCIIDOCOLLAB_GIT_RATE_LIMIT_MAX` / `_WINDOW` |
+| `git_operation_in_progress` (409) | Another git operation is still running ... | Normal while an operation runs. If it never clears, a worker identity holding the project is gone: see [Several git workers](#several-git-workers) |
+
+Startup refusals, in the process log:
+
+| Process | Message | Fix |
+|---|---|---|
+| api | `git.credentialEncryptionKey: must not be empty` (or `must be a base64-encoded 32-byte string`) | Set `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY` |
+| api | `ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY is required once any git.oauth.<provider>.clientId is configured` | Set the state key, or clear the client ids |
+| git-worker | `ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS is a development-only setting and must be empty when NODE_ENV=production.` | Remove it |
+| git-worker | `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH points at a file that cannot be read: <path>` | Mount the file, fix the path or the permissions |
+| git-worker | `Another git worker is running as "<id>" (ASCIIDOCOLLAB_GIT_WORKER_ID)` | Give this process its own identity, or stop the other one |
+| git-worker | a configuration error naming a setting (for example `userDataCenterDenyCidrs: must be a list of IPv4/IPv6 CIDR blocks`) | Fix that value |
 
 ## Behind a reverse proxy
 

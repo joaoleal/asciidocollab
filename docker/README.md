@@ -120,9 +120,35 @@ add it to `docker/.env` and run `docker compose -f docker/docker-compose.prod.ym
 | `ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES` | `10485760` | Files from this size on are stored with Git LFS |
 | `ASCIIDOCOLLAB_GIT_OAUTH_<PROVIDER>_CLIENT_ID`, `..._CLIENT_SECRET` | empty | Adds "connect with" sign-in for `GITHUB`, `GITLAB` or `BITBUCKET`. Register `https://<your domain>/api/git/oauth/<provider>/callback` as the redirect URL, with the provider in lower case |
 
-Users who may connect a repository can make the worker open HTTPS connections to
-servers on your private network. Read `git-worker-egress-policy.md` before opening the
-instance to people you do not trust with that.
+Only the variables in this table reach the containers from `docker/.env`. Every other git
+setting (the worker identity, concurrency, refresh intervals, OAuth scopes and endpoints, ...) is
+listed with its default and an example in
+[Git repository sync](../CONFIGURATION.md#git-repository-sync); to change one, add it under
+`environment:` of the `git-worker` (or `api`) service in a compose override file, for example
+`docker/docker-compose.override.yml` passed as a second `-f`:
+
+```yaml
+services:
+  git-worker:
+    environment:
+      ASCIIDOCOLLAB_GIT_WORKER_MAX_CONCURRENT_OPERATIONS: "2"
+```
+
+Two things to know before connecting a self-hosted server:
+
+- A self-hosted GitLab or GitHub Enterprise server must be on
+  `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` **and resolve to a public address**. One that is only
+  on a private network (`10.0.0.5`) is refused, and users are told the host is not allowed.
+  Only Bitbucket Data Center servers may be on a private network, while
+  `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS` is `enabled`.
+- Users who may connect a repository can therefore make the worker open HTTPS connections to
+  servers on your private network. Read `git-worker-egress-policy.md` before opening the
+  instance to people you do not trust with that, and list the networks they must never reach in
+  `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS`.
+
+Do not scale `git-worker` with `--scale`: the copies would share one worker identity, and all but
+one exit. If a worker is removed for good while it was in the middle of an operation, release it
+as described in [Several git workers](../CONFIGURATION.md#several-git-workers).
 
 ## 3. How it fits together
 
