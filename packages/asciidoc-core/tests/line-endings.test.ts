@@ -1,5 +1,30 @@
 import { restoreLineEndings, usualLineEnding, withUnixLineEndings } from '../src';
 
+/** Small deterministic generator, so that a failing case reproduces exactly. */
+function random(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return state / 2_147_483_648;
+  };
+}
+
+/** A text of a few short lines, many of them empty, each ended by one of the given breaks. */
+function randomText(next: () => number, breaks: readonly string[]): string {
+  const words = ['', '', '', 'a', 'b', 'c', 'title'];
+  const length = Math.floor(next() * 8);
+  let text = '';
+  for (let line = 0; line < length; line++) {
+    text += words[Math.floor(next() * words.length)] + breaks[Math.floor(next() * breaks.length)];
+  }
+  return text + (next() < 0.5 ? words[Math.floor(next() * words.length)] : '');
+}
+
+/** How many lines a text has to a reader who counts every kind of break as one. */
+function lineCount(text: string): number {
+  return (text.match(/\r\n?|\n/g) ?? []).length + 1;
+}
+
 describe('withUnixLineEndings', () => {
   it.each([
     ['Windows', 'one\r\ntwo\r\n'],
@@ -84,6 +109,24 @@ describe('restoreLineEndings', () => {
     it('gives an ending to a last line that had none', () => {
       expect(restoreLineEndings('a\nb\nc\n', 'a\r\nb\nc')).toBe('a\r\nb\nc\r\n');
       expect(restoreLineEndings('a\nb', 'a\r\nb\nc')).toBe('a\r\nb');
+    });
+
+    it('never merges a kept carriage return with the next line\'s break into one', () => {
+      expect(restoreLineEndings('a\n\nb\nc\nd\n', 'a\rb\nc\nd\n')).toBe('a\r\rb\nc\nd\n');
+    });
+
+    it('writes exactly the lines of the document whatever the file mixes', () => {
+      const next = random(64);
+      const failures: string[] = [];
+      for (let run = 0; run < 20_000; run++) {
+        const original = randomText(next, ['\n', '\r\n', '\r']);
+        const text = randomText(next, ['\n']);
+        const written = restoreLineEndings(text, original, next() < 0.5 ? '\r' : '\n');
+        if (lineCount(written) !== lineCount(text) || withUnixLineEndings(written) !== text) {
+          failures.push(JSON.stringify({ text, original, written }));
+        }
+      }
+      expect(failures.slice(0, 5)).toEqual([]);
     });
 
     it('copes with a large file that was rewritten as a whole', () => {

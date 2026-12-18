@@ -136,11 +136,34 @@ export function restoreLineEndings(text: string, original: string, fallback: Lin
 
   const lines = unix.split('\n');
   const origin = originalLines(withUnixLineEndings(original).split('\n'), lines);
-  return lines
-    .map((line, index) => {
-      if (index === lines.length - 1) return line;
+  return joinLines(
+    lines,
+    lines.map((_line, index) => {
+      if (index === lines.length - 1) return '';
       const from = origin[index];
-      return line + ((from === undefined ? undefined : endings[from]) ?? usual);
-    })
-    .join('');
+      return (from === undefined ? undefined : endings[from]) ?? usual;
+    }),
+  );
+}
+
+/**
+ * Puts lines back together with the ending chosen for each, keeping every ending one line break. A
+ * lone `\r` directly followed by an empty line ended by `\n` would read as a single `\r\n`, and the
+ * file would lose a line the document still has; that empty line takes the `\r` as well. No file can
+ * hold that pair as two breaks, so it only ever arises where an edited line meets a kept one.
+ *
+ * @param lines - The lines, without their endings.
+ * @param endings - The ending of each line; `''` for a last line without one.
+ * @returns The text with one line break between every two lines.
+ */
+export function joinLines(lines: readonly string[], endings: readonly string[]): string {
+  let text = '';
+  let previous = '';
+  for (const [index, line] of lines.entries()) {
+    const chosen = endings[index] ?? '';
+    const ending = previous === '\r' && line === '' && chosen === '\n' ? '\r' : chosen;
+    text += line + ending;
+    previous = line === '' && ending === '' ? previous : ending;
+  }
+  return text;
 }

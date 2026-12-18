@@ -3,6 +3,31 @@ import { restoreLineEndings, withUnixLineEndings } from '@/lib/git/line-endings'
 const LF = '\n';
 const CRLF = '\r\n';
 
+/** Small deterministic generator, so that a failing case reproduces exactly. */
+function random(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return state / 2_147_483_648;
+  };
+}
+
+/** A text of a few short lines, many of them empty, each ended by one of the given breaks. */
+function randomText(next: () => number, breaks: readonly string[]): string {
+  const words = ['', '', '', 'a', 'b', 'c', 'title'];
+  const length = Math.floor(next() * 8);
+  let written = '';
+  for (let line = 0; line < length; line++) {
+    written += words[Math.floor(next() * words.length)] + breaks[Math.floor(next() * breaks.length)];
+  }
+  return written + (next() < 0.5 ? words[Math.floor(next() * words.length)] : '');
+}
+
+/** How many lines a text has to a reader who counts every kind of break as one. */
+function lineCount(content: string): number {
+  return (content.match(/\r\n?|\n/g) ?? []).length + 1;
+}
+
 function text(ending: string, ...lines: string[]): string {
   return lines.map((line) => line + ending).join('');
 }
@@ -81,5 +106,29 @@ describe('restoreLineEndings', () => {
   it('uses the only version with a line break when the others are a single line', () => {
     const sources = { base: 'one', ours: 'one', theirs: 'one\r\ntwo\r\n' };
     expect(restoreLineEndings('one\ntwo\n', sources)).toBe('one\r\ntwo\r\n');
+  });
+
+  it('never merges a kept carriage return with the next line\'s break into one', () => {
+    const ours = 'a\rb\nc\nd\n';
+    expect(restoreLineEndings('a\n\nb\nc\nd\n', { base: ours, ours, theirs: ours })).toBe('a\r\rb\nc\nd\n');
+  });
+
+  it('writes exactly the lines of the merged text whatever the versions mix', () => {
+    const next = random(64);
+    const breaks = ['\n', '\r\n', '\r'];
+    const failures: string[] = [];
+    for (let run = 0; run < 20_000; run++) {
+      const sources = {
+        base: next() < 0.2 ? null : randomText(next, breaks),
+        ours: randomText(next, breaks),
+        theirs: randomText(next, breaks),
+      };
+      const merged = randomText(next, ['\n']);
+      const written = restoreLineEndings(merged, sources);
+      if (lineCount(written) !== lineCount(merged) || withUnixLineEndings(written) !== merged) {
+        failures.push(JSON.stringify({ merged, sources, written }));
+      }
+    }
+    expect(failures.slice(0, 5)).toEqual([]);
   });
 });

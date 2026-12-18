@@ -5,6 +5,7 @@
  * (`withUnixLineEndings`), and puts the file's own endings back into what it saves
  * ({@link restoreLineEndings}).
  */
+import { joinLines } from '@asciidocollab/asciidoc-core';
 import { diffLineUnits } from './three-way-merge';
 
 export { withUnixLineEndings } from '@asciidocollab/asciidoc-core';
@@ -116,18 +117,20 @@ export function restoreLineEndings(merged: string, sources: LineEndingSources): 
   /** The ending of a line only one version has: its own when it is an odd one out, else the file's. */
   const lone = (version: VersionLines, ending: LineEnding): LineEnding => (ending === version.usual ? usual : ending);
 
-  return units
-    .map((unit, index) => {
-      if (!unit.endsWith('\n')) return unit;
-      const inOurs = endingIn(ours, oursLines[index]);
-      const inTheirs = endingIn(theirs, theirsLines[index]);
-      const inBase = endingIn(base, baseLines[index]);
-      let ending = usual;
-      if (inOurs !== undefined && inTheirs !== undefined) ending = mergeEnding(inBase, inOurs, inTheirs);
-      else if (inOurs !== undefined) ending = lone(ours, inOurs);
-      else if (inTheirs !== undefined) ending = lone(theirs, inTheirs);
-      else if (base !== null && inBase !== undefined) ending = lone(base, inBase);
-      return unit.slice(0, -1) + ending;
-    })
-    .join('');
+  const endings = units.map((unit, index) => {
+    if (!unit.endsWith('\n')) return '';
+    const inOurs = endingIn(ours, oursLines[index]);
+    const inTheirs = endingIn(theirs, theirsLines[index]);
+    const inBase = endingIn(base, baseLines[index]);
+    let ending = usual;
+    if (inOurs !== undefined && inTheirs !== undefined) ending = mergeEnding(inBase, inOurs, inTheirs);
+    else if (inOurs !== undefined) ending = lone(ours, inOurs);
+    else if (inTheirs !== undefined) ending = lone(theirs, inTheirs);
+    else if (base !== null && inBase !== undefined) ending = lone(base, inBase);
+    return ending;
+  });
+  return joinLines(
+    units.map((unit) => (unit.endsWith('\n') ? unit.slice(0, -1) : unit)),
+    endings,
+  );
 }
