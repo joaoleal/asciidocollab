@@ -87,6 +87,7 @@ function fakeIndex(nodes: string[], activePath: string): ProjectSymbolIndex {
     attributes: empty,
     inheritedAttributes: () => empty,
     effectiveAttributes: () => empty,
+    attributeScopesAt: (_fileId: string, positions: readonly number[]) => positions.map(() => empty),
     resolveXref: () => 'unresolved',
     resolveAttribute: () => 'unresolved',
     inheritedOffset: () => 0,

@@ -4,6 +4,7 @@ import {
   extractReferences,
   extractOwnAttributes,
   resolveReference,
+  resolveRenderedAttributeScopesAt,
   effectiveLevelOffset,
 } from '@asciidocollab/asciidoc-core';
 import { resolveSandboxedPath } from '../asciidoc/sandbox-path';
@@ -63,6 +64,20 @@ export interface ProjectSymbolIndex {
    * @returns The effective attribute map (lowercase name → value).
    */
   effectiveAttributes(fileId: string): ReadonlyMap<string, string>;
+  /**
+   * The attributes Asciidoctor renders each position of a file with: the project's render options,
+   * then what the includers set above the file's include point, then the file's own lines above the
+   * position. This is the scope an `image::` target resolves against, so the editor finds the file the
+   * preview shows. A file included from several places takes the include point the walk from the
+   * main file reaches first, the first place the preview shows it.
+   *
+   * @param fileId - Identifier of the file the positions belong to.
+   * @param positions - Character offsets into the file.
+   * @param content - The text the offsets index, when it is newer than the indexed copy (the open
+   *   editor's document); defaults to the indexed content.
+   * @returns One attribute map (lowercase name → value) per position, in the order of `positions`.
+   */
+  attributeScopesAt(fileId: string, positions: readonly number[], content?: string): Array<ReadonlyMap<string, string>>;
   /**
    * Resolve an xref target to its defining symbol.
    *
@@ -147,6 +162,9 @@ export function makeIncludeResolver(
  * @param resolveInclude - Resolves an include target to a file id, or null.
  * @param activeFileId - The open file diagnostics should scope to; defaults to the root.
  * @param pathOf - Maps a file id to its project-relative path (for cross-file nav); defaults to none.
+ * @param projectAttributes - Returns the project's render options as attribute values (lowercase
+ *   name → value, without the `@` soft-default marker), read each time a scope is asked for so a
+ *   changed setting applies without a rebuild; defaults to none.
  * @returns The aggregated, resolvable {@link ProjectSymbolIndex}.
  */
 export function buildProjectSymbolIndex(
@@ -155,6 +173,7 @@ export function buildProjectSymbolIndex(
   resolveInclude: (fromFileId: string, target: string) => string | null,
   activeFileId: string = rootFileId,
   pathOf: (fileId: string) => string | null = () => null,
+  projectAttributes: () => ReadonlyMap<string, string> = () => EMPTY_INHERITED_ATTRIBUTES,
 ): ProjectSymbolIndex {
   // Seed the render intrinsics so the include-graph walk gates conditional includes exactly as the
   // preview assembler does (e.g. an `ifdef::backend-html5[]` include is active) — keeping the symbol
@@ -205,6 +224,11 @@ export function buildProjectSymbolIndex(
       }
       return effective;
     },
+    attributeScopesAt: (fileId, positions, content) =>
+      resolveRenderedAttributeScopesAt(content ?? getContent(fileId) ?? '', positions, {
+        projectDefaults: projectAttributes(),
+        inherited: inheritedAttributesOf(fileId),
+      }),
     resolveXref: (target) =>
       resolveReference({ kind: 'xref', target, fileId: rootFileId, range: { from: 0, to: 0 } }, symbols),
     resolveAttribute: (name) =>

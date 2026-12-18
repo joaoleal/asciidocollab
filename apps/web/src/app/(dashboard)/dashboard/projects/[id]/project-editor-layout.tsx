@@ -2,7 +2,7 @@
 import { useLayoutEffect, useState, useCallback, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { ChevronLeft, Settings, Users } from 'lucide-react';
-import type { CreateAnchorInput, ReviewItemDto } from '@asciidocollab/shared';
+import { resolveRenderAttributes, type CreateAnchorInput, type ReviewItemDto } from '@asciidocollab/shared';
 import { PanelGroup, Panel, PanelResizeHandle } from 'react-resizable-panels';
 import { Button, IconButton } from '@/components/ui/button';
 import { ResizeHandle } from '@/components/ui/resize-handle';
@@ -11,6 +11,8 @@ import { LogoMark } from '@/components/logo';
 import { FileTree } from '@/components/file-tree/file-tree';
 import { type EditorGrammarState } from '@/components/editor/asciidoc-editor';
 import { useProjectSymbolIndex } from '@/hooks/use-project-symbol-index';
+import { useProjectRenderConfig } from '@/hooks/use-project-render-config';
+import { renderOptionAttributes } from '@/lib/asciidoc/render-option-attributes';
 import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
 import { AsciiDocPreview, isAsciiDocFile } from '@/components/asciidoc-preview';
 import { useFileSelection } from '@/hooks/use-file-selection';
@@ -129,6 +131,15 @@ export function ProjectEditorLayout({
   // Editor preferences (preview style, outline scope/visibility, included-file display).
   const { scrollSyncEnabled, setScrollSyncEnabled, previewStyle, setPreviewStyle, leftPanelTab, setLeftPanelTab, rightPanelTab, setRightPanelTab, showIncludedFiles, setShowIncludedFiles, outlineScope, setOutlineScope, commentsPanelOpen, setCommentsPanelOpen } = useEditorPreferences();
 
+  // The project's render options, the attributes every document starts from: an `image::` target
+  // resolves under the project's `imagesdir` where no document line sets one, in the editor as in the
+  // preview. One shared request with the render pipeline below.
+  const { config: projectRenderConfig } = useProjectRenderConfig(projectId);
+  const projectAttributes = useMemo(
+    () => renderOptionAttributes(resolveRenderAttributes(projectRenderConfig).attributes),
+    [projectRenderConfig],
+  );
+
   // Cross-file symbol index: rooted at the configured main file, or the open file when
   // none is set. Powers cross-file diagnostics + completion; refreshes when the main
   // file changes and overlays the open file's live content.
@@ -140,6 +151,7 @@ export function ProjectEditorLayout({
     // the index on the cached/persisted copy so a file switch doesn't transiently blank the open file
     // (which would drop its headings from the assembled outline and re-add them a frame later).
     liveContent: liveOverlayContent,
+    projectAttributes,
   });
 
   // Rename freshness: a rename suggestion's project-wide counts/collision must track a collaborator's

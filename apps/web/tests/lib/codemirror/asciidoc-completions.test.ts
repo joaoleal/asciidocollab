@@ -17,6 +17,7 @@ import {
   sourceLanguageCompletionSource,
 } from '@/lib/codemirror/asciidoc-completions';
 import type { ProjectSymbolIndex } from '@/lib/codemirror/asciidoc-symbol-index';
+import { resolveRenderedAttributeScopesAt } from '@asciidocollab/asciidoc-core';
 import { createTestBlockTokenizer, createTestBlockContext } from '../../helpers/asciidoc-test-tokenizer';
 
 const grammarPath = path.resolve(__dirname, '../../../src/lib/codemirror/asciidoc.grammar');
@@ -31,6 +32,11 @@ const asciidocLang = LRLanguage.define({ name: 'asciidoc', parser: lezerParser }
 const asciidocExtension = new LanguageSupport(asciidocLang);
 
 type CompletionSource = (context: CompletionContext) => Promise<CompletionResult | null> | CompletionResult | null;
+
+/** The attributes at a position as Asciidoctor renders it, under the project imagesdir render option `proj`. */
+function attributesUnderProjectImagesdir(position = 0, content = ''): ReadonlyMap<string, string> {
+  return resolveRenderedAttributeScopesAt(content, [position], { projectDefaults: new Map([['imagesdir', 'proj']]) })[0];
+}
 
 async function getCompletions(source: CompletionSource, documentContent: string, triggerPosition: number) {
   const state = EditorState.create({
@@ -352,6 +358,15 @@ describe('AsciiDoc Completion Sources', () => {
       const labels = result?.options.map((o) => o.label);
       expect(labels).toContain('logo.png'); // assets/logo.png relative to imagesdir "assets"
       expect(labels).toContain('sub/icon.png');
+    });
+
+    test('offers image paths relative to the imagesdir in effect at the macro', async () => {
+      // As Asciidoctor renders it: the project's imagesdir render option, replaced by `:imagesdir: a`
+      // above the macro; the `:imagesdir: c` below it does not reach the macro.
+      const source = createImageCompletionSource(['a/logo.png', 'c/logo.png'], attributesUnderProjectImagesdir);
+      const document = ':imagesdir: a\n\nimage::\n\n:imagesdir: c\n';
+      const result = await getCompletions(source, document, document.indexOf('image::') + 'image::'.length);
+      expect(result?.options.map((o) => o.label)).toEqual(['logo.png', '../c/logo.png']);
     });
 
     test('triggers after image: (single colon) and returns image files', async () => {

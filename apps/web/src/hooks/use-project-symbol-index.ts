@@ -26,6 +26,12 @@ interface UseProjectSymbolIndexOptions {
   openFileId?: string | null;
   /** Live content of the open file; used instead of a fetch so in-progress edits are reflected. */
   liveContent?: string | null;
+  /**
+   * The project's render options as attribute values (lowercase name → value, without the `@`
+   * soft-default marker). They are what every document starts from, so an `image::` target resolves
+   * under the project's `imagesdir` where no document line sets one. A change applies without a rebuild.
+   */
+  projectAttributes?: ReadonlyMap<string, string>;
 }
 
 /** Result of {@link useProjectSymbolIndex}. */
@@ -97,8 +103,13 @@ export function useProjectSymbolIndex({
   rootFileId,
   openFileId,
   liveContent,
+  projectAttributes = EMPTY_RESOLVED_SCOPE,
 }: UseProjectSymbolIndexOptions): UseProjectSymbolIndexResult {
   const [index, setIndex] = useState<ProjectSymbolIndex | null>(null);
+  // Read by the built index each time it is asked for a scope, so a changed render option applies to
+  // the index already built.
+  const projectAttributesReference = useRef(projectAttributes);
+  projectAttributesReference.current = projectAttributes;
   const indexReference = useRef<ProjectSymbolIndex | null>(null);
   indexReference.current = index;
 
@@ -212,6 +223,7 @@ export function useProjectSymbolIndex({
       resolveInclude,
       liveOverlay.current.id ?? root,
       (id) => pathById.current.get(id) ?? null,
+      () => projectAttributesReference.current,
     );
     indexReference.current = built;
     setIndex(built);

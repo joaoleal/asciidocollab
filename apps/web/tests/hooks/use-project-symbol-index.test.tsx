@@ -86,6 +86,20 @@ describe('useProjectSymbolIndex', () => {
     expect(result.current.index!.resolveXref('nope')).toBe('unresolved');
   });
 
+  test("gives an image target the project's render options beneath the document's own lines, as they change", async () => {
+    const { result, rerender } = renderHook(
+      ({ projectAttributes }) => useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main', projectAttributes }),
+      { initialProps: { projectAttributes: new Map([['imagesdir', 'proj']]) } },
+    );
+    await waitFor(() => expect(result.current.index).not.toBeNull());
+    const built = result.current.index!;
+    expect(built.attributeScopesAt('a', [0])[0].get('imagesdir')).toBe('proj');
+
+    rerender({ projectAttributes: new Map([['imagesdir', 'pictures']]) });
+    expect(built.attributeScopesAt('a', [0])[0].get('imagesdir')).toBe('pictures');
+    expect(built.attributeScopesAt('a', [20], ':imagesdir: own\n\nimage::x.png[]\n')[0].get('imagesdir')).toBe('own');
+  });
+
   test('fetches every reachable file exactly once and never the unreachable one', async () => {
     const { result } = renderHook(() => useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main' }));
     await waitFor(() => expect(result.current.index).not.toBeNull());

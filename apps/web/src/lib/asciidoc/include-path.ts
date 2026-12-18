@@ -26,6 +26,13 @@ const REMOTE_OR_ABSOLUTE_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/|data:|[/\\]|[A-Za-z]:[
 /** An empty attribute map, for resolution sites with no attribute context. */
 export const NO_ATTRIBUTES: ReadonlyMap<string, string> = new Map();
 
+/**
+ * Answers the attributes in effect at a position of the open document (lowercase name → value), given
+ * the position and the document's current text: what an `image::` target written there resolves
+ * against, as Asciidoctor renders it.
+ */
+export type AttributesAt = (position: number, content: string) => ReadonlyMap<string, string>;
+
 // A synthetic file whose directory is the project root, used as the base for image resolution
 // (images resolve relative to the project root + imagesdir, not the folder of the macro's file).
 const PROJECT_ROOT = '_root_';

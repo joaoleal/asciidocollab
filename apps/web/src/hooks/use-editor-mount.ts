@@ -47,6 +47,7 @@ import {
   wireScrollSync,
 } from '@/lib/codemirror/editor-dom-handlers';
 import { reportError } from '@/lib/browser-console';
+import type { AttributesAt } from '@/lib/asciidoc/include-path';
 
 /**
  * Clamps a remembered 1-based line number to the document's valid range — the "closest
@@ -380,11 +381,12 @@ export function useEditorMount({
     const index = projectIndexAccessor();
     return index ? index.pathOf(index.activeFileId) : null;
   };
-  // Attribute map in scope for the open file (its own definitions plus those inherited from the
-  // files that include it) — for `{attr}` / `imagesdir` substitution in this file's macro targets.
-  const currentAttributes = (): ReadonlyMap<string, string> => {
+  // The attributes in effect at a position of the open file, as Asciidoctor renders it there: the
+  // project's render options, then the includers above the include point, then this file's lines
+  // above the position — for `{attr}` / `imagesdir` in a macro target written or dropped there.
+  const currentAttributes: AttributesAt = (position, content) => {
     const index = projectIndexAccessor();
-    return index ? index.effectiveAttributes(index.activeFileId) : new Map();
+    return (index ? index.attributeScopesAt(index.activeFileId, [position], content)[0] : undefined) ?? new Map();
   };
   const inheritedOffsetReference = useRef(inheritedOffset);
   useEffect(() => { inheritedOffsetReference.current = inheritedOffset; }, [inheritedOffset]);

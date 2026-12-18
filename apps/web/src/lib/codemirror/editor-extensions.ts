@@ -34,6 +34,7 @@ import {
   sourceLanguageCompletionSource,
 } from '@/lib/codemirror/asciidoc-completions';
 import type { ProjectSymbolIndex } from '@/lib/codemirror/asciidoc-symbol-index';
+import type { AttributesAt } from '@/lib/asciidoc/include-path';
 import { outlineField, outlineResolvedScopeFacet } from '@/lib/codemirror/asciidoc-outline';
 import { asciidocInlineStyleEmphasis } from '@/lib/codemirror/inline-style-registry';
 import { tableContextField } from '@/lib/codemirror/asciidoc-table-context';
@@ -121,8 +122,8 @@ export interface BuildEditorExtensionsOptions {
   getImagePaths: () => string[];
   /** Returns the open file's project-relative path, used to relativize include::/image:: targets. */
   getCurrentFilePath: () => string | null;
-  /** Returns the project attribute map (supplies `imagesdir` for image-target relativization). */
-  getCurrentAttributes: () => ReadonlyMap<string, string>;
+  /** Returns the attributes in effect at a position of the document (supplies `imagesdir` for image targets). */
+  getCurrentAttributes: AttributesAt;
   /**
    * Returns the attributes the open file inherits from the documents that include it, seeding the
    * `{attr}` collapse-to-value display so cross-document references resolve.

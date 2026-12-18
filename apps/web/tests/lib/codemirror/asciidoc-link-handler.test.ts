@@ -1,4 +1,4 @@
-import { createLinkHandler, xrefHoverPreview } from '@/lib/codemirror/asciidoc-link-handler';
+import { createLinkHandler, xrefHoverPreview, type LinkClick } from '@/lib/codemirror/asciidoc-link-handler';
 import { buildProjectSymbolIndex, makeIncludeResolver } from '@/lib/codemirror/asciidoc-symbol-index';
 import type { EditorView } from '@codemirror/view';
 import type { ProjectSymbolIndex } from '@/lib/codemirror/asciidoc-symbol-index';
@@ -420,7 +420,7 @@ describe('createLinkHandler — attribute and imagesdir resolution', () => {
     const handler = createLinkHandler({ onNavigateToFile }, availablePaths, index);
     handler.handleMousedown(
       { ctrlKey: true, clientX: 0, clientY: 0, preventDefault: jest.fn() } as unknown as MouseEvent,
-      createMockView('include::{partsdir}/intro.adoc[]', 12),
+      createMockView(FILES.open.content, FILES.open.content.indexOf('include::') + 12),
     );
     expect(onNavigateToFile).toHaveBeenCalledWith('book/parts/intro.adoc');
   });
@@ -430,9 +430,60 @@ describe('createLinkHandler — attribute and imagesdir resolution', () => {
     const handler = createLinkHandler({ onNavigateToFile }, availablePaths, index);
     handler.handleMousedown(
       { ctrlKey: true, clientX: 0, clientY: 0, preventDefault: jest.fn() } as unknown as MouseEvent,
-      createMockView('image::logo.png[]', 8),
+      createMockView(FILES.open.content, FILES.open.content.indexOf('image::') + 8),
     );
     expect(onNavigateToFile).toHaveBeenCalledWith('assets/logo.png');
+  });
+});
+
+describe('createLinkHandler — an image resolves where Asciidoctor renders it', () => {
+  // Asciidoctor.js 4.0.8 renders main.adoc (`:imagesdir: a`, include ch.adoc, `:imagesdir: b`, include
+  // ch.adoc) with ch.adoc (`image::x.png[]`, `:imagesdir: c`, `image::y.png[]`) as a/x.png, c/y.png,
+  // b/x.png, c/y.png; with the render option `imagesdir=proj@` and no line in the document, as proj/x.png.
+  const PATH_OF: Record<string, string> = { main: 'main.adoc', chapter: 'ch.adoc' };
+  const PATH_TO_ID = Object.fromEntries(Object.entries(PATH_OF).map(([id, p]) => [p, id]));
+  const IMAGES = ['proj/x.png', 'a/x.png', 'b/x.png', 'c/y.png', 'x.png', 'y.png'];
+
+  function indexOver(files: Record<string, string>, open: string, projectAttributes = new Map<string, string>()) {
+    return () => buildProjectSymbolIndex(
+      'main' in files ? 'main' : open,
+      (id) => files[id] ?? null,
+      makeIncludeResolver((id) => PATH_OF[id] ?? null, (p) => PATH_TO_ID[p] ?? null),
+      open,
+      (id) => PATH_OF[id] ?? null,
+      () => projectAttributes,
+    );
+  }
+
+  function navigateFrom(content: string, macro: string, getIndex: () => ProjectSymbolIndex): jest.Mock {
+    const onNavigateToFile = jest.fn();
+    const handler = createLinkHandler({ onNavigateToFile }, [...Object.values(PATH_OF), ...IMAGES], getIndex);
+    const click: LinkClick = { ctrlKey: true, metaKey: false, clientX: 0, clientY: 0, preventDefault: jest.fn() };
+    handler.handleMousedown(click, createMockView(content, content.indexOf(macro) + 8));
+    return onNavigateToFile;
+  }
+
+  test("the project's imagesdir render option applies where no line sets imagesdir", () => {
+    const files = { chapter: 'image::x.png[]\n' };
+    const getIndex = indexOver(files, 'chapter', new Map([['imagesdir', 'proj']]));
+    expect(navigateFrom(files.chapter, 'image::x.png', getIndex)).toHaveBeenCalledWith('proj/x.png');
+  });
+
+  test('an imagesdir set below the macro does not apply to it', () => {
+    const files = { chapter: 'image::x.png[]\n\n:imagesdir: c\n\nimage::y.png[]\n' };
+    const getIndex = indexOver(files, 'chapter');
+    expect(navigateFrom(files.chapter, 'image::x.png', getIndex)).toHaveBeenCalledWith('x.png');
+    expect(navigateFrom(files.chapter, 'image::y.png', getIndex)).toHaveBeenCalledWith('c/y.png');
+  });
+
+  test('a file included twice resolves with what the main file set above its first include', () => {
+    const files = {
+      main: ':imagesdir: a\n\ninclude::ch.adoc[]\n\n:imagesdir: b\n\ninclude::ch.adoc[]\n',
+      chapter: 'image::x.png[]\n\n:imagesdir: c\n\nimage::y.png[]\n',
+    };
+    const getIndex = indexOver(files, 'chapter', new Map([['imagesdir', 'proj']]));
+    expect(navigateFrom(files.chapter, 'image::x.png', getIndex)).toHaveBeenCalledWith('a/x.png');
+    expect(navigateFrom(files.chapter, 'image::y.png', getIndex)).toHaveBeenCalledWith('c/y.png');
   });
 });
 

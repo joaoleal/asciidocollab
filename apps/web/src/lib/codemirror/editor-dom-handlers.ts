@@ -3,6 +3,7 @@ import { StateEffect, StateField, type Extension } from '@codemirror/state';
 import { macroFromDropPayload, padBlockMacro, macroPathRange } from '@/lib/codemirror/asciidoc-file-drop';
 import { xrefHoverPreview } from '@/lib/codemirror/asciidoc-link-handler';
 import type { ProjectSymbolIndex } from '@/lib/codemirror/asciidoc-symbol-index';
+import type { AttributesAt } from '@/lib/asciidoc/include-path';
 
 /**
  * Builds the DOM-level event handlers and the Ctrl+click hover tooltip that the editor wires onto
@@ -56,12 +57,13 @@ const dropNoticeField = StateField.define<Tooltip | null>({
  * no macro, and a note at the drop position says why.
  *
  * @param getFromPath - Returns the open file's project-relative path (to relativize the macro target), or null.
- * @param getAttributes - Returns the project attribute map (supplies `imagesdir` for image targets).
+ * @param getAttributes - Returns the attributes in effect at a position of the document (supplies
+ *   `imagesdir` for image targets), given the position and the document's text.
  * @returns The CodeMirror extensions wiring the drop handler and its note.
  */
 export function createFileDropHandler(
   getFromPath: () => string | null = () => null,
-  getAttributes: () => ReadonlyMap<string, string> = () => new Map(),
+  getAttributes: AttributesAt = () => new Map(),
 ): Extension {
   return [dropNoticeField, EditorView.domEventHandlers({
     drop(event, view) {
@@ -69,9 +71,10 @@ export function createFileDropHandler(
       if (!raw) return false; // not a tree-file drag — let CodeMirror handle it normally
       if (!view.state.facet(EditorView.editable)) return false; // read-only
       event.preventDefault();
-      const result = macroFromDropPayload(raw, getFromPath(), getAttributes());
-      if (result === null) return true;
       const pos = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;
+      // The target is written against the imagesdir in effect where it lands, as Asciidoctor reads it.
+      const result = macroFromDropPayload(raw, getFromPath(), getAttributes(pos, view.state.doc.toString()));
+      if (result === null) return true;
       if (!result.ok) {
         const { message } = result;
         const create = (): { dom: HTMLElement } => {
