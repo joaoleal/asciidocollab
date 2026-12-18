@@ -323,7 +323,8 @@ export class LocalReadOps {
         const { stdout } = await runGitCommand(cwd, {
           command: 'rev-list',
           flags: ['--count', '--not', '--remotes=origin', '--not'],
-          positionals: [`refs/heads/${branch}`],
+          // `--` ends the revisions, so a project file at the same path cannot make them ambiguous.
+          positionals: [`refs/heads/${branch}`, '--'],
         });
         const ahead = Number.parseInt(stdout.trim(), 10);
         if (Number.isNaN(ahead)) return failure;
@@ -333,7 +334,7 @@ export class LocalReadOps {
       const { stdout } = await runGitCommand(cwd, {
         command: 'rev-list',
         flags: ['--count', '--left-right'],
-        positionals: [`refs/heads/${branch}...${trackingReference}`],
+        positionals: [`refs/heads/${branch}...${trackingReference}`, '--'],
       });
       const [leftText, rightText] = stdout.trim().split(/\s+/);
       const ahead = Number.parseInt(leftText, 10);

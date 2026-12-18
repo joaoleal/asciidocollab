@@ -1,6 +1,6 @@
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AuthenticationFailedError, GitCommandFailedError, ProjectId } from '@asciidocollab/domain';
 import { RealGitCommandRunner } from '../../src/git/git-command-runner.js';
@@ -224,5 +224,30 @@ describe('refreshing the remote status of a branch that may not exist on the rem
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error).toBeInstanceOf(GitCommandFailedError);
+  });
+});
+
+describe('the remote status of a branch, with a project file whose path reads like that branch (real git)', () => {
+  it('counts the unpublished commits of a branch while a file sits at refs/heads/<branch>', async () => {
+    const { projectId, cwd } = await projectWithUnpublishedBranch('550e8400-e29b-41d4-a716-446655440711');
+    await mkdir(path.join(cwd, 'refs', 'heads'), { recursive: true });
+    await writeFile(path.join(cwd, 'refs', 'heads', 'feature'), 'A file, not a branch.\n');
+
+    expect(await runnerFor(cwd).getBehindAhead(projectId, 'feature')).toEqual({
+      success: true,
+      value: { behind: 0, ahead: 2, published: false },
+    });
+  });
+
+  it('compares a published branch while a file is named like the range between it and its remote', async () => {
+    const { projectId, cwd } = await projectWithUnpublishedBranch('550e8400-e29b-41d4-a716-446655440712');
+    await execFile('git', ['update-ref', 'refs/remotes/origin/feature', 'HEAD~1'], { cwd });
+    await mkdir(path.join(cwd, 'refs', 'heads', 'feature...refs', 'remotes', 'origin'), { recursive: true });
+    await writeFile(path.join(cwd, 'refs', 'heads', 'feature...refs', 'remotes', 'origin', 'feature'), 'A file.\n');
+
+    expect(await runnerFor(cwd).getBehindAhead(projectId, 'feature')).toEqual({
+      success: true,
+      value: { behind: 0, ahead: 1, published: true },
+    });
   });
 });
