@@ -1179,15 +1179,22 @@ test('G11 rotating the token verifies it first; disconnect', async ({ setup, rec
       'The refusal message for a wrong token, directly above the buttons, with the typed value still in the field.',
       'The dialog closing on its own once the token works, and the confirmation line naming the new token\'s last characters.',
       'Disconnect finishing promptly.',
+      'The one-line ".gitignore" pointer with its "Open .gitignore" button in place of an ignore-patterns form.',
+      'The rotate dialog dismissed with "Cancel", like Disconnect.',
     ],
   });
   const page = demo.page;
   await page.goto(`/dashboard/projects/${projectId}/settings?section=repository`);
   await expect(page.getByRole('button', { name: 'Disconnect' })).toBeVisible({ timeout: 30_000 });
-  await demo.say('The Repository section of a connected project. Replace the stored token.', 3500);
+  await demo.say('The Repository section of a connected project.', 2500);
+  const openGitignore = page.getByRole('button', { name: 'Open .gitignore' });
+  await demo.point(openGitignore, 1500);
+  await demo.say('What git ignores is the project\'s own .gitignore: this opens it in the editor, an ordinary file you edit and commit.', 5000);
+  await demo.say('Now replace the stored token.', 2000);
   await demo.click(page.getByRole('button', { name: 'Rotate credential' }));
   const rotate = page.getByRole('dialog').filter({ has: page.getByText('New access token') });
   const field = rotate.getByLabel('New access token');
+  await demo.point(rotate.getByRole('button', { name: 'Cancel', exact: true }), 900);
   await demo.say('First, a token that does not work.');
   await demo.type(field, 'expired-token-1234', 25);
   await demo.click(rotate.getByRole('button', { name: 'Rotate credential' }));
@@ -1427,6 +1434,11 @@ test('G14 rotating a Data Center credential shows its own fields', async ({ setu
   await demo.say(`“${(await refusal.textContent()) ?? ''}”`, 6500);
   await demo.say('The local server is not Bitbucket, so the token is not stored; the dialog keeps what was typed.', 4000);
   await expect(username).toHaveValue('rita');
+  const cancel = rotate.getByRole('button', { name: 'Cancel', exact: true });
+  await demo.point(cancel, 1200);
+  await demo.say('Cancel leaves the stored credential as it was, the same word as every other dialog.', 3500);
+  await demo.click(cancel);
+  await expect(rotate).toBeHidden();
 });
 
 // ─── G15 ─────────────────────────────────────────────────────────────────────────────────────────

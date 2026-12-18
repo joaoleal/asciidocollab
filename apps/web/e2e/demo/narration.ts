@@ -3,6 +3,7 @@ import path from 'node:path';
 import { test as base, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { signIn } from '../helpers/test-project';
 import { ensureTestUser } from '../helpers/test-user';
+import { resetEditorPreferences } from '../helpers/editor-preferences';
 
 /**
  * Narrated, paced demo recording for feature reviews.
@@ -266,10 +267,15 @@ export const test = base.extend<DemoFixtures>({
     await ensureTestUser();
     const context = await browser.newContext({ storageState: await signedInState(browser), viewport: VIEWPORT });
     const page = await context.newPage();
+    // The videos show what a new user sees: the account's editor preferences (the Print preview style
+    // among them) are put back on the product defaults, whatever an earlier run or spec left behind.
+    // The panel being open is already the default in a fresh browser context.
+    await resetEditorPreferences(page);
     await use(page);
     await context.close();
   },
-  record: async ({ browser }, use, testInfo) => {
+  // Depends on `setup` so that the preferences are reset before anything is recorded.
+  record: async ({ browser, setup: _setup }, use, testInfo) => {
     let recorded: { context: BrowserContext; page: Page; narrator: Narrator; card: FeatureCard } | undefined;
     await use(async (card) => {
       mkdirSync(RAW_DIR, { recursive: true });
