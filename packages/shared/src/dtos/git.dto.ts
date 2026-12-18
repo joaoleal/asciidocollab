@@ -343,6 +343,27 @@ export type GitLiveUpdatesReason =
   | 'too_many_hooks';
 
 /**
+ * Whether a project is connected to a remote repository, and to which. A project that is not
+ * connected is a normal answer (`connected: false`), so a client can ask before reading the
+ * repository's status, branches or file statuses, which refuse such a project.
+ */
+export type GitConnectionDto =
+  | { readonly connected: false }
+  | {
+      readonly connected: true;
+      /** The hosting provider the connection was made for. */
+      readonly provider: GitProvider;
+      /** The remote URL, without any user name or password it might carry. */
+      readonly remoteUrl: string;
+      /** The branch the project is on. */
+      readonly currentBranch: string;
+      /** The remote's default branch, or null if not yet known. */
+      readonly defaultBranch: string | null;
+      /** When the connection was made (ISO 8601). */
+      readonly connectedAt: string;
+    };
+
+/**
  * Whether a registered webhook's deliveries are known to reach the server: none has yet
  * (`awaiting_first`), they do (`arriving`), or a fetch found a remote change no delivery announced
  * (`missed`), so changes in practice arrive by the periodic safety-net fetch.

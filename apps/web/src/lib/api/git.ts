@@ -24,6 +24,7 @@ import type {
   GitOperationStatusDto,
   GitProvider,
   GitRepositoryDto,
+  GitConnectionDto,
   GitStatusDto,
   GitReattachResultDto,
   PullPreviewDto,
@@ -165,6 +166,19 @@ export async function commitChanges(
  */
 export async function getBehindAhead(projectId: string): Promise<BehindAheadDto> {
   return apiRequest(`/api/projects/${projectId}/git/behind-ahead`);
+}
+
+/**
+ * Reads whether the project is connected to a remote repository, and to which. A project that is
+ * not connected answers `{ connected: false }` rather than 404, so asking here first spares the
+ * status, branch and file-status reads (each of which answers 404 for such a project).
+ *
+ * @param projectId - The project whose connection to read.
+ * @returns The connection, or `{ connected: false }`.
+ * @throws {ApiError} When the server refuses the read.
+ */
+export async function getGitConnection(projectId: string): Promise<GitConnectionDto> {
+  return apiRequest(`/api/projects/${projectId}/git/connection`);
 }
 
 /**

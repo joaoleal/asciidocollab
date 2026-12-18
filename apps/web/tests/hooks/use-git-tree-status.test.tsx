@@ -130,3 +130,26 @@ describe('useGitTreeStatus', () => {
     expect(mockGetGitTreeStatus).toHaveBeenCalled();
   });
 });
+
+describe('useGitTreeStatus for a project known not to be connected', () => {
+  beforeEach(() => mockGetGitTreeStatus.mockReset());
+
+  it('reads nothing and shows no badges, so no 404 is requested', async () => {
+    const { result } = renderHook(() => useGitTreeStatus('proj1', false));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.statusByFileNodeId).toEqual({});
+    await act(async () => {
+      await result.current.refetch();
+    });
+    expect(mockGetGitTreeStatus).not.toHaveBeenCalled();
+  });
+
+  it('reads the badges as soon as the project is known to be connected', async () => {
+    mockGetGitTreeStatus.mockResolvedValue({ statusByFileNodeId: { 'file-1': 'modified' } });
+    const { result, rerender } = renderHook(({ enabled }) => useGitTreeStatus('proj1', enabled), {
+      initialProps: { enabled: false },
+    });
+    rerender({ enabled: true });
+    await waitFor(() => expect(result.current.statusByFileNodeId).toEqual({ 'file-1': 'modified' }));
+  });
+});

@@ -330,3 +330,39 @@ describe('useGitStatus', () => {
     }
   });
 });
+
+describe('useGitStatus for a project known not to be connected', () => {
+  beforeEach(() => mockGetGitStatus.mockReset());
+
+  it('reads nothing and reports not connected, so no 404 is requested', async () => {
+    const { result } = renderHook(() => useGitStatus('proj1', false));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.connected).toBe(false);
+    expect(result.current.status).toBeNull();
+    await act(async () => {
+      await result.current.refetch();
+    });
+    expect(mockGetGitStatus).not.toHaveBeenCalled();
+  });
+
+  it('reads the status as soon as the project is known to be connected', async () => {
+    mockGetGitStatus.mockResolvedValue(STATUS);
+    const { result, rerender } = renderHook(({ enabled }) => useGitStatus('proj1', enabled), {
+      initialProps: { enabled: false },
+    });
+    rerender({ enabled: true });
+    await waitFor(() => expect(result.current.connected).toBe(true));
+    expect(mockGetGitStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets a connected status once the project is known to be disconnected', async () => {
+    mockGetGitStatus.mockResolvedValue(STATUS);
+    const { result, rerender } = renderHook(({ enabled }) => useGitStatus('proj1', enabled), {
+      initialProps: { enabled: true },
+    });
+    await waitFor(() => expect(result.current.connected).toBe(true));
+    rerender({ enabled: false });
+    await waitFor(() => expect(result.current.connected).toBe(false));
+    expect(result.current.status).toBeNull();
+  });
+});

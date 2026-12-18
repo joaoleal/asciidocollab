@@ -17,9 +17,19 @@ import type { GitOperationKind } from '@asciidocollab/shared';
 // poll, and `start`/`handleConfirmed`/`switchBranch`/`createBranch` are spies so a test can both
 // invoke `use-project-git.ts`'s wrapped versions AND assert they still delegate to the real ones.
 
+// Whether the connection read says there is a repository to read, and what each repository read
+// was told, so a test can prove the three reads that answer 404 without one are all held back.
+let mockReadRepository = true;
+const capturedReadEnabled: { status?: boolean; treeStatus?: boolean; branches?: boolean } = {};
+jest.mock('@/hooks/use-git-connection', () => ({
+  useGitConnection: () => ({ state: 'connected', connection: null, readRepository: mockReadRepository, refetch: jest.fn() }),
+}));
 const mockRefetchGitTreeStatus = jest.fn();
 jest.mock('@/hooks/use-git-tree-status', () => ({
-  useGitTreeStatus: () => ({ statusByFileNodeId: {}, loading: false, error: null, refetch: mockRefetchGitTreeStatus }),
+  useGitTreeStatus: (_projectId: string, enabled?: boolean) => {
+    capturedReadEnabled.treeStatus = enabled;
+    return { statusByFileNodeId: {}, loading: false, error: null, refetch: mockRefetchGitTreeStatus };
+  },
 }));
 // The git status is a NON-polling read model: it changes only when something calls its `refetch`.
 // This stub therefore stands in for the server's own transition — `refetch` flips the value the next
@@ -39,14 +49,17 @@ let mockGitStatusValue: {
 let mockGitConnected = true;
 let mockNeedsReattach = false;
 jest.mock('@/hooks/use-git-status', () => ({
-  useGitStatus: () => ({
-    status: mockGitStatusValue,
-    connected: mockGitConnected,
-    loading: false,
-    error: null,
-    needsReattach: mockNeedsReattach,
-    refetch: mockRefetchGitStatus,
-  }),
+  useGitStatus: (_projectId: string, enabled?: boolean) => {
+    capturedReadEnabled.status = enabled;
+    return {
+      status: mockGitStatusValue,
+      connected: mockGitConnected,
+      loading: false,
+      error: null,
+      needsReattach: mockNeedsReattach,
+      refetch: mockRefetchGitStatus,
+    };
+  },
 }));
 const mockRefetchBehindAhead = jest.fn().mockResolvedValue(undefined);
 let mockBehindAheadValue: { behind: number; ahead: number; syncStatus?: string; lastSyncAt?: string | null } | null =
@@ -113,7 +126,14 @@ const mockSwitchBranch = jest.fn();
 const mockCreateBranch = jest.fn().mockResolvedValue(undefined);
 const mockClearSwitchMessage = jest.fn();
 jest.mock('@/hooks/use-branches', () => ({
-  useBranches: (_projectId: string, onSucceeded: (operationId: string) => void, onPaused?: () => void) => {
+  useBranches: (
+    _projectId: string,
+    onSucceeded: (operationId: string) => void,
+    onPaused?: () => void,
+    _remoteRevision?: string | null,
+    enabled?: boolean,
+  ) => {
+    capturedReadEnabled.branches = enabled;
     capturedBranchSwitchSucceeded = onSucceeded;
     capturedBranchSwitchPaused = onPaused ?? null;
     return {
@@ -170,6 +190,7 @@ beforeEach(() => {
   mockGitStatusValue = null;
   mockGitConnected = true;
   mockNeedsReattach = false;
+  mockReadRepository = true;
   capturedAutoRefresh = null;
   capturedRemoteRefreshSettled = null;
   mockRemoteRefreshStart.mockClear();
@@ -183,6 +204,14 @@ beforeEach(() => {
   mockCreateBranch.mockClear();
   mockUndoPull.mockReset();
   mockGetGitOperation.mockReset();
+});
+
+describe('useProjectGit — reading a repository only when there is one', () => {
+  test.each([true, false])('hands the connection read\'s verdict (%s) to the status, file-status and branch reads', (readRepository) => {
+    mockReadRepository = readRepository;
+    renderHook(() => useProjectGit({ projectId: 'p1', canEdit: true }));
+    expect(capturedReadEnabled).toEqual({ status: readRepository, treeStatus: readRepository, branches: readRepository });
+  });
 });
 
 describe('useProjectGit — conflict wording', () => {

@@ -65,6 +65,8 @@ export { ReceiveRepositoryWebhookUseCase } from './git/receive-repository-webhoo
 export type { ReceiveRepositoryWebhookInput, ReceiveRepositoryWebhookResult } from './git/receive-repository-webhook';
 export { GetLiveUpdateModeUseCase } from './git/get-live-update-mode';
 export type { GetLiveUpdateModeInput, GetLiveUpdateModeResult } from './git/get-live-update-mode';
+export { GetGitConnectionUseCase } from './git/get-git-connection';
+export type { GetGitConnectionInput } from './git/get-git-connection';
 export { EnsureRepositoryWebhookUseCase } from './git/ensure-repository-webhook';
 export { DEFAULT_REGISTRATION_LEASE_MS } from './git/ensure-repository-webhook';
 export type { EnsureRepositoryWebhookInput, RepositoryWebhookSettings } from './git/ensure-repository-webhook';

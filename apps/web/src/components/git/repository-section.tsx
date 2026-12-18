@@ -8,17 +8,18 @@
  * {@link RotateCredentialDialog}, {@link DisconnectDialog}); this section only chooses which view
  * to show and opens the matching dialog.
  *
- * Connection state is derived ENTIRELY from {@link useGitStatus} — its `connected` boolean, itself
- * derived from a 404 on the status endpoint — since there is no fetchable "current repository"
- * endpoint to read provider/remoteUrl/tokenHint from after the fact. The connected view therefore
- * shows only a plain connected state plus whatever `useGitStatus` already carries (branch, sync
- * status); a credential rotation's `tokenHint` is shown only once, straight from that call's own
- * response, as a status line under the section once the rotate dialog has closed.
+ * Whether the project is connected, and to which provider and remote URL, is read from
+ * {@link useGitConnection}; the branch and sync status come from {@link useGitStatus}, which reads
+ * only once the project is known to be connected. A credential rotation's `tokenHint` is shown only
+ * once, straight from that call's own response, as a status line under the section once the rotate
+ * dialog has closed.
  */
 import { useCallback, useState } from 'react';
 import { GitBranch, KeyRound, Link2, Unplug } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useGitStatus } from '@/hooks/use-git-status';
+import { useGitConnection } from '@/hooks/use-git-connection';
+import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
 import { ReattachRepositoryNotice } from '@/components/git/reattach-repository-notice';
 import { ConnectOrInitializeDialog } from './repository-connect-dialog';
 import { RotateCredentialDialog } from './repository-rotate-dialog';
@@ -71,14 +72,23 @@ export interface RepositorySectionProperties {
 }
 
 /**
- * The project settings page's "Git Repository" section. Reads {@link useGitStatus} and branches on
- * its `connected` boolean: disconnected offers Connect/Initialize, a connection whose working tree is
- * missing offers Re-attach, connected offers Rotate credential/Disconnect (plus whatever branch/sync info `useGitStatus` already carries). Every
- * action reloads that same status afterward so the section re-derives which view to show — no
+ * The project settings page's "Git Repository" section. Reads {@link useGitConnection} and
+ * {@link useGitStatus} and branches on whether the project is connected: disconnected offers Connect/Initialize, a connection whose working tree is
+ * missing offers Re-attach, connected names the provider and remote URL and offers Rotate
+ * credential/Disconnect. Every action reloads the connection and the status afterward so the section re-derives which view to show — no
  * separate poll of the status endpoint is added beyond the one initialize-operation poll.
  */
 export function RepositorySection({ projectId }: RepositorySectionProperties) {
-  const { status, connected, loading, needsReattach, refetch } = useGitStatus(projectId);
+  const gitConnection = useGitConnection(projectId);
+  const { status, connected, loading, needsReattach, refetch: refetchStatus } = useGitStatus(
+    projectId,
+    gitConnection.readRepository,
+  );
+  const { connection, refetch: refetchConnection } = gitConnection;
+  const refetch = useCallback(() => {
+    void refetchConnection();
+    void refetchStatus();
+  }, [refetchConnection, refetchStatus]);
   const [openDialog, setOpenDialog] = useState<OpenDialog>(null);
   // The last rotation's confirmation: undefined until one succeeds, then the hint it returned (or null).
   const [rotatedHint, setRotatedHint] = useState<string | null | undefined>(undefined);
@@ -92,7 +102,7 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
 
   const closeDialog = () => setOpenDialog(null);
 
-  if (loading) {
+  if (gitConnection.state === 'loading' || loading) {
     return <p className="text-sm text-muted-foreground">Loading repository connection…</p>;
   }
 
@@ -101,7 +111,7 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
     // connected, so the repair is offered instead.
     return (
       <div className="space-y-4">
-        <ReattachRepositoryNotice projectId={projectId} canReattach onReattached={() => void refetch()} />
+        <ReattachRepositoryNotice projectId={projectId} canReattach onReattached={refetch} />
       </div>
     );
   }
@@ -128,7 +138,7 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
           onOpenChange={(open) => {
             if (!open) closeDialog();
           }}
-          onSucceeded={() => void refetch()}
+          onSucceeded={refetch}
         />
         <ConnectOrInitializeDialog
           projectId={projectId}
@@ -137,7 +147,7 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
           onOpenChange={(open) => {
             if (!open) closeDialog();
           }}
-          onSucceeded={() => void refetch()}
+          onSucceeded={refetch}
         />
       </div>
     );
@@ -159,6 +169,15 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
           </>
         )}
       </div>
+
+      {connection && (
+        <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-sm">
+          <dt className="text-muted-foreground">Provider</dt>
+          <dd>{GIT_PROVIDER_DESCRIPTORS[connection.provider].label}</dd>
+          <dt className="text-muted-foreground">Remote URL</dt>
+          <dd className="break-all font-mono text-xs leading-5">{connection.remoteUrl}</dd>
+        </dl>
+      )}
 
       <GitLiveUpdatesIndicator key={rotations} projectId={projectId} />
 
@@ -200,7 +219,7 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
         onOpenChange={(open) => {
           if (!open) closeDialog();
         }}
-        onDisconnected={() => void refetch()}
+        onDisconnected={refetch}
       />
     </div>
   );

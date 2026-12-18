@@ -73,6 +73,7 @@ import { gitOAuthProvidersRoutes } from '../routes/git/oauth-providers';
 import { gitProvidersRoutes } from '../routes/git/providers';
 import { gitWebhookRoutes } from '../routes/git/webhooks';
 import { gitLiveUpdatesRoutes } from '../routes/projects/git/live-updates';
+import { gitConnectionRoutes } from '../routes/projects/git/connection';
 import { dictionaryRoutes } from '../routes/grammar/dictionary';
 import { ignoredLintsRoutes } from '../routes/grammar/ignored-lints';
 import { pdfExtensionRoutes } from '../routes/projects/pdf-extensions';
@@ -153,6 +154,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await innerApp.register(gitReattachRoutes);
       await innerApp.register(gitBehindAheadRoutes);
       await innerApp.register(gitLiveUpdatesRoutes);
+      await innerApp.register(gitConnectionRoutes);
       await innerApp.register(gitTreeStatusRoutes);
       await innerApp.register(gitStageRoutes);
       await innerApp.register(gitUnstageRoutes);

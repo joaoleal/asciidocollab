@@ -47,8 +47,16 @@ export interface UseGitStatus {
   refetch: () => Promise<void>;
 }
 
-/** React hook returning the project's connected git repository status for the status bar. */
-export function useGitStatus(projectId: string): UseGitStatus {
+/**
+ * React hook returning the project's connected git repository status for the status bar.
+ *
+ * @param projectId - The project whose status to load.
+ * @param enabled - Whether to read at all. False for a project known not to be connected (see
+ *   `useGitConnection`): the hook then reads nothing and reports not connected, so no 404 is ever
+ *   requested. Flipping it to true reads the status at once.
+ * @returns The status and its load state.
+ */
+export function useGitStatus(projectId: string, enabled: boolean = true): UseGitStatus {
   const [status, setStatus] = useState<GitStatusDto | null>(null);
   const [connected, setConnected] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -136,13 +144,24 @@ export function useGitStatus(projectId: string): UseGitStatus {
     // A fresh project (changed `projectId`, so `load` is new) loads from scratch, so its first
     // fetch shows the spinner again rather than inheriting a prior "loaded".
     hasLoadedOnce.current = false;
+    if (!enabled) {
+      // Known not to be connected: nothing to read, and whatever an earlier read showed is gone.
+      requestSeq.current += 1;
+      clearRetryTimer();
+      setStatus(null);
+      setConnected(false);
+      setNeedsReattach(false);
+      setError(null);
+      setLoading(false);
+      return undefined;
+    }
     let active = true;
     void load(() => active);
     return () => {
       active = false;
       clearRetryTimer();
     };
-  }, [load, clearRetryTimer]);
+  }, [load, clearRetryTimer, enabled]);
 
   useEffect(() => {
     mounted.current = true;
@@ -151,7 +170,10 @@ export function useGitStatus(projectId: string): UseGitStatus {
     };
   }, []);
 
-  const refetch = useCallback(() => load(() => mounted.current), [load]);
+  const refetch = useCallback(
+    () => (enabled ? load(() => mounted.current) : Promise.resolve()),
+    [load, enabled],
+  );
 
   return { status, connected, loading, error, needsReattach, refetch };
 }

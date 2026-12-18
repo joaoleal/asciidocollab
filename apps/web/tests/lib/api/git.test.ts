@@ -14,6 +14,7 @@ import {
   previewDiscard,
   disconnectRepository,
   getBehindAhead,
+  getGitConnection,
   getGitLiveUpdates,
   getBlame,
   getBranches,
@@ -260,6 +261,38 @@ describe('commitChanges', () => {
       status: 409,
       code: 'nothing_staged',
     });
+  });
+});
+
+describe('getGitConnection', () => {
+  test('GETs the project-scoped connection endpoint', async () => {
+    const body = {
+      connected: true,
+      provider: 'gitlab',
+      remoteUrl: 'https://gitlab.internal/docs/handbook.git',
+      currentBranch: 'main',
+      defaultBranch: 'main',
+      connectedAt: '2026-12-01T10:00:00.000Z',
+    };
+    okOnce(body);
+
+    const result = await getGitConnection('proj1');
+
+    expect(requestUrl()).toBe(`${API_BASE_URL}/api/projects/proj1/git/connection`);
+    expect(requestInit().credentials).toBe('include');
+    expect(result).toEqual(body);
+  });
+
+  test('answers a project without a repository plainly, not with a refusal', async () => {
+    okOnce({ connected: false });
+
+    await expect(getGitConnection('proj1')).resolves.toEqual({ connected: false });
+  });
+
+  test('surfaces a refusal', async () => {
+    failOnce(403, { error: { code: 'FORBIDDEN', message: 'Not a member' } });
+
+    await expect(getGitConnection('proj1')).rejects.toMatchObject({ status: 403 });
   });
 });
 

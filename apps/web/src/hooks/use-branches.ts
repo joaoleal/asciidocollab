@@ -110,12 +110,15 @@ const NOT_CONNECTED_STATUSES: ReadonlySet<number> = new Set([404]);
  * switcher would otherwise list them only after a reload. Each change re-reads the list quietly:
  * no loading state, and a failed re-read keeps the list on screen. That covers "Check for updates",
  * the background fetch, and a fetch a webhook delivery asked for alike.
+ * @param enabled - Whether to read the list at all. False for a project known not to be connected
+ * (see `useGitConnection`): the list is then empty and no 404 is ever requested.
  */
 export function useBranches(
   projectId: string,
   onSucceeded: (operationId: string) => void,
   onPaused?: () => void,
   remoteRevision?: string | null,
+  enabled: boolean = true,
 ): UseBranches {
   const [current, setCurrent] = useState<string | null>(null);
   const [branches, setBranches] = useState<BranchDto[]>([]);
@@ -166,14 +169,22 @@ export function useBranches(
   );
 
   useEffect(() => {
+    if (!enabled) {
+      loadSeq.current += 1;
+      setCurrent(null);
+      setBranches([]);
+      setError(null);
+      setLoading(false);
+      return undefined;
+    }
     let active = true;
     void load(() => active);
     return () => {
       active = false;
     };
-  }, [load]);
+  }, [load, enabled]);
 
-  const refetch = useCallback(() => load(() => true), [load]);
+  const refetch = useCallback(() => (enabled ? load(() => true) : Promise.resolve()), [load, enabled]);
   // Someone else's branch switch changes the current branch, and may bring branches with it.
   useFileTreeEvents(projectId, { onTreeChanged: () => void refetch() });
 
@@ -182,9 +193,9 @@ export function useBranches(
     const previous = seenRemoteRevision.current;
     seenRemoteRevision.current = remoteRevision;
     // The first answer only says when the last fetch was; the mount's own load already covers it.
-    if (previous === undefined || remoteRevision === undefined || previous === remoteRevision) return;
+    if (!enabled || previous === undefined || remoteRevision === undefined || previous === remoteRevision) return;
     void load(() => true, true);
-  }, [remoteRevision, load]);
+  }, [remoteRevision, load, enabled]);
 
   const createBranch = useCallback(
     async (name: string) => {

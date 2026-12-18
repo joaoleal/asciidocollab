@@ -29,8 +29,15 @@ export interface UseGitTreeStatus {
   refetch: () => Promise<void>;
 }
 
-/** React hook returning the project's per-file git status map for the file-tree badges. */
-export function useGitTreeStatus(projectId: string): UseGitTreeStatus {
+/**
+ * React hook returning the project's per-file git status map for the file-tree badges.
+ *
+ * @param projectId - The project whose file statuses to load.
+ * @param enabled - Whether to read at all. False for a project known not to be connected (see
+ *   `useGitConnection`): the map is then empty and no 404 is ever requested.
+ * @returns The map and its load state.
+ */
+export function useGitTreeStatus(projectId: string, enabled: boolean = true): UseGitTreeStatus {
   const [statusByFileNodeId, setStatusByFileNodeId] = useState<Record<string, FileGitStatus>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -65,14 +72,21 @@ export function useGitTreeStatus(projectId: string): UseGitTreeStatus {
   }, [projectId]);
 
   useEffect(() => {
+    if (!enabled) {
+      requestSeq.current += 1;
+      setStatusByFileNodeId({});
+      setError(null);
+      setLoading(false);
+      return undefined;
+    }
     let active = true;
     void load(() => active);
     return () => {
       active = false;
     };
-  }, [load]);
+  }, [load, enabled]);
 
-  const refetch = useCallback(() => load(() => true), [load]);
+  const refetch = useCallback(() => (enabled ? load(() => true) : Promise.resolve()), [load, enabled]);
 
   return { statusByFileNodeId, loading, error, refetch };
 }

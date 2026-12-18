@@ -100,4 +100,19 @@ describe('route registration', () => {
 
     await app.close();
   });
+
+  it('serves the connection read behind authentication', async () => {
+    const app = await buildServer();
+    await registerAllRoutes(app);
+    await app.ready();
+
+    expect(app.hasRoute({ method: 'GET', url: '/api/projects/:projectId/git/connection' })).toBe(true);
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/projects/550e8400-e29b-41d4-a716-446655440002/git/connection',
+    });
+    expect(response.statusCode).toBe(401);
+
+    await app.close();
+  });
 });

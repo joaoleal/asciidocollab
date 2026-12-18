@@ -113,6 +113,35 @@ jest.mock('@/hooks/use-git-status', () => ({
   useGitStatus: () => gitStatus,
 }));
 
+const mockRefetchConnection = jest.fn();
+
+/** The connected remote the connection read reports while `gitStatus.connected` is true. */
+const gitConnection: {
+  loading: boolean;
+  connection: {
+    connected: true;
+    provider: string;
+    remoteUrl: string;
+    currentBranch: string;
+    defaultBranch: string;
+    connectedAt: string;
+  } | null;
+} = { loading: false, connection: null };
+
+// The connection read follows the status stand-in: connected exactly when it says so.
+jest.mock('@/hooks/use-git-connection', () => ({
+  useGitConnection: () => {
+    let state = gitStatus.connected ? 'connected' : 'not-connected';
+    if (gitConnection.loading) state = 'loading';
+    return {
+      state,
+      connection: gitStatus.connected ? gitConnection.connection : null,
+      readRepository: state === 'connected',
+      refetch: mockRefetchConnection,
+    };
+  },
+}));
+
 jest.useFakeTimers();
 
 const PROJECT_ID = 'proj-1';
@@ -138,6 +167,8 @@ beforeEach(() => {
   gitStatus.loading = false;
   gitStatus.error = null;
   gitStatus.needsReattach = false;
+  gitConnection.loading = false;
+  gitConnection.connection = null;
   mockConnectRepository.mockResolvedValue({ repository: {} });
   mockInitializeRepository.mockResolvedValue({ operationId: 'op1', projectId: PROJECT_ID });
   mockDisconnectRepository.mockResolvedValue({ ok: true });
@@ -159,6 +190,13 @@ describe('RepositorySection — loading', () => {
     renderSection();
     expect(screen.queryByRole('button', { name: /connect to a remote/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /rotate credential/i })).not.toBeInTheDocument();
+  });
+
+  test('renders no actionable controls while the connection is still being read', () => {
+    gitConnection.loading = true;
+    renderSection();
+    expect(screen.getByText(/loading repository connection/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /connect to a remote/i })).not.toBeInTheDocument();
   });
 });
 
@@ -186,6 +224,7 @@ describe('RepositorySection — disconnected', () => {
       }),
     );
     await waitFor(() => expect(mockRefetch).toHaveBeenCalled());
+    expect(mockRefetchConnection).toHaveBeenCalled();
   });
 
   test('shows the mapped error for a non-owner connect attempt without reloading status', async () => {
@@ -399,6 +438,20 @@ describe('RepositorySection — connected', () => {
     expect(mockGetGitLiveUpdates).toHaveBeenCalledWith(PROJECT_ID);
   });
 
+  test('names the provider and the remote URL the project is connected to', () => {
+    gitConnection.connection = {
+      connected: true,
+      provider: 'gitlab',
+      remoteUrl: 'https://gitlab.internal/docs/handbook.git',
+      currentBranch: 'main',
+      defaultBranch: 'main',
+      connectedAt: '2026-12-01T10:00:00.000Z',
+    };
+    renderSection();
+    expect(screen.getByText('GitLab')).toBeInTheDocument();
+    expect(screen.getByText('https://gitlab.internal/docs/handbook.git')).toBeInTheDocument();
+  });
+
   test('shows the branch from the existing git status without fetching anything new', () => {
     renderSection();
     expect(screen.getByText('main')).toBeInTheDocument();
@@ -514,6 +567,7 @@ describe('RepositorySection — connected', () => {
 
     await waitFor(() => expect(mockDisconnectRepository).toHaveBeenCalledWith(PROJECT_ID));
     await waitFor(() => expect(mockRefetch).toHaveBeenCalled());
+    expect(mockRefetchConnection).toHaveBeenCalled();
   });
 
   test('cancelling the disconnect dialog does not call disconnect', () => {

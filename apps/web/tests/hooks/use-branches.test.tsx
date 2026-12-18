@@ -598,3 +598,28 @@ describe('useBranches polling outcomes', () => {
     // which the `active` cleanup flag in the poll effect prevents.
   });
 });
+
+describe('useBranches for a project known not to be connected', () => {
+  test('reads nothing, so no 404 is requested, not even after a fetch or a refetch', async () => {
+    const { result, rerender } = renderHook(
+      ({ revision }) => useBranches('proj1', jest.fn(), undefined, revision, false),
+      { initialProps: { revision: 'a' } },
+    );
+    rerender({ revision: 'b' });
+    await act(async () => {
+      await result.current.refetch();
+    });
+    expect(result.current.loading).toBe(false);
+    expect(result.current.branches).toEqual([]);
+    expect(mockGetBranches).not.toHaveBeenCalled();
+  });
+
+  test('lists the branches as soon as the project is known to be connected', async () => {
+    const { result, rerender } = renderHook(
+      ({ enabled }) => useBranches('proj1', jest.fn(), undefined, undefined, enabled),
+      { initialProps: { enabled: false } },
+    );
+    rerender({ enabled: true });
+    await waitFor(() => expect(result.current.branches).toEqual(BRANCH_LIST.branches));
+  });
+});

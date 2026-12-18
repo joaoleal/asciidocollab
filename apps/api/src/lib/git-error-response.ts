@@ -34,6 +34,11 @@ const GIT_ERROR_TABLE: Readonly<Record<string, GitErrorTableEntry>> = {
     code: 'insufficient_role',
     message: 'You do not have the required role for this action',
   },
+  ProjectNotFoundError: {
+    status: 404,
+    code: 'PROJECT_NOT_FOUND',
+    message: 'Project not found',
+  },
   RepositoryNotConnectedError: {
     status: 404,
     code: 'repository_not_connected',

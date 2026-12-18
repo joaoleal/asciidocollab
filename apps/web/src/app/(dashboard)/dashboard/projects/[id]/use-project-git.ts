@@ -2,6 +2,7 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { useGitTreeStatus } from '@/hooks/use-git-tree-status';
 import { useGitStatus } from '@/hooks/use-git-status';
+import { useGitConnection } from '@/hooks/use-git-connection';
 import { useBehindAhead } from '@/hooks/use-behind-ahead';
 import { useGitActivity } from '@/hooks/use-git-activity';
 import { usePull } from '@/hooks/use-pull';
@@ -103,7 +104,10 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   // for why a project with no connected git repository resolves to an empty map rather than an error).
   // `refetch` is reused as the commit dialog's onCommitted callback below, so a commit's badges update
   // from the SAME hook instance rather than adding a second status subscription.
-  const { statusByFileNodeId, refetch: refetchGitTreeStatus } = useGitTreeStatus(projectId);
+  // Whether there is a repository to read at all: the status, file-status and branch reads below
+  // answer 404 for a project that has none, and a browser logs every 404 in its console.
+  const { readRepository } = useGitConnection(projectId);
+  const { statusByFileNodeId, refetch: refetchGitTreeStatus } = useGitTreeStatus(projectId, readRepository);
   // Branch/sync/last-sync readout for the header's connection status bar. Same not-connected
   // convention as the tree-status hook above: a 404 means `connected:false`, not an error.
   // A connected project whose working tree is missing reads as `needsReattach`, not connected: the
@@ -113,7 +117,7 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
     connected: gitConnected,
     needsReattach: gitNeedsReattach,
     refetch: refetchGitStatus,
-  } = useGitStatus(projectId);
+  } = useGitStatus(projectId, readRepository);
 
   // The transient "✓ Pulled — Undo" / "✓ Switched to <branch> — Undo" affordance: set ONLY by a
   // clean pull's or clean branch switch's own success callback below (never by the shared
@@ -309,6 +313,7 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
     handleBranchSwitchSucceeded,
     handleOperationPaused,
     behindAhead === null ? undefined : behindAhead.lastSyncAt,
+    readRepository,
   );
   // Clears the affordance the MOMENT a switch is attempted — before the two possible synchronous
   // confirm-needed refusals could even fire — since it is `switchBranch` itself that reaches
