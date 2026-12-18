@@ -1,3 +1,4 @@
+import pino from 'pino';
 import { createMtlsFetch } from './mtls-fetch';
 import { GitWorkerTransportError, parseEnvelope, type GitWorkerResult } from './git-worker-envelope';
 import type {
@@ -255,7 +256,23 @@ export interface HttpGitWorkerClientConfig {
   tls?: { cert: Buffer; key: Buffer; ca: Buffer };
   /** Injectable fetch (overrides `tls`); defaults to an mTLS fetch when `tls` is set, else the global fetch. */
   fetch?: typeof globalThis.fetch;
+  /** Where a refused secret is reported; a module-level pino logger by default. */
+  logger?: GitWorkerClientLogger;
 }
+
+/** The one log call the client makes: a misconfiguration an operator must see. */
+export interface GitWorkerClientLogger {
+  /**
+   * Records an error.
+   *
+   * @param fields - Structured context; never a secret.
+   * @param message - What went wrong and what to check.
+   */
+  error(fields: Record<string, unknown>, message: string): void;
+}
+
+/** Reports a refused secret when no logger is injected. */
+const defaultLogger: GitWorkerClientLogger = pino();
 
 /**
  * Transport-only client interface for the git-worker's synchronous internal RPC endpoints (status,
@@ -509,6 +526,13 @@ export class HttpGitWorkerClient implements GitWorkerClient {
     }
 
     if (!response.ok) {
+      if (response.status === 401) {
+        // The route answers `git_worker_unavailable`; only this line says why. The secret is never logged.
+        (this.config.logger ?? defaultLogger).error(
+          { path, secretSent: this.config.secret !== undefined && this.config.secret.length > 0 },
+          "The git worker refused the API's internal secret. ASCIIDOCOLLAB_GIT_WORKER_SECRET must equal the worker's ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_SECRET.",
+        );
+      }
       throw new GitWorkerTransportError(`git-worker request to ${path} failed with status ${response.status}`);
     }
 

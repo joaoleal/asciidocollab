@@ -1321,4 +1321,36 @@ describe('HttpGitWorkerClient', () => {
         }),
     ).not.toThrow();
   });
+
+  describe('a secret the worker refuses', () => {
+    it('logs which settings must match, never the secret, and still reports a transport failure', async () => {
+      const logged: { fields: Record<string, unknown>; message: string }[] = [];
+      const client = new HttpGitWorkerClient({
+        baseUrl: 'http://127.0.0.1:4010',
+        secret: 'api-side-secret-value',
+        fetch: async () => new Response(null, { status: 401 }),
+        logger: { error: (fields, message) => logged.push({ fields, message }) },
+      });
+
+      await expect(client.getStatus({ projectId, actorId })).rejects.toBeInstanceOf(GitWorkerTransportError);
+
+      expect(logged).toHaveLength(1);
+      expect(logged[0].fields).toEqual({ path: GIT_WORKER_STATUS_PATH, secretSent: true });
+      expect(logged[0].message).toMatch(/ASCIIDOCOLLAB_GIT_WORKER_SECRET must equal.*ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_SECRET/);
+      expect(JSON.stringify(logged)).not.toContain('api-side-secret-value');
+    });
+
+    it('logs nothing for any other refusal', async () => {
+      const logged: unknown[] = [];
+      const client = new HttpGitWorkerClient({
+        baseUrl: 'http://127.0.0.1:4010',
+        fetch: async () => new Response(null, { status: 500 }),
+        logger: { error: (fields) => logged.push(fields) },
+      });
+
+      await expect(client.getStatus({ projectId, actorId })).rejects.toBeInstanceOf(GitWorkerTransportError);
+
+      expect(logged).toEqual([]);
+    });
+  });
 });

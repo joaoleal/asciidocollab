@@ -416,6 +416,11 @@ export function createGitOpsRequestHandler(
     // request. Checking the path first would answer 404 for an unknown path and 401 for a known one,
     // an oracle an unauthenticated caller could use to enumerate which internal endpoints exist.
     if (deps.secret && !secretMatches(request.headers[SECRET_HEADER], deps.secret)) {
+      // Said here because the API only learns that the worker is "unavailable". Neither value is logged.
+      deps.logger.warn(
+        { path, secretSent: request.headers[SECRET_HEADER] !== undefined },
+        'Refused an internal git request: its secret does not match. The API\'s ASCIIDOCOLLAB_GIT_WORKER_SECRET must equal this worker\'s ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_SECRET.',
+      );
       request.resume();
       response.writeHead(401).end();
       return;

@@ -127,11 +127,11 @@ function recordingResponse(headersSent = false): RecordedResponse {
   return response;
 }
 
-function fakeLogger(): { info: jest.Mock; error: jest.Mock } {
-  return { info: jest.fn(), error: jest.fn() };
+function fakeLogger(): { info: jest.Mock; warn: jest.Mock; error: jest.Mock } {
+  return { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 }
 
-function asLogger(logger: { info: jest.Mock; error: jest.Mock }): Logger {
+function asLogger(logger: { info: jest.Mock; warn: jest.Mock; error: jest.Mock }): Logger {
   return logger as unknown as Logger;
 }
 
@@ -163,7 +163,7 @@ interface HandlerDoubles {
   previewPush: jest.Mock;
   deregisterWebhook: jest.Mock;
   reattach: jest.Mock;
-  logger: { info: jest.Mock; error: jest.Mock };
+  logger: { info: jest.Mock; warn: jest.Mock; error: jest.Mock };
   secret?: string;
 }
 
@@ -1994,6 +1994,31 @@ describe('createGitOpsRequestHandler', () => {
     );
     expect(response.statusCode).toBe(401);
     expect(response.body ?? '').not.toContain('super-secret-value');
+  });
+
+  it('logs a refused secret, naming both settings but never either value', async () => {
+    const doubles = handlerDoubles();
+    doubles.secret = 'super-secret-value';
+    await handle(
+      doubles,
+      fakeRequest('POST', GIT_STATUS_PATH, { 'x-git-worker-internal-secret': 'wrong-sent-value' }),
+      recordingResponse(),
+      statusBody,
+    );
+
+    expect(doubles.logger.warn).toHaveBeenCalledTimes(1);
+    const [fields, message] = doubles.logger.warn.mock.calls[0];
+    expect(fields).toEqual({ path: GIT_STATUS_PATH, secretSent: true });
+    expect(message).toMatch(/ASCIIDOCOLLAB_GIT_WORKER_SECRET.*ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_SECRET/);
+    expect(JSON.stringify(doubles.logger.warn.mock.calls)).not.toMatch(/super-secret-value|wrong-sent-value/);
+  });
+
+  it('says so when a request carries no secret at all', async () => {
+    const doubles = handlerDoubles();
+    doubles.secret = 'super-secret-value';
+    await handle(doubles, fakeRequest('POST', GIT_STATUS_PATH), recordingResponse(), statusBody);
+
+    expect(doubles.logger.warn.mock.calls[0][0]).toEqual({ path: GIT_STATUS_PATH, secretSent: false });
   });
 
   it('rejects a secret of a different length and accepts the exact one', async () => {
