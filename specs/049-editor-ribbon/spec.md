@@ -6,7 +6,7 @@
 
 **Status**: Draft
 
-**Input**: User description: "Replace the AsciiDoc editor's formatting toolbar with a tabbed ribbon: Write, Insert, Settings and a contextual Table tab; two rows of tools by default; never wraps or clips at any editor width; heading and text-style actions toggle; tooltips show the markup; one Tab stop per row. Only the editor toolbar changes. Agreed design: the interactive mockup at `specs/research/editor-ribbon/index.html` (local, untracked)."
+**Input**: User description: "Replace the AsciiDoc editor's formatting toolbar with a tabbed ribbon: Write, Insert, Settings and a contextual Table tab; two rows of tools by default; never wraps or clips at any editor width; heading and text-style actions toggle; tooltips show the markup; one Tab stop per row. Only the editor toolbar changes."
 
 ## Context
 
@@ -154,7 +154,7 @@ Keyboard users reach the toolbar with few Tab presses: each toolbar row is one T
 
 ### Measurable Outcomes
 
-- **SC-001**: At an editor width of 520 px the toolbar is at most 116 px tall in the two-row layout and at most 82 px in the one-row layout (the agreed mockup's heights), against 137 px today, and no taller at any width.
+- **SC-001**: At an editor width of 520 px the toolbar is at most 116 px tall in the two-row layout and at most 82 px in the one-row layout, against 137 px today, and no taller at any width.
 - **SC-002**: At every editor width from 240 px to 1440 px, every Write and Insert action is reachable with at most two activations (a tab, then the tool or the More menu entry), and no control is clipped or wrapped.
 - **SC-003**: Moving the cursor into or out of a table moves the editor text by 0 px.
 - **SC-004**: A keyboard user passes the whole toolbar in 3 Tab presses or fewer, against about 35 today.
@@ -168,5 +168,4 @@ Keyboard users reach the toolbar with few Tab presses: each toolbar row is one T
 - The 240 px lower bound is the narrowest editor panel the layout allows in practice; nothing narrower is designed for.
 - Admonitions and headings are grouped into menus; the individual Heading 1-5 and admonition buttons are not kept alongside them.
 - The Description List action keeps today's markup, even though it is not a complete description-list entry; changing it is out of scope.
-- The mockup is the visual reference; it is a local, untracked file and is not part of the deliverable.
 - A contextual tab that appears only in a context is a known ribbon pattern; a patent check before commercial release should include it (raised during design, not a blocker for implementation).
