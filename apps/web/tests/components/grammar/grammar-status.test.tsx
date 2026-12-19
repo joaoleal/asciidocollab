@@ -14,4 +14,16 @@ describe('GrammarStatus', () => {
     expect(screen.getByTitle('Grammar issues')).toHaveTextContent('1');
     expect(screen.getByTitle('Style issues')).toHaveTextContent('2');
   });
+
+  test('may break between the indicator and the counts, but never inside either', () => {
+    render(<GrammarStatus counts={{ spelling: 3, grammar: 1, style: 2 }} engineReady />);
+    const readout = screen.getByLabelText('Grammar status');
+    const counts = screen.getByTitle('Spelling issues').parentElement;
+    expect(readout).toHaveClass('flex-wrap');
+    expect(readout).not.toHaveClass('whitespace-nowrap');
+    expect(screen.getByText('On-device')).toHaveClass('whitespace-nowrap');
+    expect(counts).toHaveClass('whitespace-nowrap');
+    expect(counts).toContainElement(screen.getByTitle('Style issues'));
+    expect(counts?.parentElement).toBe(readout);
+  });
 });

@@ -40,17 +40,20 @@ const CATEGORY_TITLES: Readonly<Record<GrammarCategory, string>> = {
 export function GrammarStatus({ counts, engineReady, className }: GrammarStatusProperties): React.JSX.Element | null {
   if (!engineReady) return null;
   return (
-    <span className={cn('flex items-center gap-2 whitespace-nowrap', className)} aria-label="Grammar status">
-      <span className="flex items-center gap-1 text-[hsl(var(--success))]" title="Checking on your device">
+    // In a narrow status bar the counts move under the indicator as one piece; neither part breaks.
+    <span className={cn('flex flex-wrap items-center gap-x-2', className)} aria-label="Grammar status">
+      <span className="flex items-center gap-1 whitespace-nowrap text-[hsl(var(--success))]" title="Checking on your device">
         <span className="inline-block h-1.5 w-1.5 rounded-full bg-[hsl(var(--success))]" aria-hidden="true" />
         On-device
       </span>
-      {GRAMMAR_CATEGORIES.map((category) => (
-        <span key={category} className="flex items-center gap-1 tabular-nums" title={CATEGORY_TITLES[category]}>
-          <span className={cn('inline-block h-1.5 w-1.5 rounded-full', GRAMMAR_CATEGORY_DOT_CLASS[category])} aria-hidden="true" />
-          {counts[category]}
-        </span>
-      ))}
+      <span className="flex items-center gap-2 whitespace-nowrap">
+        {GRAMMAR_CATEGORIES.map((category) => (
+          <span key={category} className="flex items-center gap-1 tabular-nums" title={CATEGORY_TITLES[category]}>
+            <span className={cn('inline-block h-1.5 w-1.5 rounded-full', GRAMMAR_CATEGORY_DOT_CLASS[category])} aria-hidden="true" />
+            {counts[category]}
+          </span>
+        ))}
+      </span>
     </span>
   );
 }

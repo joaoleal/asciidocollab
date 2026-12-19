@@ -165,7 +165,7 @@ test.describe('the Print preview style', () => {
     // Both preferences these tests act on are stored on the shared account: the selected style, and
     // scroll sync. Start each test from the defaults so "the brand style is the active one" and "the
     // toggle turns sync ON" are statements about the product rather than about run order.
-    await setEditorPreferences(page, { previewStyle: 'asciidocollab', scrollSyncEnabled: false });
+    await setEditorPreferences(page, { previewStyle: 'asciidocollab', scrollSyncEnabled: false, spellcheckEnabled: true });
     projectId = await createProject(page, `Print Preview ${Date.now()}`);
     const fileNodeId = await createTestFile(page, projectId, null, 'print.adoc');
     await writeFileContent(page, projectId, fileNodeId, SOURCE);
@@ -233,6 +233,9 @@ test.describe('the Print preview style', () => {
       await page.mouse.up();
     };
     const expectBothFit = async (where: string) => {
+      // The grammar readout is the widest item of the status bar and arrives last; checking before it
+      // shows would pass a status bar that does not fit.
+      await expect(page.getByLabel('Grammar status')).toBeVisible({ timeout: 30_000 });
       await expect(async () => {
         expect(await misfits(page.getByTestId('preview-header')), `preview header, ${where}`).toEqual([]);
         expect(await misfits(page.getByTestId('editor-status-bar')), `status bar, ${where}`).toEqual([]);
