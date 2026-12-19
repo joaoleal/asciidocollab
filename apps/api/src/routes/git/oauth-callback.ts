@@ -1,9 +1,11 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
+import { ProjectId, UserId } from '@asciidocollab/domain';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { isGitOAuthProviderName } from '../../config/schema-git';
 import { exchangeCodeForToken } from '../../lib/git-oauth';
 import { redeemOAuthBrowserBinding } from '../../lib/git-oauth-browser-binding';
 import { readOAuthState } from '../../lib/git-oauth-state';
+import { whatBecameOfConnect } from '../../lib/lost-connect-answer';
 
 /** Query parameters `GET /api/git/oauth/:provider/callback` accepts. */
 interface GitOAuthCallbackQuery {
@@ -28,6 +30,14 @@ function redirectProjectFailure(reply: FastifyReply, frontendUrl: string, projec
 /** Redirects to the given project's settings page with a success indicator. */
 function redirectSuccess(reply: FastifyReply, frontendUrl: string, projectId: string): FastifyReply {
   return reply.redirect(`${frontendUrl}/dashboard/projects/${projectId}/settings?gitOAuth=connected`, 302);
+}
+
+/**
+ * Redirects to the given project's settings page with a still-connecting indicator: the worker's answer
+ * was lost while it was still connecting, and the page shows the connection once it is announced.
+ */
+function redirectPending(reply: FastifyReply, frontendUrl: string, projectId: string): FastifyReply {
+  return reply.redirect(`${frontendUrl}/dashboard/projects/${projectId}/settings?gitOAuth=pending`, 302);
 }
 
 /**
@@ -62,6 +72,11 @@ function redirectSuccess(reply: FastifyReply, frontendUrl: string, projectId: st
  * accept the connection. Nothing about *why* a given attempt failed is ever put in the redirect URL,
  * a log line, or a response body: not the code, the verifier, the client secret, the access token,
  * or the underlying error.
+ *
+ * The worker finishes connecting whether or not this request still waits, so a lost answer is read
+ * back as the connect route reads it: a link saved since for the actor of the attempt redirects to
+ * `connected`; a worker still holding a project with no link redirects to `pending` and is watched, so
+ * the settings page hears when it is done; anything else is `failed`.
  *
  * Rate-limited on the shared git budget because it is reachable unauthenticated — an unreadable
  * `state` is rejected before any outbound call, so the cost of a bogus request is one failed
@@ -147,6 +162,8 @@ export async function gitOAuthCallbackRoutes(app: FastifyInstance): Promise<void
         return redirectProjectFailure(reply, frontendUrl, oauthState.projectId);
       }
 
+      const projectId = ProjectId.create(oauthState.projectId);
+      const connectedBefore = await request.server.repos.gitRepository.findByProjectId(projectId);
       let connectResult;
       try {
         connectResult = await request.server.stores.gitWorkerClient.connect({
@@ -161,6 +178,17 @@ export async function gitOAuthCallbackRoutes(app: FastifyInstance): Promise<void
         });
       } catch (error_) {
         if (error_ instanceof GitWorkerTransportError) {
+          // The worker finishes connecting whether or not anybody still waits for it, as for a connect
+          // with a pasted token: a link saved since for the actor of the attempt is this attempt's.
+          const outcome =
+            connectedBefore === null
+              ? await whatBecameOfConnect(request, projectId, UserId.create(oauthState.actorId))
+              : { status: 'not_begun' };
+          if (outcome.status === 'connected') return redirectSuccess(reply, frontendUrl, oauthState.projectId);
+          if (outcome.status === 'under_way') {
+            request.server.gitOperationWatcher.watchConnect(projectId);
+            return redirectPending(reply, frontendUrl, oauthState.projectId);
+          }
           return redirectProjectFailure(reply, frontendUrl, oauthState.projectId);
         }
         throw error_;

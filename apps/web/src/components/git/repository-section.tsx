@@ -26,6 +26,7 @@ import { ConnectOrInitializeDialog } from './repository-connect-dialog';
 import { RotateCredentialDialog } from './repository-rotate-dialog';
 import { DisconnectDialog } from './repository-disconnect-dialog';
 import { GitLiveUpdatesIndicator } from './git-live-updates-indicator';
+import { describeOAuthReturn } from './repository-error-messages';
 import type { GitSyncStatus } from '@asciidocollab/shared';
 
 /**
@@ -70,6 +71,11 @@ type OpenDialog = 'connect' | 'initialize' | 'rotate' | 'disconnect' | null;
 export interface RepositorySectionProperties {
   /** The project whose git repository connection this section manages. */
   projectId: string;
+  /**
+   * How a guided (OAuth) connect ended, as the server's redirect back to this page reported it in
+   * `?gitOAuth=`: `connected`, `pending` (the server was still connecting) or `failed`.
+   */
+  oauthReturn?: string | null;
 }
 
 /**
@@ -79,7 +85,7 @@ export interface RepositorySectionProperties {
  * credential/Disconnect. Every action reloads the connection and the status afterward so the section re-derives which view to show — no
  * separate poll of the status endpoint is added beyond the one initialize-operation poll.
  */
-export function RepositorySection({ projectId }: RepositorySectionProperties) {
+export function RepositorySection({ projectId, oauthReturn = null }: RepositorySectionProperties) {
   const gitConnection = useGitConnection(projectId);
   const { status, connected, loading, needsReattach, refetch: refetchStatus } = useGitStatus(
     projectId,
@@ -117,6 +123,12 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
   }, []);
 
   const closeDialog = () => setOpenDialog(null);
+  const oauthMessage = describeOAuthReturn(oauthReturn, connected);
+  const oauthStatus = oauthMessage === null ? null : (
+    <p role="status" className="text-sm text-muted-foreground">
+      {oauthMessage}
+    </p>
+  );
 
   if (gitConnection.state === 'loading' || loading) {
     return <p className="text-sm text-muted-foreground">Loading repository connection…</p>;
@@ -135,6 +147,7 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
   if (!connected) {
     return (
       <div className="space-y-4">
+        {oauthStatus}
         <p className="text-sm text-muted-foreground">
           This project is not connected to a remote git repository.
         </p>
@@ -171,6 +184,7 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
 
   return (
     <div className="space-y-4">
+      {oauthStatus}
       <div className="flex items-center gap-2 text-sm">
         <span className="flex items-center gap-1 text-[hsl(var(--success))]">
           <GitBranch className="h-4 w-4" aria-hidden="true" />

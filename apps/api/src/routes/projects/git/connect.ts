@@ -1,40 +1,11 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { ProjectId, UserId, type GitRepository } from '@asciidocollab/domain';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { GIT_ACCOUNT_USERNAME_MAX_LENGTH, isGitProvider, type GitRepositoryDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { requireOwnerRole } from '../../../lib/git-write-lock';
+import { whatBecameOfConnect, type LostConnectOutcome } from '../../../lib/lost-connect-answer';
 import { sendConnectUnfinishedResponse, sendGitErrorResponse, sendGitWorkerUnavailableResponse } from '../../../lib/git-error-response';
-
-/** What became of a connect whose answer from the worker was lost. */
-type LostConnectOutcome =
-  | { readonly status: 'connected'; readonly repository: GitRepository }
-  | { readonly status: 'under_way' }
-  | { readonly status: 'not_begun' };
-
-/**
- * Reads what became of a connect whose answer from the worker was lost: the link the worker saved for
- * `actorId` since; or, with no link yet, a worker still holding the project, which on a project that is
- * not connected can only be that connect at work. Anything else, a link somebody else saved included,
- * or state that cannot be read, is a connect that never began as far as the caller can tell.
- */
-async function whatBecameOfConnect(request: FastifyRequest, projectId: ProjectId, actorId: UserId): Promise<LostConnectOutcome> {
-  let outcome: LostConnectOutcome;
-  try {
-    const repository = await request.server.repos.gitRepository.findByProjectId(projectId);
-    if (repository === null) {
-      outcome = (await request.server.repos.gitOperation.isGuardedByWorker(projectId)) ? { status: 'under_way' } : { status: 'not_begun' };
-    } else {
-      const isTheCallers = repository.connectedByUserId?.equals(actorId) === true && repository.syncStatus !== 'DISCONNECTED';
-      outcome = isTheCallers ? { status: 'connected', repository } : { status: 'not_begun' };
-    }
-  } catch (error) {
-    request.log.warn({ err: error, projectId: projectId.value }, 'could not read whether a connect whose answer was lost went through');
-    return { status: 'not_begun' };
-  }
-  request.log.warn({ projectId: projectId.value, outcome: outcome.status }, 'the git worker did not answer a connect in time');
-  return outcome;
-}
 
 /** The wire shape of a repository link the worker saved, read back from the database. */
 function toGitRepositoryDto(repository: GitRepository): GitRepositoryDto {

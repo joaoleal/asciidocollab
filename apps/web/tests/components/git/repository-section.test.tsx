@@ -270,6 +270,20 @@ describe('RepositorySection — disconnected', () => {
     expect(mockRefetchConnection).toHaveBeenCalledTimes(1);
   });
 
+  test('after a guided connect the server was still making, says so until the project announces the connection', async () => {
+    const { rerender } = render(<RepositorySection projectId={PROJECT_ID} oauthReturn="pending" />);
+    expect(screen.getByRole('status')).toHaveTextContent(/still being connected/i);
+
+    await act(async () => {
+      sectionEventHandlers().onGitStateChanged?.({ type: 'git-state-changed' });
+    });
+    expect(mockRefetchConnection).toHaveBeenCalledTimes(1);
+
+    gitStatus.connected = true;
+    rerender(<RepositorySection projectId={PROJECT_ID} oauthReturn="pending" />);
+    expect(screen.queryByText(/still being connected/i)).not.toBeInTheDocument();
+  });
+
   test('initializing starts the queued operation and clears the token', async () => {
     renderSection();
     fireEvent.click(screen.getByRole('button', { name: /initialize & publish/i }));

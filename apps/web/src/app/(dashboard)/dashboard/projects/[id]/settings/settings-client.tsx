@@ -69,7 +69,12 @@ export function SettingsClient({ project, currentUserRole, currentUserId }: Sett
   const isOwner = currentUserRole === "owner";
 
   const basePath = `/dashboard/projects/${project.id}/settings`;
-  const section = resolveSettingsSection(searchParameters?.get("section"), isOwner);
+  // A guided connect comes back here with `?gitOAuth=` and no section: its outcome belongs to the repository.
+  const oauthReturn = searchParameters?.get("gitOAuth") ?? null;
+  const section = resolveSettingsSection(
+    searchParameters?.get("section") ?? (oauthReturn === null ? null : "repository"),
+    isOwner,
+  );
   const definition = settingsSection(section);
 
   return (
@@ -94,6 +99,7 @@ export function SettingsClient({ project, currentUserRole, currentUserId }: Sett
           isOwner={isOwner}
           isArchived={isArchived}
           section={section}
+          oauthReturn={oauthReturn}
           sectionLabel={definition.label}
           sectionDescription={definition.description}
           basePath={basePath}
@@ -111,6 +117,8 @@ interface SectionedSettingsProperties {
   isOwner: boolean;
   isArchived: boolean;
   section: SettingsSectionId;
+  /** How a guided connect ended (`?gitOAuth=`), for the repository section; null when none. */
+  oauthReturn: string | null;
   sectionLabel: string;
   sectionDescription: string;
   basePath: string;
@@ -146,6 +154,7 @@ function SectionedSettings({
   isOwner,
   isArchived,
   section,
+  oauthReturn,
   sectionLabel,
   sectionDescription,
   basePath,
@@ -213,7 +222,7 @@ function SectionedSettings({
         {section === "extensions" && <ExtensionsSection />}
         {section === "repository" && isOwner && (
           <>
-            <RepositorySection projectId={project.id} />
+            <RepositorySection projectId={project.id} oauthReturn={oauthReturn} />
             <GitignoreSection
               projectId={project.id}
               userId={currentUserId}

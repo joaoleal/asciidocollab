@@ -1,6 +1,7 @@
 import {
   DATA_CENTER_SERVER_REFUSAL_MESSAGES,
   describeConnectFailure,
+  describeOAuthReturn,
   describeDisconnectFailure,
   describeFailedOperation,
   describeHostNotAllowed,
@@ -492,5 +493,29 @@ describe('a repository larger than the import limit', () => {
     expect(describeOperationFailure('repository_too_large', { fallback: 'The import failed.' })).toMatch(
       /larger than this server's size limit.*nothing was imported.*administrator.*ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB/,
     );
+  });
+});
+
+describe('describeOAuthReturn', () => {
+  it('says a guided connect is still being made until the connection shows', () => {
+    expect(describeOAuthReturn('pending', false)).toBe(
+      'The repository is still being connected. This page shows it as soon as that is done; there is no need to connect again.',
+    );
+    expect(describeOAuthReturn('pending', true)).toBeNull();
+  });
+
+  it('confirms a guided connect that went through', () => {
+    expect(describeOAuthReturn('connected', true)).toBe('The repository is connected.');
+  });
+
+  it('says a guided connect failed, and how to go on', () => {
+    expect(describeOAuthReturn('failed', false)).toBe(
+      "The guided connection didn't go through. Try again, or connect with an access token.",
+    );
+  });
+
+  it('says nothing without an outcome, or for one it does not know', () => {
+    expect(describeOAuthReturn(null, false)).toBeNull();
+    expect(describeOAuthReturn('nonsense', false)).toBeNull();
   });
 });

@@ -277,10 +277,40 @@ export function describeConnectFailure(caught: unknown, remoteUrl = ''): string 
     case 'connect_unfinished': {
       // The server lost the worker's answer but the worker is still connecting; connecting again
       // would only be refused. The settings section re-reads the connection when it is announced.
-      return 'The repository is still being connected. This page shows it as soon as that is done; there is no need to connect again.';
+      return CONNECT_UNFINISHED_MESSAGE;
     }
     default: {
       return "Couldn't connect the repository.";
+    }
+  }
+}
+
+/** Said while a connect whose answer the server lost is still being made; connecting again would be refused. */
+const CONNECT_UNFINISHED_MESSAGE =
+  'The repository is still being connected. This page shows it as soon as that is done; there is no need to connect again.';
+
+/**
+ * Words for how a guided (OAuth) connect ended, which the server's redirect back to the settings page
+ * reports in `?gitOAuth=`. A connect still being made is only mentioned until the connection shows:
+ * the section re-reads it when the project announces it, and the connected view then speaks for itself.
+ *
+ * @param outcome - The `gitOAuth` query value, or null when the page was not reached from a guided connect.
+ * @param connected - Whether the section currently shows the project as connected.
+ * @returns The sentence to show, or null when there is nothing to say.
+ */
+export function describeOAuthReturn(outcome: string | null, connected: boolean): string | null {
+  switch (outcome) {
+    case 'connected': {
+      return 'The repository is connected.';
+    }
+    case 'pending': {
+      return connected ? null : CONNECT_UNFINISHED_MESSAGE;
+    }
+    case 'failed': {
+      return "The guided connection didn't go through. Try again, or connect with an access token.";
+    }
+    default: {
+      return null;
     }
   }
 }

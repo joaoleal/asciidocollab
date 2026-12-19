@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import fastifyCookie from '@fastify/cookie';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { GitProvider, GitRepository, GitRepositoryId, ProjectId, UserId } from '@asciidocollab/domain';
 import { SessionEncryption } from '@asciidocollab/infrastructure';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { gitOAuthCallbackRoutes } from '../../../src/routes/git/oauth-callback';
@@ -67,6 +68,30 @@ interface HarnessOptions {
   githubConfig?: typeof GITHUB_CONFIG;
   /** When given, every `request.log.warn(...)` call's arguments are pushed here. */
   captureWarnCalls?: unknown[][];
+  /** The project's repository link before the worker was called. */
+  repositoryBefore?: GitRepository | null;
+  /** The project's repository link once the worker was called. */
+  repositoryAfterwards?: GitRepository | null;
+  /** Whether a git worker holds the project's guard once the worker was called, as a running connect does. */
+  guardedAfterwards?: boolean;
+}
+
+/** A link the worker saved for the project, connected by `connectedBy`. */
+function savedRepository(connectedBy: string): GitRepository {
+  return new GitRepository(
+    GitRepositoryId.create('990e8400-e29b-41d4-a716-446655440020'),
+    ProjectId.create(PROJECT_ID),
+    GitProvider.create('github'),
+    'https://github.com/acme/handbook.git',
+    'credential-reference',
+    'main',
+    'UP_TO_DATE',
+    null,
+    null,
+    null,
+    new Date('2026-08-24T12:00:00.000Z'),
+    UserId.create(connectedBy),
+  );
 }
 
 function buildHarness(options: HarnessOptions = {}) {
@@ -75,12 +100,20 @@ function buildHarness(options: HarnessOptions = {}) {
     connectError,
     githubConfig = GITHUB_CONFIG,
     captureWarnCalls,
+    repositoryBefore = null,
+    repositoryAfterwards = null,
+    guardedAfterwards = false,
   } = options;
 
+  let workerCalled = false;
   const connect = jest.fn(async (_input: unknown) => {
+    workerCalled = true;
     if (connectError) throw connectError;
     return connectResult;
   });
+  const findByProjectId = jest.fn(async () => (workerCalled ? repositoryAfterwards : repositoryBefore));
+  const isGuardedByWorker = jest.fn(async () => workerCalled && guardedAfterwards);
+  const watchConnect = jest.fn();
 
   const app = Fastify();
   app.setErrorHandler(errorHandler);
@@ -100,6 +133,8 @@ function buildHarness(options: HarnessOptions = {}) {
   } as never);
   app.decorate('services', { gitOAuthStateEncryption: stateEncryption } as never);
   app.decorate('stores', { gitWorkerClient: { connect } } as never);
+  app.decorate('repos', { gitRepository: { findByProjectId }, gitOperation: { isGuardedByWorker } } as never);
+  app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn(), watchConnect });
 
   if (captureWarnCalls) {
     app.addHook('onRequest', (request, _reply, done) => {
@@ -120,7 +155,7 @@ function buildHarness(options: HarnessOptions = {}) {
     return app;
   };
 
-  return { build, connect };
+  return { build, connect, watchConnect };
 }
 
 function callback(app: FastifyInstance, provider: string, query: Record<string, string>) {
@@ -379,6 +414,48 @@ describe('GET /api/git/oauth/:provider/callback', () => {
     );
 
     await app.close();
+  });
+
+  describe('when the answer of the worker is lost (it finishes connecting whether or not anybody waits)', () => {
+    const lost = new GitWorkerTransportError('timed out');
+    const settings = `${FRONTEND_URL}/dashboard/projects/${PROJECT_ID}/settings`;
+
+    it('redirects to the success indicator when the worker saved the link for the actor of the attempt', async () => {
+      const { build } = buildHarness({ connectError: lost, repositoryAfterwards: savedRepository(ACTOR_ID) });
+      const app = await build();
+
+      const response = await callback(app, 'github', { code: AUTH_CODE, state: mintValidState() });
+
+      expect(response.headers.location).toBe(`${settings}?gitOAuth=connected`);
+      await app.close();
+    });
+
+    it('redirects to a still-connecting indicator, and watches the connect, while a worker still holds the project', async () => {
+      const { build, watchConnect } = buildHarness({ connectError: lost, guardedAfterwards: true });
+      const app = await build();
+
+      const response = await callback(app, 'github', { code: AUTH_CODE, state: mintValidState() });
+
+      expect(response.headers.location).toBe(`${settings}?gitOAuth=pending`);
+      expect(watchConnect).toHaveBeenCalledWith(expect.objectContaining({ value: PROJECT_ID }));
+      await app.close();
+    });
+
+    it('does not take a link that was there before, or that somebody else saved, for the outcome', async () => {
+      for (const options of [
+        { repositoryBefore: savedRepository(ACTOR_ID), repositoryAfterwards: savedRepository(ACTOR_ID) },
+        { repositoryAfterwards: savedRepository(FOREIGN_ACTOR_ID) },
+      ]) {
+        const { build, watchConnect } = buildHarness({ connectError: lost, guardedAfterwards: true, ...options });
+        const app = await build();
+
+        const response = await callback(app, 'github', { code: AUTH_CODE, state: mintValidState() });
+
+        expect(response.headers.location).toBe(`${settings}?gitOAuth=failed`);
+        expect(watchConnect).not.toHaveBeenCalled();
+        await app.close();
+      }
+    });
   });
 
   it('redirects to the project failure page when the provider was unconfigured by the time the callback lands', async () => {
