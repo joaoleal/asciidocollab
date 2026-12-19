@@ -306,7 +306,7 @@ function inl(s,mk){ // mk: keep markup visible (editor) or render (preview)
   return t}
 function hl(src){return src.split('\n').map(l=>{
   let m;if(m=l.match(/^(=+)( .+)$/))return `<span class="s-m">${m[1]}</span><span class="${m[1]=='='?'s-h0':'s-h'}">${esc(m[2])}</span>`;
-  if(/^(\|===|={4,}|-{4,}|\*{4,}|_{4,}|\/{4,}|\+{4,})$/.test(l))return `<span class="s-m">${l}</span>`;
+  if(/^(\|===|={4,}|-{4,}|\*{4,}|_{4,}|\/{4,}|\+{4,})$/.test(l))return `<span class="s-m">${esc(l)}</span>`;
   if(/^\[.*\]$/.test(l)||/^:[\w-]+:/.test(l)||/^\.\w/.test(l))return `<span class="s-a">${esc(l)}</span>`;
   if(m=l.match(/^(\*+ (?:\[[ x]\] )?|\.+ )(.*)$/))return `<span class="s-m">${m[1]}</span>${inl(m[2],1)}`;
   if(l[0]=='|')return esc(l).replace(/\|/g,'<span class="s-m">|</span>');
