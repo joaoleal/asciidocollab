@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
-import { signIn, cleanupProject } from './helpers/test-project';
-import { openFileInEditor, typeInEditor } from './helpers/review';
-import { createFileViaUi, createProjectViaUi, initializeViaUi, requireEmptyRemote, selectProviderInDialog } from './helpers/git';
+import { signIn, cleanupProject, createProject } from './helpers/test-project';
+import { createAdocFile } from './helpers/editor';
+import { initializeViaUi, requireEmptyRemote, selectProviderInDialog } from './helpers/git';
 
 // The full round trip (the second test below) requires a real, reachable, WRITABLE test git remote
 // (GIT_E2E_REMOTE_URL / GIT_E2E_REMOTE_TOKEN / optionally GIT_E2E_REMOTE_PROVIDER — see
@@ -19,7 +19,7 @@ test.describe('Git initialize — turning an existing project\'s files into a br
 
   test.beforeEach(async ({ page }) => {
     await signIn(page);
-    projectId = await createProjectViaUi(page, `Git Initialize ${Date.now()}`);
+    projectId = await createProject(page, `Git Initialize ${Date.now()}`);
   });
 
   test.afterEach(async ({ page }) => {
@@ -63,9 +63,7 @@ test.describe('Git initialize — turning an existing project\'s files into a br
     const remote = requireEmptyRemote('e2e-initialize');
     const branch = `e2e-initialize-${Date.now()}`;
 
-    await createFileViaUi(page, 'initialize.adoc');
-    await openFileInEditor(page, projectId, 'initialize.adoc');
-    await typeInEditor(page, 'Content published by the initialize e2e test.\n');
+    await createAdocFile(page, projectId, 'initialize.adoc', 'Content published by the initialize e2e test.\n');
 
     await initializeViaUi(page, projectId, remote, branch);
 

@@ -1,12 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
-import { signIn, cleanupProject } from './helpers/test-project';
+import { signIn, cleanupProject, createProject, createTestFile } from './helpers/test-project';
 import { openFileInEditor, typeInEditor } from './helpers/review';
 import {
   authedRemoteUrl,
   clickGitAction,
-  createFileViaUi,
-  createProjectViaUi,
   importViaUi,
   initializeViaUi,
   requireEmptyRemote,
@@ -37,7 +35,7 @@ test.describe('the project’s .gitignore, edited as a file', () => {
 
   test.beforeEach(async ({ page }) => {
     await signIn(page);
-    projectId = await createProjectViaUi(page, `Git Ignore ${Date.now()}`);
+    projectId = await createProject(page, `Git Ignore ${Date.now()}`);
   });
 
   test.afterEach(async ({ page }) => {
@@ -46,7 +44,7 @@ test.describe('the project’s .gitignore, edited as a file', () => {
 
   test('Repository settings open a new .gitignore in the editor, and what it names is ignored once saved', async ({ page }) => {
     const remote = requireEmptyRemote('e2e-gitignore');
-    await createFileViaUi(page, 'chapter.adoc');
+    await createTestFile(page, projectId, null, 'chapter.adoc');
     await initializeViaUi(page, projectId, remote, `e2e-gitignore-${Date.now()}`);
 
     // The settings offer a pointer to the file, not a form of their own.
@@ -54,7 +52,7 @@ test.describe('the project’s .gitignore, edited as a file', () => {
     await openGitignoreFromSettings(page, projectId);
 
     await typeInEditor(page, 'draft.adoc\n');
-    await createFileViaUi(page, 'draft.adoc');
+    await createTestFile(page, projectId, null, 'draft.adoc');
 
     // The tree greys the file out once the saved .gitignore reaches git.
     await expect(page.getByTestId('tree-node-draft.adoc').getByRole('img', { name: 'Ignored' })).toBeAttached({
@@ -143,7 +141,7 @@ test.describe('a .gitignore that came with an imported repository', () => {
     await expect(page.locator('.cm-editor .cm-lintRange')).toHaveCount(0);
 
     // The saved file is what git reads: a file it now names is greyed out as ignored.
-    await createFileViaUi(page, 'debug.log');
+    await createTestFile(page, projectId, null, 'debug.log');
     await expect(page.getByTestId('tree-node-debug.log').getByRole('img', { name: 'Ignored' })).toBeAttached({
       timeout: 45_000,
     });

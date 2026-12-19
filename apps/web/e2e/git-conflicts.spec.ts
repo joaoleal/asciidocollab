@@ -1,6 +1,6 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
-import { signIn, cleanupProject } from './helpers/test-project';
+import { signIn, cleanupProject, createTestFile } from './helpers/test-project';
 import { openFileInEditor } from './helpers/review';
 import { createBranchesOn, publishFilesTo, pushChangesTo } from './demo/teammate';
 import {
@@ -8,7 +8,6 @@ import {
   clickGitAction,
   commitViaUi,
   completeConflictResolutionViaUi,
-  createFileViaUi,
   importViaUi,
   openConflictPanel,
   pullViaUi,
@@ -179,7 +178,7 @@ test.describe('Git conflicts — a branch switch that collides with uncommitted 
     });
     projectId = await importViaUi(page, remote, { branch: 'drafts' });
     await openFileInEditor(page, projectId, 'guide.adoc');
-    await createFileViaUi(page, 'ideas.adoc');
+    await createTestFile(page, projectId, null, 'ideas.adoc');
     await openFileInEditor(page, projectId, 'guide.adoc');
     await replaceEditorContentViaUi(page, '= Guide\n\nInstall Docker.\n');
     await expect(page.getByRole('button', { name: 'Commit' })).toBeEnabled({ timeout: 30_000 });

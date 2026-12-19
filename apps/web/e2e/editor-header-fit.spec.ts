@@ -1,8 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
-import { signIn, cleanupProject } from './helpers/test-project';
+import { signIn, cleanupProject, createProject, createTestFile } from './helpers/test-project';
+import { createAdocFile } from './helpers/editor';
 import { openFileInEditor, typeInEditor } from './helpers/review';
-import { createFileViaUi, createProjectViaUi, initializeViaUi, requireEmptyRemote } from './helpers/git';
+import { initializeViaUi, requireEmptyRemote } from './helpers/git';
 
 /**
  * The editor header must fit the narrowest desktop widths it supports without scrolling sideways or
@@ -80,8 +81,8 @@ test.describe('Editor header fits at 1280 and 1440 px', () => {
 
   test('a project without a repository: no control is pushed out of the header', async ({ page }) => {
     const fileName = 'header-fit.adoc';
-    projectId = await createProjectViaUi(page, `${LONG_NAME_PREFIX} ${Date.now()}`);
-    await createFileViaUi(page, fileName);
+    projectId = await createProject(page, `${LONG_NAME_PREFIX} ${Date.now()}`);
+    await createTestFile(page, projectId, null, fileName);
     await openFileInEditor(page, projectId, fileName);
 
     await expectHeaderFits(page);
@@ -92,10 +93,8 @@ test.describe('Editor header fits at 1280 and 1440 px', () => {
     const fileName = 'header-fit-git.adoc';
     const branch = `e2e-header-fit-with-a-long-branch-name-${Date.now()}`;
 
-    projectId = await createProjectViaUi(page, `${LONG_NAME_PREFIX} ${Date.now()}`);
-    await createFileViaUi(page, fileName);
-    await openFileInEditor(page, projectId, fileName);
-    await typeInEditor(page, 'Published at initialize time.\n');
+    projectId = await createProject(page, `${LONG_NAME_PREFIX} ${Date.now()}`);
+    await createAdocFile(page, projectId, fileName, 'Published at initialize time.\n');
     await initializeViaUi(page, projectId, remote, branch);
 
     await openFileInEditor(page, projectId, fileName);

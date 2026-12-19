@@ -1,11 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
-import { signIn, cleanupProject } from './helpers/test-project';
+import { signIn, cleanupProject, createProject } from './helpers/test-project';
+import { createAdocFile } from './helpers/editor';
 import { openFileInEditor, typeInEditor } from './helpers/review';
 import {
   commitViaUi,
-  createFileViaUi,
-  createProjectViaUi,
   expectAheadBadge,
   expectUpToDate,
   initializeViaUi,
@@ -37,12 +36,9 @@ test.describe('Git commit and push — staged changes land on the remote and the
     const fileName = 'commit-push.adoc';
     const branch = `e2e-commit-push-${Date.now()}`;
 
-    projectId = await createProjectViaUi(page, `Git Commit Push ${Date.now()}`);
-    await createFileViaUi(page, fileName);
-
-    // Publish the file's current (empty) content as the base commit of a fresh test-remote branch.
-    await openFileInEditor(page, projectId, fileName);
-    await typeInEditor(page, 'Base content published at initialize time.\n');
+    projectId = await createProject(page, `Git Commit Push ${Date.now()}`);
+    // Publish the file's content as the base commit of a fresh test-remote branch.
+    await createAdocFile(page, projectId, fileName, 'Base content published at initialize time.\n');
     await initializeViaUi(page, projectId, remote, branch);
 
     // The initialize navigated to the settings page — back into the editor for the rest of the flow.
@@ -61,10 +57,8 @@ test.describe('Git commit and push — staged changes land on the remote and the
     const fileName = 'nothing-to-commit.adoc';
     const branch = `e2e-nothing-staged-${Date.now()}`;
 
-    projectId = await createProjectViaUi(page, `Git Nothing Staged ${Date.now()}`);
-    await createFileViaUi(page, fileName);
-    await openFileInEditor(page, projectId, fileName);
-    await typeInEditor(page, 'Content published at initialize time only.\n');
+    projectId = await createProject(page, `Git Nothing Staged ${Date.now()}`);
+    await createAdocFile(page, projectId, fileName, 'Content published at initialize time only.\n');
     await initializeViaUi(page, projectId, remote, branch);
     await openFileInEditor(page, projectId, fileName);
 

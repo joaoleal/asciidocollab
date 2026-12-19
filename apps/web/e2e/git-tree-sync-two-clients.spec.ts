@@ -1,13 +1,12 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
-import { signIn, cleanupProject } from './helpers/test-project';
-import { openFileInEditor, typeInEditor } from './helpers/review';
+import { signIn, cleanupProject, createProject, createTestFile } from './helpers/test-project';
+import { createAdocFile } from './helpers/editor';
+import { openFileInEditor } from './helpers/review';
 import {
   clickGitAction,
   commitViaUi,
   createBranchViaUi,
-  createFileViaUi,
-  createProjectViaUi,
   importViaUi,
   initializeViaUi,
   pullViaUi,
@@ -41,10 +40,8 @@ async function pushFileFromElsewhere(browser: Browser, remote: GitTestRemoteConf
     const page = await context.newPage();
     await signIn(page);
     const otherProjectId = await importViaUi(page, remote, { branch });
-    await page.goto(`/dashboard/projects/${otherProjectId}`);
-    await createFileViaUi(page, PULLED_FILE);
+    await createAdocFile(page, otherProjectId, PULLED_FILE, 'Written elsewhere.\n');
     await openFileInEditor(page, otherProjectId, PULLED_FILE);
-    await typeInEditor(page, 'Written elsewhere.\n');
     await commitViaUi(page, 'Add a chapter elsewhere');
     await pushViaUi(page);
     await cleanupProject(page, otherProjectId);
@@ -74,8 +71,8 @@ test.describe('Git operations reach every client that has the project open', () 
     const branch = `e2e-two-clients-${Date.now()}`;
     const siblingBranch = `${branch}-sibling`;
 
-    projectId = await createProjectViaUi(page, `Git Two Clients ${Date.now()}`);
-    await createFileViaUi(page, BASE_FILE);
+    projectId = await createProject(page, `Git Two Clients ${Date.now()}`);
+    await createTestFile(page, projectId, null, BASE_FILE);
     await initializeViaUi(page, projectId, remote, branch);
     await page.goto(`/dashboard/projects/${projectId}`);
     // Cut before the pull below, so this branch never has the pulled file.

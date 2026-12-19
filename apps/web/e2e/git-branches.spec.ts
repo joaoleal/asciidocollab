@@ -1,12 +1,11 @@
 import { test, expect } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
-import { signIn, cleanupProject } from './helpers/test-project';
+import { signIn, cleanupProject, createProject } from './helpers/test-project';
+import { createAdocFile } from './helpers/editor';
 import { commentOnPassage, openFileInEditor, typeInEditor } from './helpers/review';
 import {
   commitViaUi,
   createBranchViaUi,
-  createFileViaUi,
-  createProjectViaUi,
   initializeViaUi,
   requireEmptyRemote,
   switchBranchViaUi,
@@ -45,13 +44,10 @@ test.describe('Git branches — a comment degrades across a checkout that drops 
     const remote = requireEmptyRemote('e2e-branches');
     const originalBranch = `e2e-branches-original-${Date.now()}`;
 
-    projectId = await createProjectViaUi(page, `Git Branches ${Date.now()}`);
-    await createFileViaUi(page, FILE_NAME);
-
+    projectId = await createProject(page, `Git Branches ${Date.now()}`);
     // A common base commit with no passage yet — this is the tip the sibling branch below is cut
     // from, so it never sees what gets committed on the original branch afterward.
-    await openFileInEditor(page, projectId, FILE_NAME);
-    await typeInEditor(page, 'Common intro shared by both branches\n');
+    await createAdocFile(page, projectId, FILE_NAME, 'Common intro shared by both branches\n');
     await initializeViaUi(page, projectId, remote, originalBranch);
     await openFileInEditor(page, projectId, FILE_NAME);
 
@@ -90,10 +86,8 @@ test.describe('Git branches — a comment degrades across a checkout that drops 
     const remote = requireEmptyRemote('e2e-branches');
     const originalBranch = `e2e-branches-create-switch-${Date.now()}`;
 
-    projectId = await createProjectViaUi(page, `Git Branches Create Switch ${Date.now()}`);
-    await createFileViaUi(page, FILE_NAME);
-    await openFileInEditor(page, projectId, FILE_NAME);
-    await typeInEditor(page, 'Base content.\n');
+    projectId = await createProject(page, `Git Branches Create Switch ${Date.now()}`);
+    await createAdocFile(page, projectId, FILE_NAME, 'Base content.\n');
     await initializeViaUi(page, projectId, remote, originalBranch);
     await openFileInEditor(page, projectId, FILE_NAME);
 
@@ -111,10 +105,8 @@ test.describe('Git branches — a comment degrades across a checkout that drops 
     const remote = requireEmptyRemote('e2e-branches');
     const originalBranch = `e2e-branches-create-only-${Date.now()}`;
 
-    projectId = await createProjectViaUi(page, `Git Branches Create Only ${Date.now()}`);
-    await createFileViaUi(page, FILE_NAME);
-    await openFileInEditor(page, projectId, FILE_NAME);
-    await typeInEditor(page, 'Base content.\n');
+    projectId = await createProject(page, `Git Branches Create Only ${Date.now()}`);
+    await createAdocFile(page, projectId, FILE_NAME, 'Base content.\n');
     await initializeViaUi(page, projectId, remote, originalBranch);
     await openFileInEditor(page, projectId, FILE_NAME);
 
