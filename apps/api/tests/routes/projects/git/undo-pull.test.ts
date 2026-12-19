@@ -259,6 +259,23 @@ describe('POST /projects/:projectId/git/undo-pull', () => {
       await app.close();
     });
 
+    it('answers that the abandoned conflict is still being undone, and watches it, while that is running', async () => {
+      const abandoning = operation(PULL_ID, 'PULL', 'RUNNING');
+      const { build, emit, watch } = buildHarness({
+        clientError: lost,
+        awaitingConflict: { before: operation(PULL_ID, 'PULL', 'AWAITING_CONFLICT'), afterwards: abandoning },
+      });
+      const app = await build();
+
+      const response = await postUndo(app, PROJECT_ID);
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.code).toBe('landing_unfinished');
+      expect(watch).toHaveBeenCalledWith(abandoning);
+      expect(emit).not.toHaveBeenCalled();
+      await app.close();
+    });
+
     it('answers with the failure of an undo that failed', async () => {
       const { build } = buildHarness({
         clientError: lost,

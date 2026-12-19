@@ -55,7 +55,7 @@ export async function operationsBefore(
  * operation of the kind that is newer than `before` and was begun by the caller, then (for an undo that
  * abandons a conflict, which begins none) for the audit entry saying the caller abandoned the operation
  * that was waiting on it. That entry is written once the conflict is abandoned, so an abandonment by
- * somebody else, or one still running, is not taken for the caller's.
+ * somebody else is not taken for the caller's success; one still running is answered as under way.
  *
  * @param request - The request whose call to the worker failed.
  * @param projectId - The project the change was for.
@@ -87,6 +87,11 @@ export async function outcomeOfLostAnswer(
     if (abandoned?.state === 'ABORTED' && (await abandonedBy(request, actorId, abandoned))) {
       return { status: 'succeeded', operation: abandoned };
     }
+    // Abandoning a conflict moves its operation to RUNNING while the files are restored. Who is running
+    // it is not recorded until it is done, so this is the project still being changed rather than proof
+    // that the caller's own undo is: it is answered as under way, which is true of the project either
+    // way, and watched so that everybody hears when it is over.
+    if (abandoned?.state === 'RUNNING') return { status: 'under_way', operation: abandoned };
   }
   return { status: 'not_begun' };
 }
