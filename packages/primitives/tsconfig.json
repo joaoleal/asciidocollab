@@ -3,6 +3,7 @@
     "strict": true,
     "composite": true,
     "outDir": "dist",
+    "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo",
     "rootDir": "src",
     "target": "ES2025",
     "module": "node16",
