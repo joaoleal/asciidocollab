@@ -1,0 +1,35 @@
+# Data Model: Editor Toolbar as a Ribbon
+
+## 1. Toolbar row layout (persisted, per account)
+
+One new field on the existing per-user `EditorPreferences` record. Nothing else is stored.
+
+| Layer | Field | Type | Default | Rule |
+|---|---|---|---|---|
+| Prisma `EditorPreferences` (`editor_preferences`) | `toolbarRows` | `Int` | `2` | column default 2, so existing rows read as two rows |
+| Domain entity `EditorPreferences` | `toolbarRows` | `ToolbarRows` (`1 \| 2`) | `DEFAULT_TOOLBAR_ROWS = 2` | constructor throws `ValidationError` for any other value |
+| Domain `SaveEditorPreferencesInput` | `toolbarRows?` | `1 \| 2` | — | omitted ⇒ keep stored value, else default (existing merge rule) |
+| Shared `EditorPreferencesDto` | `toolbarRows?` | `1 \| 2` | — | optional on the wire, like the other later fields |
+| Web `EditorPrefs` | `toolbarRows` | `1 \| 2` | `2` | synced key (not in `CLIENT_ONLY_KEYS`); local-storage validation rejects other values |
+
+Invariant: a preference never touches shared content (Principle VII); this one only changes the person's own toolbar.
+
+## 2. Ribbon model (client only, not persisted)
+
+**Tool**: `id`, `name` (today's label), `icon`, `markup` (shown in tooltip and menus), `shortcut` (binding id or fixed
+text, optional), `tab` (`write | insert | table`), `group`, `nameRank` (lower drops its name first), `keepRank` (lower
+moves to More first), and `run(view)`. Menu tools (Heading, Admonition) carry `entries`, each a tool without ranks.
+
+**Ribbon state**: `selectedTab` (`write | insert | table | settings`), `previousTab` (restored when the Table tab
+disappears), `settingsOpen` (read-only users), and the derived editor state from §3. Opening on Write each time is the
+spec's assumption; nothing here is remembered across sessions.
+
+**Fit result**: per tool `named | bare | more`, computed by `fitRibbon` from tool widths, available width and row count.
+
+## 3. Editor-derived state (read from CodeMirror, re-rendered on change only)
+
+| Value | Source | Used for |
+|---|---|---|
+| `tableContext` | existing `tableContextField` | Table tab presence and table tool availability |
+| `headingLevel` (`0–5`, 0 = not a heading) | `headingLevelAt(state)` | Heading menu's selected mark, replace/remove |
+| `activeFormats` (set of six styles) | `inlineFormatAt(state, f)` | pressed state, toggle-off |
