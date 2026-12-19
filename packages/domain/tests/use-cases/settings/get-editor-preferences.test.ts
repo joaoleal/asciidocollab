@@ -5,6 +5,7 @@ import { EditorPreferencesId } from '../../../src/value-objects/ids/editor-prefe
 import { EditorPreferences } from '../../../src/entities/editor-preferences';
 import { EditorTheme } from '../../../src/value-objects/editor/editor-theme';
 import { PreviewStyle } from '../../../src/value-objects/editor/preview-style';
+import { ToolbarRows } from '../../../src/value-objects/editor/toolbar-rows';
 import { ValidationError } from '../../../src/errors/common/validation-error';
 import { DEFAULT_FONT_SIZE, DEFAULT_THEME, DEFAULT_PREVIEW_STYLE } from '../../../src/constants/editor-preferences';
 
@@ -71,6 +72,26 @@ describe('GetEditorPreferencesUseCase', () => {
     if (result.success) {
       expect(result.value.previewStyle.value).toBe('asciidoctor');
     }
+  });
+
+  test('a user who has never saved preferences gets the two-row toolbar', async () => {
+    const repo = new InMemoryEditorPreferencesRepository();
+    const result = await new GetEditorPreferencesUseCase(repo).execute(userId);
+
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.value.toolbarRows.value).toBe(2);
+  });
+
+  test('returns the stored toolbar row count when set', async () => {
+    const repo = new InMemoryEditorPreferencesRepository();
+    const id = EditorPreferencesId.create('660e8400-e29b-41d4-a716-446655440001');
+    const oneRow = ToolbarRows.parse(1);
+    if (!oneRow.success) throw oneRow.error;
+    await repo.save(new EditorPreferences(id, userId, 16, makeTheme('default'), false, undefined, true, PreviewStyle.default(), true, false, false, oneRow.value));
+
+    const result = await new GetEditorPreferencesUseCase(repo).execute(userId);
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.value.toolbarRows.value).toBe(1);
   });
 
   test('never returns an error', async () => {

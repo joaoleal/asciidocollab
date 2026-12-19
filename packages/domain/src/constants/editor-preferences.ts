@@ -9,6 +9,9 @@ export const DEFAULT_SCROLL_SYNC_ENABLED = false;
  */
 export const DEFAULT_PREVIEW_STYLE = 'print' as const;
 
+/** A new account gets the two-row toolbar ribbon, which shows each command's label beside its icon. */
+export const DEFAULT_TOOLBAR_ROWS = 2 as const;
+
 /** The document text-preview (minimap) is off by default — it is an opt-in aid, not a baseline. */
 export const DEFAULT_MINIMAP_ENABLED = false;
 

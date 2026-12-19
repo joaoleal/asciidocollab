@@ -609,6 +609,8 @@ model EditorPreferences {
   // privacy-preserving email instead of the user's real account email (see
   // `resolveCommitAuthorEmail` in the domain package).
   privateCommitEmail Boolean @default(false)
+  // How many rows the editor's toolbar ribbon occupies: 1 or 2. Out-of-set values are read as 2.
+  toolbarRows       Int      @default(2)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 

@@ -4,7 +4,7 @@ import {
   SaveEditorPreferencesUseCase,
   UserId,
 } from '@asciidocollab/domain';
-import { PREVIEW_STYLE_VALUES } from '@asciidocollab/primitives';
+import { PREVIEW_STYLE_VALUES, TOOLBAR_ROWS_VALUES } from '@asciidocollab/primitives';
 import { getAuthenticatedUserId, requireAuth } from '../../../plugins/require-auth';
 import type { EditorPreferencesDto } from '@asciidocollab/shared';
 
@@ -22,6 +22,7 @@ const putBodySchema = {
     spellcheckEnabled: { type: 'boolean' },
     minimapEnabled: { type: 'boolean' },
     privateCommitEmail: { type: 'boolean' },
+    toolbarRows: { type: 'integer', enum: [...TOOLBAR_ROWS_VALUES] },
   },
   additionalProperties: false,
 };
@@ -49,12 +50,14 @@ export async function editorPreferencesRoutes(app: FastifyInstance): Promise<voi
         spellcheckEnabled: result.value.spellcheckEnabled,
         minimapEnabled: result.value.minimapEnabled,
         privateCommitEmail: result.value.privateCommitEmail,
+        toolbarRows: result.value.toolbarRows.value,
       };
       return reply.status(200).send(dto);
     }
   );
 
-  app.put<{ Body: { fontSize: number; theme: string; scrollSyncEnabled?: boolean; softWrap?: boolean; previewStyle?: string; spellcheckEnabled?: boolean; minimapEnabled?: boolean; privateCommitEmail?: boolean } }>(
+  // No rate limit, deliberately: authenticated, upserts only the caller's own row, no fan-out, and the client debounces saves.
+  app.put<{ Body: { fontSize: number; theme: string; scrollSyncEnabled?: boolean; softWrap?: boolean; previewStyle?: string; spellcheckEnabled?: boolean; minimapEnabled?: boolean; privateCommitEmail?: boolean; toolbarRows?: number } }>(
     '/auth/me/editor-preferences',
     {
       preHandler: requireAuth,
@@ -72,6 +75,7 @@ export async function editorPreferencesRoutes(app: FastifyInstance): Promise<voi
         spellcheckEnabled: request.body.spellcheckEnabled,
         minimapEnabled: request.body.minimapEnabled,
         privateCommitEmail: request.body.privateCommitEmail,
+        toolbarRows: request.body.toolbarRows,
       });
 
       if (!result.success) {
