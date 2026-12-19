@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Pressable } from '@/components/ui/pressable';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { PRESSED_INDICATOR } from '@/components/ui/pressed-indicator';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Select } from '@/components/ui/select';
 import { chosenOption, openOptions, optionNames, pickOption } from '../../helpers/select';
@@ -44,6 +45,31 @@ describe('SegmentedControl', () => {
     render(<SegmentedControl label="Show files as" options={VIEWS} value="list" onChange={jest.fn()} />);
     expect(tooltipOf(screen.getByRole('button', { name: 'Flat list' }))).toBe('Flat list');
     expect(tooltipOf(screen.getByRole('button', { name: 'Folder tree' }))).toBe('Show files under their folders');
+  });
+
+  test.each(['toggle', 'tabs', 'radio'] as const)(
+    'as %s it underlines the chosen option as well as filling it',
+    (kind) => {
+      render(<SegmentedControl label="Show files as" kind={kind} options={VIEWS} value="tree" onChange={jest.fn()} />);
+      const [list, tree] = screen.getAllByRole(kind === 'toggle' ? 'button' : kind === 'tabs' ? 'tab' : 'radio');
+      expect(tree).toHaveClass('bg-accent', PRESSED_INDICATOR);
+      expect(list).not.toHaveClass(PRESSED_INDICATOR);
+    },
+  );
+
+  test('links tabs to their panel only when the caller names the panels', () => {
+    const { rerender } = render(
+      <SegmentedControl label="View" kind="tabs" options={VIEWS} value="list" onChange={jest.fn()} />,
+    );
+    for (const tab of screen.getAllByRole('tab')) {
+      expect(tab).not.toHaveAttribute('id');
+      expect(tab).not.toHaveAttribute('aria-controls');
+    }
+
+    const linked = VIEWS.map((option) => ({ ...option, id: `tab-${option.value}`, controls: 'view-panel' }));
+    rerender(<SegmentedControl label="View" kind="tabs" options={linked} value="list" onChange={jest.fn()} />);
+    expect(screen.getByRole('tab', { name: 'Flat list' })).toHaveAttribute('id', 'tab-list');
+    expect(screen.getByRole('tab', { name: 'Folder tree' })).toHaveAttribute('aria-controls', 'view-panel');
   });
 
   test.each([

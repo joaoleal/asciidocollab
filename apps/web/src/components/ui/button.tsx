@@ -4,6 +4,7 @@ import * as React from "react";
 import { Slot, Slottable } from "@radix-ui/react-slot";
 import { cva } from "class-variance-authority";
 import { ChevronDown, Loader2, MoreHorizontal } from "lucide-react";
+import { PRESSED_INDICATOR } from "./pressed-indicator";
 import { Tooltip } from "./tooltip";
 
 /**
@@ -35,6 +36,8 @@ const buttonVariants = cva(
       layout: { hug: "", fill: "w-full", end: "ml-auto" },
       enabled: { true: "", false: "" },
       pressed: { true: "bg-accent text-accent-foreground", false: "" },
+      // The bar follows `aria-pressed` only: an open menu trigger shares the fill, not the toggle state.
+      toggledOn: { true: PRESSED_INDICATOR, false: "" },
     },
     compoundVariants: [
       { size: "form", shape: "text", class: "px-4" },
@@ -181,7 +184,7 @@ const ButtonFrame = React.forwardRef<HTMLButtonElement, FrameProperties>(
       ...(busy && { "aria-busy": true }),
       ...(reason === null && repeatsName && { "aria-describedby": rest["aria-describedby"] }),
       "data-button-size": size,
-      className: buttonVariants({ variant, size, shape, layout, enabled: !inactive, pressed: pressed === true || rest["aria-expanded"] === true }),
+      className: buttonVariants({ variant, size, shape, layout, enabled: !inactive, pressed: pressed === true || rest["aria-expanded"] === true, toggledOn: pressed === true }),
     };
     const element = asChild ? (
       <Slot {...shared} ref={reference}>
