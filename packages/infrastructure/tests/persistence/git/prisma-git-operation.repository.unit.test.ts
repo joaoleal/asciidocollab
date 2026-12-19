@@ -694,7 +694,7 @@ describe('PrismaGitOperationRepository', () => {
       const { client } = fakePrismaClient();
       const repo = new PrismaGitOperationRepository(client);
 
-      const result = await repo.withGuard(projA, async () => 'done');
+      const result = await repo.withGuard(projA, async () => 'done', { purpose: 'COMMIT' });
 
       expect(result).toEqual({ success: true, value: 'done' });
     });
@@ -709,7 +709,7 @@ describe('PrismaGitOperationRepository', () => {
       });
       const before = Date.now();
 
-      await repo.withGuard(projA, action);
+      await repo.withGuard(projA, action, { purpose: 'COMMIT' });
 
       expect(action).toHaveBeenCalledTimes(1);
       expect(leaseWhileRunning).toBeDefined();
@@ -729,7 +729,7 @@ describe('PrismaGitOperationRepository', () => {
       await repo.withGuard(projA, async () => {
         expiresAt = locks.get(projA.value)?.expiresAt;
         return 'done';
-      });
+      }, { purpose: 'COMMIT' });
 
       expect(expiresAt!.getTime()).toBeGreaterThanOrEqual(before + 1234);
       expect(expiresAt!.getTime()).toBeLessThanOrEqual(Date.now() + 1234);
@@ -740,7 +740,7 @@ describe('PrismaGitOperationRepository', () => {
       locks.set(projA.value, { projectId: projA.value, holderId: randomUUID(), expiresAt: new Date(Date.now() - 1) });
       const repo = new PrismaGitOperationRepository(client);
 
-      const result = await repo.withGuard(projA, async () => 'recovered');
+      const result = await repo.withGuard(projA, async () => 'recovered', { purpose: 'COMMIT' });
 
       expect(result).toEqual({ success: true, value: 'recovered' });
       expect(locks.has(projA.value)).toBe(false);
@@ -752,7 +752,7 @@ describe('PrismaGitOperationRepository', () => {
         const { client, fake } = fakePrismaClient();
         const repo = new PrismaGitOperationRepository(client, { guardLeaseRenewEveryMs: 100 });
         let finish: () => void = () => {};
-        const guarded = repo.withGuard(projA, () => new Promise<string>((resolve) => (finish = () => resolve('done'))));
+        const guarded = repo.withGuard(projA, () => new Promise<string>((resolve) => (finish = () => resolve('done'))), { purpose: 'COMMIT' });
         await jest.advanceTimersByTimeAsync(350);
 
         expect(fake.gitProjectLock.updateMany).toHaveBeenCalledTimes(3);
@@ -775,7 +775,7 @@ describe('PrismaGitOperationRepository', () => {
       fake.gitProjectLock.deleteMany.mockRejectedValueOnce(new Error('connection reset'));
       const repo = new PrismaGitOperationRepository(client);
 
-      expect(await repo.withGuard(projA, async () => 'committed')).toEqual({ success: true, value: 'committed' });
+      expect(await repo.withGuard(projA, async () => 'committed', { purpose: 'COMMIT' })).toEqual({ success: true, value: 'committed' });
     });
 
     it('never writes the project’s GitRepository row, so a guarded action writing that row cannot wait on its own guard', async () => {
@@ -783,7 +783,7 @@ describe('PrismaGitOperationRepository', () => {
       repositories.set(projA.value, { projectId: projA.value, currentBranch: 'main' });
       const repo = new PrismaGitOperationRepository(client);
 
-      await repo.withGuard(projA, async () => 'done');
+      await repo.withGuard(projA, async () => 'done', { purpose: 'COMMIT' });
 
       expect(client.gitRepository.update).not.toHaveBeenCalled();
     });
@@ -794,7 +794,7 @@ describe('PrismaGitOperationRepository', () => {
       await repo.enqueue({ projectId: projA, kind: 'PUSH', triggeredByUserId: user });
       const action = jest.fn(async () => 'should not run');
 
-      const result = await repo.withGuard(projA, action);
+      const result = await repo.withGuard(projA, action, { purpose: 'COMMIT' });
 
       expect(result.success).toBe(false);
       expect(!result.success && result.error).toBeInstanceOf(GitOperationInProgressError);
@@ -806,7 +806,7 @@ describe('PrismaGitOperationRepository', () => {
       const repo = new PrismaGitOperationRepository(client);
       await repo.enqueue({ projectId: projA, kind: 'PUSH', triggeredByUserId: user });
 
-      const result = await repo.withGuard(projB, async () => 'unblocked');
+      const result = await repo.withGuard(projB, async () => 'unblocked', { purpose: 'COMMIT' });
 
       expect(result).toEqual({ success: true, value: 'unblocked' });
     });
@@ -818,7 +818,7 @@ describe('PrismaGitOperationRepository', () => {
       const repo = new PrismaGitOperationRepository(client);
       const action = jest.fn(async () => 'should not run');
 
-      const result = await repo.withGuard(projA, action);
+      const result = await repo.withGuard(projA, action, { purpose: 'COMMIT' });
 
       expect(result.success).toBe(false);
       expect(!result.success && result.error).toBeInstanceOf(GitOperationInProgressError);
@@ -835,7 +835,7 @@ describe('PrismaGitOperationRepository', () => {
       await expect(
         repo.withGuard(projA, async () => {
           throw boom;
-        }),
+        }, { purpose: 'COMMIT' }),
       ).rejects.toBe(boom);
     });
 
@@ -848,14 +848,14 @@ describe('PrismaGitOperationRepository', () => {
       fake.gitProjectLock.create.mockRejectedValueOnce(unrelated);
       const repo = new PrismaGitOperationRepository(client);
 
-      await expect(repo.withGuard(projA, async () => 'x')).rejects.toBe(unrelated);
+      await expect(repo.withGuard(projA, async () => 'x', { purpose: 'COMMIT' })).rejects.toBe(unrelated);
     });
 
     it('omits the id exclusion from the active-op check when excludeOperationId is not given (every synchronous caller)', async () => {
       const { client } = fakePrismaClient();
       const repo = new PrismaGitOperationRepository(client);
 
-      await repo.withGuard(projA, async () => 'done');
+      await repo.withGuard(projA, async () => 'done', { purpose: 'COMMIT' });
 
       const [{ where }] = (client.gitOperation.findFirst as unknown as jest.Mock).mock.calls[0] as [
         { where: { projectId: string; state: { in: string[] }; id?: { not: string } } },
@@ -875,7 +875,7 @@ describe('PrismaGitOperationRepository', () => {
       fake.gitProjectLock.create.mockClear();
       const action = jest.fn(async () => 'done');
 
-      const result = await repo.withGuard(projA, action, enqueued.id);
+      const result = await repo.withGuard(projA, action, { purpose: 'INITIALIZE', excludeOperationId: enqueued.id });
 
       expect(result).toEqual({ success: true, value: 'done' });
       expect(action).toHaveBeenCalledTimes(1);
@@ -897,7 +897,7 @@ describe('PrismaGitOperationRepository', () => {
           async () => {
             throw boom;
           },
-          GitOperationId.create(randomUUID()),
+          { purpose: 'INITIALIZE', excludeOperationId: GitOperationId.create(randomUUID()) },
         ),
       ).rejects.toBe(boom);
     });
@@ -908,7 +908,7 @@ describe('PrismaGitOperationRepository', () => {
       const repo = new PrismaGitOperationRepository(client);
       const action = jest.fn(async () => 'done');
 
-      const result = await repo.withGuard(projA, action);
+      const result = await repo.withGuard(projA, action, { purpose: 'COMMIT' });
 
       expect(result).toEqual({ success: true, value: 'done' });
       expect(client.$transaction).not.toHaveBeenCalled();

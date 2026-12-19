@@ -57,14 +57,17 @@ describe('applyReplacementsToYText', () => {
 // Runs replaceTextMinimalDiff inside a real Y.Doc transaction (as production code does), against a
 // real Y.Text, and returns spies on the instance's own delete/insert so a test can assert the exact
 // offsets/lengths used — not just the resulting string — proving the splice is minimal.
-function runMinimalDiff(seed: string, target: string): { ytext: Y.Text; deleteSpy: jest.SpyInstance; insertSpy: jest.SpyInstance } {
+function runMinimalDiff(
+  seed: string,
+  target: string,
+): { document: Y.Doc; ytext: Y.Text; deleteSpy: jest.SpyInstance; insertSpy: jest.SpyInstance } {
   const document = new Y.Doc();
   const ytext = document.getText('codemirror');
   if (seed.length > 0) ytext.insert(0, seed);
   const deleteSpy = jest.spyOn(ytext, 'delete');
   const insertSpy = jest.spyOn(ytext, 'insert');
   document.transact(() => replaceTextMinimalDiff(ytext, target));
-  return { ytext, deleteSpy, insertSpy };
+  return { document, ytext, deleteSpy, insertSpy };
 }
 
 describe('replaceTextMinimalDiff', () => {
@@ -150,6 +153,27 @@ describe('replaceTextMinimalDiff', () => {
     expect(deleteSpy).toHaveBeenCalledTimes(1);
     expect(deleteSpy).toHaveBeenCalledWith(3, 1);
     expect(insertSpy).not.toHaveBeenCalled();
+  });
+
+  // Two emoji that share the first half of their surrogate pair (U+1F600 and U+1F601), and two that
+  // share the second half (U+1F600 and U+10600). A boundary between the halves would have Yjs split
+  // a character, which it stores as U+FFFD.
+  it.each([
+    ['the first half of a surrogate pair', 'a\u{1F600}b', 'a\u{1F601}b', 1, '\u{1F601}'],
+    ['the second half of a surrogate pair', 'a\u{1F600}b', 'a\u{10600}b', 1, '\u{10600}'],
+    ['a shared half at the very start', '\u{1F600}', '\u{1F601}', 0, '\u{1F601}'],
+    ['a shared half at the very end', '\u{1F600}', '\u{10600}', 0, '\u{10600}'],
+  ])('never splits a character that differs only in %s', (_label, seed, target, offset, inserted) => {
+    const { document, ytext, deleteSpy, insertSpy } = runMinimalDiff(seed, target);
+
+    expect(ytext.toString()).toBe(target);
+    expect(ytext.toString()).not.toContain('\uFFFD');
+    expect(deleteSpy).toHaveBeenCalledWith(offset, 2);
+    expect(insertSpy).toHaveBeenCalledWith(offset, inserted);
+
+    const replica = new Y.Doc();
+    Y.applyUpdate(replica, Y.encodeStateAsUpdate(document));
+    expect(replica.getText('codemirror').toString()).toBe(target);
   });
 });
 

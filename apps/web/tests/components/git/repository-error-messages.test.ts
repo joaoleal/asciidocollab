@@ -1,6 +1,7 @@
 import {
   DATA_CENTER_SERVER_REFUSAL_MESSAGES,
   describeConnectFailure,
+  describeOAuthReturn,
   describeDisconnectFailure,
   describeFailedOperation,
   describeHostNotAllowed,
@@ -140,6 +141,12 @@ describe('describeConnectFailure', () => {
   it('advises retrying shortly when the git service is unavailable', () => {
     expect(describeConnectFailure(apiError('git_worker_unavailable'))).toBe(
       'The git service is unavailable. Try again shortly.',
+    );
+  });
+
+  it('asks to wait, not to try again, while the server is still connecting the repository', () => {
+    expect(describeConnectFailure(apiError('connect_unfinished'))).toBe(
+      'The repository is still being connected. This page shows it as soon as that is done; there is no need to connect again.',
     );
   });
 
@@ -397,6 +404,24 @@ describe('a plain http address', () => {
   });
 });
 
+describe('a remote URL carrying a user name or password', () => {
+  const refusal = new ApiError(422, 'remote_url_has_credentials', 'nope');
+  const advice = /user name or password.*token field/;
+
+  it('is answered with the address alone by every form that takes an address', () => {
+    expect(describeConnectFailure(refusal)).toMatch(advice);
+    expect(describeRemoteLookupFailure(refusal)).toMatch(advice);
+    expect(describeInitializeStartFailure(refusal)).toMatch(advice);
+    expect(describeOAuthStartFailure(refusal)).toMatch(advice);
+    expect(describeOperationFailure('remote_url_has_credentials')).toMatch(advice);
+  });
+
+  it('tells an owner how to fix a connection stored that way, whatever contacts the remote', () => {
+    expect(describeFailedOperation('remote_url_has_credentials', 'The pull failed.')).toMatch(/disconnect it and connect it again/);
+    expect(describeRotateFailure(refusal)).toMatch(/disconnect it and connect it again.*credential is unchanged/);
+  });
+});
+
 describe('a repository holding files inside .git or .collab', () => {
   it('is named by the import, the connect form, and a failed pull or branch switch', () => {
     const advice = /inside a \.git or \.collab folder.*Rename or remove them in the repository/;
@@ -468,5 +493,29 @@ describe('a repository larger than the import limit', () => {
     expect(describeOperationFailure('repository_too_large', { fallback: 'The import failed.' })).toMatch(
       /larger than this server's size limit.*nothing was imported.*administrator.*ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB/,
     );
+  });
+});
+
+describe('describeOAuthReturn', () => {
+  it('says a guided connect is still being made until the connection shows', () => {
+    expect(describeOAuthReturn('pending', false)).toBe(
+      'The repository is still being connected. This page shows it as soon as that is done; there is no need to connect again.',
+    );
+    expect(describeOAuthReturn('pending', true)).toBeNull();
+  });
+
+  it('confirms a guided connect that went through', () => {
+    expect(describeOAuthReturn('connected', true)).toBe('The repository is connected.');
+  });
+
+  it('says a guided connect failed, and how to go on', () => {
+    expect(describeOAuthReturn('failed', false)).toBe(
+      "The guided connection didn't go through. Try again, or connect with an access token.",
+    );
+  });
+
+  it('says nothing without an outcome, or for one it does not know', () => {
+    expect(describeOAuthReturn(null, false)).toBeNull();
+    expect(describeOAuthReturn('nonsense', false)).toBeNull();
   });
 });

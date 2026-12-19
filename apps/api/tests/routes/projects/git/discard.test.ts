@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
+import { GitOperation, GitOperationId, ProjectId, UserId, type GitOperationState } from '@asciidocollab/domain';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { gitDiscardRoutes, normalizeDiscardBody } from '../../../../src/routes/projects/git/discard';
 import { errorHandler } from '../../../../src/plugins/error-handler';
@@ -23,6 +24,28 @@ interface HarnessOptions {
   previewResult?: unknown;
   /** Whether the project's in-flight writes finished in time. */
   settled?: boolean;
+  /** The newest discard operation of the project after the worker was called (null before it). */
+  discardAfterwards?: GitOperation | null;
+  /** A pull waiting on a conflict when the request came in, and what it was once the worker was called. */
+  awaitingConflict?: { readonly before: GitOperation; readonly afterwards: GitOperation };
+}
+
+const EARLIER_DISCARD_ID = '550e8400-e29b-41d4-a716-446655440010';
+const THIS_DISCARD_ID = '550e8400-e29b-41d4-a716-446655440011';
+
+/** A discard operation of `PROJECT_ID`, begun by the caller unless `by` says otherwise. */
+function discardOperation(id: string, state: GitOperationState, extra: { by?: string; errorCode?: string } = {}): GitOperation {
+  return new GitOperation(
+    GitOperationId.create(id),
+    ProjectId.create(PROJECT_ID),
+    'DISCARD',
+    state,
+    UserId.create(extra.by ?? ACTOR_ID),
+    null,
+    0,
+    null,
+    extra.errorCode ?? null,
+  );
 }
 
 const PREVIEW = {
@@ -40,9 +63,17 @@ function buildHarness(options: HarnessOptions = {}) {
     clientError,
     previewResult = { ok: true, data: PREVIEW },
     settled = true,
+    discardAfterwards = null,
   } = options;
+  const earlierDiscard = discardOperation(EARLIER_DISCARD_ID, 'SUCCEEDED');
+  let workerCalled = false;
+  const findMostRecentByKind = jest.fn(async () => (workerCalled ? (discardAfterwards ?? earlierDiscard) : earlierDiscard));
+  const findActiveOperation = jest.fn(async () => options.awaitingConflict?.before ?? null);
+  const findById = jest.fn(async () => options.awaitingConflict?.afterwards ?? null);
+  const gitOperation = { findMostRecentByKind, findActiveOperation, findById };
 
   const discardChanges = jest.fn(async () => {
+    workerCalled = true;
     if (clientError) throw clientError;
     return clientResult;
   });
@@ -54,6 +85,7 @@ function buildHarness(options: HarnessOptions = {}) {
   const auditSave = jest.fn();
   const emit = jest.fn();
   const watchActive = jest.fn(async () => undefined);
+  const watch = jest.fn();
 
   const app = Fastify();
   app.setErrorHandler(errorHandler);
@@ -66,17 +98,18 @@ function buildHarness(options: HarnessOptions = {}) {
         findByCompositeKey: jest.fn(async () => (role === null ? null : { role: { value: role } })),
       },
       auditLog: { save: auditSave },
+      gitOperation,
     } as never);
     app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { discardChanges, previewDiscard } } as never);
     app.decorate('contentWrites', { settled: settledWrites });
-    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive });
+    app.decorate('gitOperationWatcher', { watch, watchActive, watchConnect: jest.fn() });
     await app.register(gitDiscardRoutes);
     await app.ready();
     return app;
   };
 
-  return { build, discardChanges, previewDiscard, settledWrites, auditSave, emit, watchActive };
+  return { build, discardChanges, previewDiscard, settledWrites, auditSave, emit, watchActive, watch, gitOperation };
 }
 
 function discard(app: FastifyInstance, projectId: string, payload: Record<string, unknown>) {
@@ -288,8 +321,106 @@ describe('POST /projects/:projectId/git/discard', () => {
     await app.close();
   });
 
+  describe('when the answer of the worker is lost (it finishes a discard whether or not anybody waits)', () => {
+    const lost = new GitWorkerTransportError('git-worker request to /internal/git/discard failed: timeout');
+
+    it('answers that it was done when the discard the request began succeeded', async () => {
+      const { build, emit } = buildHarness({ clientError: lost, discardAfterwards: discardOperation(THIS_DISCARD_ID, 'SUCCEEDED') });
+      const app = await build();
+
+      const response = await discard(app, PROJECT_ID, { fingerprint: 'f1', paths: ['docs/a.adoc'] });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ ok: true });
+      expect(emit).toHaveBeenCalledWith(PROJECT_ID, { type: 'tree-changed' });
+      await app.close();
+    });
+
+    it('answers that it is still being finished, and watches it, while the discard is still running', async () => {
+      const running = discardOperation(THIS_DISCARD_ID, 'RUNNING');
+      const { build, emit, watch } = buildHarness({ clientError: lost, discardAfterwards: running });
+      const app = await build();
+
+      const response = await discard(app, PROJECT_ID, { fingerprint: 'f1', paths: ['docs/a.adoc'] });
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.code).toBe('landing_unfinished');
+      expect(watch).toHaveBeenCalledWith(running);
+      expect(emit).not.toHaveBeenCalled();
+      await app.close();
+    });
+
+    it('answers with the failure of a discard that failed, and tells clients to re-read the tree', async () => {
+      const { build, emit } = buildHarness({
+        clientError: lost,
+        discardAfterwards: discardOperation(THIS_DISCARD_ID, 'FAILED', { errorCode: 'GitCommandFailedError' }),
+      });
+      const app = await build();
+
+      const response = await discard(app, PROJECT_ID, { fingerprint: 'f1', paths: ['docs/a.adoc'] });
+
+      expect(response.statusCode).toBe(500);
+      expect(response.json().error.code).toBe('git_command_failed');
+      expect(emit).toHaveBeenCalledWith(PROJECT_ID, { type: 'tree-changed' });
+      await app.close();
+    });
+
+    it('answers 409 changes_outdated, announcing no change, when the discard was refused as outdated', async () => {
+      const { build, emit } = buildHarness({
+        clientError: lost,
+        discardAfterwards: discardOperation(THIS_DISCARD_ID, 'ABORTED', { errorCode: 'ChangesOutdatedError' }),
+      });
+      const app = await build();
+
+      const response = await discard(app, PROJECT_ID, { fingerprint: 'stale', paths: ['docs/a.adoc'] });
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.code).toBe('changes_outdated');
+      expect(emit).not.toHaveBeenCalled();
+      await app.close();
+    });
+
+    it('never takes a conflict somebody else abandoned meanwhile for the outcome of a discard', async () => {
+      const pull = (state: GitOperationState) =>
+        new GitOperation(GitOperationId.create(EARLIER_DISCARD_ID.replace(/0$/, '9')), ProjectId.create(PROJECT_ID), 'PULL', state, UserId.create(ACTOR_ID));
+      const { build, emit } = buildHarness({ clientError: lost, awaitingConflict: { before: pull('AWAITING_CONFLICT'), afterwards: pull('ABORTED') } });
+      const app = await build();
+
+      const response = await discard(app, PROJECT_ID, { fingerprint: 'f1', paths: ['docs/a.adoc'] });
+
+      expect(response.statusCode).toBe(502);
+      expect(emit).not.toHaveBeenCalled();
+      await app.close();
+    });
+
+    it('says the worker is unavailable only when no discard was begun for the request', async () => {
+      const { build, emit } = buildHarness({ clientError: lost });
+      const app = await build();
+
+      const response = await discard(app, PROJECT_ID, { fingerprint: 'f1', paths: ['docs/a.adoc'] });
+
+      expect(response.statusCode).toBe(502);
+      expect(response.json().error.code).toBe('git_worker_unavailable');
+      expect(emit).not.toHaveBeenCalled();
+      await app.close();
+    });
+
+    it('does not take somebody else\'s newer discard for the outcome of this one', async () => {
+      const { build } = buildHarness({
+        clientError: lost,
+        discardAfterwards: discardOperation(THIS_DISCARD_ID, 'SUCCEEDED', { by: '550e8400-e29b-41d4-a716-446655440099' }),
+      });
+      const app = await build();
+
+      const response = await discard(app, PROJECT_ID, { fingerprint: 'f1', paths: ['docs/a.adoc'] });
+
+      expect(response.statusCode).toBe(502);
+      await app.close();
+    });
+  });
+
   it('answers 429 once the caller has spent the git rate limit', async () => {
-    const { discardChanges, auditSave } = buildHarness();
+    const { discardChanges, auditSave, gitOperation } = buildHarness();
     const app = Fastify();
     app.setErrorHandler(errorHandler);
     await app.register(rateLimit, { global: false });
@@ -297,6 +428,7 @@ describe('POST /projects/:projectId/git/discard', () => {
     app.decorate('repos', {
       projectMember: { findByCompositeKey: jest.fn(async () => ({ role: { value: 'editor' } })) },
       auditLog: { save: auditSave },
+      gitOperation,
     } as never);
     app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { discardChanges } } as never);

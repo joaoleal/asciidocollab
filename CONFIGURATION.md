@@ -238,7 +238,8 @@ startup with a configuration error that names the setting.
 |---|---|---|---|---|
 | `ASCIIDOCOLLAB_GIT_WORKER_URL` | api | `http://127.0.0.1:4010` | URL: `https://git-worker:4010` | Where the API reaches the worker's internal endpoint. If it is wrong, every git action in the browser says "The git service is unavailable. Try again shortly." (HTTP 502, code `git_worker_unavailable`). The API sends every short request to this one worker |
 | `ASCIIDOCOLLAB_GIT_WORKER_SECRET` | api | empty | random string: `openssl rand -base64 32` | Shared secret the API sends on that channel. Must equal the worker's `ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_SECRET`. A mismatch looks like an unreachable worker to users (`git_worker_unavailable`); both logs name it, never the secret: the API logs `The git worker refused the API's internal secret. ASCIIDOCOLLAB_GIT_WORKER_SECRET must equal the worker's ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_SECRET.`, the worker `Refused an internal git request: its secret does not match.` with `secretSent` saying whether the request carried one at all |
-| `ASCIIDOCOLLAB_GIT_WORKER_TIMEOUT_MS` | api | `30000` | milliseconds | How long the API waits for one short request. Connecting and the pull/push previews contact the remote inside it, so raise it for very slow remotes. A timeout shows as `git_worker_unavailable` |
+| `ASCIIDOCOLLAB_GIT_WORKER_TIMEOUT_MS` | api | `30000` | milliseconds | How long the API waits for one short request. The pull/push previews contact the remote inside it, so raise it for very slow remotes. A timeout shows as `git_worker_unavailable` |
+| `ASCIIDOCOLLAB_GIT_WORKER_CHANGE_TIMEOUT_MS` | api | `300000` | milliseconds | How long the API waits for a request that changes the project or its connection: connecting, discarding and undoing. The worker finishes these whether or not the API still waits; when the wait runs out anyway, the API reads what became of the change and answers that (done, still finishing, or failed; a connect still under way is `connect_unfinished`), and says `git_worker_unavailable` only when the change never began |
 | `ASCIIDOCOLLAB_GIT_WORKER_TLS_CERT` / `_KEY` / `_CA` | api | empty | PEM file paths: `/run/pki/api.crt`, `/run/pki/api.key`, `/run/pki/ca.crt` | The API's client certificate for that channel, and the CA it checks the worker against. All empty means plain HTTP, for loopback only |
 | `ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_HOST` | git-worker | `127.0.0.1` | address: `0.0.0.0` | Where the worker's internal endpoint listens. Leave it on loopback unless the API runs elsewhere; then set the secret and mTLS too |
 | `ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_PORT` | git-worker | `4010` | port | Port of that endpoint |
@@ -310,6 +311,10 @@ The worker refuses to contact a remote unless all of these hold:
 1. The remote is `https://`. A plain `http://` remote is refused before anything is sent ("Use an
    https:// address", code `remote_requires_https`), except on the machine itself during
    development.
+   Nor does its URL name a user or a password (`https://user:token@host/...`): a credential
+   reaches git only through `GIT_ASKPASS`, so such a URL is refused when it is typed and, for a
+   connection stored before that, before anything is sent (code `remote_url_has_credentials`; an
+   owner disconnects and connects again with the address alone).
 2. Its host is on `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` (exact, case-insensitive match).
 3. Every address the host resolves to is public. Private (`10/8`, `172.16/12`, `192.168/16`,
    `100.64/10`, `fc00::/7`), loopback, link-local and cloud metadata addresses are refused, even
@@ -760,10 +765,12 @@ show the code):
 
 | Code | Users see | Check |
 |---|---|---|
-| `git_worker_unavailable` | The git service is unavailable. Try again shortly. | The worker runs; `ASCIIDOCOLLAB_GIT_WORKER_URL`; the secret on both sides; the mTLS files; `ASCIIDOCOLLAB_GIT_WORKER_TIMEOUT_MS` for slow remotes |
+| `git_worker_unavailable` | The git service is unavailable. Try again shortly. | The worker runs; `ASCIIDOCOLLAB_GIT_WORKER_URL`; the secret on both sides; the mTLS files; `ASCIIDOCOLLAB_GIT_WORKER_TIMEOUT_MS` and `ASCIIDOCOLLAB_GIT_WORKER_CHANGE_TIMEOUT_MS` for slow remotes |
+| `connect_unfinished` | The repository is still being connected. This page shows it as soon as that is done; there is no need to connect again. | Nothing to fix: the API stopped waiting (`ASCIIDOCOLLAB_GIT_WORKER_CHANGE_TIMEOUT_MS`) while a worker still held the project for that connect. The settings page updates itself once the worker lets go |
 | `remote_host_not_allowed` | This server is not allowed to reach `<host>`. Ask an administrator to add the host to the git egress allowlist. | The host is on the worker's `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` |
 | `remote_host_private_address` | `<host>` resolves to a private network address. This server reaches a private network only for hosts an administrator lists as internal git servers (ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS); ask them to add it there. | The host is allowlisted but resolves to a private address: list it on `ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS` if it is your server, or fix its DNS |
 | `remote_requires_https` | The remote URL starts with http:// ... | Use the `https://` clone URL |
+| `remote_url_has_credentials` | The remote URL contains a user name or password ... | Give the clone URL without the `user@` or `user:password@` part; the token goes in its own field. A connection stored with one is disconnected and connected again |
 | `remote_address_not_permitted` | The server's address is not one this service may reach ... | A user-named Data Center server or an internal host resolved to loopback, link-local, a cloud service address or (Data Center) a deny CIDR |
 | `datacenter_servers_disabled` | An administrator has turned off connecting to Bitbucket Data Center servers by URL ... | `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS`, and the allowlist |
 | `not_bitbucket_datacenter_server` | The server at that address didn't identify itself as Bitbucket Data Center. | The URL points at the Data Center server, and `/rest/api/1.0/application-properties` answers without login |

@@ -51,6 +51,18 @@ export const GIT_PROVIDERS_ACCEPTING_ACCOUNT_USERNAME: readonly GitProvider[] = 
 /** Longest account username a credential may carry — generous for any provider's username or slug. */
 export const GIT_ACCOUNT_USERNAME_MAX_LENGTH = 255;
 
+/**
+ * Whether a remote URL names a user or a password in its authority (`https://user:token@host/...`), as
+ * some clone buttons copy it. Mirrors the domain's `gitRemoteUrlCarriesCredentials`, which refuses such
+ * a URL on the server; the browser uses this copy to say so before anything is sent.
+ *
+ * @param remoteUrl - The remote URL as typed.
+ * @returns True when the URL carries a user name or password.
+ */
+export function remoteUrlCarriesCredentials(remoteUrl: string): boolean {
+  return /^[a-z][a-z\d+.-]*:\/\/[^/?#]*@/i.test(remoteUrl);
+}
+
 /** Narrows an arbitrary string to a {@link GitProvider}. */
 export function isGitProvider(value: string): value is GitProvider {
   const providers: readonly string[] = GIT_PROVIDERS;

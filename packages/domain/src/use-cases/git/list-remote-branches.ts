@@ -2,7 +2,8 @@ import { GitReadPort, GitRemoteBranchListing } from '../../ports/git/git-command
 import { DomainError } from '../../errors/domain-error';
 import { ValidationError } from '../../errors/common/validation-error';
 import { Result } from '../../types/result';
-import { isValidGitRemoteUrl } from '../../value-objects/git/git-remote-url';
+import { gitRemoteUrlCarriesCredentials, isValidGitRemoteUrl } from '../../value-objects/git/git-remote-url';
+import { RemoteUrlHasCredentialsError } from '../../errors/git/remote-url-has-credentials';
 import { resolveGitCredentialIdentity, serverUrlField } from './git-credential-identity';
 
 /** Everything `ListRemoteBranchesUseCase.execute` needs to list a remote's branches. */
@@ -40,6 +41,9 @@ export class ListRemoteBranchesUseCase {
    *   rejected, or token lacking access.
    */
   async execute(input: ListRemoteBranchesInput): Promise<Result<GitRemoteBranchListing, DomainError>> {
+    if (gitRemoteUrlCarriesCredentials(input.remoteUrl)) {
+      return { success: false, error: new RemoteUrlHasCredentialsError() };
+    }
     if (!isValidGitRemoteUrl(input.remoteUrl)) {
       return { success: false, error: new ValidationError('Invalid Git remote URL') };
     }

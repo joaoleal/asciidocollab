@@ -47,7 +47,7 @@ function buildHarness(options: HarnessOptions = {}) {
       auditLog: { save: auditSave },
     } as never);
     app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
-    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive });
+    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive, watchConnect: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { completePull } } as never);
     await app.register(gitPullCompleteRoutes);
     await app.ready();

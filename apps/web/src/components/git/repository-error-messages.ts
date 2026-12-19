@@ -117,6 +117,10 @@ const REPOSITORY_TOO_LARGE_MESSAGE =
   "The repository is larger than this server's size limit for imports, so nothing was imported. Ask an administrator to raise the limit (ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB), or import a smaller repository.";
 
 /** Said on a form when the address typed there is a plain http one. */
+/** Said when a typed remote URL names a user or a password, which the server never hands to git. */
+const CREDENTIALS_IN_URL_MESSAGE =
+  'The remote URL contains a user name or password. Remove the part before @ and enter the token in the token field.';
+
 const HTTPS_NEEDED_MESSAGE =
   'The remote URL starts with http://, which would send the access token unencrypted. Use the https:// address of the repository.';
 
@@ -131,6 +135,8 @@ export const CONNECTED_REMOTE_FAILURE_MESSAGES: Readonly<Record<string, string>>
   remote_host_not_allowed:
     "This server is not allowed to reach the repository's host. Ask an administrator to add it to the git egress allowlist.",
   remote_host_private_address: describeHostPrivateAddress(''),
+  remote_url_has_credentials:
+    "The connected repository's address contains a user name or password, which is never handed to git. In the project settings, an owner can disconnect it and connect it again with the address alone and the token in the token field.",
   remote_requires_https:
     'The connected repository has an http:// address, which would send the access token unencrypted. In the project settings, an owner can disconnect it and connect it again with its https:// address.',
   authentication_failed: 'The stored credential was rejected. Rotate it and try again.',
@@ -179,6 +185,7 @@ const OPERATION_FAILURE_MESSAGES: Record<string, string> = {
   remote_access_denied: ACCESS_DENIED_MESSAGE,
   remote_repository_not_found: NOT_FOUND_MESSAGE,
   remote_requires_https: HTTPS_NEEDED_MESSAGE,
+  remote_url_has_credentials: CREDENTIALS_IN_URL_MESSAGE,
   repository_has_reserved_names: RESERVED_NAMES_MESSAGE,
   repository_too_large: REPOSITORY_TOO_LARGE_MESSAGE,
   remote_already_initialized: REMOTE_NOT_EMPTY_MESSAGE,
@@ -246,6 +253,9 @@ export function describeConnectFailure(caught: unknown, remoteUrl = ''): string 
     case 'remote_requires_https': {
       return HTTPS_NEEDED_MESSAGE;
     }
+    case 'remote_url_has_credentials': {
+      return CREDENTIALS_IN_URL_MESSAGE;
+    }
     case 'repository_has_reserved_names': {
       return RESERVED_NAMES_MESSAGE;
     }
@@ -264,8 +274,43 @@ export function describeConnectFailure(caught: unknown, remoteUrl = ''): string 
     case 'git_worker_unavailable': {
       return WORKER_UNAVAILABLE_MESSAGE;
     }
+    case 'connect_unfinished': {
+      // The server lost the worker's answer but the worker is still connecting; connecting again
+      // would only be refused. The settings section re-reads the connection when it is announced.
+      return CONNECT_UNFINISHED_MESSAGE;
+    }
     default: {
       return "Couldn't connect the repository.";
+    }
+  }
+}
+
+/** Said while a connect whose answer the server lost is still being made; connecting again would be refused. */
+const CONNECT_UNFINISHED_MESSAGE =
+  'The repository is still being connected. This page shows it as soon as that is done; there is no need to connect again.';
+
+/**
+ * Words for how a guided (OAuth) connect ended, which the server's redirect back to the settings page
+ * reports in `?gitOAuth=`. A connect still being made is only mentioned until the connection shows:
+ * the section re-reads it when the project announces it, and the connected view then speaks for itself.
+ *
+ * @param outcome - The `gitOAuth` query value, or null when the page was not reached from a guided connect.
+ * @param connected - Whether the section currently shows the project as connected.
+ * @returns The sentence to show, or null when there is nothing to say.
+ */
+export function describeOAuthReturn(outcome: string | null, connected: boolean): string | null {
+  switch (outcome) {
+    case 'connected': {
+      return 'The repository is connected.';
+    }
+    case 'pending': {
+      return connected ? null : CONNECT_UNFINISHED_MESSAGE;
+    }
+    case 'failed': {
+      return "The guided connection didn't go through. Try again, or connect with an access token.";
+    }
+    default: {
+      return null;
     }
   }
 }
@@ -279,6 +324,9 @@ export function describeOAuthStartFailure(caught: unknown): string {
     }
     case 'oauth_not_configured': {
       return 'Guided connect is not available for this provider.';
+    }
+    case 'remote_url_has_credentials': {
+      return CREDENTIALS_IN_URL_MESSAGE;
     }
     case 'validation_error': {
       return 'Enter a valid remote URL first.';
@@ -298,6 +346,9 @@ export function describeInitializeStartFailure(caught: unknown): string {
     }
     case 'already_connected': {
       return 'This project already has a connected repository.';
+    }
+    case 'remote_url_has_credentials': {
+      return CREDENTIALS_IN_URL_MESSAGE;
     }
     case 'git_worker_unavailable': {
       return 'The git service is unavailable. Try again shortly.';
@@ -370,6 +421,9 @@ export function describeRotateFailure(caught: unknown): string {
     case 'remote_requires_https': {
       return `${CONNECTED_REMOTE_FAILURE_MESSAGES.remote_requires_https} ${CREDENTIAL_UNCHANGED}`;
     }
+    case 'remote_url_has_credentials': {
+      return `${CONNECTED_REMOTE_FAILURE_MESSAGES.remote_url_has_credentials} ${CREDENTIAL_UNCHANGED}`;
+    }
     case 'git_worker_unavailable': {
       return WORKER_UNAVAILABLE_MESSAGE;
     }
@@ -419,6 +473,9 @@ export function describeRemoteLookupFailure(caught: unknown, remoteUrl = ''): st
     }
     case 'remote_requires_https': {
       return HTTPS_NEEDED_MESSAGE;
+    }
+    case 'remote_url_has_credentials': {
+      return CREDENTIALS_IN_URL_MESSAGE;
     }
     case 'validation_error': {
       return 'Enter the repository URL as https://host/owner/repo.git or git@host:owner/repo.git.';

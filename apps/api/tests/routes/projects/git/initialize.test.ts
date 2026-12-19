@@ -95,7 +95,7 @@ function buildHarness(options: HarnessOptions = {}) {
     const app = Fastify();
     app.setErrorHandler(errorHandler);
     await app.register(rateLimit, { global: false });
-    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn() });
+    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn(), watchConnect: jest.fn() });
     app.decorate('config', { git: { rateLimitMax: 20, rateLimitWindow: 60_000 } } as never);
     app.decorate('repos', {
       projectMember: {
@@ -328,6 +328,20 @@ describe('POST /projects/:projectId/git/initialize', () => {
 
     expect(response.statusCode).toBe(400);
     expect(response.json().error.code).toBe('validation_error');
+    expect(save).not.toHaveBeenCalled();
+
+    await app.close();
+  });
+
+  it('refuses a remote URL carrying a user name and token, without repeating it and before anything is written', async () => {
+    const { build, save } = buildHarness();
+    const app = await build();
+
+    const response = await initialize(app, PROJECT_ID, { ...VALID_BODY, remoteUrl: 'https://octocat:ghp_inTheUrl@github.com/acme/handbook.git' });
+
+    expect(response.statusCode).toBe(422);
+    expect(response.json().error.code).toBe('remote_url_has_credentials');
+    expect(response.body).not.toContain('ghp_inTheUrl');
     expect(save).not.toHaveBeenCalled();
 
     await app.close();

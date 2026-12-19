@@ -26,7 +26,7 @@ async function holdGuard(repo: InMemoryGitOperationRepository, projectId: Projec
     markEntered();
     await released;
     return 'held';
-  });
+  }, { purpose: 'COMMIT' });
   await entered;
   return { guarded, release };
 }
@@ -155,7 +155,7 @@ describe('InMemoryGitOperationRepository', () => {
     it('runs the action and returns its value when the project has no active operation', async () => {
       const repo = new InMemoryGitOperationRepository();
 
-      const result = await repo.withGuard(projectA, async () => 'done');
+      const result = await repo.withGuard(projectA, async () => 'done', { purpose: 'COMMIT' });
 
       expect(result).toEqual({ success: true, value: 'done' });
     });
@@ -165,7 +165,7 @@ describe('InMemoryGitOperationRepository', () => {
       await repo.enqueue({ projectId: projectA, kind: 'COMMIT', triggeredByUserId: user });
       const action = jest.fn(async () => 'should not run');
 
-      const result = await repo.withGuard(projectA, action);
+      const result = await repo.withGuard(projectA, action, { purpose: 'COMMIT' });
 
       expect(result.success).toBe(false);
       expect(!result.success && result.error).toBeInstanceOf(GitOperationInProgressError);
@@ -176,7 +176,7 @@ describe('InMemoryGitOperationRepository', () => {
       const repo = new InMemoryGitOperationRepository();
       await repo.enqueue({ projectId: projectA, kind: 'COMMIT', triggeredByUserId: user });
 
-      const result = await repo.withGuard(projectB, async () => 'unblocked');
+      const result = await repo.withGuard(projectB, async () => 'unblocked', { purpose: 'COMMIT' });
 
       expect(result).toEqual({ success: true, value: 'unblocked' });
     });
@@ -188,7 +188,7 @@ describe('InMemoryGitOperationRepository', () => {
       expect(claimed?.state).toBe('RUNNING'); // sanity: the op is genuinely RUNNING, not still QUEUED
       const action = jest.fn(async () => 'should not run');
 
-      const result = await repo.withGuard(projectA, action);
+      const result = await repo.withGuard(projectA, action, { purpose: 'COMMIT' });
 
       expect(result.success).toBe(false);
       expect(!result.success && result.error).toBeInstanceOf(GitOperationInProgressError);
@@ -203,7 +203,7 @@ describe('InMemoryGitOperationRepository', () => {
       expect(transitioned.success && transitioned.value.state).toBe('AWAITING_CONFLICT'); // sanity
       const action = jest.fn(async () => 'should not run');
 
-      const result = await repo.withGuard(projectA, action);
+      const result = await repo.withGuard(projectA, action, { purpose: 'COMMIT' });
 
       expect(result.success).toBe(false);
       expect(!result.success && result.error).toBeInstanceOf(GitOperationInProgressError);
@@ -216,7 +216,7 @@ describe('InMemoryGitOperationRepository', () => {
       const claimed = await repo.claimNextQueued(30_000);
       expect(claimed?.state).toBe('RUNNING'); // sanity
 
-      const result = await repo.withGuard(projectA, async () => 'done', claimed!.id);
+      const result = await repo.withGuard(projectA, async () => 'done', { purpose: 'INITIALIZE', excludeOperationId: claimed!.id });
 
       expect(result).toEqual({ success: true, value: 'done' });
     });
@@ -227,7 +227,7 @@ describe('InMemoryGitOperationRepository', () => {
       const unrelatedId = GitOperationId.create(randomUUID());
       const action = jest.fn(async () => 'should not run');
 
-      const result = await repo.withGuard(projectA, action, unrelatedId);
+      const result = await repo.withGuard(projectA, action, { purpose: 'INITIALIZE', excludeOperationId: unrelatedId });
 
       expect(other.state).toBe('QUEUED'); // sanity: a real, distinct active operation
       expect(result.success).toBe(false);
@@ -241,7 +241,7 @@ describe('InMemoryGitOperationRepository', () => {
         const { guarded, release } = await holdGuard(repo, projectA);
         const action = jest.fn(async () => 'should not run');
 
-        const second = await repo.withGuard(projectA, action);
+        const second = await repo.withGuard(projectA, action, { purpose: 'COMMIT' });
         release();
 
         expect(second.success).toBe(false);
@@ -268,7 +268,7 @@ describe('InMemoryGitOperationRepository', () => {
         const repo = new InMemoryGitOperationRepository();
         const { guarded, release } = await holdGuard(repo, projectA);
 
-        const otherGuard = await repo.withGuard(projectB, async () => 'other');
+        const otherGuard = await repo.withGuard(projectB, async () => 'other', { purpose: 'COMMIT' });
         const otherQueued = await repo.enqueue({ projectId: projectB, kind: 'PULL', triggeredByUserId: user });
         release();
         await guarded;
@@ -284,10 +284,10 @@ describe('InMemoryGitOperationRepository', () => {
         await expect(
           repo.withGuard(projectA, async () => {
             throw boom;
-          }),
+          }, { purpose: 'COMMIT' }),
         ).rejects.toBe(boom);
 
-        expect(await repo.withGuard(projectA, async () => 'free again')).toEqual({ success: true, value: 'free again' });
+        expect(await repo.withGuard(projectA, async () => 'free again', { purpose: 'COMMIT' })).toEqual({ success: true, value: 'free again' });
       });
     });
   });

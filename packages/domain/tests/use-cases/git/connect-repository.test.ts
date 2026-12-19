@@ -6,6 +6,7 @@ import { AuthenticationFailedError } from '../../../src/errors/git/authenticatio
 import { RemoteAccessDeniedError } from '../../../src/errors/git/remote-access-denied';
 import { PushAccessDeniedError } from '../../../src/errors/git/push-access-denied';
 import { RepositoryAlreadyConnectedError } from '../../../src/errors/git/repository-already-connected';
+import { RemoteUrlHasCredentialsError } from '../../../src/errors/git/remote-url-has-credentials';
 import { ProjectMember } from '../../../src/entities/project-member';
 import { GitRepository } from '../../../src/entities/git-repository';
 import { GitRepositoryId } from '../../../src/value-objects/ids/git-repository-id';
@@ -119,6 +120,28 @@ describe('ConnectRepositoryUseCase', () => {
     expect(storedCredential).not.toBeNull();
     expect(storedCredential!.encryptedToken).not.toBe(TOKEN);
     expect(storedCredential!.tokenHint).toBe('7890');
+  });
+
+  test('connects under the project guard recorded as a connect, so whoever lost its answer can tell it is still at work', async () => {
+    const harness = await buildHarness('owner');
+    const seenWhileConnecting: boolean[] = [];
+    const attach = harness.commandRunner.attachToRemote.bind(harness.commandRunner);
+    harness.commandRunner.attachToRemote = async (...attached) => {
+      seenWhileConnecting.push(await harness.gitOperationRepo.isGuardedByWorkerFor(PROJECT_ID, 'CONNECT'));
+      return attach(...attached);
+    };
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'github',
+      remoteUrl: REMOTE_URL,
+      token: TOKEN,
+    });
+
+    expect(result.success).toBe(true);
+    expect(seenWhileConnecting).toEqual([true]);
+    expect(await harness.gitOperationRepo.isGuardedByWorkerFor(PROJECT_ID, 'CONNECT')).toBe(false);
   });
 
   test('an OWNER connecting authenticates against the remote before storing anything', async () => {
@@ -414,6 +437,26 @@ describe('ConnectRepositoryUseCase', () => {
     expect(harness.commandRunner.remoteAccessCalls).toHaveLength(0);
   });
 
+  test('a remote URL carrying a user name and token is refused before any remote check, without repeating it', async () => {
+    const harness = await buildHarness('owner');
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'github',
+      remoteUrl: 'https://octocat:ghp_inTheUrl@github.com/acme/handbook.git',
+      token: TOKEN,
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toBeInstanceOf(RemoteUrlHasCredentialsError);
+      expect(result.error.message).not.toContain('ghp_inTheUrl');
+    }
+    expect(harness.commandRunner.remoteAccessCalls).toHaveLength(0);
+    expect(await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID)).toBeNull();
+  });
+
   test('a project that already has a repository link is refused with RepositoryAlreadyConnectedError', async () => {
     const harness = await buildHarness('owner');
     await harness.gitRepositoryRepo.save(
@@ -454,10 +497,10 @@ describe('ConnectRepositoryUseCase', () => {
     // this one gets the guard.
     const { gitOperationRepo, credentialStore, gitRepositoryRepo } = harness;
     const withGuard = gitOperationRepo.withGuard.bind(gitOperationRepo);
-    gitOperationRepo.withGuard = async (projectId, action, excludeOperationId) => {
+    gitOperationRepo.withGuard = async (projectId, action, options) => {
       await credentialStore.save(PROJECT_ID, { token: otherToken, provider: GitProvider.create('gitlab'), createdByUserId: OWNER_ID });
       await gitRepositoryRepo.save(other);
-      return withGuard(projectId, action, excludeOperationId);
+      return withGuard(projectId, action, options);
     };
 
     const result = await harness.useCase.execute({

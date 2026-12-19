@@ -108,6 +108,7 @@ export {
   GIT_PROVIDERS_ACCEPTING_ACCOUNT_USERNAME,
   GIT_ACCOUNT_USERNAME_MAX_LENGTH,
   isGitProvider,
+  remoteUrlCarriesCredentials,
   GIT_SYNC_STATUSES,
   isGitSyncStatus,
   PENDING_CHANGE_TYPES,

@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
+import { GitProvider, GitRepository, GitRepositoryId, ProjectId, UserId, type GitGuardPurpose } from '@asciidocollab/domain';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { gitConnectRoutes } from '../../../../src/routes/projects/git/connect';
 import { errorHandler } from '../../../../src/plugins/error-handler';
@@ -39,6 +40,30 @@ interface HarnessOptions {
   clientResult?: unknown;
   /** When set, `connect` throws this instead of resolving. */
   clientError?: Error;
+  /** The project's repository link before the worker was called. */
+  repositoryBefore?: GitRepository | null;
+  /** The project's repository link once the worker was called. */
+  repositoryAfterwards?: GitRepository | null;
+  /** What a git worker holds the project's guard for once the worker was called; a running connect's is CONNECT. */
+  guardedAfterwardsFor?: GitGuardPurpose;
+}
+
+/** The link the worker saves for `VALID_BODY`, connected by `connectedBy`. */
+function savedRepository(connectedBy: string): GitRepository {
+  return new GitRepository(
+    GitRepositoryId.create(CONNECTED_REPOSITORY.id),
+    ProjectId.create(PROJECT_ID),
+    GitProvider.create('github'),
+    VALID_BODY.remoteUrl,
+    'credential-reference',
+    'main',
+    'UP_TO_DATE',
+    null,
+    null,
+    null,
+    new Date(CONNECTED_REPOSITORY.createdAt),
+    UserId.create(connectedBy),
+  );
 }
 
 function buildHarness(options: HarnessOptions = {}) {
@@ -46,9 +71,19 @@ function buildHarness(options: HarnessOptions = {}) {
     role = 'owner',
     clientResult = { ok: true, data: { repository: CONNECTED_REPOSITORY } },
     clientError,
+    repositoryBefore = null,
+    repositoryAfterwards = null,
   } = options;
+  let workerCalled = false;
+  const findByProjectId = jest.fn(async () => (workerCalled ? repositoryAfterwards : repositoryBefore));
+  const isGuardedByWorkerFor = jest.fn(
+    async (_projectId: ProjectId, purpose: GitGuardPurpose) => workerCalled && options.guardedAfterwardsFor === purpose,
+  );
+  const emit = jest.fn();
+  const watchConnect = jest.fn();
 
   const connect = jest.fn(async (_input: unknown) => {
+    workerCalled = true;
     if (clientError) throw clientError;
     return clientResult;
   });
@@ -65,14 +100,18 @@ function buildHarness(options: HarnessOptions = {}) {
         findByCompositeKey: jest.fn(async () => (role === null ? null : { role: { value: role } })),
       },
       auditLog: { save: auditSave },
+      gitRepository: { findByProjectId },
+      gitOperation: { isGuardedByWorkerFor },
     } as never);
     app.decorate('stores', { gitWorkerClient: { connect } } as never);
+    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
+    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn(), watchConnect });
     await app.register(gitConnectRoutes);
     await app.ready();
     return app;
   };
 
-  return { build, connect, auditSave };
+  return { build, connect, auditSave, emit, watchConnect };
 }
 
 function connectRepository(app: FastifyInstance, projectId: string, payload: Record<string, unknown> = VALID_BODY) {
@@ -270,6 +309,60 @@ describe('POST /projects/:projectId/git/connect', () => {
     await app.close();
   });
 
+  describe('when the answer of the worker is lost (it finishes connecting whether or not anybody waits)', () => {
+    const lost = new GitWorkerTransportError('git-worker request to /internal/git/connect failed: timeout');
+
+    it('answers 201 with the repository the worker connected for the caller', async () => {
+      const { build } = buildHarness({ clientError: lost, repositoryAfterwards: savedRepository(ACTOR_ID) });
+      const app = await build();
+
+      const response = await connectRepository(app, PROJECT_ID);
+
+      expect(response.statusCode).toBe(201);
+      expect(response.json()).toEqual({ repository: CONNECTED_REPOSITORY });
+      expect(JSON.stringify(response.json())).not.toContain(TOKEN);
+      await app.close();
+    });
+
+    it('answers that the connection is still being made, and watches it, while a worker still holds the project', async () => {
+      const { build, watchConnect } = buildHarness({ clientError: lost, guardedAfterwardsFor: 'CONNECT' });
+      const app = await build();
+
+      const response = await connectRepository(app, PROJECT_ID);
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.code).toBe('connect_unfinished');
+      expect(watchConnect).toHaveBeenCalledWith(expect.objectContaining({ value: PROJECT_ID }));
+      await app.close();
+    });
+
+    it('does not take a worker holding the project for some other change for a connect still under way', async () => {
+      const { build, watchConnect } = buildHarness({ clientError: lost, guardedAfterwardsFor: 'COMMIT' });
+      const app = await build();
+
+      const response = await connectRepository(app, PROJECT_ID);
+
+      expect(response.statusCode).toBe(502);
+      expect(watchConnect).not.toHaveBeenCalled();
+      await app.close();
+    });
+
+    it('does not take a repository that was connected before, or by somebody else, for the outcome', async () => {
+      for (const options of [
+        { repositoryBefore: savedRepository(ACTOR_ID), repositoryAfterwards: savedRepository(ACTOR_ID) },
+        { repositoryAfterwards: savedRepository('550e8400-e29b-41d4-a716-446655440099') },
+      ]) {
+        const { build } = buildHarness({ clientError: lost, ...options });
+        const app = await build();
+
+        const response = await connectRepository(app, PROJECT_ID);
+
+        expect(response.statusCode).toBe(502);
+        await app.close();
+      }
+    });
+  });
+
   it('answers 400 when the token is missing', async () => {
     const { build, connect } = buildHarness();
     const app = await build();
@@ -337,6 +430,7 @@ describe('POST /projects/:projectId/git/connect', () => {
     app.decorate('repos', {
       projectMember: { findByCompositeKey: jest.fn() },
       auditLog: { save: jest.fn() },
+      gitRepository: { findByProjectId: jest.fn(async () => null) },
     } as never);
     app.decorate('stores', { gitWorkerClient: { connect: jest.fn() } } as never);
     await app.register(gitConnectRoutes);

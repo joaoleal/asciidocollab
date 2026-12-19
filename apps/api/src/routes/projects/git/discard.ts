@@ -6,6 +6,7 @@ import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { requireEditorRole } from '../../../lib/git-write-lock';
 import { requireSettledWrites } from '../../../lib/settled-writes';
 import { sendGitErrorResponse, sendGitWorkerUnavailableResponse } from '../../../lib/git-error-response';
+import { answerLostChange, operationsBefore } from '../../../lib/lost-worker-answer';
 
 /**
  * Maps the sync-RPC's discard-preview payload to the wire DTO.
@@ -100,6 +101,8 @@ export function normalizeDiscardBody(body: GitDiscardBody): NormalizedDiscard | 
  * {@link normalizeDiscardBody}; a body matching neither answers `400` before the worker is ever called.
  * Both must carry the preview's `fingerprint`; the worker re-reads the changes under the project's
  * guard and, if they are not the previewed ones, discards nothing and answers `409 changes_outdated`.
+ * The worker finishes a discard whether or not the API still waits, so when its answer is lost the
+ * route reads what became of it (`lost-worker-answer.ts`) instead of calling the worker unavailable.
  *
  * Both require EDITOR tier or above; the gate runs BEFORE the worker call, as defense-in-depth alongside
  * the worker's own editor self-gate.
@@ -194,6 +197,7 @@ export async function gitDiscardRoutes(app: FastifyInstance): Promise<void> {
       }
       if (!(await requireSettledWrites(request, reply, projectId))) return reply;
 
+      const before = await operationsBefore(request, projectId, 'DISCARD');
       let result;
       try {
         result = await request.server.stores.gitWorkerClient.discardChanges({
@@ -205,7 +209,10 @@ export async function gitDiscardRoutes(app: FastifyInstance): Promise<void> {
         });
       } catch (error) {
         if (error instanceof GitWorkerTransportError) {
-          return sendGitWorkerUnavailableResponse(reply);
+          // The worker finishes a discard whether or not anybody still waits for it.
+          return answerLostChange(request, reply, { projectId, actorId, kind: 'DISCARD', before }, () =>
+            reply.status(200).send({ ok: true }),
+          );
         }
         throw error;
       }

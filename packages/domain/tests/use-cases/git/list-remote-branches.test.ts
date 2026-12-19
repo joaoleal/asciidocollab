@@ -1,5 +1,6 @@
 import { ListRemoteBranchesUseCase, type ListRemoteBranchesInput } from '../../../src/use-cases/git/list-remote-branches';
 import { ValidationError } from '../../../src/errors/common/validation-error';
+import { RemoteUrlHasCredentialsError } from '../../../src/errors/git/remote-url-has-credentials';
 import { AuthenticationFailedError } from '../../../src/errors/git/authentication-failed';
 import { InMemoryGitCommandRunner } from '../../ports/git/in-memory-git-command-runner';
 
@@ -50,6 +51,17 @@ describe('ListRemoteBranchesUseCase', () => {
 
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+    expect(runner.remoteBranchListCalls).toHaveLength(0);
+  });
+
+  it('refuses a remote URL carrying a user name and token without contacting the remote', async () => {
+    const runner = new InMemoryGitCommandRunner();
+    const useCase = new ListRemoteBranchesUseCase(runner);
+
+    const result = await useCase.execute({ provider: 'github', remoteUrl: 'https://octocat:ghp_inTheUrl@github.com/o/r.git', token: TOKEN });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(RemoteUrlHasCredentialsError);
     expect(runner.remoteBranchListCalls).toHaveLength(0);
   });
 

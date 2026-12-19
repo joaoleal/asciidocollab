@@ -1,10 +1,29 @@
 import type { FastifyInstance } from 'fastify';
-import { ProjectId, UserId } from '@asciidocollab/domain';
+import { ProjectId, UserId, type GitRepository } from '@asciidocollab/domain';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { GIT_ACCOUNT_USERNAME_MAX_LENGTH, isGitProvider, type GitRepositoryDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { requireOwnerRole } from '../../../lib/git-write-lock';
-import { sendGitErrorResponse, sendGitWorkerUnavailableResponse } from '../../../lib/git-error-response';
+import { whatBecameOfConnect, type LostConnectOutcome } from '../../../lib/lost-connect-answer';
+import { sendConnectUnfinishedResponse, sendGitErrorResponse, sendGitWorkerUnavailableResponse } from '../../../lib/git-error-response';
+
+/** The wire shape of a repository link the worker saved, read back from the database. */
+function toGitRepositoryDto(repository: GitRepository): GitRepositoryDto {
+  const provider = repository.provider.value;
+  if (!isGitProvider(provider)) throw new Error(`Unexpected git provider "${provider}" stored for a repository`);
+  return {
+    id: repository.id.value,
+    projectId: repository.projectId.value,
+    provider,
+    remoteUrl: repository.remoteUrl,
+    currentBranch: repository.currentBranch,
+    defaultBranch: repository.defaultBranch,
+    syncStatus: repository.syncStatus,
+    lastSyncAt: repository.lastSyncAt === null ? null : repository.lastSyncAt.toISOString(),
+    connectedByUserId: repository.connectedByUserId === null ? null : repository.connectedByUserId.value,
+    createdAt: repository.createdAt.toISOString(),
+  };
+}
 
 /** Body accepted by `POST /projects/:projectId/git/connect`. */
 interface GitConnectBody {
@@ -33,6 +52,12 @@ interface GitConnectBody {
  * reach the worker. `ConnectRepositoryUseCase` (constructed worker-side) self-gates OWNER and saves
  * the credential itself; the `requireOwnerRole` check here is defense-in-depth, run BEFORE the
  * worker call.
+ *
+ * The worker finishes connecting whether or not the API still waits, so when its answer is lost (a
+ * timeout, a dropped connection) the route reads the repository link back and answers 201 when the
+ * worker saved one for this caller. With no link yet but a worker holding the project's guard for a
+ * connect, the connect is under way: it is watched, so the project's clients hear when it is done, and answered
+ * 409 `connect_unfinished`. Only otherwise is the worker unavailable.
  *
  * @param app - The Fastify instance the endpoint is registered on.
  */
@@ -76,6 +101,7 @@ export async function gitConnectRoutes(app: FastifyInstance): Promise<void> {
 
       const { provider, remoteUrl, token, accountUsername, branch } = request.body;
 
+      const connectedBefore = await request.server.repos.gitRepository.findByProjectId(projectId);
       let result;
       try {
         result = await request.server.stores.gitWorkerClient.connect({
@@ -89,6 +115,16 @@ export async function gitConnectRoutes(app: FastifyInstance): Promise<void> {
         });
       } catch (error) {
         if (error instanceof GitWorkerTransportError) {
+          // The worker finishes connecting whether or not anybody still waits for it: a link it saved
+          // for this caller since is this request's.
+          const outcome: LostConnectOutcome =
+            connectedBefore === null ? await whatBecameOfConnect(request, projectId, actorId) : { status: 'not_begun' };
+          if (outcome.status === 'connected') return reply.status(201).send({ repository: toGitRepositoryDto(outcome.repository) });
+          if (outcome.status === 'under_way') {
+            // Still at it: everybody on the project is told once the worker lets go of it.
+            request.server.gitOperationWatcher.watchConnect(projectId);
+            return sendConnectUnfinishedResponse(reply);
+          }
           return sendGitWorkerUnavailableResponse(reply);
         }
         throw error;

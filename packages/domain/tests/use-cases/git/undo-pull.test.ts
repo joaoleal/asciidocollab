@@ -609,6 +609,8 @@ describe('UndoPullUseCase', () => {
       expect(harness.conflictStageStore.clearedOperationIds).toHaveLength(0);
       const audits = await harness.auditRepo.findByProjectId(PROJECT_ID);
       expect(audits.some((entry) => entry.action === AUDIT_GIT_PULL_UNDONE)).toBe(false);
+      const ended = await harness.gitOperationRepo.findMostRecentByKind(PROJECT_ID, 'UNDO_PULL');
+      expect(ended).toMatchObject({ state: 'ABORTED', errorCode: 'ChangedSinceOperationError' });
     });
 
     test('pending edits of open documents are landed before the project is compared', async () => {

@@ -1,14 +1,27 @@
-import type { FastifyInstance } from 'fastify';
-import { ProjectId, UserId } from '@asciidocollab/domain';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { ProjectId, UserId, type GitOperation } from '@asciidocollab/domain';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { requireEditorRole } from '../../../lib/git-write-lock';
 import { requireSettledWrites } from '../../../lib/settled-writes';
-import {
-  sendChangedSinceOperationResponse,
-  sendGitErrorResponse,
-  sendGitWorkerUnavailableResponse,
-} from '../../../lib/git-error-response';
+import { sendChangedSinceOperationResponse, sendGitErrorResponse } from '../../../lib/git-error-response';
+import { answerLostChange, operationsBefore } from '../../../lib/lost-worker-answer';
+
+/**
+ * The operation an undo whose answer was lost took back, as the worker would have named it: the one
+ * the user named, or the abandoned one waiting on a conflict, or else the newest pull or switch.
+ */
+async function undoneOperationId(
+  request: FastifyRequest,
+  projectId: ProjectId,
+  named: string | undefined,
+  ended: GitOperation,
+): Promise<string | null> {
+  if (named !== undefined) return named;
+  if (ended.kind !== 'UNDO_PULL') return ended.id.value;
+  const newest = await request.server.repos.gitOperation.findMostRecentByKinds(projectId, ['PULL', 'BRANCH_SWITCH']);
+  return newest === null ? null : newest.id.value;
+}
 
 /**
  * Registers `POST /projects/:projectId/git/undo-pull` — undoes the project's most recent pull,
@@ -31,6 +44,9 @@ import {
  * Requires EDITOR tier or above; the gate runs BEFORE the worker call. A `409 nothing_to_undo` (no
  * awaiting pull and no retained pre-operation snapshot) is the domain's own refusal, mapped through
  * the shared error table like every other git route.
+ *
+ * The worker finishes an undo whether or not the API still waits, so when its answer is lost the
+ * route reads what became of it (`lost-worker-answer.ts`) instead of calling the worker unavailable.
  *
  * @param app - The Fastify instance the endpoint is registered on.
  */
@@ -68,6 +84,7 @@ export async function gitUndoPullRoutes(app: FastifyInstance): Promise<void> {
       if (!(await requireSettledWrites(request, reply, projectId))) return reply;
 
       const { operationId } = request.body;
+      const before = await operationsBefore(request, projectId, 'UNDO_PULL');
       let result;
       try {
         result = await request.server.stores.gitWorkerClient.undoPull({
@@ -77,7 +94,10 @@ export async function gitUndoPullRoutes(app: FastifyInstance): Promise<void> {
         });
       } catch (error) {
         if (error instanceof GitWorkerTransportError) {
-          return sendGitWorkerUnavailableResponse(reply);
+          // The worker finishes an undo whether or not anybody still waits for it.
+          return answerLostChange(request, reply, { projectId, actorId, kind: 'UNDO_PULL', before }, async (operation) =>
+            reply.status(202).send({ operationId: await undoneOperationId(request, projectId, operationId, operation) }),
+          );
         }
         throw error;
       }

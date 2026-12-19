@@ -275,6 +275,14 @@ describe('DiscardChangesUseCase — only what the user reviewed is ever discarde
     await expectRefusedUntouched(harness, discardInput());
   });
 
+  test('a refused discard records why on its ended operation, so a caller that lost the answer can say so', async () => {
+    const harness = await buildHarness();
+    await expectRefusedUntouched(harness, discardInput());
+
+    const ended = await harness.gitOperationRepo.findMostRecentByKind(PROJECT_ID, 'DISCARD');
+    expect(ended).toMatchObject({ state: 'ABORTED', errorCode: 'ChangesOutdatedError' });
+  });
+
   test('a reviewed file edited again afterwards refuses the discard', async () => {
     const harness = await buildHarness();
     const input = await reviewed(harness);

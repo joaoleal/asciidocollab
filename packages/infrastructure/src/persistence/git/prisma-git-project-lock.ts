@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { ProjectNotFoundError } from '@asciidocollab/domain';
+import { ProjectNotFoundError, type GitGuardPurpose } from '@asciidocollab/domain';
 import { isForeignKeyViolation } from './prisma-constraint-errors';
 
 /**
@@ -62,7 +62,7 @@ export interface HeldProjectLock {
  *
  * - **Acquire** is a plain insert; the primary key makes a second concurrent insert fail (P2002),
  *   whichever process or connection it comes from. The row records the holder's git-worker identity,
- *   or none for the API. If the row exists but its `expiresAt` has passed, the lease is taken over by
+ *   or none for the API, and what the lease is held for. If the row exists but its `expiresAt` has passed, the lease is taken over by
  *   a conditional `updateMany` (`WHERE projectId = … AND expiresAt < now AND workerId …`). Two
  *   contenders racing for the same expired lease cannot both win: Postgres re-evaluates the `WHERE`
  *   of the second update against the first's committed row, which no longer matches.
@@ -106,6 +106,7 @@ export class PrismaGitProjectLock {
    * live holder has it.
    *
    * @param projectId - The project whose lease to take.
+   * @param purpose - What the lease is taken for, recorded on it so others can tell what its holder does.
    * @param work - What to do while the lease is held; it is given the lease, to fence its writes with.
    *   Its own rejection propagates unchanged, after the lease has been released.
    * @returns `{ acquired: true, value }` with `work`'s result, or `{ acquired: false }` when the lease
@@ -116,6 +117,7 @@ export class PrismaGitProjectLock {
    */
   async runExclusive<T>(
     projectId: string,
+    purpose: GitGuardPurpose,
     work: (lease: HeldProjectLock) => Promise<T>,
   ): Promise<GitProjectLockOutcome<T>> {
     // An action of this process still runs under the project's lease, even if its renewals did not get
@@ -125,7 +127,7 @@ export class PrismaGitProjectLock {
     this.heldHere.add(projectId);
     let acquired = false;
     try {
-      acquired = await this.tryAcquire(projectId, holderId);
+      acquired = await this.tryAcquire(projectId, holderId, purpose);
     } finally {
       if (!acquired) this.heldHere.delete(projectId);
     }
@@ -150,12 +152,12 @@ export class PrismaGitProjectLock {
     }
   }
 
-  private async tryAcquire(projectId: string, holderId: string): Promise<boolean> {
+  private async tryAcquire(projectId: string, holderId: string, purpose: GitGuardPurpose): Promise<boolean> {
     const now = Date.now();
     const expiresAt = new Date(now + this.options.leaseTtlMs);
     const workerId = this.options.workerId ?? null;
     try {
-      await this.prisma.gitProjectLock.create({ data: { projectId, holderId, workerId, expiresAt } });
+      await this.prisma.gitProjectLock.create({ data: { projectId, holderId, workerId, purpose, expiresAt } });
       return true;
     } catch (error) {
       if (isForeignKeyViolation(error)) throw new ProjectNotFoundError(projectId);
@@ -169,7 +171,7 @@ export class PrismaGitProjectLock {
         expiresAt: { lt: new Date(now) },
         OR: workerId === null ? [{ workerId: null }] : [{ workerId: null }, { workerId }],
       },
-      data: { holderId, workerId, expiresAt },
+      data: { holderId, workerId, purpose, expiresAt },
     });
     return takenOver.count === 1;
   }

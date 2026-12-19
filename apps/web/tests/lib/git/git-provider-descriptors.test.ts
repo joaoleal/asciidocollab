@@ -145,7 +145,7 @@ describe('remoteUrlProblem', () => {
   it.each([
     'https://bitbucket.corp.example/scm/DOCS/handbook.git',
     'https://bitbucket.corp.example:7990/bitbucket/scm/DOCS/handbook.git',
-    '  https://jsmith@Bitbucket.Corp.Example/scm/~jsmith/notes.git ',
+    '  https://Bitbucket.Corp.Example/scm/~jsmith/notes.git ',
   ])('accepts the Data Center clone URL %p, whose server is read from it', (remoteUrl) => {
     expect(remoteUrlProblem('bitbucket-datacenter', remoteUrl)).toBeNull();
   });
@@ -176,6 +176,21 @@ describe('remoteUrlProblem', () => {
       );
     },
   );
+
+  // The server refuses these: a credential reaches git only on its own, never inside the address.
+  it.each([
+    ['github', 'https://octocat:ghp_inTheUrl@github.com/acme/handbook.git'],
+    ['bitbucket', 'https://jsmith@bitbucket.org/workspace/repo.git'],
+    ['bitbucket-datacenter', '  https://jsmith@Bitbucket.Corp.Example/scm/~jsmith/notes.git '],
+    ['gitlab', 'http://dev:secret@localhost/handbook.git'],
+  ] as const)('asks for the %s address without the user name or password in %p', (provider, remoteUrl) => {
+    const problem = remoteUrlProblem(provider, remoteUrl);
+
+    expect(problem).toBe(
+      'Remove the user name or password from the address (the part before @). Your token goes in the token field.',
+    );
+    expect(problem).not.toContain('ghp_inTheUrl');
+  });
 
   it('accepts a development server on this machine over plain HTTP', () => {
     expect(remoteUrlProblem('github', 'http://127.0.0.1:4120/handbook.git')).toBeNull();

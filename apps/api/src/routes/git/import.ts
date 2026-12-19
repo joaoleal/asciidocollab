@@ -10,10 +10,12 @@ import {
   ProjectId,
   ProjectName,
   UserId,
+  gitRemoteUrlCarriesCredentials,
   isGitBranchName,
   isValidGitRemoteUrl,
 } from '@asciidocollab/domain';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
+import { sendGitErrorResponse } from '../../lib/git-error-response';
 
 /** Body accepted by `POST /api/git/import`. */
 interface GitImportBody {
@@ -140,6 +142,9 @@ export async function gitImportRoutes(app: FastifyInstance): Promise<void> {
         throw error;
       }
 
+      if (gitRemoteUrlCarriesCredentials(remoteUrl)) {
+        return sendGitErrorResponse(reply, 'RemoteUrlHasCredentialsError');
+      }
       if (!isValidGitRemoteUrl(remoteUrl)) {
         return reply.status(400).send({
           error: { code: 'VALIDATION_ERROR', message: 'Invalid Git remote URL. Use an https:// address.' },

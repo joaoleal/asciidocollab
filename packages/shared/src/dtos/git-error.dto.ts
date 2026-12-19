@@ -29,6 +29,7 @@ export type GitErrorCode =
   | 'remote_push_denied'
   | 'remote_repository_not_found'
   | 'remote_requires_https'
+  | 'remote_url_has_credentials'
   | 'remote_address_not_permitted'
   | 'datacenter_servers_disabled'
   | 'not_bitbucket_datacenter_server'
@@ -65,6 +66,7 @@ export const GIT_ERROR_CODES: readonly GitErrorCode[] = [
   'remote_push_denied',
   'remote_repository_not_found',
   'remote_requires_https',
+  'remote_url_has_credentials',
   'remote_address_not_permitted',
   'datacenter_servers_disabled',
   'not_bitbucket_datacenter_server',

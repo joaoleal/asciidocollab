@@ -182,12 +182,26 @@ export function replaceTextMinimalDiff(ytext: Y.Text, target: string): void {
     suffix += 1;
   }
 
+  // Both bounds count UTF-16 code units, and two characters outside the Basic Multilingual Plane
+  // can share either half of their surrogate pair. A bound between the halves would have Yjs splice
+  // one character apart, and it stores each lone half as U+FFFD, so the bound moves out to keep the
+  // whole character in the changed middle. Only the matched (identical) halves are looked at, so the
+  // same test holds for both strings.
+  if (prefix > 0 && HIGH_SURROGATE.test(current[prefix - 1] ?? '')) prefix -= 1;
+  if (suffix > 0 && LOW_SURROGATE.test(current[current.length - suffix] ?? '')) suffix -= 1;
+
   const deleteCount = current.length - prefix - suffix;
   if (deleteCount > 0) ytext.delete(prefix, deleteCount);
 
   const insertText = target.slice(prefix, target.length - suffix);
   if (insertText.length > 0) ytext.insert(prefix, insertText);
 }
+
+/** The first half of a surrogate pair, as one UTF-16 code unit (no `u` flag, so halves stay apart). */
+const HIGH_SURROGATE = /^[\uD800-\uDBFF]$/;
+
+/** The second half of a surrogate pair, as one UTF-16 code unit. */
+const LOW_SURROGATE = /^[\uDC00-\uDFFF]$/;
 
 /** The change last landed in each room, per server, to recognise one that is delivered a second time. */
 const landedChanges = new WeakMap<object, Map<string, string>>();

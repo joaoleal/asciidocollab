@@ -186,6 +186,19 @@ describe('POST /api/git/remote-branches', () => {
     await app.close();
   });
 
+  it('refuses a remote URL carrying a user name and token without contacting the worker or repeating it', async () => {
+    const { app, listRemoteBranches } = await buildHarness();
+
+    const response = await listBranches(app, { ...VALID_BODY, remoteUrl: 'https://octocat:ghp_inTheUrl@github.com/acme/handbook.git' });
+
+    expect(response.statusCode).toBe(422);
+    expect(response.json().error.code).toBe('remote_url_has_credentials');
+    expect(response.body).not.toContain('ghp_inTheUrl');
+    expect(listRemoteBranches).not.toHaveBeenCalled();
+
+    await app.close();
+  });
+
   it('answers 400 when the token is missing or empty, without contacting the worker', async () => {
     const { app, listRemoteBranches } = await buildHarness();
 

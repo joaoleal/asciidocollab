@@ -218,7 +218,7 @@ model {
       }
       gitWatcher = module 'Git operation watcher' {
         summary 'Announces the tree when a pull or switch settles.'
-        description 'Reads the row of a pull or branch switch until it settles, then announces the changed tree.'
+        description 'Reads the row of a pull or branch switch until it settles, then announces the changed tree. Watches a connect whose answer was lost until no worker holds the project for it, then announces the new repository state.'
       }
 
       projectRoutes -> eventStream 'announces changes on'

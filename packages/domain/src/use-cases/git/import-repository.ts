@@ -30,7 +30,8 @@ import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { ValidationError } from '../../errors/common/validation-error';
-import { isValidGitRemoteUrl } from '../../value-objects/git/git-remote-url';
+import { gitRemoteUrlCarriesCredentials, isValidGitRemoteUrl } from '../../value-objects/git/git-remote-url';
+import { RemoteUrlHasCredentialsError } from '../../errors/git/remote-url-has-credentials';
 import { isGitBranchName } from '../../value-objects/git/git-branch-name';
 import { GitCommandFailedError } from '../../errors/git/git-command-failed';
 import { Result } from '../../types/result';
@@ -188,6 +189,9 @@ export class ImportRepositoryUseCase {
    *   being missing).
    */
   async execute(input: ImportRepositoryInput): Promise<Result<ImportRepositoryResult, DomainError>> {
+    if (gitRemoteUrlCarriesCredentials(input.remoteUrl)) {
+      return { success: false, error: new RemoteUrlHasCredentialsError() };
+    }
     const identity = resolveGitCredentialIdentity(input.provider, input.accountUsername, input.remoteUrl);
     if (!identity.success) return identity;
     const { provider } = identity.value;
@@ -195,7 +199,7 @@ export class ImportRepositoryUseCase {
     if (!isValidGitRemoteUrl(input.remoteUrl)) {
       return {
         success: false,
-        error: new ValidationError(`Invalid Git remote URL: ${input.remoteUrl}`),
+        error: new ValidationError('Invalid Git remote URL'),
       };
     }
     if (input.branch !== undefined && !isGitBranchName(input.branch)) {

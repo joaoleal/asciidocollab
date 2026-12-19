@@ -5,6 +5,8 @@ import type {
   GitConflict,
   GitConflictId,
   GitConflictNotFoundError,
+  GitGuardOptions,
+  GitGuardPurpose,
   GitOperation,
   GitOperationId,
   GitOperationInProgressError,
@@ -180,15 +182,15 @@ export class HeartbeatingGitOperationRepository implements GitOperationRepositor
   /**
    * @param projectId - Forwarded unchanged; see the port.
    * @param action - Forwarded unchanged; see the port.
-   * @param excludeOperationId - Forwarded unchanged; see the port.
+   * @param options - Forwarded unchanged; see the port.
    * @returns `action`'s result, or the in-progress refusal.
    */
   withGuard<T>(
     projectId: ProjectId,
     action: () => Promise<T>,
-    excludeOperationId?: GitOperationId,
+    options: GitGuardOptions,
   ): Promise<Result<T, GitOperationInProgressError>> {
-    return this.inner.withGuard(projectId, action, excludeOperationId);
+    return this.inner.withGuard(projectId, action, options);
   }
 
   /**
@@ -206,6 +208,16 @@ export class HeartbeatingGitOperationRepository implements GitOperationRepositor
    */
   heartbeat(operationId: GitOperationId, claimId?: string): Promise<boolean> {
     return this.inner.heartbeat(operationId, claimId);
+  }
+
+  /**
+   * @param projectId - Forwarded unchanged; see the port.
+   * @param purpose - Forwarded unchanged; see the port.
+   * @returns Whether a git worker holds the project's guard right now for `purpose`.
+   * @throws {Error} When the guard cannot be read.
+   */
+  isGuardedByWorkerFor(projectId: ProjectId, purpose: GitGuardPurpose): Promise<boolean> {
+    return this.inner.isGuardedByWorkerFor(projectId, purpose);
   }
 
   /**

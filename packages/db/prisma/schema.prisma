@@ -45,6 +45,22 @@ enum GitSyncStatus {
   NEEDS_REAUTH
 }
 
+// What a holder of a project's git guard lease (GitProjectLock) is doing: the synchronous git change
+// it runs, or ENQUEUE for the moment an operation is being queued. Read to tell a connect still at work
+// from anything else that holds the project.
+enum GitGuardPurpose {
+  CONNECT
+  DISCONNECT
+  REATTACH
+  INITIALIZE
+  STAGE
+  COMMIT
+  AMEND
+  DISCARD
+  UNDO_PULL
+  ENQUEUE
+}
+
 enum GitOperationKind {
   IMPORT
   INITIALIZE
@@ -410,6 +426,8 @@ model GitProjectLock {
   holderId  String   @db.Uuid
   // The git-worker identity (ASCIIDOCOLLAB_GIT_WORKER_ID) of the holder, or null for the API.
   workerId  String?
+  // What the holder is doing; null only for a lease written before this was recorded.
+  purpose   GitGuardPurpose?
   expiresAt DateTime
   createdAt DateTime @default(now())
 

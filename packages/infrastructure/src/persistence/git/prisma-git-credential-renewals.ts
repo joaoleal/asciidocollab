@@ -15,7 +15,7 @@ export const GIT_TOKEN_RENEWAL_MARGIN_MS = 5 * 60 * 1000;
  * After how long a renewal that was begun and never finished no longer keeps others from trying. Far
  * above the time one request to a provider is given.
  */
-const ABANDONED_CLAIM_AFTER_MS = 60 * 1000;
+export const ABANDONED_CLAIM_AFTER_MS = 60 * 1000;
 
 /** What is known about how long a project's access token works. */
 export interface GitTokenLifetime {
@@ -33,6 +33,8 @@ export interface GitCredentialRenewalClaim {
   readonly provider: string;
   /** The plaintext refresh token. Transient: sent to the provider, never logged. */
   readonly refreshToken: string;
+  /** When the claim was taken; it lapses {@link ABANDONED_CLAIM_AFTER_MS} later unless held. */
+  readonly claimedAt: Date;
 }
 
 /** What a provider hands out on a renewal. */
@@ -116,6 +118,7 @@ export class PrismaGitCredentialRenewals {
       claimId,
       provider: fromGitProviderColumn(row.provider).value,
       refreshToken: this.encryption.decrypt(row.encryptedRefreshToken),
+      claimedAt: now,
     };
   }
 
@@ -127,9 +130,11 @@ export class PrismaGitCredentialRenewals {
    * @param claim - The claim it was renewed under.
    * @param tokens - What the provider handed out. The hint shown to the user is left as it is, as it
    *   identifies the connection and these tokens change every few hours.
+   * @returns Whether they were stored: false when the claim is no longer this one, because the
+   *   credential was replaced or removed, or the claim lapsed and another renewal took it.
    */
-  async complete(projectId: ProjectId, claim: GitCredentialRenewalClaim, tokens: RenewedGitTokens): Promise<void> {
-    await this.settle(projectId, claim, {
+  async complete(projectId: ProjectId, claim: GitCredentialRenewalClaim, tokens: RenewedGitTokens): Promise<boolean> {
+    return this.settle(projectId, claim, {
       encryptedToken: this.encryption.encrypt(tokens.accessToken),
       ...(tokens.refreshToken === null ? {} : { encryptedRefreshToken: this.encryption.encrypt(tokens.refreshToken) }),
       tokenExpiresAt: tokens.expiresAt,
@@ -156,14 +161,32 @@ export class PrismaGitCredentialRenewals {
     await this.settle(projectId, claim, {});
   }
 
+  /**
+   * Keeps a claim from lapsing while its holder is still at it, by stamping it anew.
+   *
+   * @param projectId - The project whose token is being renewed.
+   * @param claim - The claim to hold.
+   * @param now - The current time, from which the claim lapses again.
+   * @returns Whether the claim is still this one; false when another renewal took it after it lapsed,
+   *   or the credential was replaced.
+   */
+  async holdClaim(projectId: ProjectId, claim: GitCredentialRenewalClaim, now: Date): Promise<boolean> {
+    const { count } = await this.prisma.gitCredential.updateMany({
+      where: { projectId: projectId.value, renewalClaimId: claim.claimId },
+      data: { renewalClaimedAt: now },
+    });
+    return count > 0;
+  }
+
   private async settle(
     projectId: ProjectId,
     claim: GitCredentialRenewalClaim,
     data: Prisma.GitCredentialUpdateManyMutationInput,
-  ): Promise<void> {
-    await this.prisma.gitCredential.updateMany({
+  ): Promise<boolean> {
+    const { count } = await this.prisma.gitCredential.updateMany({
       where: { projectId: projectId.value, renewalClaimId: claim.claimId },
       data: { ...data, renewalClaimId: null, renewalClaimedAt: null },
     });
+    return count > 0;
   }
 }
