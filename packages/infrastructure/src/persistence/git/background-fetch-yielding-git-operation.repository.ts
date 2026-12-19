@@ -6,6 +6,8 @@ import type {
   GitConflict,
   GitConflictId,
   GitConflictNotFoundError,
+  GitGuardOptions,
+  GitGuardPurpose,
   GitOperation,
   GitOperationId,
   GitOperationKind,
@@ -151,18 +153,18 @@ export class BackgroundFetchYieldingGitOperationRepository implements GitOperati
    *
    * @param projectId - The project to guard.
    * @param action - The action to run while holding the guard.
-   * @param excludeOperationId - Forwarded unchanged; see the port.
+   * @param options - Forwarded unchanged; see the port.
    * @returns `action`'s result, or `GitOperationInProgressError` when the project is busy with
    *   anything other than a background `FETCH`, or still busy once the wait is over.
    */
   async withGuard<T>(
     projectId: ProjectId,
     action: () => Promise<T>,
-    excludeOperationId?: GitOperationId,
+    options: GitGuardOptions,
   ): Promise<Result<T, GitOperationInProgressError>> {
     const wait = this.startWait();
     for (;;) {
-      const result = await this.inner.withGuard(projectId, action, excludeOperationId);
+      const result = await this.inner.withGuard(projectId, action, options);
       if (result.success) return result;
       if ((await this.afterRefusal(projectId, wait)) === 'refuse') return result;
     }
@@ -254,6 +256,16 @@ export class BackgroundFetchYieldingGitOperationRepository implements GitOperati
     input?: GitOperationTransitionInput,
   ): Promise<Result<GitOperation, IllegalGitOperationTransitionError>> {
     return this.inner.transition(operationId, toState, input);
+  }
+
+  /**
+   * @param projectId - Forwarded unchanged; see the port.
+   * @param purpose - Forwarded unchanged; see the port.
+   * @returns Whether a git worker holds the project's guard right now for `purpose`.
+   * @throws {Error} When the guard cannot be read.
+   */
+  isGuardedByWorkerFor(projectId: ProjectId, purpose: GitGuardPurpose): Promise<boolean> {
+    return this.inner.isGuardedByWorkerFor(projectId, purpose);
   }
 
   /**

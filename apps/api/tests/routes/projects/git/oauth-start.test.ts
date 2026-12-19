@@ -243,6 +243,19 @@ describe('POST /api/projects/:projectId/git/oauth/:provider/start', () => {
     await app.close();
   });
 
+  it('refuses a remote URL carrying a user name and token, without repeating it', async () => {
+    const { build } = buildHarness();
+    const app = await build();
+
+    const response = await startOAuth(app, 'github', { remoteUrl: 'https://octocat:ghp_inTheUrl@github.com/acme/handbook.git' });
+
+    expect(response.statusCode).toBe(422);
+    expect(response.json().error.code).toBe('remote_url_has_credentials');
+    expect(response.body).not.toContain('ghp_inTheUrl');
+
+    await app.close();
+  });
+
   it('answers 400 when remoteUrl is missing', async () => {
     const { build } = buildHarness();
     const app = await build();

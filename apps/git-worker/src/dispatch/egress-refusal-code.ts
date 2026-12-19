@@ -4,6 +4,7 @@ import {
   RemoteHostNotAllowedError,
   RemoteHostPrivateAddressError,
   RemoteRequiresHttpsError,
+  RemoteUrlHasCredentialsError,
   UserDataCenterServersDisabledError,
   type DomainError,
 } from '@asciidocollab/domain';
@@ -21,6 +22,7 @@ import type { GitErrorCode } from '@asciidocollab/shared';
  */
 export function egressRefusalCode(error: DomainError): GitErrorCode | null {
   if (error instanceof RemoteRequiresHttpsError) return 'remote_requires_https';
+  if (error instanceof RemoteUrlHasCredentialsError) return 'remote_url_has_credentials';
   if (error instanceof RemoteAddressNotPermittedError) return 'remote_address_not_permitted';
   if (error instanceof UserDataCenterServersDisabledError) return 'datacenter_servers_disabled';
   if (error instanceof NotBitbucketDataCenterServerError) return 'not_bitbucket_datacenter_server';

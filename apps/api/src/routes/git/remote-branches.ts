@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { isValidGitRemoteUrl } from '@asciidocollab/domain';
+import { gitRemoteUrlCarriesCredentials, isValidGitRemoteUrl } from '@asciidocollab/domain';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { GIT_ACCOUNT_USERNAME_MAX_LENGTH, GIT_PROVIDERS, type RemoteBranchListDto } from '@asciidocollab/shared';
 import { sendGitErrorResponse, sendGitWorkerUnavailableResponse } from '../../lib/git-error-response';
@@ -59,6 +59,9 @@ export async function gitRemoteBranchesRoutes(app: FastifyInstance): Promise<voi
     },
     async (request, reply) => {
       const { provider, remoteUrl, token, accountUsername } = request.body;
+      if (gitRemoteUrlCarriesCredentials(remoteUrl)) {
+        return sendGitErrorResponse(reply, 'RemoteUrlHasCredentialsError');
+      }
       if (!isValidGitRemoteUrl(remoteUrl)) {
         return sendGitErrorResponse(reply, 'ValidationError');
       }

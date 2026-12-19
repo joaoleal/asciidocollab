@@ -164,6 +164,14 @@ const GIT_ERROR_TABLE: Readonly<Record<string, GitErrorTableEntry>> = {
     code: 'remote_requires_https',
     message: 'The remote repository has an http address; only https is allowed',
   },
+  // The remote URL names a user or a password. A credential reaches git only through GIT_ASKPASS, so the
+  // address alone is accepted. The URL is never repeated.
+  RemoteUrlHasCredentialsError: {
+    status: 422,
+    code: 'remote_url_has_credentials',
+    message:
+      'The remote URL contains a user name or password. Use the address alone (https://host/owner/repo.git); the token goes in its own field',
+  },
   // The Data Center server a user named resolved to an address no connection may reach (loopback,
   // link-local/metadata, multicast, a public address, or an administrator-denied range).
   RemoteAddressNotPermittedError: {
@@ -310,5 +318,23 @@ export function sendGitErrorResponse(reply: FastifyReply, errorName: string, pat
 export function sendGitWorkerUnavailableResponse(reply: FastifyReply) {
   return reply.status(502).send({
     error: { code: 'git_worker_unavailable', message: 'The git service is temporarily unavailable' },
+  });
+}
+
+/**
+ * Sends the `409` answer for a connect whose answer from the worker was lost while the worker is still
+ * connecting the project. Nothing failed: the worker finishes on its own, and the project's clients are
+ * told when it has, so the user is asked to wait rather than to try again (which would be refused as
+ * already connected, or as busy).
+ *
+ * @param reply - Fastify reply the answer is sent on.
+ * @returns The sent reply.
+ */
+export function sendConnectUnfinishedResponse(reply: FastifyReply) {
+  return reply.status(409).send({
+    error: {
+      code: 'connect_unfinished',
+      message: 'The repository is still being connected; this page shows it once that is done',
+    },
   });
 }

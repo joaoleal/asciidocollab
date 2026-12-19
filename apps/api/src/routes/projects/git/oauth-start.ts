@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { ProjectId, UserId, isGitBranchName, isValidGitRemoteUrl } from '@asciidocollab/domain';
+import { ProjectId, UserId, gitRemoteUrlCarriesCredentials, isGitBranchName, isValidGitRemoteUrl } from '@asciidocollab/domain';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { requireOwnerRole } from '../../../lib/git-write-lock';
 import { sendGitErrorResponse } from '../../../lib/git-error-response';
@@ -80,6 +80,9 @@ export async function gitOAuthStartRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const { remoteUrl, branch } = request.body;
+      if (gitRemoteUrlCarriesCredentials(remoteUrl)) {
+        return sendGitErrorResponse(reply, 'RemoteUrlHasCredentialsError');
+      }
       if (!isValidGitRemoteUrl(remoteUrl)) {
         return reply.status(400).send({
           error: { code: 'validation_error', message: 'Invalid Git remote URL. Use an https:// address.' },

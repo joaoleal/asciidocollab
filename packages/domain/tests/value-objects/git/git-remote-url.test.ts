@@ -1,4 +1,4 @@
-import { isValidGitRemoteUrl } from '../../../src/value-objects/git/git-remote-url';
+import { gitRemoteUrlCarriesCredentials, isValidGitRemoteUrl } from '../../../src/value-objects/git/git-remote-url';
 
 describe('isValidGitRemoteUrl', () => {
   test.each([
@@ -21,7 +21,32 @@ describe('isValidGitRemoteUrl', () => {
     ['a program', 'ext::sh -c id'],
     ['whitespace', 'https://github.com/acme/hand book.git'],
     ['a shell metacharacter', 'https://github.com/acme/handbook.git;id'],
+    ['a user name and token', 'https://octocat:ghp_secret@github.com/acme/handbook.git'],
+    ['a user name alone', 'https://octocat@bitbucket.org/acme/handbook.git'],
+    ['a token as the user name', 'https://ghp_secret@github.com/acme/handbook.git'],
+    ['a password on a loopback development server', 'http://dev:secret@localhost/handbook.git'],
   ])('refuses %s', (_label, url) => {
     expect(isValidGitRemoteUrl(url)).toBe(false);
+  });
+});
+
+describe('gitRemoteUrlCarriesCredentials', () => {
+  test.each([
+    'https://octocat:ghp_secret@github.com/acme/handbook.git',
+    'https://octocat@bitbucket.org/acme/handbook.git',
+    'https://:ghp_secret@github.com/acme/handbook.git',
+    'HTTPS://octocat@github.com/acme/handbook.git',
+    'https://octocat:ghp_secret@github.com',
+  ])('finds a user name or password in %p', (url) => {
+    expect(gitRemoteUrlCarriesCredentials(url)).toBe(true);
+  });
+
+  test.each([
+    'https://github.com/acme/handbook.git',
+    'https://github.com/acme/hand@book.git',
+    'https://bitbucket.example.com:7990/scm/DOCS/handbook.git',
+    'git@github.com:acme/handbook.git',
+  ])('finds none in %p', (url) => {
+    expect(gitRemoteUrlCarriesCredentials(url)).toBe(false);
   });
 });

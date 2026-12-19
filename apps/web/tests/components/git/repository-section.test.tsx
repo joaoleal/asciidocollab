@@ -4,6 +4,7 @@ import { ApiError } from '@/lib/api/transport';
 import { DISCONNECT_REMOVES_WEBHOOK } from '@/components/git/repository-disconnect-dialog';
 import { ROTATE_KEEPS_WEBHOOK } from '@/components/git/repository-rotate-dialog';
 import { pickOption } from '../../helpers/select';
+import { useFileTreeEvents, type ProjectEventHandlers } from '@/hooks/use-file-tree-events';
 
 const mockConnectRepository = jest.fn();
 const mockInitializeRepository = jest.fn();
@@ -16,6 +17,14 @@ const mockStartGitOAuth = jest.fn();
 const mockNavigateTo = jest.fn();
 const mockGetGitLiveUpdates = jest.fn();
 const mockReattachRepository = jest.fn();
+
+jest.mock('@/hooks/use-file-tree-events', () => ({ useFileTreeEvents: jest.fn() }));
+
+/** The project-event handlers the section registered last for its project. */
+function sectionEventHandlers(): ProjectEventHandlers {
+  const call = jest.mocked(useFileTreeEvents).mock.calls.findLast(([projectId]) => projectId === PROJECT_ID);
+  return call?.[1] ?? {};
+}
 
 jest.mock('@/lib/navigate', () => ({
   navigateTo: (...parameters: unknown[]) => mockNavigateTo(...parameters),
@@ -243,6 +252,36 @@ describe('RepositorySection — disconnected', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/owner access to connect/i);
     expect(mockRefetch).not.toHaveBeenCalled();
+  });
+
+  test('asks to wait while the server is still connecting, and shows the connection once the project announces it', async () => {
+    mockConnectRepository.mockRejectedValueOnce(new ApiError(409, 'connect_unfinished', 'still connecting'));
+    renderSection();
+    fireEvent.click(screen.getByRole('button', { name: /connect to a remote/i }));
+    fillValidForm();
+    fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/still being connected/i);
+    expect(mockRefetchConnection).not.toHaveBeenCalled();
+
+    await act(async () => {
+      sectionEventHandlers().onGitStateChanged?.({ type: 'git-state-changed' });
+    });
+    expect(mockRefetchConnection).toHaveBeenCalledTimes(1);
+  });
+
+  test('after a guided connect the server was still making, says so until the project announces the connection', async () => {
+    const { rerender } = render(<RepositorySection projectId={PROJECT_ID} oauthReturn="pending" />);
+    expect(screen.getByRole('status')).toHaveTextContent(/still being connected/i);
+
+    await act(async () => {
+      sectionEventHandlers().onGitStateChanged?.({ type: 'git-state-changed' });
+    });
+    expect(mockRefetchConnection).toHaveBeenCalledTimes(1);
+
+    gitStatus.connected = true;
+    rerender(<RepositorySection projectId={PROJECT_ID} oauthReturn="pending" />);
+    expect(screen.queryByText(/still being connected/i)).not.toBeInTheDocument();
   });
 
   test('initializing starts the queued operation and clears the token', async () => {

@@ -19,6 +19,7 @@ describe('git config', () => {
     'ASCIIDOCOLLAB_GIT_WORKER_URL',
     'ASCIIDOCOLLAB_GIT_WORKER_SECRET',
     'ASCIIDOCOLLAB_GIT_WORKER_TIMEOUT_MS',
+    'ASCIIDOCOLLAB_GIT_WORKER_CHANGE_TIMEOUT_MS',
     'ASCIIDOCOLLAB_GIT_WORKER_TLS_CERT',
     'ASCIIDOCOLLAB_GIT_WORKER_TLS_KEY',
     'ASCIIDOCOLLAB_GIT_WORKER_TLS_CA',
@@ -58,6 +59,7 @@ describe('git config', () => {
       workerUrl: 'http://127.0.0.1:4010',
       workerSecret: '',
       workerTimeoutMs: 30_000,
+      workerChangeTimeoutMs: 300_000,
       workerTls: { cert: '', key: '', ca: '' },
       webhook: {
         maxBodyBytes: 2_097_152,
@@ -138,6 +140,7 @@ describe('git config', () => {
     process.env.ASCIIDOCOLLAB_GIT_WORKER_URL = 'https://git-worker.internal:4010';
     process.env.ASCIIDOCOLLAB_GIT_WORKER_SECRET = 'w0rker-secret';
     process.env.ASCIIDOCOLLAB_GIT_WORKER_TIMEOUT_MS = '45000';
+    process.env.ASCIIDOCOLLAB_GIT_WORKER_CHANGE_TIMEOUT_MS = '600000';
     process.env.ASCIIDOCOLLAB_GIT_WORKER_TLS_CERT = '/certs/git-worker-client.pem';
     process.env.ASCIIDOCOLLAB_GIT_WORKER_TLS_KEY = '/certs/git-worker-client-key.pem';
     process.env.ASCIIDOCOLLAB_GIT_WORKER_TLS_CA = '/certs/git-worker-ca.pem';
@@ -146,6 +149,7 @@ describe('git config', () => {
       workerUrl: 'https://git-worker.internal:4010',
       workerSecret: 'w0rker-secret',
       workerTimeoutMs: 45_000,
+      workerChangeTimeoutMs: 600_000,
       workerTls: {
         cert: '/certs/git-worker-client.pem',
         key: '/certs/git-worker-client-key.pem',

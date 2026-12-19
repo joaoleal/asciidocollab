@@ -5,6 +5,7 @@ import {
   REVIEW_ITEM_STATUSES as DOMAIN_REVIEW_ITEM_STATUSES,
   ANCHOR_STATES as DOMAIN_ANCHOR_STATES,
   DEFAULT_KEY_BINDINGS,
+  gitRemoteUrlCarriesCredentials,
 } from '@asciidocollab/domain';
 import {
   REVIEW_BODY_MAX_LEN as SHARED_REVIEW_BODY_MAX_LEN,
@@ -12,6 +13,7 @@ import {
   REVIEW_ITEM_STATUSES as SHARED_REVIEW_ITEM_STATUSES,
   ANCHOR_STATES as SHARED_ANCHOR_STATES,
   DEFAULT_EDITOR_KEY_COMBOS,
+  remoteUrlCarriesCredentials,
 } from '@asciidocollab/shared';
 
 /**
@@ -48,6 +50,20 @@ describe('cross-layer mirror parity', () => {
         .map(([action, definition]) => [action, definition.defaultCombo]),
     );
     expect({ ...DEFAULT_EDITOR_KEY_COMBOS }).toEqual(domainEditorCombos);
+  });
+
+  test.each([
+    'https://octocat:ghp_secret@github.com/acme/handbook.git',
+    'https://jsmith@bitbucket.org/workspace/repo.git',
+    'HTTP://dev:secret@localhost/handbook.git',
+    'https://github.com/acme/hand@book.git',
+    'https://github.com/acme/handbook.git',
+    'git@github.com:acme/handbook.git',
+    'https://github.com?user@x',
+  ])('the browser and the server agree whether %p carries a user name or password', (remoteUrl) => {
+    // The browser holds the submit back on its copy; a drift would let it send what the server refuses,
+    // or hold back what the server would take.
+    expect(remoteUrlCarriesCredentials(remoteUrl)).toBe(gitRemoteUrlCarriesCredentials(remoteUrl));
   });
 
   test('asciidoc-core stays the zero-dependency leaf the layering assumes', () => {

@@ -307,6 +307,18 @@ describe('assertRemoteHostAllowed', () => {
         assertRemoteHostAllowed('https://git.example.com/org/repo.git', ['git.example.com'], resolveHost),
       ).rejects.toThrow(expect.objectContaining({ message: expect.not.stringContaining('10.1.2.3') }));
     });
+
+    it('never puts a remote it could not read a host from into the message, so a token in it stays out', async () => {
+      const resolveHost = jest.fn();
+      const remote = String.raw`https://octocat:ghp_SECRETTOKEN@github.com\@evil.example/org/repo.git`;
+
+      const refusal = await assertRemoteHostAllowed(remote, ['github.com'], resolveHost).catch((error: unknown) => error);
+
+      expect(refusal).toBeInstanceOf(RemoteHostNotAllowedError);
+      expect(refusal).toEqual(expect.objectContaining({ message: expect.not.stringContaining('ghp_SECRETTOKEN') }));
+      expect(refusal).toEqual(expect.objectContaining({ message: expect.not.stringContaining('octocat') }));
+      expect(resolveHost).not.toHaveBeenCalled();
+    });
   });
 
   describe('with the real default resolver (no injected resolveHost)', () => {

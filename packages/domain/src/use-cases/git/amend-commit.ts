@@ -150,8 +150,10 @@ export class AmendCommitUseCase {
       return { success: false, error: new RepositoryNotConnectedError() };
     }
 
-    const guarded = await this.gitOperationRepo.withGuard(input.projectId, () =>
-      this.amendWhileGuarded(input),
+    const guarded = await this.gitOperationRepo.withGuard(
+      input.projectId,
+      () => this.amendWhileGuarded(input),
+      { purpose: 'AMEND' },
     );
     // `withGuard` wraps the inner Result in its own Result (its failure is
     // `GitOperationInProgressError`, a peer of the inner step's own refusals) — unwrap so callers

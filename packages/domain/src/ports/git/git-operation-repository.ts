@@ -23,7 +23,10 @@ export type GitOperationTransitionTarget = Exclude<GitOperationState, 'QUEUED'>;
 
 /** Input for {@link GitOperationRepository.transition}. */
 export interface GitOperationTransitionInput {
-  /** Typed, safe error code to record. Required (and only meaningful) when `toState` is `FAILED`. */
+  /**
+   * Typed, safe error code to record: required when `toState` is `FAILED`, and on `ABORTED` the refusal
+   * that ended an operation before it changed anything (so a caller that lost the answer can give it).
+   */
   errorCode?: string;
   /**
    * Reconcile-drift summary to record. Meaningful only on a terminal `SUCCEEDED` move for a pull
@@ -86,6 +89,41 @@ export interface CreateGitConflictInput {
   path: string;
   /** Whether the file is binary (no textual three-way diff is possible). */
   isBinary?: boolean;
+}
+
+/**
+ * Every change that may hold a project's git guard, recorded with the guard so a caller can tell what
+ * its holder is doing: the synchronous git changes, and `ENQUEUE` for the moment an operation is queued.
+ */
+export const GIT_GUARD_PURPOSES = [
+  'CONNECT',
+  'DISCONNECT',
+  'REATTACH',
+  'INITIALIZE',
+  'STAGE',
+  'COMMIT',
+  'AMEND',
+  'DISCARD',
+  'UNDO_PULL',
+  'ENQUEUE',
+] as const;
+
+/** One of {@link GIT_GUARD_PURPOSES}. */
+export type GitGuardPurpose = (typeof GIT_GUARD_PURPOSES)[number];
+
+/** How {@link GitOperationRepository.withGuard} is to hold a project's guard. */
+export interface GitGuardOptions {
+  /** The change the guard is held for, recorded with it. */
+  readonly purpose: GitGuardPurpose;
+  /**
+   * The id of the operation currently running the action, when there is one. A queued operation (e.g.
+   * `INITIALIZE`) is claimed into `RUNNING` before its use case ever takes the guard, so the plain
+   * active-operation check would find that very row and report the operation as conflicting with
+   * itself. Passing the operation's own id excludes it from the check, so it only fails on a genuinely
+   * different active operation; no guard is taken then. Omitted by every synchronous caller, which
+   * never holds a claimed operation row of its own.
+   */
+  readonly excludeOperationId?: GitOperationId;
 }
 
 /**
@@ -159,12 +197,12 @@ export interface GitOperationRepository {
    * Moves an operation to a new state, validating the move against
    * {@link GIT_OPERATION_LEGAL_TRANSITIONS}. Sets `finishedAt` and `progress = 100` when `toState`
    * is terminal (`SUCCEEDED`/`FAILED`/`ABORTED`); records `errorCode` only when `toState` is
-   * `FAILED` (cleared to null for every other target). Moving to `RUNNING` is a claim: it freshens the
+   * `FAILED` or `ABORTED` (cleared to null for every other target). Moving to `RUNNING` is a claim: it freshens the
    * heartbeat and gives the operation a new {@link GitOperation.claimId}.
    *
    * @param operationId - The operation to transition.
    * @param toState - The state to move it to.
-   * @param input - `errorCode`, required (and only meaningful) when `toState` is `FAILED`.
+   * @param input - `errorCode`, required when `toState` is `FAILED` and kept on `ABORTED`.
    * @returns The updated operation, or an `IllegalGitOperationTransitionError` when the move is
    *   not a legal edge from the operation's current state, the operation does not exist, or it is no
    *   longer held under the given claim.
@@ -191,21 +229,30 @@ export interface GitOperationRepository {
    *
    * @param projectId - The project to guard.
    * @param action - The action to run while holding the guard.
-   * @param excludeOperationId - The id of the operation currently running `action`, when there is
-   *   one. A queued operation (e.g. `INITIALIZE`) is claimed into `RUNNING` before its use case
-   *   ever calls `withGuard`, so the plain active-operation check would find that very row and
-   *   report the operation as conflicting with itself. Passing the operation's own id here excludes
-   *   it from the check so it only fails on a genuinely different active operation. Omitted by every
-   *   synchronous caller (stage/commit/discard/amend/disconnect/undo-pull/connect), which never
-   *   holds a claimed operation row of its own.
+   * @param options - What the guard is held for, recorded with it, and the operation running
+   *   `action`, if any (see {@link GitGuardOptions}).
    * @returns `action`'s result on success, or `GitOperationInProgressError`
    *   when another operation is already active for the project.
    */
   withGuard<T>(
     projectId: ProjectId,
     action: () => Promise<T>,
-    excludeOperationId?: GitOperationId,
+    options: GitGuardOptions,
   ): Promise<Result<T, GitOperationInProgressError>>;
+
+  /**
+   * Tells whether a git worker holds the project's guard right now for `purpose`. A synchronous
+   * {@link withGuard} action leaves no operation row behind, so this is the only way for a caller whose
+   * request to the worker went unanswered (a connect, say) to learn that the worker is still at it, and
+   * at that very change rather than another.
+   *
+   * @param projectId - The project to look at.
+   * @param purpose - The change the caller asked for.
+   * @returns True while a worker holds the project's guard for `purpose`; false when nobody does, only
+   *   the API does, or the holder is doing something else.
+   * @throws {Error} When the guard cannot be read.
+   */
+  isGuardedByWorkerFor(projectId: ProjectId, purpose: GitGuardPurpose): Promise<boolean>;
 
   /**
    * Finds the project's current active operation — the one in `QUEUED`, `RUNNING`, or

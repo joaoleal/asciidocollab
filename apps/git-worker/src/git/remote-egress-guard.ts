@@ -1,4 +1,4 @@
-import { GitProvider, ValidationError } from '@asciidocollab/domain';
+import { GitProvider, ValidationError, gitRemoteUrlCarriesCredentials } from '@asciidocollab/domain';
 import {
   RemoteHostNotAllowedError,
   assertRemoteHostAllowed,
@@ -198,6 +198,11 @@ export class RemoteEgressGuard {
    * @throws {RemoteHostNotAllowedError} When the remote is refused; its `reason` says why.
    */
   async admitGitRemote(remoteUrl: string, serverUrl?: string | null): Promise<AdmittedGitRemote> {
+    // Before anything else, so a user name or token in a stored link never reaches git, `.git/config`
+    // or a log line. The URL is not repeated.
+    if (gitRemoteUrlCarriesCredentials(remoteUrl)) {
+      throw new RemoteHostNotAllowedError('A remote URL that carries a user name or password is never handed to git.', 'credentials_in_url');
+    }
     const internalPolicy = this.options.internalHosts;
     const policy = this.options.userDataCenterServers;
     const namesUserServer = serverUrl !== null && serverUrl !== undefined && policy?.enabled === true;

@@ -10,6 +10,7 @@ import {
   ProjectId,
   RepositoryAlreadyConnectedError,
   UserId,
+  gitRemoteUrlCarriesCredentials,
   isGitBranchName,
   isValidGitRemoteUrl,
 } from '@asciidocollab/domain';
@@ -118,6 +119,9 @@ export async function gitInitializeRoutes(app: FastifyInstance): Promise<void> {
         throw error;
       }
 
+      if (gitRemoteUrlCarriesCredentials(remoteUrl)) {
+        return sendGitErrorResponse(reply, 'RemoteUrlHasCredentialsError');
+      }
       if (!isValidGitRemoteUrl(remoteUrl)) {
         return reply.status(400).send({
           error: { code: 'validation_error', message: 'Invalid Git remote URL. Use an https:// address.' },

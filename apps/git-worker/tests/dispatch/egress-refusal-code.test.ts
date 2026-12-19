@@ -5,6 +5,7 @@ import {
   RemoteHostNotAllowedError,
   RemoteHostPrivateAddressError,
   RemoteRequiresHttpsError,
+  RemoteUrlHasCredentialsError,
   RepositoryUnreachableError,
   UserDataCenterServersDisabledError,
 } from '@asciidocollab/domain';
@@ -13,6 +14,7 @@ import { egressRefusalCode } from '../../src/dispatch/egress-refusal-code.js';
 describe('egressRefusalCode', () => {
   it.each([
     [new RemoteRequiresHttpsError(), 'remote_requires_https'],
+    [new RemoteUrlHasCredentialsError(), 'remote_url_has_credentials'],
     [new RemoteAddressNotPermittedError(), 'remote_address_not_permitted'],
     [new UserDataCenterServersDisabledError(), 'datacenter_servers_disabled'],
     [new NotBitbucketDataCenterServerError(), 'not_bitbucket_datacenter_server'],

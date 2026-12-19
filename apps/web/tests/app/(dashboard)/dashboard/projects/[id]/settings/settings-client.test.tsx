@@ -76,7 +76,9 @@ jest.mock('@/components/settings/extensions-section', () => ({
 }));
 
 jest.mock('@/components/git/repository-section', () => ({
-  RepositorySection: () => <div data-testid="repository-section" />,
+  RepositorySection: ({ oauthReturn }: { oauthReturn?: string | null }) => (
+    <div data-testid="repository-section" data-oauth-return={oauthReturn ?? ''} />
+  ),
 }));
 
 // Finding or creating the file is its own suite's business; here it only says where it goes.
@@ -268,6 +270,12 @@ describe('SettingsClient — unsaved edit protection', () => {
       '/dashboard/projects/proj-1/settings?section=pdf',
       { scroll: false },
     );
+  });
+
+  test('opens the repository section with the outcome of a guided connect the provider sent the browser back from', () => {
+    searchParameters = new URLSearchParams('gitOAuth=pending');
+    render(<SettingsClient project={PROJECT} currentUserRole="owner" currentUserId="550e8400-e29b-41d4-a716-446655440009" />);
+    expect(screen.getByTestId('repository-section')).toHaveAttribute('data-oauth-return', 'pending');
   });
 
   test('offers the project\'s .gitignore in the repository section, opening it in the project\'s editor', () => {

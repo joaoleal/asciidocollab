@@ -9,6 +9,7 @@ import {
   RemoteHostNotAllowedError,
   RemoteHostPrivateAddressError,
   RemoteRequiresHttpsError,
+  RemoteUrlHasCredentialsError,
   RepositoryHasReservedNamesError,
   RepositoryUnreachableError,
   UserDataCenterServersDisabledError,
@@ -42,6 +43,7 @@ export const SERVICE_COMMIT_IDENTITY = { name: 'AsciiDoc Collab', email: 'norepl
 export function toEgressRefusal(error: unknown): RepositoryUnreachableError {
   if (error instanceof EgressRefusal) {
     if (error.reason === 'insecure_transport') return new RemoteRequiresHttpsError();
+    if (error.reason === 'credentials_in_url') return new RemoteUrlHasCredentialsError();
     if (error.reason === 'address_not_permitted') return new RemoteAddressNotPermittedError();
     if (error.reason === 'private_address') return new RemoteHostPrivateAddressError();
     if (error.reason === 'user_servers_disabled') return new UserDataCenterServersDisabledError();

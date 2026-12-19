@@ -177,8 +177,10 @@ export class UndoPullUseCase {
     // that still has a snapshot. If another operation IS active (any kind/state other than the case
     // above), `withGuard` itself refuses with `GitOperationInProgressError` — the correct outcome,
     // since something else really is in progress.
-    const guarded = await this.gitOperationRepo.withGuard(input.projectId, () =>
-      this.undoMostRecentSucceededContentOp(input),
+    const guarded = await this.gitOperationRepo.withGuard(
+      input.projectId,
+      () => this.undoMostRecentSucceededContentOp(input),
+      { purpose: 'UNDO_PULL' },
     );
     return guarded.success ? guarded.value : guarded;
   }
@@ -285,7 +287,7 @@ export class UndoPullUseCase {
     });
     const flushed = await this.writebackFlusher.flushPendingWritebacks(input.projectId, { forRunningGitAction: true });
     if (!flushed.success) {
-      await this.gitOperationRepo.transition(undoId, 'ABORTED');
+      await this.gitOperationRepo.transition(undoId, 'ABORTED', { errorCode: 'ChangesNotSettledError' });
       return { success: false, error: new ChangesNotSettledError() };
     }
     const undone = await this.takeBack(input, operation, gitRepository, {});
@@ -293,7 +295,7 @@ export class UndoPullUseCase {
       if (undone.error instanceof LandingUnfinishedError) return undone;
       // Refused or failed before anything was touched.
       await (undone.error instanceof ChangedSinceOperationError
-        ? this.gitOperationRepo.transition(undoId, 'ABORTED')
+        ? this.gitOperationRepo.transition(undoId, 'ABORTED', { errorCode: undone.error.name })
         : this.gitOperationRepo.transition(undoId, 'FAILED', { errorCode: undone.error.name }));
       return undone;
     }

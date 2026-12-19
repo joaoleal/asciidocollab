@@ -330,7 +330,7 @@ describe('git-worker run loop', () => {
     try {
       await waitUntil(async () => {
         // AWAITING_CONFLICT is active, so a second op on the same project is refused by withGuard.
-        const guard = await gitOperationRepository.withGuard(projectId, async () => 'blocked');
+        const guard = await gitOperationRepository.withGuard(projectId, async () => 'blocked', { purpose: 'COMMIT' });
         return !guard.success;
       });
     } finally {

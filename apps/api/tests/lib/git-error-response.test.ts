@@ -19,6 +19,7 @@ describe('gitErrorResponse', () => {
     ['RemoteHostNotAllowedError', 422, 'remote_host_not_allowed'],
     ['RemoteHostPrivateAddressError', 422, 'remote_host_private_address'],
     ['RemoteRequiresHttpsError', 422, 'remote_requires_https'],
+    ['RemoteUrlHasCredentialsError', 422, 'remote_url_has_credentials'],
     ['BranchExistsOnRemoteError', 409, 'branch_exists_on_remote'],
     ['RepositoryHasReservedNamesError', 422, 'repository_has_reserved_names'],
     ['RemoteAddressNotPermittedError', 422, 'remote_address_not_permitted'],

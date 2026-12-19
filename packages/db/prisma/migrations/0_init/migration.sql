@@ -20,6 +20,9 @@ CREATE TYPE "GitRepositoryWebhookStatus" AS ENUM ('PENDING', 'ACTIVE', 'FAILED')
 CREATE TYPE "GitSyncStatus" AS ENUM ('UP_TO_DATE', 'AHEAD', 'BEHIND', 'DIVERGED', 'CONFLICTED', 'DISCONNECTED', 'NEEDS_REAUTH');
 
 -- CreateEnum
+CREATE TYPE "GitGuardPurpose" AS ENUM ('CONNECT', 'DISCONNECT', 'REATTACH', 'INITIALIZE', 'STAGE', 'COMMIT', 'AMEND', 'DISCARD', 'UNDO_PULL', 'ENQUEUE');
+
+-- CreateEnum
 CREATE TYPE "GitOperationKind" AS ENUM ('IMPORT', 'INITIALIZE', 'CONNECT', 'DISCONNECT', 'COMMIT', 'PUSH', 'PULL', 'FETCH', 'BRANCH_CREATE', 'BRANCH_SWITCH', 'RESOLVE', 'DISCARD', 'AMEND', 'UNDO_PULL');
 
 -- CreateEnum
@@ -267,6 +270,7 @@ CREATE TABLE "GitProjectLock" (
     "projectId" UUID NOT NULL,
     "holderId" UUID NOT NULL,
     "workerId" TEXT,
+    "purpose" "GitGuardPurpose",
     "expiresAt" TIMESTAMP(3) NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 

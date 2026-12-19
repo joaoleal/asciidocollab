@@ -95,8 +95,10 @@ export class ReattachRepositoryUseCase {
       return { success: false, error: new RepositoryNotConnectedError() };
     }
 
-    const guarded = await this.gitOperationRepo.withGuard(input.projectId, () =>
-      this.reattachWhileGuarded(input, repository),
+    const guarded = await this.gitOperationRepo.withGuard(
+      input.projectId,
+      () => this.reattachWhileGuarded(input, repository),
+      { purpose: 'REATTACH' },
     );
     return guarded.success ? guarded.value : guarded;
   }

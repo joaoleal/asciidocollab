@@ -29,6 +29,18 @@ import {
   GIT_WORKER_PREVIEW_PUSH_PATH,
 } from '../../src/services/http-git-worker-client';
 
+/** A worker that answers `{ ok: true }` after `delayMs`, unless the request was given up first. */
+function slowWorker(delayMs: number): typeof globalThis.fetch {
+  return async (_url, init) =>
+    new Promise<Response>((resolve, reject) => {
+      const answer = setTimeout(() => resolve(Response.json({ ok: true, data: {} }, { status: 200 })), delayMs);
+      init?.signal?.addEventListener('abort', () => {
+        clearTimeout(answer);
+        reject(new Error('The operation was aborted due to timeout'));
+      });
+    });
+}
+
 describe('HttpGitWorkerClient', () => {
   const projectId = '770e8400-e29b-41d4-a716-446655440003';
   const actorId = '11111111-e29b-41d4-a716-446655440111';
@@ -1034,6 +1046,27 @@ describe('HttpGitWorkerClient', () => {
     });
 
     await expect(client.getStatus({ projectId, actorId })).rejects.toBeInstanceOf(GitWorkerTransportError);
+  });
+
+  describe('the calls that change the project or its connection', () => {
+    const client = new HttpGitWorkerClient({
+      baseUrl: 'http://127.0.0.1:4010',
+      timeoutMs: 20,
+      changeTimeoutMs: 2000,
+      fetch: slowWorker(100),
+    });
+
+    it('gives up a short read once the request timeout is spent', async () => {
+      await expect(client.getStatus({ projectId, actorId })).rejects.toBeInstanceOf(GitWorkerTransportError);
+    });
+
+    it.each([
+      ['connect', () => client.connect({ projectId, actorId, provider: 'github', remoteUrl: 'https://github.com/o/r.git', token: 't' })],
+      ['discard', () => client.discardChanges({ projectId, actorId, paths: ['a.adoc'], fingerprint: 'f1' })],
+      ['undo', () => client.undoPull({ projectId, actorId })],
+    ])('waits for the answer to %s for as long as the change timeout allows', async (_label, call) => {
+      await expect(call()).resolves.toEqual({ ok: true, data: {} });
+    });
   });
 
   it('never includes the configured secret in a thrown transport error message', async () => {

@@ -40,7 +40,7 @@ describe('a git route on a project whose guard another process holds', () => {
     app = Fastify();
     app.setErrorHandler(errorHandler);
     await app.register(rateLimit, { global: false });
-    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn() });
+    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn(), watchConnect: jest.fn() });
     app.decorate('config', { git: { rateLimitMax: 100, rateLimitWindow: 60_000 } } as never);
     app.decorate('repos', {
       projectMember: { findByCompositeKey: jest.fn(async () => ({ role: { value: 'owner' } })) },
@@ -91,7 +91,7 @@ describe('a git route on a project whose guard another process holds', () => {
       markEntered();
       await released;
       return 'committed';
-    });
+    }, { purpose: 'COMMIT' });
     await entered;
     return { release, guarded };
   }

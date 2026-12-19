@@ -65,6 +65,7 @@ export { EmptyCommitMessageError } from './git/empty-commit-message';
 export { NothingStagedError } from './git/nothing-staged';
 export { BranchExistsOnRemoteError } from './git/branch-exists-on-remote';
 export { RemoteRequiresHttpsError } from './git/remote-requires-https';
+export { RemoteUrlHasCredentialsError } from './git/remote-url-has-credentials';
 export { RepositoryHasReservedNamesError } from './git/repository-has-reserved-names';
 export { CommitAlreadyPushedError } from './git/commit-already-pushed';
 export { RepositoryTooLargeError } from './git/repository-too-large';

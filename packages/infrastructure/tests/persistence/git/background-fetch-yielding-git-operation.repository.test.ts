@@ -71,6 +71,11 @@ class SingleSlotRepository implements WithdrawableFetchRepository {
     return { success: true, value: await action() };
   }
 
+  /** Never asked here: the yielding wrapper only forwards it. */
+  async isGuardedByWorkerFor(): Promise<boolean> {
+    return false;
+  }
+
   async findActiveOperation(): Promise<GitOperation | null> {
     this.reads += 1;
     if (this.fetchInsertInFlight) {
@@ -266,7 +271,7 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
       inner.finishAfterReads = 2;
       const { repository } = yielding(inner);
 
-      const result = await repository.withGuard(PROJECT, async () => 'committed');
+      const result = await repository.withGuard(PROJECT, async () => 'committed', { purpose: 'COMMIT' });
 
       expect(result).toEqual({ success: true, value: 'committed' });
     });
@@ -276,7 +281,7 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
       inner.active = operation('FETCH', 'QUEUED');
       const { repository, sleeps } = yielding(inner, 15_000);
 
-      const result = await repository.withGuard(PROJECT, async () => 'committed');
+      const result = await repository.withGuard(PROJECT, async () => 'committed', { purpose: 'COMMIT' });
 
       expect(result).toEqual({ success: true, value: 'committed' });
       expect(sleeps.reduce((total, ms) => total + ms, 0)).toBe(2000);
@@ -290,7 +295,7 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
       inner.finishAfterReads = 25;
       const { repository } = yielding(inner, 15_000);
 
-      expect(await repository.withGuard(PROJECT, async () => 'committed')).toEqual({ success: true, value: 'committed' });
+      expect(await repository.withGuard(PROJECT, async () => 'committed', { purpose: 'COMMIT' })).toEqual({ success: true, value: 'committed' });
       expect(inner.calls.filter((call) => call === 'withdrawQueuedFetch')).toHaveLength(1);
     });
 
@@ -299,7 +304,7 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
       inner.active = operation('FETCH', 'RUNNING');
       const { repository } = yielding(inner, 5000);
 
-      const result = await repository.withGuard(PROJECT, async () => 'committed');
+      const result = await repository.withGuard(PROJECT, async () => 'committed', { purpose: 'COMMIT' });
       expect(result.success).toBe(false);
       expect(inner.calls).not.toContain('withdrawQueuedFetch');
     });
@@ -310,7 +315,7 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
       const { repository, sleeps } = yielding(inner);
       const action = jest.fn(async () => 'committed');
 
-      const result = await repository.withGuard(PROJECT, action);
+      const result = await repository.withGuard(PROJECT, action, { purpose: 'COMMIT' });
 
       expect(result.success).toBe(false);
       expect(action).not.toHaveBeenCalled();
@@ -323,7 +328,7 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
       const { repository } = yielding(inner, 300);
       const action = jest.fn(async () => 'committed');
 
-      const result = await repository.withGuard(PROJECT, action);
+      const result = await repository.withGuard(PROJECT, action, { purpose: 'COMMIT' });
 
       expect(result.success).toBe(false);
       expect(action).not.toHaveBeenCalled();
@@ -336,7 +341,7 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
       const { repository } = yielding(inner);
       const action = jest.fn(async () => 'committed');
 
-      const result = await repository.withGuard(PROJECT, action);
+      const result = await repository.withGuard(PROJECT, action, { purpose: 'COMMIT' });
 
       expect(result).toEqual({ success: true, value: 'committed' });
       expect(action).toHaveBeenCalledTimes(1);
@@ -347,7 +352,7 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
       inner.leaseHeldAttempts = 2;
       const { repository } = yielding(inner);
 
-      expect(await repository.withGuard(PROJECT, async () => 'committed')).toEqual({ success: true, value: 'committed' });
+      expect(await repository.withGuard(PROJECT, async () => 'committed', { purpose: 'COMMIT' })).toEqual({ success: true, value: 'committed' });
     });
 
     it('refuses after a short grace, not the whole wait, when the lease stays held with nothing visible', async () => {
@@ -356,7 +361,7 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
       const { repository, sleeps } = yielding(inner, 10_000);
       const action = jest.fn(async () => 'committed');
 
-      const result = await repository.withGuard(PROJECT, action);
+      const result = await repository.withGuard(PROJECT, action, { purpose: 'COMMIT' });
 
       expect(result.success).toBe(false);
       expect(action).not.toHaveBeenCalled();
@@ -369,7 +374,7 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
       const inner = new SingleSlotRepository();
       const { repository, sleeps } = yielding(inner);
 
-      expect(await repository.withGuard(PROJECT, async () => 1)).toEqual({ success: true, value: 1 });
+      expect(await repository.withGuard(PROJECT, async () => 1, { purpose: 'COMMIT' })).toEqual({ success: true, value: 1 });
       expect(sleeps).toEqual([]);
     });
   });
@@ -380,7 +385,7 @@ describe('BackgroundFetchYieldingGitOperationRepository', () => {
     inner.finishAfterReads = 2;
     const repository = new BackgroundFetchYieldingGitOperationRepository(inner, { pollMs: 1 });
 
-    const result = await repository.withGuard(PROJECT, async () => 'done');
+    const result = await repository.withGuard(PROJECT, async () => 'done', { purpose: 'COMMIT' });
 
     expect(result).toEqual({ success: true, value: 'done' });
   });
