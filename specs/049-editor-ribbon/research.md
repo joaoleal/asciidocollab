@@ -228,6 +228,11 @@ covering both `prisma migrate dev` and the `0_init` edit.
 
 ## R10. Settings tab: one controls component, two layouts
 
+**Superseded in implementation** (see tasks.md, Implementation notes): instead of a `layout` prop,
+`editor-settings-panel.tsx` exports `FontSizeStepper`, `fontSizeSteps` and `THEME_OPTIONS`, and the Settings tab renders
+them as ribbon items fitted like every other tool, so there is still one owner of each control. The original decision
+follows for the record.
+
 **Decision**: `EditorSettingsPanel` gains a `layout` prop: `vertical` (today, the default) or `horizontal` (the
 ribbon's Settings row), so there is one set of controls and no near-duplicate component. The non-AsciiDoc
 `EditorSettingsControl` keeps rendering the vertical layout and is asserted unchanged (FR-001); its tests for

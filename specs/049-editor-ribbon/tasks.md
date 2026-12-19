@@ -196,7 +196,7 @@ see Go to Symbol, Refactor and the gear.
 - [x] T023 [P] [US4] Add a `layout` prop (`vertical` default, `horizontal`) to
   `apps/web/src/components/editor/editor-settings-panel.tsx`, with the non-AsciiDoc `EditorSettingsControl` and its tests in
   `apps/web/tests/components/editor/editor-settings-control.test.tsx` unchanged (research R10, FR-001, FR-013).
-- [x] T024 [US4] Add the Settings tab to the ribbon, set apart from the writing tabs: the horizontal settings panel plus a
+- [x] T024 [US4] Add the Settings tab to the ribbon, in the one group of tabs after Write and Insert (Table last): the settings controls plus a
   "Toolbar rows" radio (1 row / 2 rows), settings controls ranked and fitted like the other rows; thread `toolbarRows`
   from `apps/web/src/components/editor/asciidoc-editor.tsx` through `editor-chrome.tsx` as optional props defaulting to 2
   (the theme editor stays unchanged) and drive the fixed one-row

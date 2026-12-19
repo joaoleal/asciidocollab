@@ -116,7 +116,7 @@ apps/web/src/
 ├── components/ui/
 │   ├── toolbar.tsx                                 # NEW roving-focus toolbar primitive (container keydown)
 │   ├── button.tsx                                  # pressed: fill + underline, app-wide
-│   ├── segmented-control.tsx                       # every kind: fill + underline app-wide; tabs: option ids/aria-controls, ref
+│   ├── segmented-control.tsx                       # every kind: fill + underline app-wide; tabs: option ids/aria-controls
 │   └── dropdown-menu.tsx                           # checkable/radio items, secondary text
 ├── components/editor/
 │   ├── ribbon/
@@ -126,11 +126,11 @@ apps/web/src/
 │   │   ├── fit-ribbon.ts                           # NEW pure fitting algorithm
 │   │   └── ribbon-more-menu.tsx                    # NEW "More tools" menu
 │   ├── editor-toolbar.tsx                          # REMOVED (replaced by the ribbon)
-│   ├── editor-toolbar-button.tsx                   # + pressed passthrough
+│   ├── editor-toolbar-button.tsx                   # unchanged (the ribbon uses Button/IconButton)
 │   ├── editor-table-context-toolbar.tsx            # REMOVED
 │   ├── editor-chrome.tsx                           # mounts the ribbon; no table strip, no tableContext prop
 │   ├── editor-settings-control.tsx                 # keeps only the non-AsciiDoc control
-│   ├── editor-settings-panel.tsx                   # + layout: vertical (today) | horizontal (ribbon)
+│   ├── editor-settings-panel.tsx                   # exports FontSizeStepper + THEME_OPTIONS for the ribbon
 │   └── asciidoc-editor.tsx                         # drops useTableContext/tableContext; threads toolbarRows
 ├── lib/codemirror/
 │   ├── asciidoc-insert-commands.ts                 # NEW home of today's insert helpers (moved unchanged)
