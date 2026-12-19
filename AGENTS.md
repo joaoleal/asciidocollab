@@ -1,5 +1,5 @@
 <!-- SPECKIT START -->
-Active feature plan: specs/048-git-repository-sync/plan.md
+No active feature plan.
 <!-- SPECKIT END -->
 
 # AsciiDoCollab
@@ -48,7 +48,6 @@ apps/collab       Hocuspocus 4 collaboration server, native ESM                 
 apps/git-worker   the only process that runs git/git-lfs or calls GitHub, GitLab or Bitbucket → apps/git-worker/AGENTS.md
 packages/domain           entities, value objects, ports, use cases; zero external deps
 packages/infrastructure   PostgreSQL via Prisma, filesystem stores, adapters implementing domain ports
-packages/collaboration    Hocuspocus server internals used by apps/collab
 packages/shared           browser-safe wire DTOs, zod schemas, wire constants
 packages/primitives       closed value sets several rings share; zero deps, no behaviour
 packages/asciidoc-core    zero-dep AsciiDoc structural engine; the innermost ring
@@ -62,6 +61,20 @@ specs/<NNN>-<feature>/    speckit artifacts; the active plan is named at the top
 
 TypeScript 6, pnpm workspaces. A directory's `AGENTS.md` loads when you read a file under it. Git-sync code outside
 `apps/git-worker` holds a pointer file to `apps/git-worker/AGENTS.md`.
+
+## AI tooling
+
+Skills, Spec Kit commands and templates serve both Claude Code and OpenCode, and most are **generated** by
+`scripts/ai/sync.sh` from the pins in `scripts/ai/versions.env`. Put a change in its **authored** place, then run the
+script:
+
+- a skill → `.agents/skills/<name>/` (the script links it into `.claude/skills/`, where Claude Code finds it);
+- a Spec Kit template → `.specify/templates/overrides/`, which Spec Kit reads first;
+- a constitution → `.specify/memory/`.
+
+The rest of `.claude/skills/speckit-*`, `.opencode/commands/` and `.specify/` is regenerated on every upgrade, and
+`scripts/ci/ai-tooling.mjs` fails gate Job 1 when it differs from what the script wrote. Upgrade by changing a pin and
+running the script; it is the only safe caller of `specify … --force`, which overwrites customizations.
 
 ## Database schema: push in dev, migrations in prod
 
@@ -105,9 +118,9 @@ misleading results. `apps/web` also: `npx tsc -p apps/web/tsconfig.json --noEmit
 - **No test is ever skipped** (lint-enforced: `.skip`, `.fixme`, `.todo`, `.only`). A test prepares what it needs, or
   the stack and gate scripts do; when something is still missing it fails. A tool that checks nothing is not a test: in
   `apps/web` it is a `*.tool.ts` with a `tool:*` script (`playwright.tools.config.ts`).
-- **Domain use cases:** in-memory fakes, never mocks. Fakes are hand-written, live in
-  `packages/domain/tests/repositories/`, are backed by a `Map<string, Entity>` keyed by the ID's `.value`, and `save()`
-  upserts.
+- **Domain use cases:** in-memory fakes, never mocks. Fakes are hand-written, live next to their port's tests as
+  `packages/domain/tests/ports/<area>/in-memory-*.ts`, are backed by a `Map<string, Entity>` keyed by the ID's `.value`,
+  and `save()` upserts.
 - **Infrastructure adapters:** integration tests against a real DB and filesystem via Testcontainers.
 - **E2E:** Playwright.
 
@@ -120,17 +133,20 @@ Every `app.get/post/patch/delete()` registration in `apps/api/src/routes/` MUST 
 2. **Auth/permission errors** — 403 when caller is not a member
 3. **Not-found errors** — 404 when the resource does not exist
 
-Pattern (from `tests/routes/events.test.ts`):
+Pattern (from `apps/api/tests/routes/events.test.ts`). Decorate through `decorateApp` from `tests/helpers/decorate-app`:
+it accepts a partial stub but rejects a member the port does not declare, which `app.decorate(…, … as never)` would hide.
 
 ```typescript
 jest.mock('../../src/plugins/require-auth', () => ({
-  requireAuth: jest.fn((_req, _rep, done) => done()),
+  requireAuth: jest.fn((_request: unknown, _reply: unknown, done: () => void) => done()),
   getAuthenticatedUserId: jest.fn(() => '550e8400-e29b-41d4-a716-446655440001'),
 }));
 
 async function buildTestServer() {
   const app = Fastify();
-  app.decorate('repos', { /* mocked repos */ } as never);
+  decorateApp(app, 'repos', {
+    projectMembers: { findByCompositeKey: jest.fn().mockResolvedValue({ role: { value: 'editor' } }) },
+  });
   await app.register(myRoute);
   await app.ready();
   return app;

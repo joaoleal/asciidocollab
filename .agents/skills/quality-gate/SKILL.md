@@ -18,7 +18,7 @@ up — it never clashes on the dev ports or touches the dev database. **When ask
 use `pnpm gate` (or `scripts/ci/e2e-local.sh` for the e2e job).** The individual jobs (all under `scripts/ci/`):
 
 ```bash
-./scripts/ci/quality.sh             # Job 1: build · lint · types · architecture · audit · migration drift
+./scripts/ci/quality.sh             # Job 1: build · lint · types · architecture · AI tooling · audit · migration drift
 ./scripts/ci/unit.sh                # Job 2: unit tests + coverage — shared, domain, api, collab, web (needs Job 1)
 ./scripts/ci/integration.sh         # Job 3: integration tests via Testcontainers (needs Job 1)
 ./scripts/ci/security.sh            # Job 4: security scan — Semgrep · zizmor · gitleaks · OSV-Scanner (High+) · knip
