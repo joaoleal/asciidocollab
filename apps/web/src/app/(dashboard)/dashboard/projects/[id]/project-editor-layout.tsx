@@ -1,5 +1,5 @@
 'use client';
-import { useLayoutEffect, useState, useCallback, useMemo, useEffect } from 'react';
+import { useLayoutEffect, useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { ChevronLeft, Settings, Users } from 'lucide-react';
 import { resolveRenderAttributes, type CreateAnchorInput, type ReviewItemDto } from '@asciidocollab/shared';
@@ -18,6 +18,8 @@ import { AsciiDocPreview, isAsciiDocFile } from '@/components/asciidoc-preview';
 import { useFileSelection } from '@/hooks/use-file-selection';
 import { useFileHistory } from '@/hooks/use-file-history';
 import { useEditorPreferences } from '@/hooks/use-editor-preferences';
+import { useElementWidth } from '@/hooks/use-element-width';
+import { editorPanelMinSize } from '@/lib/editor/editor-panel-min-size';
 import { LeftPanel } from '@/components/editor/left-panel';
 import { RightPanel } from '@/components/editor/right-panel';
 import { RightPanelRail } from '@/components/editor/right-panel-rail';
@@ -483,6 +485,9 @@ export function ProjectEditorLayout({
   const previewShown = showPreview && previewOpen;
   const rightPanelShown = rightPanelAvailable && commentsPanelOpen;
   const sharedSize = rightPanelShown ? 100 - RIGHT_PANEL_SIZE : 100;
+  // The library sizes panels in percentages; the editor's floor is in pixels, so it follows the group's width.
+  const panelsReference = useRef<HTMLDivElement>(null);
+  const editorMinSize = editorPanelMinSize(useElementWidth(panelsReference));
 
   return (
     // The editor is full-bleed: it cancels the dashboard <main>'s `p-6` with a negative margin and adds
@@ -609,12 +614,13 @@ export function ProjectEditorLayout({
             CodeMirror and never loses editor content/cursor/scroll. The whole region is wrapped in
             the review view-state provider so the rail and editor share hover/active linkage. */}
         <ReviewViewStateProvider>
+        <div ref={panelsReference} className="flex min-w-0 flex-1 overflow-hidden">
         <PanelGroup direction="horizontal" className="flex-1 overflow-hidden">
           <Panel
             id="editor-content"
             order={1}
             defaultSize={previewShown ? sharedSize / 2 : sharedSize}
-            minSize={20}
+            minSize={editorMinSize}
             className="overflow-hidden flex flex-col"
             data-testid="content-panel"
           >
@@ -848,6 +854,7 @@ export function ProjectEditorLayout({
             </>
           )}
         </PanelGroup>
+        </div>
         </ReviewViewStateProvider>
         {/* Collapsed right panel: the rail stays on screen, exactly as the file tree's does, so the
             open-comment and writing-issue counts remain visible and either view is one click away.

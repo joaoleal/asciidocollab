@@ -260,6 +260,8 @@ test.describe('the Print preview style', () => {
       await expectBothFit(`${fileTree} file tree, smallest preview`);
       await dragDivider(10);
       expect(await widthOfHeader(), 'the preview got wider').toBeGreaterThan(middle + 50);
+      const editorWidth = await page.getByTestId('content-panel').evaluate((element) => element.getBoundingClientRect().width);
+      expect(editorWidth, 'the editor stops at 240 px, the narrowest its toolbar is laid out for').toBeGreaterThanOrEqual(239.5);
       await expectBothFit(`${fileTree} file tree, smallest editor`);
     }
 
