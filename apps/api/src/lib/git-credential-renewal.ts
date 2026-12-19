@@ -179,16 +179,18 @@ export class GitCredentialRenewal {
       if (held === 'held') heldUntil = now.getTime() + GIT_RENEWAL_CLAIM_LAPSE_MS - CLAIM_HOLD_MARGIN_MS;
       if (held === 'claim_lost') stillHeld = false;
     }
+    // The claim is let go before the loss is said, so that whoever reads the log can renew at once.
+    if (stillHeld) {
+      try {
+        await renewals.release(projectId, claim);
+      } catch (error) {
+        logger.error({ ...context, errorName: errorName(error) }, 'could not release the claim on a git token renewal; it lapses by itself');
+      }
+    }
     logger.error(
       { ...context, claimTakenOver: !stillHeld },
       'renewed git tokens were lost: they could not be stored, and the provider has already ended the old ones; the repository has to be connected again',
     );
-    if (!stillHeld) return;
-    try {
-      await renewals.release(projectId, claim);
-    } catch (error) {
-      logger.error({ ...context, errorName: errorName(error) }, 'could not release the claim on a git token renewal; it lapses by itself');
-    }
   }
 
   /** Stamps the claim anew; `failed` when the database could not be reached. */

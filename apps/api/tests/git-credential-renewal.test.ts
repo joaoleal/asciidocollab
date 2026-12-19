@@ -330,12 +330,18 @@ describe('renewing the access token of a guided connection', () => {
 
     it('lets the next renewal go ahead once it gives up, and says loudly that the new tokens were lost', async () => {
       await connect(-MINUTE_MS);
-      const renewals = renewalsFailingToStore(new PrismaGitCredentialRenewals(container.client, encryption), Number.POSITIVE_INFINITY);
+      const real = new PrismaGitCredentialRenewals(container.client, encryption);
+      const renewals = renewalsFailingToStore(real, Number.POSITIVE_INFINITY);
+      // A slow release, as on a busy database: the claim must be free by the time the loss is said.
+      renewals.release = async (...released: Parameters<PrismaGitCredentialRenewals['release']>) => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return real.release(...released);
+      };
       const patient = await serve(endpointUrl, undefined, { renewals, storeRetry: { intervalMs: 10, giveUpAfterMs: 200 } });
 
       expect(await renew(patient)).toEqual({ outcome: 'unavailable' });
 
-      await eventually(() => logged.some((line) => line.includes('lost')));
+      await eventually(() => logged.some((line) => line.includes('were lost')));
       const claim = await new PrismaGitCredentialRenewals(container.client, encryption).claim(projectId, new Date());
       expect(claim).not.toBeNull();
       const said = logged.join('\n');
