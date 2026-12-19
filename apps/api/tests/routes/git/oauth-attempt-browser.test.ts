@@ -43,6 +43,7 @@ async function buildServer(secure: boolean): Promise<FastifyInstance> {
   } as never);
   server.decorate('repos', {
     projectMember: { findByCompositeKey: jest.fn(async () => ({ role: { value: 'owner' } })) },
+    gitRepository: { findByProjectId: jest.fn(async () => null) },
   } as never);
   server.decorate('services', {
     gitOAuthStateEncryption: new SessionEncryption({ encryptionKey: Buffer.alloc(32, 5).toString('base64') }),

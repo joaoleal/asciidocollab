@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { ProjectId, UserId } from '@asciidocollab/domain';
+import { ProjectId, UserId, type GitRepository } from '@asciidocollab/domain';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { isGitOAuthProviderName } from '../../config/schema-git';
 import { exchangeCodeForToken } from '../../lib/git-oauth';
@@ -163,7 +163,15 @@ export async function gitOAuthCallbackRoutes(app: FastifyInstance): Promise<void
       }
 
       const projectId = ProjectId.create(oauthState.projectId);
-      const connectedBefore = await request.server.repos.gitRepository.findByProjectId(projectId);
+      // Read only to make sense of a lost answer later; unreadable, that answer is taken as a failure
+      // rather than turning the browser's redirect into an error page.
+      let connectedBefore: GitRepository | null | undefined;
+      try {
+        connectedBefore = await request.server.repos.gitRepository.findByProjectId(projectId);
+      } catch (error) {
+        request.log.warn({ err: error }, 'could not read whether the project was connected before a guided connect');
+        connectedBefore = undefined;
+      }
       let connectResult;
       try {
         connectResult = await request.server.stores.gitWorkerClient.connect({

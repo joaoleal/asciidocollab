@@ -441,6 +441,21 @@ describe('GET /api/git/oauth/:provider/callback', () => {
       await app.close();
     });
 
+    it('redirects to the failure indicator, never to an error page, when it could not read what was there before', async () => {
+      const { build, connect } = buildHarness({ connectError: lost, guardedAfterwards: true });
+      const app = await build();
+      const failingRead = jest.fn(async () => {
+        throw new Error('database unreachable');
+      });
+      Object.assign(app.repos.gitRepository, { findByProjectId: failingRead });
+
+      const response = await callback(app, 'github', { code: AUTH_CODE, state: mintValidState() });
+
+      expect(connect).toHaveBeenCalled();
+      expect(response.headers.location).toBe(`${settings}?gitOAuth=failed`);
+      await app.close();
+    });
+
     it('does not take a link that was there before, or that somebody else saved, for the outcome', async () => {
       for (const options of [
         { repositoryBefore: savedRepository(ACTOR_ID), repositoryAfterwards: savedRepository(ACTOR_ID) },
