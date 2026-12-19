@@ -256,7 +256,7 @@ test.describe('editor ribbon', () => {
     await page.keyboard.press('ArrowRight');
     await expect(page.getByRole('tab', { name: 'Insert' })).toBeFocused();
     await page.keyboard.press('End');
-    await expect(page.getByRole('tab', { name: 'Settings' })).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Refactor' })).toBeFocused();
     await page.keyboard.press('Home');
     await expect(write).toBeFocused();
 

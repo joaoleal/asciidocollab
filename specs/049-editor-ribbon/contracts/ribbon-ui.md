@@ -4,9 +4,10 @@ What tests and screen readers rely on. Names are the accessible names.
 
 - Container: `role="region"`, name "Editor toolbar". It is no longer itself a toolbar, because toolbars must not nest;
   `print-preview.spec.ts` changes its locator from the toolbar role to the region role.
-- Tab row: a `role="toolbar"` named "Toolbar tabs", one roving set holding a `role="tablist"` and the Go to Symbol and
-  Refactor buttons; tabs `role="tab"` named "Write", "Insert", "Table" (only while in a
-  table and editable), "Settings"; the selected tab has `aria-selected="true"` and a visible underline.
+- Tab row: a `role="toolbar"` named "Toolbar tabs", one roving set holding one `role="tablist"` named "Editor tabs"
+  and, at the right, the Go to Symbol and Refactor buttons; tabs `role="tab"` in the order "Write", "Insert",
+  "Settings", "Table" (Table last, only while in a table and editable, so the others never move); the selected tab has
+  `aria-selected="true"` and a visible underline.
 - Tools row: a `role="tabpanel"` labelled by the selected tab, containing one `role="toolbar"` named after it (for
   example "Write tools").
 - Go to Symbol and Refactor: buttons in the tab row with today's names, on every tab.

@@ -236,6 +236,16 @@ describe('EditorRibbon Table tab', () => {
     expect(screen.queryByRole('tab', { name: 'Table' })).not.toBeInTheDocument();
   });
 
+  test('joins the one group of tabs last, so the others keep their places', () => {
+    const view = editor(DOC);
+    render(<EditorRibbon {...settings({ view })} />);
+    moveCursor(view, view.state.doc.toString().indexOf('|a') + 1);
+    const [tablist, ...others] = screen.getAllByRole('tablist');
+    expect(others).toEqual([]);
+    expect(within(tablist).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Write', 'Insert', 'Settings', 'Table']);
+    expect(within(tablist).getAllByRole('tab', { selected: true })).toHaveLength(1);
+  });
+
   test('returns to the tab used before when the cursor leaves the table', () => {
     const view = editor(DOC);
     render(<EditorRibbon {...settings({ view })} />);

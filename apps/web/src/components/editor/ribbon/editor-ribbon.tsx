@@ -110,6 +110,8 @@ const MORE_WIDTH = 32;
 const ROW_PADDING = 16 + 4;
 
 const TAB_NAMES: Readonly<Record<RibbonTab, string>> = { write: 'Write', insert: 'Insert', table: 'Table', settings: 'Settings' };
+/** Which tab names drop first when the tab row is short of room: lowest first. */
+const TAB_NAME_RANKS: Readonly<Record<RibbonTab, number>> = { settings: 1, table: 2, write: 3, insert: 3 };
 const TAB_ICONS = { write: PenLine, insert: SquarePlus, table: TableIcon, settings: Settings } as const;
 
 /** Draws a tab's icon. */
@@ -494,8 +496,9 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
 
   const refactorAtCursor = () => onRefactor?.(view ? symbolAtCursor(view) : null);
 
-  // The tab row fits by the same rule: Settings loses its name first, then Table, then the writing tabs.
-  const tabIds: RibbonTab[] = canEdit ? ['write', 'insert', ...(tableShown ? ['table' as const] : [])] : [];
+  // One group of tabs, Table last so the others stay put when it comes and goes. The tab row fits by the same rule
+  // as the tools: Settings loses its name first, then Table, then Write and Insert.
+  const tabIds: RibbonTab[] = canEdit ? ['write', 'insert', 'settings', ...(tableShown ? ['table' as const] : [])] : [];
   const tabItem = (id: RibbonTab, nameRank: number): RowItem => ({
     id: `tab-${id}`, nameRank,
     render: (named) => (
@@ -508,8 +511,7 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
     more: [],
   });
   const tabRowGroups: RowItem[][] = [
-    tabIds.map((id) => tabItem(id, id === 'table' ? 2 : 3)),
-    ...(canEdit ? [[tabItem('settings', 1)]] : []),
+    tabIds.map((id) => tabItem(id, TAB_NAME_RANKS[id])),
     [{
       id: 'fixed', more: [],
       render: () => <span className="inline-flex gap-1"><SymbolActions onGoToSymbol={onGoToSymbol} onRefactor={onRefactor && refactorAtCursor} /></span>,
@@ -537,13 +539,11 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
         <div ref={setTabRowElement} className="flex h-9 min-w-0 items-center px-2">
           <Toolbar label="Toolbar tabs" className="min-w-0 flex-1 gap-1">
             {canEdit && (
-              <SegmentedControl label="Writing tabs" kind="tabs" size="toolbar" options={tabIds.map(tabOption)} value={shownTab} onChange={chooseTab} />
+              <SegmentedControl label="Editor tabs" kind="tabs" size="toolbar" options={tabIds.map(tabOption)} value={shownTab} onChange={chooseTab} />
             )}
             <span className="flex-1" />
             <SymbolActions onGoToSymbol={onGoToSymbol} onRefactor={onRefactor && refactorAtCursor} />
-            {canEdit ? (
-              <SegmentedControl label="Settings tab" kind="tabs" size="toolbar" options={[tabOption('settings')]} value={shownTab} onChange={chooseTab} />
-            ) : (
+            {!canEdit && (
               <IconButton
                 size="toolbar" label="Editor settings" icon={<Settings />} aria-expanded={settingsOpen} aria-controls={regionId}
                 onClick={() => setSettingsOpen((open) => !open)}

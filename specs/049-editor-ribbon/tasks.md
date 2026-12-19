@@ -285,6 +285,17 @@ Implementation review pass 2 (security clean with one hardening note; architectu
 - Advisories: the `toolbarRows` default's docs describe the row count only, `MoreAction.hint`'s doc names `reason`,
   an empty doc line and a repeated `py-1` removed.
 
+Implementation review pass 3 (security clean; architecture one P1, one P2, one advisory):
+
+- P1 fixed: the tools row's width followed a ref object, so a viewer's settings row (shown only once opened) was never
+  measured, and the editor's stopped being measured when edit access changed. `useWidthOf` follows the element, kept
+  in state by a callback ref (hook test added).
+- P2 fixed, decided with the user after screenshots: the tab row had two tablists (writing tabs, Settings alone). It
+  is now one group, Write, Insert, Settings, then Table when shown, with Go to Symbol and Refactor at the right. The
+  spec (FR-013, US4) and `contracts/ribbon-ui.md` were updated to match.
+- Advisory, not changed: the tab row's fit counts the tools row's group gap and padding, so tab names drop slightly
+  early; harmless.
+
 ## Dependencies & Execution Order
 
 - **Foundational (T001–T010)** blocks every story. T001–T007 run in parallel; T008 needs T007; T009 needs T005, T006,

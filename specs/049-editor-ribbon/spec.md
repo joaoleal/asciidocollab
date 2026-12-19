@@ -80,7 +80,7 @@ While the cursor is inside an AsciiDoc table, a **Table** tab appears in the too
 
 ### User Story 4 - Editor settings in the toolbar (Priority: P3)
 
-The editor settings (font size, editor theme, soft wrap, text preview, blame) and a new choice between one and two rows of tools move from the gear panel into a **Settings** tab, placed apart from the writing tabs. People who can only read a file get no Write, Insert or Table tab; a gear button opens the same Settings row for them.
+The editor settings (font size, editor theme, soft wrap, text preview, blame) and a new choice between one and two rows of tools move from the gear panel into a **Settings** tab, after Write and Insert in the same group of tabs. People who can only read a file get no Write, Insert or Table tab; a gear button opens the same Settings row for them.
 
 **Why this priority**: it removes a separate panel and keeps all editor controls in one place, but the settings already work today, so it adds convenience rather than new capability.
 
@@ -138,7 +138,7 @@ Keyboard users reach the toolbar with few Tab presses: each toolbar row is one T
 - **FR-010**: While the cursor is inside an AsciiDoc table and the user can edit, the ribbon MUST show a Table tab with today's table actions; the tab MUST NOT open by itself, and MUST disappear when the cursor leaves the table, returning to the previously used tab if it was open.
 - **FR-011**: The separate table toolbar strip MUST be removed, so the editor text does not move when the cursor enters or leaves a table.
 - **FR-012**: An unavailable action MUST stay focusable and state why it is unavailable, in its tooltip and to assistive technology.
-- **FR-013**: The ribbon MUST offer a Settings tab, placed apart from the writing tabs, holding font size, editor theme, soft wrap, text preview, blame and the row layout (FR-005); the existing settings MUST keep their current persistence and effect. The separate gear settings panel for AsciiDoc files MUST be removed.
+- **FR-013**: The ribbon MUST offer a Settings tab, in the same group of tabs as Write and Insert (Table, when shown, comes last), holding font size, editor theme, soft wrap, text preview, blame and the row layout (FR-005); the existing settings MUST keep their current persistence and effect. The separate gear settings panel for AsciiDoc files MUST be removed.
 - **FR-014**: Users who cannot edit the file MUST see no Write, Insert or Table tab; their tab row holds Go to Symbol, Refactor and an Editor settings gear, which shows and hides the Settings row below it.
 - **FR-015**: Every tool's tooltip MUST show its name, its keyboard shortcut if it has one, and the markup it writes (table actions, which rewrite the table rather than write markup, show their name and any unavailable reason); More-menu and submenu entries MUST show the markup too.
 - **FR-016**: Each toolbar row MUST be a single Tab stop with arrow-key, Home and End navigation inside it; tabs MUST be announced as tabs with the selected one identified; pressed and on-states MUST be announced.
