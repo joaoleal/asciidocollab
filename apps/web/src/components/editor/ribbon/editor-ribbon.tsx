@@ -12,7 +12,7 @@ import { SegmentedControl, type SegmentedOption } from '@/components/ui/segmente
 import { Select } from '@/components/ui/select';
 import { Toolbar } from '@/components/ui/toolbar';
 import { FontSizeStepper, THEME_OPTIONS, fontSizeSteps } from '@/components/editor/editor-settings-panel';
-import { useElementWidth } from '@/hooks/use-element-width';
+import { useWidthOf } from '@/hooks/use-element-width';
 import { useKeyBindings } from '@/hooks/use-key-bindings';
 import { useRibbonEditorState } from '@/hooks/use-ribbon-editor-state';
 import type { EditorThemeValue } from '@/hooks/use-editor-preferences';
@@ -349,10 +349,12 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
   const [tab, setTab] = useState<RibbonTab>('write');
   const [previousTab, setPreviousTab] = useState<RibbonTab>('write');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const rowReference = useRef<HTMLDivElement | null>(null);
-  const tabRowReference = useRef<HTMLDivElement | null>(null);
-  const available = useElementWidth(rowReference);
-  const tabRowAvailable = useElementWidth(tabRowReference);
+  // Elements, not ref objects: the tools row moves between the tab panel and a viewer's settings region, and a
+  // viewer's exists only while open, so the width has to follow whichever element is there.
+  const [rowElement, setRowElement] = useState<HTMLDivElement | null>(null);
+  const [tabRowElement, setTabRowElement] = useState<HTMLDivElement | null>(null);
+  const available = useWidthOf(rowElement);
+  const tabRowAvailable = useWidthOf(tabRowElement);
   const [widths, setWidths] = useWidths();
   const [tabWidths, setTabWidths] = useWidths();
 
@@ -524,7 +526,7 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
   const rowHeight = toolbarRows === 1 ? 'h-10' : 'h-[76px]';
 
   const row = (
-    <div ref={rowReference} className={`${canEdit ? rowHeight : ''} flex min-w-0 items-stretch px-2 py-1`}>
+    <div ref={setRowElement} className={`${canEdit ? rowHeight : ''} flex min-w-0 items-stretch px-2 py-1`}>
       <FittedRow label={rowLabel} groups={groups} states={states} widths={widths} rows={rows} closeSignal={available} onRan={focusEditor} />
     </div>
   );
@@ -532,7 +534,7 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
   return (
     <>
       <div role="region" aria-label="Editor toolbar" className="relative flex flex-col border-b bg-background">
-        <div ref={tabRowReference} className="flex h-9 min-w-0 items-center px-2">
+        <div ref={setTabRowElement} className="flex h-9 min-w-0 items-center px-2">
           <Toolbar label="Toolbar tabs" className="min-w-0 flex-1 gap-1">
             {canEdit && (
               <SegmentedControl label="Writing tabs" kind="tabs" size="toolbar" options={tabIds.map(tabOption)} value={shownTab} onChange={chooseTab} />

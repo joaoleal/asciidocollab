@@ -17,7 +17,7 @@ jest.mock('@/hooks/use-key-bindings', () => ({
 
 const mockWidth = { value: null as number | null };
 jest.mock('@/hooks/use-element-width', () => ({
-  useElementWidth: () => mockWidth.value,
+  useWidthOf: () => mockWidth.value,
 }));
 
 beforeAll(() => {
