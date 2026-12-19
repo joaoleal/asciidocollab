@@ -5,7 +5,7 @@
   "_stage": "layouted",
   "sourcePath": "ci.c4",
   "description": {
-    "md": "One workflow with ten jobs. A line runs from a job to one that waits for\nit. Nine of the ten must pass before a pull request can merge; the one\nwith a dashed border only decides whether the PDF engine is built.\n\nThe three jobs on the right still run when that build was skipped, with\nthe engine from the cache."
+    "md": "One workflow with eleven jobs. A line runs from a job to one that waits\nfor it. Ten of the eleven must pass before a pull request can merge; the\none with a dashed border only decides whether the PDF engine is built.\n\nThe three jobs on the right still run when that build was skipped, with\nthe engine from the cache."
   },
   "title": "What CI checks, and what can block a merge",
   "id": "ci",
@@ -51,12 +51,12 @@
       }
     ]
   },
-  "hash": "U0wyZ7VR6dOIFgD9bnY7bohEH24pngT3dbfxdtrIVqs",
+  "hash": "_fTgF7Fs_xWYwPSbgCwTTJF4Yr5hkyRvmH7J16FJGxM",
   "bounds": {
     "x": -370,
-    "y": -120,
+    "y": -320,
     "width": 2230,
-    "height": 860
+    "height": 1060
   },
   "nodes": [
     {
@@ -176,6 +176,7 @@
       "level": 0,
       "children": [
         "ciWorkflow.quality",
+        "ciWorkflow.signedCommits",
         "ciWorkflow.security",
         "ciWorkflow.changes",
         "ciWorkflow.unit",
@@ -208,9 +209,9 @@
       "kind": "workflow",
       "depth": 1,
       "x": 190,
-      "y": -110,
+      "y": -310,
       "width": 1660,
-      "height": 840,
+      "height": 1040,
       "labelBBox": {
         "x": 6,
         "y": 0,
@@ -256,6 +257,42 @@
         "x": 50,
         "y": 34,
         "width": 159,
+        "height": 65
+      }
+    },
+    {
+      "id": "ciWorkflow.signedCommits",
+      "parent": "ciWorkflow",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [],
+      "title": "Signed commits",
+      "modelRef": "ciWorkflow.signedCommits",
+      "shape": "rectangle",
+      "color": "paper",
+      "icon": "bootstrap:patch-check",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "iconPosition": "left",
+        "iconColor": "ink",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Every commit in the pull request."
+      },
+      "tags": [],
+      "notation": "Job, required before a merge",
+      "kind": "job",
+      "x": 220,
+      "y": -260,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 33,
+        "y": 34,
+        "width": 192,
         "height": 65
       }
     },
@@ -669,7 +706,7 @@
       "labelBBox": null,
       "parent": "ciWorkflow",
       "relations": [
-        "r4glsm"
+        "1suqybt"
       ],
       "color": "gray",
       "line": "solid",
@@ -703,7 +740,7 @@
       "labelBBox": null,
       "parent": "ciWorkflow",
       "relations": [
-        "bubpv3"
+        "y31z2q"
       ],
       "color": "gray",
       "line": "solid",
@@ -773,7 +810,7 @@
       "labelBBox": null,
       "parent": "ciWorkflow",
       "relations": [
-        "1dbg8sm"
+        "1mqlc0p"
       ],
       "color": "gray",
       "line": "solid",
@@ -831,7 +868,7 @@
       "labelBBox": null,
       "parent": "ciWorkflow",
       "relations": [
-        "1e1l7k9"
+        "1w54gj4"
       ],
       "color": "gray",
       "line": "solid",
@@ -865,7 +902,7 @@
       "labelBBox": null,
       "parent": "ciWorkflow",
       "relations": [
-        "10xfo6"
+        "jumkdl"
       ],
       "color": "gray",
       "line": "solid",
@@ -899,7 +936,7 @@
       "labelBBox": null,
       "parent": "ciWorkflow",
       "relations": [
-        "pyr8ks"
+        "109me41"
       ],
       "color": "gray",
       "line": "solid",
@@ -933,7 +970,7 @@
       "labelBBox": null,
       "parent": "ciWorkflow",
       "relations": [
-        "ln66xy"
+        "9fb3jt"
       ],
       "color": "gray",
       "line": "solid",
@@ -979,7 +1016,7 @@
       "labelBBox": null,
       "parent": "ciWorkflow",
       "relations": [
-        "60txt8"
+        "11sexgz"
       ],
       "color": "gray",
       "line": "solid",
@@ -1013,7 +1050,7 @@
       "labelBBox": null,
       "parent": "ciWorkflow",
       "relations": [
-        "12318dz"
+        "1560ix4"
       ],
       "color": "gray",
       "line": "solid",
@@ -1047,7 +1084,7 @@
       "labelBBox": null,
       "parent": "ciWorkflow",
       "relations": [
-        "pvmf0y"
+        "157brkz"
       ],
       "color": "gray",
       "line": "solid",
@@ -1081,7 +1118,7 @@
       "labelBBox": null,
       "parent": "ciWorkflow",
       "relations": [
-        "1hvacxn"
+        "1ipxv5b"
       ],
       "color": "gray",
       "line": "solid",
@@ -1127,7 +1164,7 @@
       "labelBBox": null,
       "parent": "ciWorkflow",
       "relations": [
-        "1tf8u35"
+        "7e8agc"
       ],
       "color": "gray",
       "line": "solid",
@@ -1166,7 +1203,7 @@
       },
       "parent": null,
       "relations": [
-        "10hz1ij"
+        "10w6p1x"
       ],
       "color": "gray",
       "line": "solid",
@@ -1205,7 +1242,7 @@
       },
       "parent": null,
       "relations": [
-        "o47qob"
+        "4rfqnp"
       ],
       "color": "gray",
       "line": "solid",
@@ -1244,7 +1281,7 @@
       },
       "parent": null,
       "relations": [
-        "1eothvr"
+        "1lmpcft"
       ],
       "color": "gray",
       "line": "solid",

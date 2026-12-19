@@ -44,6 +44,36 @@ env:
 # stack-free/stack-backed configs now carry one; the two standalone ones did not, which meant a
 # 20-minute (pdf-parity) or 25-minute (render-equivalence) runner kill was their only ceiling.
 jobs:
+  # ── Provenance: every commit in a pull request is signed ──────────────────
+  # Asks GitHub, which knows every contributor's signing keys, rather than the runner's git, which
+  # knows none. A commit GitHub cannot verify fails the job and names the commit and GitHub's reason
+  # (unsigned, unknown_key, bad_email, …). Pushes to main are merge commits GitHub signs itself.
+  signed-commits:
+    name: Signed commits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Every commit carries a signature GitHub verified
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          unverified="$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/commits" --jq '
+            .[] | select(.commit.verification.verified | not)
+                | "\(.sha[0:12])  \(.commit.verification.reason)  \(.commit.message | split("\n")[0])"')"
+          if [ -n "$unverified" ]; then
+            echo "::error::Commits GitHub could not verify as signed:"
+            echo "$unverified"
+            echo "Sign them (git config commit.gpgsign true), then rewrite and force-push the branch."
+            exit 1
+          fi
+          echo "Every commit in the pull request is signed and verified."
+
   # ── Fast feedback: lint, type-check, architecture guard ────────────────────
   quality:
     name: Quality (lint · types · architecture)

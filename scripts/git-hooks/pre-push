@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# pre-push gate — BLOCKS any push whose tree can't pass CI Job 1 (Quality:
-# build · lint · types · architecture · audit).
+# pre-push gate — BLOCKS any push that carries an unsigned commit, or whose tree can't pass CI
+# Job 1 (Quality: build · lint · types · architecture · audit).
 #
 # Why this exists: a ReDoS lint failure (redos/no-vulnerable in
 # packages/asciidoc-core) once reached `main` because someone pushed without
@@ -15,6 +15,25 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
+
+# Every commit leaving this machine is signed: CI's "Signed commits" job fails a pull request with
+# one that is not, and the fix (rewriting history) is cheaper before the push than after. Git hands
+# the hook "<local ref> <local sha> <remote ref> <remote sha>" per ref; a new branch has an all-zero
+# remote sha, so its range is every commit no remote has yet. %G? is N for no signature and B for a
+# bad one; U (good, key not in an allowed-signers file) passes, as GitHub checks the key itself.
+ZERO="0000000000000000000000000000000000000000"
+unsigned=""
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [ "$local_sha" = "$ZERO" ] && continue   # deleting a remote branch
+  if [ "$remote_sha" = "$ZERO" ]; then range=("$local_sha" --not --remotes); else range=("$remote_sha..$local_sha"); fi
+  unsigned+="$(git log --format='%G? %h %s' "${range[@]}" | grep -E '^[NB] ' || true)"
+done
+if [ -n "$unsigned" ]; then
+  echo "✗ pre-push: unsigned (N) or badly signed (B) commits — push aborted:" >&2
+  echo "$unsigned" >&2
+  echo "  Sign them (git config commit.gpgsign true; then git rebase --exec 'git commit --amend --no-edit -S' <base>)." >&2
+  exit 1
+fi
 
 echo "── pre-push: running Quality gate (build · lint · types · architecture · audit) ──"
 if ! "$ROOT/scripts/ci/quality.sh"; then

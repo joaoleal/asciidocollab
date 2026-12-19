@@ -94,6 +94,11 @@ model {
       summary 'Build, lint, types, architecture.'
       description 'Also checks the committed stylesheets against their sources, the migrations against the schema, and the generated AI tooling files against their pinned versions.'
     }
+    signedCommits = job 'Signed commits' {
+      style { icon bootstrap:patch-check }
+      summary 'Every commit in the pull request.'
+      description 'Asks GitHub whether it verified each commit\'s signature, so a commit that is unsigned, or signed with a key GitHub does not know, fails the pull request. Runs on pull requests only: GitHub signs the merge commits it pushes to main. The pre-push hook refuses an unsigned commit before it leaves the machine.'
+    }
     security = job 'Security scan' {
       style { icon bootstrap:shield-check }
       summary 'Code, secrets, dependencies, workflows.'
@@ -160,9 +165,9 @@ views {
   view ci {
     title 'What CI checks, and what can block a merge'
     description '''
-      One workflow with ten jobs. A line runs from a job to one that waits for
-      it. Nine of the ten must pass before a pull request can merge; the one
-      with a dashed border only decides whether the PDF engine is built.
+      One workflow with eleven jobs. A line runs from a job to one that waits
+      for it. Ten of the eleven must pass before a pull request can merge; the
+      one with a dashed border only decides whether the PDF engine is built.
 
       The three jobs on the right still run when that build was skipped, with
       the engine from the cache.
