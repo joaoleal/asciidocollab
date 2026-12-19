@@ -18,4 +18,8 @@ The schema keeps `additionalProperties: false` and `required: ["fontSize", "them
 | `toolbarRows: 3`, `0`, `"2"` or `1.5` | 400, as for any schema violation; nothing is stored |
 | unauthenticated | 401, unchanged |
 
+Rate limiting: none, deliberately, as the security constitution allows for cheap authenticated routes when the reason
+is recorded. The route is authenticated, upserts one row (the caller's own record) with no fan-out, and the web client
+debounces saves. The same one-line reason goes beside the route registration.
+
 Authorization is unchanged: the route only ever reads and writes the authenticated user's own record.

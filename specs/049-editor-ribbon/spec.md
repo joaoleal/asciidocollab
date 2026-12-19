@@ -155,7 +155,7 @@ Keyboard users reach the toolbar with few Tab presses: each toolbar row is one T
 ### Measurable Outcomes
 
 - **SC-001**: At an editor width of 520 px the toolbar is at most 116 px tall in the two-row layout and at most 82 px in the one-row layout, against 137 px today, and no taller at any width.
-- **SC-002**: At every editor width from 240 px to 1440 px, every Write and Insert action is reachable with at most two activations (a tab, then the tool or the More menu entry), and no control is clipped or wrapped.
+- **SC-002**: At every editor width from 240 px to 1440 px, no control is clipped or wrapped, and every Write and Insert action is reachable with at most three activations: the tab, then the tool, or the tab, then a menu (Heading, Admonition or More tools), then its entry.
 - **SC-003**: Moving the cursor into or out of a table moves the editor text by 0 px.
 - **SC-004**: A keyboard user passes the whole toolbar in 3 Tab presses or fewer, against about 35 today.
 - **SC-005**: Choosing the current heading level, or pressing a style on already-styled text, produces no duplicated markers in any of the six text styles or five heading levels.

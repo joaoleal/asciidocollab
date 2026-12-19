@@ -41,9 +41,12 @@ on typing.
 **Constraints**: fixed toolbar height per layout (116 px two rows, 82 px one row at most, SC-001); no wrap or clip from
 240 to 1440 px; only the editor toolbar changes (FR-001); build from the UI kit, extending it (FR-018).
 
-**Scale/Scope**: 1 new UI-kit primitive (`Toolbar`), 3 new editor modules (heading toggle, inline format, insert
-commands moved), 1 generalized hook, the ribbon component family (5–6 files), 1 removed component (table strip), 1
-preference field through 6 layers, 1 new e2e spec, 6 e2e files updated.
+**Scale/Scope**: 1 new UI-kit primitive (`Toolbar`) and 3 extended kit components (`Button` pressed indicator,
+`SegmentedControl` tabs, `DropdownMenu` checkable items and secondary text); 3 new editor modules (heading toggle,
+inline format, insert commands moved), the format keymap re-pointed at the inline-format owner; 1 new state hook
+replacing `useTableContext`; the ribbon component family (6 files); 2 removed components (toolbar, table strip) with their
+tests migrated; 1 extracted settings-controls component; 1 preference field through 7 layers including `primitives`; 1
+new e2e spec, 6 e2e files updated.
 
 ## Constitution Check
 
@@ -54,7 +57,7 @@ preference field through 6 layers, 1 new e2e spec, 6 e2e files updated.
 | **I. Clean Code** | Tool ranks and heights are named constants in the tool table, not literals in components. Each command does one thing; detection (`inlineFormatAt`, `headingLevelAt`) is pure and separate from dispatch. |
 | **II. TDD (NON-NEGOTIABLE)** | Every task goes through `/tdd`. Layout that jsdom cannot measure is driven by the e2e spec, written first as the failing check for those tasks. |
 | **III. Seam Testing** | The save use case is tested against the existing in-memory `EditorPreferencesRepository` fake; the Prisma adapter by its Testcontainers integration test. |
-| **IV. Reuse Before Rebuild** | Reuses the grammar's existing nodes (R2, R3), `tableContextField` and the table operations (R8), the existing insert helpers moved unchanged (R6), `Button`'s `pressed`/`disabledReason` (R1), `useElementWidth` (R5), the settings panel controls (R10), the preference path (R9). The kit is extended with one primitive rather than a new dependency. |
+| **IV. Reuse Before Rebuild** | Reuses the Lezer grammar for inline detection on every line by parsing the cursor line alone (R3), the heading nodes (R2), `tableContextField` and the table operations (R8), the insert helpers moved unchanged (R6), `Button`'s `pressed`/`disabledReason` (R1), `useElementWidth` (R5), the settings controls (R10), the preference path and the `primitives` closed-set pattern (R9). `@radix-ui/react-toolbar` was weighed and does not fit a row mixing a tablist, a Select and a number input under one Tab stop; R1 records why, so the kit gains one small first-party primitive. |
 | **V. Design Tokens** | Ribbon colours, underline and check marks use tokens only; SC-006 contrast is unit-tested from the tokens in light and dark. |
 | **VI. Style Isolation** | Not engaged: no rendered-document styles change. |
 | **VII. Per-User Preferences** | Engaged and satisfied: `toolbarRows` is stored on the user's own `EditorPreferences` record and changes only their toolbar. |
@@ -99,16 +102,21 @@ specs/049-editor-ribbon/
 packages/db/prisma/
 ├── schema.prisma                                   # + toolbarRows Int @default(2)
 └── migrations/0_init/migration.sql                 # column folded in (after asking)
+packages/primitives/src/toolbar-rows.ts             # NEW ToolbarRowsValue, TOOLBAR_ROWS_VALUES, isToolbarRowsValue
 packages/domain/src/
 ├── constants/editor-preferences.ts                 # + DEFAULT_TOOLBAR_ROWS
-├── entities/editor-preferences.ts                  # + toolbarRows (last param, validated)
+├── entities/editor-preferences.ts                  # + toolbarRows (last param, validated) + parseToolbarRows
 └── use-cases/settings/save-editor-preferences.ts    # + toolbarRows merge
 packages/infrastructure/src/persistence/user/prisma-editor-preferences.repository.ts
 packages/shared/src/dtos/editor-preferences.dto.ts  # + toolbarRows?: 1 | 2
 apps/api/src/routes/auth/me/editor-preferences.ts   # schema enum, body type, mapping, GET field
 
 apps/web/src/
-├── components/ui/toolbar.tsx                       # NEW roving-focus toolbar primitive
+├── components/ui/
+│   ├── toolbar.tsx                                 # NEW roving-focus toolbar primitive (container keydown)
+│   ├── button.tsx                                  # pressed gains a non-colour indicator
+│   ├── segmented-control.tsx                       # tabs: underline, option ids/aria-controls, ref/tabIndex
+│   └── dropdown-menu.tsx                           # checkable/radio items, secondary text
 ├── components/editor/
 │   ├── ribbon/
 │   │   ├── editor-ribbon.tsx                       # NEW tab row + tools area + read-only gear
@@ -120,29 +128,31 @@ apps/web/src/
 │   ├── editor-toolbar.tsx                          # REMOVED (replaced by the ribbon)
 │   ├── editor-toolbar-button.tsx                   # + pressed passthrough
 │   ├── editor-table-context-toolbar.tsx            # REMOVED
-│   ├── editor-chrome.tsx                           # mounts the ribbon; no table strip
+│   ├── editor-chrome.tsx                           # mounts the ribbon; no table strip, no tableContext prop
 │   ├── editor-settings-control.tsx                 # keeps only the non-AsciiDoc control
-│   └── editor-settings-panel.tsx                   # controls reused by the settings row
+│   ├── editor-settings-panel.tsx                   # renders EditorSettingsControls (vertical)
+│   ├── editor-settings-controls.tsx                # NEW the one set of settings controls, vertical or horizontal
+│   └── asciidoc-editor.tsx                         # drops useTableContext and the tableContext prop
 ├── lib/codemirror/
 │   ├── asciidoc-insert-commands.ts                 # NEW home of today's insert helpers (moved unchanged)
 │   ├── asciidoc-heading-toggle.ts                  # NEW headingLevelAt / setHeadingLevel
-│   └── asciidoc-inline-format.ts                   # NEW inlineFormatAt / toggleInlineFormat
+│   ├── asciidoc-inline-format.ts                   # NEW inlineFormatAt / toggleInlineFormat (one owner)
+│   └── asciidoc-format-keymap.ts                   # bold/italic/code commands call toggleInlineFormat
 ├── hooks/
-│   ├── use-editor-state-value.ts                   # NEW generalized from use-table-context
-│   ├── use-table-context.ts                        # re-expressed on the generalized hook
+│   ├── use-ribbon-editor-state.ts                  # NEW useSyncExternalStore over one listener per view
+│   ├── use-table-context.ts                        # REMOVED (the ribbon is the only reader)
 │   └── use-editor-preferences.ts                   # + toolbarRows
 └── components/theme-editor/theme-editor.tsx        # follows the toolbar prop changes only
 
 apps/web/e2e/
-├── editor-ribbon.spec.ts                           # NEW width sweep, table shift, tab stops, row preference
-├── helpers/editor-preferences.ts                   # + toolbarRows
+├── editor-ribbon.spec.ts                           # NEW width sweep, table shift, tab stops; row layout via stubbed GET/PUT
 └── editor-line-wrap, git-sync-demo, editor-insert-source, editor-refactoring, print-preview specs; demo/git-sync.demo.ts
-apps/web/playwright.config.ts                       # editor-ribbon joins PREFERENCE_SPECS
-apps/web/e2e/AGENTS.md                              # shared preferences list gains toolbarRows
+apps/web/e2e/AGENTS.md                              # toolbarRows must never be written to the shared account
 ```
 
 Tests follow each package's mirrored layout next to the files above (existing test files are extended, never
-duplicated). No temporary, comparison or generated files are committed.
+duplicated). The removed toolbar and table-strip tests are migrated assertion by assertion before deletion (R6). No
+temporary, comparison or generated files are committed.
 
 **Structure Decision**: the ribbon lives in a `ribbon/` folder beside the editor components it replaces; editor
 commands live with the other CodeMirror modules in `lib/codemirror/`; the one new generic control lives in the UI kit.
@@ -151,9 +161,9 @@ commands live with the other CodeMirror modules in `lib/codemirror/`; the one ne
 
 - **One tool table** (R6) feeds the rows, tooltips, menus and More menu; today's labels are the names, so existing tests
   and e2e selectors by name keep working.
-- **One detection owner per question**: heading level (R2), inline format (R3), table context (existing). The ribbon
-  never parses text itself.
-- **One editor-state bridge** (R4) for every value the ribbon reads from CodeMirror.
+- **One detection owner per question**: heading level (R2), inline format (R3, also behind Ctrl+B/I/`), table context
+  (existing). The ribbon never parses text itself.
+- **One editor-state bridge** (R4) and one reader of table context: the ribbon.
 - **Fixed height**: both layouts reserve their full height on every tab, including Settings and Table, so switching tabs
   or entering a table moves nothing (SC-003).
 - **Failure paths**: a failed preference save already falls back to the local copy and retries on the next change; the
@@ -161,7 +171,9 @@ commands live with the other CodeMirror modules in `lib/codemirror/`; the one ne
 
 ## Complexity Tracking
 
-No constitution violations to justify.
+| Deviation | Why | Simpler alternative rejected because |
+|---|---|---|
+| Saving `toolbarRows` writes no `AuditLog` entry (`AGENTS.md`: every state change audits) | Inherited: the existing editor-preference use cases audit nothing; a personal display setting has no security or collaboration consequence | Adding audit to one field only would make the preference use case inconsistent; auditing all preferences is out of scope |
 
 ## Post-design Constitution re-check
 

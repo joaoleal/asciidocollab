@@ -14,7 +14,9 @@ What tests and screen readers rely on. Names are the accessible names.
   Unavailable tools carry `aria-disabled="true"` and the reason as their description.
 - Menus: "Heading" and "Admonition" menu buttons (`aria-haspopup="menu"`); entries named "Heading 1"…"Heading 5" and
   "NOTE"…"CAUTION"; the current heading level is `aria-checked="true"`.
-- More menu: a button named "More tools", listing each overflowed tool by name with its markup.
+- More menu: a button named "More tools", listing each overflowed tool by name with its markup. An overflowed menu
+  tool (Heading, Admonition) appears flattened as its entries ("Heading 2", "TIP"), so every action in More is one
+  activation away (SC-002).
 - Settings: "Decrease font size", "Increase font size", "Font size", "Theme", "Soft Wrap", "Text preview", "Blame" (kept
   names), plus a radio group "Toolbar rows" with "1 row" and "2 rows".
 - Read-only: no Write, Insert or Table tab; a button named "Editor settings" toggles the Settings row (the same name as

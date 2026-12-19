@@ -2,15 +2,17 @@
 
 ## 1. Toolbar row layout (persisted, per account)
 
-One new field on the existing per-user `EditorPreferences` record. Nothing else is stored.
+One new field on the existing per-user `EditorPreferences` record. Nothing else is stored. The closed set is defined once
+in `packages/primitives/src/toolbar-rows.ts` (`ToolbarRowsValue`, `TOOLBAR_ROWS_VALUES`, `isToolbarRowsValue`); every
+row below derives from it.
 
 | Layer | Field | Type | Default | Rule |
 |---|---|---|---|---|
 | Prisma `EditorPreferences` (`editor_preferences`) | `toolbarRows` | `Int` | `2` | column default 2, so existing rows read as two rows |
-| Domain entity `EditorPreferences` | `toolbarRows` | `ToolbarRows` (`1 \| 2`) | `DEFAULT_TOOLBAR_ROWS = 2` | constructor throws `ValidationError` for any other value |
+| Domain entity `EditorPreferences` | `toolbarRows` | `ToolbarRowsValue` | `DEFAULT_TOOLBAR_ROWS = 2` | constructor throws `ValidationError` for any other value |
 | Domain `SaveEditorPreferencesInput` | `toolbarRows?` | `1 \| 2` | — | omitted ⇒ keep stored value, else default (existing merge rule) |
-| Shared `EditorPreferencesDto` | `toolbarRows?` | `1 \| 2` | — | optional on the wire, like the other later fields |
-| Web `EditorPrefs` | `toolbarRows` | `1 \| 2` | `2` | synced key (not in `CLIENT_ONLY_KEYS`); local-storage validation rejects other values |
+| Shared `EditorPreferencesDto` | `toolbarRows?` | `ToolbarRowsValue` | — | optional on the wire, like the other later fields |
+| Web `EditorPrefs` | `toolbarRows` | `1 \| 2` | `2` | synced key (not in `CLIENT_ONLY_KEYS`); the local-storage read and the account GET merge each accept only `1` or `2`, anything else falls back to `2` |
 
 Invariant: a preference never touches shared content (Principle VII); this one only changes the person's own toolbar.
 
@@ -28,8 +30,10 @@ spec's assumption; nothing here is remembered across sessions.
 
 ## 3. Editor-derived state (read from CodeMirror, re-rendered on change only)
 
+One composite value, `ribbonEditorState(state)`, compared structurally (research R4):
+
 | Value | Source | Used for |
 |---|---|---|
 | `tableContext` | existing `tableContextField` | Table tab presence and table tool availability |
-| `headingLevel` (`0–5`, 0 = not a heading) | `headingLevelAt(state)` | Heading menu's selected mark, replace/remove |
+| `headingLevel` (raw `=` count `1–6`, 0 = not a heading; research R2 table) | `headingLevelAt(state)` | Heading menu's selected mark (1–5), replace/remove |
 | `activeFormats` (set of six styles) | `inlineFormatAt(state, f)` | pressed state, toggle-off |
