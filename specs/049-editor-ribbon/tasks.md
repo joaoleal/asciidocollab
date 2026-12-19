@@ -174,10 +174,9 @@ see Go to Symbol, Refactor and the gear.
   `EditorPreferences.toolbarRows` (data-model §1) as the entity's last defaulted constructor parameter, the parse and
   merge in `packages/domain/src/use-cases/settings/save-editor-preferences.ts`, and the default in the get use case
   (research R9, security constraint 1). Depends on T017.
-- [ ] T019 [US4] Add `toolbarRows Int @default(2)` to `packages/db/prisma/schema.prisma`, then **stop and ask the user**
-  before running `prisma migrate dev` and folding the SQL into `packages/db/prisma/migrations/0_init/migration.sql`
-  (deleting the generated directory). Non-functional task; a "no" leaves the feature unmergeable (research R9,
-  architecture constitution migration policy). Depends on T018.
+- [ ] T019 [US4] Add `toolbarRows Int @default(2)` to `packages/db/prisma/schema.prisma`, then run `prisma migrate dev` and fold
+  the SQL into `packages/db/prisma/migrations/0_init/migration.sql` (deleting the generated directory); the user
+  authorised this without a further ask while the project is pre-version-1. Non-functional task (research R9). Depends on T018.
 - [ ] T020 [US4] Map `toolbarRows` in `packages/infrastructure/src/persistence/user/prisma-editor-preferences.repository.ts`
   (upsert create/update, and `toDomain` through `ToolbarRows.parse` falling back to `default()`), proved by a round trip,
   a column-default case and an out-of-set row read as 2 in its integration test (data-model §1

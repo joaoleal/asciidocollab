@@ -220,9 +220,8 @@ from it:
 use cases, none of which audit (recorded in the plan's Complexity Tracking).
 
 **Migration**: the column change is folded into `packages/db/prisma/migrations/0_init/migration.sql` per `AGENTS.md`. The
-architecture constitution requires asking before any migrate command, so that task stops and asks, and the ask covers
-both `prisma migrate dev` and the `0_init` edit. A "no" leaves `scripts/ci/check-migrations.sh` red, so the feature
-cannot merge until it is answered.
+architecture constitution asks for approval before any migrate command; the user gave it for this pre-version-1 period,
+covering both `prisma migrate dev` and the `0_init` edit.
 
 **Rejected**: local-storage only (the user chose an account-level setting in clarify); restating `1 | 2` per package
 (cross-package duplication, architecture constitution blocking rule).

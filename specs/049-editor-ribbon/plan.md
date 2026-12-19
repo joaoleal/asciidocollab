@@ -102,7 +102,7 @@ specs/049-editor-ribbon/
 ```text
 packages/db/prisma/
 ├── schema.prisma                                   # + toolbarRows Int @default(2)
-└── migrations/0_init/migration.sql                 # column folded in (after asking)
+└── migrations/0_init/migration.sql                 # column folded in
 packages/primitives/src/toolbar-rows.ts             # NEW ToolbarRowsValue, TOOLBAR_ROWS_VALUES, isToolbarRowsValue
 packages/domain/src/
 ├── value-objects/editor/toolbar-rows.ts           # NEW ToolbarRows (parse, default), like PreviewStyle
