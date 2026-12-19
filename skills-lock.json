@@ -9,6 +9,7 @@
       "sourceType": "github"
     },
     "tdd": {
+      "commit": "7afa86d3a5dd96edde06ffa014e16c64e733681e",
       "computedHash": "ce64d0ee73f35c0dcb09d1f9ce83c2ab1bc365f38329dc547eb0e1197f2115c6",
       "skillPath": "skills/engineering/tdd/SKILL.md",
       "source": "mattpocock/skills",
