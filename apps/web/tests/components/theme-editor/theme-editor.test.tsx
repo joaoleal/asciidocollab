@@ -26,6 +26,7 @@ const preferenceSetters = {
   setTheme: jest.fn(),
   setSoftWrap: jest.fn(),
   setMinimapEnabled: jest.fn(),
+  setToolbarRows: jest.fn(),
 };
 jest.mock('@/hooks/use-editor-preferences', () => ({
   useEditorPreferences: () => ({
@@ -33,6 +34,7 @@ jest.mock('@/hooks/use-editor-preferences', () => ({
     theme: 'high-contrast',
     softWrap: true,
     minimapEnabled: false,
+    toolbarRows: 2,
     spellIgnore: [],
     spellcheckEnabled: true,
     ...preferenceSetters,

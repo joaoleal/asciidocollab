@@ -20,6 +20,7 @@ const preferences = {
   spellIgnore: [],
   spellcheckEnabled: true,
   minimapEnabled: false,
+  toolbarRows: 2,
   privateCommitEmail: false,
   setFontSize,
   setTheme,
@@ -29,6 +30,7 @@ const preferences = {
   addSpellIgnore: jest.fn(),
   setSpellcheckEnabled,
   setMinimapEnabled,
+  setToolbarRows: jest.fn(),
   setPrivateCommitEmail,
 };
 
