@@ -1,0 +1,440 @@
+[
+  {
+    "key": "java:S3776",
+    "name": "Cognitive Complexity of methods should not be too high",
+    "type": "CODE_SMELL",
+    "severity": "CRITICAL",
+    "lang": "java",
+    "tags": [
+      "brain-overload",
+      "complexity"
+    ],
+    "description": "High cognitive complexity usually means one unit is coordinating several concerns; look for a hidden boundary to extract."
+  },
+  {
+    "key": "java:S1541",
+    "name": "Methods should not be too complex",
+    "type": "CODE_SMELL",
+    "severity": "CRITICAL",
+    "lang": "java",
+    "tags": [
+      "brain-overload",
+      "complexity"
+    ],
+    "description": "High cyclomatic complexity signals branching logic that may belong in separate policies or a domain service."
+  },
+  {
+    "key": "java:S138",
+    "name": "Methods should not have too many lines",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "java",
+    "tags": [
+      "brain-overload",
+      "structure"
+    ],
+    "description": "Long functions tend to mix orchestration with business rules; split along the boundary they cross."
+  },
+  {
+    "key": "java:S104",
+    "name": "Files should not have too many lines of code",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "java",
+    "tags": [
+      "brain-overload",
+      "structure"
+    ],
+    "description": "Oversized files often hold several classes or modules' responsibilities; split by ownership boundary."
+  },
+  {
+    "key": "java:S1448",
+    "name": "Classes should not have too many methods",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "java",
+    "tags": [
+      "brain-overload",
+      "structure"
+    ],
+    "description": "Classes with many methods usually own more than one responsibility; split along the boundary."
+  },
+  {
+    "key": "java:S1820",
+    "name": "Classes should not have too many fields",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "java",
+    "tags": [
+      "brain-overload",
+      "structure"
+    ],
+    "description": "Many fields indicate a class aggregating state that belongs to several components."
+  },
+  {
+    "key": "java:S107",
+    "name": "Methods should not have too many parameters",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "java",
+    "tags": [
+      "brain-overload",
+      "dependency"
+    ],
+    "description": "Long parameter lists suggest a missing contract or value object at the boundary."
+  },
+  {
+    "key": "java:S1200",
+    "name": "Classes should not be coupled to too many other classes",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "java",
+    "tags": [
+      "dependency",
+      "structure"
+    ],
+    "description": "High efferent coupling signals cross-module leakage or a missing abstraction at a boundary."
+  },
+  {
+    "key": "java:S1192",
+    "name": "String literals should not be duplicated",
+    "type": "CODE_SMELL",
+    "severity": "CRITICAL",
+    "lang": "java",
+    "tags": [
+      "structure"
+    ],
+    "description": "Repeated literals often encode a business rule or contract value that should have one owner."
+  },
+  {
+    "key": "javascript:S3776",
+    "name": "Cognitive Complexity of functions should not be too high",
+    "type": "CODE_SMELL",
+    "severity": "CRITICAL",
+    "lang": "javascript",
+    "tags": [
+      "brain-overload",
+      "complexity"
+    ],
+    "description": "High cognitive complexity usually means one unit is coordinating several concerns; look for a hidden boundary to extract."
+  },
+  {
+    "key": "javascript:S1541",
+    "name": "Cyclomatic Complexity of functions should not be too high",
+    "type": "CODE_SMELL",
+    "severity": "CRITICAL",
+    "lang": "javascript",
+    "tags": [
+      "brain-overload",
+      "complexity"
+    ],
+    "description": "High cyclomatic complexity signals branching logic that may belong in separate policies or a domain service."
+  },
+  {
+    "key": "javascript:S138",
+    "name": "Functions should not have too many lines of code",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "javascript",
+    "tags": [
+      "brain-overload",
+      "structure"
+    ],
+    "description": "Long functions tend to mix orchestration with business rules; split along the boundary they cross."
+  },
+  {
+    "key": "javascript:S104",
+    "name": "Files should not have too many lines of code",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "javascript",
+    "tags": [
+      "brain-overload",
+      "structure"
+    ],
+    "description": "Oversized files often hold several modules' responsibilities; split by ownership boundary."
+  },
+  {
+    "key": "javascript:S107",
+    "name": "Functions should not have too many parameters",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "javascript",
+    "tags": [
+      "brain-overload",
+      "dependency"
+    ],
+    "description": "Long parameter lists suggest a missing contract or value object at the boundary."
+  },
+  {
+    "key": "javascript:S1192",
+    "name": "String literals should not be duplicated",
+    "type": "CODE_SMELL",
+    "severity": "CRITICAL",
+    "lang": "javascript",
+    "tags": [
+      "structure"
+    ],
+    "description": "Repeated literals often encode a business rule or contract value that should have one owner."
+  },
+  {
+    "key": "typescript:S3776",
+    "name": "Cognitive Complexity of functions should not be too high",
+    "type": "CODE_SMELL",
+    "severity": "CRITICAL",
+    "lang": "typescript",
+    "tags": [
+      "brain-overload",
+      "complexity"
+    ],
+    "description": "High cognitive complexity usually means one unit is coordinating several concerns; look for a hidden boundary to extract."
+  },
+  {
+    "key": "typescript:S1541",
+    "name": "Cyclomatic Complexity of functions should not be too high",
+    "type": "CODE_SMELL",
+    "severity": "CRITICAL",
+    "lang": "typescript",
+    "tags": [
+      "brain-overload",
+      "complexity"
+    ],
+    "description": "High cyclomatic complexity signals branching logic that may belong in separate policies or a domain service."
+  },
+  {
+    "key": "typescript:S138",
+    "name": "Functions should not have too many lines of code",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "typescript",
+    "tags": [
+      "brain-overload",
+      "structure"
+    ],
+    "description": "Long functions tend to mix orchestration with business rules; split along the boundary they cross."
+  },
+  {
+    "key": "typescript:S104",
+    "name": "Files should not have too many lines of code",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "typescript",
+    "tags": [
+      "brain-overload",
+      "structure"
+    ],
+    "description": "Oversized files often hold several modules' responsibilities; split by ownership boundary."
+  },
+  {
+    "key": "typescript:S107",
+    "name": "Functions should not have too many parameters",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "typescript",
+    "tags": [
+      "brain-overload",
+      "dependency"
+    ],
+    "description": "Long parameter lists suggest a missing contract or value object at the boundary."
+  },
+  {
+    "key": "typescript:S1192",
+    "name": "String literals should not be duplicated",
+    "type": "CODE_SMELL",
+    "severity": "CRITICAL",
+    "lang": "typescript",
+    "tags": [
+      "structure"
+    ],
+    "description": "Repeated literals often encode a business rule or contract value that should have one owner."
+  },
+  {
+    "key": "typescript:S4325",
+    "name": "Redundant type casts should not be used",
+    "type": "CODE_SMELL",
+    "severity": "MINOR",
+    "lang": "typescript",
+    "tags": [
+      "structure"
+    ],
+    "description": "Loose or redundant type assertions bypass compiler checks and hide boundary contract violations."
+  },
+  {
+    "key": "python:S3776",
+    "name": "Cognitive Complexity of functions should not be too high",
+    "type": "CODE_SMELL",
+    "severity": "CRITICAL",
+    "lang": "python",
+    "tags": [
+      "brain-overload",
+      "complexity"
+    ],
+    "description": "High cognitive complexity usually means one unit is coordinating several concerns; look for a hidden boundary to extract."
+  },
+  {
+    "key": "python:S1541",
+    "name": "Cyclomatic Complexity of functions should not be too high",
+    "type": "CODE_SMELL",
+    "severity": "CRITICAL",
+    "lang": "python",
+    "tags": [
+      "brain-overload",
+      "complexity"
+    ],
+    "description": "High cyclomatic complexity signals branching logic that may belong in separate policies or a domain service."
+  },
+  {
+    "key": "python:S138",
+    "name": "Functions should not have too many lines of code",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "python",
+    "tags": [
+      "brain-overload",
+      "structure"
+    ],
+    "description": "Long functions tend to mix orchestration with business rules; split along the boundary they cross."
+  },
+  {
+    "key": "python:S104",
+    "name": "Files should not have too many lines of code",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "python",
+    "tags": [
+      "brain-overload",
+      "structure"
+    ],
+    "description": "Oversized files often hold several modules' responsibilities; split by ownership boundary."
+  },
+  {
+    "key": "python:S1820",
+    "name": "Classes should not have too many fields",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "python",
+    "tags": [
+      "brain-overload",
+      "structure"
+    ],
+    "description": "Many fields indicate a class aggregating state that belongs to several components."
+  },
+  {
+    "key": "python:S107",
+    "name": "Functions, methods and lambdas should not have too many parameters",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "python",
+    "tags": [
+      "brain-overload",
+      "dependency"
+    ],
+    "description": "Long parameter lists suggest a missing contract or value object at the boundary."
+  },
+  {
+    "key": "python:S1192",
+    "name": "String literals should not be duplicated",
+    "type": "CODE_SMELL",
+    "severity": "CRITICAL",
+    "lang": "python",
+    "tags": [
+      "structure"
+    ],
+    "description": "Repeated literals often encode a business rule or contract value that should have one owner."
+  },
+  {
+    "key": "php:S3776",
+    "name": "Cognitive Complexity of methods should not be too high",
+    "type": "CODE_SMELL",
+    "severity": "CRITICAL",
+    "lang": "php",
+    "tags": [
+      "brain-overload",
+      "complexity"
+    ],
+    "description": "High cognitive complexity usually means one unit is coordinating several concerns; look for a hidden boundary to extract."
+  },
+  {
+    "key": "php:S1541",
+    "name": "Cyclomatic Complexity of methods should not be too high",
+    "type": "CODE_SMELL",
+    "severity": "CRITICAL",
+    "lang": "php",
+    "tags": [
+      "brain-overload",
+      "complexity"
+    ],
+    "description": "High cyclomatic complexity signals branching logic that may belong in separate policies or a domain service."
+  },
+  {
+    "key": "php:S138",
+    "name": "Methods should not have too many lines of code",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "php",
+    "tags": [
+      "brain-overload",
+      "structure"
+    ],
+    "description": "Long functions tend to mix orchestration with business rules; split along the boundary they cross."
+  },
+  {
+    "key": "php:S104",
+    "name": "Files should not have too many lines of code",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "php",
+    "tags": [
+      "brain-overload",
+      "structure"
+    ],
+    "description": "Oversized files often hold several modules' responsibilities; split by ownership boundary."
+  },
+  {
+    "key": "php:S107",
+    "name": "Methods should not have too many parameters",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "php",
+    "tags": [
+      "brain-overload",
+      "dependency"
+    ],
+    "description": "Long parameter lists suggest a missing contract or value object at the boundary."
+  },
+  {
+    "key": "php:S1192",
+    "name": "String literals should not be duplicated",
+    "type": "CODE_SMELL",
+    "severity": "CRITICAL",
+    "lang": "php",
+    "tags": [
+      "structure"
+    ],
+    "description": "Repeated literals often encode a business rule or contract value that should have one owner."
+  },
+  {
+    "key": "php:S1448",
+    "name": "Classes should not have too many methods",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "php",
+    "tags": [
+      "brain-overload",
+      "structure"
+    ],
+    "description": "Classes with many methods usually own more than one responsibility; split along the boundary."
+  },
+  {
+    "key": "php:S1200",
+    "name": "Classes should not be coupled to too many other classes",
+    "type": "CODE_SMELL",
+    "severity": "MAJOR",
+    "lang": "php",
+    "tags": [
+      "dependency",
+      "structure"
+    ],
+    "description": "High efferent coupling signals cross-module leakage or a missing abstraction at a boundary."
+  }
+]

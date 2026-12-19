@@ -14,9 +14,14 @@
 
 > List the non-negotiable principles that shape engineering decisions.
 
-1. [e.g., Prefer small, reviewable changes over large rewrites.]
-2. [e.g., Decisions with long-term impact must be documented.]
-3. [e.g., User-facing behavior must remain traceable to the feature specification.]
+1. Understand the affected flow before changing it; small unexplained changes are not safe changes.
+2. Apply YAGNI, then reuse existing code, the standard library, native platform features, and installed dependencies before adding new code.
+3. DRY (Don't Repeat Yourself): Core business logic, validation rules, and durable transformations must reside in a single source of truth.
+4. Prefer deletion, boring solutions, fewer files, and small reviewable changes over abstraction or rewrites.
+5. Preserve trust-boundary validation, security, data-loss prevention, accessibility, and required external-system safeguards.
+6. Non-trivial logic must leave at least one runnable check behind.
+7. Decisions with long-term impact and deliberate simplification ceilings must be documented.
+8. User-facing behavior must remain traceable to the feature specification.
 
 ## Security Expectations
 
@@ -34,7 +39,7 @@
 
 - [e.g., Architectural decisions are documented before they become standards.]
 - [e.g., Public APIs and cross-team contracts must be documented.]
-- [e.g., Known deviations must include rationale and review date.]
+- Every accepted risk or deviation records its owner, rationale, compensating control, trigger or expiry (a date or an event such as "before production"), and whether it is a release gate. "Revisit later" with no trigger is not an acceptance.
 
 ## Review Process
 
@@ -54,7 +59,7 @@ Detailed architecture enforcement rules live in `.specify/memory/architecture_co
 
 > List intentional governance-level exceptions. Architecture-specific deviations belong in `.specify/memory/architecture_constitution.md`.
 
-- [e.g., The reporting module is exempt from the current documentation standard until Q3 migration.]
+- [e.g., The reporting module is exempt from the current documentation standard. Owner: [name]. Rationale: [why]. Compensating control: [what limits the impact]. Trigger or expiry: Q3 migration. Gate: no.]
 
 ## Governance and Evolution Policy
 

@@ -1,8 +1,111 @@
 ---
-description: Apply Next.js-specific architecture conventions during architecture review.
+description: Apply Next.js-specific architecture conventions during initialization and architecture review.
 ---
 
 # Architecture Guard — Next.js Architecture Adapter
+
+## Init Interview
+
+Ask these questions sequentially after the Next.js preset is selected. Skip questions already resolved by existing constitution context.
+
+### Component Boundaries
+
+Ask:
+
+```text
+How should Server and Client Component boundaries be enforced?
+```
+
+### Server Action Delegation
+
+Ask:
+
+```text
+Should Server Actions delegate to domain or service layers?
+```
+
+### Server Action Validation
+
+Ask:
+
+```text
+How should Server Action inputs be validated?
+```
+
+### Application Organization
+
+Ask:
+
+```text
+How should application and domain logic be organized outside pages, layouts, Route Handlers, and Server Actions?
+
+- Feature-oriented modules
+- Services or use-case functions
+- Domain modules
+- Colocated logic for simple features
+- Hybrid based on complexity
+```
+
+### Data Access Boundary
+
+Ask:
+
+```text
+Where may database and external API access occur?
+
+- Server Components and server-only modules
+- Server Actions or Route Handlers delegating to services
+- Dedicated repositories or data-access modules
+- Hybrid with an explicit server-only boundary
+```
+
+### Dependency Wiring
+
+Ask:
+
+```text
+How should server-side dependencies be wired?
+
+- Explicit function parameters
+- Module factories
+- A project-adopted DI container
+- Direct imports for stateless infrastructure
+- No enforced convention
+```
+
+Do not introduce a DI container solely because other backend frameworks use one.
+
+### Background Infrastructure
+
+Ask:
+
+```text
+Which operations require a queue, workflow service, scheduled job, or external worker instead of a request-bound Server Action or Route Handler?
+```
+
+
+### Code Style & Tooling
+
+Ask:
+
+```text
+Which framework-specific lint/style conventions apply to this project, if any?
+
+Examples:
+- ESLint strictness, Prettier formatting
+- Forbidden hooks patterns
+```
+
+## Senior Engineering Lens
+
+Apply the framework mapping with senior judgment:
+
+- Treat directory names, layer counts, file length, and pattern names as signals, not proof. Confirm a concrete correctness, security, ownership, change-coupling, or operability cost before reporting a violation.
+- Start from the Constitution and patterns already working in the repository. Do not introduce a layer, library, DTO, store, repository, or service solely because this preset lists it.
+- Distinguish correctness requirements from maintainability advice. Security, trust-boundary validation, data integrity, and contract breaches may block; preference-level structure remains advisory.
+- For each finding, teach the reasoning: show evidence, name the violated boundary or principle, explain the likely failure mode, propose the smallest correction, and state how to verify it.
+- Evaluate tradeoffs that matter for the change, such as transaction scope, retries and idempotency, latency, state ownership, failure isolation, concurrency, and migration risk. Do not manufacture irrelevant categories.
+- Apply the shared Ponytail Core decision ladder and safety floor. Prefer native framework features and installed dependencies before proposing custom infrastructure.
 
 Use the core architecture review rules first. This adapter refines generic architecture concepts with **Next.js (App Router)** conventions. It specifically focuses on the React Server Component (RSC) boundary, Server Action orchestration, and data fetching isolation.
 
@@ -85,14 +188,14 @@ Detect when:
 ### Server Action Responsibility
 
 Detect when:
-- Server Actions contain massive business workflows (they should delegate to a Service layer).
+- Server Actions own reused business decisions, transactions, or multi-step workflows that deserve an existing application or domain boundary; do not create a Service solely to shorten an otherwise cohesive action.
 - Server Actions are used for "data fetching" instead of RSCs (Server Actions are for mutations).
 - Server Actions lack proper error handling, leaking raw server errors to the client.
 
 ### Data Fetching Isolation [Focus: db]
 
 Detect when:
-- Components (RSC or Client) import database clients (Prisma/Drizzle) directly instead of using a Data Access Layer (DAL).
+- Client Components import database clients, or repeated/security-sensitive RSC queries lack a clear ownership boundary. A simple colocated server-only read is acceptable when it is not duplicated and does not leak data.
 - Database queries are duplicated across multiple `page.tsx` files instead of being in a shared `lib/data/` file.
 - `unstable_cache` is used without clear tags, making revalidation difficult.
 

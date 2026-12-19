@@ -40,7 +40,7 @@ export ASCIIDOCOLLAB_COLLAB_PORT="$COLLAB_PORT"
 export ASCIIDOCOLLAB_COLLAB_API_INTERNAL_URL="http://127.0.0.1:${ASCIIDOCOLLAB_COLLAB_INTERNAL_PORT}"
 export ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_PORT="${E2E_COLLAB_EDIT_PORT:-4103}"
 export ASCIIDOCOLLAB_COLLAB_EDIT_URL="http://127.0.0.1:${ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_PORT}"
-export ASCIIDOCOLLAB_STORAGE_PATH="${ASCIIDOCOLLAB_STORAGE_PATH:-$ROOT/.e2e-storage}"
+export ASCIIDOCOLLAB_STORAGE_PATH="${ASCIIDOCOLLAB_STORAGE_PATH:-$ROOT/.local/e2e/storage}"
 export ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS=""
 # Match scripts/ci/e2e-local.sh: the per-user connect rate limit (default 120/min) throttles the
 # suite's shared account and leaves the editor empty. See the comment there.
@@ -81,7 +81,7 @@ export ASCIIDOCOLLAB_PROJECT_CLONE_RATE_LIMIT_MAX=10000
 # so without this the administrator-folder flow could never be exercised. The scan cache is dropped
 # from 30s to 1s so `pdf-extensions.spec.ts` can add a directory and see the catalogue pick it up
 # within one test rather than stalling a suite for half a minute per assertion.
-export ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH="${ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH:-$ROOT/.e2e-pdf-extensions}"
+export ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH="${ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH:-$ROOT/.local/e2e/pdf-extensions}"
 export ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SCAN_CACHE_TTL=1000
 # Start from an empty folder: a leftover extension from a previous run would make the catalogue
 # assertions depend on run history.

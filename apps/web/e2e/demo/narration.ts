@@ -21,7 +21,7 @@ import { resetEditorPreferences } from '../helpers/editor-preferences';
  */
 
 /** Where raw videos and their per-feature manifests land; `build-demo-page.mjs` reads from here. */
-export const DEMO_ROOT = path.resolve(__dirname, '../../../../.demo/git-sync');
+export const DEMO_ROOT = path.resolve(__dirname, '../../../../.local/demo/git-sync');
 const RAW_DIR = path.join(DEMO_ROOT, 'raw');
 const VIEWPORT = { width: 1440, height: 900 };
 

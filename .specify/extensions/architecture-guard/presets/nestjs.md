@@ -1,8 +1,112 @@
 ---
-description: Apply NestJS-specific architecture conventions during architecture review.
+description: Apply NestJS-specific architecture conventions during initialization and architecture review.
 ---
 
 # Architecture Guard — NestJS Architecture Adapter
+
+## Init Interview
+
+Ask these questions sequentially after the NestJS preset is selected. Skip questions already resolved by existing constitution context.
+
+### Module Boundaries
+
+Ask:
+
+```text
+How strict should module boundaries be?
+```
+
+### Inter-Module Communication
+
+Ask:
+
+```text
+Should services communicate directly or through contracts/events?
+```
+
+### Validation Scope
+
+Ask:
+
+```text
+Should validation be global or scoped per controller/module?
+```
+
+### Application Pattern
+
+Ask:
+
+```text
+Which application pattern should NestJS modules follow?
+
+- Conventional Controller → Service → Repository
+- Use-case providers grouped by feature
+- CQRS commands, queries, and events
+- Hybrid based on module complexity
+- No enforced convention
+```
+
+### Dependency Injection
+
+Ask:
+
+```text
+How should provider dependencies and external integrations be represented?
+
+- Concrete providers with constructor injection
+- Interface-style injection tokens
+- Abstract classes as tokens
+- Dynamic modules for configurable infrastructure
+- Existing project convention
+```
+
+### Persistence Boundary
+
+Ask:
+
+```text
+How should database clients and repositories be owned by modules?
+
+- ORM client directly in feature services
+- Feature-owned repository providers
+- Shared infrastructure module with explicit exports
+- CQRS persistence adapters
+```
+
+### Async Infrastructure
+
+Ask:
+
+```text
+Which workflows should use queues, events, schedulers, or NestJS microservice transports?
+```
+
+
+### API Conventions & Tooling
+
+Ask:
+
+```text
+Which framework-specific API conventions or tooling rules apply to this project, if any?
+
+Ask only about conventions actually used by the project.
+
+Examples:
+- response or decorator patterns
+- status code mapping conventions
+- framework-specific linting strictness
+```
+
+## Senior Engineering Lens
+
+Apply the framework mapping with senior judgment:
+
+- Treat directory names, layer counts, file length, and pattern names as signals, not proof. Confirm a concrete correctness, security, ownership, change-coupling, or operability cost before reporting a violation.
+- Start from the Constitution and patterns already working in the repository. Do not introduce a layer, library, DTO, store, repository, or service solely because this preset lists it.
+- Distinguish correctness requirements from maintainability advice. Security, trust-boundary validation, data integrity, and contract breaches may block; preference-level structure remains advisory.
+- For each finding, teach the reasoning: show evidence, name the violated boundary or principle, explain the likely failure mode, propose the smallest correction, and state how to verify it.
+- Evaluate tradeoffs that matter for the change, such as transaction scope, retries and idempotency, latency, state ownership, failure isolation, concurrency, and migration risk. Do not manufacture irrelevant categories.
+- Apply the shared Ponytail Core decision ladder and safety floor. Prefer native framework features and installed dependencies before proposing custom infrastructure.
 
 Use the core architecture review rules first. This adapter refines generic architecture concepts with **NestJS** conventions. It specifically focuses on Module-based encapsulation, Dependency Injection (DI) discipline, and the clear separation of Controllers, Providers, and Middlewares.
 
@@ -99,8 +203,14 @@ Detect when:
 
 Detect when:
 - `@Body()` is typed as `any`, `Record<string, any>`, or a raw interface (Interfaces are removed at runtime, making `ValidationPipe` ineffective).
-- DTO classes lack `class-validator` decorators (e.g., `@IsString()`, `@IsEmail()`).
-- The API returns raw Database Entities instead of specialized Response DTOs.
+- Runtime validation is missing at an external boundary. Use the project's configured ValidationPipe and validation library; do not add class-validator solely because this preset mentions it.
+- The API exposes persistence-only or sensitive fields, or lacks a stable response contract. Reuse an existing response DTO or explicit mapping when needed.
+
+### Query Discipline [Focus: db]
+
+Detect when:
+- Relations are fetched per item inside a loop (N+1) instead of joined or included (TypeORM `relations` or `leftJoinAndSelect`, Prisma `include` or `select`).
+- List queries have no `take` or limit.
 
 ### Exception Handling Boundary
 

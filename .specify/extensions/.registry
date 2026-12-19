@@ -2,13 +2,23 @@
   "schema_version": "1.0",
   "extensions": {
     "git": {
-      "version": "1.0.0",
-      "source": "local",
-      "manifest_hash": "sha256:9731aa8143a72fbebfdb440f155038ab42642517c2b2bdbbf67c8fdbe076ed79",
+      "version": "1.0.11",
+      "source": {
+        "kind": "catalog",
+        "catalog": "approved"
+      },
+      "manifest_hash": "sha256:0595da122cd95c9947ad2f35adc02e7d26b0871f4af4f672441b7ccc6742b092",
       "enabled": true,
       "priority": 10,
       "registered_commands": {
         "claude": [
+          "speckit.git.feature",
+          "speckit.git.validate",
+          "speckit.git.remote",
+          "speckit.git.initialize",
+          "speckit.git.commit"
+        ],
+        "opencode": [
           "speckit.git.feature",
           "speckit.git.validate",
           "speckit.git.remote",
@@ -19,40 +29,90 @@
       "registered_skills": [],
       "installed_at": "2026-05-26T19:37:38.277104+00:00"
     },
-    "architecture-guard": {
-      "version": "1.8.13",
+    "github": {
+      "version": "1.0.9",
       "source": "local",
-      "manifest_hash": "sha256:8c84d9e8189a9131b41a2d6684cfdbaaf1f0a6ec1c8198555a419fd8e06280c1",
+      "manifest_hash": "sha256:75345280073b7f45833733cb1352f49dd7e574960b9da1029bde0f415ef4de3c",
       "enabled": true,
       "priority": 10,
       "registered_commands": {
         "claude": [
-          "speckit.architecture-guard.governed-plan",
-          "speckit.architecture-guard.governed-tasks",
-          "speckit.architecture-guard.governed-implement",
-          "speckit.architecture-guard.architecture-workflow",
-          "speckit.architecture-guard.architecture-review",
-          "speckit.architecture-guard.violation-detection",
-          "speckit.architecture-guard.refactor-generator",
-          "speckit.architecture-guard.architecture-apply",
-          "speckit.architecture-guard.init",
-          "speckit.architecture-guard.architecture-verify"
+          "speckit.github.taskstoissues"
         ],
         "opencode": [
-          "speckit.architecture-guard.governed-plan",
-          "speckit.architecture-guard.governed-tasks",
-          "speckit.architecture-guard.governed-implement",
-          "speckit.architecture-guard.architecture-workflow",
-          "speckit.architecture-guard.architecture-review",
-          "speckit.architecture-guard.violation-detection",
-          "speckit.architecture-guard.refactor-generator",
-          "speckit.architecture-guard.architecture-apply",
-          "speckit.architecture-guard.init",
-          "speckit.architecture-guard.architecture-verify"
+          "speckit.github.taskstoissues"
         ]
       },
       "registered_skills": [],
-      "installed_at": "2026-05-30T16:46:58.150824+00:00"
+      "installed_at": "2026-12-17T19:49:58.482559+00:00"
+    },
+    "agent-context": {
+      "version": "1.0.3",
+      "source": "local",
+      "manifest_hash": "sha256:790fe14ee139490b46d25ebdc37964b9e620e88c65d92ba21e6bdf5274ea7a81",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {
+        "claude": [
+          "speckit.agent-context.update"
+        ],
+        "opencode": [
+          "speckit.agent-context.update"
+        ]
+      },
+      "registered_skills": [],
+      "installed_at": "2026-12-17T19:49:58.823454+00:00"
+    },
+    "architecture-guard": {
+      "version": "3.15.1",
+      "source": "local",
+      "manifest_hash": "sha256:eadfa665c297933e28a323434f1cddf0717bf6c54c9261068e209e3ccadeac9d",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {
+        "claude": [
+          "speckit.architecture-guard.ag-governed-discover",
+          "speckit.architecture-guard.ag-governed-spec",
+          "speckit.architecture-guard.ag-governed-delivery",
+          "speckit.architecture-guard.ag-governed-delivery-team",
+          "speckit.architecture-guard.ag-governed-archive",
+          "speckit.architecture-guard.ag-governed-plan",
+          "speckit.architecture-guard.ag-governed-tasks",
+          "speckit.architecture-guard.ag-governed-implement",
+          "speckit.architecture-guard.ag-workflow",
+          "speckit.architecture-guard.ag-review-artifacts",
+          "speckit.architecture-guard.ag-review-implementation",
+          "speckit.architecture-guard.ag-violation-detection",
+          "speckit.architecture-guard.ag-refactor-generator",
+          "speckit.architecture-guard.ag-apply",
+          "speckit.architecture-guard.ag-init",
+          "speckit.architecture-guard.ag-init-brownfield",
+          "speckit.architecture-guard.ag-consolidate-specs",
+          "speckit.architecture-guard.ag-verify"
+        ],
+        "opencode": [
+          "speckit.architecture-guard.ag-governed-discover",
+          "speckit.architecture-guard.ag-governed-spec",
+          "speckit.architecture-guard.ag-governed-delivery",
+          "speckit.architecture-guard.ag-governed-delivery-team",
+          "speckit.architecture-guard.ag-governed-archive",
+          "speckit.architecture-guard.ag-governed-plan",
+          "speckit.architecture-guard.ag-governed-tasks",
+          "speckit.architecture-guard.ag-governed-implement",
+          "speckit.architecture-guard.ag-workflow",
+          "speckit.architecture-guard.ag-review-artifacts",
+          "speckit.architecture-guard.ag-review-implementation",
+          "speckit.architecture-guard.ag-violation-detection",
+          "speckit.architecture-guard.ag-refactor-generator",
+          "speckit.architecture-guard.ag-apply",
+          "speckit.architecture-guard.ag-init",
+          "speckit.architecture-guard.ag-init-brownfield",
+          "speckit.architecture-guard.ag-consolidate-specs",
+          "speckit.architecture-guard.ag-verify"
+        ]
+      },
+      "registered_skills": [],
+      "installed_at": "2026-12-17T19:50:11.803092+00:00"
     }
   }
 }

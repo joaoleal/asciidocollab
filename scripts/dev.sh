@@ -18,38 +18,43 @@ source "$ROOT/scripts/lib/term.sh"
 source "$ROOT/scripts/lib/proc.sh"
 term_save
 
-# ─── Prerequisites ────────────────────────────────────────────────────────────
-check_cmd() { command -v "$1" &>/dev/null || die "Required command not found: $1. See README for install instructions."; }
-check_cmd node
-check_cmd pnpm
-check_cmd docker
+# ─── Requirements ─────────────────────────────────────────────────────────────
+# What a machine needs before this script can bring the app up; it installs and builds the rest,
+# including the PDF engine (built in Docker, so no Ruby is needed). The versions come from
+# package.json: `engines.node` and the major of `packageManager`.
+missing=()
+for cmd in docker node pnpm git; do command -v "$cmd" &>/dev/null || missing+=("$cmd"); done
+if (( ${#missing[@]} )); then
+  die "Missing: ${missing[*]}. Install Docker (https://docs.docker.com/get-docker/), Node.js 24+ \
+(https://nodejs.org), pnpm 11+ (\`corepack enable pnpm\` or https://pnpm.io/installation) and git, then re-run."
+fi
 
-node -e "process.exit(parseInt(process.versions.node) < 24 ? 1 : 0)" 2>/dev/null \
-  || die "Node.js 24+ is required. Found: $(node --version)"
+read -r NODE_MIN PNPM_MIN < <(node -p '
+  const p = require(process.argv[1]);
+  `${p.engines.node.match(/\d+/)[0]} ${p.packageManager.match(/@(\d+)/)[1]}`' "$ROOT/package.json")
+(( "$(node -p 'process.versions.node.split(".")[0]')" >= NODE_MIN )) \
+  || die "Node.js $NODE_MIN+ is required; found $(node --version)."
+(( "$(pnpm --version | cut -d. -f1)" >= PNPM_MIN )) \
+  || die "pnpm $PNPM_MIN+ is required; found $(pnpm --version). Run: corepack enable pnpm"
+docker compose version &>/dev/null \
+  || die "Docker Compose v2 (\`docker compose\`) is required: install the Compose plugin."
+docker info &>/dev/null \
+  || die "Docker is installed but its daemon is not reachable: start Docker, or give your user access to it."
+command -v git-lfs &>/dev/null \
+  || warn "git-lfs not found: git sync works, but repositories that use Git LFS will fail."
+
+# node_modules, the builds and the PDF engine's build cache take about 10 GB on first run.
+free_gb=$(( $(df -Pk "$ROOT" | awk 'NR == 2 { print $4 }') / 1024 / 1024 ))
+(( free_gb >= 10 )) || warn "Only ${free_gb} GB free on the disk holding $ROOT; the first run needs about 10 GB."
 
 # ─── Env file ─────────────────────────────────────────────────────────────────
+# Created from .env.example on first run. Any secret it lacks is generated and kept for later runs:
+# the git credential key in particular must outlive this run, or every saved token is lost.
 ENV_FILE="$ROOT/.env.local"
-
-if [[ ! -f "$ENV_FILE" ]]; then
-  info "Creating .env.local from .env.example …"
-  cp "$ROOT/.env.example" "$ENV_FILE"
-
-  # Auto-generate secrets so the app starts without manual intervention
-  SESSION_SECRET=$(openssl rand -base64 32)
-  ENCRYPTION_KEY=$(openssl rand -base64 32)
-
-  if [[ "$OSTYPE" == "darwin"* ]]; then
-    sed -i '' "s|ASCIIDOCOLLAB_AUTH_SESSION_SECRET=CHANGE_ME|ASCIIDOCOLLAB_AUTH_SESSION_SECRET=${SESSION_SECRET}|" "$ENV_FILE"
-    sed -i '' "s|ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY=CHANGE_ME|ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY=${ENCRYPTION_KEY}|" "$ENV_FILE"
-  else
-    sed -i "s|ASCIIDOCOLLAB_AUTH_SESSION_SECRET=CHANGE_ME|ASCIIDOCOLLAB_AUTH_SESSION_SECRET=${SESSION_SECRET}|" "$ENV_FILE"
-    sed -i "s|ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY=CHANGE_ME|ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY=${ENCRYPTION_KEY}|" "$ENV_FILE"
-  fi
-
-  success ".env.local created with auto-generated secrets."
-else
-  info "Using existing .env.local"
-fi
+[[ -f "$ENV_FILE" ]] && info "Using existing .env.local" || info "Creating .env.local from .env.example …"
+generated_secrets="$(node "$ROOT/scripts/lib/dev-env.mjs" "$ROOT/.env.example" "$ENV_FILE")" \
+  || die "Could not write $ENV_FILE."
+for secret in $generated_secrets; do success "Generated $secret in .env.local."; done
 
 # Source env file
 set -a; source "$ENV_FILE"; set +a
@@ -68,13 +73,13 @@ set -a; source "$ENV_FILE"; set +a
 # default would resolve to two DIFFERENT directories. Pin a single ABSOLUTE root
 # here so both processes share it regardless of CWD. (Respects an explicit
 # override from .env.local if the operator set one.)
-export ASCIIDOCOLLAB_STORAGE_PATH="${ASCIIDOCOLLAB_STORAGE_PATH:-$ROOT/.dev-storage}"
+export ASCIIDOCOLLAB_STORAGE_PATH="${ASCIIDOCOLLAB_STORAGE_PATH:-$ROOT/.local/dev/storage}"
 info "Shared file storage: $ASCIIDOCOLLAB_STORAGE_PATH"
 
 # The git worker's conflict/undo store defaults to a CWD-relative path too, and it
 # MUST be a sibling of the project working trees, never inside one: a pull or switch
 # would stage it as project content, and an import would delete it.
-export ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT="${ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT:-$ROOT/.dev-storage-git-conflicts}"
+export ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT="${ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT:-$ROOT/.local/dev/git-conflicts}"
 
 # Local git remote (scripts/dev-git-remote.mjs) so git sync works without a provider
 # account: http://127.0.0.1:4020/<name>.git, token below, `handbook.git` pre-seeded.
@@ -88,24 +93,33 @@ export ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS="${ASCIIDOCOLLAB_GIT_DEV_LOOP
 
 # The folder an administrator drops PDF extensions into; pdf-extensions.spec.ts writes there. The
 # production default (/data/pdf-extensions) is a bind mount. Looked at again every second, not every 30.
-export ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH="${ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH:-$ROOT/.dev-pdf-extensions}"
+export ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH="${ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH:-$ROOT/.local/dev/pdf-extensions}"
 export ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SCAN_CACHE_TTL="${ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SCAN_CACHE_TTL:-1000}"
-
-# The API encrypts stored git tokens with this key and the git worker decrypts them
-# with it, so both must see the same value — and it must outlive this run, or every
-# saved token becomes undecryptable. A .env.local created before git sync existed
-# has none: generate one and append it, rather than a fresh one per run.
-if [[ -z "${ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY:-}" ]]; then
-  ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY=$(openssl rand -base64 32)
-  printf '\n# Git credential encryption key (generated by scripts/dev.sh)\nASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY=%s\n' \
-    "$ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY" >> "$ENV_FILE"
-  export ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY
-  success "Generated a git credential encryption key in .env.local."
-fi
 
 # The browser connects to the collaboration WebSocket directly. Pin it so a
 # .env.local generated before the collaboration feature existed still works.
 export NEXT_PUBLIC_COLLAB_URL="${NEXT_PUBLIC_COLLAB_URL:-ws://localhost:${ASCIIDOCOLLAB_COLLAB_PORT:-4002}}"
+
+# ─── Ports ────────────────────────────────────────────────────────────────────
+# Each server binds a fixed port; one already taken would only surface as a crash halfway through
+# startup. The database and mail ports count only when this stack's containers are not the ones
+# holding them.
+port_in_use() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+PORTS=(
+  "web:3000"
+  "API:${ASCIIDOCOLLAB_API_PORT:-4000}"
+  "API internal:${ASCIIDOCOLLAB_COLLAB_INTERNAL_PORT:-4001}"
+  "collab:${ASCIIDOCOLLAB_COLLAB_PORT:-4002}"
+  "collab edits:${ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_PORT:-4003}"
+  "git worker:${ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_PORT:-4010}"
+  "git remote:${ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT}"
+)
+if [[ -z "$(docker compose -f "$ROOT/docker/docker-compose.dev.yml" ps --quiet --status running)" ]]; then
+  PORTS+=("PostgreSQL:5432" "Mailpit SMTP:1025" "Mailpit UI:8025")
+fi
+taken=()
+for entry in "${PORTS[@]}"; do port_in_use "${entry##*:}" && taken+=("${entry%:*} (${entry##*:})"); done
+(( ${#taken[@]} == 0 )) || die "Ports already in use: ${taken[*]}. Stop whatever holds them (another dev.sh?) and re-run."
 
 # ─── Docker services ──────────────────────────────────────────────────────────
 # --wait blocks until all services with healthchecks report healthy.
@@ -138,6 +152,19 @@ pnpm install --frozen-lockfile
 # lifecycle hook of `build`, so skipping `build` means invoking it explicitly.
 info "Building packages …"
 pnpm -r --filter '!@asciidocollab/web' build
+
+# ─── PDF engine ───────────────────────────────────────────────────────────────
+# PDF export runs Asciidoctor-PDF compiled to WebAssembly. The engine is a build output, not a
+# download: built in a Ruby container when missing or when the files it is built from changed. The
+# first build takes 15–25 minutes; later ones reuse a Docker volume of build caches.
+source "$ROOT/scripts/lib/wasm-engine.sh"
+if wasm_engine_is_current; then
+  info "PDF engine is up to date."
+else
+  info "Building the PDF engine in Docker (first build: 15–25 minutes) …"
+  wasm_engine_build_in_docker || die "Building the PDF engine failed — see the output above."
+  success "PDF engine built."
+fi
 
 info "Preparing web app assets …"
 pnpm --filter @asciidocollab/web run prebuild
@@ -216,7 +243,8 @@ API_PID=$!
 # startup storage-consistency check (and per-connection auth) against the API's
 # internal port; starting it before the API is listening makes that check fail.
 info "Waiting for the API (:$API_PORT public, :$INTERNAL_PORT internal) …"
-until curl -sf "http://localhost:${API_PORT}/health" &>/dev/null; do
+until node -e 'fetch(process.argv[1]).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))' \
+  "http://localhost:${API_PORT}/health"; do
   kill -0 "$API_PID" 2>/dev/null || die "API exited before becoming ready — see output above."
   sleep 0.5
 done
@@ -233,10 +261,7 @@ COLLAB_PID=$!
 
 # The git worker is the only process that runs git. It shares the storage root,
 # database and credential key exported above, and listens on loopback (:4010) for
-# the API's synchronous git calls. It needs `git` on PATH (and `git-lfs` for
-# repositories that track large files).
-command -v git-lfs &>/dev/null \
-  || warn "git-lfs not found — git sync works, but repositories using Git LFS will fail."
+# the API's synchronous git calls.
 info "Starting local git remote …"
 node "$ROOT/scripts/dev-git-remote.mjs" &
 GIT_REMOTE_PID=$!

@@ -1,8 +1,212 @@
 ---
-description: Apply Laravel-specific architecture conventions during architecture review.
+description: Apply Laravel-specific architecture conventions during initialization and architecture review.
 ---
 
 # Architecture Guard — Laravel Adapter
+
+## Init Interview
+
+Ask these questions sequentially after the Laravel preset is selected. Skip questions that are irrelevant to the application style or already answered by existing constitution context.
+
+### Application Style
+
+Ask:
+
+```text
+What application style are you using?
+
+- REST API
+- Inertia
+- Livewire
+- API + SPA
+```
+
+### Business Logic Placement
+
+Ask:
+
+```text
+Where should business logic live?
+
+- Services
+- Actions
+- Domain layer
+- Models
+- Hybrid
+```
+
+### Validation Strategy
+
+Ask:
+
+```text
+How should validation be handled?
+
+- Form Requests
+- DTO validation
+- Inline validation
+```
+
+### Use-Case Invocation Style
+
+Ask:
+
+```text
+How should single-purpose application operations be implemented?
+
+- Invokable Action classes (`__invoke`)
+- Named methods on Action classes
+- Multi-method Service classes
+- No enforced convention
+```
+
+Treat this as the use-case invocation style. Do not infer that every controller must be a single-action controller.
+
+### DTO Strategy
+
+Ask:
+
+```text
+How should DTOs be implemented?
+
+- spatie/laravel-data
+- Custom immutable PHP DTOs
+- Form Requests and API Resources only
+- No enforced DTO convention
+```
+
+Record the selected implementation, but do not install a package during init.
+
+### Authorization Strategy
+
+Ask:
+
+```text
+How should roles and permissions be implemented?
+
+- spatie/laravel-permission, with Gates or Policies for resource-level authorization where needed
+- Native Laravel Gates and Policies
+- Custom authorization implementation
+- Authentication only / authorization not currently required
+```
+
+Do not treat role and permission assignment as a replacement for resource-level authorization.
+
+### Inertia Contract Strategy
+
+If the application style is Inertia, ask:
+
+```text
+How should PHP → frontend contracts be protected?
+
+- DTOs
+- API Resources
+- TypeScript interfaces
+- Explicit field mapping
+```
+
+### Application Architecture
+
+Ask:
+
+```text
+How should the Laravel application be organized?
+
+- Standard Laravel MVC with thin controllers
+- MVC with Actions or Services for use cases
+- Domain-oriented or modular architecture
+- Hybrid based on feature complexity
+- No enforced convention
+```
+
+### Dependency Resolution
+
+Ask:
+
+```text
+How should application dependencies be resolved?
+
+- Constructor injection through Laravel's service container
+- Contracts bound to implementations in service providers
+- Facades for framework infrastructure and injection for application services
+- Existing project convention
+- No enforced convention
+```
+
+Do not require interfaces for every class. Bind contracts where substitution, boundary ownership, or testing requires them.
+
+### Persistence and Transactions
+
+Ask:
+
+```text
+How should persistence and transaction boundaries be handled?
+
+- Direct Eloquent in Actions or Services
+- Repository contracts
+- Query objects or scoped Eloquent queries
+- Hybrid based on query complexity
+
+Where should multi-write transactions be coordinated?
+```
+
+### Async Infrastructure
+
+Ask:
+
+```text
+Which work must use Jobs, events, listeners, or scheduled commands instead of blocking an HTTP request?
+```
+
+## Naming Standards
+
+If the user selects Standard/General naming conventions during initialization, apply these Laravel-native defaults:
+
+**Backend (PHP)**:
+- **Classes** (Controllers, Models, Services, Actions, Jobs, Events): `PascalCase`
+- **Properties and Variables**: `camelCase`
+- **Methods**: `camelCase`
+- **Database Tables**: `snake_case` (plural)
+- **Database Columns**: `snake_case`
+- **File Names**: `PascalCase.php` (matching the class name)
+
+**Frontend (React / Vue via Inertia)**:
+- **Directories**: `kebab-case`
+- **Components & Pages**: 
+  - **React (Laravel 12+ / shadcn/ui)**: `kebab-case.tsx`
+  - **React (Legacy / Pre-Laravel 12)**: `PascalCase.tsx`
+  - **Vue**: `PascalCase.vue` or `kebab-case.vue` (Vue officially accepts both, but they must be consistent. Default to PascalCase for editor support)
+- **Hooks / Composables**: `camelCase` (e.g., `useAuth.ts`)
+- **Types / Interfaces**: `PascalCase` (e.g., `UserData`)
+- **Utility / Lib Files**: `kebab-case.ts` or `camelCase.ts`
+- **Props and State**: `camelCase`
+
+
+### API Conventions & Tooling
+
+Ask:
+
+```text
+Which framework-specific API conventions or tooling rules apply to this project, if any?
+
+Ask only about conventions actually used by the project.
+
+Examples:
+- response or decorator patterns
+- status code mapping conventions
+- framework-specific linting strictness
+```
+
+## Senior Engineering Lens
+
+Apply the framework mapping with senior judgment:
+
+- Treat directory names, layer counts, file length, and pattern names as signals, not proof. Confirm a concrete correctness, security, ownership, change-coupling, or operability cost before reporting a violation.
+- Start from the Constitution and patterns already working in the repository. Do not introduce a layer, library, DTO, store, repository, or service solely because this preset lists it.
+- Distinguish correctness requirements from maintainability advice. Security, trust-boundary validation, data integrity, and contract breaches may block; preference-level structure remains advisory.
+- For each finding, teach the reasoning: show evidence, name the violated boundary or principle, explain the likely failure mode, propose the smallest correction, and state how to verify it.
+- Evaluate tradeoffs that matter for the change, such as transaction scope, retries and idempotency, latency, state ownership, failure isolation, concurrency, and migration risk. Do not manufacture irrelevant categories.
+- Apply the shared Ponytail Core decision ladder and safety floor. Prefer native framework features and installed dependencies before proposing custom infrastructure.
 
 Use the core architecture review rules first. This adapter refines generic architecture concepts with Laravel-specific conventions.
 
@@ -41,7 +245,7 @@ When reviewing a Laravel project, map generic architecture boundaries to Laravel
 | Stable request shapes | Form Requests (`app/Http/Requests/`) |
 | Stable response shapes | API Resources (`app/Http/Resources/`) |
 | Shared interfaces | Contracts / Interfaces (`app/Contracts/` or inline) |
-| Data transfer objects | DTOs or Data classes (custom `app/Data/` or `app/DTOs/`) |
+| Data transfer objects | DTOs or Data classes (`spatie/laravel-data`, custom `app/Data/`, or `app/DTOs/`, when adopted) |
 | Event contracts | Event classes (`app/Events/`) |
 | Notification contracts | Notification classes (`app/Notifications/`) |
 | Mail contracts | Mailable classes (`app/Mail/`) |
@@ -51,6 +255,7 @@ When reviewing a Laravel project, map generic architecture boundaries to Laravel
 | Generic Concept | Laravel Equivalent |
 | --- | --- |
 | Use case coordination | Actions (`app/Actions/`) or Services (`app/Services/`) |
+| Single-purpose invocation | Invokable Actions (`__invoke`) or named Action methods, when adopted |
 | Multi-step workflows | Jobs, Pipelines, or Action chains |
 | Transaction coordination | Service or Action classes with `DB::transaction()` |
 
@@ -168,7 +373,7 @@ When the project uses Livewire, components are full-stack: a PHP class + a Blade
 
 - Components (`app/Livewire/`) should own UI state and user interactions
 - Business logic should still delegate to Actions, Services, or Jobs
-- Components should not become God components with 500+ lines of mixed business logic and rendering
+- Components should not mix unrelated UI state, business workflows, data access, and rendering responsibilities, regardless of line count
 - Each component should represent a single UI concern (form, table, modal, widget)
 
 **Detect when:**
@@ -190,8 +395,8 @@ When the project uses Livewire, components are full-stack: a PHP class + a Blade
 
 When Laravel is used as a REST API only (no Inertia, no Livewire, no Blade):
 
-- Controllers must return API Resources — never raw arrays or `->toArray()`
-- All routes should be in `routes/api.php` with Sanctum/Passport authentication
+- Controllers must return an explicit, stable response contract. Use existing API Resources when adopted; a small deliberate array is acceptable when it does not leak internal fields or duplicate mapping.
+- Keep API routes in the repository's established API routing boundary and apply the project's existing authentication mechanism where the endpoint requires authentication
 - No `view()` calls should exist in API controllers
 - Response shapes must be consistent and versioned
 
@@ -221,7 +426,7 @@ Detect when a controller:
 
 Detect when:
 
-- Controllers use inline `$request->validate()` with more than 3 rules
+- Inline validation is reused, contains authorization or domain decisions, or has become difficult to understand and test in the controller
 - The same validation rules are duplicated across controllers
 - Validation logic contains business rules (e.g., checking uniqueness across related tables with complex conditions)
 - API and web controllers validate the same entity differently without documented reason
@@ -251,7 +456,8 @@ Detect when:
 - Models directly call external services (HTTP, queue, mail) inside lifecycle hooks
 - Models use `boot()` or observers for business workflows that should be in Actions/Services
 - Queryable business logic lives outside scopes (e.g., complex `where` chains repeated in controllers)
-- Models grow beyond ~300 lines without using traits, scopes, or value objects to decompose
+- Relations are lazy-loaded inside loops or Resources (N+1) instead of eager-loaded with `with()` or `load()`
+- Models accumulate unrelated reasons to change; decompose only along an evidenced domain, query, casting, or lifecycle boundary
 
 **Acceptable in models:**
 - Relationships (`hasMany`, `belongsTo`, etc.)
@@ -285,6 +491,52 @@ If the Constitution uses Actions (single-purpose classes):
 If the Constitution does NOT use Actions:
 
 - Do not flag Service classes that contain multi-method workflows
+
+### Action Invocation Style (When Adopted)
+
+If the Constitution selects invokable Actions:
+
+- Detect single-purpose Actions that expose unrelated public operation methods instead of the selected `__invoke()` entry point
+- Detect controllers that bypass the selected Action and duplicate its use-case orchestration
+- Do not require controllers themselves to be invokable unless the Constitution separately requires single-action controllers
+
+If the Constitution selects named Action methods, Services, or no enforced convention:
+
+- Do not flag an Action solely because it does not implement `__invoke()`
+
+### DTO Strategy (When Adopted)
+
+If the Constitution selects `spatie/laravel-data`:
+
+- Recognize Data classes as the selected DTO implementation for request, response, and boundary mapping
+- Detect equivalent boundary shapes that bypass the selected Data classes and create inconsistent or duplicated mapping
+- Reuse the package's validation and transformation capabilities when the Constitution assigns those responsibilities to Data classes
+
+If the Constitution selects custom immutable DTOs:
+
+- Recognize the documented custom DTO location and construction pattern
+- Detect mutable or ad hoc array contracts only when they conflict with that documented strategy
+
+If the Constitution selects Form Requests and API Resources only, or no enforced DTO convention:
+
+- Do not require `spatie/laravel-data` or custom DTO classes
+- Do not report the absence of a dedicated DTO package as a violation
+
+### Authorization Strategy (When Adopted) [Focus: security]
+
+If the Constitution selects `spatie/laravel-permission`:
+
+- Recognize package roles and permissions as the selected assignment and coarse-grained access-control mechanism
+- Use Gates or Policies for resource-level decisions when ownership, tenant boundaries, record state, or other contextual rules require them
+- Detect duplicated string-based role or permission checks that bypass the selected centralized mechanism
+- Do not assume a role or permission check alone proves authorization for a specific resource
+
+If the Constitution selects native Gates and Policies:
+
+- Detect authorization decisions duplicated in controllers, Actions, middleware, or views instead of the selected Gate or Policy
+- Do not require `spatie/laravel-permission`
+
+If the Constitution selects a custom implementation, review against its documented boundary and source of truth. If authorization is not currently required, do not invent permission requirements; still report concrete public-entrypoint or trust-boundary security risks through Security Review.
 
 ### Middleware Should Not Contain Business Logic
 
@@ -624,6 +876,28 @@ public function share(Request $request): array
 
 ---
 
+## Runtime & Operational Invariants
+
+Apply these Laravel-native runtime and operational checks alongside the core `correctness_review`, `change_checks`, and `performance_review` contracts:
+
+### Queue & Worker Lifecycle Invariants [Focus: async]
+- **Timeout Failure Hook & Bounded Failure Strategy**: Any `ShouldQueue` job that transitions a durable record into a non-terminal state (such as `processing`) MUST define `public function failed(?Throwable $exception = null): void`, **and** configure both a finite attempt limit or retry deadline (such as finite `$tries` or `retryUntil()`) so ordinary exceptions cannot retry indefinitely under `--tries=0` **and** timeout-failure handling (such as `$failOnTimeout = true` alongside bounded retries) so timeouts trigger `failed()` rather than looping. Because forced worker termination (`SIGKILL` / OOM) can still bypass `failed()`, long-running jobs should pair this with stale-job recovery or watchdog expiration rather than relying on `failed()` alone.
+- **Atomic Terminal-State Idempotency**: Inside `failed()`, guard against overwriting an already-completed terminal state atomically—using a conditional update (e.g., `Model::whereKey($id)->where('status', '!=', STATUS_COMPLETED)->update(['status' => STATUS_FAILED])`) or a row-level lock (`lockForUpdate()` inside a transaction)—rather than a non-atomic `fresh()` read followed by a separate write.
+- **Post-Commit Dispatch**: Any job or queued listener dispatched from an Eloquent model hook (`created`, `updated`, observers) or inside `DB::transaction()` MUST chain `->afterCommit()` (or set `$afterCommit = true`) so workers never read uncommitted or stale database state.
+
+### File, Stream & Storage Invariants [Focus: general]
+- **Streamed Uploads**: Never pass `file_get_contents($temporaryPath)` of a generated export or large temporary file to `Storage::put()`. Open a binary read stream (`fopen($temporaryPath, 'rb')`), pass the resource to `Storage::put()`, and close it in a `finally` block.
+- **POSIX `tempnam()` Contract**: Use the path returned by `tempnam()` directly after checking for `false`; never append an extension via string concatenation (which leaves an orphaned empty file and points at an uncreated path).
+- **Failure-Path Cleanup**: Close file handles and spreadsheet writers (`$writer->close()`, `fclose($stream)`) on both success and exception paths before unlinking temporary files.
+
+### Spreadsheet & Tabular Export Invariants [Focus: security]
+- **Formula Injection Defense (CWE-1236)**: Dynamic user-controlled values written to **CSV** exports MUST neutralize leading formula characters (`=`, `+`, `-`, `@`). Explicit literal string cell types (such as OpenSpout `StringCell`) protect **typed spreadsheet formats** (e.g., XLSX/ODS) and do not protect plain CSV outputs.
+
+### Bulk-Read & Export Authorization Symmetry [Focus: security]
+- **Read-Permission Blast Radius (CWE-863)**: Policies and controllers authorizing bulk read, aggregation, or export endpoints MUST require read permissions (`view`, `viewAny`) matching the exposed records—never write/create permissions (`create-*`) merely because the endpoint inserts an export job or metadata row.
+
+---
+
 ## Output Format
 
 When this adapter is active, the architecture review should include a **Laravel Conventions** section:
@@ -635,6 +909,9 @@ Laravel Conventions:
 - Response Shaping: [API Resources / Raw / Mixed] — [details]
 - Model Discipline: [Clean / Mixed / Fat] — [details]
 - Pattern Adoption: [Actions|Services|Repositories|Standard] — [per Constitution]
+- Action Invocation: [Invokable|Named Methods|Services|Not Enforced] — [per Constitution]
+- DTO Strategy: [Laravel Data|Custom DTOs|Requests and Resources|Not Enforced] — [details]
+- Authorization: [Laravel Permission|Gates and Policies|Custom|Not Required] — [details]
 - Boundary Compliance: [summary of boundary violations specific to Laravel]
 ```
 
@@ -647,6 +924,9 @@ This section supplements the core architecture review output. It does not replac
 - Do not flag standard Laravel conventions (Facades, helper functions, Eloquent) as violations unless the Constitution explicitly restricts them.
 - Do not require Repository pattern unless the Constitution adopts it.
 - Do not require Action pattern unless the Constitution adopts it.
+- Do not require invokable Actions unless the Constitution adopts that invocation style.
+- Do not require `spatie/laravel-data` or `spatie/laravel-permission` unless the Constitution adopts the corresponding package.
+- Treat package selection as an architecture convention, not authorization to install dependencies during init or review.
 - Do not flag simple CRUD controllers in small projects unless the Constitution requires thin controllers.
 - Do flag any pattern that conflicts with a documented Constitution rule, regardless of whether it's a Laravel convention.
 - The Constitution is always the final authority. This adapter provides Laravel context, not overrides.

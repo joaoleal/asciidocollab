@@ -9,3 +9,7 @@ asciidoctor-pdf.wasm
 /.wasm-build/
 # Local bundler config written by `bundle config` (holds a machine-absolute BUNDLE_PATH).
 /.bundle/
+
+# What the engine was built from (scripts/lib/wasm-engine.sh), and a build in progress
+asciidoctor-pdf.wasm.inputs
+asciidoctor-pdf.wasm.part

@@ -88,6 +88,7 @@ RUN set -eu; \
       if [ -d "/app/$p/dist" ]; then \
         mkdir -p "/artifacts/$p"; \
         cp -R "/app/$p/dist" "/artifacts/$p/dist"; \
+        rm -f "/artifacts/$p/dist/tsconfig.tsbuildinfo"; \
       fi; \
     done; \
     # Runtime assets that live outside dist/.

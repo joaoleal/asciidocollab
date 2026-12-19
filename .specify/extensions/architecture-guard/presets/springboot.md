@@ -1,8 +1,97 @@
 ---
-description: Apply Spring Boot-specific architecture conventions during architecture review.
+description: Apply Spring Boot-specific architecture conventions during initialization and architecture review.
 ---
 
 # Architecture Guard — Spring Boot Architecture Adapter
+
+## Init Interview
+
+Ask these questions sequentially after the Spring Boot preset is selected. Skip questions already resolved by existing constitution context.
+
+### Application Architecture
+
+Ask:
+
+```text
+Which architecture should the Spring Boot application follow?
+
+- Conventional Controller → Service → Repository
+- Package-by-feature layered architecture
+- Hexagonal or Ports and Adapters
+- Domain-driven modular monolith
+- CQRS or event-driven modules
+- Hybrid based on complexity
+```
+
+### Dependency Injection
+
+Ask:
+
+```text
+How should dependencies be injected and configured?
+
+- Constructor injection with concrete beans
+- Constructor injection through interfaces or ports
+- Configuration classes with explicit @Bean methods
+- Existing project convention
+```
+
+### DTO and Mapping Strategy
+
+Ask:
+
+```text
+How should API DTOs, domain objects, and persistence entities be separated and mapped?
+
+- Manual mapping
+- Dedicated mapper classes
+- MapStruct
+- Records with explicit factories
+- No separation for approved simple internal CRUD
+```
+
+### Persistence and Transactions
+
+Ask:
+
+```text
+Which persistence abstraction is used, and which application or service methods own transaction boundaries?
+```
+
+### Security and Async Infrastructure
+
+Ask:
+
+```text
+How should Spring Security authorization be expressed, and which work belongs in events, messaging, @Async, or scheduled jobs?
+```
+
+
+### API Conventions & Tooling
+
+Ask:
+
+```text
+Which framework-specific API conventions or tooling rules apply to this project, if any?
+
+Ask only about conventions actually used by the project.
+
+Examples:
+- response or decorator patterns
+- status code mapping conventions
+- framework-specific linting strictness
+```
+
+## Senior Engineering Lens
+
+Apply the framework mapping with senior judgment:
+
+- Treat directory names, layer counts, file length, and pattern names as signals, not proof. Confirm a concrete correctness, security, ownership, change-coupling, or operability cost before reporting a violation.
+- Start from the Constitution and patterns already working in the repository. Do not introduce a layer, library, DTO, store, repository, or service solely because this preset lists it.
+- Distinguish correctness requirements from maintainability advice. Security, trust-boundary validation, data integrity, and contract breaches may block; preference-level structure remains advisory.
+- For each finding, teach the reasoning: show evidence, name the violated boundary or principle, explain the likely failure mode, propose the smallest correction, and state how to verify it.
+- Evaluate tradeoffs that matter for the change, such as transaction scope, retries and idempotency, latency, state ownership, failure isolation, concurrency, and migration risk. Do not manufacture irrelevant categories.
+- Apply the shared Ponytail Core decision ladder and safety floor. Prefer native framework features and installed dependencies before proposing custom infrastructure.
 
 Use the core architecture review rules first. This adapter refines generic architecture concepts with **Spring Boot** conventions. It specifically focuses on Layered Architecture (Controller-Service-Repository), Dependency Injection (DI) discipline, and DTO isolation.
 
@@ -75,7 +164,7 @@ Detect when:
 Detect when:
 - A Controller method returns a class marked with `@Entity` directly.
 - A Controller method accepts an `@Entity` as a `@RequestBody`.
-- **Recommendation**: Map to a specialized **DTO** or **Record** using MapStruct or manual mapping.
+- **Recommendation**: Reuse the project's existing DTO or record mapping style. Prefer a small manual mapping when sufficient; do not add MapStruct solely for this correction.
 
 ### Fat Controllers
 
@@ -96,11 +185,17 @@ Detect when:
 - A Service method calls another method in the same class marked with `@Transactional` (Self-invocation bypasses the proxy).
 - Heavy external calls (HTTP/Third-party) are performed inside a `@Transactional` block.
 
+### Fetch Discipline [Focus: db]
+
+Detect when:
+- Lazy associations are accessed in a loop or during serialization (N+1) instead of a fetch join, `@EntityGraph`, or a DTO projection.
+- Repository list methods return unbounded results instead of taking a `Pageable`.
+
 ### Bean Scoping and Global State
 
 Detect when:
 - A `@Service` or `@Component` maintains mutable instance variables (Beans are singletons by default and must be stateless).
-- Static utility classes are used for business logic that should be a Bean.
+- Static utilities hide stateful dependencies or mutable coordination. Pure stateless domain functions are acceptable and should not be converted to Beans without a lifecycle or dependency reason.
 
 ---
 

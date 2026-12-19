@@ -28,4 +28,7 @@ bash "$ROOT/packages/asciidoc-pdf/ruby/build-wasm.sh"
 
 OUTPUT="$ROOT/packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm"
 [ -s "$OUTPUT" ] || die "Build reported success but $OUTPUT is missing or empty."
+# Record what it was built from, so scripts/dev.sh uses this engine instead of rebuilding it.
+source "$ROOT/scripts/lib/wasm-engine.sh"
+wasm_engine_record
 ok "wasm engine built: $OUTPUT ($(du -h "$OUTPUT" | cut -f1))."

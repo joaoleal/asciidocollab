@@ -8,7 +8,7 @@
 
 - **Style**: [Monolith / Modular Monolith / Microservices / Event-driven / Hybrid / Other]
 - **Primary stack**: [e.g., Laravel + Vue, NestJS + React, Django + HTMX]
-- **Preset guidance**: [None / Laravel / NestJS / Next.js / Nuxt / Django / Spring Boot / React / Vue / Express]
+- **Preset guidance**: [None / Angular / CodeIgniter / Django / Express / Laravel / NestJS / Next.js / Node.js CLI / Nuxt / React / React Native / Spring Boot / Vue]
 
 ## Layer Boundaries
 
@@ -25,6 +25,7 @@
 - [e.g., Entry points must validate, map, and delegate only.]
 - [e.g., Business decisions live in application services, actions, use cases, or domain policies.]
 - [e.g., UI components must not own durable business rules.]
+- Core business rules, validations, and durable transformations must live in one shared source of truth, not duplicated across modules or layers.
 
 ## Contracts and Validation
 
@@ -45,6 +46,14 @@
 - [e.g., Events must use explicit contracts and stable payloads.]
 - [e.g., External service calls must be isolated behind gateways or clients.]
 
+## Performance Constraints
+
+> Optional. List only targets and limits the project commits to; reviews treat them as constitution rules. Write "Not applicable" if there are none, and performance findings stay advisory.
+
+- [e.g., List endpoints return at most 100 items per page.]
+- [e.g., p95 latency for checkout endpoints stays under 300 ms.]
+- [e.g., Report generation runs in a background job, never in the request.]
+
 ## Module Boundaries
 
 | Module | Owns | Public Contracts | Must Not |
@@ -61,6 +70,8 @@
 
 > By default, violations are non-blocking. List only rules that must stop release.
 
+- [e.g., P0: Core business logic or validation rules must not be duplicated across modules or layers (DRY violation).]
+- [e.g., P0: Duplicate business logic is not allowed when a shared source of truth already exists and is reasonably reusable.]
 - [e.g., P0: No public endpoint may process unvalidated external input.]
 - [e.g., P0: No module may directly access another module's private database tables.]
 

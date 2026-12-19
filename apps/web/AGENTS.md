@@ -50,10 +50,11 @@ scopes cross-file resolution. The web `useProjectSymbolIndex` hook walks the cyc
 reachable file once, capped concurrency) to build a project symbol index that powers: cross-file
 diagnostics, xref go-to-definition + hover, **Go to Symbol** (Ctrl/Cmd+Shift+O), and the assembled include preview (
 rendered only while the open file *is* the main file). The AsciiDoc structural rules (reference/symbol extraction, the
-include graph, the file-name rule, and the Constitution-IX sandbox path resolver) are **domain-owned** (
-`packages/domain/src/asciidoc/*`, `project-path/*`); the web keeps non-authoritative *presentation copies* under
-`apps/web/src/lib/asciidoc/*` because the live editor needs them per-keystroke (web ⊥ domain — never import
-`@asciidocollab/domain` from `apps/web`). **Refactoring** (Ctrl/Cmd+Shift+R, the "Refactor" header button →
+include graph, conditional regions, attribute substitution) live in `@asciidocollab/asciidoc-core`, which the web
+imports directly so the editor and the server apply identical rules. The Constitution-IX sandbox path resolver is
+**domain-owned** (`resolveSandboxedPath` in `packages/domain/src/value-objects/files/sandboxed-path.ts`); since the web
+never imports `@asciidocollab/domain`, it keeps a non-authoritative copy in `apps/web/src/lib/asciidoc/sandbox-path.ts`
+for the per-keystroke preview. Keep the two in sync. **Refactoring** (Ctrl/Cmd+Shift+R, the "Refactor" header button →
 `EditorSymbolRefactor`): find-usages (`GET /projects/:id/symbol-usages`, `FindReferencesUseCase`) and project-wide
 rename of an id/anchor/attribute (`POST /projects/:id/symbol-rename`, `RenameSymbolUseCase`, editor/owner). Rename and
 file move/rename/delete rewrite `include::`/`image::`/`xref:` references across **all** project files server-side (

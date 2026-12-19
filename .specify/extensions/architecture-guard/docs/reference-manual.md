@@ -2,34 +2,34 @@
 
 This document collects setup, commands, installation, and validation details.
 
+Capability status is explicit throughout the manual: the governance core is **Current**; host execution and forge operations are **Conditional**; Flash-Mem and Security Review are **Optional companion** integrations; host-specific team execution may be **Beta/experimental**; and unsupported autonomy or unverified enforcement is not promised.
+
 ## Prerequisites
 
 Architecture Guard depends on architecture standards.
 
-Without architecture rules, the extension has nothing meaningful to validate against.
+Without architecture rules, the orchestrator has nothing meaningful to validate against.
 
 ## Validate Your Setup
 
 Before running governed workflows, verify prerequisites with the included setup validator:
 
 ```bash
-# Bash
-./scripts/validate-setup.sh
+architecture-guard validate-setup
 ```
 
-```powershell
-# PowerShell
-.\scripts\powershell\validate-setup.ps1
-```
+Run it after `architecture-guard init`. The validator reads the selected adapter (built-in or custom) and checks that it defines every required key, that shared resources (Ponytail Core template, hygiene rules, Sonar rules) resolve from the CLI bundle or a local override, that the constitution files the adapter maps exist, that the governance config parses, that every constitution and every path declared under `governance` in `.architecture-guard/config.yml` is readable by reviewers (inside the repository, present, not gitignored), whether `security_sensitive_paths` is configured, that each repository under `repositories` is a git repository inside the workspace and which code host its `origin` uses (warning when it differs from the installed forge), and that `AGENTS.md` points at the adapter resolver. Pass a path to validate another project (`validate-setup ./path`). It exits non-zero when errors are present, which makes it safe to use in CI. Flash-Mem and Security Review are host capabilities, so the skills detect them at run time rather than the validator.
 
-The validator checks constitution files, Spec Kit structure, optional extensions, optimizer status, and source directories. It exits non-zero when blocking errors are present, which makes it safe to use in CI.
+When `.architecture-guard/config.yml` sets `e2e.path`, the validator reports `E2E location: <path> (repository: <name>)`, or `workspace` when no configured repository contains it. It fails when the value is not a non-empty string, is absolute, or resolves outside the workspace through `..` or a symbolic link. `ag-e2e-testing` asks for this location once, saves it after approval, and reuses it.
+
+The validator also reports `Critique level: <level>` from `critique.level` (`standard` or `high`; set with `architecture-guard init --critique <level>` or the `ag-init` interview). A missing value means `standard`; an unknown value means `standard` plus a warning, never a failure. `high` makes each phase also critique the artifact it receives, and any run can use it once with `--critique high` without changing the setting. No level removes a safety rule or an approval gate (`templates/ponytail_core.md` §Critique Level).
 
 ## Initialize Your Constitutions
 
 Run:
 
 ```text
-/speckit.architecture-guard.init
+/ag-init
 ```
 
 This command can:
@@ -82,28 +82,31 @@ By using explicit markdown files, extensions remain decoupled, and all constrain
 
 ## Quick Start
 
-### 1. Install
+Choose the path that matches the repository state.
+
+### Brownfield Quick Start
+
+Use this path when the repository already contains application code.
+
+1. Install
 
 ```text
 specify extension add architecture-guard
 ```
 
-### 2. Initialize Constitutions
+2. Map the existing codebase
 
 ```text
-/speckit.architecture-guard.init
+/ag-init-brownfield
 ```
 
-This creates or updates:
+This is the Brownfield Discovery + Verification entrypoint.
+If you are specifically cleaning up duplicated logic, follow the [DRY Cleanup Guide](dry-cleanup.md) after the brownfield mapping pass.
 
-- `.specify/memory/constitution.md` - governance and engineering standards
-- `.specify/memory/architecture_constitution.md` - architecture rules and boundaries
-- `.specify/memory/security_constitution.md` - security standards
-
-### 3. Run Architecture Workflow
+3. Run Architecture Workflow
 
 ```text
-/speckit.architecture-guard.architecture-workflow
+ag-workflow
 ```
 
 Outputs:
@@ -113,27 +116,101 @@ Outputs:
 - suggested refactor tasks
 - evolution proposals
 
-### 4. Review Violations and Apply Fixes
+4. Review Violations and Apply Fixes
 
 ```text
-/speckit.architecture-guard.architecture-apply
+ag-apply
 ```
 
-This injects refactor tasks into `plan.md` and `tasks.md` so the AI has explicit guidance to fix architectural debt while implementing features.
+This injects refactor tasks into the technical design and task artifacts so the AI has explicit guidance to fix architectural debt while implementing features.
+
+### Greenfield Quick Start
+
+Use this path when the repository is greenfield.
+
+1. Install
+
+```text
+specify extension add architecture-guard
+```
+
+2. Initialize Constitutions
+
+```text
+/ag-init
+```
+
+This creates or updates:
+
+- `.specify/memory/constitution.md` - governance and engineering standards
+- `.specify/memory/architecture_constitution.md` - architecture rules and boundaries
+- `.specify/memory/security_constitution.md` - security standards
+
+3. Run Architecture Workflow
+
+```text
+ag-workflow
+```
+
+4. Review Violations and Apply Fixes
+
+```text
+ag-apply
+```
+
+This injects refactor tasks into the technical design and task artifacts so the AI has explicit guidance to fix architectural debt while implementing features.
+
 
 ## Commands
 
 | Command | Phase | Output | When To Use |
 | --- | --- | --- | --- |
+| `init-brownfield` | Setup | Current-state baseline, app root detection, boundary map, and brownfield notes | When the repository already contains application code and you need to understand the existing system first |
 | `init` | Setup | `.specify/memory/constitution.md`, `.specify/memory/architecture_constitution.md`, `.specify/memory/security_constitution.md` | Once at project start; rerun to refine standards |
-| `architecture-workflow` | General Review | Violations, severity and priority, refactor tasks, evolution proposals | Entry point for end-to-end review; good for dashboards |
-| `architecture-review` | Validation | Cached-context alignment status, boundary issues, contract drift | After `/specify`, `/plan`, or `/implement` |
+| `consolidate-specs` | Context maintenance | `specs/system_context.md` | Refresh the compact local fallback used only when Flash-Mem is unavailable or insufficient |
+| `governed-discover` | Orchestration | Architecture-aware discovery brief with alignment notes, rejected options, assumptions, and handoff prompt | Use before specification when the feature idea needs discussion against existing architecture constraints |
+| `governed-spec` | Orchestration | Specification and Clarification with `flash-mem` synthesis first + security + architecture, plus auto-fix loop | Use when `flash-mem` and Security Review are installed to start from specification |
+| `governed-delivery` | Orchestration | Resume governed delivery from an active specification through plan and task generation, with optional memory context, gates, reconciliation, and analysis | Recommended entry point after specification |
+| `governed-delivery-team` | Orchestration | Team delivery flow with approved User Stories (`user-stories/<feature>.md` + per-item `user-stories/<feature>/<story-id>.md`), optional `.architecture-guard/backlog.yml` breakdown, and optional Jira/GitHub Issues sync before planning and task generation | Use when stakeholders need to approve business intent or decompose a feature into stories/backlog items before engineering proceeds |
+| `governed-archive` | Finalization | Archives a completed feature after verification, with explicit approval for changelog, memory, Git, and cleanup actions | Use only after implementation is verified |
+| `governed-backlog` | Orchestration | Run report of a queue of groups from Jira, [Beads (`bd`)](https://github.com/steveyegge/beads), or `backlog.yml`: lane, state, pull request, and park reason per group, with resumable state in `.architecture-guard/queue.yml` | Use when several prioritized stories, bugs, and tasks should be delivered as one pull request per group |
+| `review-pr` | Review | Read-only pull-request review draft with inline comments, severity/blocking labels, re-review tracking, and optional **Approve with comments** | Use when reviewing someone else's pull request on GitHub, GitLab, Bitbucket, Azure DevOps, or plain git |
+| `pr-feedback` | Review / Triage | Three-gate feedback flow (local: triage, fixes, tests; remote: commits, push, replies, threads; merge), green own-PR merge with a just-in-time re-check, post-merge base sync, head-branch deletion, and linked-worktree cleanup suggestion | Use when addressing review feedback and CI checks on your own pull request, or when merging it once green |
+| `pr-queue` | Orchestration | Run report of a queue of pull requests: the action chosen and why, state, result, and park reason per entry, with resumable state in `.architecture-guard/pr-queue.yml` | Use when you have several pull requests to review or to answer feedback on |
+| `ag-workflow` | General Review | Violations, severity and priority, refactor tasks, evolution proposals | Entry point for end-to-end review; good for dashboards |
+| `ag-review-artifacts` | Validation | Validates planning artifacts (spec, plan) against constitution without reviewing code; reads only the base-branch locations the artifacts cite to confirm their premises | After `/specify` or `/plan` |
+| `ag-review-implementation` | Validation | Validates implementation codebase against planning artifacts, constitution, and the 37-rule [SonarLint Code Quality Bundle](../sonar-rules/README.md) (`java`, `javascript`, `php`, `python`, `typescript`) | After `/implement` |
 | `violation-detection` | Detection | Drift summary, boundary violations, module coupling | Focus on specific architecture problems |
 | `refactor-generator` | Planning | Refactor task generation | After review; convert violations to non-blocking refactor tasks |
-| `architecture-apply` | Implementation | After refactor decisions | Inject refactor tasks into `tasks.md` and `plan.md` using the approved review context |
-| `architecture-verify` | Verification | Task fulfillment report, gap analysis | Final gate after implementation to ensure all tasks are delivered, with cached memory context if available |
+| `ag-apply` | Implementation | After refactor decisions | Inject refactor tasks into `tasks.md` and the technical design artifact using the approved review context |
+| `ag-verify` | Verification | Implementation verification report with task fulfillment, architecture, and hygiene findings | Final gate after implementation to ensure all tasks are delivered, with cached memory context if available |
+| `ag-e2e-testing` | Testing | E2E decision (UI, API, both, or Skip) with Playwright scenarios traced to acceptance criteria | After the spec is accepted, to plan e2e coverage, or after implementation to write and run the tests |
+| `ag-test-guide` | Testing | Manual checklist with evidence for criteria that automated tests can't cover, including `not measured` evidence | After tasks or implementation, when a criterion needs a real environment, data that isn't available locally, or human judgment |
+| `ag-audit` | Audit | Whole-codebase drift, correctness, and performance report against the constitution (or best-practice fallbacks), with proposed evidence-first backlog items | Adopting Architecture Guard on an existing codebase, or checking for drift; read-only, report written only after approval |
 
-## Optimizer-Aware Memory Flow
+### Artifact premise grounding
+
+`ag-review-artifacts` checks claims about existing paths, named symbols, and current behavior against the destination branch without reviewing implementation quality. Pass the destination as **Base ref** when known; for a multi-repository change, name a base ref for each owning repository. Otherwise the review uses each repository's fetched default branch. It reports the ref and commit per repository, and marks grounding unavailable for repositories whose destination cannot be resolved.
+
+Paths proposed for creation are checked for name collisions, not reported missing. Grounding covers up to 40 premises by default and records remaining ones as not grounded. Referenced pull requests or tickets are checked read-only when a host action is available; otherwise their state is not checked. The review also checks coverage of privileged or irreversible paths and flags absolute guarantees that lack a mechanism or verification task.
+
+### Scope routing and review triage
+
+`templates/scope_assessment.md` sizes work as **small** or **large** from the number of stories, declared boundaries or repositories touched, dependencies between items, the largest item size, and unknowns, using the `backlog_item` size scale and lanes. Security-sensitive work takes the full lane and Security Review, and raises work with more than one item to large. `ag-governed-discover` uses it to recommend `ag-workflow` (small work, or large work that forms one group with no spike, when neither needs stakeholder User Story approval), `ag-governed-delivery-team` for small work that needs that approval, or `ag-governed-delivery-team` followed by `ag-governed-backlog` (large work with more than one group, or one group that contains a spike or needs stakeholder User Story approval). `ag-review-implementation` uses its `## Triage` rules to mark each finding `fix-now` or `defer`, and drafts a backlog item for each deferred one without writing it; blocking findings are never deferred. Thresholds live under `routing.scope` (`large_at_stories`, `large_at_boundaries`, `large_at_size`, `fix_now_max_size`).
+
+`templates/backlog_queue_check.md` runs in discover, workflow, spec, and team delivery when they start new work. It reads `.architecture-guard/queue.yml` from the main checkout (also from a worktree), and when a backlog run is unfinished it offers **Add to queue**, **Run directly**, or **Resume backlog first** with a recommendation based on overlap with the queued groups.
+
+### Evidence-first fixes
+
+`templates/evidence_first.md` applies to every governed change with a bug or performance item. Tasks start with a test that fails for the bug's stated cause, or a baseline that records a measurement and a checksum of the result. Implementation does not start the fix until that evidence is recorded, and verification captures it again and compares. A measurement that cannot be taken locally is labelled `not measured` and handed off as manual capture steps. A one-line fix covered by an existing test is exempt when the task list names that test.
+
+### Ponytail Core
+
+All commands load `templates/ponytail_core.md`. The contract applies an ordered YAGNI-to-minimum-code ladder, requires root-cause caller tracing, preserves a correctness and safety floor, requires a runnable check for non-trivial logic, and requires a recommendation on every Open Question. Framework presets add vocabulary but cannot require a layer or dependency without repository evidence.
+
+See [Framework Presets](presets.md) for the supported built-in frameworks, init interview coverage, review boundaries, guardrails, and custom-preset structure.
+
+# Optimizer-Aware Memory Flow
 
 Architecture Guard integrates with `flash-mem` as the runtime SQLite-backed optimizer to provide high-performance, token-efficient reviews. The legacy `memory-hub` name is reference-only and deprecated.
 
@@ -153,13 +230,46 @@ optimizer:
 - self-learning: reviews trigger the durable-memory capture alias, and the formal capture flow proposes entries and requests user approval
 - lower latency: reduces context window bloat by avoiding massive markdown file reads
 
-| `governed-plan` | Orchestration | Plan with `flash-mem` synthesis first + security + architecture | Use when `flash-mem` and Security Review are installed |
-| `governed-tasks` | Orchestration | Tasks with cached memory context + security + architecture refactors | Use when companion extensions are installed |
-| `governed-implement` | Orchestration | Implementation validation with cached memory governance context | Use for end-to-end implementation with governance |
+| Command | Phase | Optimizer-Aware Output | When To Use |
+| --- | --- | --- | --- |
+| `governed-discover` | Orchestration | Discovery brief with `flash-mem` synthesis first + architecture-aware discussion + governed-spec handoff | Use when companion extensions are installed and feature ideas should be shaped before specification |
+| `governed-spec` | Orchestration | Specification and Clarification with `flash-mem` synthesis first + security + architecture + auto-fix loop | Use when `flash-mem` and Security Review are installed to start from specification |
+| `governed-delivery` | Orchestration | Resume governed delivery from an active specification through plan and task generation, with optional memory context, security review, architecture gates, task reconciliation, and analysis | Suggested flow after specification; rerun safely to resume |
+| `governed-delivery-team` | Orchestration | Team delivery flow with an approved User Story before planning and task generation | Suggested for stakeholder-reviewed delivery |
+| `governed-archive` | Finalization | Archives a completed feature after verification, with explicit approval for changelog, memory, Git, and cleanup actions | Use only after implementation is verified |
+| `governed-plan` | Orchestration | Generate and validate a technical plan with optional memory context, Security Review, and Architecture Guard checks | Use when `flash-mem` and Security Review are installed |
+| `governed-tasks` | Orchestration | Generate or reconcile implementation tasks, then analyze security, architecture, migration, and refactor coverage | Use when companion extensions are installed |
+| `governed-implement` | Orchestration | Execute implementation tasks, then review the result against available security and architecture constraints | Use for end-to-end implementation with governance |
 
-> Most projects use `architecture-workflow` or `architecture-review` directly. Orchestrator commands (`governed-*`) are advanced and optional when companion extensions are available.
+> Use `ag-governed-delivery` as the suggested plan-to-tasks flow. Use `ag-workflow`, `ag-review-artifacts` or `ag-review-implementation` directly for standalone reviews; the individual `ag-governed-plan` and `ag-governed-tasks` commands remain available for targeted recovery.
 
-> `architecture-apply` targets `plan.md` and `tasks.md`. If architectural issues are found in the specification stage, refine the specification before generating a technical plan. When `flash-mem` is available, use the cached synthesis and approved review output before writing back.
+> `ag-apply` targets the technical design and task artifacts. If architectural issues are found in the specification stage, refine the specification before generating a technical plan. When `flash-mem` is available, use the cached synthesis and approved review output before writing back.
+
+## Budgeted Architecture Context Retrieval
+
+Create `.specify/config/architecture_guard.yml` from the bundled `templates/architecture_guard_config.yml`:
+
+```yaml
+schema_version: "1.0"
+
+context:
+  mode: budgeted
+  fallback_file: specs/system_context.md
+  stale_policy: regenerate
+  flash_mem:
+    initial_result_limit: 5
+    full_entry_limit: 3
+```
+
+Missing or invalid configuration preserves targeted Flash-Mem-first behavior. In budgeted mode, commands load mandatory active artifacts and constitutions, query at most five Flash-Mem summaries initially, and expand at most three full entries unless a named conflict requires more. A sufficient Flash-Mem result prevents `system_context.md` from loading.
+
+The fallback is stale when its manifest omits a current spec, lists a missing spec, a source is newer, current artifacts materially conflict, or freshness cannot be established. `regenerate` refreshes it through `consolidate-specs`; `targeted` skips it and opens only sources required for named gaps.
+
+This mode is designed to reduce repeated historical-spec context, not mandatory active-feature context. Verify savings with representative project workflows before describing them as an optimization.
+
+Use the [Budgeted Context Benchmark](context-budget-benchmark.md) for the required fixture profiles, scenarios, measurements, and acceptance criteria.
+
+Use the [Layer Critique Measurement](layer-critique-measurement.md) to measure whether critique level `high` catches seeded defects at the expected layer.
 
 ## Installation
 
@@ -171,14 +281,18 @@ specify extension add architecture-guard
 
 ### From a Release Artifact (ZIP)
 
+These examples use the `v3.15.1` release tag.
+
 ```text
 specify extension add architecture-guard --from \
-  https://github.com/DyanGalih/spec-kit-architecture-guard/archive/refs/tags/v1.8.13.zip
+  https://github.com/DyanGalih/architecture-guard/archive/refs/tags/v3.15.1.zip
 ```
 
 ### Global Preset Usage
 
-If you manage multiple projects using the same framework (e.g., Laravel), you can create a global preset and link it to Architecture Guard when initializing a new project.
+Built-in presets are documented in [Framework Presets](presets.md). Use a global preset when the built-in adapter does not cover an organization-specific convention or an additional framework.
+
+If you manage multiple projects using the same framework (e.g., Laravel), you can create a global preset and link it to Architecture Guard for greenfield setups.
 
 **Example: Global Laravel Preset**
 
@@ -187,18 +301,50 @@ If you manage multiple projects using the same framework (e.g., Laravel), you ca
 
 ```bash
 specify extension add architecture-guard --from \
-  https://github.com/DyanGalih/spec-kit-architecture-guard/archive/refs/tags/v1.8.13.zip
+  https://github.com/DyanGalih/architecture-guard/archive/refs/tags/v3.15.1.zip
 ```
 
 ### From a Local Developer Artifact
 
 ```text
-specify extension add architecture-guard --dev /path/to/spec-kit-architecture-guard
+specify extension add architecture-guard --dev /path/to/architecture-guard
 ```
 
 ### From GitHub
 
 ```text
 specify extension add architecture-guard --from \
-  https://github.com/DyanGalih/spec-kit-architecture-guard/archive/refs/tags/v1.8.13.zip
+  https://github.com/DyanGalih/architecture-guard/archive/refs/tags/v3.15.1.zip
 ```
+
+## Source provenance
+
+The shared `source_provenance` contract owns source identity, approved baselines, comparison, and coverage reporting. Resolve it with `architecture-guard resolve template source_provenance`; existing local overrides and lean/vendor resource rules apply.
+
+Store `## Source Provenance` in the adapter-resolved proposal, otherwise the spec. Use one owner for multiple specs. No-delta changes use the existing Stories owner. Story artifacts preserve the section when handed to specification generation.
+
+| Field | Meaning |
+| --- | --- |
+| source_id / role | Stable local ID; `origin` or `sync-destination` |
+| provider / identifier | GitHub host plus owner/repository#number; Jira site plus key; local owning repository/path; or explicit conversation/other provider |
+| locator | Canonical URL or workspace-relative local path; none for an unlinked conversation |
+| observed_revision / observed_at | Actual version/update metadata and ISO UTC read time, or an explicit unavailable reason |
+
+Baseline rows retain source ID, stable criterion ID, sanitized criterion text, local requirement IDs (or Stories IDs), included/excluded disposition, and approval evidence. Exclusions require an approved rationale. Do not retain full tickets, secrets, or unnecessary personal data. A sync destination in sync_status.json does not establish an origin. A bare #123 or Jira key without site context is ambiguous.
+
+Source Alignment reports each source's retrieval, baseline, mappings, findings and drift. Overall status is `Aligned`, `Findings`, `Degraded`, or `Not Applicable`. An unreadable source is `Unavailable` individually and Degraded overall; partial/redacted reads and missing baselines also degrade coverage. A legacy spec without provenance is Degraded, while explicit conversation-only work has no external alignment to check. Mixed sets retain every source's result.
+
+Verification uses `Verified`, `Partial`, `Missing`, `Contradicted`, or `Not Applicable` for approved criteria, with code/test evidence or explicit gaps; Not Applicable needs an approved rationale. Latest-source drift stays separate from approved-baseline delivery. Only explicit project policy requiring source access at the applicable gate makes unavailable access blocking. No new sync configuration key is required.
+
+Retrieval uses registered exact-target GitHub/Jira read capabilities or contained local paths, including symlink checks; unsupported providers retain references with unavailable coverage. No arbitrary URL fallback, token request, embedded command execution, tracker write, or automatic scope expansion is authorized. These prompts establish workflow obligations; they do not implement a provider client or guarantee live provider availability.
+
+
+---
+
+## Additional Operational Guides & Configuration Notes
+
+- **Related Guides**: [Pull Request Engineering](pull-request-engineering.md) · [Engineering Assurance](engineering-assurance.md) · [Engineering Intelligence](engineering-intelligence.md) · [Standalone Usage](standalone-usage.md)
+- **Critique Level (`critique.level: high`)**: Configured in `.architecture-guard/config.yml`; runs one upstream artifact critique pass per SDLC layer (`## Upstream Critique`), halting at human gates on `over-building` or `unsafe gap` findings.
+- **GitHub PR Helper (`architecture-guard pr`)**: Subcommands `threads`, `reply --thread <id> --file <path>`, `resolve --thread <id>`, and `comment <number> --file <path>` wrap GitHub GraphQL/REST safely without passing body text inline on the shell.
+- **Multi-Repository Symlink Containment**: Configured `repositories` in `.architecture-guard/config.yml` resolve strictly inside the workspace root. `archive` rejects symlinked source/destination/changes paths escaping the repository, `resolve` rejects traversal and symlinked resource files escaping their owning root (though a symlinked local template override directory itself can still resolve outside), and `hygiene` checks owning-repository containment for cited governance documents rather than every scanned file.
+- **Distribution Boundary**: The npm package (`package.json`) is the authoritative CLI distribution; `extension.yml` provides legacy SpecKit extension metadata and does not govern standalone CLI resolution.

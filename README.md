@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/banner.png" alt="AsciiDoCollab" width="100%"></p>
+<p align="center"><img src="docs/assets/banner.png" alt="AsciiDoCollab" width="100%"></p>
 
 <p align="center">
   <a href="https://github.com/joaoleal/asciidocollab/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/joaoleal/asciidocollab/ci.yml?branch=main&label=CI&logo=github" alt="CI status"></a>
@@ -115,11 +115,13 @@ application itself.
 
 ## Quickstart
 
-The fastest way to get AsciiDoCollab running locally is with the included startup script. You need:
+One script takes a machine from a fresh clone to a running app. It needs:
 
-- [Docker](https://docs.docker.com/get-docker/) (for PostgreSQL and local email)
+- [Docker](https://docs.docker.com/get-docker/) with Compose v2, its daemon running
 - [Node.js 24+](https://nodejs.org)
-- [pnpm 11+](https://pnpm.io/installation)
+- [pnpm 11+](https://pnpm.io/installation) (`corepack enable pnpm` installs the pinned version)
+- git, and [git-lfs](https://git-lfs.com) for repositories that use Git LFS
+- about 10 GB of free disk for the first run
 
 ```bash
 git clone https://github.com/joaoleal/asciidocollab.git
@@ -127,14 +129,19 @@ cd asciidocollab
 ./scripts/dev.sh
 ```
 
-The script will:
+The script checks those requirements and that the ports it needs are free, then:
 
-1. Start PostgreSQL and a local mail server via Docker
-2. Create a `.env.local` from the provided template (auto-generating secrets)
-3. Install all dependencies
-4. Build the codebase and apply the database schema
-5. Start the API server (`http://localhost:4000`), the collaboration WebSocket server
-   (`ws://localhost:4002`), and the web app (`http://localhost:3000`)
+1. Creates `.env.local` from `.env.example`, generating its secrets
+2. Starts PostgreSQL and a local mail server in Docker
+3. Installs the dependencies and builds the codebase
+4. Builds the PDF export engine in Docker when it is missing or out of date (the first build takes
+   15–25 minutes; later runs skip it)
+5. Applies the database schema
+6. Starts the API (`http://localhost:4000`), the collaboration server (`ws://localhost:4002`), the
+   git worker, a local git remote (`http://127.0.0.1:4020`) and the web app (`http://localhost:3000`)
+
+Re-running it skips the work already done. Runtime data (file storage, git remotes, PDF extensions)
+lives under `.local/`, which git ignores.
 
 **Local email preview** — all outbound emails (registration, password reset) are captured
 by [Mailpit](https://mailpit.axllent.org) and visible at `http://localhost:8025`. Nothing is sent to real addresses.

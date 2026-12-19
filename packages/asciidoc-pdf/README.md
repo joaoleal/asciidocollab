@@ -78,7 +78,9 @@ not hand-edit it — it is fully re-syncable from its pinned inputs.
 3. **Compiles** CRuby with `rbwasm` and bakes the full stdlib + gem closure into the engine's in-image
    virtual filesystem under `/usr` via wasi-vfs, emitting a single self-contained `asciidoctor-pdf.wasm`.
 
-Running it requires a host **Ruby 3.3** toolchain on PATH (plus a host C toolchain to compile CRuby).
+`scripts/dev.sh` runs it inside a `ruby:3.3` container whenever the engine is missing or its inputs
+changed (`scripts/lib/wasm-engine.sh`), so a development machine needs only Docker. Running it
+directly requires a host **Ruby 3.3** toolchain on PATH (plus a host C toolchain to compile CRuby).
 The `ruby_wasm` gem — which provides the `rbwasm` CLI and bundles wasi-vfs — is installed by the
 script itself if absent, pinned to `RUBY_WASM_VERSION`. The first run downloads the wasi-sdk and
 builds CRuby, which is slow; `ruby/build` + `ruby/rubies` cache it so subsequent runs are fast.

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Turns the raw demo recordings (`.demo/git-sync/raw/<id>.webm` + `<id>.json`, written by the
+// Turns the raw demo recordings (`.local/demo/git-sync/raw/<id>.webm` + `<id>.json`, written by the
 // `record` fixture in narration.ts) into the review page:
 //
 //  1. cuts every span the narrator fast-forwarded (long waits on the system), keeping ~1 s of the
 //     "⏩ Waiting for …" caption so each cut stays visible, and encodes H.264 MP4;
-//  2. writes `.demo/git-sync/index.html`: one card per feature with its video, what to look for,
+//  2. writes `.local/demo/git-sync/index.html`: one card per feature with its video, what to look for,
 //     what was cut, findings noticed while recording (`findings.json`, optional), and a comment box.
 //
 //   node apps/web/e2e/demo/build-demo-page.mjs
@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
-const DEMO = path.join(ROOT, '.demo/git-sync');
+const DEMO = path.join(ROOT, '.local/demo/git-sync');
 const RAW = path.join(DEMO, 'raw');
 const OUT = path.join(DEMO, 'videos');
 const MIN_CUT_MS = 2500;
