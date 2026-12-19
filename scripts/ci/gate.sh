@@ -34,13 +34,12 @@ gate() { echo -e "\n${CYAN}━━━ $* ━━━${RESET}"; }
 for tool in docker pdfinfo pdftotext pdftoppm git; do
   command -v "$tool" &>/dev/null || { echo "The gate needs $tool (pdfinfo, pdftotext and pdftoppm are in poppler-utils)." >&2; exit 1; }
 done
-ENGINE="$ROOT/packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm"
-GEMS="$ROOT/packages/asciidoc-pdf/ruby/.wasm-build/vendor/bundle/ruby/3.3.0/gems"
-ENGINE_BUILT_NOW=""
-if [ ! -s "$ENGINE" ] || [ ! -d "$GEMS" ]; then
-  gate "Building the PDF wasm engine, which Jobs 5, 6, 7 and 9 need (15-25 min, once)"
-  "$ROOT/scripts/ci/wasm.sh"
-  ENGINE_BUILT_NOW=1
+# Built in a Ruby container, as scripts/dev.sh does, whenever it is missing or its inputs changed:
+# a stale engine would test the previous gem closure. Job 8 is the host build CI runs.
+source "$ROOT/scripts/lib/wasm-engine.sh"
+if ! wasm_engine_is_current; then
+  gate "Building the PDF wasm engine in Docker, which Jobs 5, 6, 7 and 9 need (15-25 min the first time)"
+  wasm_engine_build_in_docker
 fi
 
 gate "Job 1/10 — Quality (build · lint · types · architecture · audit)"
@@ -69,9 +68,7 @@ gate "Job 7/10 — Render equivalence (web-format preview vs the canonical toolc
 # (packages/asciidoc-pdf/ruby/**) change, because the CRuby→wasm compile is heavy (~15-25 min). The
 # local gate mirrors that: once an engine exists it is OPT-IN so a routine `pnpm gate` stays fast. Run it (RUN_WASM=1 pnpm
 # gate, or `pnpm wasm`) whenever you touch the gem closure or the build toolchain.
-if [ -n "$ENGINE_BUILT_NOW" ]; then
-  gate "Job 8/10 — PDF wasm engine build — done at the start of this run"
-elif [ "${RUN_WASM:-}" = "1" ]; then
+if [ "${RUN_WASM:-}" = "1" ]; then
   gate "Job 8/10 — PDF wasm engine build (RUN_WASM=1)"
   "$ROOT/scripts/ci/wasm.sh"
 else
