@@ -16,15 +16,21 @@ import { startTestContainer, stopTestContainer, type TestContainer } from './hel
 import { StandInTokenEndpoint } from './helpers/stand-in-token-endpoint';
 
 const MINUTE_MS = 60_000;
+/** How often the renewal tries to store new tokens before it answers the request. */
+const STORE_ATTEMPTS_BEFORE_ANSWERING = 5;
 const CLIENT_SECRET = 'the-client-secret';
 const UNCONFIGURED: GitOAuthProviderConfig = {
   clientId: '', clientSecret: '', redirectUri: '', scopes: '', authorizeUrl: '', tokenUrl: '',
 };
 
-/** The real credential table, except that storing a renewal fails `failures` times first. */
+/**
+ * The real credential table, except that storing a renewal fails `failures` times first, running
+ * `afterFailure` after each.
+ */
 function renewalsFailingToStore(
   real: PrismaGitCredentialRenewals,
   failures: number,
+  afterFailure: () => Promise<void> = async () => undefined,
 ): GitCredentialRenewalDeps['renewals'] & { attempts: number } {
   const renewals = {
     attempts: 0,
@@ -32,10 +38,14 @@ function renewalsFailingToStore(
     claim: real.claim.bind(real),
     forgetRefused: real.forgetRefused.bind(real),
     release: real.release.bind(real),
+    holdClaim: real.holdClaim.bind(real),
     complete: async (...completion: Parameters<PrismaGitCredentialRenewals['complete']>) => {
       renewals.attempts += 1;
-      if (renewals.attempts <= failures) throw new Error('the database is out of order');
-      await real.complete(...completion);
+      if (renewals.attempts <= failures) {
+        await afterFailure();
+        throw new Error('the database is out of order');
+      }
+      return real.complete(...completion);
     },
   };
   return renewals;
@@ -279,6 +289,42 @@ describe('renewing the access token of a guided connection', () => {
       await eventually(async () => (await storedToken()) === 'access-token-1');
       expect(endpoint.requests).toHaveLength(1);
       expect(await renew(patient)).toEqual({ outcome: 'usable' });
+      await patient.close();
+    });
+
+    it('never says the tokens were stored after another renewal took over its lapsed claim', async () => {
+      await connect(-MINUTE_MS);
+      const real = new PrismaGitCredentialRenewals(container.client, encryption);
+      let tookOver = false;
+      const renewals = renewalsFailingToStore(real, 6, async () => {
+        // Another process claims once this claim has lapsed, and sends the refresh token the provider voided.
+        if (!tookOver && renewals.attempts === STORE_ATTEMPTS_BEFORE_ANSWERING) {
+          tookOver = (await real.claim(projectId, new Date(Date.now() + 2 * MINUTE_MS))) !== null;
+        }
+      });
+      const patient = await serve(endpointUrl, undefined, { renewals, storeRetry: { intervalMs: 10, giveUpAfterMs: 2000 } });
+
+      expect(await renew(patient)).toEqual({ outcome: 'unavailable' });
+
+      await eventually(() => logged.some((line) => line.includes('were lost')));
+      expect(tookOver).toBe(true);
+      expect(logged.join('\n')).not.toContain('stored after all');
+      await patient.close();
+    });
+
+    it('keeps its claim from lapsing while it goes on storing the new tokens', async () => {
+      const claimedAround = Date.now();
+      await connect(-MINUTE_MS);
+      const real = new PrismaGitCredentialRenewals(container.client, encryption);
+      const renewals = renewalsFailingToStore(real, Number.POSITIVE_INFINITY);
+      const patient = await serve(endpointUrl, undefined, { renewals, storeRetry: { intervalMs: 10, giveUpAfterMs: 3000 } });
+
+      expect(await renew(patient)).toEqual({ outcome: 'unavailable' });
+      await eventually(() => renewals.attempts >= STORE_ATTEMPTS_BEFORE_ANSWERING + 2);
+
+      // Past the lapse of the claim as it was first taken, but not of the claim as it was held since.
+      expect(await real.claim(projectId, new Date(claimedAround + 61_500))).toBeNull();
+      await eventually(() => logged.some((line) => line.includes('were lost')));
       await patient.close();
     });
 

@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ProjectId } from '@asciidocollab/domain';
 import {
+  GIT_RENEWAL_CLAIM_LAPSE_MS,
   gitTokenState,
   type GitCredentialRenewalClaim,
   type PrismaGitCredentialRenewals,
@@ -31,16 +32,23 @@ export interface GitTokenStoreRetry {
 }
 
 /**
- * Tried every two seconds, so the tokens are in as soon as the database is back, ahead of anyone who
- * claims the renewal again once this claim has lapsed (and would send the voided refresh token); given
- * up after ten minutes, when a database that has not come back is somebody's incident anyway.
+ * Tried every two seconds, so the tokens are in as soon as the database is back; given up after ten
+ * minutes, when a database that has not come back is somebody's incident anyway. The claim is held all
+ * the while (see {@link CLAIM_HOLD_MARGIN_MS}).
  */
 const DEFAULT_STORE_RETRY: GitTokenStoreRetry = { intervalMs: 2000, giveUpAfterMs: 10 * 60 * 1000 };
+
+/**
+ * How long before its claim would lapse a renewal still storing tokens stops trying, unless it could
+ * hold the claim again. A lapsed claim may be taken by another renewal, which would send the refresh
+ * token the provider has already voided; storing after that would only overwrite what that one found.
+ */
+const CLAIM_HOLD_MARGIN_MS = 10_000;
 
 /** Everything {@link GitCredentialRenewal} works with. */
 export interface GitCredentialRenewalDeps {
   /** Hands out the right to renew, and stores the outcome. */
-  readonly renewals: Pick<PrismaGitCredentialRenewals, 'lifetimeOf' | 'claim' | 'complete' | 'forgetRefused' | 'release'>;
+  readonly renewals: Pick<PrismaGitCredentialRenewals, 'lifetimeOf' | 'claim' | 'complete' | 'forgetRefused' | 'release' | 'holdClaim'>;
   /** The OAuth apps connections are made through. */
   readonly oauth: GitOAuthConfig;
   /** Where failures are reported. Never given a token or a provider's answer. */
@@ -132,35 +140,50 @@ export class GitCredentialRenewal {
    */
   private async store(projectId: ProjectId, claim: GitCredentialRenewalClaim, tokens: RenewedGitTokens): Promise<boolean> {
     for (let attempt = 1; ; attempt += 1) {
-      if (await this.tryToComplete(projectId, claim, tokens)) return true;
+      // Not stored because the claim is no longer this one (the credential was replaced): there is
+      // nothing left to store them for, which is settled too.
+      if ((await this.tryToComplete(projectId, claim, tokens)) !== 'failed') return true;
       if (attempt >= STORE_ATTEMPTS) return false;
       await sleep(attempt * POLL_INTERVAL_MS);
     }
   }
 
   /**
-   * Goes on storing renewed tokens after the request was answered. The claim is kept meanwhile, so that
-   * nobody sends the provider the refresh token it has already voided. Once it gives up, the tokens are
-   * lost: that is said loudly, and the claim is released so the next renewal finds that out at once
-   * instead of waiting for the claim to lapse. Its timers do not hold the process open, so a shutdown
-   * loses the tokens too.
+   * Goes on storing renewed tokens after the request was answered. The claim is held meanwhile (stamped
+   * anew after every failed attempt), so that nobody sends the provider the refresh token it has already
+   * voided; it stops before the claim could lapse when it cannot be held. Tokens that are not stored are
+   * lost: that is said loudly, also when another renewal took the claim, and a claim still held is
+   * released so the next renewal finds that out at once instead of waiting for it to lapse. Its timers
+   * do not hold the process open, so a shutdown loses the tokens too.
    */
   private async keepStoring(projectId: ProjectId, claim: GitCredentialRenewalClaim, tokens: RenewedGitTokens): Promise<void> {
     const { logger, renewals } = this.deps;
     const { intervalMs, giveUpAfterMs } = this.deps.storeRetry ?? DEFAULT_STORE_RETRY;
     const context = { projectId: projectId.value, provider: claim.provider };
     const giveUpAt = Date.now() + giveUpAfterMs;
-    while (Date.now() < giveUpAt) {
+    let heldUntil = claim.claimedAt.getTime() + GIT_RENEWAL_CLAIM_LAPSE_MS - CLAIM_HOLD_MARGIN_MS;
+    let stillHeld = true;
+    while (stillHeld && Date.now() < Math.min(giveUpAt, heldUntil)) {
       await sleep(intervalMs, undefined, { ref: false });
-      if (await this.tryToComplete(projectId, claim, tokens)) {
+      const outcome = await this.tryToComplete(projectId, claim, tokens);
+      if (outcome === 'stored') {
         logger.warn(context, 'renewed git tokens were stored after all');
         return;
       }
+      if (outcome === 'claim_lost') {
+        stillHeld = false;
+        continue;
+      }
+      const now = new Date();
+      const held = await this.tryToHold(projectId, claim, now);
+      if (held === 'held') heldUntil = now.getTime() + GIT_RENEWAL_CLAIM_LAPSE_MS - CLAIM_HOLD_MARGIN_MS;
+      if (held === 'claim_lost') stillHeld = false;
     }
     logger.error(
-      context,
+      { ...context, claimTakenOver: !stillHeld },
       'renewed git tokens were lost: they could not be stored, and the provider has already ended the old ones; the repository has to be connected again',
     );
+    if (!stillHeld) return;
     try {
       await renewals.release(projectId, claim);
     } catch (error) {
@@ -168,17 +191,32 @@ export class GitCredentialRenewal {
     }
   }
 
-  /** One attempt at storing renewed tokens. Only the error's name is logged: its message may quote the query. */
-  private async tryToComplete(projectId: ProjectId, claim: GitCredentialRenewalClaim, tokens: RenewedGitTokens): Promise<boolean> {
+  /** Stamps the claim anew; `failed` when the database could not be reached. */
+  private async tryToHold(projectId: ProjectId, claim: GitCredentialRenewalClaim, now: Date): Promise<'held' | 'claim_lost' | 'failed'> {
     try {
-      await this.deps.renewals.complete(projectId, claim, tokens);
-      return true;
+      return (await this.deps.renewals.holdClaim(projectId, claim, now)) ? 'held' : 'claim_lost';
+    } catch {
+      return 'failed';
+    }
+  }
+
+  /**
+   * One attempt at storing renewed tokens: `claim_lost` when no row was the claim's any more. Only the
+   * error's name is logged: its message may quote the query.
+   */
+  private async tryToComplete(
+    projectId: ProjectId,
+    claim: GitCredentialRenewalClaim,
+    tokens: RenewedGitTokens,
+  ): Promise<'stored' | 'claim_lost' | 'failed'> {
+    try {
+      return (await this.deps.renewals.complete(projectId, claim, tokens)) ? 'stored' : 'claim_lost';
     } catch (error) {
       this.deps.logger.warn(
         { projectId: projectId.value, provider: claim.provider, errorName: errorName(error) },
         'could not store renewed git tokens',
       );
-      return false;
+      return 'failed';
     }
   }
 }

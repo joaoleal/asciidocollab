@@ -89,7 +89,7 @@ describe('PrismaGitCredentialRenewals', () => {
     const claims = await Promise.all(Array.from({ length: 8 }, () => renewals.claim(projectId, NOW)));
 
     const won = claims.filter((claim) => claim !== null);
-    expect(won).toEqual([{ claimId: expect.any(String), provider: 'gitlab', refreshToken: 'first-refresh-token' }]);
+    expect(won).toEqual([{ claimId: expect.any(String), provider: 'gitlab', refreshToken: 'first-refresh-token', claimedAt: NOW }]);
   });
 
   it.each([
@@ -107,12 +107,13 @@ describe('PrismaGitCredentialRenewals', () => {
     const claim = await renewals.claim(projectId, NOW);
     if (claim === null) throw new Error('expected a claim');
 
-    await renewals.complete(projectId, claim, {
+    const stored = await renewals.complete(projectId, claim, {
       accessToken: 'second-access-token',
       refreshToken: 'second-refresh-token',
       expiresAt: after(HOUR_MS),
     });
 
+    expect(stored).toBe(true);
     expect(await storedToken(projectId)).toBe('second-access-token');
     const next = await renewals.claim(projectId, after(HOUR_MS));
     expect(next?.refreshToken).toBe('second-refresh-token');
@@ -135,12 +136,13 @@ describe('PrismaGitCredentialRenewals', () => {
     if (claim === null) throw new Error('expected a claim');
     await connectedAnew(projectId);
 
-    await renewals.complete(projectId, claim, {
+    const stored = await renewals.complete(projectId, claim, {
       accessToken: 'second-access-token',
       refreshToken: 'second-refresh-token',
       expiresAt: after(HOUR_MS),
     });
 
+    expect(stored).toBe(false);
     expect(await storedToken(projectId)).toBe('typed-in-token');
     expect(await renewals.lifetimeOf(projectId)).toEqual({ expiresAt: null, renewable: false });
   });
@@ -164,6 +166,31 @@ describe('PrismaGitCredentialRenewals', () => {
     expect(await renewals.claim(projectId, NOW)).not.toBeNull();
     expect(await renewals.claim(projectId, after(30_000))).toBeNull();
     expect(await renewals.claim(projectId, after(61_000))).not.toBeNull();
+  });
+
+  it('says it stored nothing once the claim lapsed and another renewal took it', async () => {
+    const projectId = await connected({ refreshToken: 'first-refresh-token', expiresAt: NOW });
+    const lapsed = await renewals.claim(projectId, NOW);
+    if (lapsed === null) throw new Error('expected a claim');
+    expect(await renewals.claim(projectId, after(61_000))).not.toBeNull();
+
+    const stored = await renewals.complete(projectId, lapsed, { accessToken: 'late-access-token', refreshToken: null, expiresAt: after(HOUR_MS) });
+
+    expect(stored).toBe(false);
+    expect(await storedToken(projectId)).toBe('first-access-token');
+  });
+
+  it('keeps a claim from lapsing while it is held, and says when it is no longer the holder', async () => {
+    const projectId = await connected({ refreshToken: 'first-refresh-token', expiresAt: NOW });
+    const claim = await renewals.claim(projectId, NOW);
+    if (claim === null) throw new Error('expected a claim');
+    expect(claim.claimedAt).toEqual(NOW);
+
+    expect(await renewals.holdClaim(projectId, claim, after(50_000))).toBe(true);
+    expect(await renewals.claim(projectId, after(61_000))).toBeNull();
+
+    expect(await renewals.claim(projectId, after(111_000))).not.toBeNull();
+    expect(await renewals.holdClaim(projectId, claim, after(112_000))).toBe(false);
   });
 
   it('knows nothing about a project without a credential', async () => {
