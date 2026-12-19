@@ -1,7 +1,7 @@
 # Research: Editor Toolbar as a Ribbon
 
 Each entry records a decision, why it was taken, and what was rejected. Paths are relative to `apps/web/` unless they
-start with `packages/` or `docs/`.
+start with `packages/`, `docs/` or `scripts/`.
 
 ## R1. Tabs and toolbar rows: extend the UI kit, one roving primitive
 
@@ -11,7 +11,9 @@ across every focusable item inside it in DOM order and keeping `tabIndex` 0 on t
 Delegation matters because `Button` drops `onKeyDown` while `disabledReason` or `busy` is set (`button.tsx:167-175`), so
 per-item handlers would stop at an unavailable tool. ArrowLeft/ArrowRight always rove, including from the Font size
 field (a short number field, where ArrowUp/ArrowDown change the value), so no control in a row can trap focus. Both
-ribbon rows use it.
+ribbon rows use it. The container owns the Tab order: it re-applies `tabIndex` (0 on the current item, -1 on the rest)
+whenever its contents change (a `MutationObserver` on its subtree) and when focus enters it, so items mounted later (a
+tool back from More, a tab switch, the Table tab, a Radix `Select` trigger or native input) never add a Tab stop.
 
 The tab row is a `Toolbar` holding the tabs and the Go to Symbol and Refactor buttons as one roving set. Tabs use
 **manual activation**: arrows move focus, Enter or Space selects (WAI-ARIA tabs pattern, manual variant).
@@ -19,7 +21,7 @@ The tab row is a `Toolbar` holding the tabs and the Go to Symbol and Refactor bu
 The kit changes FR-016 to FR-018 need, each with tests under `tests/components/ui/`:
 
 - `SegmentedControl` (`kind="tabs"`): a non-colour selected indicator (underline), per-option `id` and `aria-controls`
-  so the tabpanel can be labelled by its tab, and `ref`/`tabIndex` passthrough so the container can rove over it.
+  so the tabpanel can be labelled by its tab, and `ref` passthrough (the `Toolbar` container sets `tabIndex`).
 - `Button`/`IconButton`: `pressed` gains a non-colour indicator (an underline bar), since today it is `bg-accent` only.
   The indicator follows `aria-pressed` only, not `aria-expanded` (which shares the pressed colour today), so open menu
   triggers elsewhere in the app do not gain an underline.
@@ -78,11 +80,12 @@ document tree alone would miss most real text.
 
 **Decision**: `inlineFormatAt(state, format)` in `src/lib/codemirror/asciidoc-inline-format.ts`:
 
-1. Returns nothing when the cursor is in a verbatim block: listing, literal, passthrough, comment or STEM. Today's
-   `isInVerbatimBlock` in `asciidoc-list-continuation.ts` is module-private and also counts tables (where list
-   continuation must stop but inline styles do parse), so the verbatim-only check moves to an exported predicate in
-   `src/lib/codemirror/asciidoc-verbatim.ts`, and list continuation composes it with its table kinds, behaviour
-   unchanged. Table cells therefore toggle like any other text.
+1. Returns nothing when the cursor is in a verbatim block: listing, literal, passthrough or comment, plus `StemBlock`.
+   Today's `isInVerbatimBlock` in `asciidoc-list-continuation.ts` is module-private and also counts tables (where list
+   continuation must stop but inline styles do parse), so its four verbatim kinds move to an exported predicate in
+   `src/lib/codemirror/asciidoc-verbatim.ts`; list continuation composes it with its table kinds, its behaviour
+   unchanged. The inline-format module adds `StemBlock` itself, so list continuation does not change inside STEM
+   blocks (out of this feature's scope). Table cells therefore toggle like any other text.
 2. Takes the main selection's line, strips a leading heading marker, block-title dot or list marker so only its inline
    text remains, and **parses that text alone with the same AsciiDoc Lezer parser**. A lone line parses as a
    first paragraph line, so the grammar's boundary-aware inline tokens apply to every line, with one owner for the
@@ -120,7 +123,8 @@ ribbon is the **only reader of table context**: `useTableContext` and the `table
 `AsciidocEditor` and `EditorChrome` (`asciidoc-editor.tsx:698,906`).
 
 **Why**: one listener and one owner (DRY); structural equality keeps typing from re-rendering the ribbon (Principle
-XIII: per-update work is one tree lookup at the cursor plus a one-line parse).
+XIII: per-update work is one tree lookup at the cursor plus one parse of the cursor line, from which
+`ribbonEditorState` derives all six styles; nesting re-parses only the found span).
 
 ## R5. Fitting to the width: a pure layout function plus measurement
 
@@ -222,7 +226,7 @@ shows the Settings row in a region of the same name below the tab row; the toolb
 panel does (spec assumption). `toolbarRows` is threaded from `useEditorPreferences` in `asciidoc-editor.tsx` through
 `EditorChrome` like the other preferences.
 
-**Why**: one set of controls, so the two settings surfaces cannot drift (the risk `editor-settings-control.tsx:9-12`
+**Why**: one set of controls, so the two settings surfaces cannot drift (the risk `editor-settings-control.tsx:12-13`
 warns about).
 
 ## R11. Browser verification

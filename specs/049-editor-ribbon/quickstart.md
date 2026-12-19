@@ -14,6 +14,6 @@ Run against the dev stack (`scripts/dev.sh`), signed in as an editor, with an As
 7. **Keyboard**: Tab into the toolbar; 3 Tab presses get past it; arrows move inside each row.
 8. **Theme file**: open a theme YAML file: the old settings control is unchanged.
 
-Automated: `pnpm --filter @asciidocollab/web test`, `cd packages/domain && npx jest`,
+Automated: `cd packages/primitives && npx jest`, `pnpm --filter @asciidocollab/web test`, `cd packages/domain && npx jest`,
 `cd packages/infrastructure && npx jest`, `pnpm --filter @asciidocollab/api test`, and
 `npx playwright test editor-ribbon` in `apps/web` (see the `quality-gate` skill for the e2e stack).

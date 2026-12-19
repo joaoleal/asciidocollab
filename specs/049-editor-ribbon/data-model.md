@@ -34,7 +34,8 @@ spec's assumption; nothing here is remembered across sessions.
 
 ## 3. Editor-derived state (read from CodeMirror, re-rendered on change only)
 
-One composite value, `ribbonEditorState(state)`, compared structurally (research R4):
+One composite value, `ribbonEditorState(state)`, compared structurally (research R4); it parses the cursor line once
+and derives all six styles from that parse:
 
 | Value | Source | Used for |
 |---|---|---|

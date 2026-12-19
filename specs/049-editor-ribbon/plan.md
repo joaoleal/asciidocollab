@@ -42,11 +42,11 @@ on typing.
 240 to 1440 px; only the editor toolbar changes (FR-001); build from the UI kit, extending it (FR-018).
 
 **Scale/Scope**: 1 new UI-kit primitive (`Toolbar`) and 3 extended kit components (`Button` pressed indicator,
-`SegmentedControl` tabs, `DropdownMenu` checkable items and secondary text); 3 new editor modules (heading toggle,
-inline format, insert commands moved), the format keymap re-pointed at the inline-format owner; 1 new state hook
-replacing `useTableContext`; the ribbon component family (6 files); 2 removed components (toolbar, table strip) with their
+`SegmentedControl` tabs, `DropdownMenu` checkable items and secondary text); 4 new editor modules (heading toggle,
+inline format, verbatim predicate, insert commands moved), the format keymap re-pointed at the inline-format owner; 1 new state hook
+replacing `useTableContext`; the ribbon component family (5 files); 2 removed components (toolbar, table strip) with their
 tests migrated; a `layout` prop on the settings panel; 1 preference field through 7 layers including `primitives`; 1
-new e2e spec, 6 e2e files updated.
+new e2e spec, 5 e2e files updated.
 
 ## Constitution Check
 
@@ -55,14 +55,14 @@ new e2e spec, 6 e2e files updated.
 | Principle | Assessment |
 |---|---|
 | **I. Clean Code** | Tool ranks and heights are named constants in the tool table, not literals in components. Each command does one thing; detection (`inlineFormatAt`, `headingLevelAt`) is pure and separate from dispatch. |
-| **II. TDD (NON-NEGOTIABLE)** | Every task goes through `/tdd`. Layout that jsdom cannot measure is driven by the e2e spec, written first as the failing check for those tasks. |
+| **II. TDD (NON-NEGOTIABLE)** | Every task goes through `/tdd`. Layout, focus and table-shift behaviour that jsdom cannot measure is driven by the e2e spec: each ribbon task carries its own e2e cases, written first as that task's failing check. |
 | **III. Seam Testing** | The save use case is tested against the existing in-memory `EditorPreferencesRepository` fake; the Prisma adapter by its Testcontainers integration test. |
 | **IV. Reuse Before Rebuild** | Reuses the Lezer grammar for inline detection on every line by parsing the cursor line alone (R3), the heading nodes (R2), `tableContextField` and the table operations (R8), the insert helpers moved unchanged (R6), `Button`'s `pressed`/`disabledReason` (R1), `useElementWidth` (R5), the settings controls (R10), the preference path and the `primitives` closed-set pattern (R9). `@radix-ui/react-toolbar` was weighed and does not fit a row mixing a tablist, a Select and a number input under one Tab stop; R1 records why, so the kit gains one small first-party primitive. |
 | **V. Design Tokens** | Ribbon colours, underline and check marks use tokens only; SC-006 contrast is unit-tested from the tokens in light and dark. |
 | **VI. Style Isolation** | Not engaged: no rendered-document styles change. |
 | **VII. Per-User Preferences** | Engaged and satisfied: `toolbarRows` is stored on the user's own `EditorPreferences` record and changes only their toolbar. |
 | **VIII. Editor Pipeline Integrity** | Not engaged: commands change source through normal CodeMirror transactions, as today; no sanitizer or scroll-sync change. Removing the table strip removes a layout shift rather than adding one. |
-| **IX. Untrusted Input Boundary** | Engaged on one field: `toolbarRows` is checked by the route's JSON schema (`enum [1, 2]`) and again by the entity constructor. |
+| **IX. Untrusted Input Boundary** | Engaged on one field: `toolbarRows` is checked by the route's JSON schema (`enum [1, 2]`) and again by the `ToolbarRows` value object in the save use case. |
 | **X. No Source Egress** | Not engaged: no document content leaves the client. |
 | **XI. Reference-Build Parity** | Not engaged: no rendering path changes. |
 | **XII. Deterministic Output** | Not engaged. |
@@ -93,7 +93,7 @@ specs/049-editor-ribbon/
 │   ├── editor-preferences-api.md   # GET/PUT with toolbarRows
 │   └── ribbon-ui.md                # roles, names, keyboard behaviour
 ├── checklists/requirements.md
-└── tasks.md                        # next phase
+└── tasks.md
 ```
 
 ### Source Code (repository root)
@@ -123,8 +123,7 @@ apps/web/src/
 │   │   ├── ribbon-tools.ts                         # NEW the one tool table (names, markup, ranks, commands)
 │   │   ├── table-tools.ts                          # NEW table actions + reasons (moved from the strip)
 │   │   ├── fit-ribbon.ts                           # NEW pure fitting algorithm
-│   │   ├── ribbon-more-menu.tsx                    # NEW "More tools" menu
-│   │   └── ribbon-settings-row.tsx                 # NEW settings controls in the row + row-layout choice
+│   │   └── ribbon-more-menu.tsx                    # NEW "More tools" menu
 │   ├── editor-toolbar.tsx                          # REMOVED (replaced by the ribbon)
 │   ├── editor-toolbar-button.tsx                   # + pressed passthrough
 │   ├── editor-table-context-toolbar.tsx            # REMOVED
@@ -146,7 +145,7 @@ apps/web/src/
 
 apps/web/e2e/
 ├── editor-ribbon.spec.ts                           # NEW width sweep, table shift, tab stops; row layout via stubbed GET/PUT
-└── editor-line-wrap, git-sync-demo, editor-insert-source, editor-refactoring, print-preview specs; demo/git-sync.demo.ts
+└── editor-line-wrap, git-sync-demo, editor-insert-source, print-preview specs; demo/git-sync.demo.ts
 apps/web/e2e/AGENTS.md                              # toolbarRows must never be written to the shared account
 ```
 

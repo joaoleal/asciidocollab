@@ -35,13 +35,14 @@ builds on.
 - [ ] T001 [P] Add the roving-focus `Toolbar` primitive in `apps/web/src/components/ui/toolbar.tsx`: `role="toolbar"`, one
   Tab stop, ArrowLeft/ArrowRight/Home/End handled by one container keydown listener across every focusable descendant in
   DOM order (including items with a `disabledReason`); ArrowLeft/ArrowRight rove from a number field too, leaving
-  ArrowUp/ArrowDown to change its value, so no control traps focus (research R1, contracts/ribbon-ui.md).
+  ArrowUp/ArrowDown to change its value, so no control traps focus; the container re-applies the Tab order when its
+  contents change and when focus enters, so an item mounted later adds no Tab stop (research R1, contracts/ribbon-ui.md).
 - [ ] T002 [P] Give `Button`/`IconButton`'s `pressed` state a non-colour indicator tied to `aria-pressed` only (not
   `aria-expanded`) in `apps/web/src/components/ui/button.tsx`, and add a `pressed` passthrough to
   `apps/web/src/components/editor/editor-toolbar-button.tsx` (research R1, FR-017).
 - [ ] T003 [P] Extend `SegmentedControl` `kind="tabs"` in `apps/web/src/components/ui/segmented-control.tsx` with an
-  underline on the selected tab, per-option `id` and `aria-controls`, and `ref`/`tabIndex` passthrough so an enclosing
-  `Toolbar` can rove over it; manual activation (arrows focus, Enter/Space select) (research R1, FR-016, FR-017).
+  underline on the selected tab, per-option `id` and `aria-controls`, and `ref` passthrough (the enclosing `Toolbar` owns
+  `tabIndex`); manual activation (arrows focus, Enter/Space select) (research R1, FR-016, FR-017).
 - [ ] T004 [P] Extend `apps/web/src/components/ui/dropdown-menu.tsx` with checkable and single-choice items (from the
   wrapped Radix primitive) and a secondary-text slot for markup beside an entry (research R1, R5, FR-015).
 - [ ] T005 [P] Move the insert helpers (`insertSnippet`, `insertSnippetAt`, `insertSourceBlock`, `insertCaption`,
@@ -49,13 +50,14 @@ builds on.
   `apps/web/src/lib/codemirror/asciidoc-insert-commands.ts`, migrating every assertion about their output from
   `apps/web/tests/components/editor/editor-toolbar.test.tsx` while green (research R6, FR-003).
 - [ ] T006 [P] Implement `headingLevelAt` and `setHeadingLevel` in `apps/web/src/lib/codemirror/asciidoc-heading-toggle.ts`
-  with the node-to-count table, the replace/remove/insert rules and the empty-title case; the commands change the document
+  with the node-to-count table, the replace/remove/insert rules, the empty-title case, a line inside a verbatim block
+  getting the marker inserted as today, and the main selection only; the commands change the document
   only through CodeMirror transactions (research R2, FR-008, security constraint 6).
-- [ ] T007 [P] Move the verbatim-only check (listing, literal, passthrough, comment, STEM) into an exported predicate in
+- [ ] T007 [P] Move the verbatim-only check (listing, literal, passthrough, comment) into an exported predicate in
   `apps/web/src/lib/codemirror/asciidoc-verbatim.ts`, with `asciidoc-list-continuation.ts` composing it with its table
   kinds and its behaviour unchanged (research R3).
 - [ ] T008 Implement `inlineFormatAt` and `toggleInlineFormat` in `apps/web/src/lib/codemirror/asciidoc-inline-format.ts`:
-  skip verbatim blocks through T007's predicate, parse the cursor line's inline text alone with the AsciiDoc parser,
+  skip verbatim blocks through T007's predicate plus `StemBlock`, apply to the main selection only, parse the cursor line's inline text alone with the AsciiDoc parser,
   re-parse inside a found span for nesting, constrained and unconstrained markers, the "wholly inside" rule, covering
   first lines, continuation lines, example-block bodies, table cells, nested `_*x*_` and `##x##`; re-point
   `formatCommands` bold/italic/code in `apps/web/src/lib/codemirror/asciidoc-format-keymap.ts` at it; document changes
@@ -63,11 +65,11 @@ builds on.
 - [ ] T009 Create the single tool table `apps/web/src/components/editor/ribbon/ribbon-tools.ts`: every Write and Insert
   tool once with today's name, icon, markup, shortcut, tabs (Link on Write and Insert), group, name-rank, keep-rank and
   command (inserts from T005, the six styles through `toggleInlineFormat`, Heading and Admonition as menu tools whose
-  entries are `setHeadingLevel` and today's admonition commands); Bold/Italic/Monospace shortcuts read from
-  `useKeyBindings('editor')` (research R6, R7, FR-002, FR-003, FR-015). Depends on T005, T006, T008.
+  entries are `setHeadingLevel` and today's admonition commands); Bold/Italic/Monospace store their shortcut binding
+  id (research R6, R7, FR-002, FR-003, FR-015). Depends on T005, T006, T008.
 - [ ] T010 [P] Add `ribbonEditorState(state)` and `apps/web/src/hooks/use-ribbon-editor-state.ts` (`useSyncExternalStore`,
   one `updateListener` per view, a `WeakMap<EditorView, Set<subscriber>>`, structural equality), returning
-  `tableContext`, `headingLevel` and `activeFormats`; move the listener-registration regressions of
+  `tableContext`, `headingLevel` and `activeFormats` (one parse of the cursor line for all six styles); move the listener-registration regressions of
   `apps/web/tests/hooks/use-table-context.test.tsx` to its test (data-model §3, research R4). Depends on T006, T008.
 
 **Checkpoint**: kit, editor commands, tool table and state bridge ready.
@@ -91,20 +93,20 @@ height is constant, and each action is in the row or in More tools.
 - [ ] T013 [US1] Implement `apps/web/src/components/editor/ribbon/editor-ribbon.tsx` with the Write and Insert tabs: the
   outer `region` "Editor toolbar", a tab row `Toolbar` (tabs plus Go to Symbol and Refactor on every tab), a tabpanel
   holding the tools `Toolbar` in the fixed two-row layout, the Heading and Admonition menus, tooltips "name · shortcut ·
-  markup" rendered as text (a markup or reason containing `<b>x</b>` shows literally), a runner that returns focus to the
+  markup" rendered as text, Bold/Italic/Monospace shortcuts resolved through `useKeyBindings('editor')` (a markup or reason containing `<b>x</b>` shows literally), a runner that returns focus to the
   editor after every command, pressed states and the checked heading level from `useRibbonEditorState`, an `inert`,
   `aria-hidden` measuring row feeding `fitRibbon`, `useElementWidth` for the available width, and open menus closing when
-  the width changes. Until T029, today's settings gear and surface sit at the end of the tab row (research R1, R3, R5,
+  the width changes. Until T026, today's settings gear and surface sit at the end of the tab row (research R1, R3, R5,
   contracts/ribbon-ui.md, FR-001–FR-009, FR-015, security constraints 5–6). Depends on T001–T004, T009–T012.
 - [ ] T014 [US1] Mount the ribbon in `apps/web/src/components/editor/editor-chrome.tsx` in place of `EditorToolbar`, migrate
   the remaining assertions of `apps/web/tests/components/editor/editor-toolbar.test.tsx` to the ribbon tests, then delete
-  `editor-toolbar.tsx` and its test (research R6, FR-001, FR-003). Depends on T013.
-- [ ] T015 [US1] Add `apps/web/e2e/editor-ribbon.spec.ts` covering the width sweep 240–1440 px on Write and Insert in the
-  two-row layout (no clipped or wrapped control, constant height of at most 116 px, no tool in More at 520 px, every
-  action reachable within SC-002's activation count, tab row shortening, a menu closing on resize), and update
-  `apps/web/e2e/editor-insert-source.spec.ts` and `print-preview.spec.ts` (region locator) to the ribbon; the two
-  refactoring specs keep passing unchanged (research R11, SC-001, SC-002). Depends on T014.
-
+  `editor-toolbar.tsx` and its test. Its failing check is a new `apps/web/e2e/editor-ribbon.spec.ts`: the width sweep
+  240–1440 px on Write and Insert in the two-row layout (no clipped or wrapped control, constant height of at most 116
+  px, no tool in More at 520 px, every action reachable within SC-002's activation count, tab row shortening, a menu
+  closing on resize) and, in a real browser, a heading level replaced and removed, the checked level, Bold pressed and
+  toggled off on a continuation line and through Ctrl+B, focus back in the editor after each. Update
+  `apps/web/e2e/editor-insert-source.spec.ts` and `print-preview.spec.ts` (region locator); the two refactoring specs
+  keep passing unchanged (research R6, R11, FR-001, FR-003, FR-008, FR-009, SC-001, SC-002, SC-005). Depends on T013.
 **Checkpoint**: the ribbon is live with Write and Insert, including heading and style toggles; MVP.
 
 ---
@@ -116,9 +118,8 @@ height is constant, and each action is in the row or in More tools.
 **Independent Test**: on headings and styled text (first lines, continuation lines, block bodies, table cells, nested
 styles), each action leaves no duplicated marker.
 
-- [ ] T016 [US2] Extend `apps/web/e2e/editor-ribbon.spec.ts` with the heading and style behaviour in a real browser:
-  replace and remove a heading level, the menu's checked level, Bold pressed and toggled off on a continuation line and
-  through Ctrl+B, focus back in the editor after each (FR-008, FR-009, SC-005). Depends on T015.
+No separate task: the heading and style commands are built in Foundational (T006, T008), wired in T013, and verified
+in the browser by T014's e2e cases.
 
 **Checkpoint**: US1 and US2 verified in the browser.
 
@@ -130,23 +131,21 @@ styles), each action leaves no duplicated marker.
 
 **Independent Test**: entering and leaving a table moves the text by 0 px; each table action edits as today.
 
-- [ ] T017 [P] [US3] Move the table actions, ranks and disabled reasons into the pure
+- [ ] T015 [P] [US3] Move the table actions, ranks and disabled reasons into the pure
   `apps/web/src/components/editor/ribbon/table-tools.ts`, keeping the live re-read of `tableContextField`, and migrate
   every assertion of `apps/web/tests/components/editor/editor-table-context-toolbar.test.tsx` to its test while green
   (research R6, R8, FR-003, FR-012).
-- [ ] T018 [US3] Add the Table tab to the ribbon: shown while `tableContext !== null` and the user can edit, never selected
+- [ ] T016 [US3] Add the Table tab to the ribbon: shown while `tableContext !== null` and the user can edit, never selected
   automatically, returning to the previous tab when it disappears (including when a collaborator's edit removes the
-  table), fitted like the other rows; remove `editor-table-context-toolbar.tsx` and its test,
+  table), fitted like the other rows; its failing check extends `apps/web/e2e/editor-ribbon.spec.ts` with 0 px text
+  shift entering and leaving a table, the header-row reason on Remove Row, the tab following a file switch, and the
+  Table tab in the width sweep; remove `editor-table-context-toolbar.tsx` and its test,
   `apps/web/src/hooks/use-table-context.ts` and `apps/web/tests/hooks/use-table-context.test.tsx`, the `tableContext` prop
   from `editor-chrome.tsx`, `asciidoc-editor.tsx` and `theme-editor.tsx` (`tableContext={null}`), and the
   `jest.mock` of the deleted module in `apps/web/tests/components/editor/asciidoc-editor.test.tsx` and
   `asciidoc-editor-find.test.tsx`, updating `apps/web/tests/components/editor/asciidoc-editor-collab.test.tsx`; hiding the
-  tab from read-only users is presentation only (research R4, R8, FR-010, FR-011, security constraint 7). Depends on
-  T010, T013, T017.
-- [ ] T019 [US3] Extend `apps/web/e2e/editor-ribbon.spec.ts`: 0 px text shift entering and leaving a table, the header-row
-  reason on Remove Row, the tab following a file switch, and the Table tab in the width sweep (research R11, SC-003,
-  FR-006). Depends on T016, T018.
-
+  tab from read-only users is presentation only (research R4, R8, FR-010, FR-011, FR-006, SC-003, security constraint 7). Depends on
+  T010, T014, T015.
 **Checkpoint**: US1–US3 work independently.
 
 ---
@@ -158,51 +157,52 @@ styles), each action leaves no duplicated marker.
 **Independent Test**: each setting takes effect and persists as today; the row choice persists to the account; viewers
 see Go to Symbol, Refactor and the gear.
 
-- [ ] T020 [P] [US4] Add `packages/primitives/src/toolbar-rows.ts` (`ToolbarRowsValue`, `TOOLBAR_ROWS_VALUES`,
+- [ ] T017 [P] [US4] Add `packages/primitives/src/toolbar-rows.ts` (`ToolbarRowsValue`, `TOOLBAR_ROWS_VALUES`,
   `isToolbarRowsValue`) exported from `packages/primitives/src/index.ts`, following `preview-style.ts` (data-model §1,
   research R9).
-- [ ] T021 [US4] Add the `ToolbarRows` value object in `packages/domain/src/value-objects/editor/toolbar-rows.ts`
+- [ ] T018 [US4] Add the `ToolbarRows` value object in `packages/domain/src/value-objects/editor/toolbar-rows.ts`
   (following `PreviewStyle`: `parse` returning a `Result` with `ValidationError` outside the set, `default()` = 2),
   `EditorPreferences.toolbarRows` (data-model §1) as the entity's last defaulted constructor parameter, the parse and
   merge in `packages/domain/src/use-cases/settings/save-editor-preferences.ts`, and the default in the get use case
-  (research R9, security constraint 1). Depends on T020.
-- [ ] T022 [US4] Add `toolbarRows Int @default(2)` to `packages/db/prisma/schema.prisma`, then **stop and ask the user**
+  (research R9, security constraint 1). Depends on T017.
+- [ ] T019 [US4] Add `toolbarRows Int @default(2)` to `packages/db/prisma/schema.prisma`, then **stop and ask the user**
   before running `prisma migrate dev` and folding the SQL into `packages/db/prisma/migrations/0_init/migration.sql`
   (deleting the generated directory). Non-functional task; a "no" leaves the feature unmergeable (research R9,
-  architecture constitution migration policy). Depends on T021.
-- [ ] T023 [US4] Map `toolbarRows` in `packages/infrastructure/src/persistence/user/prisma-editor-preferences.repository.ts`
+  architecture constitution migration policy). Depends on T018.
+- [ ] T020 [US4] Map `toolbarRows` in `packages/infrastructure/src/persistence/user/prisma-editor-preferences.repository.ts`
   (upsert create/update, and `toDomain` through `ToolbarRows.parse` falling back to `default()`), proved by a round trip,
   a column-default case and an out-of-set row read as 2 in its integration test (data-model §1
-  `EditorPreferences.toolbarRows`). Depends on T022.
-- [ ] T024 [US4] Add `toolbarRows?: ToolbarRowsValue` to `packages/shared/src/dtos/editor-preferences.dto.ts` and to
+  `EditorPreferences.toolbarRows`). Depends on T019.
+- [ ] T021 [US4] Add `toolbarRows?: ToolbarRowsValue` to `packages/shared/src/dtos/editor-preferences.dto.ts` and to
   `apps/api/src/routes/auth/me/editor-preferences.ts` (schema `enum: [...TOOLBAR_ROWS_VALUES]`, body type, mapping, GET
   field, a one-line reason for no rate limit beside the route); route tests: GET default 2, PUT 1 persists, omitted keeps
   the stored value, `3`/`0`/`1.5`/`"two"` → 400 with nothing stored, `"2"` → stored as the number 2, a caller only ever
-  reads and writes their own record (contracts/editor-preferences-api.md, security constraints 1–3). Depends on T021.
-- [ ] T025 [US4] Add `toolbarRows` to `apps/web/src/hooks/use-editor-preferences.ts` (`EditorPrefs`, `DEFAULT_PREFS`,
+  reads and writes their own record (contracts/editor-preferences-api.md, security constraints 1–3). Depends on T018.
+- [ ] T022 [US4] Add `toolbarRows` to `apps/web/src/hooks/use-editor-preferences.ts` (`EditorPrefs`, `DEFAULT_PREFS`,
   local-storage and GET-merge validation through `isToolbarRowsValue` with fallback to 2, a synced setter), and update the
   hand-written hook doubles in `apps/web/tests/helpers/editor-preferences.ts`,
   `apps/web/tests/app/(dashboard)/dashboard/settings/editor-preferences-card.test.tsx`,
-  `apps/web/tests/components/theme-editor/theme-editor.test.tsx` and `theme-editor-draft.test.tsx` (data-model §1
-  `EditorPrefs.toolbarRows`, security constraint 4). Depends on T020.
-- [ ] T026 [P] [US4] Add a `layout` prop (`vertical` default, `horizontal`) to
+  `apps/web/tests/components/theme-editor/theme-editor.test.tsx`, `theme-editor-draft.test.tsx` and
+  `apps/web/tests/components/editor/asciidoc-editor-collab.test.tsx` (data-model §1
+  `EditorPrefs.toolbarRows`, security constraint 4). Depends on T017.
+- [ ] T023 [P] [US4] Add a `layout` prop (`vertical` default, `horizontal`) to
   `apps/web/src/components/editor/editor-settings-panel.tsx`, with the non-AsciiDoc `EditorSettingsControl` and its tests in
   `apps/web/tests/components/editor/editor-settings-control.test.tsx` unchanged (research R10, FR-001, FR-013).
-- [ ] T027 [US4] Add the Settings tab to the ribbon, set apart from the writing tabs: the horizontal settings panel plus a
+- [ ] T024 [US4] Add the Settings tab to the ribbon, set apart from the writing tabs: the horizontal settings panel plus a
   "Toolbar rows" radio (1 row / 2 rows), settings controls ranked and fitted like the other rows; thread `toolbarRows`
   from `apps/web/src/components/editor/asciidoc-editor.tsx` through `editor-chrome.tsx` and drive the fixed one-row
-  layout of at most 82 px from it (research R5, R10, FR-005, FR-006, FR-013). Depends on T018, T025, T026.
-- [ ] T028 [US4] Give read-only users a tab row of Go to Symbol, Refactor and an "Editor settings" gear
+  layout of at most 82 px from it; its failing check extends `apps/web/e2e/editor-ribbon.spec.ts` with the one-row
+  layout, the switch and the Settings tab in the width sweep of both layouts, stubbing the preferences GET **and** PUT
+  with `page.route` in every such test so the shared account is never written (research R5, R10, R11, FR-005, FR-006,
+  FR-013, SC-001). Depends on T016, T022, T023.
+- [ ] T025 [US4] Give read-only users a tab row of Go to Symbol, Refactor and an "Editor settings" gear
   (`aria-expanded`, `aria-controls`) that shows a region of the same name holding the Settings row; no Write, Insert or
-  Table tab, as presentation only (contracts/ribbon-ui.md, FR-014, security constraint 7). Depends on T027.
-- [ ] T029 [US4] Remove the interim gear and surface from the AsciiDoc path of the ribbon now that Settings is a tab
-  (research R10). Depends on T028.
-- [ ] T030 [US4] Update `apps/web/e2e/editor-line-wrap.spec.ts`, `apps/web/e2e/git-sync-demo.spec.ts` and
-  `apps/web/e2e/demo/git-sync.demo.ts` to the Settings tab; extend `apps/web/e2e/editor-ribbon.spec.ts` with the one-row
-  layout, the switch and the Settings tab in the width sweep of both layouts, stubbing the preferences GET **and** PUT with
-  `page.route` in every such test so the shared account is never written, and with the read-only view; record in
-  `apps/web/e2e/AGENTS.md` that `toolbarRows` must never be written to the shared account (research R11, SC-001,
-  FR-006). Depends on T019, T029.
+  Table tab, as presentation only; its failing check is the read-only view in `apps/web/e2e/editor-ribbon.spec.ts` (contracts/ribbon-ui.md, FR-014, security constraint 7). Depends on T024.
+- [ ] T026 [US4] Remove the interim gear and surface from the AsciiDoc path of the ribbon now that Settings is a tab
+  (research R10). Depends on T025.
+- [ ] T027 [US4] Update `apps/web/e2e/editor-line-wrap.spec.ts`, `apps/web/e2e/git-sync-demo.spec.ts` and
+  `apps/web/e2e/demo/git-sync.demo.ts` to the Settings tab, and record in `apps/web/e2e/AGENTS.md` that `toolbarRows`
+  must never be written to the shared account (research R11; non-functional test maintenance). Depends on T026.
 
 **Checkpoint**: US1–US4 work independently.
 
@@ -214,12 +214,12 @@ see Go to Symbol, Refactor and the gear.
 
 **Independent Test**: keyboard-only and screen-reader passes over every tab.
 
-- [ ] T031 [US5] Complete the ribbon's keyboard and accessibility contract in
+- [ ] T028 [US5] Complete the ribbon's keyboard and accessibility contract in
   `apps/web/src/components/editor/ribbon/editor-ribbon.tsx`: names and roles per contracts/ribbon-ui.md, unavailable
   actions focusable with their reason as description, focus order tab row → tools row → out, no focus trap in the
-  Settings row; extend `apps/web/e2e/editor-ribbon.spec.ts` to count Tab stops and rove every row (FR-012, FR-016,
-  SC-004). Depends on T018, T030.
-- [ ] T032 [P] [US5] Check the selected-tab underline, pressed and on-state indicators at ≥ 3:1 against their background
+  Settings row; its failing check extends `apps/web/e2e/editor-ribbon.spec.ts` to count Tab stops and rove every row (FR-012, FR-016,
+  SC-004). Depends on T016, T027.
+- [ ] T029 [P] [US5] Check the selected-tab underline, pressed and on-state indicators at ≥ 3:1 against their background
   in light and dark from the design tokens, using `apps/web/tests/lib/theme-tokens.ts` (FR-017, SC-006). Depends on T002,
   T003.
 
@@ -229,11 +229,11 @@ see Go to Symbol, Refactor and the gear.
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T033 [P] Document the `Toolbar` primitive and the roving rule in `apps/web/src/components/AGENTS.md`
+- [ ] T030 [P] Document the `Toolbar` primitive and the roving rule in `apps/web/src/components/AGENTS.md`
   (non-functional).
-- [ ] T034 Walk through `specs/049-editor-ribbon/quickstart.md` on the dev stack in a real browser and record the result
+- [ ] T031 Walk through `specs/049-editor-ribbon/quickstart.md` on the dev stack in a real browser and record the result
   (non-functional).
-- [ ] T035 End-of-feature verification: `pnpm gate` with e2e (security scan included) plus `RUN_DOCKER=1`, then the
+- [ ] T032 End-of-feature verification: `pnpm gate` with e2e (security scan included) plus `RUN_DOCKER=1`, then the
   `/code-review` loop until it returns no findings (Constitution §End-of-Feature Verification; non-functional).
 
 ---
@@ -242,28 +242,28 @@ see Go to Symbol, Refactor and the gear.
 
 - **Foundational (T001–T010)** blocks every story. T001–T007 run in parallel; T008 needs T007; T009 needs T005, T006,
   T008; T010 needs T006, T008.
-- **US1 (T011–T015)** is the MVP and the host for every later story's ribbon work. T011 and T012 run in parallel.
-- **US2 (T016)** verifies in the browser what Foundational and US1 built.
-- **US3 (T017–T019)**: T017 can start after Foundational; T018 needs US1.
-- **US4 (T020–T030)**: the preference chain T020 → T021 → T022 → T023, with T024 after T021 and T025 after T020, plus
-  T026, can run in parallel with US1–US3, because those tasks touch no ribbon file. T027–T030 edit the ribbon and run
-  after US3's T018.
-- **US5 (T031–T032)** last among the stories; T032 can run any time after T002 and T003.
-- **e2e spec order**: `editor-ribbon.spec.ts` is extended in sequence T015 → T016 → T019 → T030 → T031.
-- **Polish (T033–T035)** last.
+- **US1 (T011–T014)** is the MVP and the host for every later story's ribbon work. T011 and T012 run in parallel.
+- **US2** has no task of its own: Foundational builds it, T013 wires it, T014 verifies it.
+- **US3 (T015–T016)**: T015 can start after Foundational; T016 needs US1.
+- **US4 (T017–T027)**: the preference chain T017 → T018 → T019 → T020, with T021 after T018 and T022 after T017, plus
+  T023, can run in parallel with US1–US3, because those tasks touch no ribbon file. T024–T027 edit the ribbon and run
+  after US3's T016.
+- **US5 (T028–T029)** last among the stories; T029 can run any time after T002 and T003.
+- **e2e spec order**: `editor-ribbon.spec.ts` is created by T014 and extended in sequence T016 → T024 → T025 → T028.
+- **Polish (T030–T032)** last.
 
 ## Parallel Examples
 
 ```text
 Foundational:  T001, T002, T003, T004, T005, T006, T007 together; then T008; then T009, T010
-After T010:    T011, T012 (US1) | T017 (US3) | T020 → T021 → T022/T024, T025 (US4) | T026 | T032
+After T010:    T011, T012 (US1) | T015 (US3) | T017 → T018 → T019/T021, T022 (US4) | T023 | T029
 ```
 
 ## Implementation Strategy
 
 1. Foundational, then US1: the ribbon replaces the strip with Write and Insert, headings and styles toggling (MVP; the
    old gear still works).
-2. US2: browser verification of the toggles. 3. US3: Table tab, strip removed. 4. US4: Settings tab and row choice.
+2. US2 is delivered inside US1. 3. US3: Table tab, strip removed. 4. US4: Settings tab and row choice.
 5. US5: keyboard and contrast. 6. Polish and the full gate.
 
 Each step leaves the editor working and its tests green.

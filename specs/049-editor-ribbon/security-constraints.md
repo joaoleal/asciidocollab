@@ -2,7 +2,8 @@
 
 1. `toolbarRows` is validated at both layers: the `PUT /auth/me/editor-preferences` body schema declares
    `{ "type": "integer", "enum": [...TOOLBAR_ROWS_VALUES] }` with `additionalProperties: false` kept, and the
-   `EditorPreferences` constructor throws `ValidationError` for any other value. A route test covers `3`, `0`, `1.5`
+   domain accepts it only through `ToolbarRows.parse`, which fails with `ValidationError` outside the set (the save use
+   case returns that failure, which the route maps to 400); the entity takes only a `ToolbarRows`. A route test covers `3`, `0`, `1.5`
    and `"two"` → 400 with nothing stored, and `"2"` → accepted and stored as the number `2` (Fastify's default AJV
    type coercion, unchanged for this route).
 2. The route reads and writes only the authenticated caller's record (user ID from the session, never from the body or
