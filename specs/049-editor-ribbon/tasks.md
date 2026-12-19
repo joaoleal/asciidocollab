@@ -296,6 +296,11 @@ Implementation review pass 3 (security clean; architecture one P1, one P2, one a
 - Advisory, not changed: the tab row's fit counts the tools row's group gap and padding, so tab names drop slightly
   early; harmless.
 
+Implementation review pass 4 (security clean; architecture two P2 and one advisory, all fixed): the tab-order docs in
+`editor-ribbon.tsx` and `ribbon-tools.ts` follow the single tab group; the ribbon's style buttons run
+`toggleInlineFormat` (one path, with its read-only guard) instead of repeating it; `useElementWidth` and `useWidthOf`
+share one measuring function.
+
 Polish results:
 
 - T029: the fill-plus-underline indicator checked in a real browser, light and dark, on the editor (ribbon tabs, a

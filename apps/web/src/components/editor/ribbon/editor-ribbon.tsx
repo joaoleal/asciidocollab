@@ -334,7 +334,7 @@ function fit(groups: readonly (readonly RowItem[])[], widths: Widths, available:
 }
 
 /**
- * The AsciiDoc editor's toolbar: a tab row (Write, Insert, Table while in a table, Settings, with Go to Symbol and
+ * The AsciiDoc editor's toolbar: a tab row (Write, Insert, Settings, then Table while in a table, with Go to Symbol and
  * Refactor always there) over a tools row of fixed height that fits any width by dropping names, then moving tools into
  * More tools. Read-only users get Go to Symbol, Refactor and an Editor settings gear.
  *

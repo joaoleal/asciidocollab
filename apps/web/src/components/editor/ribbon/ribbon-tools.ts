@@ -11,9 +11,9 @@ import {
   insertCaption, insertLinePrefix, insertSnippet, insertSnippetAt, insertSourceBlock,
 } from '@/lib/codemirror/asciidoc-insert-commands';
 import { setHeadingLevel } from '@/lib/codemirror/asciidoc-heading-toggle';
-import { toggleInlineFormatChange, type InlineFormat } from '@/lib/codemirror/asciidoc-inline-format';
+import { toggleInlineFormat, type InlineFormat } from '@/lib/codemirror/asciidoc-inline-format';
 
-/** The ribbon's tabs. Table shows only while the cursor is in a table; Settings sits apart from the writing tabs. */
+/** The ribbon's tabs. Table shows only while the cursor is in a table, and comes last so the other tabs never move. */
 export type RibbonTab = 'write' | 'insert' | 'table' | 'settings';
 
 /** An icon component, as lucide exports them. */
@@ -92,7 +92,7 @@ function style(format: InlineFormat, name: string, icon: RibbonIcon, markup: str
   return {
     kind: 'command', id: format, name, icon, markup, keepRank, shortcutAction, format,
     tabs: ['write'], group: 'styles',
-    run: (view) => view.dispatch(toggleInlineFormatChange(view.state, format)),
+    run: (view) => { toggleInlineFormat(format)(view); },
   };
 }
 
