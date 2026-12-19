@@ -1,4 +1,4 @@
-import type { EditorState, TransactionSpec } from '@codemirror/state';
+import type { ChangeSpec, EditorState, TransactionSpec } from '@codemirror/state';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 
 /** The `=` count each heading node of the grammar stands for. */
@@ -43,10 +43,10 @@ export function setHeadingLevel(state: EditorState, level: number): TransactionS
   const line = state.doc.lineAt(state.selection.main.head);
   const current = headingLevelAt(state);
   const marker = '='.repeat(level);
-  if (current === 0) return { changes: { from: line.from, insert: `${marker} ` }, userEvent: 'input' };
-  if (current === level) {
-    const spaces = /^=+[ \t]+/.exec(line.text)?.[0].length ?? current;
-    return { changes: { from: line.from, to: line.from + spaces }, userEvent: 'delete' };
-  }
-  return { changes: { from: line.from, to: line.from + current, insert: marker }, userEvent: 'input' };
+  let change: ChangeSpec = { from: line.from, to: line.from + current, insert: marker };
+  if (current === 0) change = { from: line.from, insert: `${marker} ` };
+  else if (current === level) change = { from: line.from, to: line.from + (/^=+[ \t]+/.exec(line.text)?.[0].length ?? current) };
+  const changes = state.changes(change);
+  // A cursor at the start of the line moves past an inserted marker, so what is typed next is the title.
+  return { changes, selection: { anchor: changes.mapPos(state.selection.main.anchor, 1), head: changes.mapPos(state.selection.main.head, 1) }, userEvent: current === level ? 'delete' : 'input' };
 }

@@ -57,3 +57,19 @@ describe('setHeadingLevel', () => {
     expect(choose('== One\n\n== Tw‸o', 3)).toBe('== One\n\n=== Two');
   });
 });
+
+describe('setHeadingLevel and the cursor', () => {
+  it('puts the cursor after the marker it inserts on a blank line, so typing writes the title', () => {
+    const state = asciidocState('= Doc\n\n‸');
+    const next = state.update(setHeadingLevel(state, 2)).state;
+    expect(next.doc.toString()).toBe('= Doc\n\n== ');
+    expect(next.selection.main.head).toBe(next.doc.length);
+  });
+
+  it('keeps a cursor in the title at the same place in the title when the level changes', () => {
+    const state = asciidocState('= Doc\n\n== Ti‸tle');
+    const next = state.update(setHeadingLevel(state, 3)).state;
+    expect(next.doc.toString()).toBe('= Doc\n\n=== Title');
+    expect(next.doc.sliceString(next.selection.main.head - 2, next.selection.main.head + 3)).toBe('Title');
+  });
+});

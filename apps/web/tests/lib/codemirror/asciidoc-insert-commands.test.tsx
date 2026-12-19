@@ -56,6 +56,13 @@ describe('the insert commands', () => {
     expect(view.state.doc.toString()).toBe('one\n* [ ] two');
   });
 
+  test('insertLinePrefix leaves a cursor at the start of the line after the prefix', () => {
+    const view = editor('one\n', 4);
+    insertLinePrefix(view, '. ');
+    expect(view.state.doc.toString()).toBe('one\n. ');
+    expect(view.state.selection.main.head).toBe(6);
+  });
+
   test('every command hands focus back to the editor', () => {
     const view = editor('');
     const focus = jest.spyOn(view, 'focus');

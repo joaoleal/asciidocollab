@@ -75,8 +75,8 @@ export function insertCaption(view: EditorView): void {
 export function insertLinePrefix(view: EditorView, prefix: string): void {
   const { from } = view.state.selection.main;
   const line = view.state.doc.lineAt(from);
-  view.dispatch({
-    changes: { from: line.from, to: line.from, insert: prefix },
-  });
+  const changes = view.state.changes({ from: line.from, insert: prefix });
+  // A cursor at the start of the line moves past the prefix, so what is typed next is the item.
+  view.dispatch({ changes, selection: { anchor: changes.mapPos(view.state.selection.main.anchor, 1), head: changes.mapPos(view.state.selection.main.head, 1) } });
   view.focus();
 }
