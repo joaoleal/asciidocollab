@@ -13,7 +13,7 @@ When space runs out, names drop and then tools move into a "More tools" menu, by
 level, and the six inline styles show a pressed state and toggle off.
 
 The work is almost entirely in `apps/web`. One field, `toolbarRows`, joins the existing per-account editor preferences,
-which touches primitives, domain, infrastructure, shared, db and api along a path `minimapEnabled` already took. No new package, no
+which touches primitives, domain, infrastructure, shared, db and api along the path `previewStyle` already took. No new package, no
 new route, no new runtime dependency.
 
 ## Technical Context

@@ -36,7 +36,9 @@ builds on.
   Tab stop, ArrowLeft/ArrowRight/Home/End handled by one container keydown listener across every focusable descendant in
   DOM order (including items with a `disabledReason`); ArrowLeft/ArrowRight rove from a number field too, leaving
   ArrowUp/ArrowDown to change its value, so no control traps focus; the container re-applies the Tab order when its
-  contents change and when focus enters, so an item mounted later adds no Tab stop (research R1, contracts/ribbon-ui.md).
+  contents change and when focus enters, so an item mounted later adds no Tab stop; the listener ignores any key event whose target is outside the container's
+  DOM (React bubbles events out of portaled menus), so ArrowLeft/ArrowRight inside an open menu leaves focus in the menu
+  (research R1, contracts/ribbon-ui.md).
 - [ ] T002 [P] Give `Button`/`IconButton`'s `pressed` state today's fill plus an underline, tied to `aria-pressed` only
   (not `aria-expanded`), app-wide, in `apps/web/src/components/ui/button.tsx`, and add a `pressed` passthrough to
   `apps/web/src/components/editor/editor-toolbar-button.tsx`; the indicator measures at least 3:1 against its background in
@@ -100,7 +102,8 @@ height is constant, and each action is in the row or in More tools.
   holding the tools `Toolbar` in the fixed two-row layout, the Heading and Admonition menus, tooltips "name · shortcut ·
   markup" rendered as text, Bold/Italic/Monospace shortcuts resolved through `useKeyBindings('editor')` (a markup or reason containing `<b>x</b>` shows literally), a runner that returns focus to the
   editor after every command, pressed states and the checked heading level from `useRibbonEditorState`, an `inert`,
-  `aria-hidden` measuring row rendered outside the "Editor toolbar" region feeding `fitRibbon`, `useElementWidth` for the available width, and open menus closing when
+  `aria-hidden` measuring row rendered outside the "Editor toolbar" region, inside a zero-size `overflow: hidden` wrapper so
+  the editor pane never scrolls sideways (the width sweep checks the pane's `scrollWidth` ≤ `clientWidth` at 240 px), feeding `fitRibbon`, `useElementWidth` for the available width, and open menus closing when
   the width changes. Until T026, today's settings gear and surface sit at the end of the tab row (research R1, R3, R5,
   contracts/ribbon-ui.md, FR-001–FR-009, FR-015, security constraints 5–6). Depends on T001–T004, T009–T012.
 - [ ] T014 [US1] Mount the ribbon in `apps/web/src/components/editor/editor-chrome.tsx` in place of `EditorToolbar`, migrate

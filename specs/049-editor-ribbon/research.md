@@ -9,7 +9,8 @@ start with `packages/`, `docs/` or `scripts/`.
 It handles ArrowLeft/ArrowRight/Home/End with **one keydown listener on the container** (event delegation), moving focus
 across every focusable item inside it in DOM order and keeping `tabIndex` 0 on the current item and -1 on the rest.
 Delegation matters because `Button` drops `onKeyDown` while `disabledReason` or `busy` is set (`button.tsx:167-175`), so
-per-item handlers would stop at an unavailable tool. ArrowLeft/ArrowRight always rove, including from the Font size
+per-item handlers would stop at an unavailable tool. The listener ignores events whose target is outside the
+container's DOM, because React bubbles keydown out of portaled menus and selects. ArrowLeft/ArrowRight always rove, including from the Font size
 field (a short number field, where ArrowUp/ArrowDown change the value), so no control in a row can trap focus. Both
 ribbon rows use it. The container owns the Tab order: it re-applies `tabIndex` (0 on the current item, -1 on the rest)
 whenever its contents change (a `MutationObserver` on its subtree) and when focus enters it, so items mounted later (a
@@ -148,7 +149,7 @@ like the writing tools. An overflowed table action appears in More tools with it
 settings appear as menu entries (toggles as checkable entries, Theme and Toolbar rows as single-choice lists, font size
 as Decrease and Increase entries). The Font size stepper keeps the highest keep-rank. Widths come from a measuring row rendered once
 per tab, which is `inert` and `aria-hidden`, renders no tooltips, is outside the accessibility tree, and is rendered
-outside the "Editor toolbar" region (a sibling taken out of the layout flow), so it neither duplicates accessible names,
+outside the "Editor toolbar" region (a sibling inside a zero-size `overflow: hidden` wrapper, so it adds no scrollable overflow to the editor pane), so it neither duplicates accessible names,
 adds Tab stops, nor counts as overflow in the region (`print-preview.spec.ts`'s `misfits` check stays as it is). `available` comes from the existing `useElementWidth`. Open menus close
 when the available width changes (spec edge case). The ribbon height is fixed per layout (FR-005), so fitting only ever
 changes widths.
