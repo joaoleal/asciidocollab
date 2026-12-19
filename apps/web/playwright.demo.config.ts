@@ -8,12 +8,12 @@ import { defineConfig, devices } from '@playwright/test';
  *
  * Record with `pnpm exec playwright test -c playwright.demo.config.ts` from `apps/web`, then run
  * `node apps/web/e2e/demo/build-demo-page.mjs` from the repository root to cut the waits and build
- * `.demo/git-sync/index.html`.
+ * `.local/demo/git-sync/index.html`.
  */
 export default defineConfig({
   testDir: './e2e/demo',
   testMatch: '**/*.demo.ts',
-  outputDir: '../../.demo/git-sync/test-output',
+  outputDir: '../../.local/demo/git-sync/test-output',
   fullyParallel: false,
   workers: 1,
   retries: 0,

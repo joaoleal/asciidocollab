@@ -47,7 +47,7 @@ command -v docker &>/dev/null || die "Docker is required."
 # about the real cause.
 # (E2E_*_PORT overrides do not fix this: they move the ports this script talks to
 # but not the Compose project, the ports docker/docker-compose.e2e.yml publishes,
-# or $ROOT/.e2e-storage. Full isolation was considered and rejected — concurrent
+# or $ROOT/.local/e2e/storage. Full isolation was considered and rejected — concurrent
 # runs would still race on the shared `pnpm -r build` outputs and apps/web/.next.)
 #
 # The lock is machine-scoped, NOT $ROOT-scoped: the resource it guards is one
@@ -95,7 +95,7 @@ export ASCIIDOCOLLAB_COLLAB_API_INTERNAL_URL="http://127.0.0.1:${ASCIIDOCOLLAB_C
 export ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_PORT="${E2E_COLLAB_EDIT_PORT:-4103}"
 export ASCIIDOCOLLAB_COLLAB_EDIT_URL="http://127.0.0.1:${ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_PORT}"
 # Shared file storage so the collab server's write-back is visible to the API's GET /content.
-export ASCIIDOCOLLAB_STORAGE_PATH="${ASCIIDOCOLLAB_STORAGE_PATH:-$ROOT/.e2e-storage}"
+export ASCIIDOCOLLAB_STORAGE_PATH="${ASCIIDOCOLLAB_STORAGE_PATH:-$ROOT/.local/e2e/storage}"
 # Empty allowlist disables the Origin check for the isolated local stack.
 export ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS=""
 # Raise the per-USER connect rate limit (default 120/min). Unlike the per-IP HTTP limits above, this
@@ -150,7 +150,7 @@ export ASCIIDOCOLLAB_PROJECT_CLONE_RATE_LIMIT_MAX=10000
 # so without this the administrator-folder flow could never be exercised. The scan cache is dropped
 # from 30s to 1s so `pdf-extensions.spec.ts` can add a directory and see the catalogue pick it up
 # within one test rather than stalling a suite for half a minute per assertion.
-export ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH="${ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH:-$ROOT/.e2e-pdf-extensions}"
+export ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH="${ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH:-$ROOT/.local/e2e/pdf-extensions}"
 export ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SCAN_CACHE_TTL=1000
 # Start from an empty folder: a leftover extension from a previous run would make the catalogue
 # assertions depend on run history.

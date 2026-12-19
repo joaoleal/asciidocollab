@@ -56,7 +56,7 @@ const ENGINE_MISSING =
  * which export it, and the one scripts/dev.sh uses otherwise.
  */
 const DROP_FOLDER =
-  process.env.ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH ?? path.join(process.cwd(), '..', '..', '.dev-pdf-extensions');
+  process.env.ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH ?? path.join(process.cwd(), '..', '..', '.local', 'dev', 'pdf-extensions');
 
 /** How long the API reuses a drop-folder scan, per the stack scripts. Waited out, not guessed at. */
 const SCAN_CACHE_TTL_MS = Number(

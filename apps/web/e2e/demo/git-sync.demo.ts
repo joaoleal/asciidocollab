@@ -27,7 +27,7 @@ import {
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
 /** Where `scripts/dev.sh` keeps project working trees (`ASCIIDOCOLLAB_STORAGE_PATH`). */
-const STORAGE_ROOT = process.env.ASCIIDOCOLLAB_STORAGE_PATH ?? path.resolve(__dirname, '../../../../.dev-storage');
+const STORAGE_ROOT = process.env.ASCIIDOCOLLAB_STORAGE_PATH ?? path.resolve(__dirname, '../../../../.local/dev/storage');
 
 /** The dev stack's PostgreSQL container (`docker/docker-compose.dev.yml`). */
 const POSTGRES_CONTAINER = process.env.DEMO_POSTGRES_CONTAINER ?? 'asciidocollab-postgres-1';

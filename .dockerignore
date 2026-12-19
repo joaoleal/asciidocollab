@@ -20,9 +20,7 @@
 .specify
 .design-sync
 .ds-sync
-.dev-storage
-.e2e-storage
-.e2e-storage-*
+.local
 .ds-bundle
 
 # Local env / secrets (never bake into an image)

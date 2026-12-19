@@ -18,7 +18,8 @@
 # Prerequisites: a host Ruby 3.3 toolchain (with RubyGems/Bundler) on PATH — CI provides it via
 # ruby/setup-ruby; locally use your Ruby version manager (rbenv/asdf/rvm) or system Ruby. The pinned
 # `ruby_wasm` builder gem (which provides the `rbwasm` CLI and bundles its own wasi-vfs) is installed
-# automatically below if absent. Runs directly on the host — no container. Override pins/paths via env.
+# automatically below if absent. CI runs it on the host; scripts/dev.sh runs it in a stock Ruby
+# container (scripts/lib/wasm-engine.sh), so developers need no Ruby. Override pins/paths via env.
 
 set -euo pipefail
 

@@ -2,7 +2,7 @@
 // Local development git remote: a tiny smart-HTTP git server so git sync can be exercised (and
 // demonstrated) without a GitHub/GitLab/Bitbucket account.
 //
-// - Serves bare repositories under ASCIIDOCOLLAB_DEV_GIT_REMOTE_ROOT (default .dev-git-remotes/)
+// - Serves bare repositories under ASCIIDOCOLLAB_DEV_GIT_REMOTE_ROOT (default .local/dev/git-remotes/)
 //   at http://127.0.0.1:<port>/<name>.git through `git http-backend`, so clone/fetch/push behave
 //   exactly as against a real provider.
 // - Requires HTTP Basic auth whose password is the dev token (the git worker always presents it
@@ -22,7 +22,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const REPO_ROOT = path.resolve(process.env.ASCIIDOCOLLAB_DEV_GIT_REMOTE_ROOT ?? path.join(ROOT, '.dev-git-remotes'));
+const REPO_ROOT = path.resolve(process.env.ASCIIDOCOLLAB_DEV_GIT_REMOTE_ROOT ?? path.join(ROOT, '.local', 'dev', 'git-remotes'));
 const PORT = Number(process.env.ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT ?? 4020);
 const TOKEN = process.env.ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN ?? 'dev-git-token';
 const REPO_NAME = /^\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\.git(\/|$)/;

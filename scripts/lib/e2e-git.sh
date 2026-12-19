@@ -18,8 +18,8 @@ e2e_git_env() {
   export ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS="github.com,gitlab.com,bitbucket.org,127.0.0.1"
   export ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS="127.0.0.1"
   # Beside the file storage, never inside it: a pull would stage it as project content.
-  export ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT="$ROOT/.e2e-storage-git-conflicts"
-  export ASCIIDOCOLLAB_DEV_GIT_REMOTE_ROOT="$ROOT/.e2e-storage-git-remotes"
+  export ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT="$ROOT/.local/e2e/git-conflicts"
+  export ASCIIDOCOLLAB_DEV_GIT_REMOTE_ROOT="$ROOT/.local/e2e/git-remotes"
 }
 
 # Starts both and returns once they accept connections. Fails when either exits first.

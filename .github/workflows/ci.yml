@@ -183,12 +183,12 @@ jobs:
       ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS: github.com,gitlab.com,bitbucket.org,127.0.0.1
       # The worker refuses loopback remotes, except for the hosts this development-only setting names.
       ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS: 127.0.0.1
-      ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT: ${{ github.workspace }}/.e2e-storage-git-conflicts
-      ASCIIDOCOLLAB_DEV_GIT_REMOTE_ROOT: ${{ github.workspace }}/.e2e-storage-git-remotes
+      ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT: ${{ github.workspace }}/.local/e2e/git-conflicts
+      ASCIIDOCOLLAB_DEV_GIT_REMOTE_ROOT: ${{ github.workspace }}/.local/e2e/git-remotes
       ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT: 4020
       ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN: e2e-git-token
       # The folder pdf-extensions.spec.ts drops extensions into, and how soon the API looks again.
-      ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH: ${{ github.workspace }}/.e2e-pdf-extensions
+      ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH: ${{ github.workspace }}/.local/e2e/pdf-extensions
       ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SCAN_CACHE_TTL: 1000
 
     steps:
@@ -280,7 +280,7 @@ jobs:
           # round-trip never depends on two services happening to share the same default.
           ASCIIDOCOLLAB_COLLAB_EDIT_URL: http://127.0.0.1:4003
           # Shared with the collab server so its write-back is visible to GET /content.
-          ASCIIDOCOLLAB_STORAGE_PATH: ${{ github.workspace }}/.e2e-storage
+          ASCIIDOCOLLAB_STORAGE_PATH: ${{ github.workspace }}/.local/e2e/storage
           ASCIIDOCOLLAB_AUTH_SESSION_SECRET: ${{ secrets.CI_SESSION_SECRET || 'ci-test-session-secret-for-e2e-tests' }}
           # Must be a base64-encoded 32-byte string (AES-256). Value = base64("ci-test-encryption-key-32bytes!!")
           ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY: ${{ secrets.CI_ENCRYPTION_KEY || 'Y2ktdGVzdC1lbmNyeXB0aW9uLWtleS0zMmJ5dGVzISE=' }}
@@ -318,7 +318,7 @@ jobs:
 
       # Regression guard: the collab server must REFUSE to start when its storage root
       # differs from the API's (the dev.sh data-loss bug). The API above uses
-      # .e2e-storage; this starts collab with a throwaway root and asserts it fails fast.
+      # .local/e2e/storage; this starts collab with a throwaway root and asserts it fails fast.
       - name: Assert storage-consistency guard (collab refuses divergent storage)
         run: bash scripts/system-tests/assert-storage-guard.sh
         env:
@@ -334,7 +334,7 @@ jobs:
           # Internal edit server the API reaches at ASCIIDOCOLLAB_COLLAB_EDIT_URL above (US12).
           ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_HOST: 127.0.0.1
           ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_PORT: 4003
-          ASCIIDOCOLLAB_STORAGE_PATH: ${{ github.workspace }}/.e2e-storage
+          ASCIIDOCOLLAB_STORAGE_PATH: ${{ github.workspace }}/.local/e2e/storage
           # Empty allowlist disables the Origin check for the CI stack.
           ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS: ''
           # Raise the per-USER connect rate limit (default 120/min). The limits above are per-IP;
@@ -360,7 +360,7 @@ jobs:
           echo "Git remote and git worker are ready."
         env:
           ASCIIDOCOLLAB_DATABASE_URL: postgresql://asciidocollab:asciidocollab@localhost:5432/asciidocollab
-          ASCIIDOCOLLAB_STORAGE_PATH: ${{ github.workspace }}/.e2e-storage
+          ASCIIDOCOLLAB_STORAGE_PATH: ${{ github.workspace }}/.local/e2e/storage
           # The worker edits open documents through the collaboration server.
           ASCIIDOCOLLAB_COLLAB_EDIT_URL: http://127.0.0.1:4003
 
