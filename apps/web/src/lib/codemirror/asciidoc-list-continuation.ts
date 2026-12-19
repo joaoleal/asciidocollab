@@ -8,19 +8,11 @@
  */
 import { keymap, type EditorView } from '@codemirror/view';
 import { Prec, type EditorState } from '@codemirror/state';
-import { syntaxTree, ensureSyntaxTree } from '@codemirror/language';
-import type { SyntaxNode } from '@lezer/common';
 import { parseListMarker, type ListMarker } from './asciidoc-list-item';
+import { enclosingBlock, isVerbatimAt } from './asciidoc-verbatim';
 
-/**
- * Verbatim / delimited block node kinds inside which a leading `*` or `.` is literal text, so
- * continuation must be suppressed. The literal `....` block (`LiteralBlock`) is added
- * by feature 021 alongside the blocks the grammar already covers.
- */
-const SUPPRESSING_BLOCKS = new Set([
-  'ListingBlock', 'LiteralBlock', 'PassthroughBlock', 'CommentBlock',
-  'TableBlock', 'CsvTableBlock', 'DsvTableBlock',
-]);
+/** Table blocks, where a leading `*` or `.` is cell text rather than a list marker. */
+const TABLE_BLOCKS = new Set(['TableBlock', 'CsvTableBlock', 'DsvTableBlock']);
 
 /**
  * Returns the marker text (without a trailing space) to emit for the continued item:
@@ -33,19 +25,9 @@ function nextMarkerText(marker: ListMarker): string {
   return marker.marker;
 }
 
-/**
- * Walks the syntax-tree ancestry at `pos` looking for an enclosing verbatim/delimited block.
- * The cursor's direct node inside such a block is typically an internal error node, so the
- * suppressing block is found as an ancestor, not the node itself.
- */
-function isInVerbatimBlock(state: EditorState, pos: number): boolean {
-  const tree = ensureSyntaxTree(state, pos) ?? syntaxTree(state);
-  let node: SyntaxNode | null = tree.resolveInner(pos, -1);
-  while (node) {
-    if (SUPPRESSING_BLOCKS.has(node.name)) return true;
-    node = node.parent;
-  }
-  return false;
+/** Whether continuation is suppressed at `pos`: inside a verbatim block or a table. */
+function suppressesContinuation(state: EditorState, pos: number): boolean {
+  return isVerbatimAt(state, pos) || enclosingBlock(state, pos, TABLE_BLOCKS);
 }
 
 /**
@@ -76,7 +58,7 @@ export function continueList(view: EditorView): boolean {
   const line = state.doc.lineAt(range.from);
   const marker = parseListMarker(line.text);
   if (!marker) return false;
-  if (isInVerbatimBlock(state, range.from)) return false;
+  if (suppressesContinuation(state, range.from)) return false;
 
   if (marker.isEmpty) {
     // Exit: drop everything after the indentation, leaving a blank, still-indented line.

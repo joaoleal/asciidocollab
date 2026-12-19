@@ -14,6 +14,9 @@ import { EditorSettingsButton, EditorSettingsSurface } from './editor-settings-c
 import type { EditorThemeValue } from '@/hooks/use-editor-preferences';
 import { TABLE_SKELETON } from '@/lib/codemirror/asciidoc-completions';
 import { symbolAtCursor, type CursorSymbol } from '@/lib/codemirror/asciidoc-symbol-at-cursor';
+import {
+  insertCaption, insertLinePrefix, insertSnippet, insertSnippetAt, insertSourceBlock,
+} from '@/lib/codemirror/asciidoc-insert-commands';
 
 interface EditorToolbarProperties {
   view: EditorView | null;
@@ -44,63 +47,6 @@ function wrapOrInsert(view: EditorView, before: string, after: string, placehold
   view.dispatch({
     changes: { from, to, insert: `${before}${selected}${after}` },
     selection: { anchor: from + before.length, head: from + before.length + selected.length },
-  });
-  view.focus();
-}
-
-// Insert a snippet at cursor
-function insertSnippet(view: EditorView, snippet: string) {
-  const { from } = view.state.selection.main;
-  view.dispatch({
-    changes: { from, to: from, insert: snippet },
-    selection: { anchor: from + snippet.length },
-  });
-  view.focus();
-}
-
-// Insert a snippet at cursor with cursor positioned at a specific offset within the snippet
-function insertSnippetAt(view: EditorView, snippet: string, cursorOffset: number) {
-  const { from } = view.state.selection.main;
-  view.dispatch({
-    changes: { from, to: from, insert: snippet },
-    selection: { anchor: from + cursorOffset },
-  });
-  view.focus();
-}
-
-// Insert a source-code block declaration with the language placeholder selected:
-// `[source,<lang>]` + listing delimiters, cursor on the language
-// so the author types it immediately; the body sits between the `----` fences.
-function insertSourceBlock(view: EditorView) {
-  const { from } = view.state.selection.main;
-  const before = '[source,';
-  const languagePlaceholder = 'language';
-  const insert = `${before}${languagePlaceholder}]\n----\n\n----\n`;
-  view.dispatch({
-    changes: { from, to: from, insert },
-    selection: { anchor: from + before.length, head: from + before.length + languagePlaceholder.length },
-  });
-  view.focus();
-}
-
-// Insert a caption on the line immediately before the current cursor line
-function insertCaption(view: EditorView) {
-  const { from } = view.state.selection.main;
-  const line = view.state.doc.lineAt(from);
-  const captionText = '.Block title';
-  view.dispatch({
-    changes: { from: line.from, to: line.from, insert: `${captionText}\n` },
-    selection: { anchor: line.from + 1, head: line.from + captionText.length },
-  });
-  view.focus();
-}
-
-// Insert a line-start prefix
-function insertLinePrefix(view: EditorView, prefix: string) {
-  const { from } = view.state.selection.main;
-  const line = view.state.doc.lineAt(from);
-  view.dispatch({
-    changes: { from: line.from, to: line.from, insert: prefix },
   });
   view.focus();
 }

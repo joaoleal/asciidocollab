@@ -8,8 +8,8 @@ import {
   AUTO_WRAP_MARKS,
   autoWrapInputHandler,
   formatCommands,
-  wrapWith,
 } from '@/lib/codemirror/asciidoc-format-keymap';
+import { wrapWith } from '@/lib/codemirror/asciidoc-inline-format';
 import { DEFAULT_EDITOR_KEY_COMBOS } from '@asciidocollab/shared';
 import { codemirrorKey } from '@/lib/codemirror/editor-shortcuts';
 import { createTestBlockTokenizer, createTestBlockContext } from '../../helpers/asciidoc-test-tokenizer';
@@ -174,6 +174,24 @@ describe('wrap commands — empty cursor inserts placeholder', () => {
     const r = runCommand(view, bindingFor('Mod-`'));
     expect(r.doc).toBe('`code`');
     expect([r.from, r.to]).toEqual([1, 5]);
+  });
+});
+
+describe('format commands — inside the style they remove it', () => {
+  test.each([
+    ['Mod-b', 'a *word* b', 'a word b'],
+    ['Mod-i', 'a _word_ b', 'a word b'],
+    ['Mod-`', 'a `word` b', 'a word b'],
+  ])('%s on %s unwraps it, keeping the cursor on the same letter', (key, doc, unwrapped) => {
+    const view = setup(doc, 5);
+    const r = runCommand(view, bindingFor(key));
+    expect(r.doc).toBe(unwrapped);
+    expect([r.from, r.to]).toEqual([4, 4]);
+  });
+
+  test('Mod-b unwraps bold on a paragraph continuation line too', () => {
+    const view = setup('First line\nand *bold* here', 17);
+    expect(runCommand(view, bindingFor('Mod-b')).doc).toBe('First line\nand bold here');
   });
 });
 

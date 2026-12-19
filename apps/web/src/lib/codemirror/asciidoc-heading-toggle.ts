@@ -1,0 +1,52 @@
+import type { EditorState, TransactionSpec } from '@codemirror/state';
+import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
+
+/** The `=` count each heading node of the grammar stands for. */
+const MARKER_COUNT: Readonly<Record<string, number>> = {
+  DocumentTitle: 1,
+  Heading1: 2,
+  Heading2: 3,
+  Heading3: 4,
+  Heading4: 5,
+  Heading5: 6,
+};
+
+/**
+ * The number of `=` markers of the heading on the main cursor's line, or 0 when that line is not a heading.
+ *
+ * The syntax tree decides what is a heading, so a heading-like line inside a listing block, or a marker with no
+ * title, counts as 0. The count is the raw one written in the line, not the level after `leveloffset`.
+ *
+ * @param state - Editor state asked.
+ * @returns 1 for a document title, 2–6 for section headings, 0 otherwise.
+ */
+export function headingLevelAt(state: EditorState): number {
+  const line = state.doc.lineAt(state.selection.main.head);
+  const tree = ensureSyntaxTree(state, line.to) ?? syntaxTree(state);
+  for (let node = tree.resolveInner(line.from, 1); node.parent !== null; node = node.parent) {
+    const count = MARKER_COUNT[node.name];
+    if (count !== undefined) return node.from === line.from ? count : 0;
+  }
+  return 0;
+}
+
+/**
+ * The change that sets the main cursor line's heading to `level` markers: a heading at another level has its markers
+ * replaced, a heading at `level` loses its markers and their spaces, and any other line gets `level` markers and a
+ * space in front.
+ *
+ * @param state - Editor state the change applies to.
+ * @param level - Number of `=` markers chosen (1 for the document title).
+ * @returns The transaction to dispatch.
+ */
+export function setHeadingLevel(state: EditorState, level: number): TransactionSpec {
+  const line = state.doc.lineAt(state.selection.main.head);
+  const current = headingLevelAt(state);
+  const marker = '='.repeat(level);
+  if (current === 0) return { changes: { from: line.from, insert: `${marker} ` }, userEvent: 'input' };
+  if (current === level) {
+    const spaces = /^=+[ \t]+/.exec(line.text)?.[0].length ?? current;
+    return { changes: { from: line.from, to: line.from + spaces }, userEvent: 'delete' };
+  }
+  return { changes: { from: line.from, to: line.from + current, insert: marker }, userEvent: 'input' };
+}

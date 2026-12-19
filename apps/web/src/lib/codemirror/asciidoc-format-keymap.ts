@@ -1,37 +1,18 @@
 import { EditorView, type Command } from '@codemirror/view';
 import { toggleComment } from '@codemirror/commands';
+import { toggleInlineFormat, wrapWith } from './asciidoc-inline-format';
 
 /**
  * Formatting shortcuts + auto-pair.
- *  - Mod-b / Mod-i / Mod-` wrap the selection in `*` / `_` / `` ` ``,
+ *  - Mod-b / Mod-i / Mod-` toggle bold / italic / monospace (wrap, or unwrap inside the style),
  *  - Mod-/ toggles a line comment,
  *  - typing an emphasis mark over a selection wraps it (auto-pair).
  * Bindings avoid clashing with save / find / undo.
  *
- * The wrap computation is a pure helper so it unit-tests without a live editor.
  */
 
 /** Emphasis marks eligible for type-over-selection auto-wrapping. */
 export const AUTO_WRAP_MARKS = new Set(['*', '_', '`', '#', '~', '^']);
-
-/** Wrap `selected` (or a placeholder) in `mark`; returns the inserted text + selection span. */
-export function wrapWith(selected: string, mark: string, placeholder = ''): { insert: string; innerFrom: number; innerTo: number } {
-  const inner = selected === '' ? placeholder : selected;
-  return { insert: `${mark}${inner}${mark}`, innerFrom: mark.length, innerTo: mark.length + inner.length };
-}
-
-function wrapCommand(mark: string, placeholder: string): Command {
-  return (view: EditorView) => {
-    const { from, to } = view.state.selection.main;
-    const selected = view.state.sliceDoc(from, to);
-    const { insert, innerFrom, innerTo } = wrapWith(selected, mark, placeholder);
-    view.dispatch({
-      changes: { from, to, insert },
-      selection: { anchor: from + innerFrom, head: from + innerTo },
-    });
-    return true;
-  };
-}
 
 /**
  * The formatting commands, by the action id the key bindings registry knows each one by.
@@ -41,9 +22,9 @@ function wrapCommand(mark: string, placeholder: string): Command {
  * two owners, and the hard-coded one would quietly win.
  */
 export const formatCommands: Readonly<Record<string, Command>> = {
-  'editor:bold': wrapCommand('*', 'bold'),
-  'editor:italic': wrapCommand('_', 'italic'),
-  'editor:code': wrapCommand('`', 'code'),
+  'editor:bold': toggleInlineFormat('bold'),
+  'editor:italic': toggleInlineFormat('italic'),
+  'editor:code': toggleInlineFormat('monospace'),
   'editor:toggle-comment': toggleComment,
 };
 

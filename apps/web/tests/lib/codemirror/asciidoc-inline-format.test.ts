@@ -1,0 +1,102 @@
+import { activeInlineFormats, inlineFormatAt, toggleInlineFormatChange, type InlineFormat } from '@/lib/codemirror/asciidoc-inline-format';
+import { asciidocState } from './helpers/asciidoc-test-language';
+
+/** The document and selected text after toggling `format` with the cursor or selection marked by `‸`. */
+function toggle(source: string, format: InlineFormat): { doc: string; selected: string } {
+  const state = asciidocState(source);
+  const next = state.update(toggleInlineFormatChange(state, format)).state;
+  const { from, to } = next.selection.main;
+  return { doc: next.doc.toString(), selected: next.sliceDoc(from, to) };
+}
+
+function active(source: string): InlineFormat[] {
+  return [...activeInlineFormats(asciidocState(source))].toSorted();
+}
+
+describe('activeInlineFormats', () => {
+  test.each([
+    ['bold', 'some *bo‸ld* text'],
+    ['bold', 'some **bo‸ld**text'],
+    ['italic', 'some _ita‸lic_ text'],
+    ['monospace', 'some `co‸de` text'],
+    ['monospace', 'x``co‸de``x'],
+    ['highlight', 'some #mar‸ked# text'],
+    ['highlight', 'some ##mar‸ked## text'],
+    ['subscript', 'H~2‸~O'],
+    ['superscript', 'E=mc^2‸^'],
+  ] as const)('finds %s in %s', (format, source) => {
+    expect(active(source)).toEqual([format]);
+  });
+
+  test.each([
+    ['a paragraph continuation line', 'First line\nsecond *bo‸ld* line'],
+    ['an example block body', '====\nbody *bo‸ld* text\n===='],
+    ['a table cell', '|===\n| a *bo‸ld* | c\n|==='],
+    ['a section title', '== Title *bo‸ld*'],
+    ['a block title', '.Title *bo‸ld*'],
+    ['a list item', '* item *bo‸ld*'],
+    ['a checklist item', '* [x] item *bo‸ld*'],
+    ['an admonition paragraph', 'NOTE: see *bo‸ld*'],
+  ])('finds bold on %s', (_where, source) => {
+    expect(active(source)).toEqual(['bold']);
+  });
+
+  test('finds both styles when one is nested in another', () => {
+    expect(active('_*bo‸th*_')).toEqual(['bold', 'italic']);
+    expect(active('*_bo‸th_*')).toEqual(['bold', 'italic']);
+  });
+
+  test.each([
+    ['outside the span', 'some‸ *bold* text'],
+    ['right after the closing mark', 'some *bold*‸ text'],
+    ['right before the opening mark', 'some ‸*bold* text'],
+    ['in a word that is not styled', 'Some*no‸t*bold'],
+    ['inside a listing block', '----\n*bo‸ld*\n----'],
+    ['inside a comment block', '////\n*bo‸ld*\n////'],
+    ['inside a STEM block', '[stem]\n++++\n*x‸*\n++++'],
+  ])('finds nothing %s', (_where, source) => {
+    expect(active(source)).toEqual([]);
+  });
+
+  test('needs the selection wholly inside the styled text', () => {
+    expect(active('some *‸bold‸* text')).toEqual(['bold']);
+    expect(active('so‸me *bold‸* text')).toEqual([]);
+  });
+
+  test('reports the span with its marker length', () => {
+    const state = asciidocState('a **bo‸ld** b');
+    expect(inlineFormatAt(state, 'bold')).toEqual({ from: 2, to: 10, markerLength: 2 });
+  });
+});
+
+describe('toggleInlineFormatChange', () => {
+  test('removes the markers around the cursor and keeps the cursor on the same letter', () => {
+    const result = toggle('some *bo‸ld* text', 'bold');
+    expect(result.doc).toBe('some bold text');
+    const state = asciidocState('some *bo‸ld* text');
+    const next = state.update(toggleInlineFormatChange(state, 'bold')).state;
+    expect(next.selection.main.head).toBe(7);
+  });
+
+  test('removes unconstrained markers and keeps a selection on the same text', () => {
+    expect(toggle('a ##‸mark‸## b', 'highlight')).toEqual({ doc: 'a mark b', selected: 'mark' });
+  });
+
+  test('removes only the style asked for when two are nested', () => {
+    expect(toggle('_*bo‸th*_', 'bold').doc).toBe('_both_');
+    expect(toggle('_*bo‸th*_', 'italic').doc).toBe('*both*');
+  });
+
+  test('wraps a selection that is not styled, selecting the wrapped text', () => {
+    expect(toggle('some ‸word‸ here', 'bold')).toEqual({ doc: 'some *word* here', selected: 'word' });
+  });
+
+  test('inserts a selected placeholder at a bare cursor', () => {
+    expect(toggle('a ‸b', 'superscript')).toEqual({ doc: 'a ^sup^b', selected: 'sup' });
+    expect(toggle('‸', 'monospace')).toEqual({ doc: '`code`', selected: 'code' });
+  });
+
+  test('wraps inside a listing block, where markup is literal', () => {
+    expect(toggle('----\n*bo‸ld*\n----', 'bold').doc).toBe('----\n*bo*bold*ld*\n----');
+  });
+});

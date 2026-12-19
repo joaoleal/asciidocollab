@@ -1,0 +1,59 @@
+import type { EditorState } from '@codemirror/state';
+import { headingLevelAt, setHeadingLevel } from '@/lib/codemirror/asciidoc-heading-toggle';
+import { asciidocState } from './helpers/asciidoc-test-language';
+
+/** The document after choosing `level` with the cursor where `‸` is. */
+function choose(source: string, level: number): string {
+  const state: EditorState = asciidocState(source);
+  return state.update(setHeadingLevel(state, level)).state.doc.toString();
+}
+
+describe('headingLevelAt', () => {
+  test.each([
+    ['= Document title‸', 1],
+    ['== Sec‸tion', 2],
+    ['=== Section', 3],
+    ['==== Section', 4],
+    ['===== Section', 5],
+    ['====== Section', 6],
+  ])('counts the markers of %s', (source, level) => {
+    expect(headingLevelAt(asciidocState(source.includes('‸') ? source : `${source}‸`))).toBe(level);
+  });
+
+  test.each([
+    ['plain text', 'Just te‸xt'],
+    ['a marker with no title', '== ‸'],
+    ['a heading-like line in a listing block', '----\n== Not‸ a heading\n----'],
+    ['seven markers', '======= Too deep‸'],
+  ])('is 0 on %s', (_case, source) => {
+    expect(headingLevelAt(asciidocState(source))).toBe(0);
+  });
+
+  test('reads the line of the cursor, not its neighbours', () => {
+    expect(headingLevelAt(asciidocState('== Title\n\nBody‸ text'))).toBe(0);
+  });
+});
+
+describe('setHeadingLevel', () => {
+  test('replaces a different level, keeping the title', () => {
+    expect(choose('== Sec‸tion', 4)).toBe('==== Section');
+    expect(choose('====== Six‸', 3)).toBe('=== Six');
+  });
+
+  test('removes the marker and its space when the same level is chosen again', () => {
+    expect(choose('=== Sec‸tion\n\nBody', 3)).toBe('Section\n\nBody');
+  });
+
+  test('prefixes a line that is not a heading, as the toolbar always has', () => {
+    expect(choose('Plain‸ text', 2)).toBe('== Plain text');
+    expect(choose('== ‸', 2)).toBe('== == ');
+  });
+
+  test('prefixes a heading-like line inside a listing block rather than replacing it', () => {
+    expect(choose('----\n== Not‸ a heading\n----', 3)).toBe('----\n=== == Not a heading\n----');
+  });
+
+  test('changes only the main cursor line', () => {
+    expect(choose('== One\n\n== Tw‸o', 3)).toBe('== One\n\n=== Two');
+  });
+});
