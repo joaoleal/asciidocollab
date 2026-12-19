@@ -38,7 +38,7 @@ measure. Every task runs through `/tdd`.
 ribbon re-renders on a cursor move only when its derived state changes (research R4), and fitting runs on resize, not
 on typing.
 
-**Constraints**: the pressed/selected underline is the one change visible outside the editor toolbar, on the 8 screens
+**Constraints**: the pressed/selected underline is the one change visible outside the editor toolbar, on the 15 screens
 research R1 lists (spec clarification, FR-017); fixed toolbar height per layout (116 px two rows, 82 px one row at most, SC-001); no wrap or clip from
 240 to 1440 px; only the editor toolbar changes (FR-001); build from the UI kit, extending it (FR-018).
 
@@ -116,7 +116,7 @@ apps/web/src/
 ├── components/ui/
 │   ├── toolbar.tsx                                 # NEW roving-focus toolbar primitive (container keydown)
 │   ├── button.tsx                                  # pressed: fill + underline, app-wide
-│   ├── segmented-control.tsx                       # tabs: fill + underline app-wide, option ids/aria-controls, ref
+│   ├── segmented-control.tsx                       # every kind: fill + underline app-wide; tabs: option ids/aria-controls, ref
 │   └── dropdown-menu.tsx                           # checkable/radio items, secondary text
 ├── components/editor/
 │   ├── ribbon/

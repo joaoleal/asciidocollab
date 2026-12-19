@@ -142,7 +142,7 @@ Keyboard users reach the toolbar with few Tab presses: each toolbar row is one T
 - **FR-014**: Users who cannot edit the file MUST see no Write, Insert or Table tab; their tab row holds Go to Symbol, Refactor and an Editor settings gear, which shows and hides the Settings row below it.
 - **FR-015**: Every tool's tooltip MUST show its name, its keyboard shortcut if it has one, and the markup it writes (table actions, which rewrite the table rather than write markup, show their name and any unavailable reason); More-menu and submenu entries MUST show the markup too.
 - **FR-016**: Each toolbar row MUST be a single Tab stop with arrow-key, Home and End navigation inside it; tabs MUST be announced as tabs with the selected one identified; pressed and on-states MUST be announced.
-- **FR-017**: The selected tab and every pressed or on-state MUST be shown by more than colour, with an indicator of at least 3:1 contrast against its background in light and dark mode. The indicator (today's fill plus an underline) MUST apply app-wide wherever a pressed button or a selected option of a tab switcher appears, not only in the ribbon; nothing else about those screens changes.
+- **FR-017**: The selected tab and every pressed or on-state MUST be shown by more than colour, with an indicator of at least 3:1 contrast against its background in light and dark mode. The indicator (today's fill plus an underline) MUST apply app-wide wherever a pressed button or the selected option of a segmented switcher (tabs, toggles or single-choice) appears, not only in the ribbon; nothing else about those screens changes.
 - **FR-018**: The ribbon MUST use the application's existing UI controls and design tokens; where a control lacks a needed capability, that control MUST be extended rather than bypassed.
 
 ### Key Entities
@@ -160,7 +160,7 @@ Keyboard users reach the toolbar with few Tab presses: each toolbar row is one T
 - **SC-003**: Moving the cursor into or out of a table moves the editor text by 0 px.
 - **SC-004**: A keyboard user passes the whole toolbar in 3 Tab presses or fewer, against about 35 today.
 - **SC-005**: Choosing the current heading level, or pressing a style on already-styled text, produces no duplicated markers in any of the six text styles or five heading levels.
-- **SC-006**: All state indicators, in the ribbon and on every other screen with a pressed button or tab switcher, measure at least 3:1 contrast in light and dark mode.
+- **SC-006**: All state indicators, in the ribbon and on every other screen with a pressed button or segmented switcher, measure at least 3:1 contrast in light and dark mode.
 
 ## Assumptions
 

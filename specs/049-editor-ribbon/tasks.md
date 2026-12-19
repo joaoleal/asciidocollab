@@ -41,10 +41,11 @@ builds on.
   (not `aria-expanded`), app-wide, in `apps/web/src/components/ui/button.tsx`, and add a `pressed` passthrough to
   `apps/web/src/components/editor/editor-toolbar-button.tsx`; the indicator measures at least 3:1 against its background in
   light and dark from the design tokens (`apps/web/tests/lib/theme-tokens.ts`) (research R1, FR-017, SC-006).
-- [ ] T003 [P] Extend `SegmentedControl` `kind="tabs"` in `apps/web/src/components/ui/segmented-control.tsx` with today's
-  fill plus an underline on the selected option, app-wide, per-option `id` and `aria-controls`, and `ref` passthrough (the enclosing `Toolbar` owns
-  `tabIndex`); manual activation (arrows focus, Enter/Space select); the underline measures at least 3:1 in light and dark (research
-  R1, FR-016, FR-017, SC-006).
+- [ ] T003 [P] Give the selected option of every `SegmentedControl` kind (`tabs`, `toggle`, `radio`) in
+  `apps/web/src/components/ui/segmented-control.tsx` today's fill plus an underline, app-wide, measuring at least 3:1 in
+  light and dark; for `kind="tabs"` add per-option `id` and `aria-controls` and `ref` passthrough (the enclosing
+  `Toolbar` owns `tabIndex`). It gains no key handling, so switchers outside the ribbon keep today's keyboard behaviour
+  (research R1, FR-016, FR-017, SC-006).
 - [ ] T004 [P] Extend `apps/web/src/components/ui/dropdown-menu.tsx` with checkable and single-choice items (from the
   wrapped Radix primitive) and a secondary-text slot for markup beside an entry (research R1, R5, FR-015).
 - [ ] T005 [P] Move the insert helpers (`insertSnippet`, `insertSnippetAt`, `insertSourceBlock`, `insertCaption`,
@@ -103,7 +104,7 @@ height is constant, and each action is in the row or in More tools.
   contracts/ribbon-ui.md, FR-001–FR-009, FR-015, security constraints 5–6). Depends on T001–T004, T009–T012.
 - [ ] T014 [US1] Mount the ribbon in `apps/web/src/components/editor/editor-chrome.tsx` in place of `EditorToolbar`, migrate
   the remaining assertions of `apps/web/tests/components/editor/editor-toolbar.test.tsx` to the ribbon tests, then delete
-  `editor-toolbar.tsx` and its test. Verified in the browser by a new `apps/web/e2e/editor-ribbon.spec.ts`: the width sweep
+  `editor-toolbar.tsx` and its test. Verified in the browser by the ribbon e2e spec (plan § Source Code): the width sweep
   240–1440 px on Write and Insert in the two-row layout (no clipped or wrapped control, constant height of at most 116
   px, no tool in More at 520 px, every action reachable within SC-002's activation count, tab row shortening, a menu
   closing on resize) and, in a real browser, a heading level replaced and removed, the checked level, Bold pressed and
@@ -140,7 +141,7 @@ in the browser by T014's e2e cases.
   (research R6, R8, FR-003, FR-012).
 - [ ] T016 [US3] Add the Table tab to the ribbon: shown while `tableContext !== null` and the user can edit, never selected
   automatically, returning to the previous tab when it disappears (including when a collaborator's edit removes the
-  table), fitted like the other rows; verified in the browser (`apps/web/e2e/editor-ribbon.spec.ts`): 0 px text
+  table), fitted like the other rows; verified in the browser by the ribbon e2e spec: 0 px text
   shift entering and leaving a table, the header-row reason on Remove Row, the tab following a file switch, and the
   Table tab in the width sweep; remove `editor-table-context-toolbar.tsx` and its test,
   `apps/web/src/hooks/use-table-context.ts` and `apps/web/tests/hooks/use-table-context.test.tsx`, the `tableContext` prop
@@ -194,13 +195,13 @@ see Go to Symbol, Refactor and the gear.
 - [ ] T024 [US4] Add the Settings tab to the ribbon, set apart from the writing tabs: the horizontal settings panel plus a
   "Toolbar rows" radio (1 row / 2 rows), settings controls ranked and fitted like the other rows; thread `toolbarRows`
   from `apps/web/src/components/editor/asciidoc-editor.tsx` through `editor-chrome.tsx` and drive the fixed one-row
-  layout of at most 82 px from it; verified in the browser (`apps/web/e2e/editor-ribbon.spec.ts`): the one-row
+  layout of at most 82 px from it; verified in the browser by the ribbon e2e spec: the one-row
   layout, the switch and the Settings tab in the width sweep of both layouts, stubbing the preferences GET **and** PUT
   with `page.route` in every such test so the shared account is never written (research R5, R10, R11, FR-005, FR-006,
   FR-013, SC-001). Depends on T016, T022, T023.
 - [ ] T025 [US4] Give read-only users a tab row of Go to Symbol, Refactor and an "Editor settings" gear
   (`aria-expanded`, `aria-controls`) that shows a region of the same name holding the Settings row; no Write, Insert or
-  Table tab, as presentation only; the read-only view verified in the browser (`apps/web/e2e/editor-ribbon.spec.ts`) (contracts/ribbon-ui.md, FR-014, security constraint 7). Depends on T024.
+  Table tab, as presentation only; the read-only view verified in the browser by the ribbon e2e spec (contracts/ribbon-ui.md, FR-014, security constraint 7). Depends on T024.
 - [ ] T026 [US4] Remove the interim gear and surface from the AsciiDoc path of the ribbon now that Settings is a tab
   (research R10). Depends on T025.
 - [ ] T027 [US4] Update `apps/web/e2e/editor-line-wrap.spec.ts`, `apps/web/e2e/git-sync-demo.spec.ts` and
@@ -221,7 +222,7 @@ contrast are built and checked in T002 and T003).
 - [ ] T028 [US5] Complete the ribbon's keyboard and accessibility contract in
   `apps/web/src/components/editor/ribbon/editor-ribbon.tsx`: names and roles per contracts/ribbon-ui.md, unavailable
   actions focusable with their reason as description, focus order tab row → tools row → out, no focus trap in the
-  Settings row; verified in the browser (`apps/web/e2e/editor-ribbon.spec.ts`) by counting Tab stops and roving every row (FR-012, FR-016,
+  Settings row; verified in the browser by the ribbon e2e spec by counting Tab stops and roving every row (FR-012, FR-016,
   SC-004). Depends on T016, T027.
 
 **Checkpoint**: all stories complete.
@@ -261,7 +262,7 @@ contrast are built and checked in T002 and T003).
 
 ```text
 Foundational:  T001, T002, T003, T004, T005, T006, T007 together; then T008; then T009, T010
-After T010:    T011, T012 (US1) | T015 (US3) | T017 → T018 → T019/T021, T022 (US4) | T023
+After T010:    T011, T012 (US1) | T015 (US3) | T017 → T018 → T019/T021 (US4) | T023; T022 after T016
 ```
 
 ## Implementation Strategy
