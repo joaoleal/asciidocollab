@@ -407,4 +407,19 @@ describe('EditorRibbon in a narrow editor', () => {
     expect(within(tools()).queryByRole('button', { name: 'More tools' })).not.toBeInTheDocument();
     expect(tool('Heading')).not.toHaveTextContent('Heading');
   });
+
+  test('fits a viewer\'s settings row on the one line it is drawn on, whatever their toolbar rows', () => {
+    mockWidth.value = 140;
+    const shown = (toolbarRows: 1 | 2) => {
+      const { unmount } = render(<EditorRibbon {...settings({ view: editor('Text'), canEdit: false, toolbarRows })} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Editor settings' }));
+      const region = screen.getByRole('region', { name: 'Editor settings' });
+      const labels = within(region).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
+      unmount();
+      return labels;
+    };
+    const oneLine = shown(1);
+    expect(oneLine).toContain('More tools');
+    expect(shown(2)).toEqual(oneLine);
+  });
 });

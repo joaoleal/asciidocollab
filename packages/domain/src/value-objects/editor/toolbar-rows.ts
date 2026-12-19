@@ -27,7 +27,7 @@ export class ToolbarRows {
   }
 
   /**
-   * Returns the layout a user who never chose one gets: two rows, the ribbon with its labels.
+   * Returns the layout a user who never chose one gets: two lines of tools.
    *
    * @returns A ToolbarRows holding the two-row count.
    */

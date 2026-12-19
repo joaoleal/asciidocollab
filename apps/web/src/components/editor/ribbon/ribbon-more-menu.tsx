@@ -20,7 +20,7 @@ export interface MoreAction {
   id: string;
   /** The tool's name. */
   name: string;
-  /** The markup it writes, or why it is unavailable, shown beside the name as text. */
+  /** The markup it writes, shown beside the name as text; an unavailable entry shows its `reason` instead. */
   hint?: string;
   /** Why the entry cannot run now; it is shown and the entry does nothing. */
   reason?: string | null;

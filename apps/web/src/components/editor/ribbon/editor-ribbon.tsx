@@ -485,7 +485,9 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
     settings: settingsGroups,
   };
   const groups = groupsOf[rowTab]();
-  const states = fit(groups, widths, available, toolbarRows);
+  // A viewer's settings row is always one line, whatever their layout preference.
+  const rows: ToolbarRowsValue = canEdit ? toolbarRows : 1;
+  const states = fit(groups, widths, available, rows);
   const rowLabel = `${TAB_NAMES[rowTab]} tools`;
 
   const refactorAtCursor = () => onRefactor?.(view ? symbolAtCursor(view) : null);
@@ -522,8 +524,8 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
   const rowHeight = toolbarRows === 1 ? 'h-10' : 'h-[76px]';
 
   const row = (
-    <div ref={rowReference} className={`${canEdit ? rowHeight : 'py-1'} flex min-w-0 items-stretch px-2 py-1`}>
-      <FittedRow label={rowLabel} groups={groups} states={states} widths={widths} rows={canEdit ? toolbarRows : 1} closeSignal={available} onRan={focusEditor} />
+    <div ref={rowReference} className={`${canEdit ? rowHeight : ''} flex min-w-0 items-stretch px-2 py-1`}>
+      <FittedRow label={rowLabel} groups={groups} states={states} widths={widths} rows={rows} closeSignal={available} onRan={focusEditor} />
     </div>
   );
 

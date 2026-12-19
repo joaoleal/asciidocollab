@@ -277,6 +277,14 @@ Implementation review pass 1 (security clean; architecture three P2 and advisori
   normalised once, `Toolbar` member docs as JSDoc, the test language reuses the cached test parser. Not changed:
   `shortcutLabel` shows Ctrl on macOS as the old toolbar did (pre-existing behaviour).
 
+Implementation review pass 2 (security clean with one hardening note; architecture one P2 and advisories, all fixed):
+
+- A viewer's settings row is fitted for the one line it is drawn on; before, a two-row preference made it fit for two
+  lines and clip controls in a narrow panel (unit test added).
+- The style shortcuts change nothing in a read-only editor (unreachable today, since a viewer's editor takes no focus).
+- Advisories: the `toolbarRows` default's docs describe the row count only, `MoreAction.hint`'s doc names `reason`,
+  an empty doc line and a repeated `py-1` removed.
+
 ## Dependencies & Execution Order
 
 - **Foundational (T001–T010)** blocks every story. T001–T007 run in parallel; T008 needs T007; T009 needs T005, T006,

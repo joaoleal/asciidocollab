@@ -8,7 +8,6 @@ import { toggleInlineFormat, wrapWith } from './asciidoc-inline-format';
  *  - Mod-/ toggles a line comment,
  *  - typing an emphasis mark over a selection wraps it (auto-pair).
  * Bindings avoid clashing with save / find / undo.
- *
  */
 
 /** Emphasis marks eligible for type-over-selection auto-wrapping. */
