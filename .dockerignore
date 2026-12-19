@@ -41,8 +41,7 @@ docker/pki.bak.*
 
 # Docs / specs not needed at build time
 specs
-assets
-TODO.txt
+docs
 
 # Ruby build tree for the wasm engine — the prebuilt .wasm blob is kept (it is a
 # file, not under this directory), but the multi-GB build checkout is excluded.

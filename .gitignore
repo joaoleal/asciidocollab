@@ -95,3 +95,6 @@ apps/web/ds-tailwind-input.css
 playwright-report/
 
 test-results/
+
+# State the superpowers agent plugin keeps in the checkout
+.superpowers/

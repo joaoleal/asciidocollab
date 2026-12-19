@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/banner.png" alt="AsciiDoCollab" width="100%"></p>
+<p align="center"><img src="docs/assets/banner.png" alt="AsciiDoCollab" width="100%"></p>
 
 <p align="center">
   <a href="https://github.com/joaoleal/asciidocollab/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/joaoleal/asciidocollab/ci.yml?branch=main&label=CI&logo=github" alt="CI status"></a>
