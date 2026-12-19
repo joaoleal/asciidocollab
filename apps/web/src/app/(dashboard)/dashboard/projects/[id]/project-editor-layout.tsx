@@ -19,7 +19,7 @@ import { useFileSelection } from '@/hooks/use-file-selection';
 import { useFileHistory } from '@/hooks/use-file-history';
 import { useEditorPreferences } from '@/hooks/use-editor-preferences';
 import { useElementWidth } from '@/hooks/use-element-width';
-import { editorPanelMinSize } from '@/lib/editor/editor-panel-min-size';
+import { COMMENTS_PANEL_MIN_SIZE, PREVIEW_PANEL_MIN_SIZE, editorPanelMinSize } from '@/lib/editor/editor-panel-min-size';
 import { LeftPanel } from '@/components/editor/left-panel';
 import { RightPanel } from '@/components/editor/right-panel';
 import { RightPanelRail } from '@/components/editor/right-panel-rail';
@@ -695,7 +695,7 @@ export function ProjectEditorLayout({
               <PanelResizeHandle data-testid="preview-resize-handle" className="group relative z-10 -mx-[3px] flex w-[7px] shrink-0 cursor-col-resize items-stretch justify-center outline-none">
                 <span className="w-px bg-border transition-colors group-hover:bg-primary/60 group-data-[resize-handle-state=drag]:bg-primary" />
               </PanelResizeHandle>
-              <Panel id="editor-preview" order={2} defaultSize={sharedSize / 2} minSize={20} className="overflow-hidden" data-testid="preview-panel">
+              <Panel id="editor-preview" order={2} defaultSize={sharedSize / 2} minSize={PREVIEW_PANEL_MIN_SIZE} className="overflow-hidden" data-testid="preview-panel">
                 {previewMode === 'html' ? (
                   // Deliberately NOT keyed on the open file. A key here remounted the whole panel on
                   // every file switch, which threw away its render engine and reset it to a state that
@@ -802,7 +802,7 @@ export function ProjectEditorLayout({
                 // the panel, and at the old default the control row's tab labels wrapped onto two
                 // lines. The min is raised for the same reason.
                 defaultSize={RIGHT_PANEL_SIZE}
-                minSize={22}
+                minSize={COMMENTS_PANEL_MIN_SIZE}
                 maxSize={40}
                 collapsible
                 className="flex flex-col overflow-hidden"

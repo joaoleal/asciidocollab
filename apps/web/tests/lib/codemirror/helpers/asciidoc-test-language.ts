@@ -1,20 +1,9 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { buildParser } from '@lezer/generator';
 import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
 import { LRLanguage, LanguageSupport, ensureSyntaxTree } from '@codemirror/language';
-import { createTestBlockTokenizer, createTestBlockContext } from '../../../helpers/asciidoc-test-tokenizer';
-
-// The generated parser is ESM and does not load under jest, so the grammar is built from source with the test
-// tokenizer, once per test file.
-const grammar = fs.readFileSync(path.resolve(__dirname, '../../../../src/lib/codemirror/asciidoc.grammar'), 'utf8');
-const parser = buildParser(grammar, {
-  externalTokenizer: (_name: string, terms: Record<string, number>) => createTestBlockTokenizer(terms),
-  contextTracker: (terms: Record<string, number>) => createTestBlockContext(terms),
-});
+import { getParser } from './tokenize';
 
 /** The AsciiDoc language, built from the grammar source, for states and views in tests. */
-export const asciidocTestLanguage: LanguageSupport = new LanguageSupport(LRLanguage.define({ name: 'asciidoc', parser }));
+export const asciidocTestLanguage: LanguageSupport = new LanguageSupport(LRLanguage.define({ name: 'asciidoc', parser: getParser() }));
 
 /**
  * An editor state holding `source` with its syntax tree fully parsed. A `‸` in `source` marks the cursor; two mark a

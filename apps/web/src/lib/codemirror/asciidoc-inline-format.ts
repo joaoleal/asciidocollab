@@ -98,13 +98,13 @@ function spansIn(parser: Parser, text: string, base: number, from: number, to: n
  * Only the selection's line is parsed, on its own, with the document's AsciiDoc parser: a lone line reads as the first
  * line of a paragraph, so styles on continuation lines, in block bodies, titles and table cells are found by the same
  * rules the highlighter uses. Nothing is found inside listing, literal, passthrough, comment or STEM blocks.
- * `ponytail:` a style crossing a line break is not found; toggling there wraps, as before. A multi-line parse would
+ * Limit: a style crossing a line break is not found; toggling there wraps, as before. A multi-line parse would
  * lift that.
  *
  * @param state - Editor state asked.
  * @returns The styles found, each with its span; empty when there is no parser or none applies.
  */
-export function activeInlineFormatSpans(state: EditorState): ReadonlyMap<InlineFormat, InlineSpan> {
+function activeInlineFormatSpans(state: EditorState): ReadonlyMap<InlineFormat, InlineSpan> {
   const found = new Map<InlineFormat, InlineSpan>();
   const parser = state.facet(language)?.parser;
   const { from, to } = state.selection.main;

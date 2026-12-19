@@ -26,7 +26,8 @@ export interface TokenTuple {
 
 let cachedParser: LRParser | null | undefined;
 
-function getParser(): LRParser {
+/** The AsciiDoc parser built from the grammar source with the test tokenizer, built once per test file. */
+export function getParser(): LRParser {
   if (cachedParser === undefined) {
     const grammarPath = path.resolve(__dirname, '../../../../src/lib/codemirror/asciidoc.grammar');
     const grammarSource = fs.readFileSync(grammarPath, 'utf8');

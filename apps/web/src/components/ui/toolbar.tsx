@@ -8,12 +8,12 @@ const ITEM_SELECTOR = "button, input, select, textarea, a[href], [role='combobox
 
 /** Settings of a row of controls that is one Tab stop. */
 export interface ToolbarProperties {
-  // The toolbar's accessible name, unless `labelledBy` names it.
+  /** The toolbar's accessible name, unless `labelledBy` names it. */
   label?: string;
-  // The id of the element that names the toolbar.
+  /** The id of the element that names the toolbar. */
   labelledBy?: string;
   children: React.ReactNode;
-  // Layout of the row; the roving behaviour is not configurable.
+  /** Layout of the row; the roving behaviour is not configurable. */
   className?: string;
   "data-testid"?: string;
 }

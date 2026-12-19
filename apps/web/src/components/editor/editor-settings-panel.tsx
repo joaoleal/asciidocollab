@@ -26,6 +26,27 @@ export const THEME_OPTIONS: { value: EditorThemeValue; label: string }[] = [
   { value: 'high-contrast', label: 'High Contrast' },
 ];
 
+/** One step of the font size: the size it sets, and why it is unavailable at the end of the range. */
+export interface FontSizeStep {
+  /** The font size the step sets, kept inside the allowed range. */
+  size: number;
+  /** Why the step is unavailable, or null when it can be taken. */
+  reason: string | null;
+}
+
+/**
+ * The two steps from a font size, shared by the stepper and the More menu so both stop at the same ends.
+ *
+ * @param fontSize - The current editor font size in px.
+ * @returns The step down and the step up.
+ */
+export function fontSizeSteps(fontSize: number): { smaller: FontSizeStep; larger: FontSizeStep } {
+  return {
+    smaller: { size: Math.max(FONT_SIZE_MIN, fontSize - 1), reason: fontSize <= FONT_SIZE_MIN ? 'Already the smallest size' : null },
+    larger: { size: Math.min(FONT_SIZE_MAX, fontSize + 1), reason: fontSize >= FONT_SIZE_MAX ? 'Already the largest size' : null },
+  };
+}
+
 /**
  * The font size control: decrease, the size as a number field, increase. Each end is unavailable, with its reason, at
  * the smallest and largest size.
@@ -36,6 +57,7 @@ export const THEME_OPTIONS: { value: EditorThemeValue; label: string }[] = [
  * @returns The three controls in a row.
  */
 export function FontSizeStepper({ fontSize, setFontSize }: { fontSize: number; setFontSize: (size: number) => void }) {
+  const { smaller, larger } = fontSizeSteps(fontSize);
   return (
     <div className="flex items-center gap-1">
       <IconButton
@@ -43,8 +65,8 @@ export function FontSizeStepper({ fontSize, setFontSize }: { fontSize: number; s
         variant="outline"
         label="Decrease font size"
         icon={<Minus />}
-        onClick={() => setFontSize(Math.max(FONT_SIZE_MIN, fontSize - 1))}
-        disabledReason={fontSize <= FONT_SIZE_MIN && 'Already the smallest size'}
+        onClick={() => setFontSize(smaller.size)}
+        disabledReason={smaller.reason}
       />
       <input
         type="number"
@@ -63,8 +85,8 @@ export function FontSizeStepper({ fontSize, setFontSize }: { fontSize: number; s
         variant="outline"
         label="Increase font size"
         icon={<Plus />}
-        onClick={() => setFontSize(Math.min(FONT_SIZE_MAX, fontSize + 1))}
-        disabledReason={fontSize >= FONT_SIZE_MAX && 'Already the largest size'}
+        onClick={() => setFontSize(larger.size)}
+        disabledReason={larger.reason}
       />
     </div>
   );

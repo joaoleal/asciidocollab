@@ -266,6 +266,17 @@ Deviations from the tasks as written, and work discovered while implementing:
   on main, hidden by test timing). It now breaks between the indicator and the counts, and the narrow-layout e2e
   check waits for the readout.
 
+Implementation review pass 1 (security clean; architecture three P2 and advisories, all fixed):
+
+- The panel minimums live in one module (`PREVIEW_PANEL_MIN_SIZE`, `COMMENTS_PANEL_MIN_SIZE`), and the editor's cap is
+  computed from them.
+- `fontSizeSteps` in `editor-settings-panel.tsx` is the one owner of the font-size steps and their reasons, for the
+  stepper and the More menu.
+- The tab row measures the real Go to Symbol and Refactor buttons instead of reserving a fixed 68 px.
+- Advisories: `activeInlineFormatSpans` made module-private, the tab icon hoisted into `TabIcon`, the rows value
+  normalised once, `Toolbar` member docs as JSDoc, the test language reuses the cached test parser. Not changed:
+  `shortcutLabel` shows Ctrl on macOS as the old toolbar did (pre-existing behaviour).
+
 ## Dependencies & Execution Order
 
 - **Foundational (T001–T010)** blocks every story. T001–T007 run in parallel; T008 needs T007; T009 needs T005, T006,

@@ -11,13 +11,12 @@ import {
 import { SegmentedControl, type SegmentedOption } from '@/components/ui/segmented-control';
 import { Select } from '@/components/ui/select';
 import { Toolbar } from '@/components/ui/toolbar';
-import { FontSizeStepper, THEME_OPTIONS } from '@/components/editor/editor-settings-panel';
+import { FontSizeStepper, THEME_OPTIONS, fontSizeSteps } from '@/components/editor/editor-settings-panel';
 import { useElementWidth } from '@/hooks/use-element-width';
 import { useKeyBindings } from '@/hooks/use-key-bindings';
 import { useRibbonEditorState } from '@/hooks/use-ribbon-editor-state';
 import type { EditorThemeValue } from '@/hooks/use-editor-preferences';
 import type { ToolbarRowsValue } from '@asciidocollab/primitives';
-import { FONT_SIZE_MAX, FONT_SIZE_MIN } from '@/lib/editor-config';
 import { symbolAtCursor, type CursorSymbol } from '@/lib/codemirror/asciidoc-symbol-at-cursor';
 import { fitRibbon, lineCut, type FitItem, type FitState } from './fit-ribbon';
 import { RibbonMoreMenu, type MoreEntry } from './ribbon-more-menu';
@@ -112,6 +111,29 @@ const ROW_PADDING = 16 + 4;
 
 const TAB_NAMES: Readonly<Record<RibbonTab, string>> = { write: 'Write', insert: 'Insert', table: 'Table', settings: 'Settings' };
 const TAB_ICONS = { write: PenLine, insert: SquarePlus, table: TableIcon, settings: Settings } as const;
+
+/** Draws a tab's icon. */
+function TabIcon({ tab }: { tab: RibbonTab }) {
+  const Icon = TAB_ICONS[tab];
+  return <Icon />;
+}
+
+/**
+ * Go to Symbol and Refactor, the actions every tab row keeps. The tab row draws them; the measuring row draws them
+ * without handlers, so the room reserved for them is their real width and only those offered are counted.
+ */
+function SymbolActions({ onGoToSymbol, onRefactor }: { onGoToSymbol?: () => void; onRefactor?: () => void }) {
+  return (
+    <>
+      {onGoToSymbol && (
+        <IconButton size="toolbar" label="Go to Symbol" icon={<ListTree />} tooltip={tooltipText('Go to Symbol', 'Ctrl+Shift+O')} onClick={onGoToSymbol} />
+      )}
+      {onRefactor && (
+        <IconButton size="toolbar" label="Refactor" icon={<Replace />} tooltip={tooltipText('Refactor', 'Ctrl+Shift+R')} onClick={onRefactor} />
+      )}
+    </>
+  );
+}
 
 const ROW_OPTIONS: ReadonlyArray<SegmentedOption<'1' | '2'>> = [
   { value: '1', label: '1 row' },
@@ -409,12 +431,13 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
   };
 
   const settingsGroups = (): RowItem[][] => {
+    const { smaller, larger } = fontSizeSteps(fontSize);
     const fontSizeItem: RowItem = {
       id: 'font-size', keepRank: 1000,
       render: () => <FontSizeStepper fontSize={fontSize} setFontSize={setFontSize} />,
       more: [
-        { kind: 'action', id: 'font-smaller', name: 'Decrease font size', hint: String(fontSize), reason: fontSize <= FONT_SIZE_MIN ? 'Already the smallest size' : null, onSelect: () => setFontSize(fontSize - 1) },
-        { kind: 'action', id: 'font-larger', name: 'Increase font size', hint: String(fontSize), reason: fontSize >= FONT_SIZE_MAX ? 'Already the largest size' : null, onSelect: () => setFontSize(fontSize + 1) },
+        { kind: 'action', id: 'font-smaller', name: 'Decrease font size', hint: String(fontSize), reason: smaller.reason, onSelect: () => setFontSize(smaller.size) },
+        { kind: 'action', id: 'font-larger', name: 'Increase font size', hint: String(fontSize), reason: larger.reason, onSelect: () => setFontSize(larger.size) },
       ],
     };
     const themeItem: RowItem = {
@@ -440,15 +463,16 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
       toggle('text-preview', 'Text preview', <MapIcon />, minimapEnabled, setMinimapEnabled, 3, 97),
       ...(setBlameEnabled === undefined ? [] : [toggle('blame', 'Blame', <UserRoundSearch />, blameEnabled, setBlameEnabled, 3, 96)]),
     ];
+    const rowsValue = toolbarRows === 1 ? '1' : '2';
     const rowsItem: RowItem[] = setToolbarRows === undefined ? [] : [{
       id: 'toolbar-rows', keepRank: 95,
       render: () => (
         <SegmentedControl
-          label="Toolbar rows" kind="radio" size="compact" options={ROW_OPTIONS} value={String(toolbarRows) === '1' ? '1' : '2'}
+          label="Toolbar rows" kind="radio" size="compact" options={ROW_OPTIONS} value={rowsValue}
           onChange={(value) => setToolbarRows(value === '1' ? 1 : 2)}
         />
       ),
-      more: [{ kind: 'choice', id: 'toolbar-rows', name: 'Toolbar rows', value: String(toolbarRows), options: ROW_OPTIONS, onValueChange: (value) => setToolbarRows(value === '1' ? 1 : 2) }],
+      more: [{ kind: 'choice', id: 'toolbar-rows', name: 'Toolbar rows', value: rowsValue, options: ROW_OPTIONS, onValueChange: (value) => setToolbarRows(value === '1' ? 1 : 2) }],
     }];
     return [[fontSizeItem, themeItem], toggles, rowsItem].filter((group) => group.length > 0);
   };
@@ -464,6 +488,8 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
   const states = fit(groups, widths, available, toolbarRows);
   const rowLabel = `${TAB_NAMES[rowTab]} tools`;
 
+  const refactorAtCursor = () => onRefactor?.(view ? symbolAtCursor(view) : null);
+
   // The tab row fits by the same rule: Settings loses its name first, then Table, then the writing tabs.
   const tabIds: RibbonTab[] = canEdit ? ['write', 'insert', ...(tableShown ? ['table' as const] : [])] : [];
   const tabItem = (id: RibbonTab, nameRank: number): RowItem => ({
@@ -471,7 +497,7 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
     render: (named) => (
       <SegmentedControl
         kind="tabs" size="toolbar"
-        options={[{ value: id, label: TAB_NAMES[id], icon: (() => { const Icon = TAB_ICONS[id]; return <Icon />; })(), iconOnly: !named }]}
+        options={[{ value: id, label: TAB_NAMES[id], icon: <TabIcon tab={id} />, iconOnly: !named }]}
         value={id} onChange={() => {}}
       />
     ),
@@ -480,13 +506,15 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
   const tabRowGroups: RowItem[][] = [
     tabIds.map((id) => tabItem(id, id === 'table' ? 2 : 3)),
     ...(canEdit ? [[tabItem('settings', 1)]] : []),
-    [{ id: 'fixed', render: () => <span className="inline-block w-[68px]" />, more: [] }],
+    [{
+      id: 'fixed', more: [],
+      render: () => <span className="inline-flex gap-1"><SymbolActions onGoToSymbol={onGoToSymbol} onRefactor={onRefactor && refactorAtCursor} /></span>,
+    }],
   ];
   const tabStates = fit(tabRowGroups, tabWidths, tabRowAvailable, 1);
   const tabNamed = (id: RibbonTab) => tabStates.get(`tab-${id}`) !== 'bare';
   const tabOption = (id: RibbonTab): SegmentedOption<RibbonTab> => {
-    const Icon = TAB_ICONS[id];
-    return { value: id, label: TAB_NAMES[id], icon: <Icon />, iconOnly: !tabNamed(id), id: `${baseId}-tab-${id}`, controls: `${baseId}-panel` };
+    return { value: id, label: TAB_NAMES[id], icon: <TabIcon tab={id} />, iconOnly: !tabNamed(id), id: `${baseId}-tab-${id}`, controls: `${baseId}-panel` };
   };
 
   const regionId = `${baseId}-settings`;
@@ -508,15 +536,7 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
               <SegmentedControl label="Writing tabs" kind="tabs" size="toolbar" options={tabIds.map(tabOption)} value={shownTab} onChange={chooseTab} />
             )}
             <span className="flex-1" />
-            {onGoToSymbol && (
-              <IconButton size="toolbar" label="Go to Symbol" icon={<ListTree />} tooltip={tooltipText('Go to Symbol', 'Ctrl+Shift+O')} onClick={onGoToSymbol} />
-            )}
-            {onRefactor && (
-              <IconButton
-                size="toolbar" label="Refactor" icon={<Replace />} tooltip={tooltipText('Refactor', 'Ctrl+Shift+R')}
-                onClick={() => onRefactor(view ? symbolAtCursor(view) : null)}
-              />
-            )}
+            <SymbolActions onGoToSymbol={onGoToSymbol} onRefactor={onRefactor && refactorAtCursor} />
             {canEdit ? (
               <SegmentedControl label="Settings tab" kind="tabs" size="toolbar" options={[tabOption('settings')]} value={shownTab} onChange={chooseTab} />
             ) : (
