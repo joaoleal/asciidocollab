@@ -14,6 +14,7 @@ import {
   ProjectNotFoundError,
   ProjectAlreadyArchivedError,
   ProjectNotArchivedError,
+  InvalidProjectNameError,
 } from "@asciidocollab/domain";
 import { getAuthenticatedUserId } from "../plugins/require-auth";
 import { requestContextFrom } from "../lib/request-context";
@@ -204,6 +205,18 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
 
     const userId = getAuthenticatedUserId(request);
 
+    // The schema only counts characters; a name of spaces passes it and is refused here, as the
+    // user's mistake it is rather than a server failure.
+    let projectName: ProjectName;
+    try {
+      projectName = ProjectName.create(name);
+    } catch (error) {
+      if (!(error instanceof InvalidProjectNameError)) throw error;
+      return reply.status(400).send({
+        error: { code: "VALIDATION_ERROR", message: error.message },
+      });
+    }
+
     const useCase = new CreateProjectUseCase(
       request.server.repos.project,
       request.server.repos.fileNode,
@@ -213,7 +226,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
 
     const result = await useCase.execute(
       UserId.create(userId),
-      ProjectName.create(name),
+      projectName,
       description || null,
       tags || [],
     );

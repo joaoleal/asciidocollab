@@ -248,6 +248,26 @@ describe('POST /api/projects', () => {
     expect(response.statusCode).toBe(400);
     expect(JSON.parse(response.body).error.code).toBe('VALIDATION_ERROR');
   });
+
+  it('refuses a name of only spaces with 400 and the reason, without creating anything', async () => {
+    const execute = jest.spyOn(CreateProjectUseCase.prototype, 'execute');
+    // The spy is shared with the tests above; only this request's calls count.
+    execute.mockClear();
+
+    const app = buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/projects',
+      payload: { name: '   ' },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(JSON.parse(response.body).error).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: 'Project name must not be empty',
+    });
+    expect(execute).not.toHaveBeenCalled();
+  });
 });
 
 describe('PATCH /api/projects/:id', () => {
