@@ -1,6 +1,14 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
-import { GitOperation, GitOperationId, ProjectId, UserId, type GitOperationKind, type GitOperationState } from '@asciidocollab/domain';
+import {
+  AUDIT_GIT_PULL_UNDONE,
+  GitOperation,
+  GitOperationId,
+  ProjectId,
+  UserId,
+  type GitOperationKind,
+  type GitOperationState,
+} from '@asciidocollab/domain';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { gitUndoPullRoutes } from '../../../../src/routes/projects/git/undo-pull';
 import { errorHandler } from '../../../../src/plugins/error-handler';
@@ -24,6 +32,8 @@ interface HarnessOptions {
   undoAfterwards?: GitOperation | null;
   /** The operation waiting on a conflict when the request came in, and what it was once the worker was called. */
   awaitingConflict?: { readonly before: GitOperation; readonly afterwards: GitOperation };
+  /** Who the audit trail says abandoned that conflict, if anybody. */
+  abandonedBy?: string;
 }
 
 const PULL_ID = '550e8400-e29b-41d4-a716-446655440020';
@@ -43,6 +53,14 @@ function buildHarness(options: HarnessOptions = {}) {
     findActiveOperation: jest.fn(async () => options.awaitingConflict?.before ?? null),
     findById: jest.fn(async () => options.awaitingConflict?.afterwards ?? null),
   };
+  const findWithFilters = jest.fn(async (filters: { userId?: string; actionType?: string }) => {
+    const abandoned = options.abandonedBy !== undefined && options.awaitingConflict !== undefined;
+    const items =
+      abandoned && filters.userId === options.abandonedBy && filters.actionType === AUDIT_GIT_PULL_UNDONE
+        ? [{ userId: UserId.create(options.abandonedBy ?? ACTOR_ID), action: AUDIT_GIT_PULL_UNDONE, resourceId: options.awaitingConflict?.before.id.value }]
+        : [];
+    return { items, total: items.length, page: 1, limit: 20 };
+  });
   const watch = jest.fn();
 
   const undoPull = jest.fn(async () => {
@@ -64,7 +82,7 @@ function buildHarness(options: HarnessOptions = {}) {
       projectMember: {
         findByCompositeKey: jest.fn(async () => (role === null ? null : { role: { value: role } })),
       },
-      auditLog: { save: auditSave },
+      auditLog: { save: auditSave, findWithFilters },
       gitOperation,
     } as never);
     app.decorate('contentWrites', { settled: settledWrites });
@@ -197,6 +215,7 @@ describe('POST /projects/:projectId/git/undo-pull', () => {
           before: operation(PULL_ID, 'PULL', 'AWAITING_CONFLICT'),
           afterwards: operation(PULL_ID, 'PULL', 'ABORTED'),
         },
+        abandonedBy: ACTOR_ID,
       });
       const app = await build();
 
@@ -205,6 +224,24 @@ describe('POST /projects/:projectId/git/undo-pull', () => {
       expect(response.statusCode).toBe(202);
       expect(response.json()).toEqual({ operationId: PULL_ID });
       expect(emit).toHaveBeenCalledWith(PROJECT_ID, { type: 'tree-changed' });
+      await app.close();
+    });
+
+    it('never takes a conflict somebody else abandoned meanwhile for the outcome of this undo', async () => {
+      const { build, emit } = buildHarness({
+        clientError: lost,
+        awaitingConflict: {
+          before: operation(PULL_ID, 'PULL', 'AWAITING_CONFLICT'),
+          afterwards: operation(PULL_ID, 'PULL', 'ABORTED'),
+        },
+        abandonedBy: '550e8400-e29b-41d4-a716-446655440099',
+      });
+      const app = await build();
+
+      const response = await postUndo(app, PROJECT_ID);
+
+      expect(response.statusCode).toBe(502);
+      expect(emit).not.toHaveBeenCalled();
       await app.close();
     });
 

@@ -26,6 +26,8 @@ interface HarnessOptions {
   settled?: boolean;
   /** The newest discard operation of the project after the worker was called (null before it). */
   discardAfterwards?: GitOperation | null;
+  /** A pull waiting on a conflict when the request came in, and what it was once the worker was called. */
+  awaitingConflict?: { readonly before: GitOperation; readonly afterwards: GitOperation };
 }
 
 const EARLIER_DISCARD_ID = '550e8400-e29b-41d4-a716-446655440010';
@@ -66,8 +68,8 @@ function buildHarness(options: HarnessOptions = {}) {
   const earlierDiscard = discardOperation(EARLIER_DISCARD_ID, 'SUCCEEDED');
   let workerCalled = false;
   const findMostRecentByKind = jest.fn(async () => (workerCalled ? (discardAfterwards ?? earlierDiscard) : earlierDiscard));
-  const findActiveOperation = jest.fn(async () => null);
-  const findById = jest.fn(async () => null);
+  const findActiveOperation = jest.fn(async () => options.awaitingConflict?.before ?? null);
+  const findById = jest.fn(async () => options.awaitingConflict?.afterwards ?? null);
   const gitOperation = { findMostRecentByKind, findActiveOperation, findById };
 
   const discardChanges = jest.fn(async () => {
@@ -374,6 +376,19 @@ describe('POST /projects/:projectId/git/discard', () => {
 
       expect(response.statusCode).toBe(409);
       expect(response.json().error.code).toBe('changes_outdated');
+      expect(emit).not.toHaveBeenCalled();
+      await app.close();
+    });
+
+    it('never takes a conflict somebody else abandoned meanwhile for the outcome of a discard', async () => {
+      const pull = (state: GitOperationState) =>
+        new GitOperation(GitOperationId.create(EARLIER_DISCARD_ID.replace(/0$/, '9')), ProjectId.create(PROJECT_ID), 'PULL', state, UserId.create(ACTOR_ID));
+      const { build, emit } = buildHarness({ clientError: lost, awaitingConflict: { before: pull('AWAITING_CONFLICT'), afterwards: pull('ABORTED') } });
+      const app = await build();
+
+      const response = await discard(app, PROJECT_ID, { fingerprint: 'f1', paths: ['docs/a.adoc'] });
+
+      expect(response.statusCode).toBe(502);
       expect(emit).not.toHaveBeenCalled();
       await app.close();
     });

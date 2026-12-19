@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { GitOperation, GitOperationKind, ProjectId, UserId } from '@asciidocollab/domain';
+import { AUDIT_GIT_PULL_UNDONE, type GitOperation, type GitOperationKind, type ProjectId, type UserId } from '@asciidocollab/domain';
 import { sendChangedSinceOperationResponse, sendGitErrorResponse, sendGitWorkerUnavailableResponse } from './git-error-response';
 
 /**
@@ -9,7 +9,10 @@ import { sendChangedSinceOperationResponse, sendGitErrorResponse, sendGitWorkerU
 export interface OperationsBefore {
   /** The newest operation of the requested kind, or null when there was none. */
   readonly newestId: string | null;
-  /** The operation waiting on a conflict, which abandoning a conflict moves on without a new operation. */
+  /**
+   * For an undo, the operation waiting on a conflict, which abandoning the conflict ends without an
+   * operation of its own. Null for every other kind: nothing else abandons a conflict.
+   */
   readonly awaitingConflict: GitOperation | null;
 }
 
@@ -42,15 +45,17 @@ export async function operationsBefore(
   ]);
   return {
     newestId: newest === null ? null : newest.id.value,
-    awaitingConflict: active !== null && active.state === 'AWAITING_CONFLICT' ? active : null,
+    awaitingConflict: kind === 'UNDO_PULL' && active !== null && active.state === 'AWAITING_CONFLICT' ? active : null,
   };
 }
 
 /**
  * Finds out what became of a change whose answer was lost: the worker goes on with a request whatever
  * happens to the connection, so "unavailable" is only true when nothing was begun. Looks for an
- * operation of the kind that is newer than `before` and was begun by the caller, then (for abandoning a
- * conflict, which begins none) at the operation that was waiting on the conflict.
+ * operation of the kind that is newer than `before` and was begun by the caller, then (for an undo that
+ * abandons a conflict, which begins none) for the audit entry saying the caller abandoned the operation
+ * that was waiting on it. That entry is written once the conflict is abandoned, so an abandonment by
+ * somebody else, or one still running, is not taken for the caller's.
  *
  * @param request - The request whose call to the worker failed.
  * @param projectId - The project the change was for.
@@ -78,12 +83,21 @@ export async function outcomeOfLostAnswer(
     return { status: 'ended', operation: newest };
   }
   if (before.awaitingConflict !== null) {
-    // Abandoning a conflict runs the waiting operation again and ends it ABORTED; a failure puts it back.
     const abandoned = await operations.findById(before.awaitingConflict.id);
-    if (abandoned?.state === 'RUNNING') return { status: 'under_way', operation: abandoned };
-    if (abandoned?.state === 'ABORTED') return { status: 'succeeded', operation: abandoned };
+    if (abandoned?.state === 'ABORTED' && (await abandonedBy(request, actorId, abandoned))) {
+      return { status: 'succeeded', operation: abandoned };
+    }
   }
   return { status: 'not_begun' };
+}
+
+/** Whether the audit trail says `actorId` abandoned the conflict `operation` was waiting on. */
+async function abandonedBy(request: FastifyRequest, actorId: UserId, operation: GitOperation): Promise<boolean> {
+  const { items } = await request.server.repos.auditLog.findWithFilters(
+    { userId: actorId.value, actionType: AUDIT_GIT_PULL_UNDONE },
+    { page: 1, limit: 20 },
+  );
+  return items.some((entry) => entry.resourceId === operation.id.value);
 }
 
 /**
