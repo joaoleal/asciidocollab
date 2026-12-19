@@ -1,7 +1,7 @@
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import {
-  RIBBON_TOOLS, shortcutLabel, toolGroups, tooltipText, type RibbonMenuEntry, type RibbonTool,
+  RIBBON_TOOLS, shortcutLabel, toolGroups, tooltipText, type RibbonCommandTool, type RibbonMenuEntry,
 } from '@/components/editor/ribbon/ribbon-tools';
 import { asciidocTestLanguage } from '../../../lib/codemirror/helpers/asciidoc-test-language';
 
@@ -20,8 +20,8 @@ const TODAY: ReadonlyArray<readonly [string, string]> = [
 ];
 
 /** Every runnable action of the table: command tools and the entries of menu tools, by name. */
-function actions(): Map<string, RibbonTool | RibbonMenuEntry> {
-  const found = new Map<string, RibbonTool | RibbonMenuEntry>();
+function actions(): Map<string, RibbonCommandTool | RibbonMenuEntry> {
+  const found = new Map<string, RibbonCommandTool | RibbonMenuEntry>();
   for (const tool of RIBBON_TOOLS) {
     if (tool.kind === 'menu') for (const entry of tool.entries) found.set(entry.name, entry);
     else found.set(tool.name, tool);
@@ -33,7 +33,7 @@ function namesOn(tab: 'write' | 'insert'): string[] {
   return toolGroups(tab).flat().map((tool) => tool.name);
 }
 
-function written(action: RibbonTool | RibbonMenuEntry, doc = ''): string {
+function written(action: RibbonCommandTool | RibbonMenuEntry, doc = ''): string {
   const view = new EditorView({
     state: EditorState.create({ doc, selection: EditorSelection.cursor(0), extensions: [asciidocTestLanguage] }),
     parent: document.body,

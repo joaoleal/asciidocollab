@@ -11,12 +11,12 @@ export type ToolbarRowsValue = 1 | 2;
 export const TOOLBAR_ROWS_VALUES: readonly ToolbarRowsValue[] = [1, 2];
 
 /**
- * Narrows an arbitrary number to a recognised toolbar row count.
+ * Narrows any value to a recognised toolbar row count.
  *
- * @param value - The candidate count, typically read from storage or a request body.
+ * @param value - The candidate, typically read from storage, a response or a request body.
  * @returns True when `value` is exactly one of the supported row counts (no fractions, no strings).
  */
-export function isToolbarRowsValue(value: number): value is ToolbarRowsValue {
-  const counts: readonly number[] = TOOLBAR_ROWS_VALUES;
+export function isToolbarRowsValue(value: unknown): value is ToolbarRowsValue {
+  const counts: readonly unknown[] = TOOLBAR_ROWS_VALUES;
   return counts.includes(value);
 }

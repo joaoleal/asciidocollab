@@ -400,7 +400,6 @@ export function ThemeEditor({
               setTheme={setTheme}
               setSoftWrap={setSoftWrap}
               setMinimapEnabled={setMinimapEnabled}
-              tableContext={null}
               awareness={collab?.awareness}
               trailing={
                 // The comparison control rides in the toolbar beside the path rather than in a bar

@@ -21,5 +21,7 @@ describe('toolbar row counts', () => {
     expect(isToolbarRowsValue(1.5)).toBe(false);
     expect(isToolbarRowsValue(Number.NaN)).toBe(false);
     expect(isToolbarRowsValue(Number.POSITIVE_INFINITY)).toBe(false);
+    expect(isToolbarRowsValue('2')).toBe(false);
+    expect(isToolbarRowsValue(null)).toBe(false);
   });
 });

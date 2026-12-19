@@ -87,6 +87,11 @@ jest.mock('@codemirror/language', () => ({
   LanguageSupport: class {},
   foldService: { of: jest.fn(() => ({})) },
 }));
+// The language module is stubbed above, so the ribbon cannot read the cursor's heading or styles here; what it
+// reads is covered by the ribbon's own suites.
+jest.mock('@/hooks/use-ribbon-editor-state', () => ({
+  useRibbonEditorState: () => ({ tableContext: null, headingLevel: 0, activeFormats: [] }),
+}));
 
 // The collab extensions module pulls in y-codemirror.next (ESM) which touches the real
 // @codemirror/state at load; this suite mocks that module, so stub the collab binding too.
@@ -132,7 +137,6 @@ jest.mock('@/lib/codemirror/asciidoc-theme', () => ({ asciidocTheme: [] }));
 jest.mock('@/lib/codemirror/search-panel-theme', () => ({ searchPanelTheme: [] }));
 jest.mock('@/lib/codemirror/asciidoc-fold', () => ({ asciidocFold: {} }));
 jest.mock('@/lib/codemirror/asciidoc-table-context', () => ({ tableContextField: { field: true } }));
-jest.mock('@/hooks/use-table-context', () => ({ useTableContext: () => null }));
 jest.mock('@/hooks/use-auto-save', () => ({
   useAutoSave: () => ({ saveState: 'saved', save: jest.fn() }),
 }));

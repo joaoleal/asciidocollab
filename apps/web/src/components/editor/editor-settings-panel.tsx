@@ -17,13 +17,58 @@ interface EditorSettingsPanelProperties {
   setBlameEnabled?: (enabled: boolean) => void;
 }
 
-const THEME_OPTIONS: { value: EditorThemeValue; label: string }[] = [
+/** The editor themes, in the order the theme lists show them. */
+export const THEME_OPTIONS: { value: EditorThemeValue; label: string }[] = [
   { value: 'default',       label: 'Default' },
   { value: 'tomorrow',      label: 'Tomorrow' },
   { value: 'dracula',       label: 'Dracula' },
   { value: 'espresso',      label: 'Espresso' },
   { value: 'high-contrast', label: 'High Contrast' },
 ];
+
+/**
+ * The font size control: decrease, the size as a number field, increase. Each end is unavailable, with its reason, at
+ * the smallest and largest size.
+ *
+ * @param props - The size and its setter.
+ * @param props.fontSize - Editor font size in px.
+ * @param props.setFontSize - Sets the font size; called only with a size inside the allowed range.
+ * @returns The three controls in a row.
+ */
+export function FontSizeStepper({ fontSize, setFontSize }: { fontSize: number; setFontSize: (size: number) => void }) {
+  return (
+    <div className="flex items-center gap-1">
+      <IconButton
+        size="compact"
+        variant="outline"
+        label="Decrease font size"
+        icon={<Minus />}
+        onClick={() => setFontSize(Math.max(FONT_SIZE_MIN, fontSize - 1))}
+        disabledReason={fontSize <= FONT_SIZE_MIN && 'Already the smallest size'}
+      />
+      <input
+        type="number"
+        value={fontSize}
+        min={FONT_SIZE_MIN}
+        max={FONT_SIZE_MAX}
+        aria-label="Font size"
+        className="h-6 w-11 text-center text-sm border rounded"
+        onChange={(event) => {
+          const value = Number(event.target.value);
+          if (value >= FONT_SIZE_MIN && value <= FONT_SIZE_MAX) setFontSize(value);
+        }}
+      />
+      <IconButton
+        size="compact"
+        variant="outline"
+        label="Increase font size"
+        icon={<Plus />}
+        onClick={() => setFontSize(Math.min(FONT_SIZE_MAX, fontSize + 1))}
+        disabledReason={fontSize >= FONT_SIZE_MAX && 'Already the largest size'}
+      />
+    </div>
+  );
+}
 
 /**
  * Compact editor-settings popover for the toolbar. Each option is marked with a leading icon and laid
@@ -48,36 +93,7 @@ export function EditorSettingsPanel({
         <ALargeSmall className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true">
           <title>Font size</title>
         </ALargeSmall>
-        <div className="flex items-center gap-1">
-          <IconButton
-            size="compact"
-            variant="outline"
-            label="Decrease font size"
-            icon={<Minus />}
-            onClick={() => setFontSize(Math.max(FONT_SIZE_MIN, fontSize - 1))}
-            disabledReason={fontSize <= FONT_SIZE_MIN && 'Already the smallest size'}
-          />
-          <input
-            type="number"
-            value={fontSize}
-            min={FONT_SIZE_MIN}
-            max={FONT_SIZE_MAX}
-            aria-label="Font size"
-            className="h-6 w-11 text-center text-sm border rounded"
-            onChange={(event) => {
-              const value = Number(event.target.value);
-              if (value >= FONT_SIZE_MIN && value <= FONT_SIZE_MAX) setFontSize(value);
-            }}
-          />
-          <IconButton
-            size="compact"
-            variant="outline"
-            label="Increase font size"
-            icon={<Plus />}
-            onClick={() => setFontSize(Math.min(FONT_SIZE_MAX, fontSize + 1))}
-            disabledReason={fontSize >= FONT_SIZE_MAX && 'Already the largest size'}
-          />
-        </div>
+        <FontSizeStepper fontSize={fontSize} setFontSize={setFontSize} />
       </div>
 
       <div className="flex items-center gap-2">

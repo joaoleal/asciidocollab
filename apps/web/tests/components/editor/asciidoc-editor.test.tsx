@@ -209,6 +209,11 @@ jest.mock('@codemirror/language', () => ({
   LanguageSupport: class {},
   foldService: { of: jest.fn(() => ({})) },
 }));
+// The language module is stubbed above, so the ribbon cannot read the cursor's heading or styles here; what it
+// reads is covered by the ribbon's own suites.
+jest.mock('@/hooks/use-ribbon-editor-state', () => ({
+  useRibbonEditorState: () => ({ tableContext: null, headingLevel: 0, activeFormats: [] }),
+}));
 
 jest.mock('@codemirror/search', () => ({
   search: () => ({}),
@@ -291,10 +296,6 @@ jest.mock('@/lib/codemirror/asciidoc-fold', () => ({
 
 jest.mock('@/lib/codemirror/asciidoc-table-context', () => ({
   tableContextField: { field: true },
-}));
-
-jest.mock('@/hooks/use-table-context', () => ({
-  useTableContext: () => null,
 }));
 
 jest.mock('@/hooks/use-auto-save', () => ({
