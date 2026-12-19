@@ -16,8 +16,26 @@ const MAX_WAIT_MS = 12_000;
 /** How often it looks whether that renewal is done. */
 const POLL_INTERVAL_MS = 200;
 
-/** How often storing renewed tokens is tried. The provider has already voided the old ones by then. */
+/**
+ * How often storing renewed tokens is tried before the request is answered. The provider has already
+ * voided the old ones by then.
+ */
 const STORE_ATTEMPTS = 5;
+
+/** How storing renewed tokens goes on in the background once the request has been answered. */
+export interface GitTokenStoreRetry {
+  /** The pause between two attempts. */
+  readonly intervalMs: number;
+  /** How long after the request it is given up. */
+  readonly giveUpAfterMs: number;
+}
+
+/**
+ * Tried every two seconds, so the tokens are in as soon as the database is back, ahead of anyone who
+ * claims the renewal again once this claim has lapsed (and would send the voided refresh token); given
+ * up after ten minutes, when a database that has not come back is somebody's incident anyway.
+ */
+const DEFAULT_STORE_RETRY: GitTokenStoreRetry = { intervalMs: 2000, giveUpAfterMs: 10 * 60 * 1000 };
 
 /** Everything {@link GitCredentialRenewal} works with. */
 export interface GitCredentialRenewalDeps {
@@ -29,6 +47,8 @@ export interface GitCredentialRenewalDeps {
   readonly logger: { warn(fields: Record<string, unknown>, message: string): void; error(fields: Record<string, unknown>, message: string): void };
   /** How long to wait for somebody else's renewal; overridden only by tests. */
   readonly maxWaitMs?: number;
+  /** How storing renewed tokens goes on after the request was answered; overridden only by tests. */
+  readonly storeRetry?: GitTokenStoreRetry;
 }
 
 /**
@@ -87,8 +107,12 @@ export class GitCredentialRenewal {
     const { tokenUrl, clientId, clientSecret, redirectUri } = oauth[provider];
     const refreshed = await refreshAccessToken({ tokenUrl, clientId, clientSecret, redirectUri, refreshToken: claim.refreshToken });
     if (refreshed.success) {
-      await this.store(projectId, claim, refreshed.value);
-      return true;
+      if (await this.store(projectId, claim, refreshed.value)) return true;
+      // The provider has ended the old tokens, so these are the connection now. Answering must not wait
+      // for the database, and must not fail: they go on being stored after the answer.
+      logger.error(context, 'renewed git tokens could not be stored yet; still trying, as the provider has already ended the old ones');
+      void this.keepStoring(projectId, claim, refreshed.value);
+      return false;
     }
     if (refreshed.error === 'grant_refused') {
       logger.warn(context, 'the provider refused to renew a git access token; the repository has to be connected again');
@@ -101,18 +125,65 @@ export class GitCredentialRenewal {
   }
 
   /**
-   * Stores renewed tokens, trying again when the database fails: they exist nowhere else, and without
-   * them the user would have to connect again.
+   * Stores renewed tokens, trying again a few times when the database fails: they exist nowhere else,
+   * and without them the user would have to connect again.
+   *
+   * @returns Whether they were stored.
    */
-  private async store(projectId: ProjectId, claim: GitCredentialRenewalClaim, tokens: RenewedGitTokens): Promise<void> {
+  private async store(projectId: ProjectId, claim: GitCredentialRenewalClaim, tokens: RenewedGitTokens): Promise<boolean> {
     for (let attempt = 1; ; attempt += 1) {
-      try {
-        await this.deps.renewals.complete(projectId, claim, tokens);
-        return;
-      } catch (error) {
-        if (attempt >= STORE_ATTEMPTS) throw error;
-        await sleep(attempt * POLL_INTERVAL_MS);
-      }
+      if (await this.tryToComplete(projectId, claim, tokens)) return true;
+      if (attempt >= STORE_ATTEMPTS) return false;
+      await sleep(attempt * POLL_INTERVAL_MS);
     }
   }
+
+  /**
+   * Goes on storing renewed tokens after the request was answered. The claim is kept meanwhile, so that
+   * nobody sends the provider the refresh token it has already voided. Once it gives up, the tokens are
+   * lost: that is said loudly, and the claim is released so the next renewal finds that out at once
+   * instead of waiting for the claim to lapse. Its timers do not hold the process open, so a shutdown
+   * loses the tokens too.
+   */
+  private async keepStoring(projectId: ProjectId, claim: GitCredentialRenewalClaim, tokens: RenewedGitTokens): Promise<void> {
+    const { logger, renewals } = this.deps;
+    const { intervalMs, giveUpAfterMs } = this.deps.storeRetry ?? DEFAULT_STORE_RETRY;
+    const context = { projectId: projectId.value, provider: claim.provider };
+    const giveUpAt = Date.now() + giveUpAfterMs;
+    while (Date.now() < giveUpAt) {
+      await sleep(intervalMs, undefined, { ref: false });
+      if (await this.tryToComplete(projectId, claim, tokens)) {
+        logger.warn(context, 'renewed git tokens were stored after all');
+        return;
+      }
+    }
+    logger.error(
+      context,
+      'renewed git tokens were lost: they could not be stored, and the provider has already ended the old ones; the repository has to be connected again',
+    );
+    try {
+      await renewals.release(projectId, claim);
+    } catch (error) {
+      logger.error({ ...context, errorName: errorName(error) }, 'could not release the claim on a git token renewal; it lapses by itself');
+    }
+  }
+
+  /** One attempt at storing renewed tokens. Only the error's name is logged: its message may quote the query. */
+  private async tryToComplete(projectId: ProjectId, claim: GitCredentialRenewalClaim, tokens: RenewedGitTokens): Promise<boolean> {
+    try {
+      await this.deps.renewals.complete(projectId, claim, tokens);
+      return true;
+    } catch (error) {
+      this.deps.logger.warn(
+        { projectId: projectId.value, provider: claim.provider, errorName: errorName(error) },
+        'could not store renewed git tokens',
+      );
+      return false;
+    }
+  }
+}
+
+/** The name of whatever was thrown, never its message. */
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : typeof error;
 }

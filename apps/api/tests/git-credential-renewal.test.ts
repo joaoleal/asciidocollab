@@ -8,7 +8,7 @@ import {
   PrismaUserRepository,
   SessionEncryption,
 } from '@asciidocollab/infrastructure';
-import { GitCredentialRenewal } from '../src/lib/git-credential-renewal';
+import { GitCredentialRenewal, type GitCredentialRenewalDeps } from '../src/lib/git-credential-renewal';
 import { gitCredentialRenewalRoute } from '../src/routes/internal/git-credential-renewal';
 import type { GitOAuthProviderConfig } from '../src/config/schema-git';
 import { decorateApp } from './helpers/decorate-app';
@@ -21,6 +21,35 @@ const UNCONFIGURED: GitOAuthProviderConfig = {
   clientId: '', clientSecret: '', redirectUri: '', scopes: '', authorizeUrl: '', tokenUrl: '',
 };
 
+/** The real credential table, except that storing a renewal fails `failures` times first. */
+function renewalsFailingToStore(
+  real: PrismaGitCredentialRenewals,
+  failures: number,
+): GitCredentialRenewalDeps['renewals'] & { attempts: number } {
+  const renewals = {
+    attempts: 0,
+    lifetimeOf: real.lifetimeOf.bind(real),
+    claim: real.claim.bind(real),
+    forgetRefused: real.forgetRefused.bind(real),
+    release: real.release.bind(real),
+    complete: async (...completion: Parameters<PrismaGitCredentialRenewals['complete']>) => {
+      renewals.attempts += 1;
+      if (renewals.attempts <= failures) throw new Error('the database is out of order');
+      await real.complete(...completion);
+    },
+  };
+  return renewals;
+}
+
+/** Waits until `condition` holds, for ten seconds at most. */
+async function eventually(condition: () => Promise<boolean> | boolean): Promise<void> {
+  const giveUpAt = Date.now() + 10_000;
+  while (!(await condition())) {
+    if (Date.now() > giveUpAt) throw new Error('the condition never held');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 describe('renewing the access token of a guided connection', () => {
   const encryption = new SessionEncryption({ encryptionKey: Buffer.alloc(32, 7).toString('base64') });
   let container: TestContainer;
@@ -30,6 +59,7 @@ describe('renewing the access token of a guided connection', () => {
   let projectId: ProjectId;
   let ownerId: UserId;
   let logged: string[];
+  let endpointUrl: string;
 
   beforeAll(async () => {
     container = await startTestContainer();
@@ -47,7 +77,8 @@ describe('renewing the access token of a guided connection', () => {
     projectId = ProjectId.create(randomUUID());
     await new PrismaProjectRepository(container.client).save(new Project(projectId, ProjectName.create('Handbook'), null, [], null));
     endpoint = new StandInTokenEndpoint('refresh-token-0');
-    app = await serve(await endpoint.listen());
+    endpointUrl = await endpoint.listen();
+    app = await serve(endpointUrl);
   });
 
   afterEach(async () => {
@@ -55,7 +86,11 @@ describe('renewing the access token of a guided connection', () => {
     await endpoint.close();
   });
 
-  async function serve(tokenUrl: string, maxWaitMs?: number): Promise<FastifyInstance> {
+  async function serve(
+    tokenUrl: string,
+    maxWaitMs?: number,
+    options: { renewals?: GitCredentialRenewalDeps['renewals']; storeRetry?: GitCredentialRenewalDeps['storeRetry'] } = {},
+  ): Promise<FastifyInstance> {
     logged = [];
     const log = (fields: Record<string, unknown>, message: string) => {
       logged.push(`${message} ${JSON.stringify(fields)}`);
@@ -63,7 +98,7 @@ describe('renewing the access token of a guided connection', () => {
     const server = Fastify();
     decorateApp(server, 'services', {
       gitCredentialRenewal: new GitCredentialRenewal({
-        renewals: new PrismaGitCredentialRenewals(container.client, encryption),
+        renewals: options.renewals ?? new PrismaGitCredentialRenewals(container.client, encryption),
         oauth: {
           stateEncryptionKey: '',
           github: UNCONFIGURED,
@@ -78,6 +113,7 @@ describe('renewing the access token of a guided connection', () => {
         },
         logger: { warn: log, error: log },
         ...(maxWaitMs === undefined ? {} : { maxWaitMs }),
+        ...(options.storeRetry === undefined ? {} : { storeRetry: options.storeRetry }),
       }),
     });
     await server.register(gitCredentialRenewalRoute);
@@ -230,6 +266,36 @@ describe('renewing the access token of a guided connection', () => {
     const said = [renewed, refused, ...logged].join('\n');
     expect(said).toContain('refused');
     for (const secret of ['access-token', 'refresh-token', CLIENT_SECRET]) expect(said).not.toContain(secret);
+  });
+
+  describe('when the renewed tokens cannot be stored at once', () => {
+    it('answers instead of failing the request, and keeps trying until the new tokens are stored', async () => {
+      await connect(-MINUTE_MS);
+      const renewals = renewalsFailingToStore(new PrismaGitCredentialRenewals(container.client, encryption), 8);
+      const patient = await serve(endpointUrl, undefined, { renewals, storeRetry: { intervalMs: 10, giveUpAfterMs: 5000 } });
+
+      expect(await renew(patient)).toEqual({ outcome: 'unavailable' });
+
+      await eventually(async () => (await storedToken()) === 'access-token-1');
+      expect(endpoint.requests).toHaveLength(1);
+      expect(await renew(patient)).toEqual({ outcome: 'usable' });
+      await patient.close();
+    });
+
+    it('lets the next renewal go ahead once it gives up, and says loudly that the new tokens were lost', async () => {
+      await connect(-MINUTE_MS);
+      const renewals = renewalsFailingToStore(new PrismaGitCredentialRenewals(container.client, encryption), Number.POSITIVE_INFINITY);
+      const patient = await serve(endpointUrl, undefined, { renewals, storeRetry: { intervalMs: 10, giveUpAfterMs: 200 } });
+
+      expect(await renew(patient)).toEqual({ outcome: 'unavailable' });
+
+      await eventually(() => logged.some((line) => line.includes('lost')));
+      const claim = await new PrismaGitCredentialRenewals(container.client, encryption).claim(projectId, new Date());
+      expect(claim).not.toBeNull();
+      const said = logged.join('\n');
+      for (const secret of ['access-token', 'refresh-token', CLIENT_SECRET]) expect(said).not.toContain(secret);
+      await patient.close();
+    });
   });
 
   it('has nothing to renew for a project without a credential', async () => {
