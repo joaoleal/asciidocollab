@@ -1,7 +1,8 @@
 'use client';
 
 import { Label } from '@/components/ui/label';
-import { GRAMMAR_DIALECTS, isGrammarDialect, type GrammarDialect } from '@/lib/codemirror/harper/dialect';
+import { Select } from '@/components/ui/select';
+import { GRAMMAR_DIALECTS, type GrammarDialect } from '@/lib/codemirror/harper/dialect';
 import { cn } from '@/lib/utilities';
 
 /** Human-readable dialect labels. */
@@ -9,6 +10,8 @@ const DIALECT_LABELS: Readonly<Record<GrammarDialect, string>> = {
   'en-GB': 'British English',
   'en-US': 'American English',
 };
+
+const DIALECT_OPTIONS = GRAMMAR_DIALECTS.map((dialect) => ({ value: dialect, label: DIALECT_LABELS[dialect] }));
 
 /** Props for {@link GrammarSettingsSection}. */
 export interface GrammarSettingsSectionProperties {
@@ -101,29 +104,19 @@ export function GrammarSettingsSection({
           <Label htmlFor="grammar-dialect" className={cn(disabled && 'text-muted-foreground')}>
             English dialect
           </Label>
-          <select
+          <Select
             id="grammar-dialect"
-            className="rounded-md border bg-background px-2 py-1 text-sm disabled:opacity-50"
+            options={DIALECT_OPTIONS}
             value={dialect}
             disabled={disabled}
-            onChange={(event) => {
+            onChange={(next) => {
               // Refused in the handler for the same reason as the toggle above: the dialect is
               // project-wide configuration, so it must not be writable from a control that only looks
               // disabled.
               if (disabled) return;
-              // Narrowed with the shared guard, not a hand-written literal pair: the options are
-              // rendered from GRAMMAR_DIALECTS, so a check listing the dialects itself would silently
-              // swallow the selection of any dialect added to that list.
-              const next = event.target.value;
-              if (isGrammarDialect(next)) onDialectChange(next);
+              onDialectChange(next);
             }}
-          >
-            {GRAMMAR_DIALECTS.map((option) => (
-              <option key={option} value={option}>
-                {DIALECT_LABELS[option]}
-              </option>
-            ))}
-          </select>
+          />
         </div>
       </fieldset>
 

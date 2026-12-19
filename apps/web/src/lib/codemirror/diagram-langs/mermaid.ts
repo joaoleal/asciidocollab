@@ -1,4 +1,4 @@
-import { StreamLanguage, type StreamParser } from '@codemirror/language';
+import { StreamLanguage, type StreamParser, type StringStream } from '@codemirror/language';
 import { type Parser } from '@lezer/common';
 import {
   flowchartLanguage,
@@ -111,6 +111,19 @@ export function firstMermaidKeyword(source: string): string | null {
 }
 
 /**
+ * Consumes `pattern` at the stream's position and says whether it was there. `stream.match` is
+ * CodeMirror's `StringStream.match`, which advances the stream; with a pattern it returns the match or
+ * null, never a boolean, so the comparison is the whole answer.
+ *
+ * @param stream - The line being tokenized.
+ * @param pattern - An anchored pattern.
+ * @returns True when the pattern matched and was consumed.
+ */
+function eats(stream: StringStream, pattern: RegExp): boolean {
+  return stream.match(pattern) !== null;
+}
+
+/**
  * Consistent lexical highlighter used for every mermaid diagram type not covered
  * by a bundled grammar. Robust by construction: it never throws and always makes
  * progress, so malformed or partial diagrams stay highlightable.
@@ -118,15 +131,14 @@ export function firstMermaidKeyword(source: string): string | null {
 export const mermaidLexicalFallback: StreamParser<{ sawType: boolean; inFrontmatter: boolean }> = {
   name: 'mermaid-lexical',
   startState: () => ({ sawType: false, inFrontmatter: false }),
-  /* eslint-disable unicorn/prefer-regexp-test -- `stream.match(re)` is CodeMirror's StringStream.match, which advances the stream and returns the match; `re.test(stream)` would coerce the stream to a string and consume nothing. */
   token(stream, state) {
     // YAML frontmatter fences (`---`) sit before the diagram type.
-    if (stream.sol() && !state.sawType && stream.match(/^---[ \t]*$/)) {
+    if (stream.sol() && !state.sawType && eats(stream, /^---[ \t]*$/)) {
       state.inFrontmatter = !state.inFrontmatter;
       return 'meta';
     }
     if (state.inFrontmatter) {
-      if (stream.sol() && stream.match(/^---[ \t]*$/)) {
+      if (stream.sol() && eats(stream, /^---[ \t]*$/)) {
         state.inFrontmatter = false;
         return 'meta';
       }
@@ -135,33 +147,32 @@ export const mermaidLexicalFallback: StreamParser<{ sawType: boolean; inFrontmat
     }
 
     // `%%` line comments (and `%%{init}%%` directives).
-    if (stream.match(/^%%[^\n]*/)) return 'comment';
+    if (eats(stream, /^%%[^\n]*/)) return 'comment';
 
     if (stream.eatSpace()) return null;
 
     // The diagram-type keyword: the first word on the first content line.
     if (stream.sol() && !state.sawType) {
       state.sawType = true;
-      if (stream.match(KEYWORD_RE)) return 'keyword';
+      if (eats(stream, KEYWORD_RE)) return 'keyword';
       // First content line does not start with a word (e.g. punctuation); fall
       // through so the character below is still consumed.
     }
 
     // Quoted labels.
-    if (stream.match(/^"(?:[^"\\]|\\.)*"?/)) return 'string';
-    if (stream.match(/^'(?:[^'\\]|\\.)*'?/)) return 'string';
+    if (eats(stream, /^"(?:[^"\\]|\\.)*"?/)) return 'string';
+    if (eats(stream, /^'(?:[^'\\]|\\.)*'?/)) return 'string';
 
     // Arrows / edges: `-->`, `---`, `==>`, `-.->`, `<-->`, `~~~`, …
-    if (stream.match(/^<?[-=~.]{2,}[->ox|]*>?/)) return 'operator';
+    if (eats(stream, /^<?[-=~.]{2,}[->ox|]*>?/)) return 'operator';
 
     // Node-shape brackets.
-    if (stream.match(/^[[\](){}]/)) return 'bracket';
+    if (eats(stream, /^[[\](){}]/)) return 'bracket';
 
     // Anything else: consume one character, unstyled.
     stream.next();
     return null;
   },
-  /* eslint-enable unicorn/prefer-regexp-test */
 };
 
 /** The lexical fallback wrapped as a CodeMirror {@link Parser} for `parseMixed`. */

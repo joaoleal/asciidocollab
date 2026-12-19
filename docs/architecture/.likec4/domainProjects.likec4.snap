@@ -1,0 +1,1005 @@
+{
+  "_type": "element",
+  "tags": null,
+  "links": null,
+  "_stage": "layouted",
+  "sourcePath": "views.c4",
+  "description": {
+    "md": "Cloning and deleting touch everything a project has, so the project use\ncases reach more ports than any other."
+  },
+  "title": "Level 3 — Domain: projects, reviews and grammar",
+  "id": "domainProjects",
+  "routing": "ortho",
+  "autoLayout": {
+    "direction": "LR",
+    "nodeSep": 24,
+    "rankSep": 260
+  },
+  "notation": {
+    "nodes": [
+      {
+        "title": "Package (packages/*)",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "package"
+        ]
+      },
+      {
+        "title": "Port: an interface the domain owns",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "port"
+        ]
+      },
+      {
+        "title": "Use cases",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "usecases"
+        ]
+      }
+    ]
+  },
+  "hash": "tz3Imkk01Bfjuj7AVyzli3r1aDBkPZ_WmnLZM2pOgAY",
+  "bounds": {
+    "x": -200,
+    "y": -140,
+    "width": 2160,
+    "height": 900
+  },
+  "nodes": [
+    {
+      "id": "asciidocollab.domain",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.domain.ucProject",
+        "asciidocollab.domain.ucGrammar",
+        "asciidocollab.domain.ucReview",
+        "asciidocollab.domain.cloneRegistry",
+        "asciidocollab.domain.extensionSource",
+        "asciidocollab.domain.projectRepos",
+        "asciidocollab.domain.gitRepos",
+        "asciidocollab.domain.fileStore",
+        "asciidocollab.domain.yjsStore",
+        "asciidocollab.domain.collabContent",
+        "asciidocollab.domain.fileTreeRepos",
+        "asciidocollab.domain.grammarRepos",
+        "asciidocollab.domain.reviewRepos"
+      ],
+      "inEdges": [],
+      "outEdges": [],
+      "title": "domain",
+      "modelRef": "asciidocollab.domain",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Entities, ports and use cases. Names no technology."
+      },
+      "tags": [
+        "ring-domain"
+      ],
+      "notation": "Package (packages/*)",
+      "technology": "TypeScript, no external dependencies",
+      "kind": "package",
+      "depth": 1,
+      "x": -190,
+      "y": -130,
+      "width": 2140,
+      "height": 880,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 49,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucProject",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1fjbl07",
+        "1f24x1p",
+        "1aer6h3",
+        "18hwrjc",
+        "fma66o",
+        "16wbh92",
+        "18zp77z",
+        "1uwfyq",
+        "8wcflh"
+      ],
+      "title": "project",
+      "modelRef": "asciidocollab.domain.ucProject",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Create, clone, archive and delete; editing sessions."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 500,
+      "y": 160,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 22,
+        "y": 56,
+        "width": 277,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucGrammar",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "3usi5c",
+        "p7nq6f"
+      ],
+      "title": "grammar",
+      "modelRef": "asciidocollab.domain.ucGrammar",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The project dictionary and the suggestions a project ignores."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 1600,
+      "y": 160,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 17,
+        "y": 56,
+        "width": 286,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucReview",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "10t4z0n"
+      ],
+      "title": "review",
+      "modelRef": "asciidocollab.domain.ucReview",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Comments, replies, reactions and tasks anchored in a document."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 1600,
+      "y": 540,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 27,
+        "y": 56,
+        "width": 267,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.cloneRegistry",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1fjbl07"
+      ],
+      "outEdges": [],
+      "title": "ActiveCloneRegistry",
+      "modelRef": "asciidocollab.domain.cloneRegistry",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Keeps each user to one clone at a time."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": -160,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 26,
+        "y": 65,
+        "width": 268,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.domain.extensionSource",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1f24x1p"
+      ],
+      "outEdges": [],
+      "title": "PdfExtensionSourcePort",
+      "modelRef": "asciidocollab.domain.extensionSource",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The PDF converter extensions an administrator installed."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": -160,
+      "y": 160,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 46,
+        "y": 56,
+        "width": 227,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.projectRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1aer6h3"
+      ],
+      "outEdges": [],
+      "title": "Project repositories",
+      "modelRef": "asciidocollab.domain.projectRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Projects, members, sessions, render configuration."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 280,
+      "y": 420,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 36,
+        "y": 56,
+        "width": 247,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.gitRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "18hwrjc"
+      ],
+      "outEdges": [],
+      "title": "Git repositories",
+      "modelRef": "asciidocollab.domain.gitRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Repositories and their webhooks."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": -160,
+      "y": 420,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 47,
+        "y": 65,
+        "width": 226,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.domain.fileStore",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "fma66o"
+      ],
+      "outEdges": [],
+      "title": "ProjectFileStore",
+      "modelRef": "asciidocollab.domain.fileStore",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The bytes of every project file."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 280,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 58,
+        "y": 65,
+        "width": 204,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.domain.yjsStore",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "16wbh92"
+      ],
+      "outEdges": [],
+      "title": "YjsStateStore",
+      "modelRef": "asciidocollab.domain.yjsStore",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The saved Yjs state of each document."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 720,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 28,
+        "y": 65,
+        "width": 263,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.domain.collabContent",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "18zp77z"
+      ],
+      "outEdges": [],
+      "title": "Collaborative content",
+      "modelRef": "asciidocollab.domain.collabContent",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Reads or changes a document somebody may have open."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 720,
+      "y": 420,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 19,
+        "y": 56,
+        "width": 282,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.fileTreeRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1uwfyq",
+        "3usi5c"
+      ],
+      "outEdges": [],
+      "title": "File tree repositories",
+      "modelRef": "asciidocollab.domain.fileTreeRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "File nodes, documents, assets."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 1160,
+      "y": 40,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 55,
+        "y": 65,
+        "width": 211,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.domain.grammarRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "8wcflh",
+        "p7nq6f"
+      ],
+      "outEdges": [],
+      "title": "Grammar repositories",
+      "modelRef": "asciidocollab.domain.grammarRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Dictionaries and ignored suggestions."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 1160,
+      "y": 280,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 33,
+        "y": 65,
+        "width": 254,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.domain.reviewRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "10t4z0n"
+      ],
+      "outEdges": [],
+      "title": "Review repositories",
+      "modelRef": "asciidocollab.domain.reviewRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Comments and reactions."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 1160,
+      "y": 540,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 71,
+        "y": 65,
+        "width": 179,
+        "height": 47
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "1fjbl07",
+      "source": "asciidocollab.domain.ucProject",
+      "target": "asciidocollab.domain.cloneRegistry",
+      "label": null,
+      "points": [
+        [
+          500,
+          180
+        ],
+        [
+          500,
+          180
+        ],
+        [
+          200,
+          180
+        ],
+        [
+          200,
+          180
+        ],
+        [
+          200,
+          180
+        ],
+        [
+          200,
+          80
+        ],
+        [
+          200,
+          80
+        ],
+        [
+          200,
+          80
+        ],
+        [
+          168,
+          80
+        ],
+        [
+          168,
+          80
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "166vky3"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1f24x1p",
+      "source": "asciidocollab.domain.ucProject",
+      "target": "asciidocollab.domain.extensionSource",
+      "label": null,
+      "points": [
+        [
+          500,
+          260
+        ],
+        [
+          500,
+          260
+        ],
+        [
+          168,
+          260
+        ],
+        [
+          168,
+          260
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "1mfr1n4"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1aer6h3",
+      "source": "asciidocollab.domain.ucProject",
+      "target": "asciidocollab.domain.projectRepos",
+      "label": null,
+      "points": [
+        [
+          560,
+          340
+        ],
+        [
+          560,
+          340
+        ],
+        [
+          560,
+          412
+        ],
+        [
+          560,
+          412
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "27c9ix"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "18hwrjc",
+      "source": "asciidocollab.domain.ucProject",
+      "target": "asciidocollab.domain.gitRepos",
+      "label": null,
+      "points": [
+        [
+          500,
+          320
+        ],
+        [
+          500,
+          320
+        ],
+        [
+          200,
+          320
+        ],
+        [
+          200,
+          320
+        ],
+        [
+          200,
+          320
+        ],
+        [
+          200,
+          440
+        ],
+        [
+          200,
+          440
+        ],
+        [
+          200,
+          440
+        ],
+        [
+          168,
+          440
+        ],
+        [
+          168,
+          440
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "17djier"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "fma66o",
+      "source": "asciidocollab.domain.ucProject",
+      "target": "asciidocollab.domain.fileStore",
+      "label": null,
+      "points": [
+        [
+          540,
+          160
+        ],
+        [
+          540,
+          160
+        ],
+        [
+          540,
+          108
+        ],
+        [
+          540,
+          108
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "10ppdnu"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "16wbh92",
+      "source": "asciidocollab.domain.ucProject",
+      "target": "asciidocollab.domain.yjsStore",
+      "label": null,
+      "points": [
+        [
+          780,
+          160
+        ],
+        [
+          780,
+          160
+        ],
+        [
+          780,
+          108
+        ],
+        [
+          780,
+          108
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "xgmrcz"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "18zp77z",
+      "source": "asciidocollab.domain.ucProject",
+      "target": "asciidocollab.domain.collabContent",
+      "label": null,
+      "points": [
+        [
+          760,
+          340
+        ],
+        [
+          760,
+          340
+        ],
+        [
+          760,
+          412
+        ],
+        [
+          760,
+          412
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "1qay70b"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1uwfyq",
+      "source": "asciidocollab.domain.ucProject",
+      "target": "asciidocollab.domain.fileTreeRepos",
+      "label": null,
+      "points": [
+        [
+          820,
+          200
+        ],
+        [
+          820,
+          200
+        ],
+        [
+          1152,
+          200
+        ],
+        [
+          1152,
+          200
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "14r8uuj"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "3usi5c",
+      "source": "asciidocollab.domain.ucGrammar",
+      "target": "asciidocollab.domain.fileTreeRepos",
+      "label": null,
+      "points": [
+        [
+          1600,
+          180
+        ],
+        [
+          1600,
+          180
+        ],
+        [
+          1488,
+          180
+        ],
+        [
+          1488,
+          180
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "lvgp3s"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "8wcflh",
+      "source": "asciidocollab.domain.ucProject",
+      "target": "asciidocollab.domain.grammarRepos",
+      "label": null,
+      "points": [
+        [
+          820,
+          320
+        ],
+        [
+          820,
+          320
+        ],
+        [
+          1152,
+          320
+        ],
+        [
+          1152,
+          320
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "o55dfx"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "p7nq6f",
+      "source": "asciidocollab.domain.ucGrammar",
+      "target": "asciidocollab.domain.grammarRepos",
+      "label": null,
+      "points": [
+        [
+          1600,
+          320
+        ],
+        [
+          1600,
+          320
+        ],
+        [
+          1488,
+          320
+        ],
+        [
+          1488,
+          320
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "u750ke"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "10t4z0n",
+      "source": "asciidocollab.domain.ucReview",
+      "target": "asciidocollab.domain.reviewRepos",
+      "label": null,
+      "points": [
+        [
+          1600,
+          620
+        ],
+        [
+          1600,
+          620
+        ],
+        [
+          1488,
+          620
+        ],
+        [
+          1488,
+          620
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "asciidocollab.domain",
+      "relations": [
+        "1468gjh"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    }
+  ],
+  "_layout": "manual"
+}

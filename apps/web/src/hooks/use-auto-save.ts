@@ -5,9 +5,13 @@ import {
   OFFLINE_QUEUE_KEY_PREFIX,
 } from '@/lib/editor-config';
 import { saveDocumentContent, fileContentUrl } from '@/lib/api/file-content';
+import { isRefusedDuringGit } from '@/lib/git/refused-during-git';
 
-/** Represents the current document save state in the editor. */
-export type EditorSaveState = 'saved' | 'saving' | 'unsaved' | 'error';
+/**
+ * Represents the current document save state in the editor. `held` is a save the server refused because git
+ * is working in the project's files: it is tried again until git is done.
+ */
+export type EditorSaveState = 'saved' | 'saving' | 'unsaved' | 'held' | 'error';
 
 interface UseAutoSaveOptions {
   projectId: string;
@@ -72,12 +76,14 @@ export function useAutoSave({
       if (myGeneration !== saveGeneration.current) return;
       if (etag) storedEtag.current = etag;
       localStorage.removeItem(draftKey);
-      setSaveState('saved');
-      pendingContent.current = null;
-    } catch {
+      // Text typed while this save was under way is still waiting for its own.
+      const typedMeanwhile = pendingContent.current !== null && pendingContent.current !== content;
+      if (!typedMeanwhile) pendingContent.current = null;
+      setSaveState(typedMeanwhile ? 'unsaved' : 'saved');
+    } catch (error) {
       if (myGeneration !== saveGeneration.current) return;
       localStorage.setItem(draftKey, content);
-      setSaveState('error');
+      setSaveState(isRefusedDuringGit(error) ? 'held' : 'error');
       scheduleRetry(content);
     } finally {
       savesInFlight.current -= 1;
@@ -122,6 +128,8 @@ export function useAutoSave({
     if (!enabled) return;
     function handleBeforeUnload() {
       if (pendingContent.current !== null) {
+        // A draft means that a save has failed, so this one may fail too: the draft has to be the latest text.
+        if (localStorage.getItem(draftKey) !== null) localStorage.setItem(draftKey, pendingContent.current);
         void fetch(url, {
           method: 'PUT',
           headers: { 'Content-Type': 'text/plain' },
@@ -132,25 +140,27 @@ export function useAutoSave({
       }
     }
 
-    if (saveState === 'unsaved' || saveState === 'saving' || saveState === 'error') {
+    if (saveState !== 'saved') {
       globalThis.addEventListener('beforeunload', handleBeforeUnload);
       return () => globalThis.removeEventListener('beforeunload', handleBeforeUnload);
     }
-  }, [enabled, saveState, url]);
+  }, [enabled, saveState, url, draftKey]);
 
   // Online/offline listeners
   useEffect(() => {
     if (!enabled) return;
     function handleOnline() {
-      const draft = localStorage.getItem(draftKey);
-      if (draft) {
+      // Only what was typed in this visit goes out by itself. A draft from an earlier one may be older
+      // than the saved text, so it waits until the author has accepted it.
+      const unsent = pendingContent.current;
+      if (unsent !== null && localStorage.getItem(draftKey) !== null) {
         // Cancel any pending retry — it would carry stale content and fire a redundant
         // PUT 5 s later even after the online-triggered save already succeeds.
         if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
         // Do NOT remove the draft here — let performSave's success path remove it
         // (line: localStorage.removeItem(draftKey) in the try block). Removing it
         // before the save completes creates a window where a hard-kill loses the content.
-        void performSave(draft);
+        void performSave(unsent);
       }
     }
 
@@ -216,13 +226,20 @@ export function useAutoSave({
       if (retryTimer.current) clearTimeout(retryTimer.current);
       if (pollTimer.current) clearInterval(pollTimer.current);
       if (pendingContent.current !== null) {
+        const content = pendingContent.current;
+        // The server can refuse this one as well, and nobody is left to try again: the text then waits
+        // as a draft, which the editor offers the next time the file is opened.
+        const keepAsDraft = () => localStorage.setItem(draftKey, content);
         void fetch(url, {
           method: 'PUT',
           headers: { 'Content-Type': 'text/plain' },
           credentials: 'include',
-          body: pendingContent.current,
+          body: content,
           keepalive: true,
-        }).catch(() => { /* best-effort flush; the offline draft path is the fallback */ });
+        }).then((response) => {
+          if (response.ok) localStorage.removeItem(draftKey);
+          else keepAsDraft();
+        }).catch(keepAsDraft);
         pendingContent.current = null;
       }
     };

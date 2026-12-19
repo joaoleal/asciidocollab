@@ -6,6 +6,7 @@ import type { DocumentRange, RefactorResult, RenameSuggestion, SymbolKind } from
 import { definitionAtCursor } from './rename-detector';
 import { evaluateUsages, isEditedDefinition, isRewritableOccurrence } from './usage-lookup';
 import { applyRename } from './apply-rename';
+import { renameFailureMessage } from './rename-failure';
 import { RenameSuggestionWidget } from './rename-suggestion-widget';
 import {
   setSuggestionEffect,
@@ -109,6 +110,7 @@ function buildDecoration(value: RenameSuggestion | null, state: EditorState): De
     collision: value.collision,
     revalidating: value.revalidating,
     applied: value.status === 'applied',
+    failure: value.failure,
   });
   return Decoration.set([Decoration.widget({ widget, block: true, side: 1 }).range(line.to)]);
 }
@@ -157,6 +159,7 @@ export const suggestionField = StateField.define<RenameSuggestion | null>({
               candidate: { ...next.candidate, newName: definition.name, definitionRange: definition.range },
               collision: false,
               revalidating: true,
+              failure: undefined, // it was about the previous name
             };
           }
         }
@@ -196,8 +199,8 @@ function makePlugin(config: RenameSuggestionConfig) {
       private undo: (() => Promise<RefactorResult>) | null = null;
       /** Set on destroy so a late async callback never dispatches on a torn-down view. */
       private destroyed = false;
-      /** In-flight apply guard so a double-click cannot fire two renames. */
-      private applying = false;
+      /** True while an apply or undo is in flight, so a double-click cannot fire two renames. */
+      private requesting = false;
 
       constructor(private readonly view: EditorView) {}
 
@@ -266,9 +269,11 @@ function makePlugin(config: RenameSuggestionConfig) {
         if (!definition) {
           this.clearSettle();
           // An applied suggestion keeps its Undo affordance until dismissed — it must not be hidden
-          // by the leave timer. Only a live offer disappears after leaving.
+          // by the leave timer. Nor may an offer whose rename is under way or has failed, or the author
+          // would never read why. Only a live offer disappears after leaving.
           const shown = this.view.state.field(suggestionField);
-          if (shown && shown.status !== 'applied' && !this.leaveTimer) {
+          const mayHide = shown && shown.status !== 'applied' && shown.failure === undefined && !this.requesting;
+          if (mayHide && !this.leaveTimer) {
             this.leaveTimer = setTimeout(() => {
               this.leaveTimer = null;
               this.setSuggestion(null);
@@ -337,7 +342,7 @@ function makePlugin(config: RenameSuggestionConfig) {
           // A failed lookup (rate limit / network) can't confirm the offer; clear a live one so it
           // does not hang in 'checking…'. The next edit re-arms detection. Only clear if THIS evaluate
           // still owns the offer — a newer settle may have superseded it and shown a valid one.
-          if (!this.destroyed && seq === this.seq) this.clearLiveOffer();
+          if (!this.destroyed && seq === this.seq) this.clearUnconfirmedOffer();
           return;
         }
         if (this.destroyed || seq !== this.seq) return; // torn down, or a newer settle superseded this one
@@ -357,7 +362,7 @@ function makePlugin(config: RenameSuggestionConfig) {
         } catch {
           // Couldn't confirm collision → don't leave the offer stuck in 'checking…', but only if this
           // evaluate still owns it (a newer settle may already have shown a valid offer).
-          if (!this.destroyed && seq === this.seq) this.clearLiveOffer();
+          if (!this.destroyed && seq === this.seq) this.clearUnconfirmedOffer();
           return;
         }
         if (this.destroyed || seq !== this.seq) return;
@@ -378,7 +383,8 @@ function makePlugin(config: RenameSuggestionConfig) {
 
         // Never overwrite an applied offer's Undo affordance with a fresh 'visible' offer (the author
         // may have kept editing the just-renamed definition, starting a new session mid-flight).
-        if (this.view.state.field(suggestionField)?.status === 'applied') return;
+        const shown = this.view.state.field(suggestionField);
+        if (shown?.status === 'applied') return;
 
         // Only a definition the rename would actually rewrite is a real collision. A derived section id
         // that merely coincides with the new name (an unrelated `== New Title` in another file) is a
@@ -397,6 +403,8 @@ function makePlugin(config: RenameSuggestionConfig) {
           status: 'visible',
           collision,
           revalidating: false, // this lookup confirms usage + collision for the current name
+          // A refresh of the same offer does not answer why its rename failed, so the reason stays.
+          failure: shown?.candidate.newName === newName ? shown.failure : undefined,
         });
       }
 
@@ -405,7 +413,7 @@ function makePlugin(config: RenameSuggestionConfig) {
         const suggestion = this.view.state.field(suggestionField);
         // Block while revalidating: the author typed on to a new name whose usage/collision the
         // pending lookup has not yet re-confirmed, so `collision` is not authoritative for it yet.
-        if (this.applying || !suggestion || suggestion.collision || suggestion.revalidating || suggestion.status === 'applied') return;
+        if (this.requesting || !suggestion || suggestion.collision || suggestion.revalidating || suggestion.status === 'applied') return;
         // Edit rights may have been lost after the offer appeared — never write on the author's behalf.
         if (config.getCanEdit && !config.getCanEdit()) return;
         const projectId = config.getProjectId();
@@ -419,7 +427,9 @@ function makePlugin(config: RenameSuggestionConfig) {
           this.setSuggestion(null);
           return;
         }
-        this.applying = true; // in-flight lock: a second click must not fire a duplicate rename
+        this.requesting = true; // in-flight lock: a second click must not fire a duplicate rename
+        this.clearLeave(); // the answer needs the offer on screen, wherever the cursor has gone
+        if (suggestion.failure !== undefined) this.setSuggestion({ ...suggestion, failure: undefined });
         try {
           const { undo } = await applyRename({
             projectId,
@@ -440,12 +450,16 @@ function makePlugin(config: RenameSuggestionConfig) {
           // A leave timer armed before Apply (cursor left the definition, then the button was clicked)
           // must not fire and hide the applied Undo affordance.
           this.clearLeave();
-          this.setSuggestion({ ...suggestion, status: 'applied', revalidating: false });
-        } catch {
-          // The rewrite failed (e.g. rate limit / network / conflict): leave the offer visible so the
-          // author can retry, rather than stranding the widget in a half-applied state.
+          this.setSuggestion({ ...suggestion, status: 'applied', revalidating: false, failure: undefined });
+        } catch (error) {
+          // The rewrite failed (git at work / name taken / network): keep the offer, say why, and let
+          // the author retry or dismiss it, unless they have typed on to another name meanwhile.
+          const shown = this.view.state.field(suggestionField);
+          if (shown?.status === 'visible' && shown.candidate.newName === newName) {
+            this.setSuggestion({ ...shown, failure: renameFailureMessage(error) });
+          }
         } finally {
-          this.applying = false;
+          this.requesting = false;
         }
       }
 
@@ -453,11 +467,17 @@ function makePlugin(config: RenameSuggestionConfig) {
         // Undo is a project-wide write; a downgrade after Apply must not let an observer reverse it.
         if (config.getCanEdit && !config.getCanEdit()) return;
         const undo = this.undo;
-        if (!undo) return;
+        if (!undo || this.requesting) return;
+        this.requesting = true;
         try {
           await undo();
-        } catch {
-          return; // keep this.undo so the author can retry the undo
+        } catch (error) {
+          // Keep this.undo, so the author can read why and try again.
+          const shown = this.view.state.field(suggestionField);
+          if (shown?.status === 'applied') this.setSuggestion({ ...shown, failure: renameFailureMessage(error) });
+          return;
+        } finally {
+          this.requesting = false;
         }
         this.undo = null;
         if (!this.destroyed) this.setSuggestion(null);
@@ -474,6 +494,16 @@ function makePlugin(config: RenameSuggestionConfig) {
       private clearLiveOffer() {
         const shown = this.view.state.field(suggestionField);
         if (shown && shown.status !== 'applied') this.setSuggestion(null);
+      }
+
+      /**
+       * Clear a live offer that a failed lookup could not confirm. One that shows why its rename failed
+       * stays: its name was confirmed before, and the author has yet to retry or dismiss it.
+       */
+      private clearUnconfirmedOffer() {
+        const shown = this.view.state.field(suggestionField);
+        if (shown?.failure !== undefined && !shown.revalidating) return;
+        this.clearLiveOffer();
       }
 
       private setSuggestion(value: RenameSuggestion | null) {

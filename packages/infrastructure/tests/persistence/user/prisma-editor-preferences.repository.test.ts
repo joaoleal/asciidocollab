@@ -133,7 +133,7 @@ describe('PrismaEditorPreferencesRepository', () => {
     expect(retrieved?.previewStyle.value).toBe('asciidoctor');
   });
 
-  it('defaults previewStyle to the brand style when the column holds its default', async () => {
+  it('defaults previewStyle to the Print style when the entity is built without one', async () => {
     const prefs = new EditorPreferences(
       EditorPreferencesId.create('550e8400-e29b-41d4-a716-446655440000'),
       userId,
@@ -142,7 +142,22 @@ describe('PrismaEditorPreferencesRepository', () => {
     );
     await repo.save(prefs);
     const retrieved = await repo.findByUserId(userId);
-    expect(retrieved?.previewStyle.value).toBe('asciidocollab');
+    expect(retrieved?.previewStyle.value).toBe('print');
+  });
+
+  // The column default is what a row written without the field gets: it must agree with the domain.
+  it('reads the Print style from a row inserted without a previewStyle', async () => {
+    await client.editorPreferences.create({
+      data: {
+        id: '550e8400-e29b-41d4-a716-446655440097',
+        userId: userId.value,
+        fontSize: 14,
+        theme: 'default',
+      },
+    });
+
+    const retrieved = await repo.findByUserId(userId);
+    expect(retrieved?.previewStyle.value).toBe('print');
   });
 
   // Unlike `theme`, a corrupt previewStyle must fall back to the default rather than throw,
@@ -159,6 +174,37 @@ describe('PrismaEditorPreferencesRepository', () => {
     });
 
     const retrieved = await repo.findByUserId(userId);
-    expect(retrieved?.previewStyle.value).toBe('asciidocollab');
+    expect(retrieved?.previewStyle.value).toBe('print');
+  });
+
+  it('privateCommitEmail defaults to false when the column holds its default', async () => {
+    const prefs = new EditorPreferences(
+      EditorPreferencesId.create('550e8400-e29b-41d4-a716-446655440000'),
+      userId,
+      14,
+      makeTheme('default'),
+    );
+    await repo.save(prefs);
+    const retrieved = await repo.findByUserId(userId);
+    expect(retrieved?.privateCommitEmail).toBe(false);
+  });
+
+  it('round-trips an enabled privateCommitEmail opt-in', async () => {
+    const prefs = new EditorPreferences(
+      EditorPreferencesId.create('550e8400-e29b-41d4-a716-446655440000'),
+      userId,
+      14,
+      makeTheme('default'),
+      false,
+      undefined,
+      true,
+      makePreviewStyle('asciidocollab'),
+      true,
+      false,
+      true,
+    );
+    await repo.save(prefs);
+    const retrieved = await repo.findByUserId(userId);
+    expect(retrieved?.privateCommitEmail).toBe(true);
   });
 });

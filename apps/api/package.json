@@ -1,6 +1,6 @@
 {
   "name": "@asciidocollab/api",
-  "version": "0.1.0",
+  "version": "0.9.0",
   "private": true,
   "type": "commonjs",
   "main": "dist/index.js",
@@ -31,9 +31,9 @@
     "archiver": "^8.0.0",
     "argon2": "^0.45.1",
     "convict": "^6.2.5",
-    "fastify": "^5.11.2",
+    "fastify": "^5.12.9",
     "fastify-plugin": "^6.0.0",
-    "nodemailer": "^9.0.5",
+    "nodemailer": "^10.6.7",
     "pg": "^8.22.0",
     "pino": "^10.3.1",
     "yaml": "^2.9.0",
@@ -48,8 +48,8 @@
     "@types/node": "^24.13.3",
     "@types/nodemailer": "^8.0.1",
     "@types/pg": "^8.20.4",
-    "jest": "^30.4.2",
-    "testcontainers": "^12.1.0",
+    "jest": "^30.5.2",
+    "testcontainers": "^12.2.3",
     "ts-jest": "^29.4.12"
   }
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { Pressable } from '@/components/ui/pressable';
 import { useState, useCallback, useRef } from "react";
 import { usersApi, UserSearchResult } from "@/lib/api";
 import { Input } from "@/components/ui/input";
@@ -79,15 +80,14 @@ export function UserSearchCombobox({
             <p className="p-2 text-sm text-muted-foreground">No users found</p>
           )}
           {!loading && results.map((user) => (
-            <button
+            <Pressable
               key={user.userId}
-              type="button"
-              className="w-full text-left px-3 py-2 text-sm hover:bg-accent"
+              className="w-full px-3 py-2 text-sm hover:bg-accent"
               onMouseDown={() => handleSelect(user)}
             >
               <span className="font-medium">{user.displayName}</span>
               <span className="ml-2 text-muted-foreground">{user.email}</span>
-            </button>
+            </Pressable>
           ))}
         </div>
       )}

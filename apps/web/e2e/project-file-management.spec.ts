@@ -45,13 +45,13 @@ async function openNodeActions(page: Page, name: string) {
   await node.getByRole('button', { name: /actions/i }).click();
 }
 
-/** Fills a name dialog and confirms. */
-async function confirmNameDialog(page: Page, value: string) {
+/** Fills a name dialog and presses its button. */
+async function confirmNameDialog(page: Page, value: string, action: 'Create' | 'Rename' = 'Create') {
   const dialog = page.locator('[role="dialog"]');
   await expect(dialog).toBeVisible();
   const input = dialog.getByRole('textbox');
   await input.fill(value);
-  await dialog.getByRole('button', { name: /confirm/i }).click();
+  await dialog.getByRole('button', { name: action, exact: true }).click();
 }
 
 // ---------------------------------------------------------------------------
@@ -112,7 +112,7 @@ test.describe('File management', () => {
     // 5. Rename "intro.adoc" → "guide.adoc"
     await openNodeActions(page, 'intro.adoc');
     await page.getByRole('menuitem', { name: /Rename/i }).click();
-    await confirmNameDialog(page, 'guide.adoc');
+    await confirmNameDialog(page, 'guide.adoc', 'Rename');
     await expect(page.getByTestId('tree-node-guide.adoc')).toBeVisible({ timeout: 5000 });
     await expect(page.getByTestId('tree-node-intro.adoc')).not.toBeVisible();
 
@@ -145,6 +145,59 @@ test.describe('File management', () => {
     await page.getByRole('menuitem', { name: /New File/i }).click();
     await confirmNameDialog(page, 'my-document.adoc');
     await expect(page.getByTestId('tree-node-my-document.adoc')).toBeVisible({ timeout: 5000 });
+
+    await page.getByTestId('tree-node-my-document.adoc').click();
+    await expect(page.locator('.cm-editor .cm-content')).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('the New File dialog refuses a name it cannot use and stays open to correct it', async ({ page }) => {
+    await createTestFile(page, projectId, null, 'taken.adoc');
+    await gotoProject(page, projectId);
+    await expect(page.getByTestId('tree-node-taken.adoc')).toBeVisible({ timeout: 5000 });
+
+    await openRootActions(page);
+    await page.getByRole('menuitem', { name: /New File/i }).click();
+    const dialog = page.getByRole('dialog');
+    // Said in the dialog itself, where a screen reader hears it: behind an open dialog it would not be.
+    const refusal = dialog.getByRole('alert');
+
+    const refusals: ReadonlyArray<readonly [string, string]> = [
+      ['', 'a name needs at least one visible character'],
+      ['   ', 'a name needs at least one visible character'],
+      ['part/one.adoc', String.raw`a name cannot hold "/" or "\"`],
+      ['taken.adoc', 'A file or folder with that name already exists.'],
+    ];
+    for (const [name, reason] of refusals) {
+      await confirmNameDialog(page, name);
+      await expect(refusal).toContainText(reason, { timeout: 5000 });
+      await expect(refusal).toBeVisible();
+      await expect(dialog).toBeVisible();
+    }
+
+    await confirmNameDialog(page, 'fresh.adoc');
+    await expect(dialog).toBeHidden({ timeout: 5000 });
+    await expect(page.getByTestId('tree-node-fresh.adoc')).toBeVisible({ timeout: 5000 });
+    await expect(page.getByTestId('tree-node-part')).toHaveCount(0);
+  });
+
+  test('the New File dialog says, while the name is typed, when documents could not refer to it', async ({ page }) => {
+    await gotoProject(page, projectId);
+    await openRootActions(page);
+    await page.getByRole('menuitem', { name: /New File/i }).click();
+    const dialog = page.getByRole('dialog');
+    const input = dialog.getByRole('textbox');
+    const note = dialog.getByText(/Documents will not be able to refer to it/);
+
+    await input.fill('plain.adoc');
+    await expect(note).toHaveCount(0);
+    await input.fill('100%25 sure.adoc');
+    await expect(note).toBeVisible();
+    await expect(input).toHaveAttribute('aria-describedby', 'file-tree-name-reference-note');
+
+    // A warning, not a refusal: the file is still created.
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(dialog).toBeHidden({ timeout: 5000 });
+    await expect(page.getByTestId('tree-node-100%25 sure.adoc')).toBeVisible({ timeout: 5000 });
   });
 
   // Owner can create a new folder via dialog
@@ -168,7 +221,7 @@ test.describe('File management', () => {
     const dialog = page.locator('[role="dialog"]');
     await expect(dialog.getByRole('textbox')).toHaveValue('original.adoc');
     await dialog.getByRole('textbox').fill('renamed.adoc');
-    await dialog.getByRole('button', { name: /confirm/i }).click();
+    await dialog.getByRole('button', { name: 'Rename', exact: true }).click();
 
     await expect(page.getByTestId('tree-node-renamed.adoc')).toBeVisible({ timeout: 5000 });
     await expect(page.getByTestId('tree-node-original.adoc')).not.toBeVisible();
@@ -182,7 +235,7 @@ test.describe('File management', () => {
 
     await openNodeActions(page, 'original-folder');
     await page.getByRole('menuitem', { name: /Rename/i }).click();
-    await confirmNameDialog(page, 'renamed-folder');
+    await confirmNameDialog(page, 'renamed-folder', 'Rename');
     await expect(page.getByTestId('tree-node-renamed-folder')).toBeVisible({ timeout: 5000 });
   });
 

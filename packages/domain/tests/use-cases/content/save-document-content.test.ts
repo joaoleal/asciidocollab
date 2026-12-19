@@ -86,6 +86,21 @@ describe('SaveDocumentContentUseCase', () => {
     expect(stored).toEqual(newContent);
   });
 
+  describe('when the editor, which knows one kind of line break, saves a file that has another', () => {
+    it.each([
+      ['Windows line endings', 'one\r\ntwo\r\nthree\r\n', 'one\ntwo\nXthree\nnew\n', 'one\r\ntwo\r\nXthree\r\nnew\r\n'],
+      ['the ending of every line where they are mixed', 'one\r\ntwo\nthree\r\n', 'one\ntwo\nXthree\n', 'one\r\ntwo\nXthree\r\n'],
+      ['the endings that the content brings itself', 'one\r\ntwo\r\n', 'one\ntwo\r\n', 'one\ntwo\r\n'],
+      ['Windows line endings that are new to the file', 'one\ntwo\n', 'one\r\ntwo\r\n', 'one\r\ntwo\r\n'],
+    ])('keeps %s', async (_what, before, sent, after) => {
+      await fileStore.write(projectId, filePath, Buffer.from(before));
+      const result = await useCase.execute(actorId, projectId, fileNodeId, Buffer.from(sent));
+      expect(result.success).toBe(true);
+      const stored = await fileStore.read(projectId, filePath);
+      expect(stored?.toString('utf8')).toBe(after);
+    });
+  });
+
   it('returns PermissionDeniedError for non-member', async () => {
     const result = await useCase.execute(nonMemberId, projectId, fileNodeId, newContent);
     expect(result.success).toBe(false);
@@ -101,6 +116,21 @@ describe('SaveDocumentContentUseCase', () => {
     if (!result.success) {
       expect(result.error).toBeInstanceOf(FileNodeNotFoundError);
     }
+  });
+
+  it('returns FileNodeNotFoundError for a file node with no backing Document', async () => {
+    const assetNodeId = FileNodeId.create('aa1e8400-e29b-41d4-a716-446655440016');
+    const assetPath = FilePath.create('/logo.png');
+    await fileNodeRepo.save(
+      new FileNode(assetNodeId, projectId, rootFolderId, 'logo.png', FileNodeType.create('file'), assetPath),
+    );
+
+    const result = await useCase.execute(actorId, projectId, assetNodeId, newContent);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toBeInstanceOf(FileNodeNotFoundError);
+    }
+    expect(await fileStore.read(projectId, assetPath)).toBeNull();
   });
 
   it('rejects write when fileNodeId belongs to a different project', async () => {

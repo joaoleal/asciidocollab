@@ -47,7 +47,7 @@ export const WASM_ENGINE_PATH = path.join(
   'asciidoctor-pdf.wasm',
 );
 
-/** Whether the page-format engine has been built, so the gate can skip cleanly instead of failing. */
+/** Whether the page-format engine has been built, so the gate can say so when it has not. */
 export function pageFormatEngineAvailable(): boolean {
   return existsSync(WASM_ENGINE_PATH);
 }

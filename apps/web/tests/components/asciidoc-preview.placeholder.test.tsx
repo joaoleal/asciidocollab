@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, fireEvent } from '@testing-library/react';
 import DOMPurify from 'dompurify';
 import { AsciiDocPreview } from '@/components/asciidoc-preview';
@@ -111,6 +110,7 @@ describe('AsciiDocPreview placeholder click/interaction', () => {
       USE_PROFILES: { html: true },
       RETURN_DOM_FRAGMENT: true,
     });
+    if (clean === null) throw new TypeError('DOMPurify could not parse the placeholder markup');
 
     const placeholder = clean.querySelector(`.${INCLUDE_PLACEHOLDER_CLASS}`);
     expect(placeholder).not.toBeNull();

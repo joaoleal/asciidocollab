@@ -1,5 +1,6 @@
 import type { Extension, onConnectPayload, onDisconnectPayload } from '@hocuspocus/server';
 import type { Logger } from 'pino';
+import { RepeatedDenials } from '@asciidocollab/infrastructure';
 import { logCollabConnectionDenial } from '../audit-log-denial.js';
 import { isPresenceRoom } from '@asciidocollab/shared';
 
@@ -39,6 +40,7 @@ export class ConnectionLimitExtension implements Extension {
   private readonly connectRatePerMin: number;
   private readonly logger: Logger;
   private readonly now: () => number;
+  private readonly denials: RepeatedDenials;
   private readonly users = new Map<string, UserState>();
   // Maps a per-connection socketId → the user AND the room that socket actually reserved. Hocuspocus
   // does NOT preserve the onConnect-mutated `context` into onDisconnect (the same reason server.ts
@@ -60,10 +62,12 @@ export class ConnectionLimitExtension implements Extension {
     this.connectRatePerMin = options.connectRatePerMin;
     this.logger = options.logger;
     this.now = options.now ?? Date.now;
+    this.denials = new RepeatedDenials({ now: this.now });
   }
 
   private deny(userId: string, documentName: string, reason: string): never {
-    logCollabConnectionDenial(this.logger, { actor: userId, resource: documentName, reason });
+    const repeated = this.denials.isRepeat(`${userId}|${documentName}`, reason);
+    logCollabConnectionDenial(this.logger, { actor: userId, resource: documentName, reason }, repeated);
     throw POLICY_VIOLATION;
   }
 
@@ -94,6 +98,7 @@ export class ConnectionLimitExtension implements Extension {
     // above still applies; record the accepted timestamp but do NOT count a connection or room, and
     // do NOT register a socketId→user mapping (onDisconnect skips presence too, so nothing leaks).
     if (isPresenceRoom(documentName)) {
+      this.denials.granted(`${userId}|${documentName}`);
       recentTimestamps.push(now);
       this.users.set(userId, { connections, rooms, connectTimestamps: recentTimestamps });
       // Track the socket so onDisconnect can resolve the user and evict an otherwise-empty entry
@@ -110,12 +115,25 @@ export class ConnectionLimitExtension implements Extension {
       this.deny(userId, documentName, 'max_rooms_exceeded');
     }
 
+    this.denials.granted(`${userId}|${documentName}`);
+
     // Accepted: commit the slot, the room, the (accepted-only) rate timestamp, and the
     // socketId→userId mapping used to release the slot on disconnect.
     recentTimestamps.push(now);
     rooms.set(documentName, (rooms.get(documentName) ?? 0) + 1);
     this.users.set(userId, { connections: connections + 1, rooms, connectTimestamps: recentTimestamps });
     this.socketConnections.set(payload.socketId, { userId, documentName });
+  }
+
+  /**
+   * Frees what a connection reserved when it is refused after this extension accepted it: Hocuspocus
+   * sends no `onDisconnect` for it, and the slot would count against the user until a restart.
+   *
+   * @param socketId - Hocuspocus' id of the refused connection.
+   */
+  release(socketId: string): void {
+    const reserved = this.socketConnections.get(socketId);
+    if (reserved) this.releaseReservation(socketId, reserved.userId, reserved.documentName);
   }
 
   /** Releases the connection's slot and room reference. */
@@ -128,15 +146,18 @@ export class ConnectionLimitExtension implements Extension {
       reserved?.userId ??
       (typeof contextUserId === 'string' && contextUserId.length > 0 ? contextUserId : undefined);
     if (!userId) return;
-    this.socketConnections.delete(payload.socketId);
-    const state = this.users.get(userId);
-    if (!state) return;
 
     // Release what this socket RESERVED, not what the disconnect payload names. Falling back to the
     // payload only covers a socket we never recorded (the context.userId path above), which is the
     // one case that can still desynchronise the counters — the guard at the end of this method
     // handles that remnant.
-    const documentName = reserved?.documentName ?? payload.documentName;
+    this.releaseReservation(payload.socketId, userId, reserved?.documentName ?? payload.documentName);
+  }
+
+  private releaseReservation(socketId: string, userId: string, documentName: string): void {
+    this.socketConnections.delete(socketId);
+    const state = this.users.get(userId);
+    if (!state) return;
 
     // Feature 024: a presence connection was never counted against connections/rooms (see onConnect),
     // so do NOT decrement — just evict the entry if it now holds no document connections/rooms,

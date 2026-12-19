@@ -1,7 +1,7 @@
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { ThemeToggle } from '@/components/theme-toggle';
 import type { Theme } from '@/hooks/use-theme';
+import { tooltipOf } from '../helpers/tooltip';
 
 const mockSetTheme = jest.fn();
 let mockResolvedTheme: 'light' | 'dark' = 'light';
@@ -45,9 +45,10 @@ describe('ThemeToggle', () => {
     expect(mockSetTheme).toHaveBeenCalledWith('light');
   });
 
-  test('merges a custom className', () => {
-    render(<ThemeToggle className="ml-2" />);
-    expect(screen.getByRole('button')).toHaveClass('ml-2');
+  test('says in its tooltip what pressing it does', () => {
+    mockResolvedTheme = 'dark';
+    render(<ThemeToggle />);
+    expect(tooltipOf(screen.getByRole('button'))).toBe('Switch to light theme');
   });
 
   test('forwards the initialTheme preference to the hook', () => {

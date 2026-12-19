@@ -12,7 +12,9 @@ import {
   editorContent,
   expandPreview,
   getEditorText,
+  showPreview,
 } from './helpers/editor';
+import { requirePrerequisite } from './helpers/prerequisites';
 
 // Both preview formats refresh on a trailing debounce, so a burst of keystrokes collapses into one
 // render once the typing stops. On its own that means an author who never pauses for longer than the
@@ -36,7 +38,7 @@ const ENGINE_WASM_PATH = path.join(
   'asciidoctor-pdf.wasm',
 );
 const PDF_WORKER_PATH = path.join(process.cwd(), 'public', 'vendor', 'pdfjs', 'pdf.worker.min.mjs');
-const PAGE_PREVIEW_GATE_MESSAGE =
+const PAGE_PREVIEW_MISSING =
   'The page-formatted preview needs both the vendored Asciidoctor-PDF wasm engine ' +
   '(public/vendor/asciidoctor-pdf/asciidoctor-pdf.wasm) and the pdf.js worker ' +
   '(public/vendor/pdfjs/pdf.worker.min.mjs). Build them to run this check.';
@@ -710,7 +712,7 @@ test.describe('preview refresh during sustained typing', () => {
   });
 
   test('the page-formatted preview refreshes while the author keeps typing', async ({ page }) => {
-    test.skip(!pagePreviewRenderable, PAGE_PREVIEW_GATE_MESSAGE);
+    requirePrerequisite(pagePreviewRenderable, PAGE_PREVIEW_MISSING);
 
     // The page-formatted preview renders the project's MAIN document, so the file being typed into has
     // to be that document for the typing to reach the rendered pages at all.
@@ -755,7 +757,7 @@ test.describe('preview refresh during sustained typing', () => {
     await openFile(page, 'slow.adoc', /Slow Document/);
     await expect(editorContent(page)).toHaveAttribute('contenteditable', 'true', { timeout: 60_000 });
 
-    await page.getByRole('button', { name: /expand preview/i }).click();
+    await showPreview(page);
     await expect(page.getByTestId('asciidoc-output')).toContainText('Markers land here.', {
       timeout: SLOW_FIRST_RENDER_TIMEOUT_MS,
     });

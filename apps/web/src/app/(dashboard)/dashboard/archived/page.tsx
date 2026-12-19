@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { projectsApi, Project } from "@/lib/api";
@@ -144,13 +145,9 @@ export default function ArchivedProjectsPage() {
           className="flex items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
         >
           <span>{cloneFailure.message}</span>
-          <button
-            type="button"
-            onClick={() => setCloneFailure(null)}
-            className="font-medium underline underline-offset-2"
-          >
+          <Button size="toolbar" variant="outline" onClick={() => setCloneFailure(null)}>
             Dismiss
-          </button>
+          </Button>
         </div>
       )}
       {projects.length === 0 ? (

@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { FolderTreeSelect } from '@/components/folder-tree-select';
 import type { FolderNode } from '@/hooks/use-project-folders';

@@ -6,10 +6,49 @@
 const ATTR_REF_RE = /(?<!\\)\{([A-Za-z0-9][\w-]*)\}/g;
 
 /**
+ * The character-replacement attributes every Asciidoctor document defines unless it overrides them.
+ * `{startsb}` and `{endsb}` are how a hand-written `include::` or `image::` target spells a bracket the
+ * macro syntax cannot hold, so the readers in the app must know them as Asciidoctor does.
+ */
+const BUILT_IN_CHARACTER_ATTRIBUTES: ReadonlyMap<string, string> = new Map([
+  ['blank', ''],
+  ['empty', ''],
+  ['sp', ' '],
+  ['nbsp', '\u00A0'],
+  ['zwsp', '\u200B'],
+  ['wj', '\u2060'],
+  ['apos', "'"],
+  ['quot', '"'],
+  ['lsquo', '\u2018'],
+  ['rsquo', '\u2019'],
+  ['ldquo', '\u201C'],
+  ['rdquo', '\u201D'],
+  ['deg', '\u00B0'],
+  ['plus', '+'],
+  ['brvbar', '\u00A6'],
+  ['vbar', '|'],
+  ['amp', '&'],
+  ['lt', '<'],
+  ['gt', '>'],
+  ['startsb', '['],
+  ['endsb', ']'],
+  ['caret', '^'],
+  ['asterisk', '*'],
+  ['tilde', '~'],
+  ['backslash', '\\'],
+  ['backtick', '`'],
+  ['two-colons', '::'],
+  ['two-semicolons', ';;'],
+  ['cpp', 'C++'],
+  ['pp', '++'],
+]);
+
+/**
  * Replace `{name}` attribute references with their values, resolving nested references up to
  * `maxDepth` passes (a self-referential value therefore cannot loop forever). Names are
- * case-insensitive (Asciidoctor downcases them); unknown references are left verbatim so the
- * target simply fails to resolve rather than silently changing.
+ * case-insensitive (Asciidoctor downcases them); Asciidoctor's built-in character attributes
+ * (`{startsb}`, `{sp}`, …) apply unless `attributes` overrides them; unknown references are left
+ * verbatim so the target simply fails to resolve rather than silently changing.
  *
  * This is the single authority for `{ref}` expansion, shared by the include/image path resolvers
  * (web + domain) and `ifeval` operand resolution so the rule cannot drift between sites.
@@ -28,7 +67,8 @@ export function substitutePathAttributes(
   for (let depth = 0; depth < maxDepth; depth += 1) {
     let changed = false;
     result = result.replaceAll(ATTR_REF_RE, (whole, name: string) => {
-      const value = attributes.get(name.toLowerCase());
+      const key = name.toLowerCase();
+      const value = attributes.get(key) ?? BUILT_IN_CHARACTER_ATTRIBUTES.get(key);
       if (value === undefined) return whole;
       changed = true;
       return value;

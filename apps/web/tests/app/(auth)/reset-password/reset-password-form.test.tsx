@@ -1,6 +1,5 @@
 // ResetPasswordForm component tests.
 // Requires: @testing-library/react, @testing-library/jest-dom, jest-environment-jsdom
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ResetPasswordForm } from '@/app/(auth)/reset-password/reset-password-form';
 import type { PasswordPolicyDto } from '@asciidocollab/shared';

@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject, createTestFile } from './helpers/test-project';
-import { waitCollabSynced } from './helpers/editor';
+import { waitCollabSynced, showPreview } from './helpers/editor';
 import { setEditorPreferences, resetEditorPreferences } from './helpers/editor-preferences';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
@@ -65,7 +65,7 @@ test.describe('AsciiDoc live preview', () => {
     // right after mount (it can read 0 before the provider has even begun connecting), letting the
     // preview expand against an empty pre-sync document that schedules no render.
     await expect(page.locator('.cm-editor .cm-content')).toContainText('Hello World', { timeout: 30_000 });
-    await page.getByRole('button', { name: /expand preview/i }).click();
+    await showPreview(page);
 
     // The rendered output container must appear — this test failed before the worker was
     // fixed to use the webpack-bundled factory (bare import broke the classic worker).
@@ -86,7 +86,7 @@ test.describe('AsciiDoc live preview', () => {
 
     await page.getByTestId('tree-node-live.adoc').click();
     await waitCollabSynced(page);
-    await page.getByRole('button', { name: /expand preview/i }).click();
+    await showPreview(page);
 
     await expect(page.getByTestId('asciidoc-output')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('asciidoc-output')).toContainText('Initial Title', { timeout: 15_000 });
@@ -112,7 +112,7 @@ test.describe('AsciiDoc live preview', () => {
 
     await page.getByTestId('tree-node-sync.adoc').click();
     await waitCollabSynced(page);
-    await page.getByRole('button', { name: /expand preview/i }).click();
+    await showPreview(page);
 
     const toggle = page.getByTestId('scroll-sync-toggle');
     await expect(toggle).toBeVisible({ timeout: 5000 });
@@ -155,7 +155,7 @@ test.describe('AsciiDoc live preview', () => {
 
     await page.getByTestId('tree-node-click-scroll.adoc').click();
     await waitCollabSynced(page);
-    await page.getByRole('button', { name: /expand preview/i }).click();
+    await showPreview(page);
 
     // Wait for the preview to fully render both sections
     const previewOutput = page.getByTestId('asciidoc-output');
@@ -215,7 +215,7 @@ test.describe('AsciiDoc live preview', () => {
 
     await page.getByTestId('tree-node-ctrl-scroll.adoc').click();
     await waitCollabSynced(page);
-    await page.getByRole('button', { name: /expand preview/i }).click();
+    await showPreview(page);
 
     const previewOutput = page.getByTestId('asciidoc-output');
     await expect(previewOutput).toBeVisible({ timeout: 20_000 });
@@ -285,7 +285,7 @@ test.describe('AsciiDoc live preview', () => {
 
     await page.getByTestId('tree-node-scroll-sync.adoc').click();
     await waitCollabSynced(page);
-    await page.getByRole('button', { name: /expand preview/i }).click();
+    await showPreview(page);
 
     // Wait for preview to render
     const previewOutput = page.getByTestId('asciidoc-output');

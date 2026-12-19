@@ -379,6 +379,42 @@ test('setMinimapEnabled updates state and includes minimapEnabled in PUT payload
   }
 });
 
+// ── privateCommitEmail (privacy-preserving commit email opt-in) ─────────────
+
+test('privateCommitEmail defaults to false', () => {
+  const { result } = renderHook(() => useEditorPreferences());
+  expect(result.current.privateCommitEmail).toBe(false);
+});
+
+test('privateCommitEmail included in initial GET response', async () => {
+  mockFetch.mockResolvedValueOnce({
+    ok: true,
+    json: () => Promise.resolve({ fontSize: 14, theme: 'default', privateCommitEmail: true }),
+  });
+  const { result } = renderHook(() => useEditorPreferences());
+  await waitFor(() => expect(result.current.privateCommitEmail).toBe(true));
+});
+
+test('setPrivateCommitEmail updates state and includes privateCommitEmail in PUT payload', async () => {
+  const { result } = renderHook(() => useEditorPreferences());
+  await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+  mockFetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({}) });
+  await act(async () => {
+    result.current.setPrivateCommitEmail(true);
+    jest.advanceTimersByTime(600);
+  });
+  await waitFor(() => expect(result.current.privateCommitEmail).toBe(true));
+  const putCall = mockFetch.mock.calls.find((c: unknown[]) => {
+    const options = c[1] as { method?: string };
+    return options?.method === 'PUT';
+  });
+  expect(putCall).toBeDefined();
+  if (putCall) {
+    const body = JSON.parse((putCall[1] as { body: string }).body);
+    expect(body).toHaveProperty('privateCommitEmail', true);
+  }
+});
+
 test('localStorage cache updated when softWrap changes', async () => {
   const { result } = renderHook(() => useEditorPreferences());
   await waitFor(() => expect(mockFetch).toHaveBeenCalled());
@@ -419,9 +455,9 @@ test('ignores server response fields with the wrong types and keeps previous val
 
 // ── previewStyle ────────────────────────────────────────────────────
 
-test('previewStyle defaults to asciidocollab', () => {
+test('previewStyle defaults to print', () => {
   const { result } = renderHook(() => useEditorPreferences());
-  expect(result.current.previewStyle).toBe('asciidocollab');
+  expect(result.current.previewStyle).toBe('print');
 });
 
 test('previewStyle is seeded from localStorage before the API responds (no flash)', () => {
@@ -436,7 +472,7 @@ test('an invalid stored previewStyle falls back to the default', () => {
   mockFetch.mockReturnValue(new Promise(() => {}));
   mockLocalStorage.store[LS_KEY] = JSON.stringify({ fontSize: 14, theme: 'default', previewStyle: 'Asciidocollab' });
   const { result } = renderHook(() => useEditorPreferences());
-  expect(result.current.previewStyle).toBe('asciidocollab');
+  expect(result.current.previewStyle).toBe('print');
 });
 
 test('previewStyle included in initial GET response', async () => {
@@ -1060,17 +1096,17 @@ test('a save the server refuses with a transient status is still owed, and the f
   await waitFor(() => expect(mockFetch).toHaveBeenCalled());
 
   mockFetch.mockResolvedValue({ ok: false, status: 503, json: () => Promise.resolve({}) });
-  act(() => result.current.setPreviewStyle('print'));
+  act(() => result.current.setPreviewStyle('asciidoctor'));
   await flushDebouncedPut();
-  expect(lastPutBody()).toMatchObject({ previewStyle: 'print' });
+  expect(lastPutBody()).toMatchObject({ previewStyle: 'asciidoctor' });
 
   mockFetch.mockClear();
   act(() => { globalThis.dispatchEvent(new Event('pagehide')); });
-  expect(lastPutBody({ keepalive: true })).toMatchObject({ previewStyle: 'print' });
+  expect(lastPutBody({ keepalive: true })).toMatchObject({ previewStyle: 'asciidoctor' });
 });
 
 test('a save the account refuses outright is reported rather than counted as saved', async () => {
-  // The scenario: a session cookie expires, the author switches to Print, the PUT comes back 401,
+  // The scenario: a session cookie expires, the author switches style, the PUT comes back 401,
   // and the identity check clears the pending payload exactly as a 204 would. `pagehide` then finds
   // nothing, and the next sign-in's GET returns the stale style and writes it over localStorage.
   // Silently, from end to end.
@@ -1080,7 +1116,7 @@ test('a save the account refuses outright is reported rather than counted as sav
     await waitFor(() => expect(mockFetch).toHaveBeenCalled());
 
     mockFetch.mockResolvedValue({ ok: false, status: 401, json: () => Promise.resolve({}) });
-    act(() => result.current.setPreviewStyle('print'));
+    act(() => result.current.setPreviewStyle('asciidoctor'));
     await flushDebouncedPut();
 
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('401'));
@@ -1104,17 +1140,17 @@ test('two mounted editors keep one state, so a change through either survives th
   const editor = renderHook(() => useEditorPreferences());
   await waitFor(() => expect(mockFetch).toHaveBeenCalled());
 
-  act(() => layout.result.current.setPreviewStyle('print'));
+  act(() => layout.result.current.setPreviewStyle('asciidoctor'));
   // Not merely persisted — the other editor is looking at the same value, rather than at a copy of
   // what it was when it mounted.
-  expect(editor.result.current.previewStyle).toBe('print');
+  expect(editor.result.current.previewStyle).toBe('asciidoctor');
 
   act(() => editor.result.current.setFontSize(18));
   await flushDebouncedPut();
 
-  expect(lastPutBody()).toMatchObject({ previewStyle: 'print', fontSize: 18 });
+  expect(lastPutBody()).toMatchObject({ previewStyle: 'asciidoctor', fontSize: 18 });
   expect(JSON.parse(mockLocalStorage.store[LS_KEY]) as Record<string, unknown>).toMatchObject({
-    previewStyle: 'print',
+    previewStyle: 'asciidoctor',
     fontSize: 18,
   });
 });
@@ -1142,7 +1178,7 @@ test('a change made while a refused save is in flight is not thrown away with it
 
     let refuse: (value: unknown) => void = () => {};
     mockFetch.mockReturnValue(new Promise((resolve) => { refuse = resolve; }));
-    act(() => result.current.setPreviewStyle('print'));
+    act(() => result.current.setPreviewStyle('asciidoctor'));
     act(() => { jest.advanceTimersByTime(500); });
 
     // A second change lands before the first request is answered, and the answer is a refusal.
@@ -1155,7 +1191,7 @@ test('a change made while a refused save is in flight is not thrown away with it
 
     mockFetch.mockClear();
     act(() => { globalThis.dispatchEvent(new Event('pagehide')); });
-    expect(lastPutBody({ keepalive: true })).toMatchObject({ fontSize: 21, previewStyle: 'print' });
+    expect(lastPutBody({ keepalive: true })).toMatchObject({ fontSize: 21, previewStyle: 'asciidoctor' });
   } finally {
     warn.mockRestore();
   }
@@ -1176,22 +1212,24 @@ test('the server render is the defaults, never whatever another render left in t
 
 test('every stored preference is read back, not only the ones with a default worth keeping', () => {
   // One document holding a value for every field, because the fallbacks are what the other cases
-  // exercise: a stored `spellcheckEnabled`, `minimapEnabled`, `rightPanelTab` or `commentsPanelOpen`
+  // exercise: a stored `spellcheckEnabled`, `minimapEnabled`, `rightPanelTab`, `commentsPanelOpen` or `previewPanelOpen`
   // was never once read back by a test, so nothing would have noticed the reader dropping it.
   mockLocalStorage.store[LS_KEY] = JSON.stringify({
     fontSize: 19,
     theme: 'dracula',
     scrollSyncEnabled: true,
     softWrap: false,
-    previewStyle: 'print',
+    previewStyle: 'asciidoctor',
     spellIgnore: ['codeblock'],
     spellcheckEnabled: false,
     minimapEnabled: true,
+    privateCommitEmail: true,
     leftPanelTab: 'outline',
     rightPanelTab: 'writing',
     showIncludedFiles: true,
     outlineScope: 'current',
     commentsPanelOpen: true,
+    previewPanelOpen: false,
   });
 
   const { result } = renderHook(() => useEditorPreferences());
@@ -1204,25 +1242,29 @@ test('every stored preference is read back, not only the ones with a default wor
     spellIgnore: result.current.spellIgnore,
     spellcheckEnabled: result.current.spellcheckEnabled,
     minimapEnabled: result.current.minimapEnabled,
+    privateCommitEmail: result.current.privateCommitEmail,
     leftPanelTab: result.current.leftPanelTab,
     rightPanelTab: result.current.rightPanelTab,
     showIncludedFiles: result.current.showIncludedFiles,
     outlineScope: result.current.outlineScope,
     commentsPanelOpen: result.current.commentsPanelOpen,
+    previewPanelOpen: result.current.previewPanelOpen,
   }).toEqual({
     fontSize: 19,
     theme: 'dracula',
     scrollSyncEnabled: true,
     softWrap: false,
-    previewStyle: 'print',
+    previewStyle: 'asciidoctor',
     spellIgnore: ['codeblock'],
     spellcheckEnabled: false,
     minimapEnabled: true,
+    privateCommitEmail: true,
     leftPanelTab: 'outline',
     rightPanelTab: 'writing',
     showIncludedFiles: true,
     outlineScope: 'current',
     commentsPanelOpen: true,
+    previewPanelOpen: false,
   });
 });
 
@@ -1237,7 +1279,7 @@ test('every stored preference is read back, not only the ones with a default wor
 const EVERY_PREFERENCE = {
   fontSize: 22,
   theme: 'dracula',
-  previewStyle: 'print',
+  previewStyle: 'asciidoctor',
   leftPanelTab: 'outline',
   outlineScope: 'current',
   commentsPanelOpen: true,

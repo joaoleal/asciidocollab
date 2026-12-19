@@ -4,7 +4,8 @@ import path from 'node:path';
 import { test, expect, type Request } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject } from './helpers/test-project';
-import { createAdocFile, setMainFile, openProject, openFile, waitCollabSynced } from './helpers/editor';
+import { createAdocFile, setMainFile, openProject, openFile, waitCollabSynced, showPreview } from './helpers/editor';
+import { requirePrerequisite } from './helpers/prerequisites';
 
 // Zero source-egress guard for the three new diagram/math render surfaces — the client-side PDF export,
 // the live PDF preview, and the HTML preview's native diagram pass. Rendering happens ENTIRELY in the
@@ -23,9 +24,9 @@ const ENGINE_WASM_PATH = path.join(process.cwd(), 'public', 'vendor', 'asciidoct
 const PDF_WORKER_PATH = path.join(process.cwd(), 'public', 'vendor', 'pdfjs', 'pdf.worker.min.mjs');
 const enginePresent = existsSync(ENGINE_WASM_PATH);
 const pdfWorkerPresent = existsSync(PDF_WORKER_PATH);
-const ENGINE_GATE_MESSAGE =
+const ENGINE_MISSING =
   'Asciidoctor-PDF wasm engine is not vendored (public/vendor/asciidoctor-pdf/asciidoctor-pdf.wasm); ' +
-  'the PDF export + live-preview surfaces cannot render, so the egress guard is skipped.';
+  'build it (pnpm --filter @asciidocollab/asciidoc-pdf build:wasm) to run the egress guard.';
 
 // A host that resolves nowhere: any request reaching it is an unmistakable leak. Every remote reference
 // in the canary document points at it, so a fetch of ANY of them is instantly attributable.
@@ -201,7 +202,8 @@ test.describe('diagram and math rendering keeps all source in the browser', () =
   let projectId: string;
 
   test.beforeEach(async ({ page }) => {
-    test.skip(!enginePresent, ENGINE_GATE_MESSAGE);
+    requirePrerequisite(enginePresent, ENGINE_MISSING);
+    requirePrerequisite(pdfWorkerPresent, 'The pdf.js worker is not vendored; building the web app vendors it.');
     await signIn(page);
     projectId = await createProject(page, `Egress Canary ${Date.now()}`);
   });
@@ -252,7 +254,7 @@ test.describe('diagram and math rendering keeps all source in the browser', () =
     // Open the (default HTML) preview; the render worker emits inert `.adc-diagram` placeholders and the
     // main-thread pass renders each engine's SVG in place. The self-contained diagrams render; the
     // remote-data vega is skipped with a console warning (no fetch).
-    await page.getByRole('button', { name: /expand preview/i }).click();
+    await showPreview(page);
     const output = page.getByTestId('asciidoc-output');
     await expect(output).toBeVisible({ timeout: 25_000 });
 

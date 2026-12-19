@@ -44,6 +44,18 @@ jest.mock('@radix-ui/react-dropdown-menu', () => ({
   Separator: () => <hr />,
 }));
 
+const mockButtonRendered = jest.fn();
+
+jest.mock('@/components/editor/editor-toolbar-button', () => {
+  const actual = jest.requireActual('@/components/editor/editor-toolbar-button');
+  return {
+    EditorToolbarButton: (properties: React.ComponentProps<typeof actual.EditorToolbarButton>) => {
+      mockButtonRendered();
+      return <actual.EditorToolbarButton {...properties} />;
+    },
+  };
+});
+
 import { EditorToolbar } from '@/components/editor/editor-toolbar';
 import type { EditorView } from '@codemirror/view';
 
@@ -91,6 +103,20 @@ function mockSelection(view: EditorView): {
 }
 
 describe('EditorToolbar', () => {
+  // The layout around it renders on every keystroke, and the toolbar is some forty buttons.
+  test('does not render again with its parent when nothing it shows changed', () => {
+    const onRefactor = jest.fn();
+    const toolbar = (fontSize: number) => <EditorToolbar view={null} fontSize={fontSize} onRefactor={onRefactor} />;
+    const { rerender } = render(toolbar(14));
+    mockButtonRendered.mockClear();
+
+    rerender(toolbar(14));
+    expect(mockButtonRendered).not.toHaveBeenCalled();
+
+    rerender(toolbar(16));
+    expect(mockButtonRendered).toHaveBeenCalled();
+  });
+
   test('renders four labelled groups (Text Formatting, Structure, Blocks, Inline/References)', () => {
     const view = createMockView('');
     render(<EditorToolbar view={view} />);
@@ -238,15 +264,15 @@ describe('EditorToolbar', () => {
       const gear = screen.getByRole('button', { name: /editor settings/i });
       // Closed: no expanded state, no active styling.
       expect(gear).toHaveAttribute('aria-expanded', 'false');
-      expect(gear.className).not.toMatch(/bg-accent/);
+      expect(gear).not.toHaveClass('bg-accent');
       // Open: expanded + active styling.
       fireEvent.click(gear);
       expect(gear).toHaveAttribute('aria-expanded', 'true');
-      expect(gear.className).toMatch(/bg-accent/);
+      expect(gear).toHaveClass('bg-accent');
       // Closed again: reverts.
       fireEvent.click(gear);
       expect(gear).toHaveAttribute('aria-expanded', 'false');
-      expect(gear.className).not.toMatch(/bg-accent/);
+      expect(gear).not.toHaveClass('bg-accent');
     });
 
     test('passes softWrap + setSoftWrap to the settings panel so the Soft Wrap control renders', () => {

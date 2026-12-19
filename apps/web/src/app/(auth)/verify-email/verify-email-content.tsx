@@ -88,7 +88,7 @@ export function VerifyEmailContent({ token }: VerifyEmailContentProperties) {
       {state === "success-login" && (
         <CardContent>
           <Link href="/login">
-            <Button className="w-full">Log in</Button>
+            <Button layout="fill">Log in</Button>
           </Link>
         </CardContent>
       )}

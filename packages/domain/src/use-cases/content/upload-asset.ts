@@ -1,7 +1,7 @@
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
-import { FilePath } from '../../value-objects/files/file-path';
+import { buildParentPath, pathForNewName } from '../file-tree/file-tree-helpers';
 import { MimeType } from '../../value-objects/files/mime-type';
 import { FileNodeType } from '../../value-objects/files/file-node-type';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
@@ -21,7 +21,7 @@ import { Document } from '../../entities/document';
 import { ContentId } from '../../value-objects/ids/content-id';
 import { YjsStateId } from '../../value-objects/ids/yjs-state-id';
 import { DocumentId } from '../../value-objects/ids/document-id';
-import { isThemeFilePath } from '@asciidocollab/asciidoc-core';
+import { documentMimeType, projectFileKind } from '../../value-objects/files/project-file-kind';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { RequestContext } from '../../types/request-context';
 import { Logger } from '../../ports/observability/logger';
@@ -30,7 +30,10 @@ import { AUDIT_FILE_UPLOADED } from '../../audit-actions';
 import { SETTING_MAX_UPLOAD_SIZE_BYTES } from '../../constants';
 import { randomUUID } from 'crypto';
 
-/** Saves an uploaded file asset and persists its metadata. */
+/**
+ * Saves an uploaded file and records what it is: editable text becomes a co-editable document, anything
+ * else an asset, by the rule every path that stores a file applies ({@link projectFileKind}).
+ */
 export class UploadAssetUseCase {
   private static readonly ALLOWED_MIME_TYPES = new Set([
     'image/png',
@@ -77,7 +80,10 @@ export class UploadAssetUseCase {
       return { success: false, error: new PermissionDeniedError() };
     }
 
-    if (!UploadAssetUseCase.ALLOWED_MIME_TYPES.has(mimeType.value)) {
+    // The media-type allowlist guards what is kept and served as an asset. Editable text is stored as a
+    // document with a text type whatever the browser called it (`.md`, `.json`, `.yml`…).
+    const isDocument = projectFileKind(filename, bytes) === 'document';
+    if (!isDocument && !UploadAssetUseCase.ALLOWED_MIME_TYPES.has(mimeType.value)) {
       return { success: false, error: new ValidationError(`MIME type '${mimeType.value}' is not permitted`) };
     }
 
@@ -94,9 +100,10 @@ export class UploadAssetUseCase {
       return { success: false, error: new FileNodeNotFoundError(parentId.value) };
     }
 
-    const parentPath = parent.path.value === '/' ? '/' : `${parent.path.value}/`;
-    const storagePath = `${parentPath}${filename}`;
-    const filePath = FilePath.create(storagePath);
+    const named = pathForNewName(buildParentPath(parent.path.value), filename);
+    if (!named.success) return named;
+    const filePath = named.value;
+    const storagePath = filePath.value;
 
     const storeResult = await this.fileStore.createExclusive(projectId, filePath, bytes);
     if (!storeResult.success) {
@@ -108,17 +115,16 @@ export class UploadAssetUseCase {
       const fileNode = new FileNode(fileNodeId, projectId, parentId, filename, FileNodeType.create('file'), filePath);
       await this.fileNodeRepo.save(fileNode);
 
-      // A theme is an editable text file, not an opaque blob: it must arrive with the Yjs state that
-      // makes it co-editable, exactly as if it had been created in the tree. Recorded as an asset it
-      // would have none, and the editor would silently fall back to its read-only path — so the file
-      // the theme editor exists to serve would be the one file it could not collaboratively edit.
-      if (isThemeFilePath(filename)) {
+      // Text is an editable file, not an opaque blob: it must arrive with the Yjs state that makes it
+      // co-editable, exactly as if it had been created in the tree. Recorded as an asset it would have
+      // none, and the editor would fall back to its read-only path.
+      if (isDocument) {
         const document = new Document(
           DocumentId.create(randomUUID()),
           fileNodeId,
           ContentId.create(randomUUID()),
           YjsStateId.create(randomUUID()),
-          mimeType,
+          MimeType.create(documentMimeType(mimeType.value)),
         );
         await this.documentRepo.save(document);
       } else {

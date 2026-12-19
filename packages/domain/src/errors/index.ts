@@ -17,6 +17,7 @@ export { CannotRemoveOwnerError } from './members/cannot-remove-owner';
 export { CannotRemoveLastOwnerError } from './members/cannot-remove-last-owner';
 export { CannotAttachDocumentToFolderError } from './file-tree/cannot-attach-document-to-folder';
 export { CannotDeleteRootFolderError } from './file-tree/cannot-delete-root-folder';
+export { UnsupportedFileNameError } from './file-tree/unsupported-file-name';
 export { MemberNotFoundError } from './members/member-not-found';
 export { ValidationError } from './common/validation-error';
 export { InvalidTokenError } from './auth/invalid-token';
@@ -39,3 +40,48 @@ export { DictionaryTermNotFoundError } from './grammar/dictionary-term-not-found
 export { AnchorInvalidError } from './review/anchor-invalid';
 export { ReviewOperationInvalidError } from './review/review-operation-invalid';
 export { ReviewCountConflictError } from './review/review-count-conflict';
+export { GitOperationInProgressError } from './git/git-operation-in-progress';
+export { GitCommandFailedError } from './git/git-command-failed';
+export { LandingUnfinishedError } from './git/landing-unfinished';
+export { CommitHookRejectedError } from './git/commit-hook-rejected';
+export { IllegalGitOperationTransitionError } from './git/illegal-git-operation-transition';
+export { InsufficientRoleError } from './git/insufficient-role';
+export { RepositoryUnreachableError } from './git/repository-unreachable';
+export { RemoteHostNotAllowedError } from './git/remote-host-not-allowed';
+export { RemoteAddressNotPermittedError } from './git/remote-address-not-permitted';
+export { RemoteHostPrivateAddressError } from './git/remote-host-private-address';
+export { UserDataCenterServersDisabledError } from './git/user-data-center-servers-disabled';
+export { NotBitbucketDataCenterServerError } from './git/not-bitbucket-data-center-server';
+export { AuthenticationFailedError } from './git/authentication-failed';
+export { RepositoryConnectionExpiredError } from './git/repository-connection-expired';
+export { RemoteAccessDeniedError } from './git/remote-access-denied';
+export { PushAccessDeniedError } from './git/push-access-denied';
+export { RemoteRepositoryNotFoundError } from './git/remote-repository-not-found';
+export { RepositoryAlreadyConnectedError } from './git/repository-already-connected';
+export { RemoteAlreadyInitializedError } from './git/remote-already-initialized';
+export { RepositoryNotConnectedError } from './git/repository-not-connected';
+export { WorkingTreeMissingError } from './git/working-tree-missing';
+export { EmptyCommitMessageError } from './git/empty-commit-message';
+export { NothingStagedError } from './git/nothing-staged';
+export { BranchExistsOnRemoteError } from './git/branch-exists-on-remote';
+export { RemoteRequiresHttpsError } from './git/remote-requires-https';
+export { RepositoryHasReservedNamesError } from './git/repository-has-reserved-names';
+export { CommitAlreadyPushedError } from './git/commit-already-pushed';
+export { RepositoryTooLargeError } from './git/repository-too-large';
+export { LiveContentFlushFailedError } from './git/live-content-flush-failed';
+export { NonFastForwardError } from './git/non-fast-forward';
+export { GitConflictNotFoundError } from './git/git-conflict-not-found';
+export { NoConflictInProgressError } from './git/no-conflict-in-progress';
+export { InvalidResolutionError } from './git/invalid-resolution';
+export { UnresolvedConflictsError } from './git/unresolved-conflicts';
+export { NothingToUndoError } from './git/nothing-to-undo';
+export { ChangesOutdatedError } from './git/changes-outdated';
+export { ChangedSinceOperationError } from './git/changed-since-operation';
+export type {
+  ChangedSinceOperationReason,
+  ChangesSinceOperation,
+  CommitSinceOperation,
+} from './git/changed-since-operation';
+export { ChangesNotSettledError } from './git/changes-not-settled';
+export { ConflictsReopenedError } from './git/conflicts-reopened';
+export { WebhookDeliveryRejectedError } from './git/webhook-delivery-rejected';

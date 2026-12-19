@@ -1,6 +1,5 @@
 // VerifyEmailPage server-component tests.
 // Requires: @testing-library/react, @testing-library/jest-dom, jest-environment-jsdom
-import React from 'react';
 
 jest.mock('@/app/(auth)/verify-email/verify-email-content', () => ({
   VerifyEmailContent: ({ token }: { token: string }) => <div data-testid="content">token:{token}</div>,

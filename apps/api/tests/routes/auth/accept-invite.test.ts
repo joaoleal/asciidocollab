@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { acceptInviteRoute } from '../../../src/routes/auth/accept-invite';
 import { InvalidTokenError, DuplicateEmailError } from '@asciidocollab/domain';
 import { decorateApp } from '../../helpers/decorate-app';
+import { stubSession, type StubbedSession } from '../../helpers/session-stub';
 
 const USER_ID = '550e8400-e29b-41d4-a716-446655440001';
 
@@ -19,14 +20,10 @@ const DEFAULT_CONFIG = {
   },
 };
 
-type Session = {
-  userId?: string;
-  emailVerified?: boolean;
-  isAdmin?: boolean;
-};
-
 type BuildOptions = {
   invitation?: unknown;
+  /** The user as stored once the session has been created. */
+  storedUser?: unknown;
   useCaseResult?: { success: boolean; value?: unknown; error?: Error };
 };
 
@@ -34,10 +31,10 @@ function buildTestServer(options: BuildOptions = {}) {
   const app = Fastify();
 
   // Track the session state mutations
-  const sessionState: Session = {};
+  const sessionState: StubbedSession = {};
 
   app.addHook('preHandler', async (request) => {
-    (request as unknown as { session: Session }).session = sessionState;
+    stubSession(request, sessionState);
   });
 
   const validInvitation = {
@@ -47,7 +44,7 @@ function buildTestServer(options: BuildOptions = {}) {
 
   const defaultUseCaseResult = {
     success: true,
-    value: { userId: { value: USER_ID } },
+    value: { userId: { value: USER_ID }, passwordHash: 'hashed-password' },
   };
 
   decorateApp(app, 'repos', {
@@ -59,6 +56,9 @@ function buildTestServer(options: BuildOptions = {}) {
     user: {
       save: jest.fn().mockResolvedValue(undefined),
       findByEmail: jest.fn().mockResolvedValue(null),
+      findById: jest.fn().mockResolvedValue(
+        options.storedUser === undefined ? { passwordHash: 'hashed-password', isAdmin: false } : options.storedUser,
+      ),
     },
     auditLog: {
       save: jest.fn().mockResolvedValue(undefined),
@@ -164,7 +164,18 @@ describe('POST /auth/accept-invite', () => {
     expect(body.message).toBe('Account created');
   });
 
-  test('sets userId, emailVerified=true, isAdmin=false on the session after success', async () => {
+  test('signs nobody in when the new account was removed meanwhile', async () => {
+    const { app } = buildTestServer({ storedUser: null });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/auth/accept-invite',
+      headers: { 'content-type': 'application/json' },
+      payload: { token: 'valid-token', displayName: 'New User', password: 'MyP@ssw0rd' },
+    });
+    expect(response.statusCode).toBe(401);
+  });
+
+  test('sets userId and emailVerified=true on the session after success, and no administrator flag', async () => {
     const { app, sessionState } = buildTestServer();
     await app.inject({
       method: 'POST',
@@ -174,7 +185,7 @@ describe('POST /auth/accept-invite', () => {
     });
     expect(sessionState.userId).toBe(USER_ID);
     expect(sessionState.emailVerified).toBe(true);
-    expect(sessionState.isAdmin).toBe(false);
+    expect(sessionState).not.toHaveProperty('isAdmin');
   });
 
   test('returns 400 INVALID_TOKEN when use case returns InvalidTokenError', async () => {

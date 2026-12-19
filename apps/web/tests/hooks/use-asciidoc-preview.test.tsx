@@ -722,6 +722,27 @@ describe('useAsciidocPreview', () => {
     expect(result.current.html).toContain('<h1>Hello</h1>');
   });
 
+  it('clears the preview rather than leave stale markup when the sanitizer cannot parse the HTML', () => {
+    const { result, rerender } = renderHook(
+      ({ content }: { content: string }) =>
+        useAsciidocPreview({ content, isEnabled: true, scrollToLine: null }),
+      { initialProps: { content: '= Before' } },
+    );
+    const output = attachOutputElement(result.current.outputRef);
+    act(() => jest.advanceTimersByTime(200));
+    act(() => lastWorker().emit({ requestId: 1, ok: true, html: '<h1>Before</h1>', error: null }));
+    expect(output.innerHTML).toContain('Before');
+
+    mockSanitize.mockImplementation((html: string, config?: { RETURN_DOM_FRAGMENT?: boolean }) =>
+      config?.RETURN_DOM_FRAGMENT === true ? null : mockStripScriptTags(html),
+    );
+    act(() => rerender({ content: '= Unparseable' }));
+    act(() => jest.advanceTimersByTime(200));
+    act(() => lastWorker().emit({ requestId: 2, ok: true, html: '<h1>Unparseable</h1>', error: null }));
+
+    expect(output.innerHTML).toBe('');
+  });
+
   // The engine is shared and expensive to start, so it is not the hook's to destroy. An earlier
   // version of this test asserted the opposite — that unmounting terminated the worker — which is
   // precisely what made closing the panel, switching preview format or opening another file pay for a
@@ -1015,6 +1036,36 @@ describe('useAsciidocPreview', () => {
     act(() => jest.advanceTimersByTime(200));
     act(() => lastWorker().emit({ requestId: 3, ok: true, html: '<h1>Doc again</h1>', error: null, diagramsPresent: false }));
     expect(result.current.diagramsPresent).toBe(false);
+  });
+
+  it('loads a replaced image again, on screen at once and in every later render', () => {
+    const directory = 'https://api.test/projects/p1/images';
+    const html = `<p><img src="${directory}/arch.png"></p>`;
+    const { result, rerender } = renderHook(
+      ({ imageRevision }) =>
+        useAsciidocPreview({
+          content: 'image::arch.png[]',
+          isEnabled: true,
+          scrollToLine: null,
+          imagesDir: directory,
+          imageRevisionOf: () => (imageRevision === 0 ? undefined : 5),
+          imageRevision,
+        }),
+      { initialProps: { imageRevision: 0 } },
+    );
+    const output = document.createElement('div');
+    result.current.outputRef.current = output;
+    const worker = MockWorker.instances[0];
+    const render = (requestId: number) => act(() => worker.emit({ requestId, ok: true, html, error: null }));
+    act(() => { jest.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
+    render(1);
+    expect(output.querySelector('img')?.getAttribute('src')).toBe(`${directory}/arch.png`);
+
+    rerender({ imageRevision: 1 });
+    expect(output.querySelector('img')?.getAttribute('src')).toBe(`${directory}/arch.png?revision=5`);
+
+    render(1);
+    expect(output.querySelector('img')?.getAttribute('src')).toBe(`${directory}/arch.png?revision=5`);
   });
 
   it('forwards imagesDir to the worker as the image base path', () => {

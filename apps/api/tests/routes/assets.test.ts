@@ -8,9 +8,16 @@ import {
   FileConflictError,
   ValidationError,
   ContentNotFoundError,
+  UnsupportedFileNameError,
+  FileNode,
+  FileNodeId,
+  FileNodeType,
+  FilePath,
+  ProjectId,
 } from '@asciidocollab/domain';
 import { assetsRoutes } from '../../src/routes/projects/assets';
 import { decorateApp } from '../helpers/decorate-app';
+import { gitActivity } from '../helpers/git-activity';
 
 jest.mock('../../src/plugins/require-auth', () => ({
   requireAuth: jest.fn((_request: unknown, _reply: unknown, done: () => void) => done()),
@@ -24,6 +31,7 @@ const ASSET_ID = '550e8400-e29b-41d4-a716-446655440004';
 async function buildTestServer() {
   const app = Fastify();
   decorateApp(app, 'repos', {
+    ...gitActivity(),
     projectMember: { findByCompositeKey: jest.fn().mockResolvedValue({ role: { value: 'editor' } }) },
     fileNode: { findById: jest.fn().mockResolvedValue(null) },
     asset: { findById: jest.fn().mockResolvedValue(null), save: jest.fn() },
@@ -189,6 +197,66 @@ describe('POST /projects/:projectId/assets', () => {
     await app.close();
   });
 
+  it('hands the use case a name that is not ASCII exactly as the browser sent it', async () => {
+    jest.restoreAllMocks();
+    const execute = jest.spyOn(UploadAssetUseCase.prototype, 'execute').mockResolvedValue({
+      success: true,
+      value: { fileNodeId: { value: ASSET_ID } as never, storagePath: '/Übersicht [v2] 50% #1.png' },
+    });
+
+    const app = await buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: `/projects/${PROJECT_ID}/assets?parentId=${PARENT_ID}`,
+      headers: multipartHeaders,
+      payload: Buffer.from(multipartBody('Übersicht [v2] 50% #1.png'), 'utf8'),
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(execute.mock.calls[0]?.[3]).toBe('Übersicht [v2] 50% #1.png');
+    await app.close();
+  });
+
+  it('answers 400 with the reason when the file name cannot be used', async () => {
+    jest.spyOn(UploadAssetUseCase.prototype, 'execute').mockResolvedValue({
+      success: false,
+      error: new UnsupportedFileNameError('This name cannot be used: Windows reserves it for a device.'),
+    });
+
+    const app = await buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: `/projects/${PROJECT_ID}/assets?parentId=${PARENT_ID}`,
+      headers: multipartHeaders,
+      payload: multipartBody('CON.png'),
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(JSON.parse(response.body).error).toEqual({
+      code: 'UNSUPPORTED_NAME',
+      message: 'This name cannot be used: Windows reserves it for a device.',
+    });
+    await app.close();
+  });
+
+  it('refuses a file named after the platform metadata before anything is stored', async () => {
+    jest.restoreAllMocks();
+    const execute = jest.spyOn(UploadAssetUseCase.prototype, 'execute');
+
+    const app = await buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: `/projects/${PROJECT_ID}/assets?parentId=${PARENT_ID}`,
+      headers: multipartHeaders,
+      payload: multipartBody('.collab'),
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(JSON.parse(response.body).error.code).toBe('RESERVED_PATH');
+    expect(execute).not.toHaveBeenCalled();
+    await app.close();
+  });
+
   it('returns 500 for unrecognised error', async () => {
     jest.spyOn(UploadAssetUseCase.prototype, 'execute').mockResolvedValue({
       success: false,
@@ -205,6 +273,93 @@ describe('POST /projects/:projectId/assets', () => {
 
     expect(response.statusCode).toBe(500);
     expect(JSON.parse(response.body).error.code).toBe('INTERNAL_ERROR');
+    await app.close();
+  });
+});
+
+describe('POST /projects/:projectId/assets stores a file by what it holds', () => {
+  beforeEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const parentFolder = new FileNode(
+    FileNodeId.create(PARENT_ID),
+    ProjectId.create(PROJECT_ID),
+    null,
+    'root',
+    FileNodeType.create('folder'),
+    FilePath.create('/'),
+  );
+
+  /** A server running the real upload, with spies on the two rows a file can be recorded as. */
+  async function buildUploadServer() {
+    const documentSave = jest.fn().mockResolvedValue(undefined);
+    const assetSave = jest.fn().mockResolvedValue(undefined);
+    const app = Fastify();
+    decorateApp(app, 'repos', {
+      ...gitActivity(),
+      projectMember: { findByCompositeKey: jest.fn().mockResolvedValue({ role: { value: 'editor' } }) },
+      fileNode: { findById: jest.fn().mockResolvedValue(parentFolder), save: jest.fn().mockResolvedValue(undefined) },
+      asset: { save: assetSave },
+      document: { save: documentSave },
+      systemSetting: { get: jest.fn().mockResolvedValue(null) },
+      auditLog: { save: jest.fn().mockResolvedValue(undefined) },
+    });
+    decorateApp(app, 'stores', {
+      fileStore: { createExclusive: jest.fn().mockResolvedValue({ success: true, value: undefined }), remove: jest.fn() },
+    });
+    decorateApp(app, 'config', { storage: { maxUploadSizeBytes: 20_971_520 } });
+    decorateApp(app, 'fileTreeEventBus', { emit: jest.fn() });
+    await app.register(assetsRoutes);
+    await app.ready();
+    return { app, documentSave, assetSave };
+  }
+
+  /** A multipart body carrying one file with the type a browser gives it. */
+  function upload(filename: string, contentType: string, content: Buffer): Buffer {
+    return Buffer.concat([
+      Buffer.from(
+        `--boundary\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: ${contentType}\r\n\r\n`,
+      ),
+      content,
+      Buffer.from('\r\n--boundary--'),
+    ]);
+  }
+
+  it.each([
+    ['.gitignore', 'application/octet-stream', 'node_modules/\n'],
+    ['README.md', 'text/markdown', '# Read me\n'],
+    ['package.json', 'application/json', '{ "name": "x" }\n'],
+  ])('records an uploaded %s as an editable document', async (name, type, content) => {
+    const { app, documentSave, assetSave } = await buildUploadServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: `/projects/${PROJECT_ID}/assets?parentId=${PARENT_ID}`,
+      headers: multipartHeaders,
+      payload: upload(name, type, Buffer.from(content)),
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(documentSave).toHaveBeenCalledTimes(1);
+    expect(assetSave).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it.each([
+    ['logo.png', 'image/png', Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00])],
+    ['manual.pdf', 'application/pdf', Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2D, 0x00, 0xFF])],
+  ])('records an uploaded %s as an asset', async (name, type, content) => {
+    const { app, documentSave, assetSave } = await buildUploadServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: `/projects/${PROJECT_ID}/assets?parentId=${PARENT_ID}`,
+      headers: multipartHeaders,
+      payload: upload(name, type, content),
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(assetSave).toHaveBeenCalledTimes(1);
+    expect(documentSave).not.toHaveBeenCalled();
     await app.close();
   });
 });
@@ -232,6 +387,22 @@ describe('GET /projects/:projectId/assets/:assetId', () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers['content-type']).toContain('image/png');
     expect(response.headers['content-disposition']).toContain('image.png');
+    await app.close();
+  });
+
+  it('names a download whose name is not ASCII so the browser keeps the name', async () => {
+    jest.spyOn(GetAssetContentUseCase.prototype, 'execute').mockResolvedValue({
+      success: true,
+      value: { ...successValue, filename: 'Übersicht (1).png' } as never,
+    });
+
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/assets/${ASSET_ID}` });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-disposition']).toBe(
+      `attachment; filename="bersicht (1).png"; filename*=UTF-8''%C3%9Cbersicht%20%281%29.png`,
+    );
     await app.close();
   });
 
@@ -327,6 +498,21 @@ describe('GET /projects/:projectId/images/*', () => {
     await app.close();
   });
 
+  it('serves an image whose path is far longer than a named route parameter may be', async () => {
+    const spy = jest.spyOn(GetAssetContentByPathUseCase.prototype, 'execute').mockResolvedValue({
+      success: true,
+      value: successValue as never,
+    });
+    const longPath = `${'deeply-nested-picture-folder/'.repeat(8)}diagram.png`;
+
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/images/${longPath}` });
+
+    expect(response.statusCode).toBe(200);
+    expect(spy).toHaveBeenCalledWith(expect.anything(), expect.anything(), longPath);
+    await app.close();
+  });
+
   it('decodes percent-encoded path segments', async () => {
     const spy = jest.spyOn(GetAssetContentByPathUseCase.prototype, 'execute').mockResolvedValue({
       success: true,
@@ -363,6 +549,95 @@ describe('GET /projects/:projectId/images/*', () => {
     const response = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/images/diagram.png` });
 
     expect(response.statusCode).toBe(403);
+    await app.close();
+  });
+});
+
+/** The address a browser asks for: every segment of a project path encoded exactly once. */
+function addressOf(path: string): string {
+  return `/projects/${PROJECT_ID}/images/${path.split('/').slice(1).map((segment) => encodeURIComponent(segment)).join('/')}`;
+}
+
+describe('GET /projects/:projectId/images/* with names that hold URL characters', () => {
+  const IMAGE_ID = '550e8400-e29b-41d4-a716-446655440005';
+
+  // The tests above replace the use case; these run the real one.
+  beforeEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  /** A server whose project holds one image, at `path`, served by the real use case. */
+  async function serverHolding(path: string) {
+    const node = new FileNode(
+      FileNodeId.create(IMAGE_ID),
+      ProjectId.create(PROJECT_ID),
+      FileNodeId.create(PARENT_ID),
+      path.slice(path.lastIndexOf('/') + 1),
+      FileNodeType.create('file'),
+      FilePath.create(path),
+    );
+    const read = jest.fn().mockResolvedValue(Buffer.from('PNG_DATA'));
+    const app = Fastify();
+    decorateApp(app, 'repos', {
+      ...gitActivity(),
+      projectMember: { findByCompositeKey: jest.fn().mockResolvedValue({ role: { value: 'editor' } }) },
+      fileNode: { findByProjectId: jest.fn().mockResolvedValue([node]) },
+      asset: { findById: jest.fn().mockResolvedValue({ mimeType: { value: 'image/png' } }) },
+    });
+    decorateApp(app, 'stores', { fileStore: { read } });
+    decorateApp(app, 'config', { storage: { maxUploadSizeBytes: 20_971_520 } });
+    decorateApp(app, 'fileTreeEventBus', { emit: jest.fn() });
+    await app.register(assetsRoutes);
+    await app.ready();
+    return { app, read };
+  }
+
+  it.each(['50%.png', 'a%20b.png', 'a#b.png', 'a?b.png', 'a b.png', 'Übersicht [v2] @2x.png'])(
+    'serves %s from the address that encodes its name once',
+    async (name) => {
+      const { app, read } = await serverHolding(`/pictures/${name}`);
+
+      const response = await app.inject({ method: 'GET', url: addressOf(`/pictures/${name}`) });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toBe('PNG_DATA');
+      expect(read).toHaveBeenCalledWith(expect.anything(), FilePath.create(`/pictures/${name}`));
+      await app.close();
+    },
+  );
+
+  it('does not serve a file named a%20b.png for a b.png, or the other way round', async () => {
+    const { app } = await serverHolding('/pictures/a%20b.png');
+
+    const response = await app.inject({ method: 'GET', url: addressOf('/pictures/a b.png') });
+
+    expect(response.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('answers 404, not 500, for a missing image whose name holds a percent sign', async () => {
+    const { app } = await serverHolding('/pictures/other.png');
+
+    const response = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/images/50%25.png` });
+
+    expect(response.statusCode).toBe(404);
+    expect(JSON.parse(response.body).error.code).toBe('NOT_FOUND');
+    await app.close();
+  });
+
+  it.each([
+    // A bare `%2e%2e/` never reaches the server: URL parsing resolves it like `../`, in a browser as here.
+    ['an encoded slash', '..%2Fsecret.png'],
+    ['encoded dots and slash', '%2e%2e%2Fsecret.png'],
+    ['a double-encoded slash', '..%252Fsecret.png'],
+    ['double-encoded dots and slash', '%252e%252e%252Fsecret.png'],
+  ])('never climbs out of the folder it was asked about with %s', async (_label, address) => {
+    const { app, read } = await serverHolding('/secret.png');
+
+    const response = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/images/pictures/${address}` });
+
+    expect(response.statusCode).toBe(404);
+    expect(read).not.toHaveBeenCalled();
     await app.close();
   });
 });

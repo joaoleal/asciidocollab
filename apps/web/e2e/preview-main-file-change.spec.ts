@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject } from './helpers/test-project';
-import { createAdocFile, setMainFile, openProject, openFile, expandPreview } from './helpers/editor';
+import { createAdocFile, setMainFile, openProject, openFile, expandPreview, showPreview } from './helpers/editor';
 
 // Live re-resolution on main-file change: when the project main-file setting
 // changes, every open file re-resolves its inherited cross-document attribute context and refreshes
@@ -71,8 +71,7 @@ test.describe('preview live re-resolution on main-file change', () => {
     await page.reload();
     await openFile(page, 'child.adoc');
     // The preview open/closed state persists across the reload, so expand only if it came back closed.
-    const expandButton = page.getByRole('button', { name: /expand preview/i });
-    if (await expandButton.isVisible().catch(() => false)) await expandButton.click();
+    await showPreview(page);
 
     await expect(output).toContainText('Product is Globex.', { timeout: 15_000 });
     await expect(output).not.toContainText('Acme');

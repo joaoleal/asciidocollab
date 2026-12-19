@@ -2,6 +2,7 @@ import { CreateFileUseCase } from '../../../src/use-cases/file-tree/create-file'
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryFileNodeRepository } from '../../ports/file-tree/in-memory-file-node.repository';
 import { InMemoryDocumentRepository } from '../../ports/file-tree/in-memory-document.repository';
+import { InMemoryAssetRepository } from '../../ports/file-tree/in-memory-asset.repository';
 import { InMemoryProjectFileStore } from '../../ports/storage/in-memory-project-file-store';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
@@ -19,12 +20,14 @@ import { MimeType } from '../../../src/value-objects/files/mime-type';
 import { PermissionDeniedError } from '../../../src/errors/common/permission-denied';
 import { FileNodeNotFoundError } from '../../../src/errors/file-tree/file-node-not-found';
 import { FileConflictError } from '../../../src/errors/file-tree/file-conflict';
+import { UnsupportedFileNameError } from '../../../src/errors/file-tree/unsupported-file-name';
 
 describe('CreateFileUseCase', () => {
   let projectRepo: InMemoryProjectRepository;
   let projectMemberRepo: InMemoryProjectMemberRepository;
   let fileNodeRepo: InMemoryFileNodeRepository;
   let documentRepo: InMemoryDocumentRepository;
+  let assetRepo: InMemoryAssetRepository;
   let fileStore: InMemoryProjectFileStore;
   let auditLogRepo: InMemoryAuditLogRepository;
   let useCase: CreateFileUseCase;
@@ -41,10 +44,11 @@ describe('CreateFileUseCase', () => {
     projectMemberRepo = new InMemoryProjectMemberRepository();
     fileNodeRepo = new InMemoryFileNodeRepository();
     documentRepo = new InMemoryDocumentRepository();
+    assetRepo = new InMemoryAssetRepository();
     fileStore = new InMemoryProjectFileStore();
     auditLogRepo = new InMemoryAuditLogRepository();
 
-    useCase = new CreateFileUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, auditLogRepo);
+    useCase = new CreateFileUseCase(projectMemberRepo, fileNodeRepo, documentRepo, assetRepo, fileStore, auditLogRepo);
 
     const project = new Project(projectId, ProjectName.create('Test'), null, [], rootFolderId);
     await projectRepo.save(project);
@@ -123,28 +127,73 @@ describe('CreateFileUseCase', () => {
     }
   });
 
-  it('throws ValidationError for a name with path traversal (..)', async () => {
-    await expect(
-      useCase.execute(actorId, projectId, rootFolderId, '../secret.adoc', mimeType, initialContent),
-    ).rejects.toThrow();
+  it('answers UnsupportedFileNameError for a name with path traversal (..), creating nothing', async () => {
+    const existing = await fileNodeRepo.findByProjectId(projectId);
+    const result = await useCase.execute(actorId, projectId, rootFolderId, '../secret.adoc', mimeType, initialContent);
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+    expect(await fileNodeRepo.findByProjectId(projectId)).toHaveLength(existing.length);
   });
 
-  it('throws ValidationError for a name containing a newline', async () => {
-    await expect(
-      useCase.execute(actorId, projectId, rootFolderId, 'bad\nname.adoc', mimeType, initialContent),
-    ).rejects.toThrow();
+  it('answers UnsupportedFileNameError for a name containing a newline, creating nothing', async () => {
+    const existing = await fileNodeRepo.findByProjectId(projectId);
+    const result = await useCase.execute(actorId, projectId, rootFolderId, 'bad\nname.adoc', mimeType, initialContent);
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+    expect(await fileNodeRepo.findByProjectId(projectId)).toHaveLength(existing.length);
   });
 
-  it('throws ValidationError for a name with a forward slash', async () => {
-    await expect(
-      useCase.execute(actorId, projectId, rootFolderId, 'a/b.adoc', mimeType, initialContent),
-    ).rejects.toThrow();
+  it('answers UnsupportedFileNameError for a name with a forward slash, creating nothing', async () => {
+    const existing = await fileNodeRepo.findByProjectId(projectId);
+    const result = await useCase.execute(actorId, projectId, rootFolderId, 'a/b.adoc', mimeType, initialContent);
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+    expect(await fileNodeRepo.findByProjectId(projectId)).toHaveLength(existing.length);
   });
 
-  it('throws ValidationError for an empty name', async () => {
-    await expect(
-      useCase.execute(actorId, projectId, rootFolderId, '', mimeType, initialContent),
-    ).rejects.toThrow();
+  it('answers UnsupportedFileNameError for an empty name, creating nothing', async () => {
+    const existing = await fileNodeRepo.findByProjectId(projectId);
+    const result = await useCase.execute(actorId, projectId, rootFolderId, '', mimeType, initialContent);
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+    expect(await fileNodeRepo.findByProjectId(projectId)).toHaveLength(existing.length);
+  });
+
+  it.each(['Übersicht.adoc', 'logo@2x.png', 'notes (1).adoc', '50%.adoc', 'a#b.adoc', 'a?b.adoc'])(
+    'creates a file named %s, as a repository may also bring in',
+    async (name) => {
+      const result = await useCase.execute(actorId, projectId, rootFolderId, name, mimeType, initialContent);
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.value.path.value).toBe(`/${name}`);
+    },
+  );
+
+  it.each(['.gitignore', 'README.md', 'notes.txt', 'package.json'])('makes a new %s an editable document', async (name) => {
+    const result = await useCase.execute(actorId, projectId, rootFolderId, name, mimeType, initialContent);
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(await documentRepo.findByFileNodeId(result.value.fileNodeId)).not.toBeNull();
+    expect(await assetRepo.findById(result.value.fileNodeId)).toBeNull();
+  });
+
+  it.each(['logo.png', 'diagram.svg', 'manual.pdf'])('makes a new %s an asset, as a picture or a PDF is wherever it comes from', async (name) => {
+    const result = await useCase.execute(actorId, projectId, rootFolderId, name, mimeType, initialContent);
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(await documentRepo.findByFileNodeId(result.value.fileNodeId)).toBeNull();
+    const asset = await assetRepo.findById(result.value.fileNodeId);
+    expect(asset?.mimeType.value).toBe('application/octet-stream');
+  });
+
+  it('answers UnsupportedFileNameError for a name with a text-direction override, creating nothing', async () => {
+    const result = await useCase.execute(actorId, projectId, rootFolderId, 'cod\u202Eexe.adoc', mimeType, initialContent);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+      expect(result.error.message).toBe(
+        'This name cannot be used: a name cannot hold characters that reverse text direction or replace unreadable ones.',
+      );
+    }
   });
 
   it('creates a file with spaces in the name', async () => {
@@ -162,7 +211,7 @@ describe('CreateFileUseCase', () => {
     const logger = { warn: jest.fn() };
     jest.spyOn(fileStore, 'remove');
 
-    const resilientUseCase = new CreateFileUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, throwingAudit, logger);
+    const resilientUseCase = new CreateFileUseCase(projectMemberRepo, fileNodeRepo, documentRepo, assetRepo, fileStore, throwingAudit, logger);
 
     const result = await resilientUseCase.execute(actorId, projectId, rootFolderId, 'newfile.adoc', mimeType, initialContent);
     expect(result.success).toBe(true);
@@ -199,7 +248,7 @@ describe('CreateFileUseCase — orphan cleanup on DB failure', () => {
   it('cleans up the disk file when fileNodeRepo.save throws after createExclusive succeeds', async () => {
     fileNodeRepo2.save = jest.fn().mockRejectedValue(new Error('DB down'));
 
-    const useCase2 = new CreateFileUseCase(projectMemberRepo2, fileNodeRepo2, documentRepo2, fileStore2, new InMemoryAuditLogRepository());
+    const useCase2 = new CreateFileUseCase(projectMemberRepo2, fileNodeRepo2, documentRepo2, new InMemoryAssetRepository(), fileStore2, new InMemoryAuditLogRepository());
 
     await expect(
       useCase2.execute(actorId2, projectId2, rootFolderId2, 'new.adoc', MimeType.create('text/asciidoc'), Buffer.from(''))

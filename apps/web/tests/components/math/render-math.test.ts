@@ -89,9 +89,7 @@ let armBundle: BundleArmer = defaultBundle;
 // When true, the next script injection fires `error` (asset unreachable) instead of `load`.
 let failNextLoad = false;
 let loadCount = 0;
-// The unconditional `createElement` overload is flagged deprecated by the typed lint rule, but it is
-// exactly the real factory we delegate to when our spy sees a non-script tag — keep a typed handle.
-// eslint-disable-next-line @typescript-eslint/no-deprecated
+// The real factory the spy delegates to when it sees a non-script tag.
 let realCreateElement: typeof document.createElement;
 
 beforeEach(() => {
@@ -113,7 +111,6 @@ beforeEach(() => {
   // Intercept `<script>` creation so appending it doesn't actually fetch — instead, on append we run
   // the armed bundle (installing the fake MathJax onto the config render-math just set) and fire the
   // script's `load` event, exactly as the browser would once the real bundle executes.
-  // eslint-disable-next-line @typescript-eslint/no-deprecated
   realCreateElement = document.createElement.bind(document);
   jest.spyOn(document, 'createElement').mockImplementation((tagName: string, options?: ElementCreationOptions) => {
     const element = realCreateElement(tagName, options);

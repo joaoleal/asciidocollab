@@ -1,4 +1,5 @@
 import { substitutePathAttributes } from '../attribute-substitution';
+import { readsAsUri } from '../uri-target';
 import {
   parseIncludeLevelOffset,
   hasIncludeLevelOffsetOption,
@@ -63,6 +64,9 @@ export type SandboxResolution =
  * consumers can enforce their own boundary without cross-importing.
  */
 export type SandboxPathResolver = (fromPath: string, target: string) => SandboxResolution;
+
+/** What an include of a target Asciidoctor reads as a URL resolves to: no project file. */
+const URI_TARGET: SandboxResolution = { ok: false, reason: 'remote' };
 
 /**
  * Builds the passthrough placeholder emitted in place of a hidden include body (hide mode). The concrete
@@ -341,7 +345,8 @@ export function assembleIncludes(
     // to attribute synthesized/placeholder lines in the source map.
     const expandIncludeLine = (rawTarget: string, attributeList: string, directiveLine: number): string[] => {
       const target = substitutePathAttributes(rawTarget, attributes);
-      const resolved = resolveSandboxedPath(path, target);
+      // Asciidoctor refuses to include a target it reads as a URL (`ch:one.adoc`), and so does the app.
+      const resolved = readsAsUri(target) ? URI_TARGET : resolveSandboxedPath(path, target);
       if (!resolved.ok) {
         unresolved.push({ from: path, target: rawTarget, reason: resolved.reason });
         if (!emit) return [];

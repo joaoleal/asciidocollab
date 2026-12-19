@@ -2,6 +2,8 @@ import { test, expect, type Page } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject, createTestFile } from './helpers/test-project';
 import { setEditorPreferences, resetEditorPreferences } from './helpers/editor-preferences';
+import { selectPreviewStyle } from './helpers/preview';
+import { showPreview } from './helpers/editor';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
@@ -68,7 +70,7 @@ async function openPreview(page: Page, projectId: string, fileName: string): Pro
   await expect(page.locator('.cm-editor .cm-content')).toContainText('regular text', {
     timeout: 30_000,
   });
-  await page.getByRole('button', { name: /expand preview/i }).click();
+  await showPreview(page);
   await expect(page.getByTestId('asciidoc-output')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('asciidoc-output')).toContainText('regular text', { timeout: 15_000 });
 }
@@ -112,11 +114,7 @@ test.describe('HTML preview does not scroll sideways', () => {
       await writeFileContent(page, projectId, fileNodeId, SOURCE);
       await openPreview(page, projectId, 'overflow.adoc');
       if (style === 'asciidoctor') {
-        await page.getByTestId('preview-style-asciidoctor').click();
-        await expect(page.getByTestId('asciidoc-output')).toHaveAttribute(
-          'data-preview-style',
-          'asciidoctor',
-        );
+        await selectPreviewStyle(page, 'asciidoctor');
       }
 
       // The pane itself: nothing inside it — long prose token, heading, table cell, inline code, or the

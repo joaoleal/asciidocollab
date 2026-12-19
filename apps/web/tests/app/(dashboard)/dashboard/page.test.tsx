@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react';
 import DashboardPage from '@/app/(dashboard)/dashboard/page';
 import type { CloneFailure } from '@/components/clone-project-dialog';
@@ -367,5 +366,19 @@ describe('DashboardPage', () => {
     mockList.mockReturnValue(new Promise(() => {}));
     const { container } = render(<DashboardPage />);
     expect(container.querySelectorAll('.animate-pulse')).toHaveLength(3);
+  });
+
+  test('opens the import dialog when the "Import from Git" button is clicked', async () => {
+    await renderWithOneProject();
+
+    fireEvent.click(screen.getByRole('button', { name: /import from git/i }));
+
+    expect(await screen.findByText('Import a repository')).toBeInTheDocument();
+  });
+
+  test('the import dialog is closed until the trigger is clicked', async () => {
+    await renderWithOneProject();
+
+    expect(screen.queryByText('Import a repository')).not.toBeInTheDocument();
   });
 });

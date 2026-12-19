@@ -1,3 +1,4 @@
+import { withUnixLineEndings } from '@asciidocollab/asciidoc-core';
 import { Result } from '../../types/result';
 import { ValidationError } from '../../errors/common/validation-error';
 import { RegexEngine, MatchBudget, MatchSpan } from '../../ports/text/regex-engine';
@@ -7,6 +8,10 @@ import { SearchQuery, SearchMode, ReplaceSelection, PositionalEdit } from '../..
  * Single source of truth for find/replace match semantics, shared by the
  * project-wide search use case and the collaborative structured-apply so the two
  * can never diverge (mirrors the role of `content-replacements.ts` for rename).
+ *
+ * All of it works on texts as the editor holds them, with one character per line
+ * break: callers pass such a content, and queries, replacements and confirmed
+ * texts are brought to that form here.
  *
  * Literal and whole-word matching are pure and need no engine. A regex query is
  * matched through the injected {@link RegexEngine} port (RE2 in production),
@@ -28,7 +33,7 @@ function isWholeWordAt(content: string, from: number, to: number): boolean {
 }
 
 function literalMatches(content: string, query: SearchQuery, budget: MatchBudget): MatchSpan[] {
-  const needle = query.text;
+  const needle = withUnixLineEndings(query.text);
   if (needle.length === 0) return [];
   const now = budget.now ?? Date.now;
   const spans: MatchSpan[] = [];
@@ -77,7 +82,8 @@ function literalMatches(content: string, query: SearchQuery, budget: MatchBudget
 }
 
 /**
- * Computes all match spans of `query` in `content`, bounded by `budget`. Regex
+ * Computes all match spans of `query` in `content`, whose line breaks must be `\n`, bounded by
+ * `budget`. Regex
  * mode requires `engine`; an invalid pattern yields a `ValidationError` and
  * nothing runs.
  */
@@ -183,13 +189,14 @@ export function selectSpans(
 ): PositionalEdit[] {
   const edits: PositionalEdit[] = [];
   const seen = new Set<number>();
+  const inserted = withUnixLineEndings(replacement);
   for (const selection of selections) {
     if (seen.has(selection.ordinal)) continue;
     seen.add(selection.ordinal);
     const span = spans[selection.ordinal];
     if (!span) continue;
-    if ((span.groups[0] ?? '') !== selection.expectedText) continue;
-    edits.push({ from: span.from, to: span.to, replacement: substitute(replacement, span, mode) });
+    if ((span.groups[0] ?? '') !== withUnixLineEndings(selection.expectedText)) continue;
+    edits.push({ from: span.from, to: span.to, replacement: substitute(inserted, span, mode) });
   }
   edits.sort((a, b) => b.from - a.from);
   return edits;

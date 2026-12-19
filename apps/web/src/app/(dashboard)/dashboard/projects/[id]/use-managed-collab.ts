@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { useCollabDocument, type ConnectionState } from '@/hooks/use-collab-document';
+import { useCollabDocument, type ConnectionState, type SessionRefusal } from '@/hooks/use-collab-document';
+import { useUnsentState } from '@/hooks/use-unsent-text';
 import { useProjectPresence } from '@/hooks/use-project-presence';
 import { useCurrentUser } from '@/contexts/current-user-context';
 import { getDocumentContent } from '@/lib/api/file-content';
@@ -16,6 +17,10 @@ interface ManagedCollabOptions {
   canEdit: boolean;
   // 1-based cursor line in the open file, published via awareness for outline presence.
   cursorLine?: number | null;
+  /** Changes whenever the project's git operation moves on, which is when a refused session may open. */
+  gitProgress?: string | null;
+  /** Counts the changes others saved to the open file. */
+  savedRevision?: number;
 }
 
 interface ManagedCollab {
@@ -27,17 +32,29 @@ interface ManagedCollab {
   collabUnavailable: boolean;
   /** Whether the editor may accept edits given the collaboration mode. */
   editorCanEdit: boolean;
-  /** Content to render instead of contentState.content (offline read-only fallback). */
+  /** Content to render instead of contentState.content (read-only, while there is no session). */
   editorContentOverride: string | null | undefined;
   /** Collaboration connection state for the editor's status banner, or undefined on the legacy path. */
   editorConnectionState: ConnectionState | undefined;
-  /** True when the collab provider/Y.Doc or the offline buffer is not ready yet. */
+  /** Why the server turned the editing session away, or null when it did not. */
+  editorRefusal: SessionRefusal | null;
+  /** True when there is no session and the document has typing the server has not received. */
+  editorKeepsTyping: boolean;
+  /** Set when there is no session and the saved text could not be read either. */
+  editorContentError: string | null;
+  /** True while neither the synced document nor the saved text is there to be shown. */
   editorPending: boolean;
 }
 
+/** The states a session that had synced can fall into; its user's role is checked again afterwards. */
+const SESSION_LOST_STATES: ReadonlySet<ConnectionState> = new Set(['reconnecting', 'offline', 'refused']);
+
+/** How long to wait before the saved text is read again after a failed attempt. */
+const CONTENT_RETRY_MS = 5000;
+
 /**
  * Collaboration orchestration for the open file: the Yjs binding, mid-session role enforcement
- * the offline read-only fallback, project-wide presence (feature 024), and the
+ * the read-only fallback while there is no session, project-wide presence (feature 024), and the
  * editor props derived from the resulting collaboration mode (research D6 / EditorMode).
  */
 export function useManagedCollab({
@@ -46,15 +63,19 @@ export function useManagedCollab({
   contentState,
   canEdit,
   cursorLine,
+  gitProgress = null,
+  savedRevision = 0,
 }: ManagedCollabOptions): ManagedCollab {
   // Collaboration binding for the selected file. `contentState.collab` is set by useFileSelection
   // on the collab path (a backing collaborative document); otherwise this hook stays inert.
   const currentUser = useCurrentUser();
   const collabInfo = contentState.collab;
-  const { doc, awareness, connectionState } = useCollabDocument({
+  const { doc, awareness, connectionState, refusal, hasSynced } = useCollabDocument({
     projectId,
     yjsStateId: collabInfo?.yjsStateId ?? '',
     enabled: collabInfo != null,
+    retrySignal: gitProgress,
+    file: collabInfo && selectedFile ? { nodeId: selectedFile.nodeId, name: selectedFile.nodeName, collab: collabInfo } : undefined,
     user: { userId: currentUser.userId, name: currentUser.displayName, avatarKey: currentUser.avatarKey },
   });
 
@@ -80,7 +101,7 @@ export function useManagedCollab({
   useEffect(() => {
     const previous = previousConnectionReference.current;
     previousConnectionReference.current = connectionState;
-    if (collabInfo && selectedFile && previous === 'reconnecting' && connectionState === 'synced') {
+    if (collabInfo && selectedFile && SESSION_LOST_STATES.has(previous) && connectionState === 'synced') {
       getCollabDocumentInfo(projectId, selectedFile.nodeId)
         .then((info) => { if (info) setLiveRole(info.role); })
         .catch(() => { /* keep the current role; the server still rejects observer writes */ });
@@ -92,37 +113,64 @@ export function useManagedCollab({
     collabInfo && doc && awareness
       ? { doc, awareness, connectionState, role: effectiveRole, yjsStateId: collabInfo.yjsStateId, documentId: collabInfo.documentId }
       : null;
-  // Collaborative file whose provider/Y.Doc has not been created yet — show a placeholder
-  // rather than briefly mounting the legacy REST editor.
-  const collabPending = collabInfo != null && collabBinding == null;
+  // Not open for editing: the server cannot be reached, or it turned the session away.
+  const noSession = collabInfo != null && (connectionState === 'offline' || connectionState === 'refused');
+  // The document is empty until it has synced, so it is never shown before that: an editor on it would
+  // look like an empty file and take in typing that may have nowhere to go.
+  const documentReady = connectionState === 'synced' || connectionState === 'reconnecting' || (noSession && hasSynced);
 
-  // Offline fallback: the collab server never synced within the timeout. Drop the
-  // (empty) Yjs binding and open the file read-only, seeded from GET /content, with a banner —
-  // no edits are accepted, so nothing is silently lost.
-  const offline = collabInfo != null && connectionState === 'offline';
-  const [offlineContent, setOfflineContent] = useState<string | null>(null);
+  // Followed only while there is no session: with one, this changes with every burst of typing.
+  const keepsTyping = useUnsentState(noSession ? doc : null) !== null;
+
+  // With no session and no synced document, the file opens read-only with the text the project holds.
+  const showsSavedText = noSession && !documentReady;
+  const nodeId = selectedFile?.nodeId;
+  const [savedText, setSavedText] = useState<string | null>(null);
+  const [savedTextFailed, setSavedTextFailed] = useState(false);
   useEffect(() => {
-    if (!offline || !selectedFile) {
-      setOfflineContent(null);
-      return;
-    }
+    setSavedText(null);
+    setSavedTextFailed(false);
+  }, [showsSavedText, nodeId, projectId]);
+  useEffect(() => {
+    if (!showsSavedText || nodeId === undefined) return;
     let cancelled = false;
-    getDocumentContent(projectId, selectedFile.nodeId)
-      .then((text) => { if (!cancelled) setOfflineContent(text); })
-      .catch(() => { if (!cancelled) setOfflineContent(''); });
-    return () => { cancelled = true; };
-  }, [offline, selectedFile?.nodeId, projectId]);
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const read = (): void => {
+      getDocumentContent(projectId, nodeId)
+        .then((text) => {
+          if (cancelled) return;
+          setSavedText(text);
+          setSavedTextFailed(false);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setSavedTextFailed(true);
+          retryTimer = setTimeout(read, CONTENT_RETRY_MS);
+        });
+    };
+    read();
+    return () => {
+      cancelled = true;
+      clearTimeout(retryTimer);
+    };
+  }, [showsSavedText, nodeId, projectId, savedRevision]);
+  const savedTextMissing = showsSavedText && savedText === null;
 
   // A text document with no collaborative backing (GET /collab 404) must open read-only — never
   // the legacy editable REST path, whose uncoordinated PUTs let clients overwrite each other.
   const collabUnavailable = contentState.collabUnavailable;
 
   // Editor props derived from the collaboration mode (research D6 / EditorMode).
-  const editorCollab = offline ? null : collabBinding;
-  const editorCanEdit = offline || collabUnavailable ? false : canEdit;
-  const editorContentOverride = offline ? offlineContent : undefined;
+  const editorCollab = documentReady ? collabBinding : null;
+  const editorCanEdit = noSession || collabUnavailable ? false : canEdit;
+  const editorContentOverride = showsSavedText ? savedText : undefined;
   const editorConnectionState = collabInfo ? connectionState : undefined;
-  const editorPending = collabPending || (offline && offlineContent === null);
+  const editorContentError =
+    savedTextMissing && savedTextFailed
+      ? 'This file cannot be edited right now, and its text could not be loaded either. The page keeps trying.'
+      : null;
+  const editorPending =
+    (collabInfo != null && !showsSavedText && editorCollab === null) || (savedTextMissing && !savedTextFailed);
 
   return {
     presenceByFile,
@@ -131,6 +179,9 @@ export function useManagedCollab({
     editorCanEdit,
     editorContentOverride,
     editorConnectionState,
+    editorRefusal: collabInfo ? refusal : null,
+    editorKeepsTyping: keepsTyping,
+    editorContentError,
     editorPending,
   };
 }

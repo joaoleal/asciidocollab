@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import type { FileTreeNode } from '@/components/file-tree/types';
 import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
 import { fetchProjectFileTree } from '@/lib/api/file-tree';
 import { isAsciiDocumentFile } from '@/lib/asciidoc/file-name';
 
@@ -83,6 +84,11 @@ export function MainFileField({
   // no main file when it has one, and saving would then clear it.
   const staged = value ?? '';
   const listed = files.some((file) => file.nodeId === staged);
+  const options = [
+    { value: '', label: 'Not set — resolve each file on its own' },
+    ...(staged !== '' && !listed ? [{ value: staged, label: 'Current main file' }] : []),
+    ...files.map((file) => ({ value: file.nodeId, label: file.path })),
+  ];
 
   return (
     <div className="space-y-2">
@@ -91,21 +97,13 @@ export function MainFileField({
         The main file scopes cross-file resolution (include graph, symbols, diagnostics, and heading
         levels) for the whole project. Leave it unset to resolve each file on its own.
       </p>
-      <select
+      <Select
         id={MAIN_FILE_SELECT_ID}
         value={staged}
         disabled={disabled}
-        onChange={(event) => onChange(event.target.value === '' ? null : event.target.value)}
-        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
-      >
-        <option value="">Not set — resolve each file on its own</option>
-        {staged !== '' && !listed && <option value={staged}>Current main file</option>}
-        {files.map((file) => (
-          <option key={file.nodeId} value={file.nodeId}>
-            {file.path}
-          </option>
-        ))}
-      </select>
+        options={options}
+        onChange={(next) => onChange(next === '' ? null : next)}
+      />
     </div>
   );
 }

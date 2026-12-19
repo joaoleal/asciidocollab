@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { ensureTestUser, TEST_USER } from './helpers/test-user';
 import { signIn, createProject, cleanupProject, archiveProject } from './helpers/test-project';
+import { expectChosen } from './helpers/select';
 
 test.describe('Project members page', () => {
   test.beforeAll(async () => {
@@ -23,7 +24,7 @@ test.describe('Project members page', () => {
       // Scope to the members list to avoid matching the nav header display name.
       const membersSection = page.getByTestId('member-list');
       await expect(membersSection.getByText(TEST_USER.displayName)).toBeVisible();
-      await expect(page.getByRole('combobox').first()).toHaveValue('owner');
+      await expectChosen(page.getByRole('combobox').first(), 'Owner');
     } finally {
       await cleanupProject(page, projectId);
     }
@@ -71,7 +72,7 @@ test.describe('Project members page', () => {
       await expect(page.getByRole('heading', { name: /invite member/i })).not.toBeVisible();
 
       // All role dropdowns should be disabled
-      const roleSelects = page.locator('select');
+      const roleSelects = page.getByRole('combobox');
       const selectCount = await roleSelects.count();
       for (let index = 0; index < selectCount; index++) {
         await expect(roleSelects.nth(index)).toBeDisabled();

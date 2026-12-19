@@ -2,10 +2,11 @@
 
 /**
  * A compact, scrollable tree selector over the project's folders — the scalable alternative to a flat
- * `<select>` for projects with many or deep folders. Renders folders hierarchically with expand and
+ * drop-down for projects with many or deep folders. Renders folders hierarchically with expand and
  * collapse, and selects with a radio (single mode, such as the images directory) or checkboxes (multi
  * mode, such as the font search directories). Controlled: the parent owns the selected set.
  */
+import { Pressable } from '@/components/ui/pressable';
 import { useEffect, useId, useState } from 'react';
 import { ChevronDown, ChevronRight, Folder } from 'lucide-react';
 import type { FolderNode } from '@/hooks/use-project-folders';
@@ -151,9 +152,8 @@ function FolderRow({
     <div>
       <div className="flex items-center gap-1 text-sm" style={{ paddingLeft: `${depth * 1}rem` }}>
         {hasChildren ? (
-          <button
-            type="button"
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-accent"
+          <Pressable
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-accent"
             aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${node.name}`}
             aria-expanded={isExpanded}
             onClick={() => onToggleExpanded(node.path)}
@@ -163,9 +163,9 @@ function FolderRow({
             ) : (
               <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-          </button>
+          </Pressable>
         ) : (
-          <span className="h-5 w-5 shrink-0" />
+          <span className="h-6 w-6 shrink-0" />
         )}
         <label className="flex flex-1 items-center gap-2 rounded px-1 py-1 hover:bg-accent">
           <input

@@ -37,6 +37,11 @@ export interface RegisterUserResult {
    * Routes must use this flag to decide whether to tell the frontend to "check your email".
    */
   emailSent: boolean;
+  /**
+   * The stored hash of the new password, the evidence a session is created on. It never leaves the server.
+   * Null when no account was created.
+   */
+  passwordHash: string | null;
 }
 
 /**
@@ -89,7 +94,7 @@ export class RegisterUseCase {
     // Check if email already registered (anti-enumeration: return success silently, no email sent)
     const existing = await this.userRepo.findByEmail(email);
     if (existing) {
-      return { success: true, value: { userId: existing.id, isFirstUser: false, emailSent: false } };
+      return { success: true, value: { userId: existing.id, isFirstUser: false, emailSent: false, passwordHash: null } };
     }
 
     return this.registerSelfUser(email, displayName, password, context);
@@ -141,7 +146,7 @@ export class RegisterUseCase {
 
     await this.recordRegistered(userId, context);
 
-    return { success: true, value: { userId, isFirstUser: true, emailSent: false } };
+    return { success: true, value: { userId, isFirstUser: true, emailSent: false, passwordHash } };
   }
 
   private async registerSelfUser(
@@ -203,7 +208,7 @@ export class RegisterUseCase {
 
     await this.recordRegistered(userId, context);
 
-    return { success: true, value: { userId, isFirstUser: false, emailSent: true } };
+    return { success: true, value: { userId, isFirstUser: false, emailSent: true, passwordHash } };
   }
 
   /**

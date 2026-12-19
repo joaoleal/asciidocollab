@@ -1,4 +1,3 @@
-import { User } from '../../entities/user';
 import { UserId } from '../../value-objects/ids/user-id';
 import { AuditLog } from '../../entities/audit-log';
 import { AuditLogId } from '../../value-objects/ids/audit-log-id';
@@ -56,20 +55,10 @@ export class SetAdminStatusUseCase {
       }
     }
 
-    const updated = new User(
-      target.id,
-      target.email,
-      target.displayName,
-      target.passwordHash,
-      target.passwordHistory,
-      target.samlSubject,
-      target.mfaSecret,
-      newIsAdmin,
-      target.timestamps,
-      target.emailVerified,
-      target.registrationMethod,
-    );
-    await this.userRepo.save(updated);
+    const updated = target.with({ isAdmin: newIsAdmin });
+    if (!(await this.userRepo.saveChanges(target, updated))) {
+      return { success: false, error: new UserNotFoundError(targetId.value) };
+    }
 
     if (!newIsAdmin) {
       await this.sessionRepo.deleteByUserId(targetId);

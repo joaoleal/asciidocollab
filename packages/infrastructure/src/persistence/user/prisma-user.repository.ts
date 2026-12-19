@@ -47,6 +47,33 @@ export class PrismaUserRepository implements UserRepository {
   }
 
   /**
+   * Writes the columns that differ in one conditional statement, so nothing read earlier is written back.
+   *
+   * @param loaded - The user as this request read it.
+   * @param updated - The same user with the changes applied.
+   * @returns True when the change was stored, false when the user is gone or was changed in between.
+   */
+  async saveChanges(loaded: User, updated: User): Promise<boolean> {
+    const before = toPersistenceUser(loaded);
+    const after = toPersistenceUser(updated);
+    const loadedColumns = new Map<string, unknown>(Object.entries(before));
+    const changed = Object.entries(after).filter(
+      ([column, value]) => JSON.stringify(value) !== JSON.stringify(loadedColumns.get(column)),
+    );
+    const { count } = await this.prisma.user.updateMany({
+      where: {
+        id: before.id,
+        ...(after.passwordHash === before.passwordHash ? {} : { passwordHash: before.passwordHash }),
+        ...(after.isAdmin === before.isAdmin ? {} : { isAdmin: before.isAdmin }),
+        ...(after.email === before.email ? {} : { email: before.email }),
+        ...(after.emailVerified === before.emailVerified ? {} : { emailVerified: before.emailVerified }),
+      },
+      data: Object.fromEntries(changed),
+    });
+    return count > 0;
+  }
+
+  /**
    * @returns True when at least one user row exists in the database.
    */
   async hasAny(): Promise<boolean> {

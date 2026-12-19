@@ -28,7 +28,7 @@ function buildRegisterSchema(policy: PasswordPolicyDto) {
       confirmPassword: z.string(),
     })
     .refine((data) => data.password === data.confirmPassword, {
-      message: "Passwords do not match",
+      error: "Passwords do not match",
       path: ["confirmPassword"],
     });
 }
@@ -211,7 +211,7 @@ export function RegisterForm({ isFirstRun, passwordPolicy }: RegisterFormPropert
                 {submitError}
               </p>
             )}
-            <Button type="submit" className="w-full" disabled={!isFormValid || isPending}>
+            <Button type="submit" layout="fill" busy={isPending} disabledReason={!isFormValid && "Fill in every field correctly first"}>
               {isPending ? "Creating account…" : "Create account"}
             </Button>
           </div>

@@ -11,6 +11,7 @@
 
 import type { PipelineStage, StageContext, StageResult } from '../orchestrator';
 import type { DiagnosticCode, PipelineStageKind, ProjectSnapshot, RenderDiagnostic } from '../../protocol';
+import { readsAsUri } from '@asciidocollab/asciidoc-core';
 
 /** This stage's fixed position in the pipeline order. */
 const STAGE_KIND: PipelineStageKind = 'image-guard';
@@ -26,8 +27,6 @@ const STAGE_KIND: PipelineStageKind = 'image-guard';
  */
 const IMAGE_MACRO_PATTERN = /image:(:)?((?:(?!image:)[^[\n\r])+)\[[^\][]*\]/g;
 
-/** A leading `scheme://` marks a remote target that must never be fetched. */
-const REMOTE_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//i;
 /** A word character preceding `image:` means it is part of a larger token, not a macro. */
 const WORD_CHARACTER = /\w/;
 
@@ -62,9 +61,12 @@ function extensionOf(target: string): string {
   return dot === -1 ? '' : lastSegment.slice(dot + 1).toLowerCase();
 }
 
-/** Whether a target points at a remote resource (a `scheme://` URL). */
+/**
+ * Whether a target points at a remote resource: one Asciidoctor-PDF reads as a URL, which includes
+ * `fig:1.png` as well as `https://…`.
+ */
 function isRemote(target: string): boolean {
-  return REMOTE_SCHEME_PATTERN.test(target);
+  return readsAsUri(target);
 }
 
 /** Whether a target would escape the project sandbox (absolute path or `..` traversal). */

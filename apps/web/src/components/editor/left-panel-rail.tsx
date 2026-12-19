@@ -2,7 +2,8 @@
 import { useRef } from 'react';
 import { FolderTree, ListTree, Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/button';
+import { RailTab } from '@/components/ui/rail-tab';
 import type { LeftPanelTab } from '@/hooks/use-editor-preferences';
 
 interface LeftPanelRailProperties {
@@ -74,30 +75,22 @@ export function LeftPanelRail({ activeTab, onTabChange, onCollapse, collapsed = 
     <div className="flex flex-col items-center gap-1 w-[46px] shrink-0 border-r py-2 bg-popover">
       {collapsed
         ? onExpand && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="h-6 w-6"
-              aria-label="expand sidebar"
-              title="Expand panel"
+            <IconButton
+              size="compact"
+              label="expand sidebar"
+              tooltip="Expand panel"
+              icon={<ChevronRight />}
               onClick={onExpand}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
+            />
           )
         : onCollapse && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="h-6 w-6"
-              aria-label="collapse sidebar"
-              title="Collapse panel"
+            <IconButton
+              size="compact"
+              label="collapse sidebar"
+              tooltip="Collapse panel"
+              icon={<ChevronLeft />}
               onClick={onCollapse}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
+            />
           )}
       <div
         role="tablist"
@@ -109,32 +102,21 @@ export function LeftPanelRail({ activeTab, onTabChange, onCollapse, collapsed = 
         const Icon = view.icon;
         const isActive = view.id === activeTab;
         return (
-          <button
+          <RailTab
             key={view.id}
             ref={(element) => { buttonReferences.current[index] = element; }}
-            type="button"
-            role="tab"
-            aria-selected={isActive}
+            side="left"
+            label={view.label}
+            icon={<Icon />}
+            active={isActive}
             aria-controls="left-panel-body"
-            aria-label={view.label}
-            title={view.label}
             tabIndex={isActive ? 0 : -1}
             onClick={() => activate(view.id)}
             onKeyDown={(event) => {
               if (event.key === 'ArrowDown') { event.preventDefault(); moveFocus(activeIndex + 1); }
               else if (event.key === 'ArrowUp') { event.preventDefault(); moveFocus(activeIndex - 1); }
             }}
-            className={`relative flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
-              isActive
-                ? 'bg-primary/10 text-primary'
-                : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-            }`}
-          >
-            {isActive && (
-              <span className="absolute left-0 top-1 bottom-1 w-0.5 rounded-full bg-primary" aria-hidden="true" />
-            )}
-            <Icon className="h-4 w-4" aria-hidden="true" />
-          </button>
+          />
         );
       })}
       </div>

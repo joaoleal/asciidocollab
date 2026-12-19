@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, IconButton } from '@/components/ui/button';
+import { Trash2 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utilities';
 import type { DictionaryTermDto } from '@asciidocollab/shared';
@@ -77,7 +78,7 @@ export function DictionaryPanel({ entries, canManage, onAdd, onRemove, className
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
           />
-          <Button type="submit" size="sm" variant="secondary" className="h-7 px-2 text-xs" disabled={draft.trim().length === 0}>
+          <Button type="submit" size="compact" variant="outline" disabledReason={draft.trim().length === 0 && 'Type a term first'}>
             Add
           </Button>
         </form>
@@ -90,14 +91,7 @@ export function DictionaryPanel({ entries, canManage, onAdd, onRemove, className
             <li key={entry.id} className="flex items-center gap-2 rounded px-2 py-1 hover:bg-accent">
               <span className="flex-1 truncate">{entry.term}</span>
               {canManage && (
-                <button
-                  type="button"
-                  aria-label={`Remove ${entry.term}`}
-                  className="text-[11px] text-muted-foreground hover:text-destructive"
-                  onClick={() => onRemove(entry.id)}
-                >
-                  Remove
-                </button>
+                <IconButton size="compact" label={`Remove ${entry.term}`} icon={<Trash2 />} onClick={() => onRemove(entry.id)} />
               )}
             </li>
           ))}

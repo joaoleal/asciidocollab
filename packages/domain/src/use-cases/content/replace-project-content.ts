@@ -1,3 +1,4 @@
+import { restoreLineEndings, withUnixLineEndings } from '@asciidocollab/asciidoc-core';
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
@@ -195,7 +196,8 @@ export class ReplaceProjectContentUseCase {
   ): Promise<{ count: number; reason?: ReplaceSkipReason }> {
     const buffer = await this.fileStore.read(projectId, path);
     if (!buffer) return { count: 0, reason: 'not-editable' };
-    const content = buffer.toString('utf8');
+    const original = buffer.toString('utf8');
+    const content = withUnixLineEndings(original);
     const budget: MatchBudget = { maxMatches: APPLY_MAX_MATCHES, deadline: Date.now() + APPLY_BUDGET_MS };
     const matched = computeMatches(content, input.query, this.regexEngine, budget);
     if (!matched.success) return { count: 0, reason: 'not-editable' };
@@ -206,7 +208,7 @@ export class ReplaceProjectContentUseCase {
     for (const edit of edits) {
       next = next.slice(0, edit.from) + edit.replacement + next.slice(edit.to);
     }
-    await this.fileStore.write(projectId, path, Buffer.from(next, 'utf8'));
+    await this.fileStore.write(projectId, path, Buffer.from(restoreLineEndings(next, original), 'utf8'));
     return { count: edits.length };
   }
 }

@@ -14,7 +14,14 @@ export interface AuthorizationDenial {
  * Audits an authorization denial (Security Constitution §Audit): logs the actor, resource,
  * and reason in one consistent shape and never includes the session cookie or other secrets.
  * Centralized so the audit contract is enforced identically everywhere it is emitted.
+ *
+ * @param log - Receives the audit record.
+ * @param denial - Who was denied what, and why.
+ * @param repeated - True for a denial that is logged already, such as a browser asking again for a
+ *   session it was refused; its repeats go to debug level.
  */
-export function logAuthorizationDenial(log: FastifyBaseLogger, denial: AuthorizationDenial): void {
-  log.warn({ actor: denial.actor, resource: denial.resource, reason: denial.reason }, 'collab authorization denied');
+export function logAuthorizationDenial(log: FastifyBaseLogger, denial: AuthorizationDenial, repeated = false): void {
+  const record = { actor: denial.actor, resource: denial.resource, reason: denial.reason };
+  if (repeated) log.debug(record, 'collab authorization denied');
+  else log.warn(record, 'collab authorization denied');
 }

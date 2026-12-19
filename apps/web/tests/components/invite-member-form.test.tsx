@@ -1,7 +1,7 @@
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { InviteMemberForm } from '@/components/invite-member-form';
 import type { ProjectMember, UserSearchResult } from '@/lib/api';
+import { chosenOption, pickOption } from '../helpers/select';
 
 const mockInvite = jest.fn();
 
@@ -70,7 +70,7 @@ describe('InviteMemberForm', () => {
     render(<InviteMemberForm projectId="p1" onSuccess={onSuccess} />);
 
     selectUser();
-    fireEvent.change(screen.getByLabelText(/role/i), { target: { value: 'editor' } });
+    pickOption(screen.getByLabelText(/role/i), 'Editor');
     submit();
 
     await waitFor(() => {
@@ -78,7 +78,7 @@ describe('InviteMemberForm', () => {
     });
     expect(onSuccess).toHaveBeenCalledWith(invitedMember);
     await waitFor(() => expect(screen.getByTestId('selected-user')).toHaveTextContent('none'));
-    expect(screen.getByLabelText(/role/i)).toHaveValue('viewer');
+    expect(chosenOption(screen.getByLabelText(/role/i))).toBe('Viewer');
   });
 
   test('defaults to the viewer role', async () => {

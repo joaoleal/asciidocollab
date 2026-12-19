@@ -14,14 +14,14 @@ import { defineConfig, devices } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './e2e/render-equivalence',
-  // The capture spec self-skips unless CAPTURE_PREVIOUS_ENGINE=1, so a normal run only executes the
-  // comparison gates.
   testMatch: ['**/*.spec.ts'],
   // Converting the whole corpus through a real Asciidoctor (and, for the reference gate, a container
   // build) is slow enough that the default budget would fail on cold runs rather than on differences.
   timeout: 240_000,
   workers: 1,
   fullyParallel: false,
+  // No retries here; with `--retries`, a test that passes only on a retry still fails the run.
+  failOnFlakyTests: true,
   // Whole-RUN ceiling, which the per-test `timeout` above is not. A worker wedged between tests, a
   // reference container build that stops answering, a retry storm — none of those trip a per-test
   // deadline, and the run then sits until the CI job's `timeout-minutes` kills it. That kill produces

@@ -17,6 +17,7 @@ import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectName } from '../../value-objects/project/project-name';
 import { Role } from '../../value-objects/identity/role';
 import { MimeType } from '../../value-objects/files/mime-type';
+import { documentMimeType, projectFileKind } from '../../value-objects/files/project-file-kind';
 import { Timestamps } from '../../value-objects/common/timestamps';
 import { ProjectRepository } from '../../ports/project/project.repository';
 import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
@@ -776,7 +777,8 @@ export class CloneProjectUseCase {
 
   /**
    * Copies one binary file: its bytes verbatim into the clone's storage, and an
-   * asset row of its own.
+   * asset row of its own — or a document row, when the bytes are editable text
+   * that an older rule stored as an asset.
    *
    * Nothing interprets the bytes, so there is no live source to consult and no
    * encoding to preserve — the source store's bytes are the whole content. The
@@ -805,12 +807,28 @@ export class CloneProjectUseCase {
 
     await this.fileStore.write(cloneProjectId, sourceNode.path, bytes);
 
+    const mimeType = sourceAsset?.mimeType ?? MimeType.create(DEFAULT_ASSET_MIME_TYPE);
+    if (projectFileKind(sourceNode.path.value, bytes) === 'document') {
+      // Stored as an asset by an older rule, yet editable text: the copy is the document it would be
+      // if it arrived today. Its collaborative state is seeded from these bytes, as for a new file.
+      await this.documentRepo.save(
+        new Document(
+          DocumentId.create(randomUUID()),
+          cloneNodeId,
+          ContentId.create(randomUUID()),
+          YjsStateId.create(randomUUID()),
+          MimeType.create(documentMimeType(mimeType.value)),
+        ),
+      );
+      return null;
+    }
+
     await this.assetRepo.save(
       // An asset's id is its file node's id, so the copy is addressed by the
       // clone's node rather than carrying an identifier of its own.
       new Asset(
         cloneNodeId,
-        sourceAsset?.mimeType ?? MimeType.create(DEFAULT_ASSET_MIME_TYPE),
+        mimeType,
         BigInt(bytes.length),
       ),
     );

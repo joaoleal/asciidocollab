@@ -34,6 +34,16 @@ describe('findQuoteRange', () => {
   test('returns null when the passage is gone', () => {
     expect(findQuoteRange('nothing here', { prefix: '', exact: 'missing', suffix: '' })).toBeNull();
   });
+
+  test('returns null for an empty passage rather than matching everywhere', () => {
+    expect(findQuoteRange('some text', { prefix: 'so', exact: '', suffix: 'xt' })).toBeNull();
+  });
+
+  test('keeps the best-scoring occurrence when a later one matches its context worse', () => {
+    const text = 'foo dup bar ... baz dup qux';
+    const range = findQuoteRange(text, { prefix: 'foo ', exact: 'dup', suffix: ' bar' });
+    expect(range).toEqual({ from: text.indexOf('dup'), to: text.indexOf('dup') + 3 });
+  });
 });
 
 describe('resolveAnchorWithDegradation', () => {
@@ -44,6 +54,69 @@ describe('resolveAnchorWithDegradation', () => {
     const result = resolveAnchorWithDegradation(anchor, ytext, ydoc, { documentText: 'the quick brown fox' });
     expect(result.state).toBe('located');
     expect(result.range).toEqual({ from: 4, to: 9 });
+  });
+
+  test('stops counting the passage as located once all of its text has been deleted', () => {
+    const { doc: ydoc, ytext } = documentWith('the quick brown fox');
+    const created = captureAnchor(ytext, 4, 9, 'the quick brown fox', 1); // "quick"
+    const anchor: AnchorDto = { ...created, state: 'located' };
+    // The whole passage goes (as a pull or branch switch that drops it does): both relative
+    // positions now collapse onto the point where it used to be.
+    ytext.delete(4, 6);
+
+    const result = resolveAnchorWithDegradation(anchor, ytext, ydoc, {
+      documentText: ytext.toString(),
+      findSectionRange: (id) => (id === 'intro/overview' ? { from: 0, to: ytext.length } : null),
+    });
+    expect(result).toEqual({ range: null, state: 'detached' });
+
+    const withSection = resolveAnchorWithDegradation({ ...anchor, sectionId: 'intro/overview' }, ytext, ydoc, {
+      documentText: ytext.toString(),
+      findSectionRange: (id) => (id === 'intro/overview' ? { from: 0, to: ytext.length } : null),
+    });
+    expect(withSection.state).toBe('section');
+  });
+
+  test('stops counting the passage as located once its text has been replaced by different wording', () => {
+    const original = 'Intro line\nREWRITTEN passage the remote change replaces\nOutro line\n';
+    const { doc: ydoc, ytext } = documentWith(original);
+    const from = original.indexOf('REWRITTEN');
+    const created = captureAnchor(ytext, from, from + 44, original, 2);
+    // A pull lands as one splice: the changed middle deleted, the new wording inserted in its place.
+    // The passage's positions then span the replacement text, none of which is the passage.
+    ytext.delete(from, 44);
+    ytext.insert(from, 'Completely different wording now.');
+
+    const result = resolveAnchorWithDegradation({ ...created, state: 'located' }, ytext, ydoc, {
+      documentText: ytext.toString(),
+    });
+    expect(result).toEqual({ range: null, state: 'detached' });
+  });
+
+  test('keeps a passage located after its first word is deleted or new words are typed into it', () => {
+    const original = 'Intro line\nREWRITTEN passage the remote change replaces\nOutro line\n';
+    const { doc: ydoc, ytext } = documentWith(original);
+    const from = original.indexOf('REWRITTEN');
+    const created = captureAnchor(ytext, from, from + 44, original, 2);
+    ytext.delete(from, 10); // "REWRITTEN "
+    ytext.insert(from + 8, ' — and a much longer explanation typed into the middle of it —');
+
+    const result = resolveAnchorWithDegradation({ ...created, state: 'located' }, ytext, ydoc, {
+      documentText: ytext.toString(),
+    });
+    expect(result.state).toBe('located');
+    expect(ytext.toString().slice(result.range?.from, result.range?.to)).toContain('the remote change replaces');
+  });
+
+  test('keeps a passage located while part of its text survives', () => {
+    const { doc: ydoc, ytext } = documentWith('the quick brown fox');
+    const created = captureAnchor(ytext, 4, 9, 'the quick brown fox', 1); // "quick"
+    ytext.delete(4, 2); // "ick" remains
+
+    const result = resolveAnchorWithDegradation({ ...created, state: 'located' }, ytext, ydoc, {
+      documentText: ytext.toString(),
+    });
+    expect(result).toEqual({ range: { from: 4, to: 7 }, state: 'located' });
   });
 
   test('degrades to the section when the passage is deleted but the section resolves', () => {
@@ -74,6 +147,34 @@ describe('resolveAnchorWithDegradation', () => {
     });
     expect(result.state).toBe('detached');
     expect(result.range).toBeNull();
+  });
+
+  test('detaches with no options at all when the relpos no longer resolves', () => {
+    const { doc: ydoc, ytext } = documentWith('gone');
+    const anchor: AnchorDto = {
+      quote: { prefix: '', exact: 'deleted passage', suffix: '' },
+      sectionId: 'intro/overview',
+      state: 'located',
+    };
+
+    const result = resolveAnchorWithDegradation(anchor, ytext, ydoc);
+
+    expect(result).toEqual({ range: null, state: 'detached' });
+  });
+
+  test('detaches when the quote is gone and the anchor carries no section id', () => {
+    const { doc: ydoc, ytext } = documentWith('gone');
+    const anchor: AnchorDto = {
+      quote: { prefix: '', exact: 'deleted passage', suffix: '' },
+      state: 'located',
+    };
+
+    const result = resolveAnchorWithDegradation(anchor, ytext, ydoc, {
+      documentText: 'gone',
+      findSectionRange: () => ({ from: 0, to: 4 }),
+    });
+
+    expect(result).toEqual({ range: null, state: 'detached' });
   });
 
   test('re-anchors via quote when the relpos is stale but the text survived', () => {

@@ -1,5 +1,6 @@
 'use client';
 
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import type { ComponentType } from 'react';
 import {
   ALargeSmall,
@@ -7,15 +8,17 @@ import {
   Map as MapIcon,
   FileText,
   Palette,
+  ShieldCheck,
   SpellCheck,
   WrapText,
 } from 'lucide-react';
 import { useEditorPreferences, EditorThemeValue } from '@/hooks/use-editor-preferences';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
 import { PreviewStyleControl } from '@/components/preview-style-control';
 
-const FONT_SIZES = [12, 13, 14, 16, 18, 20] as const;
+const FONT_SIZE_OPTIONS = [12, 13, 14, 16, 18, 20].map((size) => ({ value: String(size), label: `${size}px` }));
 
 /**
  * A preference's label with the glyph that stands for it.
@@ -48,8 +51,8 @@ const EDITOR_THEMES: { value: EditorThemeValue; label: string }[] = [
 /** Card exposing editor font size, theme, scroll sync, and soft wrap preferences. */
 export function EditorPreferencesCard() {
   const {
-    fontSize, theme, scrollSyncEnabled, softWrap, previewStyle, spellcheckEnabled, minimapEnabled,
-    setFontSize, setTheme, setScrollSyncEnabled, setSoftWrap, setPreviewStyle, setSpellcheckEnabled, setMinimapEnabled,
+    fontSize, theme, scrollSyncEnabled, softWrap, previewStyle, spellcheckEnabled, minimapEnabled, privateCommitEmail,
+    setFontSize, setTheme, setScrollSyncEnabled, setSoftWrap, setPreviewStyle, setSpellcheckEnabled, setMinimapEnabled, setPrivateCommitEmail,
   } = useEditorPreferences();
 
   return (
@@ -63,37 +66,19 @@ export function EditorPreferencesCard() {
           <Label htmlFor="editorFontSize">
             <SettingLabel icon={ALargeSmall}>Font Size</SettingLabel>
           </Label>
-          <select
+          <Select
             id="editorFontSize"
-            value={fontSize}
-            onChange={(event) => setFontSize(Number(event.target.value))}
-            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            {FONT_SIZES.map((size) => (
-              <option key={size} value={size}>{size}px</option>
-            ))}
-          </select>
+            value={String(fontSize)}
+            options={FONT_SIZE_OPTIONS}
+            onChange={(size) => setFontSize(Number(size))}
+          />
         </div>
 
         <div className="space-y-1">
           <Label>
             <SettingLabel icon={Palette}>Editor Theme</SettingLabel>
           </Label>
-          <div role="group" aria-label="Editor theme" className="flex flex-wrap gap-2">
-            {EDITOR_THEMES.map(({ value, label }) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={theme === value}
-                onClick={() => setTheme(value)}
-                className={`rounded-md border px-3 py-1.5 text-sm transition-colors hover:bg-accent ${
-                  theme === value ? 'border-primary bg-accent font-medium' : 'border-border'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl label="Editor theme" size="form" options={EDITOR_THEMES} value={theme} onChange={setTheme} />
         </div>
 
         <div className="space-y-1">
@@ -158,6 +143,22 @@ export function EditorPreferencesCard() {
           </div>
           <CardDescription>
             Shows a scaled-down overview of the whole document down the editor&rsquo;s right edge.
+          </CardDescription>
+          <div className="flex items-center gap-3">
+            <input
+              type="checkbox"
+              id="privateCommitEmail"
+              checked={privateCommitEmail}
+              onChange={(event) => setPrivateCommitEmail(event.target.checked)}
+              className="h-4 w-4 rounded border"
+            />
+            <Label htmlFor="privateCommitEmail">
+              <SettingLabel icon={ShieldCheck}>Privacy-Preserving Commit Email</SettingLabel>
+            </Label>
+          </div>
+          <CardDescription>
+            When enabled, git commits you author record a private, non-identifying email instead of
+            your account email. Your display name is still shown as usual.
           </CardDescription>
         </div>
       </CardContent>

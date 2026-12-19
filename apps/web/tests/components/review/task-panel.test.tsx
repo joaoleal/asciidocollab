@@ -4,6 +4,7 @@ import type { AnchorDto, AnchorState, ReviewItemDto } from '@asciidocollab/share
 import { TaskPanel } from '@/components/review/task-panel';
 import { listProjectReviewItems, bulkDeleteProject } from '@/lib/api/review';
 import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
+import { pickOption } from '../../helpers/select';
 
 jest.mock('@/components/avatar', () => ({
   Avatar: ({ displayName, avatarKey }: { displayName: string; avatarKey: string | null }) =>
@@ -134,7 +135,7 @@ describe('TaskPanel', () => {
     render(<TaskPanel projectId="p1" currentUserId="me" />);
     await screen.findByTestId('task-panel-row');
 
-    fireEvent.change(screen.getByTestId('task-panel-document'), { target: { value: 'd1' } });
+    pickOption(screen.getByTestId('task-panel-document'), 'guide.adoc');
     await waitFor(() =>
       expect(mockList).toHaveBeenLastCalledWith('p1', expect.objectContaining({ documentId: 'd1' })),
     );

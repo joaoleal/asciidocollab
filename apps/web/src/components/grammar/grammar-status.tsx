@@ -40,7 +40,7 @@ const CATEGORY_TITLES: Readonly<Record<GrammarCategory, string>> = {
 export function GrammarStatus({ counts, engineReady, className }: GrammarStatusProperties): React.JSX.Element | null {
   if (!engineReady) return null;
   return (
-    <span className={cn('flex items-center gap-2', className)} aria-label="Grammar status">
+    <span className={cn('flex items-center gap-2 whitespace-nowrap', className)} aria-label="Grammar status">
       <span className="flex items-center gap-1 text-[hsl(var(--success))]" title="Checking on your device">
         <span className="inline-block h-1.5 w-1.5 rounded-full bg-[hsl(var(--success))]" aria-hidden="true" />
         On-device

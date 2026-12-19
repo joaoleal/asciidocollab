@@ -13,10 +13,126 @@ export type { ProjectMemberRepository } from './project/project-member.repositor
 export type { ProjectDictionaryRepository } from './grammar/project-dictionary.repository';
 export type { IgnoredLintRepository } from './grammar/ignored-lint.repository';
 export type { TemplateRepository } from './project/template.repository';
-export type { GitRepositoryRepository } from './project/git-repository.repository';
+export type { GitRepositoryRepository, RefreshedSyncStatusFields } from './project/git-repository.repository';
 export type { CollaborationSessionRepository } from './project/collaboration-session.repository';
 export type { ProjectRenderConfigRepository } from './project/project-render-config.repository';
 export type { ActiveCloneRegistry } from './project/active-clone-registry';
+
+// git/
+export type { GitContentChangeMonitor } from './git/git-content-change-monitor';
+export type { ProjectContentWrites } from './git/project-content-writes';
+export type { GitCredentialStore, GitCredentialRecord, GitCredentialSaveInput } from './git/git-credential-store';
+export type { ConflictStageStore, ConflictStages, ConflictUndoSnapshot, GitOperationOutcomeState } from './git/conflict-stage-store';
+export type {
+  GitOperationRepository,
+  EnqueueGitOperationInput,
+  CreateGitConflictInput,
+  GitOperationTransitionTarget,
+  GitOperationTransitionInput,
+} from './git/git-operation-repository';
+export { GIT_OPERATION_LEGAL_TRANSITIONS } from './git/git-operation-repository';
+export type {
+  GitCommandRunner,
+  GitReadPort,
+  GitMutationPort,
+  GitRemotePort,
+  GitWorkingTreeStatus,
+  GitIgnoredListing,
+  GitStatusOptions,
+  GitPendingChange,
+  GitPendingChangeType,
+  GitPendingChangeState,
+  GitRemoteAccessCheck,
+  GitRemoteBranchListing,
+  GitCloneInput,
+  ClonedFileEntry,
+  ClonedRepository,
+  GitSkippedEntry,
+  GitSkippedEntryKind,
+  GitCommitAuthor,
+  GitCommitFlushEntry,
+  GitCommitInput,
+  GitCommitResult,
+  GitIndexSnapshot,
+  GitPushInput,
+  GitPushResult,
+  GitPushError,
+  GitInitializeInput,
+  GitInitializeOutcome,
+  GitAttachInput,
+  GitAttachOutcome,
+  GitAttachError,
+  GitInitializeError,
+  GitFetchInput,
+  GitFetchResult,
+  GitPublishedFetchResult,
+  GitBehindAhead,
+  GitMergeInput,
+  GitMergeFileChange,
+  GitMergeConflictPath,
+  GitMergeOutcome,
+  GitCheckoutInput,
+  GitCheckoutOutcome,
+  GitBranchList,
+  GitCreateBranchInput,
+  GitCreatedBranch,
+  GitConflictResolutionChoice,
+  GitResolveMergeInput,
+  GitResolveMergeOutcome,
+  GitRestoreToSnapshotInput,
+  GitResolveSwitchInput,
+  GitFinishedOperation,
+  GitInterruptedOperation,
+  GitRestoreOutcome,
+  GitLogEntry,
+  GitLogOptions,
+  GitLogPage,
+  GitDiffInput,
+  GitDiffResult,
+  GitListChangedFilesInput,
+  GitChangedFile,
+  GitFileVersion,
+  GitReadFileVersionsInput,
+  GitFileVersions,
+  GitPreviewPullInput,
+  GitPreviewPullResult,
+  GitPreviewPushInput,
+  GitPreviewPushResult,
+  GitBlameLine,
+  GitContentState,
+  GitDiscardInput,
+  GitAmendInput,
+  GitAmendError,
+} from './git/git-command-runner';
+export type { RepositoryWebhookRepository } from './git/repository-webhook-repository';
+export type {
+  PendingWebhookDeregistration,
+  PendingWebhookDeregistrationRepository,
+} from './git/pending-webhook-deregistration-repository';
+export type {
+  RepositoryWebhookRegistrar,
+  RepositoryWebhookRegistrarRegistry,
+  RepositoryWebhookDeregistrar,
+  WebhookProviderFailureReason,
+  WebhookProviderFailure,
+  WebhookProviderCredential,
+  WebhookRegistrationRequest,
+  WebhookDeregistrationRequest,
+  WebhookRegistrationOutcome,
+  WebhookDeregistrationOutcome,
+  WebhookLookupRequest,
+  WebhookLookupOutcome,
+  WebhookVerificationRequest,
+  WebhookVerificationOutcome,
+} from './git/repository-webhook-registrar';
+export type {
+  WebhookDelivery,
+  WebhookEvent,
+  WebhookDeliveryVerifier,
+  WebhookEventParser,
+  WebhookProviderAdapter,
+  WebhookProviderAdapterRegistry,
+} from './git/webhook-delivery';
 
 // file-tree/
 export type { FileNodeRepository } from './file-tree/file-node.repository';
@@ -28,6 +144,8 @@ export type { ProjectFileStore } from './storage/project-file-store';
 export type { YjsStateStore } from './storage/yjs-state-store';
 export type { CollaborativeContentEditor, ContentReplacement } from './storage/collaborative-content-editor';
 export type { CollaborativeContentReader } from './storage/collaborative-content-reader';
+export type { CollaborativeContentWriter } from './storage/collaborative-content-writer';
+export type { CollaborativeWritebackFlusher, FlushWritebacksOptions } from './storage/collaborative-writeback-flusher';
 export type { StructuredCollaborativeEditor, StructuredReplacementSpec } from './storage/structured-collaborative-editor';
 
 // text/

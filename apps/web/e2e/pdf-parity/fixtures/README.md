@@ -14,18 +14,6 @@ The comparison target is **element-level parity**, not a byte- or pixel-identica
 tolerance absorbs sub-pixel antialiasing and rasterizer noise while still catching real layout, font,
 and colour divergence.
 
-## Status
-
-The end-to-end run is **blocked** until two things exist:
-
-1. The vendored wasm engine at `apps/web/public/vendor/asciidoctor-pdf/asciidoctor-pdf.wasm` (produced
-   by `pnpm --filter @asciidocollab/asciidoc-pdf build:wasm`, a heavy step that is authored but not
-   yet run in this repo).
-2. At least one fixture below with a committed reference PDF.
-
-Until then the spec **skips with a clear message** rather than failing, so CI stays green. Adding a
-fixture with a reference PDF (and building the engine) activates it with no harness changes.
-
 ## Directory layout
 
 ```
@@ -38,9 +26,8 @@ fixtures/
     reference.pdf      # committed reference, produced by the external Asciidoctor-PDF build
 ```
 
-A fixture is any immediate sub-directory that contains a `manifest.json`. The `reference.pdf` may be
-added later — the fixture is discovered as soon as the manifest exists, and its test skips until the
-reference PDF is committed.
+A fixture is any immediate sub-directory that contains a `manifest.json`. A fixture needs its
+`reference.pdf`: the suite fails for one without (only the `example` template may lack it).
 
 ### Fixtures whose reference is built from a different document
 

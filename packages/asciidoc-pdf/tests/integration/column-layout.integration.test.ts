@@ -16,16 +16,14 @@
  * region's measured height enough to flip `single_page?` and switch column balancing on. Inline is a
  * moving target; only the unnumbered document is a fixed one.
  *
- * Gated the same way parity is: the suite self-skips when the wasm engine or pdfjs is absent, so a
- * clean checkout stays green and these activate once the artifacts are present.
+ * Run with the built wasm engine, through jest.engine.config.cjs.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const HARNESS = path.join(__dirname, 'column-layout.mjs');
-const WASM_PATH = path.join(__dirname, '..', '..', 'ruby', 'asciidoctor-pdf.wasm');
 const MANIFEST_PATH = path.join(
   __dirname,
   '..',
@@ -75,7 +73,6 @@ interface Balance {
  */
 const MIN_COLUMN_SHARE = 0.6;
 
-const enginePresent = existsSync(WASM_PATH);
 
 /** Run the measuring harness once for the whole file — each render boots a fresh wasm VM. */
 function measure(): {
@@ -135,34 +132,24 @@ function columnBands(page: Page, pageWidth = 595): number[] {
   return bands;
 }
 
-(enginePresent ? describe : describe.skip)('multi-column layout invariants', () => {
+describe('multi-column layout invariants', () => {
   let measured: ReturnType<typeof measure>;
-  /** Set ONLY for the two environment gates parity also honours. Any other failure must be loud. */
-  let environmentGate: string | null = null;
 
   beforeAll(() => {
     measured = measure();
-    if (!measured.ran && /wasm-absent|pdfjs-absent/.test(measured.reason ?? '')) {
-      environmentGate = measured.reason ?? 'absent';
-      return;
-    }
-    // Anything else — a crashed harness, an unparseable summary, a convert failure — is a REAL
-    // failure and must not be mistaken for "nothing to check here". An early `return` in each test
-    // would make the whole file pass in seconds while measuring nothing, which is precisely how a
-    // suite ends up green over broken output.
+    // No engine, a crashed harness, an unparseable summary, a convert failure: none of them may be
+    // mistaken for "nothing to check here".
     if (!measured.ran) {
       throw new Error(`column-layout harness did not run: ${measured.reason ?? 'unknown'}`);
     }
   }, 16 * 60 * 1000);
 
   it('renders the stress document under both placements and an unnumbered baseline', () => {
-    if (environmentGate) return;
     expect(measured.ran).toBe(true);
     expect(Object.keys(measured.placements ?? {})).toEqual(['none', 'inline', 'margin']);
   });
 
   it('gives every declared column to the text in a three-column region', () => {
-    if (environmentGate) return;
     // The three-column region is the one whose failure mode is invisible in a two-column fixture:
     // when balancing is skipped the text fills column one to the foot and the rest stay empty, which
     // reads as "the extension did nothing" rather than as a bug.
@@ -175,7 +162,6 @@ function columnBands(page: Page, pageWidth = 595): number[] {
   });
 
   it('never strands a marginal number on a page with no prose beside it', () => {
-    if (environmentGate) return;
     // The failure this pins: a number drawn after the converter has already paginated past its
     // paragraph lands alone on the following page. It is one glyph, so it is easy to miss by eye and
     // impossible to see in a text dump that ignores position.
@@ -194,7 +180,6 @@ function columnBands(page: Page, pageWidth = 595): number[] {
   });
 
   it('leaves the prose exactly where the unnumbered document put it (margin is out of flow)', () => {
-    if (environmentGate) return;
     // THE GUARD, and the reason this file exists. A marginal number is drawn into a `float`, so it
     // must not move a single line: the numbered document has to paginate and lay out identically to
     // the same document with the extension switched off. Comparing against INLINE instead is what
@@ -219,7 +204,6 @@ function columnBands(page: Page, pageWidth = 595): number[] {
   });
 
   it('never drops a region that begins at the foot of a page', () => {
-    if (environmentGate) return;
     // THE BUG THIS FILE WAS MISSING. A column box takes the space that is left; opened a couple of
     // points above the page foot it cannot fit a line, and Prawn drops the whole region without a
     // word — blank paper between intact prose, with the paragraph numbers stepping over the missing
@@ -237,7 +221,6 @@ function columnBands(page: Page, pageWidth = 595): number[] {
   });
 
   it('fills every column on the last page of a region taller than one column', () => {
-    if (environmentGate) return;
     // THE RAGGED LAST PAGE. A column box takes the whole page and Prawn fills one column to the foot
     // before starting the next, which is right on every page but the last: there the content runs
     // out partway, so the first column stands full to the foot and the rest are BLANK. Measured at
@@ -278,7 +261,6 @@ function columnBands(page: Page, pageWidth = 595): number[] {
   });
 
   it('keeps the shipped default layout-neutral', () => {
-    if (environmentGate) return;
     // Whatever the manifest ships as the default, a project that never sets the key must not get a
     // document laid out differently from an unnumbered one. `margin` satisfies this; `inline` cannot
     // and does not claim to — so this fails if the default is ever changed to a placement that moves

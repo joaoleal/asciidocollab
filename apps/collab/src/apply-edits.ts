@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import * as Y from 'yjs';
 import type { Hocuspocus } from '@hocuspocus/server';
 import {
@@ -5,6 +6,7 @@ import {
   YjsStateId,
   computeMatches,
   selectSpans,
+  withUnixLineEndings,
   type ContentReplacement,
   type YjsStateStore,
   type RegexEngine,
@@ -12,6 +14,8 @@ import {
   type SearchQuery,
   type ReplaceSelection,
 } from '@asciidocollab/domain';
+import { carryOver, holdsChange } from './carry-over.js';
+import { rememberLineEnding } from './line-endings.js';
 
 /** The Y.Text name the CodeMirror binding (and persistence) uses for document content. */
 const CODEMIRROR_TEXT = 'codemirror';
@@ -34,6 +38,52 @@ export interface ApplyEditsRequest {
   replacements: ContentReplacement[];
 }
 
+/** A request to replace a live document's entire content with a target string via a minimal diff. */
+export interface ApplyFullContentRequest {
+  /** Project that owns the document. */
+  projectId: string;
+  /** Yjs state identifier — identifies the document's collaboration room. */
+  yjsStateId: string;
+  /** The content the document should end up containing. */
+  content: string;
+  /**
+   * The content `content` was made from. What the document holds beyond it was typed since and stays.
+   * Left out, the document becomes `content` whatever it holds.
+   */
+  base?: string;
+}
+
+/** Writes of plain-text files that wait because git is at work in them. */
+export interface HeldWritebacks {
+  /**
+   * Whether a room's text waits to be written.
+   *
+   * @param documentName - The room.
+   * @returns True when the file lags behind the document because of git.
+   */
+  isHeld(documentName: string): boolean;
+  /**
+   * Writes the files that wait now, on behalf of the git action itself.
+   *
+   * @param projectId - The project they belong to.
+   * @param documentName - The one room to write; every room of the project when left out.
+   * @returns Once the files hold the last saved text.
+   */
+  writeHeld(projectId: string, documentName?: string): Promise<void>;
+}
+
+/** Knows the files behind the documents, as far as their line endings go. */
+export interface FileTexts {
+  /**
+   * The text a room's file will hold once the document is written to it.
+   *
+   * @param documentName - The room.
+   * @param document - Its document, live or as it was saved.
+   * @returns The document's text with the file's line endings.
+   */
+  fileText(documentName: string, document: Y.Doc): Promise<string>;
+}
+
 /** A request to read the live text of one collaborative document. */
 export interface ReadContentRequest {
   /** Project that owns the document. */
@@ -47,7 +97,8 @@ export interface ReadContentRequest {
  * transaction. Every occurrence of each `find` is replaced; the string is re-read after each
  * splice so offsets stay valid, and the scan resumes past the inserted text so a `replace` that
  * contains `find` cannot loop forever. A `find` that is absent (or equal to `replace`, or empty)
- * is skipped — making the operation a safe no-op when the live text has already diverged.
+ * is skipped — making the operation a safe no-op when the live text has already diverged. Line
+ * breaks in the deltas count as `\n`, the only one a document holds.
  *
  * @param ytext - The Y.Text to mutate.
  * @param replacements - The deltas to apply.
@@ -58,7 +109,9 @@ export function applyReplacementsToYText(
   replacements: ReadonlyArray<ContentReplacement>,
 ): number {
   let applied = 0;
-  for (const { find, replace } of replacements) {
+  for (const replacement of replacements) {
+    const find = withUnixLineEndings(replacement.find);
+    const replace = withUnixLineEndings(replacement.replace);
     if (find.length === 0 || find === replace) continue;
     let searchFrom = 0;
     for (;;) {
@@ -101,6 +154,96 @@ export async function applyEditsToDocument(
     await connection.disconnect();
   }
   return applied;
+}
+
+/**
+ * Reconciles a Y.Text toward `target` with the minimal single-region splice: the common PREFIX and
+ * (non-overlapping) common SUFFIX of `current` and `target` are left untouched, and only the
+ * changed middle is deleted/inserted. This is at most one `delete` and one `insert` (or neither,
+ * when `current === target`) rather than a full clear+rewrite — which preserves CRDT positions
+ * (and any concurrent cursors) outside the changed region. MUST be called inside a Yjs transaction.
+ *
+ * @param ytext - The Y.Text to reconcile in place.
+ * @param target - The content the text should end up containing.
+ */
+export function replaceTextMinimalDiff(ytext: Y.Text, target: string): void {
+  const current = ytext.toString();
+  if (current === target) return;
+
+  const maxPrefix = Math.min(current.length, target.length);
+  let prefix = 0;
+  while (prefix < maxPrefix && current[prefix] === target[prefix]) prefix += 1;
+
+  // Compare the tails of the two REMAINDERS (current.slice(prefix) vs target.slice(prefix)), so the
+  // match can never reach back into the already-matched prefix on either side — that is the clamp.
+  const maxSuffix = Math.min(current.length - prefix, target.length - prefix);
+  let suffix = 0;
+  while (suffix < maxSuffix && current[current.length - 1 - suffix] === target[target.length - 1 - suffix]) {
+    suffix += 1;
+  }
+
+  const deleteCount = current.length - prefix - suffix;
+  if (deleteCount > 0) ytext.delete(prefix, deleteCount);
+
+  const insertText = target.slice(prefix, target.length - suffix);
+  if (insertText.length > 0) ytext.insert(prefix, insertText);
+}
+
+/** The change last landed in each room, per server, to recognise one that is delivered a second time. */
+const landedChanges = new WeakMap<object, Map<string, string>>();
+
+/**
+ * Lands new content in the live collaborative document identified by the request, via a server-side
+ * direct connection — the server side of a "pull remote changes" landing. Mirrors
+ * {@link applyEditsToDocument}'s lifecycle exactly: `openDirectConnection` attaches to an already-open
+ * room or loads a dormant one from its authoritative Yjs state; the document is changed inside a single
+ * transaction; `disconnect()` forces the normal writeback (Yjs state + plain text) and unloads the room
+ * if idle.
+ *
+ * Git takes its time, and people go on typing. With `request.base` only the difference between it and
+ * `request.content` is applied (see {@link carryOver}), so that what was typed since git read the
+ * document stays. The document takes over the line endings of what is landed, for its file; in the text
+ * itself every line break is `\n`. Landing the same change again, as a retried operation does, changes nothing more.
+ *
+ * @param hocuspocus - The Hocuspocus instance owning the live documents.
+ * @param request - The document identity, the target content, and what it was made from.
+ * @param heldWritebacks - The file writes that wait for git; the landed document's is made at once.
+ */
+export async function replaceDocumentContent(
+  hocuspocus: Pick<Hocuspocus, 'openDirectConnection' | 'documents'>,
+  request: ApplyFullContentRequest,
+  heldWritebacks?: HeldWritebacks,
+): Promise<void> {
+  const content = withUnixLineEndings(request.content);
+  const base = request.base === undefined ? undefined : withUnixLineEndings(request.base);
+  const roomName = `${request.projectId}/${request.yjsStateId}`;
+  // Nobody has typed into a room that is closed and has nothing waiting for git. If it differs from the
+  // base all the same, its stored state is older than the file, and that is not an edit to keep.
+  const mayHoldEdits = hocuspocus.documents.has(roomName) || heldWritebacks?.isHeld(roomName) === true;
+  const landed = landedChanges.get(hocuspocus) ?? new Map<string, string>();
+  landedChanges.set(hocuspocus, landed);
+  const change = createHash('sha256').update(JSON.stringify([base, content])).digest('hex');
+
+  const connection = await hocuspocus.openDirectConnection(roomName);
+  try {
+    await connection.transact((document) => {
+      const text = document.getText(CODEMIRROR_TEXT);
+      const live = text.toString();
+      rememberLineEnding(document, request.content);
+      if (base === undefined || !mayHoldEdits) {
+        replaceTextMinimalDiff(text, content);
+      } else if (landed.get(roomName) !== change || !holdsChange(base, content, live)) {
+        for (const { from, to, insert } of carryOver(base, content, live)) {
+          if (to > from) text.delete(from, to - from);
+          if (insert !== '') text.insert(from, insert);
+        }
+      }
+    });
+    landed.set(roomName, change);
+  } finally {
+    await connection.disconnect();
+  }
+  await heldWritebacks?.writeHeld(request.projectId, roomName);
 }
 
 /** A request to apply a selection- and regex-aware replacement to one collaborative document. */
@@ -176,7 +319,8 @@ export async function applyStructuredReplacementToDocument(
  *   authoritative state `openDirectConnection` would have loaded, but without opening the room (and
  *   so without the store-on-disconnect writeback that a dormant-room open + disconnect would force).
  *
- * Unlike the plain-text file store, both paths reflect edits that have not yet been written back.
+ * Unlike the plain-text file store, both paths reflect edits that have not yet been written back. The
+ * text has the line endings of the file, so that whoever saves, copies or downloads it changes none.
  * Returns null when there is NO live source — a dormant room with no persisted Yjs state yet (such
  * as a document that has a record but was never actually opened/edited). That is not an error: the
  * caller falls back to the authoritative file store for such files.
@@ -184,24 +328,26 @@ export async function applyStructuredReplacementToDocument(
  * @param hocuspocus - The Hocuspocus instance owning the live documents (its `documents` map).
  * @param yjsStateStore - Store used to load the persisted Yjs state for a dormant room.
  * @param request - The document identity to read.
+ * @param fileTexts - Gives a document's text the line endings of its file.
  * @returns The current document text, or null when no live source exists for it.
  */
 export async function readDocumentContent(
   hocuspocus: Pick<Hocuspocus, 'documents'>,
   yjsStateStore: YjsStateStore,
   request: ReadContentRequest,
+  fileTexts: FileTexts,
 ): Promise<string | null> {
   const roomName = `${request.projectId}/${request.yjsStateId}`;
 
   const loaded = hocuspocus.documents.get(roomName);
-  if (loaded) return loaded.getText(CODEMIRROR_TEXT).toString();
+  if (loaded) return fileTexts.fileText(roomName, loaded);
 
   const state = await yjsStateStore.load(ProjectId.create(request.projectId), YjsStateId.create(request.yjsStateId));
   if (!state) return null;
   const document = new Y.Doc();
   try {
     Y.applyUpdate(document, state);
-    return document.getText(CODEMIRROR_TEXT).toString();
+    return await fileTexts.fileText(roomName, document);
   } finally {
     document.destroy();
   }

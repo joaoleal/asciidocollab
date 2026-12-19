@@ -1,10 +1,10 @@
 import Fastify from 'fastify';
 import path from 'path';
 import { PrismaClient } from '@prisma/client';
-import { PrismaPg } from '@prisma/adapter-pg';
 import type {
   SessionEncryption,
   PrismaSessionStore,
+  GitWorkerClient,
 } from '@asciidocollab/infrastructure';
 import type {
   UserRepository,
@@ -13,6 +13,12 @@ import type {
   DocumentRepository,
   ProjectMemberRepository,
   GitRepositoryRepository,
+  GitOperationRepository,
+  ProjectContentWrites,
+  GitCredentialStore,
+  RepositoryWebhookRepository,
+  PendingWebhookDeregistrationRepository,
+  WebhookProviderAdapterRegistry,
   TemplateRepository,
   AssetRepository,
   AuditLogRepository,
@@ -56,7 +62,10 @@ import { createServices } from './di/services';
 import { registerPlugins } from './di/plugins';
 import { registerRoutes } from './di/routes';
 import { createInternalServer } from './internal-server';
+import type { GitCredentialRenewal } from './lib/git-credential-renewal';
+import { createShutdown } from './lib/graceful-shutdown';
 import { provisionDemoProject } from './bootstrap/demo-project';
+import { openDatabase } from './bootstrap/database';
 
 /** Dependency container passed to `buildServer` to wire repositories and services. */
 export interface AppContainer {
@@ -76,6 +85,10 @@ export interface AppContainer {
     projectMember: ProjectMemberRepository;
     /** Repository for git-repository persistence. */
     gitRepository: GitRepositoryRepository;
+    /** Repository for whole-project git operations: the durable work-list, single-flight guard, and write-lock check. */
+    gitOperation: GitOperationRepository;
+    /** Announces writes to project files, for git to wait for. */
+    contentWrites: ProjectContentWrites;
     /** Repository for template persistence. */
     template: TemplateRepository;
     /** Repository for asset persistence. */
@@ -127,6 +140,8 @@ export interface AppContainer {
     regexEngine: RegexEngine;
     /** Reads administrator-provided PDF converter extensions; the only route to that folder. */
     pdfExtensionSource: PdfExtensionSourcePort;
+    /** Transport-only client for the git-worker's synchronous internal RPC endpoints (status, stage, unstage, commit). */
+    gitWorkerClient: GitWorkerClient;
   };
   /** Collection of domain service implementations. */
   services: {
@@ -154,6 +169,35 @@ export interface AppContainer {
     emailVerificationNotifier: EmailVerificationNotifier;
     /** Bounds each user to one clone in flight; shared by every request this server serves. */
     activeCloneRegistry: ActiveCloneRegistry;
+    /**
+     * Store for the encrypted per-project git credential, keyed with the dedicated
+     * `git.credentialEncryptionKey` (never the session encryption key). Undefined when no
+     * Prisma client is configured.
+     */
+    gitCredentialStore: GitCredentialStore | undefined;
+    /**
+     * Renews the access tokens of guided connections, for the git worker to use. Undefined when no
+     * Prisma client is configured.
+     */
+    gitCredentialRenewal: GitCredentialRenewal | undefined;
+    /**
+     * Encrypts/decrypts the OAuth guided-connect flow's stateless `state` parameter, keyed with the
+     * dedicated `git.oauth.stateEncryptionKey` (never the session or credential encryption key).
+     */
+    gitOAuthStateEncryption: SessionEncryption;
+    /**
+     * Each connected repository's provider-webhook record and its encrypted signing secret. Read by
+     * the public delivery endpoint to verify a signature; written only by the git-worker. Undefined
+     * when no Prisma client is configured.
+     */
+    repositoryWebhookRepository: RepositoryWebhookRepository | undefined;
+    /**
+     * Records a deleted project's provider webhook for the git-worker to delete, before the deletion
+     * cascades away the rows that deletion needs. Undefined when no Prisma client is configured.
+     */
+    pendingWebhookDeregistrations: PendingWebhookDeregistrationRepository | undefined;
+    /** Per-provider signature verification and payload parsing for inbound webhook deliveries. */
+    webhookProviderAdapters: WebhookProviderAdapterRegistry;
   };
 }
 
@@ -180,7 +224,7 @@ export async function buildServer(overrides?: Partial<AppContainer>) {
     trustProxy: appConfig.api.trustProxy,
     logger: {
       level: 'info',
-      redact: ['req.headers.cookie', 'req.body.password', 'req.body.currentPassword', 'req.body.newPassword', 'req.body.token', 'req.body.email'],
+      redact: ['req.headers.cookie', 'req.body.password', 'req.body.currentPassword', 'req.body.newPassword', 'req.body.token', 'req.body.email', 'req.body.accountUsername'],
     },
   });
 
@@ -235,7 +279,7 @@ async function start() {
 
   const appConfig = getConfig();
   const databaseUrl = process.env.ASCIIDOCOLLAB_DATABASE_URL ?? 'postgresql://localhost:5432/dev';
-  const prisma = new PrismaClient({ adapter: new PrismaPg(databaseUrl) });
+  const prisma = await openDatabase(databaseUrl);
   const app = await buildServer({ prisma });
   await registerAllRoutes(app);
 
@@ -277,9 +321,12 @@ async function start() {
     host: appConfig.collab.internalHost,
   });
 
-  const shutdown = async () => {
-    await internalServer.close();
-  };
+  const shutdown = createShutdown({
+    servers: [app, internalServer],
+    disconnect: () => prisma.$disconnect(),
+    logger: app.log,
+    exit: (code) => process.exit(code),
+  });
 
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
@@ -303,6 +350,8 @@ declare module 'fastify' {
       document: DocumentRepository;
       projectMember: ProjectMemberRepository;
       gitRepository: GitRepositoryRepository;
+      gitOperation: GitOperationRepository;
+      contentWrites: ProjectContentWrites;
       template: TemplateRepository;
       asset: AssetRepository;
       auditLog: AuditLogRepository;
@@ -330,6 +379,8 @@ declare module 'fastify' {
       regexEngine: RegexEngine;
     /** Reads administrator-provided PDF converter extensions; the only route to that folder. */
     pdfExtensionSource: PdfExtensionSourcePort;
+    /** Transport-only client for the git-worker's synchronous internal RPC endpoints (status, stage, unstage, commit). */
+    gitWorkerClient: GitWorkerClient;
     };
     services: {
       passwordHasher: PasswordHasher;
@@ -344,6 +395,12 @@ declare module 'fastify' {
       registrationInvitationNotifier: RegistrationInvitationNotifier;
       emailVerificationNotifier: EmailVerificationNotifier;
       activeCloneRegistry: ActiveCloneRegistry;
+      gitCredentialStore: GitCredentialStore | undefined;
+      gitCredentialRenewal: GitCredentialRenewal | undefined;
+      gitOAuthStateEncryption: SessionEncryption;
+      repositoryWebhookRepository: RepositoryWebhookRepository | undefined;
+      pendingWebhookDeregistrations: PendingWebhookDeregistrationRepository | undefined;
+      webhookProviderAdapters: WebhookProviderAdapterRegistry;
     };
   }
 }

@@ -1,6 +1,5 @@
 // ForgotPasswordPage tests.
 // Requires: @testing-library/react, @testing-library/jest-dom, jest-environment-jsdom
-import React from 'react';
 import { render, screen } from '@testing-library/react';
 
 jest.mock('@/lib/api', () => ({

@@ -1,6 +1,6 @@
 {
   "name": "@asciidocollab/infrastructure",
-  "version": "0.1.0",
+  "version": "0.9.0",
   "private": true,
   "type": "commonjs",
   "main": "dist/index.js",
@@ -17,8 +17,8 @@
     "@fastify/session": "^11.1.2",
     "@prisma/client": "^7.9.1",
     "argon2": "^0.45.1",
-    "fastify": "^5.11.2",
-    "nodemailer": "^9.0.5",
+    "fastify": "^5.12.9",
+    "nodemailer": "^10.6.7",
     "pino": "^10.3.1",
     "re2": "^1.26.1"
   },
@@ -28,8 +28,8 @@
     "@types/node": "^24.13.3",
     "@types/nodemailer": "^8.0.1",
     "@types/pg": "^8.20.4",
-    "jest": "^30.4.2",
-    "testcontainers": "^12.1.0",
+    "jest": "^30.5.2",
+    "testcontainers": "^12.2.3",
     "ts-jest": "^29.4.12"
   }
 }

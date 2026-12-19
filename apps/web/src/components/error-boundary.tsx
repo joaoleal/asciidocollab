@@ -84,13 +84,11 @@ export class ErrorBoundary extends React.Component<
           <p className="text-sm text-muted-foreground mt-1 max-w-sm">
             {this.state.error?.message || "An unexpected error occurred"}
           </p>
-          <Button
-            variant="outline"
-            className="mt-4"
-            onClick={() => this.setState({ hasError: false, error: null })}
-          >
-            Try again
-          </Button>
+          <div className="mt-4">
+            <Button variant="outline" onClick={() => this.setState({ hasError: false, error: null })}>
+              Try again
+            </Button>
+          </div>
         </div>
       );
     }

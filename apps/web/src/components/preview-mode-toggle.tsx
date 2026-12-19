@@ -1,6 +1,6 @@
 'use client';
 
-import { cn } from '@/lib/utilities';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 
 /** Which rendering a preview panel shows: styled HTML or the paginated PDF. */
 export type PreviewMode = 'html' | 'pdf';
@@ -27,31 +27,14 @@ export interface PreviewModeToggleProperties {
  */
 export function PreviewModeToggle({ mode, onModeChange }: PreviewModeToggleProperties) {
   return (
-    <div className="flex items-center gap-0.5" role="group" aria-label="Preview mode">
-      <button
-        type="button"
-        aria-pressed={mode === 'html'}
-        data-testid="preview-mode-html"
-        onClick={() => onModeChange('html')}
-        className={cn(
-          'rounded px-2 py-0.5 text-xs font-medium transition-colors',
-          mode === 'html' ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground',
-        )}
-      >
-        HTML
-      </button>
-      <button
-        type="button"
-        aria-pressed={mode === 'pdf'}
-        data-testid="preview-mode-pdf"
-        onClick={() => onModeChange('pdf')}
-        className={cn(
-          'rounded px-2 py-0.5 text-xs font-medium transition-colors',
-          mode === 'pdf' ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground',
-        )}
-      >
-        PDF
-      </button>
-    </div>
+    <SegmentedControl
+      label="Preview mode"
+      options={[
+        { value: 'html', label: 'HTML', tooltip: 'Live web page preview', testId: 'preview-mode-html' },
+        { value: 'pdf', label: 'PDF', tooltip: 'Paginated PDF preview', testId: 'preview-mode-pdf' },
+      ]}
+      value={mode}
+      onChange={onModeChange}
+    />
   );
 }

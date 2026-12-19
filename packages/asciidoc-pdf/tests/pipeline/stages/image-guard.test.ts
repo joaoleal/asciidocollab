@@ -134,6 +134,20 @@ describe('createImageGuardStage', () => {
     }
   });
 
+  it('skips a target Asciidoctor-PDF reads as a URL, and checks the same file written from the current folder', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4E, 0x47]);
+    const snapshot = makeSnapshot({
+      files: { 'main.adoc': 'image::fig:1.png[One]\nimage::./fig:1.png[One]' },
+      binaryAssets: { 'fig:1.png': png },
+    });
+
+    const result = await createImageGuardStage().run(makeContext(snapshot));
+
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics?.[0]?.code).toBe('remote-skipped');
+    expect(result.diagnostics?.[0]?.resource).toBe('fig:1.png');
+  });
+
   it('treats a sandbox-escaping image reference as remote-skipped', async () => {
     const snapshot = makeSnapshot({
       files: { 'main.adoc': 'image::../../etc/passwd.png[Escape]\nimage::/abs/root.png[Abs]' },

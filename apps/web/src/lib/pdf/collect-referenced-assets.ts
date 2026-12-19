@@ -19,8 +19,8 @@
  * render pipeline's own image-guard stage warns about those references separately.
  */
 
-import { resolveThemePath } from '@asciidocollab/shared';
-import { resolveImageTarget } from '@/lib/asciidoc/include-path';
+import { resolveThemePath, stripSoftDefault } from '@asciidocollab/shared';
+import { literalImagePath, resolveImageTarget } from '@/lib/asciidoc/include-path';
 import { resolveSandboxedPath } from '@/lib/asciidoc/sandbox-path';
 
 /**
@@ -59,8 +59,72 @@ const RENDERER_FONT_DIR_PLACEHOLDERS: readonly string[] = ['GEM_FONTS_DIR'];
 export interface CollectReferencedAssetsInput {
   /** The reachable project text files (project-relative path → content) to scan for asset references. */
   readonly files: Readonly<Record<string, string>>;
-  /** The render attribute seed (lowercase name → value); supplies `:imagesdir:` and `:pdf-theme:`. */
+  /**
+   * The render attribute seed (lowercase name → value); supplies `:imagesdir:` and `:pdf-theme:`. A
+   * value may end in the soft-default `@`, which is read off as Asciidoctor reads it.
+   */
   readonly attributes: ReadonlyMap<string, string>;
+  /**
+   * The attributes Asciidoctor renders positions of a file with (the project's render options, then
+   * the includers above the include point, then the file's own lines above the position), so an
+   * `image::` target resolves under the `imagesdir` in effect at its macro. Without it every macro
+   * resolves against {@link CollectReferencedAssetsInput.attributes}.
+   */
+  readonly attributesAt?: ImageAttributesAt;
+}
+
+/**
+ * Answers the attributes in effect at positions of one project file.
+ *
+ * @param path - The file's project-relative path.
+ * @param content - The file's text, which the positions index.
+ * @param positions - Character offsets into `content`.
+ * @returns One attribute map per position, in the order of `positions`; undefined while nothing is
+ *   known about the project's include tree yet, when the render seed applies.
+ */
+export type ImageAttributesAt = (
+  path: string,
+  content: string,
+  positions: readonly number[],
+) => ReadonlyArray<ReadonlyMap<string, string>> | undefined;
+
+/**
+ * The render seed as Asciidoctor reads it: a project render option carries the `@` that lets a
+ * document override it, and Asciidoctor drops the marker from the value, so `images@` is the folder
+ * `images`.
+ */
+function seedValues(input: CollectReferencedAssetsInput): ReadonlyMap<string, string> {
+  return new Map([...input.attributes].map(([name, value]) => [name, stripSoftDefault(value)]));
+}
+
+/** One image macro: its target as written, and the attributes that target resolves against. */
+interface ImageMacro {
+  readonly target: string;
+  readonly attributes: ReadonlyMap<string, string>;
+}
+
+/**
+ * Every image macro in each file, with the attributes its target resolves against: those in effect
+ * at the macro when `attributesAt` is given, otherwise the render seed.
+ */
+function imageMacros(input: CollectReferencedAssetsInput): ImageMacro[] {
+  const macros: ImageMacro[] = [];
+  const seed = seedValues(input);
+  for (const [path, content] of Object.entries(input.files)) {
+    const found: Array<{ position: number; target: string }> = [];
+    IMAGE_MACRO_PATTERN.lastIndex = 0;
+    for (let match = IMAGE_MACRO_PATTERN.exec(content); match !== null; match = IMAGE_MACRO_PATTERN.exec(content)) {
+      if (match.index > 0 && WORD_CHARACTER.test(content.charAt(match.index - 1))) continue;
+      const target = match[2].trim();
+      if (target.length > 0) found.push({ position: match.index, target });
+    }
+    if (found.length === 0) continue;
+    const scopes = input.attributesAt?.(path, content, found.map(({ position }) => position));
+    for (const [index, { target }] of found.entries()) {
+      macros.push({ target, attributes: scopes?.[index] ?? seed });
+    }
+  }
+  return macros;
 }
 
 /**
@@ -68,7 +132,7 @@ export interface CollectReferencedAssetsInput {
  * directory. An explicit `:pdf-theme:` wins; otherwise the first `*-theme.<yml|yaml>` in sorted order.
  */
 function discoverThemePath(input: CollectReferencedAssetsInput): string | null {
-  const explicit = input.attributes.get('pdf-theme')?.trim();
+  const explicit = seedValues(input).get('pdf-theme')?.trim();
   const declared = explicit !== undefined && explicit !== '';
   const resolved = resolveThemePath(explicit, Object.keys(input.files));
   if (resolved === undefined) return null;
@@ -76,29 +140,6 @@ function discoverThemePath(input: CollectReferencedAssetsInput): string | null {
   if (!declared) return resolved;
   const sandboxed = resolveSandboxedPath('', resolved);
   return sandboxed.ok && input.files[sandboxed.path] !== undefined ? sandboxed.path : null;
-}
-
-/** Add every image macro target in `content`, resolved to its project-relative path, into `paths`. */
-function collectImagePaths(
-  content: string,
-  attributes: ReadonlyMap<string, string>,
-  paths: Set<string>,
-): void {
-  IMAGE_MACRO_PATTERN.lastIndex = 0;
-  let match = IMAGE_MACRO_PATTERN.exec(content);
-  while (match !== null) {
-    const start = match.index;
-    const precededByWord = start > 0 && WORD_CHARACTER.test(content.charAt(start - 1));
-    const target = match[2].trim();
-    if (!precededByWord && target.length > 0) {
-      // resolveImageTarget applies `{attr}` substitution + `:imagesdir:` and yields the SAME normalized
-      // path the engine resolves the macro to; remote/absolute/escaping targets return ok:false and are
-      // dropped here so they are never fetched.
-      const resolved = resolveImageTarget(target, attributes);
-      if (resolved.ok) paths.add(resolved.path);
-    }
-    match = IMAGE_MACRO_PATTERN.exec(content);
-  }
 }
 
 /** Add the font files the theme YAML names, resolved relative to the theme file's directory, into `paths`. */
@@ -124,8 +165,12 @@ function collectFontPaths(themePath: string, themeContent: string, paths: Set<st
  */
 export function collectReferencedAssetPaths(input: CollectReferencedAssetsInput): string[] {
   const paths = new Set<string>();
-  for (const content of Object.values(input.files)) {
-    collectImagePaths(content, input.attributes, paths);
+  for (const { target, attributes } of imageMacros(input)) {
+    // resolveImageTarget applies `{attr}` substitution + `:imagesdir:` and yields the SAME normalized
+    // path the engine resolves the macro to; remote/absolute/escaping targets return ok:false and are
+    // dropped here so they are never fetched.
+    const resolved = resolveImageTarget(target, attributes);
+    if (resolved.ok) paths.add(resolved.path);
   }
   const themePath = discoverThemePath(input);
   if (themePath !== null) {
@@ -133,4 +178,23 @@ export function collectReferencedAssetPaths(input: CollectReferencedAssetsInput)
     if (themeContent !== undefined) collectFontPaths(themePath, themeContent, paths);
   }
   return [...paths].toSorted();
+}
+
+/**
+ * Where Asciidoctor-PDF will look for each picture whose target holds an escape, mapped to the file the
+ * preview and the editor read that target as. Asciidoctor-PDF reads `image::a%20b.png[]` literally;
+ * every other reader in the app decodes it once to `a b.png`. Giving the export the bytes of `a b.png`
+ * under the literal name too makes all of them show the same file.
+ *
+ * @param input - The reachable text files and the render attribute seed.
+ * @returns Literal path → the project path the reference resolves to, only where the two differ.
+ */
+export function imageTargetAliases(input: CollectReferencedAssetsInput): Map<string, string> {
+  const aliases = new Map<string, string>();
+  for (const { target, attributes } of imageMacros(input)) {
+    const resolved = resolveImageTarget(target, attributes);
+    const literal = literalImagePath(target, attributes);
+    if (resolved.ok && literal !== null && literal !== resolved.path) aliases.set(literal, resolved.path);
+  }
+  return aliases;
 }

@@ -75,6 +75,13 @@ export class PrismaFileNodeRepository implements FileNodeRepository {
   async delete(id: FileNodeId): Promise<void> {
     await this.prisma.fileNode.deleteMany({ where: { id: id.value } });
   }
+
+  /**
+   * @param ids - The file nodes to delete, in one statement.
+   */
+  async deleteMany(ids: readonly FileNodeId[]): Promise<void> {
+    await this.prisma.fileNode.deleteMany({ where: { id: { in: ids.map((id) => id.value) } } });
+  }
 }
 
 type FileNodeRecord = {

@@ -15,6 +15,7 @@ import { resolveThemePath, stripSoftDefault } from '@asciidocollab/shared';
 import { imagesDirectory } from '@/lib/asciidoc/include-path';
 import { PDF_RENDER_INTRINSIC_ATTRIBUTES } from '@/lib/asciidoc/render-intrinsics';
 import { resolveSandboxedPath, type SandboxedPathResult } from '@/lib/asciidoc/sandbox-path';
+import { imageTargetAliases, type ImageAttributesAt } from '@/lib/pdf/collect-referenced-assets';
 
 /** Why a referenced path was rejected by the sandbox guard. */
 export type SnapshotPathRejection = Extract<SandboxedPathResult, { ok: false }>['reason'];
@@ -46,6 +47,12 @@ export interface BuildProjectSnapshotInput {
   readonly openPath: string;
   /** The project attribute seed (lowercase name → value) inherited at the render root. */
   readonly attributes: ReadonlyMap<string, string>;
+  /**
+   * The attributes in effect at positions of a file, as Asciidoctor renders them, so a picture named
+   * with an escape is given to the engine under the `imagesdir` in effect at its macro. Without it every
+   * macro resolves against {@link BuildProjectSnapshotInput.attributes}.
+   */
+  readonly attributesAt?: ImageAttributesAt;
   /**
    * Extra project-relative font directories from the project render config, to APPEND to the PDF font
    * search path. Each is sandbox-validated here; escaping entries are dropped into `excluded`.
@@ -133,6 +140,18 @@ export function buildProjectSnapshot(input: BuildProjectSnapshotInput): BuildPro
       binaryAssets[safe] = file.bytes;
       binaryPaths.push(safe);
     }
+  }
+
+  // A picture named with an escape (`image::a%20b.png[]`) is fetched as the file every other reader
+  // decodes it to, but Asciidoctor-PDF looks it up literally: give it the same bytes there. Keyed
+  // directly, not through the decoding sandbox above, which would fold the key back onto the file.
+  for (const [literal, path] of imageTargetAliases({
+    files,
+    attributes: input.attributes,
+    ...(input.attributesAt === undefined ? {} : { attributesAt: input.attributesAt }),
+  })) {
+    const bytes = binaryAssets[path];
+    if (bytes !== undefined && binaryAssets[literal] === undefined) binaryAssets[literal] = bytes;
   }
 
   // Seed the render attributes: the intrinsic defaults first, project attributes overriding. The

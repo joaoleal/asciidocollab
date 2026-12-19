@@ -45,12 +45,16 @@ jest.mock('@/components/editor/asciidoc-editor', () => ({
     onScrollLine,
     onLineClick,
     onChange,
+    isAsciiDoc,
+    canEdit,
   }: {
     onScrollLine?: (line: number) => void;
     onLineClick?: (line: number) => void;
     onChange?: (value: string) => void;
+    isAsciiDoc?: boolean;
+    canEdit?: boolean;
   }) => (
-    <div data-testid="asciidoc-editor">
+    <div data-testid="asciidoc-editor" data-asciidoc={String(isAsciiDoc)} data-can-edit={String(canEdit)}>
       {onScrollLine && (
         <button data-testid="editor-scroll-line" onClick={() => onScrollLine(10)} />
       )}
@@ -97,9 +101,20 @@ jest.mock('@/hooks/use-file-selection', () => ({
   useFileSelection: jest.fn(),
 }));
 
-jest.mock('@/hooks/use-editor-preferences', () => ({
-  useEditorPreferences: jest.fn(),
-}));
+// Whether the preview panel starts shown: open, as for a user who never closed it, unless a spec
+// starts from one who did. Real state on top of each spec's stubbed preferences, so the layout's own
+// collapse and expand calls take effect.
+let mockPreviewPanelOpen = true;
+const mockPreferenceValues = jest.fn();
+jest.mock('@/hooks/use-editor-preferences', () => {
+  const react: typeof React = jest.requireActual('react');
+  return {
+    useEditorPreferences: () => {
+      const [previewPanelOpen, setPreviewPanelOpen] = react.useState(mockPreviewPanelOpen);
+      return { ...mockPreferenceValues(), previewPanelOpen, setPreviewPanelOpen };
+    },
+  };
+});
 
 jest.mock('react-resizable-panels', () => ({
   PanelGroup: ({ children, ...props }: { children: React.ReactNode; direction: string }) => (
@@ -112,9 +127,8 @@ jest.mock('react-resizable-panels', () => ({
 }));
 
 import { useFileSelection } from '@/hooks/use-file-selection';
-import { useEditorPreferences } from '@/hooks/use-editor-preferences';
 const mockUseFileSelection = useFileSelection as jest.Mock;
-const mockUseEditorPreferences = useEditorPreferences as jest.Mock;
+const mockUseEditorPreferences = mockPreferenceValues;
 
 import { ProjectEditorLayout } from '@/app/(dashboard)/dashboard/projects/[id]/project-editor-layout';
 
@@ -140,8 +154,7 @@ beforeEach(() => {
     setTheme: jest.fn(),
     setScrollSyncEnabled: jest.fn(),
   });
-  // Reset session storage
-  sessionStorage.clear();
+  mockPreviewPanelOpen = true;
 });
 
 const defaultProps: React.ComponentProps<typeof ProjectEditorLayout> = {
@@ -184,6 +197,22 @@ describe('ProjectEditorLayout — ContentArea states', () => {
 
     expect(screen.getByText('Preview not available for binary files.')).toBeInTheDocument();
     expect(screen.queryByTestId('asciidoc-editor')).not.toBeInTheDocument();
+  });
+
+  it('opens a .gitignore that is a text document in the editor, editable, as text that is not AsciiDoc, with no preview', () => {
+    mockUseFileSelection.mockReturnValue({
+      selectedFile: { nodeId: 'ignore-1', nodeName: '.gitignore', path: '/.gitignore', nodeType: 'file' as const },
+      contentState: makeContentState({ content: 'node_modules/\n' }),
+      selectFile: jest.fn(),
+    });
+
+    render(<ProjectEditorLayout {...defaultProps} />);
+
+    const editor = screen.getByTestId('asciidoc-editor');
+    expect(editor).toHaveAttribute('data-asciidoc', 'false');
+    expect(editor).toHaveAttribute('data-can-edit', 'true');
+    expect(screen.queryByText('Preview not available for binary files.')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('asciidoc-preview')).not.toBeInTheDocument();
   });
 
   it('shows ImagePreview when a binary image file is selected', () => {
@@ -231,7 +260,6 @@ describe('ProjectEditorLayout — onLineClick', () => {
       setTheme: jest.fn(),
       setScrollSyncEnabled: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
 
@@ -261,7 +289,6 @@ describe('ProjectEditorLayout — onScrollLine', () => {
       setTheme: jest.fn(),
       setScrollSyncEnabled: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
 
@@ -286,7 +313,6 @@ describe('ProjectEditorLayout — collapse preview', () => {
       contentState: makeContentState(),
       selectFile: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
 
@@ -300,7 +326,6 @@ describe('ProjectEditorLayout — collapse preview', () => {
       contentState: makeContentState(),
       selectFile: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
     expect(screen.getByTestId('panel-group')).toBeInTheDocument();
@@ -326,7 +351,6 @@ describe('ProjectEditorLayout — resizable panels', () => {
       contentState: makeContentState(),
       selectFile: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
 
@@ -340,7 +364,6 @@ describe('ProjectEditorLayout — resizable panels', () => {
       contentState: makeContentState(),
       selectFile: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
 
@@ -354,7 +377,8 @@ describe('ProjectEditorLayout — resizable panels', () => {
       contentState: makeContentState(),
       selectFile: jest.fn(),
     });
-    // previewOpen = false (default)
+    // A user who closed the preview.
+    mockPreviewPanelOpen = false;
 
     render(<ProjectEditorLayout {...defaultProps} />);
 
@@ -422,7 +446,6 @@ describe('ProjectEditorLayout — live preview content', () => {
       contentState: makeContentState({ content: '= Hello' }),
       selectFile: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
 
@@ -435,7 +458,6 @@ describe('ProjectEditorLayout — live preview content', () => {
       contentState: makeContentState({ content: '= Hello' }),
       selectFile: jest.fn(),
     });
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
 
     render(<ProjectEditorLayout {...defaultProps} />);
 

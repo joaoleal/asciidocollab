@@ -26,17 +26,7 @@
  * It runs only on the PDF path (the shim); the on-screen preview keeps mermaid's native output untouched.
  */
 
-/**
- * Matches one mermaid per-word inner-label tspan and captures its text. The class attribute is required
- * (so only mermaid's label word-wrappers are touched, never a structural tspan), and the body is `[^<]*`
- * — an inner tspan is a leaf whose text carries no nested markup — so the match is bounded to a single
- * element and the global scan cannot overlap into the next tag (linear time, no backtracking).
- */
-// The scanned input is a single already-isolated diagram block's mermaid-rendered SVG (bounded), never
-// an unbounded attacker-controlled stream, so the two bounded `[^>]*` runs inside one tag cannot be
-// driven into pathological backtracking here.
-// eslint-disable-next-line redos/no-vulnerable -- bounded single-block input, see note above.
-const INNER_LABEL_TSPAN_RE = /<tspan\b[^>]*\btext-inner-tspan\b[^>]*>([^<]*)<\/tspan>/g;
+import { INNER_LABEL_TSPAN_RE } from './bounded-svg-patterns';
 
 /**
  * Flatten mermaid's nested per-word label tspans into one text run per row so prawn-svg lays the text

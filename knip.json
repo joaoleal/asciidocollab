@@ -9,6 +9,12 @@
   ],
   "ignoreBinaries": ["scripts/ci/.+\\.sh"],
   "workspaces": {
+    "apps/web": {
+      "playwright": {
+        "config": ["playwright.config.ts"],
+        "entry": ["e2e/**/*.{spec,test,setup,teardown,tool}.ts"]
+      }
+    },
     "apps/api": { "ignoreDependencies": ["@asciidocollab/db"] },
     "apps/collab": { "ignoreDependencies": ["@asciidocollab/db"] },
     "packages/infrastructure": { "ignoreDependencies": ["@asciidocollab/db"] }

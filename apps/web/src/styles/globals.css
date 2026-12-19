@@ -68,7 +68,7 @@
     --secondary: 191 22% 94%;
     --secondary-foreground: 192 40% 16%;
     --muted: 191 20% 95%;
-    --muted-foreground: 196 14% 42%;
+    --muted-foreground: 196 14% 40%;
     --accent: 190 38% 92%;
     --accent-foreground: 191 66% 22%;
     --destructive: 0 72% 48%;
@@ -83,7 +83,7 @@
     --syntax-attr: 34 58% 38%;
     --syntax-link: 214 58% 46%;
     --syntax-string: 152 46% 34%;
-    --syntax-keyword: 280 34% 52%;
+    --syntax-keyword: 280 34% 49%;
     --syntax-comment: 196 14% 44%;
     --syntax-punct: 196 12% 44%;
 
@@ -117,15 +117,18 @@
     --admon-caution-bg: 28 82% 93%;
 
     /* semantic status tokens */
-    --success: 152 52% 32%;
+    --success: 152 52% 31%;
     --success-bg: 152 44% 93%;
     --success-border: 152 40% 82%;
-    --warning: 33 70% 38%;
+    --warning: 33 70% 34%;
     --warning-bg: 40 78% 93%;
     --warning-border: 38 60% 80%;
     --info: 217 59% 38%;
     --info-bg: 214 90% 94%;
     --info-border: 214 70% 84%;
+    /* Diffs: removed text (struck through) and added text, the same in every diff view. */
+    --diff-removed: 0 72% 46%;
+    --diff-added: 152 62% 34%;
   }
 
   .dark {
@@ -195,6 +198,8 @@
     --info: 214 80% 72%;
     --info-bg: 214 45% 18%;
     --info-border: 214 35% 30%;
+    --diff-removed: 0 80% 70%;
+    --diff-added: 152 52% 54%;
   }
 }
 
@@ -204,5 +209,47 @@
   }
   body {
     @apply bg-background text-foreground;
+  }
+}
+
+/* ───────────────────────────────────────────────────────────────────────────
+   A scrollbar that stays drawn while its content overflows, for everything that
+   scrolls: Tailwind's `overflow-auto` classes get it too, so it cannot be
+   forgotten. Styling `::-webkit-scrollbar` is what switches Chromium
+   and Safari from auto-hiding overlay bars to bars that take up space — and it
+   only works while `scrollbar-width`/`scrollbar-color` are left alone, so those
+   are set only for Firefox, which has no such pseudo-element.
+   ─────────────────────────────────────────────────────────────────────────── */
+:is(.scroll-area, .overflow-auto, .overflow-y-auto, .overflow-x-auto)::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+:is(.scroll-area, .overflow-auto, .overflow-y-auto, .overflow-x-auto)::-webkit-scrollbar-track {
+  background: hsl(var(--muted));
+}
+:is(.scroll-area, .overflow-auto, .overflow-y-auto, .overflow-x-auto)::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted-foreground) / 0.75);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  min-height: 32px;
+}
+:is(.scroll-area, .overflow-auto, .overflow-y-auto, .overflow-x-auto)::-webkit-scrollbar-thumb:hover {
+  background-color: hsl(var(--muted-foreground));
+}
+:is(.scroll-area, .overflow-auto, .overflow-y-auto, .overflow-x-auto)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+/* Radix hides the scrollbar of a select's list. Long lists need it to show that there is more. */
+[data-radix-select-viewport].scroll-area {
+  scrollbar-width: auto;
+}
+[data-radix-select-viewport].scroll-area::-webkit-scrollbar {
+  display: block;
+}
+@supports not selector(::-webkit-scrollbar) {
+  :is(.scroll-area, .overflow-auto, .overflow-y-auto, .overflow-x-auto) {
+    scrollbar-width: auto;
+    scrollbar-color: hsl(var(--muted-foreground) / 0.75) hsl(var(--muted));
   }
 }

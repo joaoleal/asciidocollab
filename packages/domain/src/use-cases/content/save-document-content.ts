@@ -1,3 +1,4 @@
+import { restoreLineEndings } from '@asciidocollab/asciidoc-core';
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
@@ -16,7 +17,18 @@ import { Document } from '../../entities/document';
 import { Timestamps } from '../../value-objects/common/timestamps';
 import { randomUUID } from 'crypto';
 
-/** Atomically saves updated AsciiDoc content for a document a project member can edit. */
+/** The content to save, with the stored file's line endings unless it brings its own. */
+function inLineEndingsOf(stored: Buffer | null, content: Buffer): Buffer {
+  if (!stored?.includes('\r') || content.includes('\r')) return content;
+  return Buffer.from(restoreLineEndings(content.toString('utf8'), stored.toString('utf8')), 'utf8');
+}
+
+/**
+ * Atomically saves updated AsciiDoc content for a document a project member can edit.
+ *
+ * The editor gives back a text with `\n` line breaks whatever the file has. The file keeps its own
+ * line endings then; content that brings others than `\n` is stored as it is.
+ */
 export class SaveDocumentContentUseCase {
   /** Initializes the use case with the repositories and file store required to persist document content. */
   constructor(
@@ -51,7 +63,8 @@ export class SaveDocumentContentUseCase {
     }
 
     try {
-      await this.fileStore.write(projectId, fileNode.path, content);
+      const stored = await this.fileStore.read(projectId, fileNode.path);
+      await this.fileStore.write(projectId, fileNode.path, inLineEndingsOf(stored, content));
     } catch {
       return { success: false, error: new FileNodeNotFoundError(fileNodeId.value) };
     }

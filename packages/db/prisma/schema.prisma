@@ -25,7 +25,50 @@ enum FileNodeType {
 enum GitProvider {
   GITHUB
   GITLAB
-  BITBUCKET
+  BITBUCKET // Bitbucket Cloud (bitbucket.org) — the original name, kept for existing rows
+  BITBUCKET_DATACENTER // self-hosted Bitbucket Data Center
+}
+
+enum GitRepositoryWebhookStatus {
+  PENDING
+  ACTIVE
+  FAILED
+}
+
+enum GitSyncStatus {
+  UP_TO_DATE
+  AHEAD
+  BEHIND
+  DIVERGED
+  CONFLICTED
+  DISCONNECTED
+  NEEDS_REAUTH
+}
+
+enum GitOperationKind {
+  IMPORT
+  INITIALIZE
+  CONNECT
+  DISCONNECT
+  COMMIT
+  PUSH
+  PULL
+  FETCH
+  BRANCH_CREATE
+  BRANCH_SWITCH
+  RESOLVE
+  DISCARD
+  AMEND
+  UNDO_PULL
+}
+
+enum GitOperationState {
+  QUEUED
+  RUNNING
+  AWAITING_CONFLICT
+  SUCCEEDED
+  FAILED
+  ABORTED
 }
 
 enum ReviewItemKind {
@@ -91,10 +134,14 @@ model Project {
 
   members               ProjectMember[]
   fileNodes             FileNode[]
-  mainFile              FileNode?              @relation("ProjectMainFile", fields: [mainFileNodeId], references: [id], onDelete: SetNull)
+  mainFile              FileNode?               @relation("ProjectMainFile", fields: [mainFileNodeId], references: [id], onDelete: SetNull)
   gitRepository         GitRepository?
+  gitCredential         GitCredential?
+  gitOperations         GitOperation[]
+  gitProjectLock        GitProjectLock?
+  contentWrites         ProjectContentWrite[]
   auditLogs             AuditLog[]
-  templates             Template[]             @relation("TemplateSourceProject")
+  templates             Template[]              @relation("TemplateSourceProject")
   collaborationSessions CollaborationSession[]
   reviewComments        ReviewComment[]
   renderConfig          ProjectRenderConfig?
@@ -123,12 +170,12 @@ model FileNode {
   createdAt DateTime     @default(now())
   updatedAt DateTime     @updatedAt
 
-  project             Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  parent              FileNode?  @relation("FileNodeHierarchy", fields: [parentId], references: [id])
-  children            FileNode[] @relation("FileNodeHierarchy")
+  project             Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parent              FileNode?     @relation("FileNodeHierarchy", fields: [parentId], references: [id])
+  children            FileNode[]    @relation("FileNodeHierarchy")
   document            Document?
   asset               Asset?
-  mainFileForProjects Project[]  @relation("ProjectMainFile")
+  mainFileForProjects Project[]     @relation("ProjectMainFile")
   ignoredLints        IgnoredLint[]
 
   @@unique([projectId, path])
@@ -189,16 +236,214 @@ model Template {
 }
 
 model GitRepository {
-  id            String      @id @default(uuid()) @db.Uuid
-  projectId     String      @unique @db.Uuid
-  provider      GitProvider
-  remoteUrl     String
-  credentialRef String
-  currentBranch String      @default("main")
-  lastSyncAt    DateTime?
-  createdAt     DateTime    @default(now())
+  id                  String        @id @default(uuid()) @db.Uuid
+  projectId           String        @unique @db.Uuid
+  provider            GitProvider
+  remoteUrl           String
+  credentialRef       String
+  currentBranch       String        @default("main")
+  defaultBranch       String?
+  lastKnownRemoteHead String?
+  syncStatus          GitSyncStatus @default(UP_TO_DATE)
+  connectedByUserId   String?       @db.Uuid
+  lastSyncAt          DateTime?
+  createdAt           DateTime      @default(now())
+
+  project Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  webhook GitRepositoryWebhook?
+}
+
+// A connected repository's push webhook: the provider calls this server on every push, so the
+// remote is fetched when it changed instead of being polled every few seconds. Removed with the
+// repository link it was registered for.
+model GitRepositoryWebhook {
+  id                 String                     @id @db.Uuid
+  gitRepositoryId    String                     @unique @db.Uuid
+  projectId          String                     @unique @db.Uuid
+  provider           GitProvider
+  status             GitRepositoryWebhookStatus @default(PENDING)
+  // The provider's own id for the hook, needed to delete it. Null until registered.
+  providerHookId     String?
+  // Why the last registration attempt failed (a RepositoryWebhookFailureReason), or null.
+  failureReason      String?
+  // The provider's own explanation of that failure, stripped of control characters and of the
+  // credential and secret the call carried, and at most a few hundred characters. Null if none.
+  failureDetail      String?
+  // AES-256-GCM ciphertext (iv:tag:ciphertext) of the shared secret; NEVER logged or returned to clients.
+  encryptedSecret    String?
+  lastAttemptAt      DateTime?
+  lastDeliveryAt     DateTime?
+  // When a verified push to the tracked branch last asked for a refresh; the scheduler fetches
+  // once for every request newer than the repository's last FETCH.
+  refreshRequestedAt DateTime?
+  // When the provider last confirmed an ACTIVE hook still exists (checked every
+  // webhookVerifyIntervalMs); a hook found gone is re-registered.
+  lastVerifiedAt     DateTime?
+  // When a fetch of an ACTIVE webhook's repository last found a remote change no delivery had
+  // announced since the fetch before it. Superseded by a later delivery or registration attempt.
+  missedDeliveryAt   DateTime?
+  // The cross-process claim a worker holds while it calls the provider for this webhook, so two
+  // workers (or two sweeps) never register two hooks for one repository. Taken by a conditional
+  // update (no transaction is held), released by its holder, and taken over once claimExpiresAt has
+  // passed — a holder that crashed blocks the webhook for one lease at most.
+  claimToken         String?                    @db.Uuid
+  claimExpiresAt     DateTime?
+  createdAt          DateTime                   @default(now())
+  updatedAt          DateTime                   @updatedAt
+
+  gitRepository GitRepository @relation(fields: [gitRepositoryId], references: [id], onDelete: Cascade)
+}
+
+// A provider hook a DELETED project left behind, still to be deleted by the git worker (the only
+// process allowed to call a provider). Written by the API in the same breath as the project's
+// deletion, BEFORE the cascade removes the webhook, repository and credential rows it copies from —
+// so deliberately no foreign key to Project. Removed once the provider confirms, or after the last
+// attempt.
+model GitWebhookDeregistration {
+  id              String      @id @default(uuid()) @db.Uuid
+  // The deleted project; the worker skips (and drops) a record whose project still exists.
+  projectId       String      @db.Uuid
+  // The webhook id the hook's delivery URL carries, to find a hook whose id was never recorded.
+  webhookId       String      @db.Uuid
+  provider        GitProvider
+  remoteUrl       String
+  providerHookId  String?
+  // AES-256-GCM ciphertext copied unchanged from GitCredential; NEVER logged or returned to clients.
+  encryptedToken  String
+  accountUsername String?
+  serverUrl       String?
+  attempts        Int         @default(0)
+  nextAttemptAt   DateTime    @default(now())
+  createdAt       DateTime    @default(now())
+
+  @@index([nextAttemptAt])
+}
+
+// Encrypted credential store that GitRepository.credentialRef points to.
+model GitCredential {
+  id              String      @id @default(uuid()) @db.Uuid
+  projectId       String      @unique @db.Uuid
+  provider        GitProvider
+  // AES-256-GCM ciphertext (iv:tag:ciphertext); NEVER logged or returned to clients.
+  encryptedToken  String
+  tokenHint       String? // last 4 chars for UI display only
+  // The account a Bitbucket Data Center personal token belongs to (git's Basic-auth username).
+  // Not a secret, but never logged. Null for every provider that authenticates by token alone.
+  accountUsername String?
+  // The Bitbucket Data Center server base URL the connection named (https://host[:port][/context]),
+  // which the git-worker may reach without an administrator allowlisting it. Null for every other
+  // provider. Not a secret.
+  serverUrl       String?
+  // Set only for a guided connection whose access token runs out. The refresh token is encrypted as
+  // encryptedToken is, replaced on every renewal, and cleared when the provider refuses it.
+  encryptedRefreshToken String?
+  tokenExpiresAt        DateTime?
+  // Held by the one process that is renewing the token, since many providers accept a refresh token once.
+  renewalClaimId        String?   @db.Uuid
+  renewalClaimedAt      DateTime?
+  createdByUserId String      @db.Uuid
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+// Durable record of a whole-project git operation: the cross-instance lock + progress + audit source.
+model GitOperation {
+  id                String            @id @default(uuid()) @db.Uuid
+  projectId         String            @db.Uuid
+  kind              GitOperationKind
+  state             GitOperationState @default(QUEUED)
+  branch            String?
+  triggeredByUserId String            @db.Uuid
+  progress          Int               @default(0) // 0..100
+  heartbeatAt       DateTime? // worker liveness; a stale heartbeat on a non-terminal op → swept to FAILED
+  claimId           String?           @db.Uuid // random per claim: a worker whose operation was taken over finds another one here, and stops
+  workerId          String? // the git-worker identity (ASCIIDOCOLLAB_GIT_WORKER_ID) that claimed it; only that identity resumes it, or anyone once an operator released it (null)
+  errorCode         String? // typed domain error code (safe, no internals)
+  driftSummary      Json? // set on a SUCCEEDED pull/switch whose reconcile hit drift: { total, droppedCount, anomalies[] } — surfaced to the user who has no log access
+  startedAt         DateTime?
+  finishedAt        DateTime?
+  createdAt         DateTime          @default(now())
+
+  project   Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  conflicts GitConflict[]
+  // "One active op per project" (single-flight + write-lock) is enforced by a PARTIAL UNIQUE index
+  // on projectId WHERE state IN (QUEUED, RUNNING, AWAITING_CONFLICT), added by the
+  // initial (0_init) migration. Prisma 7.9.1 cannot express a
+  // partial UNIQUE index in the schema DSL (`@@index(where: ...)` needs the "partialIndexes" preview
+  // feature and only produces a non-unique filtered index; `unique: true` alongside `where` is
+  // rejected by the CLI), so it lives as raw SQL in that migration's migration.sql rather than here
+  // (the same statement this comment used to only capture, unapplied, at
+  // packages/infrastructure/src/persistence/git/git-operation-active-op-unique-index.sql). Workers
+  // claim the next QUEUED row with SELECT … FOR UPDATE SKIP LOCKED (no queue library, no advisory
+  // locks — see PrismaGitOperationRepository#claimNextQueued). Synchronous guarded actions hold no
+  // row here; they are excluded by the GitProjectLock lease below, which enqueue takes too.
+
+  @@index([projectId])
+}
+
+// One git-worker identity (ASCIIDOCOLLAB_GIT_WORKER_ID) and the process running under it. A RUNNING
+// GitOperation is only ever resumed by the identity that claimed it, so two live processes must never
+// share one: a worker refuses to start while this row's heartbeat still moves, and stops once another
+// process has taken the row. Deleted on a clean shutdown, and by the release command for an identity
+// that will not come back.
+model GitWorker {
+  id          String   @id
+  instanceId  String   @db.Uuid // random per process start
+  heartbeatAt DateTime
+}
+
+// The per-project lease a synchronous guarded git action (stage, commit, discard, amend, connect,
+// disconnect, undo) holds while it runs — PrismaGitOperationRepository#withGuard. Enqueuing a
+// GitOperation takes the same lease for the instant of its insert, so a guarded action and a queued
+// operation never run together. Deliberately its own table: nothing a guarded action writes lives
+// here, so an action can never wait on its own guard (guarding by a lock on the GitRepository row
+// did exactly that). No database transaction is held for the lease's lifetime: it is a plain row,
+// renewed by its holder while the action runs, released by deleting it, and taken over once
+// `expiresAt` has passed. A lease a git worker holds is taken over only by that worker's identity (its
+// restart) or once an operator released the identity, because a worker that looks dead may only be
+// suspended and would go on writing; a lease the API holds (no identity) by anyone, once it expired.
+model GitProjectLock {
+  projectId String   @id @db.Uuid
+  // Random per acquisition, so a holder only ever renews or releases its own lease, never a successor's.
+  holderId  String   @db.Uuid
+  // The git-worker identity (ASCIIDOCOLLAB_GIT_WORKER_ID) of the holder, or null for the API.
+  workerId  String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+// One write to a project's files that is under way in the API or the collaboration server, for the git
+// worker to wait for before it changes the same files. Inserted BEFORE the writer looks whether git is
+// at work, and deleted after the write; the git worker does the reverse, so one of the two always sees
+// the other. A writer that died stops counting once `expiresAt` has passed.
+model ProjectContentWrite {
+  id        String   @id @default(uuid()) @db.Uuid
+  projectId String   @db.Uuid
+  expiresAt DateTime
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+// A conflicted file awaiting resolution during a PULL/SWITCH.
+model GitConflict {
+  id          String   @id @default(uuid()) @db.Uuid
+  operationId String   @db.Uuid
+  path        String
+  // stage blobs materialized to temp storage; content fetched on demand for the merge view
+  isBinary    Boolean  @default(false)
+  resolved    Boolean  @default(false)
+  resolution  String? // 'ours' | 'theirs' | 'merged'
+  createdAt   DateTime @default(now())
+
+  operation GitOperation @relation(fields: [operationId], references: [id], onDelete: Cascade)
+
+  @@index([operationId])
 }
 
 model AuditLog {
@@ -339,9 +584,13 @@ model EditorPreferences {
   theme             String   @default("default")
   scrollSyncEnabled Boolean  @default(false)
   softWrap          Boolean  @default(true)
-  previewStyle      String   @default("asciidocollab")
+  previewStyle      String   @default("print")
   spellcheckEnabled Boolean  @default(true)
   minimapEnabled    Boolean  @default(false)
+  // Per-user opt-in: when true, a commit authored by this user records a deterministic
+  // privacy-preserving email instead of the user's real account email (see
+  // `resolveCommitAuthorEmail` in the domain package).
+  privateCommitEmail Boolean @default(false)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 

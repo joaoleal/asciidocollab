@@ -20,6 +20,12 @@ jest.mock('@/hooks/use-project-render-config', () => ({
   useProjectRenderConfig: () => ({ config: {}, loading: false, saving: false, error: null, save: jest.fn() }),
 }));
 
+// The connection status bar isn't under test here; the blanket fetch mock below always resolves
+// with a file-tree shape, which isn't a valid GitStatusDto, so stub the hook to stay not-connected.
+jest.mock('@/hooks/use-git-status', () => ({
+  useGitStatus: () => ({ status: null, connected: false, loading: false, error: null, refetch: jest.fn() }),
+}));
+
 // Stub the live PDF preview hook AND its panel: both pull in the PDF worker/pdf.js, whose
 // `import.meta.url` is unloadable under the commonjs jest transform, so the real modules can never
 // be imported here (mocked by design).
@@ -90,6 +96,9 @@ const mockUseProjectSymbolIndex = jest.fn((..._arguments: unknown[]) => ({ index
 jest.mock('@/hooks/use-project-symbol-index', () => ({
   useProjectSymbolIndex: (...arguments_: unknown[]) => mockUseProjectSymbolIndex(...arguments_),
 }));
+// The git read-model auto-refresh also subscribes to structural events (it has its own suite);
+// stubbed for the same reason, so the file-tree subscription is the only `onFileTreeEvent` consumer.
+jest.mock('@/hooks/use-git-auto-refresh', () => ({ useGitAutoRefresh: () => false }));
 
 jest.mock('@/hooks/use-file-selection', () => ({
   useFileSelection: jest.fn(() => ({
@@ -100,16 +109,26 @@ jest.mock('@/hooks/use-file-selection', () => ({
   })),
 }));
 
-jest.mock('@/hooks/use-editor-preferences', () => ({
-  useEditorPreferences: jest.fn(() => ({
-    fontSize: 14,
-    theme: 'default',
-    scrollSyncEnabled: false,
-    setFontSize: jest.fn(),
-    setTheme: jest.fn(),
-    setScrollSyncEnabled: jest.fn(),
-  })),
-}));
+// The preview panel's visibility is real state here, starting open as it does for a user who never
+// closed it, so the layout's own collapse and expand calls take effect.
+jest.mock('@/hooks/use-editor-preferences', () => {
+  const react: typeof React = jest.requireActual('react');
+  return {
+    useEditorPreferences: jest.fn(() => {
+      const [previewPanelOpen, setPreviewPanelOpen] = react.useState(true);
+      return {
+        fontSize: 14,
+        theme: 'default',
+        scrollSyncEnabled: false,
+        setFontSize: jest.fn(),
+        setTheme: jest.fn(),
+        setScrollSyncEnabled: jest.fn(),
+        previewPanelOpen,
+        setPreviewPanelOpen,
+      };
+    }),
+  };
+});
 
 const mockReadLastSelection = jest.fn(() => null as unknown);
 const mockRememberFile = jest.fn();
@@ -252,8 +271,6 @@ describe('ProjectEditorLayout', () => {
 
     const { AsciiDocPreview } = jest.requireMock('@/components/asciidoc-preview');
     render(<ProjectEditorLayout {...defaultProps} mainFileNodeId="id-main" />);
-    // The preview starts collapsed; expand it so the HTML preview (AsciiDocPreview) mounts.
-    fireEvent.click(await screen.findByLabelText('expand preview'));
 
     await waitFor(() => expect(AsciiDocPreview).toHaveBeenCalled());
     // The HTML preview received the standalone-root signal: outsideMainTree true, rootFilePath null.
@@ -282,7 +299,6 @@ describe('ProjectEditorLayout', () => {
 
     const { AsciiDocPreview } = jest.requireMock('@/components/asciidoc-preview');
     render(<ProjectEditorLayout {...defaultProps} mainFileNodeId="id-main" />);
-    fireEvent.click(await screen.findByLabelText('expand preview'));
 
     await waitFor(() => expect(AsciiDocPreview).toHaveBeenCalled());
     expect(AsciiDocPreview.mock.calls.at(-1)?.[0].outsideMainTree).toBe(false);
@@ -411,14 +427,12 @@ describe('ProjectEditorLayout', () => {
       expect.objectContaining({ onFileTreeEvent: expect.any(Function) }),
     );
 
-    // The layout registers several SSE consumers (the file tree, and the rename/non-live subscription);
-    // pick the file-tree one — the handler that applies structural events to the rendered tree.
-    const fileTreeCall = mockUseFileTreeEvents.mock.calls.find(
-      (call) => call[0] === 'p1' && typeof (call[1] as { onFileTreeEvent?: unknown }).onFileTreeEvent === 'function',
-    );
-    const onEvent: (event: FileTreeEventDto) => void = (
-      fileTreeCall![1] as { onFileTreeEvent: (event: FileTreeEventDto) => void }
-    ).onFileTreeEvent;
+    // The layout registers several SSE consumers (the file tree, the caches of project files, the
+    // rename/non-live subscription), and an event reaches every one of them.
+    const onEvent = (event: FileTreeEventDto): void => {
+      const calls: [string, { onFileTreeEvent?: (event: FileTreeEventDto) => void }][] = [...mockUseFileTreeEvents.mock.calls];
+      for (const [projectId, handlers] of calls) if (projectId === 'p1') handlers.onFileTreeEvent?.(event);
+    };
     const createdEvent: FileTreeEventDto = {
       type: 'created',
       fileNodeId: 'file-2',
@@ -505,9 +519,7 @@ describe('ProjectEditorLayout', () => {
 
     const { rerender } = render(<ProjectEditorLayout {...defaultProps} />);
 
-    // Open the preview panel
-    const expandButton = await screen.findByRole('button', { name: /expand preview/i });
-    fireEvent.click(expandButton);
+    // The preview panel is open from the start.
     await waitFor(() => expect(screen.getByTestId('asciidoc-preview')).toBeInTheDocument());
 
     // Trigger onChange (simulates user typing)
@@ -548,8 +560,6 @@ describe('ProjectEditorLayout', () => {
     });
 
     const { rerender } = render(<ProjectEditorLayout {...defaultProps} />);
-    const expandButton = await screen.findByRole('button', { name: /expand preview/i });
-    fireEvent.click(expandButton);
     await waitFor(() => expect(screen.getByTestId('asciidoc-preview')).toBeInTheDocument());
 
     const firstPreviewElement = screen.getByTestId('asciidoc-preview');

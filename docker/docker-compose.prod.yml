@@ -157,6 +157,51 @@ services:
       ASCIIDOCOLLAB_COLLAB_EDIT_TLS_KEY: /run/pki/api.key
       ASCIIDOCOLLAB_COLLAB_EDIT_TLS_CA: /run/pki/ca.crt
 
+      # Git sync. These must match on the api and the git-worker: the api encrypts each repository
+      # token with this key and the worker decrypts it.
+      ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY: ${ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY:?run ./docker/generate-secrets.sh again to add it}
+      ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS: ${ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS:-github.com,gitlab.com,bitbucket.org}
+      ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS: ${ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS:-enabled}
+      ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB: ${ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB:-500}
+      ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES: ${ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES:-10485760}
+
+      # Outbound to the git-worker: shared secret + mTLS.
+      ASCIIDOCOLLAB_GIT_WORKER_URL: https://git-worker:4010
+      ASCIIDOCOLLAB_GIT_WORKER_SECRET: ${ASCIIDOCOLLAB_GIT_WORKER_SECRET:?run ./docker/generate-secrets.sh again to add it}
+      ASCIIDOCOLLAB_GIT_WORKER_TLS_CERT: /run/pki/api.crt
+      ASCIIDOCOLLAB_GIT_WORKER_TLS_KEY: /run/pki/api.key
+      ASCIIDOCOLLAB_GIT_WORKER_TLS_CA: /run/pki/ca.crt
+
+      # Guided "connect with ..." sign-in, per provider. Empty turns it off; tokens work either way.
+      ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY: ${ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY:?run ./docker/generate-secrets.sh again to add it}
+      ASCIIDOCOLLAB_GIT_OAUTH_GITHUB_CLIENT_ID: ${ASCIIDOCOLLAB_GIT_OAUTH_GITHUB_CLIENT_ID:-}
+      ASCIIDOCOLLAB_GIT_OAUTH_GITHUB_CLIENT_SECRET: ${ASCIIDOCOLLAB_GIT_OAUTH_GITHUB_CLIENT_SECRET:-}
+      ASCIIDOCOLLAB_GIT_OAUTH_GITHUB_REDIRECT_URI: https://${ADC_DOMAIN}/api/git/oauth/github/callback
+      ASCIIDOCOLLAB_GIT_OAUTH_GITLAB_CLIENT_ID: ${ASCIIDOCOLLAB_GIT_OAUTH_GITLAB_CLIENT_ID:-}
+      ASCIIDOCOLLAB_GIT_OAUTH_GITLAB_CLIENT_SECRET: ${ASCIIDOCOLLAB_GIT_OAUTH_GITLAB_CLIENT_SECRET:-}
+      ASCIIDOCOLLAB_GIT_OAUTH_GITLAB_REDIRECT_URI: https://${ADC_DOMAIN}/api/git/oauth/gitlab/callback
+      ASCIIDOCOLLAB_GIT_OAUTH_BITBUCKET_CLIENT_ID: ${ASCIIDOCOLLAB_GIT_OAUTH_BITBUCKET_CLIENT_ID:-}
+      ASCIIDOCOLLAB_GIT_OAUTH_BITBUCKET_CLIENT_SECRET: ${ASCIIDOCOLLAB_GIT_OAUTH_BITBUCKET_CLIENT_SECRET:-}
+      ASCIIDOCOLLAB_GIT_OAUTH_BITBUCKET_REDIRECT_URI: https://${ADC_DOMAIN}/api/git/oauth/bitbucket/callback
+
+      # Every other git setting of the api, passed through from docker/.env when set there and left
+      # out (so the documented default applies) when not. See CONFIGURATION.md, "Every git sync setting".
+      ASCIIDOCOLLAB_GIT_OAUTH_GITHUB_SCOPES:
+      ASCIIDOCOLLAB_GIT_OAUTH_GITHUB_AUTHORIZE_URL:
+      ASCIIDOCOLLAB_GIT_OAUTH_GITHUB_TOKEN_URL:
+      ASCIIDOCOLLAB_GIT_OAUTH_GITLAB_SCOPES:
+      ASCIIDOCOLLAB_GIT_OAUTH_GITLAB_AUTHORIZE_URL:
+      ASCIIDOCOLLAB_GIT_OAUTH_GITLAB_TOKEN_URL:
+      ASCIIDOCOLLAB_GIT_OAUTH_BITBUCKET_SCOPES:
+      ASCIIDOCOLLAB_GIT_OAUTH_BITBUCKET_AUTHORIZE_URL:
+      ASCIIDOCOLLAB_GIT_OAUTH_BITBUCKET_TOKEN_URL:
+      ASCIIDOCOLLAB_GIT_WORKER_TIMEOUT_MS:
+      ASCIIDOCOLLAB_GIT_RATE_LIMIT_MAX:
+      ASCIIDOCOLLAB_GIT_RATE_LIMIT_WINDOW:
+      ASCIIDOCOLLAB_GIT_WEBHOOK_MAX_BODY_BYTES:
+      ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_MAX:
+      ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_WINDOW:
+
       # Email. The api refuses to start without EMAIL_FROM.
       ASCIIDOCOLLAB_AUTH_EMAIL_FROM: ${ASCIIDOCOLLAB_AUTH_EMAIL_FROM:?set this in docker/.env}
       ASCIIDOCOLLAB_AUTH_SMTP_HOST: ${ASCIIDOCOLLAB_AUTH_SMTP_HOST:-}
@@ -165,7 +210,11 @@ services:
       ASCIIDOCOLLAB_AUTH_SMTP_PASSWORD: ${ASCIIDOCOLLAB_AUTH_SMTP_PASSWORD:-}
     volumes:
       - project_storage:/data/storage
-      - ./pki:/run/pki:ro
+      # Its own certificate and key, and the CA certificate to check the others with. Never the whole
+      # directory: ca.key can mint a certificate for any of them.
+      - {type: bind, source: ./pki/ca.crt, target: /run/pki/ca.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./pki/api.crt, target: /run/pki/api.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./pki/api.key, target: /run/pki/api.key, read_only: true, bind: {create_host_path: false}}
       # A bind mount, not a baked image path: the whole point is that an administrator can add an
       # extension without rebuilding. Read-only, because the api only ever scans and reads here.
       - ./pdf-extensions:/data/pdf-extensions:ro
@@ -233,7 +282,10 @@ services:
       ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_TLS_CLIENT_CA: /run/pki/ca.crt
     volumes:
       - project_storage:/data/storage
-      - ./pki:/run/pki:ro
+      # Its own certificate and key only, as for the api.
+      - {type: bind, source: ./pki/ca.crt, target: /run/pki/ca.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./pki/collab.crt, target: /run/pki/collab.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./pki/collab.key, target: /run/pki/collab.key, read_only: true, bind: {create_host_path: false}}
     healthcheck:
       # Hocuspocus exposes no HTTP health route, so probe the listening socket.
       test:
@@ -259,6 +311,124 @@ services:
       resources:
         limits: {cpus: "2.0", memory: 2G, pids: 512}
     # Long enough for open documents to flush before the process goes away.
+    stop_grace_period: 60s
+
+  # ─── Git worker ─────────────────────────────────────────────────────────────
+  # The only service that runs git and talks to GitHub, GitLab or Bitbucket. It is on its own outbound
+  # network, not `edge`: nothing reaches it from outside. The worker refuses every host that is not
+  # allowed; git-worker-egress-policy.md adds the same rule at the network layer.
+  # Only the settings below come from docker/.env. The others (worker identity, concurrency, refresh
+  # intervals, ...) are listed in CONFIGURATION.md, "Git repository sync"; set them in an override
+  # file. Never scale this service with --scale: the copies would share one worker identity.
+  git-worker:
+    build: {<<: *build, target: git-worker}
+    image: asciidocollab/git-worker:latest
+    restart: unless-stopped
+    networks: [backend, git-egress]
+    depends_on:
+      postgres: {condition: service_healthy}
+      migrate:  {condition: service_completed_successfully}
+      # Pulls and commits read and change open documents through collab.
+      collab:   {condition: service_healthy}
+    environment:
+      ASCIIDOCOLLAB_DATABASE_URL: postgresql://asciidocollab:${POSTGRES_PASSWORD}@postgres:5432/asciidocollab?schema=public
+
+      # Same volume, same path as the api and collab. Do not change one without the others.
+      ASCIIDOCOLLAB_STORAGE_PATH: /data/storage
+
+      # Git sync. These must match on the api and the git-worker: the api encrypts each repository
+      # token with this key and the worker decrypts it.
+      ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY: ${ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY:?run ./docker/generate-secrets.sh again to add it}
+      ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS: ${ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS:-github.com,gitlab.com,bitbucket.org}
+      ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS: ${ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS:-enabled}
+      ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB: ${ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB:-500}
+      ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES: ${ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES:-10485760}
+      ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS: ${ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS:-}
+      # For a self-hosted server with a certificate from your own CA: put the PEM file in docker/git-ca
+      # and set this to /run/git-ca/<file>.
+      ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH: ${ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH:-}
+      # Where providers deliver push notifications. Empty means the worker polls instead.
+      ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL: ${ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL:-}
+
+      # Every other git setting of the worker, passed through from docker/.env when set there and left
+      # out (so the documented default applies) when not. See CONFIGURATION.md, "Every git sync setting".
+      ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS:
+      ASCIIDOCOLLAB_GIT_WORKER_ID:
+      ASCIIDOCOLLAB_GIT_WORKER_MAX_CONCURRENT_OPERATIONS:
+      ASCIIDOCOLLAB_GIT_WORKER_POLL_INTERVAL_MS:
+      ASCIIDOCOLLAB_GIT_WORKER_HEARTBEAT_INTERVAL_MS:
+      ASCIIDOCOLLAB_GIT_WORKER_STALE_HEARTBEAT_AFTER_MS:
+      ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_ENABLED:
+      ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_INTERVAL_MS:
+      ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_IDLE_INTERVAL_MS:
+      ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_ACTIVE_WINDOW_MS:
+      ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_MAX_CONCURRENCY:
+      ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_SAFETY_NET_INTERVAL_MS:
+      ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_REGISTRATION_RETRY_INTERVAL_MS:
+      ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_VERIFY_INTERVAL_MS:
+      ASCIIDOCOLLAB_GIT_WORKER_WEBHOOK_PROVIDER_TIMEOUT_MS:
+      ASCIIDOCOLLAB_GIT_WEBHOOK_GITHUB_API_URL:
+      ASCIIDOCOLLAB_GIT_WEBHOOK_BITBUCKET_API_URL:
+      # A forward proxy for the worker's outbound traffic (docker/git-worker-egress-policy.md).
+      # NODE_USE_ENV_PROXY=1 makes the provider API calls use it too.
+      HTTPS_PROXY:
+      HTTP_PROXY:
+      NO_PROXY:
+      NODE_USE_ENV_PROXY:
+
+      # Inbound from the api: off loopback, so shared secret + mTLS.
+      ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_HOST: 0.0.0.0
+      ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_SECRET: ${ASCIIDOCOLLAB_GIT_WORKER_SECRET:?run ./docker/generate-secrets.sh again to add it}
+      ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_TLS_CERT: /run/pki/git-worker.crt
+      ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_TLS_KEY: /run/pki/git-worker.key
+      ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_TLS_CLIENT_CA: /run/pki/ca.crt
+
+      # Outbound to the api's internal server, which renews expiring access tokens: it holds the OAuth
+      # client secrets, so this service needs none of them.
+      ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_URL: https://api:4001
+      ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_TLS_CERT: /run/pki/git-worker.crt
+      ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_TLS_KEY: /run/pki/git-worker.key
+      ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_TLS_CA: /run/pki/ca.crt
+
+      # Outbound to collab's internal edit endpoint: shared secret + mTLS.
+      ASCIIDOCOLLAB_COLLAB_EDIT_URL: https://collab:4003
+      ASCIIDOCOLLAB_COLLAB_EDIT_SECRET: ${ASCIIDOCOLLAB_COLLAB_EDIT_SECRET}
+      ASCIIDOCOLLAB_COLLAB_EDIT_TLS_CERT: /run/pki/git-worker.crt
+      ASCIIDOCOLLAB_COLLAB_EDIT_TLS_KEY: /run/pki/git-worker.key
+      ASCIIDOCOLLAB_COLLAB_EDIT_TLS_CA: /run/pki/ca.crt
+    volumes:
+      - project_storage:/data/storage
+      # Conflicts waiting for a decision, and scratch clones.
+      - git_worker_data:/data/git
+      # Its own certificate and key only, as for the api.
+      - {type: bind, source: ./pki/ca.crt, target: /run/pki/ca.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./pki/git-worker.crt, target: /run/pki/git-worker.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./pki/git-worker.key, target: /run/pki/git-worker.key, read_only: true, bind: {create_host_path: false}}
+      # Extra CA certificates for self-hosted git servers (ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH).
+      - ./git-ca:/run/git-ca:ro
+    healthcheck:
+      # The RPC port only accepts mTLS clients, so probe the listening socket.
+      test:
+        - CMD
+        - node
+        - -e
+        - |
+          require('net').connect(4010,'127.0.0.1')
+            .on('connect',function(){this.end();process.exit(0)})
+            .on('error',()=>process.exit(1))
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=64m
+    <<: [*hardening]
+    logging: *logging
+    deploy:
+      resources:
+        limits: {cpus: "2.0", memory: 2G, pids: 512}
+    # Long enough for a running git operation to finish or record that it was interrupted.
     stop_grace_period: 60s
 
   # ─── Web (Next.js) ──────────────────────────────────────────────────────────
@@ -381,12 +551,15 @@ networks:
   # Proxy <-> application traffic, plus the outbound access the app needs for
   # SMTP, ACME and breach-check lookups.
   edge: {}
+  # The git-worker's way out to the git providers. Nothing else joins it.
+  git-egress: {}
 
 # ─── Volumes ──────────────────────────────────────────────────────────────────
-# All persistent state. Back up postgres_data and project_storage together —
-# they reference each other, so a split-time restore will be inconsistent.
+# All persistent state. Back up postgres_data, project_storage and
+# git_worker_data together — they reference each other, so a split-time restore will be inconsistent.
 volumes:
   postgres_data:
   project_storage:
+  git_worker_data:
   caddy_data:
   caddy_config:

@@ -1,5 +1,5 @@
 'use client';
-import { useState, type ComponentType } from 'react';
+import { memo, useState, type ComponentType } from 'react';
 import {
   Bold, Italic, Code, Highlighter, Subscript, Superscript,
   Heading1, Heading2, Heading3, Heading4, Heading5,
@@ -8,7 +8,6 @@ import {
   Info, Lightbulb, TriangleAlert, AlertCircle, Flame, Sigma, MessageSquare,
   Table, Captions, Link, ArrowRightLeft, Asterisk, Image, Replace,
 } from 'lucide-react';
-import * as Tooltip from '@radix-ui/react-tooltip';
 import type { EditorView } from '@codemirror/view';
 import { EditorToolbarButton } from './editor-toolbar-button';
 import { EditorSettingsButton, EditorSettingsSurface } from './editor-settings-control';
@@ -23,10 +22,14 @@ interface EditorToolbarProperties {
   theme?: EditorThemeValue;
   softWrap?: boolean;
   minimapEnabled?: boolean;
+  /** Whether the inline blame gutter is shown. */
+  blameEnabled?: boolean;
   setFontSize?: (size: number) => void;
   setTheme?: (theme: EditorThemeValue) => void;
   setSoftWrap?: (enabled: boolean) => void;
   setMinimapEnabled?: (enabled: boolean) => void;
+  // Toggles the inline blame gutter; omitted when blame is unavailable (no repo / no open file).
+  setBlameEnabled?: (enabled: boolean) => void;
   /** Opens the Go to Symbol palette; omitted hides the button. */
   onGoToSymbol?: () => void;
   // Opens the refactor dialog, seeded with the symbol under the cursor (or null when the
@@ -170,41 +173,48 @@ function ToolbarGroup({
     <div
       role="group"
       aria-label={label}
-      className="flex items-center gap-0.5 border-r pr-1 mr-1 last:border-r-0"
+      className="flex flex-wrap items-center gap-0.5 border-r pr-1 mr-1 last:border-r-0"
     >
       {actions.map((action) => (
         <EditorToolbarButton
           key={action.label}
-          icon={<action.icon className="h-4 w-4" />}
+          icon={<action.icon />}
           label={action.label}
           shortcut={action.shortcut}
           onClick={() => view && action.action(view)}
-          disabled={view === null}
+          disabledReason={view === null && 'The editor is still loading'}
         />
       ))}
     </div>
   );
 }
 
-/** Toolbar with formatting actions and editor settings. */
-export function EditorToolbar({
+/**
+ * Toolbar with formatting actions and editor settings.
+ *
+ * Memoized: the layout around it renders on every keystroke, and these are some forty buttons with a
+ * tooltip each. Its callbacks have to keep their identity for that to help.
+ */
+export const EditorToolbar = memo(function EditorToolbar({
   view,
   canEdit = true,
   fontSize = 14,
   theme = 'default',
   softWrap,
   minimapEnabled,
+  blameEnabled,
   setFontSize = () => {},
   setTheme = () => {},
   setSoftWrap,
   setMinimapEnabled,
+  setBlameEnabled,
   onGoToSymbol,
   onRefactor,
 }: EditorToolbarProperties) {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   return (
-    <Tooltip.Provider>
+    <>
       <div
         role="toolbar"
         aria-label="Editor toolbar"
@@ -221,7 +231,7 @@ export function EditorToolbar({
         <div className="ml-auto flex items-center gap-0.5">
           {onGoToSymbol && (
             <EditorToolbarButton
-              icon={<ListTree className="h-4 w-4" />}
+              icon={<ListTree />}
               label="Go to Symbol"
               shortcut="Ctrl+Shift+O"
               onClick={onGoToSymbol}
@@ -229,7 +239,7 @@ export function EditorToolbar({
           )}
           {onRefactor && (
             <EditorToolbarButton
-              icon={<Replace className="h-4 w-4" />}
+              icon={<Replace />}
               label="Refactor"
               shortcut="Ctrl+Shift+R"
               onClick={() => onRefactor(view ? symbolAtCursor(view) : null)}
@@ -247,12 +257,14 @@ export function EditorToolbar({
           theme={theme}
           softWrap={softWrap}
           minimapEnabled={minimapEnabled}
+          blameEnabled={blameEnabled}
           setFontSize={setFontSize}
           setTheme={setTheme}
           setSoftWrap={setSoftWrap}
           setMinimapEnabled={setMinimapEnabled}
+          setBlameEnabled={setBlameEnabled}
         />
       )}
-    </Tooltip.Provider>
+    </>
   );
-}
+});

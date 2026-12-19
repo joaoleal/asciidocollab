@@ -22,6 +22,7 @@ jest.mock('../../../src/plugins/require-auth', () => ({
 
 import { projectRefactoringRoutes } from '../../../src/routes/projects/refactoring';
 import { decorateApp } from '../../helpers/decorate-app';
+import { gitActivity } from '../../helpers/git-activity';
 
 const PROJECT_ID = '550e8400-e29b-41d4-a716-446655440002';
 
@@ -30,6 +31,7 @@ async function buildServer(): Promise<FastifyInstance> {
   await app.register(rateLimit, { global: false });
   decorateApp(app, 'config', { project: { refactoring: { rateLimitMax: 60, rateLimitWindow: 60_000 } } });
   decorateApp(app, 'repos', {
+    ...gitActivity(),
     projectMember: { findByCompositeKey: jest.fn(async () => ({ role: { value: 'editor' } })) },
     fileNode: { findByProjectId: jest.fn(async () => []) },
     auditLog: { save: jest.fn() },

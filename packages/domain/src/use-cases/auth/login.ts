@@ -19,6 +19,11 @@ export interface LoginResult {
   emailVerified: boolean;
   /** Whether the user has administrator privileges. */
   isAdmin: boolean;
+  /**
+   * The stored hash the sign-in was decided on, so that the caller can tell whether the password was
+   * changed by the time it creates the session. It never leaves the server.
+   */
+  passwordHash: string | null;
 }
 
 /**
@@ -113,7 +118,12 @@ export class LoginUseCase {
 
     return {
       success: true,
-      value: { userId: user.id.value, emailVerified: user.emailVerified, isAdmin: user.isAdmin },
+      value: {
+        userId: user.id.value,
+        emailVerified: user.emailVerified,
+        isAdmin: user.isAdmin,
+        passwordHash: user.passwordHash,
+      },
     };
   }
 }

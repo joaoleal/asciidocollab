@@ -80,6 +80,14 @@ const anchorSchema = {
   },
 } as const;
 
+/** The anchor a create or reanchor request carries, as its schema admits it. */
+interface AnchorBody {
+  relPos?: string;
+  quote: { prefix?: string; exact: string; suffix?: string };
+  lineHint?: number;
+  sectionId?: string;
+}
+
 /** Extracts the authenticated actor's UserId from a request. */
 function actorOf(request: FastifyRequest): UserId {
   return UserId.create(getAuthenticatedUserId(request));
@@ -135,7 +143,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     Body: {
       kind: string;
       body: string;
-      anchor: { relPos?: string; quote: { prefix?: string; exact: string; suffix?: string }; lineHint?: number; sectionId?: string };
+      anchor: AnchorBody;
     };
   }>(
     '/projects/:projectId/documents/:documentId/review-items',
@@ -416,7 +424,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
   // ── Manually reattach a section/detached item ─────────────────────────────
   app.post<{
     Params: { projectId: string; id: string };
-    Body: { anchor: { relPos?: string; quote: { prefix?: string; exact: string; suffix?: string }; lineHint?: number; sectionId?: string } };
+    Body: { anchor: AnchorBody };
   }>(
     '/projects/:projectId/review-items/:id/reanchor',
     {

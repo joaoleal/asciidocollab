@@ -1,6 +1,8 @@
 import { renderHook, act } from '@testing-library/react';
 import { useFileSelection } from '@/hooks/use-file-selection';
 import { getCollabDocumentInfo } from '@/lib/api/collab';
+import { abandonAllSessions, acquireSession, releaseSession } from '@/lib/collab/document-sessions';
+import { fakeCollabProviders } from '../helpers/fake-collab-provider';
 
 jest.mock('@/lib/api/collab', () => ({ getCollabDocumentInfo: jest.fn() }));
 const mockGetCollabInfo = getCollabDocumentInfo as jest.Mock;
@@ -45,6 +47,15 @@ describe('useFileSelection', () => {
       `${API_BASE}/projects/p1/files/n1/content`,
       expect.objectContaining({ credentials: 'include' }),
     );
+  });
+
+  it('counts a Windows line ending as the one character it is in the editor', async () => {
+    globalThis.fetch = jest.fn().mockResolvedValue(makeFetchResponse('one\r\ntwo\r\n', 'text/plain'));
+    const { result } = renderHook(() => useFileSelection('p1'));
+    await act(async () => {
+      await result.current.selectFile('n1', 'theme.yml', '/theme.yml', 'file');
+    });
+    expect(result.current.contentState.content).toBe('one\ntwo\n');
   });
 
   // isLoading transitions to true while fetching
@@ -402,6 +413,27 @@ describe('useFileSelection — collab path (REST-skip refactor guard)', () => {
     expect(result.current.contentState.error).toBe('api down');
     expect(result.current.contentState.content).toBeNull();
     expect(result.current.contentState.isLoading).toBe(false);
+  });
+
+  it('opens a file with unsent text from what is held on the page when the server cannot say how', async () => {
+    mockGetCollabInfo.mockRejectedValue(new Error('api down'));
+    const collab = { yjsStateId: 'y1', documentId: 'd1', role: 'editor' as const };
+    const { created, create } = fakeCollabProviders();
+    const session = acquireSession({
+      projectId: 'p1', yjsStateId: 'y1', file: { nodeId: 'n1', name: 'doc.adoc', collab }, createProvider: create,
+    });
+    const [provider] = created;
+    provider.connect();
+    provider.accept();
+    provider.type('unsent');
+    releaseSession(session);
+
+    const { result } = renderHook(() => useFileSelection('p1'));
+    await act(async () => {
+      await result.current.selectFile('n1', 'doc.adoc', '/doc.adoc', 'file');
+    });
+    expect(result.current.contentState).toMatchObject({ collab, error: null, isLoading: false });
+    act(() => abandonAllSessions());
   });
 });
 

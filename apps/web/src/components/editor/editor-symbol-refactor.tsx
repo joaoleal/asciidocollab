@@ -1,7 +1,10 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SymbolUsage, RenameSymbolKind, RenameSymbolResult } from '@/lib/api/projects';
+import { Replace } from 'lucide-react';
+import { AppDialog } from '@/components/ui/app-dialog';
+import { Button } from '@/components/ui/button';
 import { EditorSymbolFind } from '@/components/editor/editor-symbol-find';
 import { EditorSymbolRename } from '@/components/editor/editor-symbol-rename';
 
@@ -113,38 +116,42 @@ export function EditorSymbolRefactor({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-[12vh]" onMouseDown={onClose}>
-      <div
-        role="dialog"
-        aria-label="Refactor symbol"
-        className="w-full max-w-lg rounded-lg border bg-background shadow-lg"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <EditorSymbolFind
-          kind={kind}
-          name={name}
-          loading={loading}
-          usages={usages}
-          error={error}
+    <AppDialog
+      open
+      onOpenChange={onClose}
+      dismissal="escape-or-outside"
+      icon={Replace}
+      title="Refactor symbol"
+      description="Finds every use of an id, anchor or attribute in the project, and renames them together."
+      size="md"
+      error={error}
+      footer={
+        <Button variant="outline" onClick={onClose}>
+          Close
+        </Button>
+      }
+    >
+      <EditorSymbolFind
+        kind={kind}
+        name={name}
+        loading={loading}
+        usages={usages}
           onKindChange={setKind}
-          onNameChange={setName}
-          onFind={(target) => void runFind(target, kind)}
-          onNavigate={onNavigate}
-          onClose={onClose}
-        />
+        onNameChange={setName}
+        onFind={(target) => void runFind(target, kind)}
+        onNavigate={onNavigate}
+      />
 
-        {canEdit && (
-          <EditorSymbolRename
-            name={name}
-            newName={newName}
-            loading={loading}
-            result={result}
-            onNewNameChange={setNewName}
-            onRename={() => void handleRename()}
-            onClose={onClose}
+      {canEdit && (
+        <EditorSymbolRename
+          name={name}
+          newName={newName}
+          loading={loading}
+          result={result}
+          onNewNameChange={setNewName}
+          onRename={() => void handleRename()}
           />
-        )}
-      </div>
-    </div>
+      )}
+    </AppDialog>
   );
 }

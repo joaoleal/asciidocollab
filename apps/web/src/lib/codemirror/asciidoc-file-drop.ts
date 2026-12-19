@@ -1,5 +1,21 @@
 import { isImageFile } from './asciidoc-image-extensions';
+import { referenceTargetFor } from '@asciidocollab/asciidoc-core';
 import { relativeIncludePath, relativeImagePath, NO_ATTRIBUTES } from '@/lib/asciidoc/include-path';
+
+/** The macro to insert for a dropped file, or why no macro can name it. */
+export type FileMacroResult =
+  | {
+      /** A macro names the file. */
+      readonly ok: true;
+      /** The macro text, without surrounding newlines. */
+      readonly macro: string;
+    }
+  | {
+      /** No reference names the file. */
+      readonly ok: false;
+      /** The sentence to show instead, naming the file and the reason. */
+      readonly message: string;
+    };
 
 /**
  * Builds the AsciiDoc macro for a file dropped from the tree into the editor:
@@ -8,27 +24,35 @@ import { relativeIncludePath, relativeImagePath, NO_ATTRIBUTES } from '@/lib/asc
  * The dropped `path` is project-relative, but AsciiDoc resolves macro targets relative to the
  * authoring file (and, for images, relative to `:imagesdir:`), so the target is rewritten relative
  * to `fromPath` — without it the directive would be wrong for any file not at the project root.
+ * The target escapes what the macro syntax cannot hold (`[` as `%5B`), which every reader in the app
+ * decodes back. A name no target can express (one holding `%20`) gets no macro: written as it is, it
+ * would name a different file.
  *
  * @param path - The dropped file's project-relative path.
  * @param fromPath - The open (authoring) file's project-relative path, or null when unknown.
  * @param attributes - Project attribute map (supplies `imagesdir` for image targets).
+ * @returns The macro, or the sentence saying why none can name the file.
  */
 export function buildFileMacro(
   path: string,
   fromPath: string | null = null,
   attributes: ReadonlyMap<string, string> = NO_ATTRIBUTES,
-): string {
+): FileMacroResult {
   const name = path.split('/').pop() ?? path;
   const stem = name.replace(/\.[^.]+$/, '');
   // Images resolve relative to the project root (+ imagesdir), so the macro target ignores the
   // authoring file's folder; includes resolve relative to the authoring file.
-  if (isImageFile(name)) return `image::${relativeImagePath(path, attributes)}[${stem}]`;
-  return `include::${relativeIncludePath(fromPath, path)}[]`;
+  const image = isImageFile(name);
+  const written = image
+    ? referenceTargetFor(relativeImagePath(path, attributes), 'block-image')
+    : referenceTargetFor(relativeIncludePath(fromPath, path), 'include');
+  if (!written.ok) return { ok: false, message: `No document can refer to ${path}: ${written.reason}.` };
+  return { ok: true, macro: image ? `image::${written.target}[${stem}]` : `include::${written.target}[]` };
 }
 
 /**
  * Parses the editor drop payload (JSON `{ path }` set by the file tree) and returns the macro to
- * insert, or null when the payload carries no usable path.
+ * insert or the reason there is none, or null when the payload carries no usable path.
  *
  * @param raw - The raw dataTransfer payload.
  * @param fromPath - The open file's project-relative path, used to relativize the target.
@@ -38,7 +62,7 @@ export function macroFromDropPayload(
   raw: string,
   fromPath: string | null = null,
   attributes: ReadonlyMap<string, string> = NO_ATTRIBUTES,
-): string | null {
+): FileMacroResult | null {
   let path = '';
   try {
     const parsed: unknown = JSON.parse(raw);

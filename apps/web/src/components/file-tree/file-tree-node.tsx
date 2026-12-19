@@ -1,13 +1,15 @@
 'use client';
 import { useState } from 'react';
-import { ChevronRight, ChevronDown, Folder, ArchiveIcon } from 'lucide-react';
+import { ArchiveIcon, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utilities';
-import { FileIcon } from './file-icon';
+import { FolderChevron, NodeIcon } from './node-glyph';
 import { DragDropZone } from './drag-drop-zone';
 import { FileTreeActions } from './file-tree-actions';
 import { OpenByOthersMarker } from './open-by-others-marker';
+import { GitStatusBadge, gitStatusStyle, rollUpFolderStatus } from './git-status-badge';
 import type { ParticipantPresence } from '@/hooks/use-collab-presence';
 import type { FileTreeNode as FileTreeNodeType, NodeActionRequest } from './types';
+import type { FileGitStatus } from '@asciidocollab/shared';
 import { API_BASE_URL } from '@/lib/api/base-url';
 
 /**
@@ -38,6 +40,13 @@ interface Properties {
   /** Feature 024: other users currently editing each file, keyed by file node id. */
   presenceByFile?: ReadonlyMap<string, ParticipantPresence[]>;
   /**
+   * Current git status per file, keyed by file node id. A file shows its own entry; a folder shows a
+   * roll-up of its descendants' statuses (see {@link rollUpFolderStatus}), or its own entry when git
+   * ignores it as a whole. Absent entirely for a
+   * project with no connected git repository, in which case no badges render.
+   */
+  statusByFileNodeId?: Record<string, FileGitStatus>;
+  /**
    * The tree's pending keyboard-shortcut request, passed to every node and honoured only by the one
    * it names. Nodes forward it to their children so a request reaches a node at any depth.
    */
@@ -45,9 +54,18 @@ interface Properties {
 }
 
 /** Renders a single file or folder node in the file tree, with expand/collapse and drag-drop support. */
-export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, onSelect, onContextMenu, onUpdate, onError, isExpanded = false, onToggle, expandedState, isProjectRoot = false, onFolderDrop, presenceByFile, actionRequest }: Properties) {
+export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, onSelect, onContextMenu, onUpdate, onError, isExpanded = false, onToggle, expandedState, isProjectRoot = false, onFolderDrop, presenceByFile, statusByFileNodeId, actionRequest }: Properties) {
   const [zipDownloading, setZipDownloading] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const ownStatus = statusByFileNodeId?.[node.id] ?? 'unchanged';
+  const folderRollupStatus =
+    node.type === 'folder' && statusByFileNodeId ? rollUpFolderStatus(node, statusByFileNodeId) : null;
+  // Being ignored as a whole is the one status a folder has of its own.
+  const folderStatus = folderRollupStatus ?? (ownStatus === 'ignored' ? ownStatus : 'unchanged');
+  const gitStatus = node.type === 'folder' ? folderStatus : ownStatus;
+  const statusStyle = gitStatusStyle(gitStatus);
   const handleClick = () => {
+    if (deleting) return;
     if (node.type === 'folder') {
       onToggle?.(node.id);
     } else {
@@ -65,7 +83,9 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
 
   // The folder a drop on this row targets: a folder drops INTO itself; a file drops into its
   // containing folder (so dropping onto a file behaves like dropping onto its folder).
-  const dropTargetFolderId = node.type === 'folder' ? node.id : node.parentId;
+  // Nothing can be dropped on a row that is about to go.
+  const ownDropTargetId = node.type === 'folder' ? node.id : node.parentId;
+  const dropTargetFolderId = deleting ? null : ownDropTargetId;
   // The row only handles in-tree moves. For an OS-file drag it stays out of the way and lets the
   // event bubble to the wrapping DragDropZone, which uploads into the correct folder. Intercepting
   // it here (as before) swallowed the drop and broke uploads.
@@ -91,13 +111,15 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
       data-node-path={node.path}
       data-node-type={node.type}
       aria-current={isSelected ? 'true' : undefined}
-      draggable
+      aria-busy={deleting || undefined}
+      draggable={!deleting}
       className={cn(
         // Selected uses the panel-wide "active" language (primary tint + text + 2px left accent bar),
         // matching the Outline's current row and the rail's active tab. border-l-2 is always present
         // (transparent when unselected) so selecting never shifts the row.
         'group flex items-center gap-1 py-0.5 px-2 cursor-pointer rounded-sm select-none border-l-2',
         isSelected ? 'bg-primary/10 text-primary border-primary' : 'border-transparent hover:bg-accent',
+        deleting && 'cursor-progress text-muted-foreground',
       )}
       style={{ paddingLeft: `${depth * 12 + 8}px` }}
       onClick={handleClick}
@@ -106,19 +128,22 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
       onDragOver={handleNodeDragOver}
       onDrop={handleNodeDrop}
     >
-      {node.type === 'folder' ? (
-        <>
-          {isExpanded ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />}
-          <Folder className="h-4 w-4 shrink-0 text-primary" />
-        </>
-      ) : (
-        <>
-          <span className="w-4" />
-          <FileIcon name={node.name} />
-        </>
-      )}
-      <span className="truncate text-sm flex-1">{node.name}</span>
+      {node.type === 'folder' ? <FolderChevron expanded={isExpanded && !deleting} /> : <span className="w-4" />}
+      <NodeIcon type={node.type} name={node.name} />
+      <span
+        className={cn('truncate text-sm flex-1', !deleting && statusStyle?.className)}
+        title={statusStyle && folderRollupStatus === null ? `${node.name} (${statusStyle.label.toLowerCase()})` : undefined}
+      >
+        {node.name}
+      </span>
+      <GitStatusBadge status={gitStatus} rollup={folderRollupStatus !== null} />
       {node.type === 'file' && <OpenByOthersMarker participants={presenceByFile?.get(node.id) ?? []} />}
+      {deleting && (
+        <span role="status" className="flex shrink-0 items-center gap-1 text-xs">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          Deleting…
+        </span>
+      )}
       {isProjectRoot && (
         <a
           href={`${API_BASE_URL}/projects/${projectId}/download`}
@@ -144,6 +169,7 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
         // which would select/open the node — e.g. "Copy path" must not change the open file.
         <span
           className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 shrink-0"
+          hidden={deleting}
           onClick={(event) => event.stopPropagation()}
         >
           <FileTreeActions
@@ -158,6 +184,8 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
             onUpdate={onUpdate}
             onError={onError}
             actionRequest={actionRequest?.nodeId === node.id ? actionRequest : undefined}
+            deleting={deleting}
+            onDeletingChange={setDeleting}
           />
         </span>
       )}
@@ -168,7 +196,7 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
     return (
       <DragDropZone targetFolderId={node.id} projectId={projectId} onComplete={onUpdate}>
         {nodeContent}
-        {isExpanded && node.children.map((child) => (
+        {isExpanded && !deleting && node.children.map((child) => (
           <FileTreeNode
             key={child.id}
             node={child}
@@ -185,6 +213,7 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
             expandedState={expandedState}
             onFolderDrop={onFolderDrop}
             presenceByFile={presenceByFile}
+            statusByFileNodeId={statusByFileNodeId}
             actionRequest={actionRequest}
           />
         ))}

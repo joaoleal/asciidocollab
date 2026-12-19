@@ -1,5 +1,6 @@
 import {
   rewriteReferencesForPathChanges,
+  clearMainFileIfMatches,
   type ReferenceRewriteDeps,
 } from '../../../src/use-cases/file-tree/reference-rewrite';
 import { RenameFileUseCase } from '../../../src/use-cases/file-tree/rename-file';
@@ -9,7 +10,13 @@ import { InMemoryProjectFileStore } from '../../ports/storage/in-memory-project-
 import { InMemoryDocumentRepository } from '../../ports/file-tree/in-memory-document.repository';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
+import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
+import { InMemoryProjectRenderConfigRepository } from '../../ports/project/in-memory-project-render-config.repository';
+import { ProjectRenderConfig } from '../../../src/entities/project-render-config';
+import { ProjectRenderConfigId } from '../../../src/value-objects/ids/project-render-config-id';
 import { Document } from '../../../src/entities/document';
+import { Project } from '../../../src/entities/project';
+import { ProjectName } from '../../../src/value-objects/project/project-name';
 import { FileNode } from '../../../src/entities/file-node';
 import { ProjectMember } from '../../../src/entities/project-member';
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
@@ -119,6 +126,22 @@ describe('rewriteReferencesForPathChanges — collaborative source of truth', ()
     expect(onDisk).toContain('include::introduction.adoc[]');
     expect(onDisk).toContain('image::introduction.adoc[]');
     expect(onDisk).not.toContain('intro.adoc');
+  });
+
+  it('keeps Windows line endings, in the file store and in what it asks the editor to replace', async () => {
+    const book = '= Book\r\n\r\nSee xref:intro.adoc[the\r\nintroduction].\r\n\r\ninclude::intro.adoc[]\r\n';
+    await fileStore.write(projectId, bookPath, Buffer.from(book));
+
+    await rewriteReferencesForPathChanges(deps(), projectId, pathChanges);
+    const stored = await fileStore.read(projectId, bookPath);
+    expect(stored?.toString('utf8')).toBe(book.replaceAll('intro.adoc', 'introduction.adoc'));
+
+    await fileStore.write(projectId, bookPath, Buffer.from(book));
+    await giveBookACollaborativeDocument();
+    await rewriteReferencesForPathChanges(deps(), projectId, pathChanges);
+    let live = book.replaceAll('\r\n', '\n');
+    for (const { find, replace } of editor.calls[0].replacements) live = live.split(find).join(replace);
+    expect(live).toBe(book.replaceAll('\r\n', '\n').replaceAll('intro.adoc', 'introduction.adoc'));
   });
 
   it('does not clobber the file store when the collaborative editor fails — warns instead', async () => {
@@ -240,5 +263,426 @@ describe('Rename/Move use cases route the rewrite through the collaborative edit
     expect(result.success).toBe(true);
     expect(editor.calls).toHaveLength(1);
     expect(editor.calls[0].yjsStateId).toBe(bookYjs.value);
+  });
+});
+
+
+describe('rewriteReferencesForPathChanges — which targets it will and will not touch', () => {
+  const projectId = ProjectId.create('770e8400-e29b-41d4-a716-446655440003');
+  const rootId = FileNodeId.create('880e8400-e29b-41d4-a716-446655440004');
+  const bookId = FileNodeId.create('aa0e8400-e29b-41d4-a716-446655440006');
+  const bookPath = FilePath.create('/book.adoc');
+
+  let fileNodeRepo: InMemoryFileNodeRepository;
+  let fileStore: InMemoryProjectFileStore;
+
+  async function writeBook(content: string): Promise<void> {
+    await fileStore.write(projectId, bookPath, Buffer.from(content));
+  }
+
+  async function bookOnDisk(): Promise<string> {
+    return (await fileStore.read(projectId, bookPath))!.toString('utf8');
+  }
+
+  beforeEach(async () => {
+    fileNodeRepo = new InMemoryFileNodeRepository();
+    fileStore = new InMemoryProjectFileStore();
+    await fileNodeRepo.save(new FileNode(rootId, projectId, null, 'Root', FileNodeType.create('folder'), FilePath.create('/')));
+    await fileNodeRepo.save(new FileNode(bookId, projectId, rootId, 'book.adoc', FileNodeType.create('file'), bookPath));
+  });
+
+  it('does no work at all when nothing changed path', async () => {
+    await writeBook('= Book\n\ninclude::intro.adoc[]\n');
+
+    const result = await rewriteReferencesForPathChanges({ fileNodeRepo, fileStore }, projectId, new Map());
+
+    expect(result).toEqual({ rewrittenFiles: 0, warnings: [] });
+    expect(await bookOnDisk()).toContain('include::intro.adoc[]');
+  });
+
+  it('rewrites only the moved target, leaving anchors, templated, escaping and unrelated targets alone', async () => {
+    await writeBook(
+      [
+        '= Book',
+        '',
+        'See <<intro>> for context.',
+        '',
+        'include::{docdir}/template.adoc[]',
+        '',
+        'include::../outside.adoc[]',
+        '',
+        'include::other.adoc[]',
+        '',
+        'include::intro.adoc[]',
+        '',
+      ].join('\n'),
+    );
+
+    const result = await rewriteReferencesForPathChanges(
+      { fileNodeRepo, fileStore },
+      projectId,
+      new Map([['intro.adoc', 'introduction.adoc']]),
+    );
+
+    expect(result.rewrittenFiles).toBe(1);
+    expect(result.warnings).toEqual([]);
+    const onDisk = await bookOnDisk();
+    expect(onDisk).toContain('include::introduction.adoc[]');
+    expect(onDisk).toContain('See <<intro>> for context.');       // a same-file anchor, not a path
+    expect(onDisk).toContain('include::{docdir}/template.adoc[]'); // templated: rewriting would lose the variable
+    expect(onDisk).toContain('include::../outside.adoc[]');        // outside the sandbox: not ours to touch
+    expect(onDisk).toContain('include::other.adoc[]');             // points at a file that did not move
+  });
+
+  it('rewrites an xref target and preserves its fragment', async () => {
+    await writeBook('= Book\n\nSee xref:intro.adoc#overview[the overview].\n');
+
+    const result = await rewriteReferencesForPathChanges(
+      { fileNodeRepo, fileStore },
+      projectId,
+      new Map([['intro.adoc', 'chapters/introduction.adoc']]),
+    );
+
+    expect(result.rewrittenFiles).toBe(1);
+    expect(await bookOnDisk()).toContain('xref:chapters/introduction.adoc#overview[the overview]');
+  });
+
+  it('writes nothing when a path change maps a file onto its own path', async () => {
+    await writeBook('= Book\n\ninclude::intro.adoc[]\n');
+
+    const result = await rewriteReferencesForPathChanges(
+      { fileNodeRepo, fileStore },
+      projectId,
+      new Map([['intro.adoc', 'intro.adoc']]),
+    );
+
+    expect(result).toEqual({ rewrittenFiles: 0, warnings: [] });
+    expect(await bookOnDisk()).toBe('= Book\n\ninclude::intro.adoc[]\n');
+  });
+
+  it('warns instead of writing a target that would not resolve back to the new location', async () => {
+    await writeBook('= Book\n\ninclude::intro.adoc[]\n');
+
+    const result = await rewriteReferencesForPathChanges(
+      { fileNodeRepo, fileStore },
+      projectId,
+      // A destination a reference target cannot faithfully express: the surrounding whitespace is
+      // dropped when the written target is resolved again, so it would point somewhere else.
+      new Map([['intro.adoc', ' introduction.adoc']]),
+    );
+
+    expect(result.rewrittenFiles).toBe(0);
+    expect(result.warnings).toEqual([
+      'book.adoc still refers to "intro.adoc": a reference drops the space at the start or end of a name, so it cannot name this one.',
+    ]);
+    expect(await bookOnDisk()).toContain('include::intro.adoc[]');
+  });
+
+  it('escapes in each new target what that kind of reference cannot hold', async () => {
+    await writeBook(
+      '= Book\n\ninclude::intro.adoc[]\n\nimage::shot.png[Shot]\n\nInline image:shot.png[] and xref:intro.adoc#start[the start] and <<intro.adoc#start,again>>.\n',
+    );
+
+    const result = await rewriteReferencesForPathChanges(
+      { fileNodeRepo, fileStore },
+      projectId,
+      new Map([
+        ['intro.adoc', 'intro [draft] #2, 50%.adoc'],
+        ['shot.png', 'shot [1] $&.png'],
+      ]),
+    );
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await bookOnDisk()).toBe(
+      '= Book\n\ninclude::intro %5Bdraft] #2, 50%25.adoc[]\n\nimage::shot %5B1] $&.png[Shot]\n\n'
+        + 'Inline image:shot %5B1] %24%26.png[] and xref:intro %5Bdraft] %232, 50%25.adoc#start[the start] '
+        + 'and <<intro %5Bdraft] %232%2C 50%25.adoc#start,again>>.\n',
+    );
+  });
+
+  it('leaves a reference and says why when no target can name the new file', async () => {
+    await writeBook('= Book\n\nimage::shot.png[]\n');
+
+    const result = await rewriteReferencesForPathChanges(
+      { fileNodeRepo, fileStore },
+      projectId,
+      new Map([['shot.png', 'shot%20final.png']]),
+    );
+
+    expect(result.rewrittenFiles).toBe(0);
+    expect(result.warnings).toEqual([
+      'book.adoc still refers to "shot.png": a name holding "%" followed by two hexadecimal digits (such as "%20") is read as an escaped character, so a reference cannot name it.',
+    ]);
+    expect(await bookOnDisk()).toBe('= Book\n\nimage::shot.png[]\n');
+  });
+
+  it('rewrites a reference that was escaped by an earlier rename', async () => {
+    await writeBook('= Book\n\ninclude::intro %5Bdraft].adoc[]\n');
+
+    const result = await rewriteReferencesForPathChanges(
+      { fileNodeRepo, fileStore },
+      projectId,
+      new Map([['intro [draft].adoc', 'intro {final}.adoc']]),
+    );
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await bookOnDisk()).toBe('= Book\n\ninclude::intro %7Bfinal}.adoc[]\n');
+  });
+
+  it('rewrites a target that spells a bracket with a built-in attribute, and keeps a real template', async () => {
+    await writeBook('= Book\n\ninclude::notes{startsb}1{endsb}.adoc[]\n\ninclude::{chapter}.adoc[]\n');
+
+    const result = await rewriteReferencesForPathChanges(
+      { fileNodeRepo, fileStore },
+      projectId,
+      new Map([['notes[1].adoc', 'notes[2].adoc']]),
+    );
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await bookOnDisk()).toBe('= Book\n\ninclude::notes%5B2].adoc[]\n\ninclude::{chapter}.adoc[]\n');
+  });
+
+  it('warns when the live document matched no occurrence, rather than counting a rewrite', async () => {
+    await writeBook('= Book\n\ninclude::intro.adoc[]\n');
+    const documentRepo = new InMemoryDocumentRepository();
+    const yjsStateId = YjsStateId.create('11111111-e29b-41d4-a716-446655440111');
+    await documentRepo.save(
+      new Document(
+        DocumentId.create('22222222-e29b-41d4-a716-446655440222'),
+        bookId,
+        ContentId.create('33333333-e29b-41d4-a716-446655440333'),
+        yjsStateId,
+        MimeType.create('text/asciidoc'),
+      ),
+    );
+    const editor = new FakeCollaborativeContentEditor();
+    editor.result = { success: true, value: 0 };
+
+    const result = await rewriteReferencesForPathChanges(
+      { fileNodeRepo, fileStore, documentRepo, collaborativeContentEditor: editor },
+      projectId,
+      new Map([['intro.adoc', 'introduction.adoc']]),
+    );
+
+    expect(result.rewrittenFiles).toBe(0);
+    expect(result.warnings).toEqual([
+      'No references rewritten in book.adoc: the live document diverged from the scan',
+    ]);
+  });
+});
+
+describe('clearMainFileIfMatches', () => {
+  const projectId = ProjectId.create('770e8400-e29b-41d4-a716-446655440003');
+  const rootId = FileNodeId.create('880e8400-e29b-41d4-a716-446655440004');
+  const mainId = FileNodeId.create('aa0e8400-e29b-41d4-a716-446655440006');
+
+  let projectRepo: InMemoryProjectRepository;
+  let project: Project;
+
+  beforeEach(async () => {
+    projectRepo = new InMemoryProjectRepository();
+    project = new Project(projectId, ProjectName.create('Book'), null, [], rootId);
+    await projectRepo.save(project);
+  });
+
+  it('clears the configuration when the predicate matches the current main file', async () => {
+    project.setMainFile(mainId);
+    await projectRepo.save(project);
+
+    const cleared = await clearMainFileIfMatches(projectRepo, projectId, (id) => id.value === mainId.value);
+
+    expect(cleared).toBe(true);
+    expect((await projectRepo.findById(projectId))!.mainFileNodeId).toBeNull();
+  });
+
+  it('leaves the configuration alone when the predicate does not match', async () => {
+    project.setMainFile(mainId);
+    await projectRepo.save(project);
+
+    const cleared = await clearMainFileIfMatches(projectRepo, projectId, () => false);
+
+    expect(cleared).toBe(false);
+    expect((await projectRepo.findById(projectId))!.mainFileNodeId!.value).toBe(mainId.value);
+  });
+
+  it('does nothing when no main file is configured', async () => {
+    const cleared = await clearMainFileIfMatches(projectRepo, projectId, () => true);
+
+    expect(cleared).toBe(false);
+  });
+
+  it('does nothing when the project no longer exists', async () => {
+    const missing = ProjectId.create('770e8400-e29b-41d4-a716-446655440099');
+
+    const cleared = await clearMainFileIfMatches(projectRepo, missing, () => true);
+
+    expect(cleared).toBe(false);
+  });
+});
+
+describe('rewriteReferencesForPathChanges — image targets resolve from the project root and imagesdir', () => {
+  const projectId = ProjectId.create('770e8400-e29b-41d4-a716-446655440003');
+  const rootId = FileNodeId.create('880e8400-e29b-41d4-a716-446655440004');
+  const mainId = FileNodeId.create('aa0e8400-e29b-41d4-a716-446655440006');
+  const chapterId = FileNodeId.create('bb0e8400-e29b-41d4-a716-446655440007');
+  const mainPath = FilePath.create('/main.adoc');
+  const chapterPath = FilePath.create('/docs/parts/chapter.adoc');
+  const actor = UserId.create('990e8400-e29b-41d4-a716-446655440005');
+
+  let fileNodeRepo: InMemoryFileNodeRepository;
+  let fileStore: InMemoryProjectFileStore;
+  let projectRepo: InMemoryProjectRepository;
+  let renderConfigRepo: InMemoryProjectRenderConfigRepository;
+  let project: Project;
+
+  async function write(path: FilePath, content: string): Promise<void> {
+    await fileStore.write(projectId, path, Buffer.from(content));
+  }
+
+  async function read(path: FilePath): Promise<string> {
+    return (await fileStore.read(projectId, path))!.toString('utf8');
+  }
+
+  async function useMainFile(): Promise<void> {
+    project.setMainFile(mainId);
+    await projectRepo.save(project);
+  }
+
+  async function setProjectImagesdir(imagesdir: string): Promise<void> {
+    await renderConfigRepo.save(new ProjectRenderConfig(
+      ProjectRenderConfigId.create('22222222-2222-4222-8222-222222222222'), projectId, { imagesdir },
+    ));
+  }
+
+  function rewrite(changes: Array<[string, string]>) {
+    return rewriteReferencesForPathChanges({ fileNodeRepo, fileStore, projectRepo, renderConfigRepo }, projectId, new Map(changes));
+  }
+
+  beforeEach(async () => {
+    fileNodeRepo = new InMemoryFileNodeRepository();
+    fileStore = new InMemoryProjectFileStore();
+    projectRepo = new InMemoryProjectRepository();
+    renderConfigRepo = new InMemoryProjectRenderConfigRepository();
+    project = new Project(projectId, ProjectName.create('Book'), null, [], rootId);
+    await projectRepo.save(project);
+    await fileNodeRepo.save(new FileNode(rootId, projectId, null, 'Root', FileNodeType.create('folder'), FilePath.create('/')));
+    await fileNodeRepo.save(new FileNode(mainId, projectId, rootId, 'main.adoc', FileNodeType.create('file'), mainPath));
+    await fileNodeRepo.save(new FileNode(chapterId, projectId, rootId, 'chapter.adoc', FileNodeType.create('file'), chapterPath));
+    await fileStore.createDirectory(projectId, FilePath.create('/docs'));
+    await fileStore.createDirectory(projectId, FilePath.create('/docs/parts'));
+  });
+
+  it('rewrites an image in an included file against the imagesdir the main file set above the include', async () => {
+    await useMainFile();
+    await write(mainPath, '= Main\n:imagesdir: images\n\ninclude::docs/parts/chapter.adoc[]\n');
+    await write(chapterPath, '== Chapter\n\nimage::pic.png[]\n');
+
+    const result = await rewrite([['images/pic.png', 'images/photo.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(chapterPath)).toBe('== Chapter\n\nimage::photo.png[]\n');
+  });
+
+  it('leaves an image alone when the renamed file only sits beside the referencing file', async () => {
+    await useMainFile();
+    await write(mainPath, '= Main\n:imagesdir: images\n\ninclude::docs/parts/chapter.adoc[]\n');
+    await write(chapterPath, '== Chapter\n\nimage::pic.png[]\n');
+
+    const result = await rewrite([['docs/parts/pic.png', 'docs/parts/photo.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 0, warnings: [] });
+    expect(await read(chapterPath)).toBe('== Chapter\n\nimage::pic.png[]\n');
+  });
+
+  it('writes an image target relative to imagesdir, climbing out of it when the image moves elsewhere', async () => {
+    await write(mainPath, '= Main\n:imagesdir: images\n\nimage::pic.png[]\n');
+
+    const result = await rewrite([['images/pic.png', 'art/pic.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toBe('= Main\n:imagesdir: images\n\nimage::../art/pic.png[]\n');
+  });
+
+  it('applies an imagesdir changed halfway through a file only to the images below the change', async () => {
+    await write(mainPath, '= Main\n:imagesdir: images\n\nimage::pic.png[]\n\n:imagesdir: other\n\nimage::pic.png[]\n');
+
+    const result = await rewrite([['other/pic.png', 'other/photo.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toBe('= Main\n:imagesdir: images\n\nimage::pic.png[]\n\n:imagesdir: other\n\nimage::photo.png[]\n');
+  });
+
+  it('uses the project imagesdir for a document that sets none, and a document imagesdir over it', async () => {
+    await setProjectImagesdir('assets');
+    await write(chapterPath, '== Chapter\n\nimage::logo.png[]\n');
+    await write(mainPath, '= Main\n:imagesdir: images\n\nimage::logo.png[]\n');
+
+    const result = await rewrite([['assets/logo.png', 'assets/brand.png'], ['images/logo.png', 'images/mark.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 2, warnings: [] });
+    expect(await read(chapterPath)).toBe('== Chapter\n\nimage::brand.png[]\n');
+    expect(await read(mainPath)).toBe('= Main\n:imagesdir: images\n\nimage::mark.png[]\n');
+  });
+
+  it('takes an imagesdir the main file unsets above the include as unsetting the project imagesdir too', async () => {
+    // Asciidoctor.js 4.0.8 with the render option `imagesdir=assets@`: main.adoc `:imagesdir!:` then
+    // the include renders the chapter's `image::logo.png[]` as `src="logo.png"`, from the project root.
+    await setProjectImagesdir('assets');
+    await useMainFile();
+    await write(mainPath, '= Main\n:imagesdir!:\n\ninclude::docs/parts/chapter.adoc[]\n');
+    await write(chapterPath, '== Chapter\n\nimage::logo.png[]\n');
+
+    const moved = await rewrite([['logo.png', 'brand.png']]);
+
+    expect(moved).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(chapterPath)).toBe('== Chapter\n\nimage::brand.png[]\n');
+  });
+
+  it('moves an image through the use case with the main file and the project imagesdir in reach', async () => {
+    const memberRepo = new InMemoryProjectMemberRepository();
+    await memberRepo.addMember(new ProjectMember(projectId, actor, Role.create('editor')));
+    const imagesId = FileNodeId.create('cc0e8400-e29b-41d4-a716-446655440009');
+    const artId = FileNodeId.create('dd0e8400-e29b-41d4-a716-44665544000a');
+    const picId = FileNodeId.create('ee0e8400-e29b-41d4-a716-44665544000b');
+    await fileNodeRepo.save(new FileNode(imagesId, projectId, rootId, 'images', FileNodeType.create('folder'), FilePath.create('/images')));
+    await fileNodeRepo.save(new FileNode(artId, projectId, rootId, 'art', FileNodeType.create('folder'), FilePath.create('/art')));
+    await fileNodeRepo.save(new FileNode(picId, projectId, imagesId, 'pic.png', FileNodeType.create('file'), FilePath.create('/images/pic.png')));
+    await fileStore.createDirectory(projectId, FilePath.create('/images'));
+    await fileStore.createDirectory(projectId, FilePath.create('/art'));
+    await write(FilePath.create('/images/pic.png'), 'png');
+    await useMainFile();
+    await write(mainPath, '= Main\n:imagesdir: images\n\ninclude::docs/parts/chapter.adoc[]\n');
+    await write(chapterPath, '== Chapter\n\nimage::pic.png[]\n');
+    const useCase = new MoveFileUseCase(
+      memberRepo, fileNodeRepo, fileStore, new InMemoryAuditLogRepository(), undefined, undefined, undefined, undefined,
+      projectRepo, renderConfigRepo,
+    );
+
+    const result = await useCase.execute(actor, projectId, picId, artId);
+
+    expect(result.success).toBe(true);
+    expect(await read(chapterPath)).toBe('== Chapter\n\nimage::../art/pic.png[]\n');
+  });
+
+  it('renames an image through the use case with the project imagesdir in reach', async () => {
+    const memberRepo = new InMemoryProjectMemberRepository();
+    await memberRepo.addMember(new ProjectMember(projectId, actor, Role.create('editor')));
+    const assetsId = FileNodeId.create('cc0e8400-e29b-41d4-a716-446655440009');
+    const logoId = FileNodeId.create('ee0e8400-e29b-41d4-a716-44665544000b');
+    await fileNodeRepo.save(new FileNode(assetsId, projectId, rootId, 'assets', FileNodeType.create('folder'), FilePath.create('/assets')));
+    await fileNodeRepo.save(new FileNode(logoId, projectId, assetsId, 'logo.png', FileNodeType.create('file'), FilePath.create('/assets/logo.png')));
+    await fileStore.createDirectory(projectId, FilePath.create('/assets'));
+    await write(FilePath.create('/assets/logo.png'), 'png');
+    await setProjectImagesdir('assets');
+    await write(chapterPath, '== Chapter\n\nimage::logo.png[]\n');
+    const useCase = new RenameFileUseCase(
+      memberRepo, fileNodeRepo, new InMemoryAuditLogRepository(), fileStore, undefined, projectRepo,
+      undefined, undefined, undefined, renderConfigRepo,
+    );
+
+    const result = await useCase.execute(actor, logoId, 'brand.png', projectId);
+
+    expect(result.success).toBe(true);
+    expect(await read(chapterPath)).toBe('== Chapter\n\nimage::brand.png[]\n');
   });
 });

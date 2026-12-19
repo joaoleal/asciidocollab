@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { fileTreePatchRoutes } from '../../src/routes/projects/file-tree-patch';
 import { FileConflictError } from '@asciidocollab/domain';
 import { decorateApp } from '../helpers/decorate-app';
+import { announcingNothing } from '../helpers/git-activity';
 
 jest.mock('../../src/plugins/require-auth', () => ({
   requireAuth: jest.fn((_request: unknown, _rep: unknown, done: () => void) => done()),
@@ -55,8 +56,17 @@ function buildRenameServer(options: {
   memberResult?: unknown;
   /** If set, findById always returns this value. Otherwise returns mockFileNode. */
   findByIdOverride?: unknown;
+  activeGitOperation?: { kind: string } | null;
+  /** The text of a `book.adoc` beside the renamed file, whose references the rename rewrites. */
+  referencingBook?: string;
 } = {}) {
   const app = Fastify();
+  const book = {
+    ...mockFileNode,
+    id: { value: '550e8400-e29b-41d4-a716-446655440005' },
+    name: 'book.adoc',
+    path: { value: '/book.adoc' },
+  };
 
   decorateApp(app, 'repos', {
     projectMember: {
@@ -69,18 +79,26 @@ function buildRenameServer(options: {
         options.findByIdOverride === undefined ? mockFileNode : options.findByIdOverride,
       ),
       findByParentId: jest.fn().mockResolvedValue([]),
-      findByProjectId: jest.fn().mockResolvedValue([]),
+      findByProjectId: jest.fn().mockResolvedValue(options.referencingBook === undefined ? [] : [book]),
       save: jest.fn().mockResolvedValue(undefined),
     },
     project: { findById: jest.fn().mockResolvedValue(null), save: jest.fn().mockResolvedValue(undefined) },
     auditLog: {
       save: jest.fn().mockResolvedValue(undefined),
     },
+    contentWrites: { during: announcingNothing },
+    gitOperation: {
+      findActiveOperation: jest.fn().mockResolvedValue(
+        options.activeGitOperation === undefined ? null : options.activeGitOperation,
+      ),
+    },
   });
 
   decorateApp(app, 'stores', {
     fileStore: {
-      read: jest.fn().mockResolvedValue(null),
+      read: jest.fn().mockResolvedValue(
+        options.referencingBook === undefined ? null : Buffer.from(options.referencingBook),
+      ),
       write: jest.fn().mockResolvedValue(undefined),
       move: jest.fn().mockResolvedValue({ success: true }),
       createExclusive: jest.fn().mockResolvedValue({ success: true }),
@@ -108,6 +126,7 @@ function buildMoveServer(options: {
   /** If set, the post-move findById (for event) returns this. */
   postMoveNode?: unknown;
   fileStoreMove?: { success: boolean; error?: Error };
+  activeGitOperation?: { kind: string } | null;
 } = {}) {
   const app = Fastify();
 
@@ -143,6 +162,12 @@ function buildMoveServer(options: {
     auditLog: {
       save: jest.fn().mockResolvedValue(undefined),
     },
+    contentWrites: { during: announcingNothing },
+    gitOperation: {
+      findActiveOperation: jest.fn().mockResolvedValue(
+        options.activeGitOperation === undefined ? null : options.activeGitOperation,
+      ),
+    },
   });
 
   decorateApp(app, 'stores', {
@@ -175,6 +200,7 @@ function buildRenameMoveServer(options: {
   renameFileStoreMove?: { success: boolean; error?: Error };
   moveFileStoreMove?: { success: boolean; error?: Error };
   postOpNode?: unknown;
+  activeGitOperation?: { kind: string } | null;
 } = {}) {
   const app = Fastify();
 
@@ -206,6 +232,12 @@ function buildRenameMoveServer(options: {
     project: { findById: jest.fn().mockResolvedValue(null), save: jest.fn().mockResolvedValue(undefined) },
     auditLog: {
       save: jest.fn().mockResolvedValue(undefined),
+    },
+    contentWrites: { during: announcingNothing },
+    gitOperation: {
+      findActiveOperation: jest.fn().mockResolvedValue(
+        options.activeGitOperation === undefined ? null : options.activeGitOperation,
+      ),
     },
   });
 
@@ -247,6 +279,31 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
       expect(response.statusCode).toBe(204);
     });
 
+    test('answers 200 with why a reference to the old name was left as it was', async () => {
+      const app = buildRenameServer({ referencingBook: '= Book\n\ninclude::doc.adoc[]\n' });
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name: 'doc%20final.adoc' },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({
+        data: { referenceWarnings: [expect.stringMatching(/^book\.adoc still refers to "doc\.adoc": .*%20/)] },
+      });
+    });
+
+    test('answers 204 when every reference to the old name was rewritten', async () => {
+      const app = buildRenameServer({ referencingBook: '= Book\n\ninclude::doc.adoc[]\n' });
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name: 'doc [final].adoc' },
+      });
+      expect(response.statusCode).toBe(204);
+    });
+
     test('emits a renamed event via fileTreeEventBus', async () => {
       const app = buildRenameServer();
       await app.inject({
@@ -260,6 +317,36 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
         PROJECT_ID,
         expect.objectContaining({ type: 'renamed', name: 'renamed.adoc' }),
       );
+    });
+
+    test('renames to a name in any script, with spaces, brackets, @, % and #', async () => {
+      const app = buildRenameServer();
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name: 'Übersicht (1) [v2] @2x 50% #3.adoc' },
+      });
+      expect(response.statusCode).toBe(204);
+    });
+
+    test.each([
+      ['a control character', 'a\u0007b.adoc'],
+      ['a text-direction override', 'cod\u202Eexe.adoc'],
+      ['a backslash', String.raw`a\b.adoc`],
+      ['a Windows device name', 'CON.adoc'],
+    ])('answers 400 with the reason, not 500, for a name holding %s', async (_label, name) => {
+      const app = buildRenameServer();
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name },
+      });
+      expect(response.statusCode).toBe(400);
+      const body = JSON.parse(response.body);
+      expect(body.error.code).toBe('UNSUPPORTED_NAME');
+      expect(body.error.message).toMatch(/^This name cannot be used: /);
     });
 
     test('returns 403 when actor is not a project member', async () => {
@@ -307,6 +394,43 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
       expect(body.error.code).toBe('CONFLICT');
     });
 
+    test('rejects renaming a file to .git without touching the file store', async () => {
+      const app = buildRenameServer();
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name: '.git' },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(JSON.parse(response.body).error.code).toBe('RESERVED_PATH');
+      const stores = (app as unknown as { stores: { fileStore: { move: jest.Mock } } }).stores;
+      expect(stores.fileStore.move).not.toHaveBeenCalled();
+    });
+
+    test('rejects renaming a file to .collab without touching the file store', async () => {
+      const app = buildRenameServer();
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name: '.collab' },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(JSON.parse(response.body).error.code).toBe('RESERVED_PATH');
+    });
+
+    test('still allows renaming a file to the ordinary dotfile .gitignore', async () => {
+      const app = buildRenameServer();
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name: '.gitignore' },
+      });
+      expect(response.statusCode).toBe(204);
+    });
+
     test('does not emit event when post-rename findById returns null', async () => {
       const app = buildRenameServer();
       const repos = (app as unknown as { repos: { fileNode: { findById: jest.Mock } } }).repos;
@@ -323,6 +447,43 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
       expect(response.statusCode).toBe(204);
       const bus = (app as unknown as { fileTreeEventBus: { emit: jest.Mock } }).fileTreeEventBus;
       expect(bus.emit).not.toHaveBeenCalled();
+    });
+
+    test('returns 409 git_operation_in_progress while a content-changing operation (PULL) is active', async () => {
+      const app = buildRenameServer({ activeGitOperation: { kind: 'PULL' } });
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name: 'renamed.adoc' },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(JSON.parse(response.body).error.code).toBe('git_operation_in_progress');
+      const stores = (app as unknown as { stores: { fileStore: { move: jest.Mock } } }).stores;
+      expect(stores.fileStore.move).not.toHaveBeenCalled();
+    });
+
+    test('does not block rename when the active operation is not content-changing (e.g. FETCH)', async () => {
+      const app = buildRenameServer({ activeGitOperation: { kind: 'FETCH' } });
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name: 'renamed.adoc' },
+      });
+      expect(response.statusCode).toBe(204);
+    });
+
+    test('returns 403 (not 409) for a non-member while a content-changing operation (PULL) is active', async () => {
+      const app = buildRenameServer({ memberResult: null, activeGitOperation: { kind: 'PULL' } });
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name: 'renamed.adoc' },
+      });
+      expect(response.statusCode).toBe(403);
+      expect(JSON.parse(response.body).error.code).toBe('FORBIDDEN');
     });
   });
 
@@ -406,6 +567,18 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
       const bus = (app as unknown as { fileTreeEventBus: { emit: jest.Mock } }).fileTreeEventBus;
       expect(bus.emit).not.toHaveBeenCalled();
     });
+
+    test('returns 409 git_operation_in_progress while a content-changing operation (IMPORT) is active', async () => {
+      const app = buildMoveServer({ activeGitOperation: { kind: 'IMPORT' } });
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { parentId: PARENT_ID },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(JSON.parse(response.body).error.code).toBe('git_operation_in_progress');
+    });
   });
 
   describe('rename+move combined (both name and parentId set)', () => {
@@ -478,6 +651,18 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
       expect(body.error.code).toBe('CONFLICT');
     });
 
+    test('rejects a combined rename+move that renames to .git', async () => {
+      const app = buildRenameMoveServer();
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name: '.git', parentId: PARENT_ID },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(JSON.parse(response.body).error.code).toBe('RESERVED_PATH');
+    });
+
     test('does not emit event when post-operation findById returns null', async () => {
       const app = buildRenameMoveServer({ postOpNode: null });
       const response = await app.inject({
@@ -489,6 +674,18 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
       expect(response.statusCode).toBe(204);
       const bus = (app as unknown as { fileTreeEventBus: { emit: jest.Mock } }).fileTreeEventBus;
       expect(bus.emit).not.toHaveBeenCalled();
+    });
+
+    test('returns 409 git_operation_in_progress while a content-changing operation (BRANCH_SWITCH) is active', async () => {
+      const app = buildRenameMoveServer({ activeGitOperation: { kind: 'BRANCH_SWITCH' } });
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name: 'newname.adoc', parentId: PARENT_ID },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(JSON.parse(response.body).error.code).toBe('git_operation_in_progress');
     });
   });
 

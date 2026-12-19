@@ -5,8 +5,13 @@ import {
   attributeEntryLineRanges,
   resolveAttributeReferences,
   resolveAttributeScope,
+  resolveAttributeScopesAt,
+  resolveRenderedAttributeScopesAt,
+  buildIncludeGraphWithInheritance,
   extractSymbols,
   definitionSymbols,
+  tracePersistedLevelOffset,
+  verbatimRanges,
 } from '../src/index';
 
 // Direct coverage for the public helpers the domain/editor callers use but the higher-level extraction
@@ -44,6 +49,49 @@ describe('applyLevelOffsetEntry', () => {
 
   test('a non-`:leveloffset:` line leaves the offset unchanged', () => {
     expect(applyLevelOffsetEntry('== Heading', 3, 0)).toBe(3);
+  });
+
+  test('a non-numeric value — relative-looking or absolute-looking — returns to the base', () => {
+    expect(applyLevelOffsetEntry(':leveloffset: +x', 3, 1)).toBe(1);
+    expect(applyLevelOffsetEntry(':leveloffset: two', 3, 1)).toBe(1);
+  });
+});
+
+/** The shared per-walk state a caller threads across sibling traces, fresh for one trace. */
+const walkState = () => ({
+  attributes: new Map<string, string>(),
+  stack: new Set<string>(),
+  budget: { expansions: 0 },
+});
+
+describe('tracePersistedLevelOffset', () => {
+  test('an attribute-form `:leveloffset:` inside the traced file persists into the result', () => {
+    const offset = tracePersistedLevelOffset({
+      fileId: 'child.adoc',
+      baseOffset: 1,
+      readContent: (id) => (id === 'child.adoc' ? ':leveloffset: +2\n== Section\n' : null),
+      resolveInclude: () => null,
+      ...walkState(),
+    });
+    expect(offset).toBe(3);
+  });
+
+  test('a nested include whose target does not resolve leaves the offset at the include point', () => {
+    const offset = tracePersistedLevelOffset({
+      fileId: 'child.adoc',
+      baseOffset: 2,
+      readContent: (id) => (id === 'child.adoc' ? 'include::missing.adoc[leveloffset=+5]\n' : null),
+      resolveInclude: () => null,
+      ...walkState(),
+    });
+    expect(offset).toBe(2);
+  });
+});
+
+describe('verbatimRanges', () => {
+  test('an unterminated block extends to the end of the document', () => {
+    const content = '----\ncode sample\n';
+    expect(verbatimRanges(content)).toEqual([{ from: 0, to: content.length }]);
   });
 });
 
@@ -175,5 +223,80 @@ describe('resolveAttributeScope with missing content', () => {
     const scope = resolveAttributeScope({ rootFileId: null, fileId: 'x', readContent: noContent, resolveInclude: noInclude });
     expect(scope.origin).toBe('standalone');
     expect(scope.values.size).toBe(0);
+  });
+});
+
+describe('resolveAttributeScopesAt', () => {
+  const content = ':imagesdir: images\n\nimage::a.png[]\n\n:imagesdir: other\n\nimage::b.png[]\n';
+  const first = content.indexOf('image::a.png');
+  const second = content.indexOf('image::b.png');
+
+  test('gives each position the value defined above it, in the order the positions were asked', () => {
+    const [atSecond, atFirst] = resolveAttributeScopesAt(content, [second, first]);
+    expect(atFirst.get('imagesdir')).toBe('images');
+    expect(atSecond.get('imagesdir')).toBe('other');
+  });
+
+  test('starts from the seed, which a definition in the file replaces', () => {
+    const [atStart, atFirst] = resolveAttributeScopesAt(content, [0, first], new Map([['ImagesDir', 'project']]));
+    expect(atStart.get('imagesdir')).toBe('project');
+    expect(atFirst.get('imagesdir')).toBe('images');
+  });
+
+  test('ignores a definition inside a verbatim block and an unset removes the value', () => {
+    const text = '----\n:imagesdir: hidden\n----\n:imagesdir!:\nimage::a.png[]\n';
+    const [scope] = resolveAttributeScopesAt(text, [text.indexOf('image::')], new Map([['imagesdir', 'seeded']]));
+    expect(scope.has('imagesdir')).toBe(false);
+    const verbatimOnly = '----\n:imagesdir: hidden\n----\nx\n';
+    const [kept] = resolveAttributeScopesAt(verbatimOnly, [verbatimOnly.indexOf('x')], new Map([['imagesdir', 'seeded']]));
+    expect(kept.get('imagesdir')).toBe('seeded');
+  });
+});
+
+describe('resolveRenderedAttributeScopesAt', () => {
+  // Asciidoctor.js 4.0.8, render option `imagesdir=proj@`, main.adoc `:imagesdir: a`, include of
+  // ch.adoc, which holds `image::x.png[]`, `:imagesdir: c`, `image::y.png[]`: the sources are
+  // `a/x.png` then `c/y.png`; with no `:imagesdir:` in main.adoc they are `proj/x.png` then `c/y.png`.
+  const chapter = 'image::x.png[]\n\n:imagesdir: c\n\nimage::y.png[]\n';
+  const positions = [chapter.indexOf('image::x'), chapter.indexOf('image::y')];
+  const projectDefaults = new Map([['imagesdir', 'proj']]);
+
+  test('an includer above the include point replaces the project render option', () => {
+    const scopes = resolveRenderedAttributeScopesAt(chapter, positions, {
+      projectDefaults,
+      inherited: new Map([['imagesdir', 'a']]),
+    });
+    expect(scopes.map((scope) => scope.get('imagesdir'))).toEqual(['a', 'c']);
+  });
+
+  test('the project render option applies where nothing in the document sets the value', () => {
+    const scopes = resolveRenderedAttributeScopesAt(chapter, positions, { projectDefaults });
+    expect(scopes.map((scope) => scope.get('imagesdir'))).toEqual(['proj', 'c']);
+  });
+
+  test.each([
+    // Asciidoctor.js 4.0.8, render option `imagesdir=proj@`, main.adoc then include of ch.adoc holding
+    // `image::x.png[]`: the source is the one each case names.
+    [':imagesdir!:\n\ninclude::ch.adoc[]\n', undefined],
+    ['= T\n:imagesdir!:\n\ninclude::ch.adoc[]\n', undefined],
+    ['include::ch.adoc[]\n\n:imagesdir!:\n', 'proj'],
+    [':imagesdir!:\n:imagesdir: a\n\ninclude::ch.adoc[]\n', 'a'],
+  ])('an includer that holds %j leaves the included image under %s', (main, expected) => {
+    const files = new Map([['main.adoc', main], ['ch.adoc', 'image::x.png[]\n']]);
+    const graph = buildIncludeGraphWithInheritance('main.adoc', (id) => files.get(id) ?? null, (_from, target) => (files.has(target) ? target : null));
+    const [scope] = resolveRenderedAttributeScopesAt('image::x.png[]\n', [0], {
+      projectDefaults,
+      inherited: graph.inheritedAttributes.get('ch.adoc'),
+      inheritedUnsets: graph.inheritedUnsets.get('ch.adoc'),
+    });
+    expect(scope.get('imagesdir')).toBe(expected);
+  });
+
+  test('names are matched without regard to case', () => {
+    const [scope] = resolveRenderedAttributeScopesAt('image::x.png[]\n', [0], {
+      projectDefaults: new Map([['ImagesDir', 'proj']]),
+      inherited: new Map([['IMAGESDIR', 'a']]),
+    });
+    expect([...scope]).toEqual([['imagesdir', 'a']]);
   });
 });

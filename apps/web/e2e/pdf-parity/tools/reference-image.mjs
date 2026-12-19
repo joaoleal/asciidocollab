@@ -6,7 +6,7 @@
  *
  *   - `generate-reference.mjs`     — renders `source/` for most fixtures
  *   - `tools/build-references.mjs` — renders `reference-src/` and `reference-build/` fixtures
- *   - `emit-reference-inputs.spec.ts` — emits and renders the math + diagrams reference builds
+ *   - `emit-reference-inputs.tool.ts` — emits and renders the math + diagrams reference builds
  *
  * The latter two asked for `adc-pdf-ref:latest`, which is a moving tag over an image nothing rebuilds:
  * whatever a developer happened to have built, whenever they built it. That is the same drift the

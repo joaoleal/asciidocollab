@@ -7,9 +7,8 @@ import { defineConfig, devices } from '@playwright/test';
  * produced PDF against the committed reference build. It is a separate config precisely so it never
  * depends on the `setup` project or a live web server; from the web package it is run directly with
  * `pnpm exec playwright test --config playwright.pdf-parity.config.ts`.
- * The suite self-gates on the wasm engine: it skips cleanly when the engine has not been built. It does
- * NOT extend that leniency to a missing reference PDF — a reference the repository is committed to and
- * that has gone missing fails the suite, since a skip there is a comparison silently deleted.
+ * The suite needs the built wasm engine and poppler, and fails without them. A reference PDF that has
+ * gone missing fails it too, since it would be a comparison silently deleted.
  */
 export default defineConfig({
   testDir: './e2e/pdf-parity',
@@ -20,8 +19,7 @@ export default defineConfig({
   // 153 of them run twice, under a 45s budget against a stack they never use, until it was found by
   // review. Directory-scoped selection cannot drift as the directory grows.
   //
-  // What lives here: the comparison suite; the hard-gated reference-input emitter (self-skips unless
-  // PARITY_EMIT=1); the internal-link spec, which checks a harness measurement against the committed
+  // What lives here: the comparison suite; the internal-link spec, which checks a harness measurement against the committed
   // reference PDFs and needs neither the engine nor a browser; and the Print preview's fidelity oracle,
   // which is stack-free by construction — it converts the fixture with Asciidoctor in Node and dresses
   // the result in the shipped stylesheet on a blank page, so what it measures is the styling under test
@@ -34,6 +32,8 @@ export default defineConfig({
   // 70 MiB VMs at once.
   workers: 1,
   fullyParallel: false,
+  // No retries here; with `--retries`, a test that passes only on a retry still fails the run.
+  failOnFlakyTests: true,
   // Whole-RUN ceiling. The per-test `timeout` above bounds a test that hangs; it does not bound a RUN
   // that stops making progress — a wedged worker between tests, a wasm VM that never returns, a suite
   // that stalls after the engine boot. In that state the run sits until the job's `timeout-minutes`

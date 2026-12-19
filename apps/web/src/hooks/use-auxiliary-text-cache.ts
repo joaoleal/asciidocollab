@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getDocumentContent } from '@/lib/api/file-content';
+import { useProjectFileChanges } from '@/hooks/use-project-file-changes';
 import { fetchProjectFileTree } from '@/lib/api/file-tree';
 import { buildFilePathIndex } from '@/lib/codemirror/file-path-index';
 import {
@@ -49,7 +50,18 @@ export function useProjectAuxiliaryTextCache(
     setAuxiliaryVersion((version) => version + 1);
   }, [projectId]);
 
-  // Re-read the tree and refill on every content-changed frame. The frames are unfiltered on purpose:
+  // A pull or a branch switch announces no file by name and sends no `content-changed` frame for a theme
+  // nobody has open, so the held files are read again after a change to the tree as well.
+  const [treeRevision, setTreeRevision] = useState(0);
+  useProjectFileChanges(projectId, {
+    onFileChanged: () => setTreeRevision((revision) => revision + 1),
+    onAllFilesChanged: () => {
+      cache.current.invalidateAll();
+      setTreeRevision((revision) => revision + 1);
+    },
+  });
+
+  // Re-read the tree and refill on every content-changed frame and every change to the tree. The frames are unfiltered on purpose:
   // the symbol index filters its own by include-reachability, and a theme is never reachable, so a
   // collaborator's theme edit would be invisible to any filtered subscription.
   useEffect(() => {
@@ -78,7 +90,7 @@ export function useProjectAuxiliaryTextCache(
     return () => {
       active = false;
     };
-  }, [projectId, contentChangedNonce, changedFileNodeId]);
+  }, [projectId, contentChangedNonce, changedFileNodeId, treeRevision]);
 
   const getAuxiliaryFiles = useCallback(() => cache.current.getFiles(), []);
 

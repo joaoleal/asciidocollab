@@ -23,8 +23,7 @@ const OPEN_REG_TOGGLE_SPEC = '**/open-registration-toggle.spec.ts';
 
 // Run under their own stack-free configs (playwright.pdf-parity.config.ts,
 // playwright.render-equivalence.config.ts): they drive the wasm engine / render worker + shims
-// directly and must not depend on the `setup` project or a live web server. pdf-parity additionally
-// holds the PARITY_EMIT-gated reference emitter, a dev tool rather than a check.
+// directly and must not depend on the `setup` project or a live web server.
 //
 // The 45 s budget here was not merely generous-in-the-wrong-place. render-equivalence's
 // web-format-reference.spec.ts BUILDS A DOCKER IMAGE in `beforeAll`, and a `beforeAll` is bounded by
@@ -67,10 +66,12 @@ const PDF_ENGINE_SPECS = [
 const PREFERENCE_SPECS = [
   '**/project-preview.spec.ts',
   '**/print-preview.spec.ts',
+  '**/print-preview-scrollbar.spec.ts',
   '**/print-preview-theme.spec.ts',
   '**/preview-no-horizontal-overflow.spec.ts',
   '**/preview-morph-preservation.spec.ts',
   '**/editor-line-wrap.spec.ts',
+  '**/git-gitignore.spec.ts',
 ];
 
 // The preview TIMING specs, for the same reason and in their own project below: they measure how
@@ -104,7 +105,10 @@ export default defineConfig({
   // was still running and leaves the HTML report for the workflow to upload; the runner killing the
   // job produces neither. The gap between the two is what keeps that diagnostic.
   globalTimeout: 45 * 60 * 1000,
+  // A retry is there for its trace, not to turn a failure green: a test that passes only on a retry fails
+  // the run. Letting it pass once nearly hid a real sign-out bug.
   retries: process.env.CI ? 2 : 0,
+  failOnFlakyTests: true,
   // Cap concurrency for the isolated stack: every collab-backed test opens Yjs sync session(s) against
   // a SINGLE test collaboration server, and collab pair-tests use two browser contexts each. The
   // Playwright default (one worker per CPU core) over-subscribes that server on a many-core machine, so
@@ -250,7 +254,7 @@ export default defineConfig({
       //
       // Retries were also worth more when this ran inside `chromium`, where a failure was as likely to
       // be a contended box as a real regression. Serialized, that reason is gone; one retry still
-      // absorbs a genuine one-off without paying for a third pass over a test that is failing for real.
+      // records a trace without paying for a third pass over a test that is failing for real.
       retries: process.env.CI ? 1 : 0,
       // Last in the chain under CI: `chromium-pdf` already runs after `chromium`, so depending on it
       // leaves nothing else in flight by the time these start.

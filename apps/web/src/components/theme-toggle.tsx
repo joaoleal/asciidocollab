@@ -3,11 +3,9 @@
 import { useEffect, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { useTheme, type Theme } from '@/hooks/use-theme';
-import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utilities';
+import { IconButton } from '@/components/ui/button';
 
 interface ThemeToggleProperties {
-  className?: string;
   /**
    * The stored theme preference from the server-loaded profile. Passing it lets
    * `useTheme` seed its state without a redundant `/auth/me` round-trip.
@@ -20,7 +18,7 @@ interface ThemeToggleProperties {
  * dark. Reuses the shared `useTheme` hook so it stays in sync with the settings
  * page; it does not own any theme state of its own.
  */
-export function ThemeToggle({ className, initialTheme }: ThemeToggleProperties) {
+export function ThemeToggle({ initialTheme }: ThemeToggleProperties) {
   const { resolvedTheme, setTheme } = useTheme(initialTheme);
   // The resolved theme depends on matchMedia / the persisted preference, neither
   // of which is known during SSR — so the server always renders the light-mode
@@ -32,16 +30,11 @@ export function ThemeToggle({ className, initialTheme }: ThemeToggleProperties) 
   const label = isDark ? 'Switch to light theme' : 'Switch to dark theme';
 
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      aria-label={label}
-      title={label}
-      className={cn('h-8 w-8', className)}
+    <IconButton
+      size="toolbar"
+      label={label}
+      icon={isDark ? <Sun /> : <Moon />}
       onClick={() => setTheme(isDark ? 'light' : 'dark')}
-    >
-      {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-    </Button>
+    />
   );
 }

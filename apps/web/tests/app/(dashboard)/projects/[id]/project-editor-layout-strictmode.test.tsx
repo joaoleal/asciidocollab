@@ -1,4 +1,4 @@
-import React, { StrictMode } from 'react';
+import { StrictMode } from 'react';
 import { render, screen } from '@testing-library/react';
 import { ProjectEditorLayout } from '@/app/(dashboard)/dashboard/projects/[id]/project-editor-layout';
 
@@ -30,6 +30,12 @@ jest.mock('@/hooks/use-html-export', () => ({
 }));
 jest.mock('@/hooks/use-project-render-config', () => ({
   useProjectRenderConfig: () => ({ config: {}, loading: false, saving: false, error: null, save: jest.fn() }),
+}));
+
+// The connection status bar isn't under test here; this suite's fetch always resolves with
+// content-fetch shapes, not a valid GitStatusDto, so stub the hook to stay not-connected.
+jest.mock('@/hooks/use-git-status', () => ({
+  useGitStatus: () => ({ status: null, connected: false, loading: false, error: null, refetch: jest.fn() }),
 }));
 
 // Stub the live PDF preview hook AND its panel: both pull in the PDF worker/pdf.js, whose

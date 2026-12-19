@@ -1,7 +1,7 @@
-import * as Select from '@radix-ui/react-select';
-import { ALargeSmall, Palette, WrapText, Map as MapIcon } from 'lucide-react';
+import { IconButton } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
+import { ALargeSmall, Minus, Palette, Plus, WrapText, Map as MapIcon, UserRoundSearch } from 'lucide-react';
 import type { EditorThemeValue } from '@/hooks/use-editor-preferences';
-import { isEditorThemeValue } from '@/hooks/use-editor-preferences';
 import { FONT_SIZE_MIN, FONT_SIZE_MAX } from '@/lib/editor-config';
 
 interface EditorSettingsPanelProperties {
@@ -9,10 +9,12 @@ interface EditorSettingsPanelProperties {
   theme: EditorThemeValue;
   softWrap?: boolean;
   minimapEnabled?: boolean;
+  blameEnabled?: boolean;
   setFontSize: (size: number) => void;
   setTheme: (theme: EditorThemeValue) => void;
   setSoftWrap?: (enabled: boolean) => void;
   setMinimapEnabled?: (enabled: boolean) => void;
+  setBlameEnabled?: (enabled: boolean) => void;
 }
 
 const THEME_OPTIONS: { value: EditorThemeValue; label: string }[] = [
@@ -33,10 +35,12 @@ export function EditorSettingsPanel({
   theme,
   softWrap = true,
   minimapEnabled = false,
+  blameEnabled = false,
   setFontSize,
   setTheme,
   setSoftWrap,
   setMinimapEnabled,
+  setBlameEnabled,
 }: EditorSettingsPanelProperties) {
   return (
     <div className="flex flex-col gap-2 p-2.5">
@@ -45,15 +49,14 @@ export function EditorSettingsPanel({
           <title>Font size</title>
         </ALargeSmall>
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            aria-label="Decrease font size"
-            className="h-6 w-6 rounded border flex items-center justify-center hover:bg-muted"
+          <IconButton
+            size="compact"
+            variant="outline"
+            label="Decrease font size"
+            icon={<Minus />}
             onClick={() => setFontSize(Math.max(FONT_SIZE_MIN, fontSize - 1))}
-            disabled={fontSize <= FONT_SIZE_MIN}
-          >
-            -
-          </button>
+            disabledReason={fontSize <= FONT_SIZE_MIN && 'Already the smallest size'}
+          />
           <input
             type="number"
             value={fontSize}
@@ -66,15 +69,14 @@ export function EditorSettingsPanel({
               if (value >= FONT_SIZE_MIN && value <= FONT_SIZE_MAX) setFontSize(value);
             }}
           />
-          <button
-            type="button"
-            aria-label="Increase font size"
-            className="h-6 w-6 rounded border flex items-center justify-center hover:bg-muted"
+          <IconButton
+            size="compact"
+            variant="outline"
+            label="Increase font size"
+            icon={<Plus />}
             onClick={() => setFontSize(Math.min(FONT_SIZE_MAX, fontSize + 1))}
-            disabled={fontSize >= FONT_SIZE_MAX}
-          >
-            +
-          </button>
+            disabledReason={fontSize >= FONT_SIZE_MAX && 'Already the largest size'}
+          />
         </div>
       </div>
 
@@ -82,36 +84,10 @@ export function EditorSettingsPanel({
         <Palette className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true">
           <title>Theme</title>
         </Palette>
-        <Select.Root
-          value={theme}
-          onValueChange={(value) => {
-            if (isEditorThemeValue(value)) setTheme(value);
-          }}
-        >
-          <Select.Trigger aria-label="Theme" className="flex h-7 w-40 items-center justify-between rounded border px-2 text-sm">
-            <Select.Value />
-            <Select.Icon>▾</Select.Icon>
-          </Select.Trigger>
-          <Select.Portal>
-            <Select.Content className="rounded border bg-popover shadow-md z-50">
-              <Select.Viewport>
-                {THEME_OPTIONS.map(({ value, label }) => (
-                  <Select.Item
-                    key={value}
-                    value={value}
-                    className="px-2 py-1 text-sm cursor-pointer hover:bg-muted flex items-center gap-1"
-                  >
-                    <Select.ItemText>{label}</Select.ItemText>
-                    <Select.ItemIndicator>✓</Select.ItemIndicator>
-                  </Select.Item>
-                ))}
-              </Select.Viewport>
-            </Select.Content>
-          </Select.Portal>
-        </Select.Root>
+        <Select aria-label="Theme" size="compact" layout="hug" options={THEME_OPTIONS} value={theme} onChange={setTheme} />
       </div>
 
-      {(setSoftWrap !== undefined || setMinimapEnabled !== undefined) && (
+      {(setSoftWrap !== undefined || setMinimapEnabled !== undefined || setBlameEnabled !== undefined) && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
           {setSoftWrap !== undefined && (
             <label className="flex items-center gap-1.5 cursor-pointer">
@@ -135,6 +111,18 @@ export function EditorSettingsPanel({
               />
               <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
               Text preview
+            </label>
+          )}
+          {setBlameEnabled !== undefined && (
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={blameEnabled}
+                onChange={(event) => setBlameEnabled(event.target.checked)}
+                className="h-4 w-4 rounded border"
+              />
+              <UserRoundSearch className="h-3.5 w-3.5" aria-hidden="true" />
+              Blame
             </label>
           )}
         </div>

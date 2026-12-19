@@ -4,7 +4,7 @@ import { buildPasswordPolicy } from '../../services/password-policy';
 import { requestContextFrom } from '../../lib/request-context';
 import { requestLogger } from '../../lib/request-logger';
 import { ensureDemoProjectMembership } from '../../bootstrap/demo-project';
-import '../../types/session';
+import { startSession } from '../../lib/start-session';
 import type { RegisterDto, AuthSuccessResponseDto, AuthErrorResponseDto } from '@asciidocollab/shared';
 
 /** Registers the user registration route on the Fastify instance. */
@@ -59,9 +59,17 @@ export async function registerRoute(app: FastifyInstance): Promise<void> {
 
     if (result.value.isFirstUser) {
       // First admin: auto-verify and auto-login
-      request.session.userId = result.value.userId.value;
-      request.session.emailVerified = true;
-      request.session.isAdmin = true;
+      const signedIn = await startSession(request, {
+        userId: result.value.userId.value,
+        emailVerified: true,
+        isAdmin: true,
+        passwordHash: result.value.passwordHash,
+      });
+      if (!signedIn) {
+        return reply.status(401).send({
+          error: { code: 'UNAUTHORIZED', message: 'Your account was changed. Sign in to continue.' },
+        } satisfies AuthErrorResponseDto);
+      }
       // The first admin is auto-logged-in without hitting /auth/login, so grant
       // demo read access here too. Later self-registered users pass through
       // /auth/login after verifying their email, where the same hook runs.

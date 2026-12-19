@@ -36,6 +36,7 @@ function sanitizeToMarkup(dirty: string): string {
  */
 function sanitizeToNodesThenRead(dirty: string): string {
   const fragment = DOMPurify.sanitize(dirty, { ...PREVIEW_PROFILE, RETURN_DOM_FRAGMENT: true });
+  if (fragment === null) throw new TypeError('DOMPurify could not parse the payload');
   const holder = document.createElement('div');
   holder.append(fragment);
   return holder.innerHTML;
@@ -167,6 +168,7 @@ describe('preview sanitization — the same verdict whether it returns markup or
       ...PREVIEW_PROFILE,
       RETURN_DOM_FRAGMENT: true,
     });
+    if (fragment === null) throw new TypeError('DOMPurify could not parse the payloads');
     const holder = document.createElement('div');
     holder.append(fragment);
 

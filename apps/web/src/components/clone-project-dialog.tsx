@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
+import { Copy } from "lucide-react";
+import { AppDialog } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -183,14 +184,43 @@ function CloneProjectForm({
   };
 
   return (
-    <>
-      <Dialog.Title className="text-lg font-semibold">Clone project</Dialog.Title>
-      <Dialog.Description className="mt-2 text-sm text-muted-foreground">
-        Creates an independent copy of <strong>{projectName}</strong> that you own. The original is
-        left untouched.
-      </Dialog.Description>
-
-      <div className="mt-4 space-y-2">
+    <AppDialog
+      open
+      onOpenChange={onOpenChange}
+      icon={Copy}
+      title="Clone project"
+      description={
+        <>
+          Creates an independent copy of <strong>{projectName}</strong> that you own. The original is left
+          untouched.
+        </>
+      }
+      error={failure}
+      onOpenAutoFocus={(event) => {
+        // Replace Radix's plain focus with focus-and-select, so the suggested name is highlighted
+        // and the first keystroke replaces it rather than appending to it.
+        event.preventDefault();
+        nameFieldReference.current?.focus();
+        nameFieldReference.current?.select();
+      }}
+      footer={
+        <>
+          {/* Never disabled: in a dialog that blocks Escape and outside clicks this is the only way out,
+              and taking it away for the length of a copy would leave the user with none at all. */}
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            {pending ? "Close" : "Cancel"}
+          </Button>
+          <Button
+            onClick={() => void handleClone()}
+            busy={pending}
+            disabledReason={nameIsMissing && "Enter a name for the copy first"}
+          >
+            {pending ? "Cloning…" : "Clone"}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-2">
         <Label htmlFor={NAME_FIELD_ID}>Name for the copy</Label>
         <Input
           id={NAME_FIELD_ID}
@@ -215,7 +245,7 @@ function CloneProjectForm({
         // that was pressed goes disabled and drops focus, the bar carries no text, and the sentence
         // below it — the only place the dismissal is explained — is never visited. Announcing
         // politely waits for the user to pause rather than cutting across them.
-        <div role="status" className="mt-4 space-y-2">
+        <div role="status" className="space-y-2">
           <div
             role="progressbar"
             aria-label="Cloning project"
@@ -232,24 +262,7 @@ function CloneProjectForm({
           </p>
         </div>
       )}
-
-      {failure && (
-        <div role="alert" className="mt-3 rounded-md bg-destructive/10 p-2 text-sm text-destructive">
-          {failure}
-        </div>
-      )}
-
-      <div className="mt-6 flex justify-end gap-3">
-        {/* Never disabled: a modal that blocks Escape and outside clicks is the only way out, and
-            taking it away for the length of a copy would leave the user with no way out at all. */}
-        <Button variant="outline" onClick={() => onOpenChange(false)}>
-          {pending ? "Close" : "Cancel"}
-        </Button>
-        <Button onClick={handleClone} disabled={!canSubmit}>
-          {pending ? "Cloning…" : "Clone"}
-        </Button>
-      </div>
-    </>
+    </AppDialog>
   );
 }
 
@@ -304,36 +317,16 @@ export function CloneProjectDialog({
 }: CloneProjectDialogProperties) {
   const nameFieldReference = useRef<HTMLInputElement>(null);
 
+  if (!open) return null;
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-        <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-md rounded-lg bg-background p-6 shadow-lg"
-          // Stray clicks and stray Escapes never discard a half-typed name, in copy as in the
-          // repository's other confirmation dialogs. The deliberate way out is the button below,
-          // which stays enabled even mid-copy so this guard can never become a trap.
-          onPointerDownOutside={(event) => event.preventDefault()}
-          onEscapeKeyDown={(event) => event.preventDefault()}
-          onOpenAutoFocus={(event) => {
-            // Replace Radix's plain focus with focus-and-select, so the suggested name is highlighted
-            // and the first keystroke replaces it rather than appending to it.
-            event.preventDefault();
-            nameFieldReference.current?.focus();
-            nameFieldReference.current?.select();
-          }}
-        >
-          <CloneProjectForm
-            nameFieldReference={nameFieldReference}
-            projectId={projectId}
-            projectName={projectName}
-            onOpenChange={onOpenChange}
-            onCloneStarted={onCloneStarted}
-            onCloned={onCloned}
-            onCloneFailed={onCloneFailed}
-          />
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <CloneProjectForm
+      nameFieldReference={nameFieldReference}
+      projectId={projectId}
+      projectName={projectName}
+      onOpenChange={onOpenChange}
+      onCloneStarted={onCloneStarted}
+      onCloned={onCloned}
+      onCloneFailed={onCloneFailed}
+    />
   );
 }

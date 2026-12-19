@@ -34,6 +34,7 @@ describe('POST /auth/register — email verification paths', () => {
         userId: { value: 'user-id-123' } as never,
         isFirstUser: false,
         emailSent: true,
+        passwordHash: 'hash',
       },
     });
 
@@ -57,6 +58,7 @@ describe('POST /auth/register — email verification paths', () => {
         userId: { value: 'user-id-456' } as never,
         isFirstUser: false,
         emailSent: false,
+        passwordHash: null,
       },
     });
 

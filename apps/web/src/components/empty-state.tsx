@@ -31,9 +31,11 @@ export function EmptyState({
       <h3 className="text-lg font-semibold">{title}</h3>
       <p className="text-sm text-muted-foreground mt-1 max-w-sm">{description}</p>
       {actionLabel && actionHref && (
-        <Button asChild className="mt-4">
-          <Link href={actionHref}>{actionLabel}</Link>
-        </Button>
+        <div className="mt-4">
+          <Button asChild>
+            <Link href={actionHref}>{actionLabel}</Link>
+          </Button>
+        </div>
       )}
     </div>
   );

@@ -1,12 +1,19 @@
+import pino from 'pino';
 import * as Y from 'yjs';
 import {
   YjsStateStore,
   ProjectFileStore,
   DocumentRepository,
   FileNodeRepository,
+  GitContentChangeMonitor,
+  ProjectContentWrites,
   FilePath,
+  ProjectId,
   YjsStateId,
+  restoreLineEndings,
 } from '@asciidocollab/domain';
+import type { FileTexts, HeldWritebacks } from '../apply-edits.js';
+import { rememberedLineEnding, seedFromFile } from '../line-endings.js';
 import { parseRoomName } from '../server.js';
 import { isPresenceRoom } from '@asciidocollab/shared';
 
@@ -23,14 +30,44 @@ interface StorePayload {
   document: Y.Doc;
 }
 
-/** Hocuspocus extension that persists Yjs state and syncs file content. */
-export class PersistenceExtension {
-  /** Creates a PersistenceExtension wired to the given repositories and stores. */
+/** How often a waiting file is looked at again, to write it soon after git is done. */
+const HELD_WRITE_RETRY_MS = 500;
+
+const logger = pino();
+
+/**
+ * Hocuspocus extension that persists Yjs state and syncs file content.
+ *
+ * The files are also git's working tree. While git is at work in a project, only the Yjs state is
+ * saved: writing the file then would put the old text back over what git just brought in. The file
+ * waits until the git action has landed its result in the document, or is over. Every file write is
+ * announced, so that git in turn waits for one that had begun before it.
+ *
+ * A document holds its text with `\n` line breaks, whatever the file has: that is how the editor counts.
+ * The file's own line endings are put back each time it is written, line by line as they are in it.
+ */
+export class PersistenceExtension implements HeldWritebacks, FileTexts {
+  private readonly held = new Set<string>();
+  private readonly writing = new Map<string, Promise<void>>();
+  private retry: NodeJS.Timeout | undefined;
+
+  /**
+   * Creates a PersistenceExtension wired to the given repositories and stores.
+   *
+   * @param yjsStateStore - Where the live state of each document is kept.
+   * @param projectFileStore - The plain-text files that mirror the documents.
+   * @param documentRepo - Finds the document behind a room.
+   * @param fileNodeRepo - Finds the document's current path.
+   * @param gitActivity - Tells whether git is at work in a project's files; left out where none can be.
+   * @param contentWrites - Announces file writes to git; left out where none can be at work.
+   */
   constructor(
     private readonly yjsStateStore: YjsStateStore,
     private readonly projectFileStore: ProjectFileStore,
     private readonly documentRepo: DocumentRepository,
     private readonly fileNodeRepo: FileNodeRepository,
+    private readonly gitActivity?: GitContentChangeMonitor,
+    private readonly contentWrites?: ProjectContentWrites,
   ) {}
 
   private async resolveFilePath(yjsStateId: YjsStateId): Promise<FilePath | null> {
@@ -58,9 +95,31 @@ export class PersistenceExtension {
     const content = await this.projectFileStore.read(projectId, filePath);
     if (!content) return;
 
-    document.getText('codemirror').insert(0, content.toString('utf8'));
-    const initialState = Buffer.from(Y.encodeStateAsUpdate(document));
-    await this.yjsStateStore.save(projectId, yjsStateId, initialState);
+    seedFromFile(document, content.toString('utf8'));
+    await this.saveState(projectId, yjsStateId, document);
+  }
+
+  private async saveState(projectId: ProjectId, yjsStateId: YjsStateId, document: Y.Doc): Promise<void> {
+    await this.yjsStateStore.save(projectId, yjsStateId, Buffer.from(Y.encodeStateAsUpdate(document)));
+  }
+
+  /** The document's text as it goes into the file at that path, or went into one that is gone. */
+  private async textFor(projectId: ProjectId, filePath: FilePath | null, document: Y.Doc): Promise<string> {
+    const inFile = filePath && (await this.projectFileStore.read(projectId, filePath));
+    const text = document.getText('codemirror').toString();
+    return restoreLineEndings(text, inFile?.toString('utf8') ?? '', rememberedLineEnding(document));
+  }
+
+  /**
+   * The text a room's file will hold once the document is written to it.
+   *
+   * @param documentName - The room.
+   * @param document - Its document, live or as it was saved.
+   * @returns The document's text with the file's line endings.
+   */
+  async fileText(documentName: string, document: Y.Doc): Promise<string> {
+    const { projectId, yjsStateId } = parseRoomName(documentName);
+    return this.textFor(projectId, await this.resolveFilePath(yjsStateId), document);
   }
 
   /**
@@ -81,10 +140,124 @@ export class PersistenceExtension {
     const filePath = await this.resolveFilePath(yjsStateId);
     if (!filePath) return;
 
-    const state = Buffer.from(Y.encodeStateAsUpdate(document));
-    await this.yjsStateStore.save(projectId, yjsStateId, state);
+    await this.inOrder(documentName, async () => {
+      await this.saveState(projectId, yjsStateId, document);
 
-    const content = Buffer.from(document.getText('codemirror').toString(), 'utf8');
-    await this.projectFileStore.write(projectId, filePath, content);
+      const isWritten = await this.unlessGitIsAtWork(projectId, async () => {
+        this.held.delete(documentName);
+        const content = Buffer.from(await this.textFor(projectId, filePath, document), 'utf8');
+        await this.projectFileStore.write(projectId, filePath, content);
+      });
+      if (!isWritten) this.hold(documentName);
+    });
+  }
+
+  /** Stops looking after waiting files. Their text is safe in the saved live state. */
+  async onDestroy(): Promise<void> {
+    clearTimeout(this.retry);
+  }
+
+  /**
+   * Whether a room's file lags behind its document because git is at work.
+   *
+   * @param documentName - The room.
+   * @returns True until the file has been written.
+   */
+  isHeld(documentName: string): boolean {
+    return this.held.has(documentName);
+  }
+
+  /**
+   * Writes waiting files now, whether or not git is at work, from the last saved live state.
+   *
+   * @param projectId - The project they belong to.
+   * @param documentName - The one room to write; every room of the project when left out.
+   * @throws {Error} If a file could not be written; it goes on waiting.
+   */
+  async writeHeld(projectId: string, documentName?: string): Promise<void> {
+    const rooms = [...this.held].filter((room) =>
+      documentName === undefined ? room.startsWith(`${projectId}/`) : room === documentName,
+    );
+    await Promise.all(rooms.map((room) => this.inOrder(room, () => this.writeFromSavedState(room))));
+  }
+
+  private async writeFromSavedState(documentName: string): Promise<void> {
+    const { projectId, yjsStateId } = parseRoomName(documentName);
+    // Looked up now, not when the write was put off: git may have renamed or removed the file since.
+    const filePath = await this.resolveFilePath(yjsStateId);
+    const state = filePath && (await this.yjsStateStore.load(projectId, yjsStateId));
+    if (filePath && state) {
+      const saved = new Y.Doc();
+      Y.applyUpdate(saved, state);
+      const text = await this.textFor(projectId, filePath, saved).finally(() => saved.destroy());
+      await this.projectFileStore.write(projectId, filePath, Buffer.from(text, 'utf8'));
+    }
+    this.held.delete(documentName);
+  }
+
+  /** Runs the writes of one room one after the other, so that an older text never lands last. */
+  private async inOrder(documentName: string, write: () => Promise<void>): Promise<void> {
+    const run = (this.writing.get(documentName) ?? Promise.resolve()).then(write);
+    const settled = run.catch(() => undefined);
+    this.writing.set(documentName, settled);
+    try {
+      await run;
+    } finally {
+      if (this.writing.get(documentName) === settled) this.writing.delete(documentName);
+    }
+  }
+
+  /** Writes files unless git is at work in them. Returns whether it did. */
+  private async unlessGitIsAtWork(projectId: ProjectId, write: () => Promise<void>): Promise<boolean> {
+    let hasLooked = false;
+    const lookAndWrite = async (): Promise<boolean> => {
+      hasLooked = true;
+      if (await this.gitIsAtWorkIn(projectId)) return false;
+      await write();
+      return true;
+    };
+    if (this.contentWrites === undefined) return lookAndWrite();
+    try {
+      return await this.contentWrites.during(projectId, lookAndWrite);
+    } catch (error) {
+      if (hasLooked) throw error;
+      // As below: that git can not be told is no reason to lose the text.
+      logger.warn({ err: error, projectId: projectId.value }, 'Could not announce a write; saving the file');
+      return lookAndWrite();
+    }
+  }
+
+  private async gitIsAtWorkIn(projectId: ProjectId): Promise<boolean> {
+    try {
+      return (await this.gitActivity?.isChangingContent(projectId)) === true;
+    } catch (error) {
+      // Not knowing must not cost the file its text; whatever is wrong with the database stops git too.
+      logger.warn({ err: error, projectId: projectId.value }, 'Could not see whether git is at work; saving the file');
+      return false;
+    }
+  }
+
+  private hold(documentName: string): void {
+    this.held.add(documentName);
+    this.retry ??= this.scheduleRetry();
+  }
+
+  private scheduleRetry(): NodeJS.Timeout {
+    const timer = setTimeout(() => {
+      this.writeWhatMayBeWritten()
+        .catch((error: unknown) => logger.error({ err: error }, 'Could not write a file that waited for git; trying again'))
+        .finally(() => {
+          this.retry = this.held.size > 0 ? this.scheduleRetry() : undefined;
+        });
+    }, HELD_WRITE_RETRY_MS);
+    timer.unref();
+    return timer;
+  }
+
+  private async writeWhatMayBeWritten(): Promise<void> {
+    const projects = new Set([...this.held].map((room) => parseRoomName(room).projectId.value));
+    for (const projectId of projects) {
+      await this.unlessGitIsAtWork(ProjectId.create(projectId), () => this.writeHeld(projectId));
+    }
   }
 }

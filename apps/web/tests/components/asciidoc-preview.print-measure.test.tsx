@@ -11,7 +11,6 @@
  * observation reports itself, so a second measurement follows), and a layout read forced out of an
  * effect running directly after the DOM patch, on every keystroke.
  */
-import React from 'react';
 import { act, render, screen } from '@testing-library/react';
 import { AsciiDocPreview } from '@/components/asciidoc-preview';
 
@@ -145,11 +144,17 @@ describe('what the fit measurement is allowed to depend on', () => {
   });
 });
 
+/** Every observer but the one that follows the header's width, so one too many is still noticed. */
+function frameObservers() {
+  const header = screen.getByTestId('preview-header');
+  return observers.filter((observer) => !observer.observed.includes(header));
+}
+
 describe('the page frame measures with one observer', () => {
   test('a render does not rebuild the observer', () => {
     const harness = render(panel(1));
     commitToPreviewOutput('<h1>Doc</h1>');
-    expect(observers).toHaveLength(1);
+    expect(frameObservers()).toHaveLength(1);
 
     // Three more renders land, which is three keystrokes.
     for (const nonce of [2, 3, 4]) {
@@ -157,11 +162,11 @@ describe('the page frame measures with one observer', () => {
       commitToPreviewOutput(`<h1>Doc ${nonce}</h1>`);
     }
 
-    expect(observers).toHaveLength(1);
-    expect(observers[0].disconnected).toBe(0);
+    expect(frameObservers()).toHaveLength(1);
+    expect(frameObservers()[0].disconnected).toBe(0);
     // Both boxes, observed once each: the pane decides the fit, the page gives the scaled box its
     // height.
-    expect(observers[0].observed).toEqual([
+    expect(frameObservers()[0].observed).toEqual([
       screen.getByTestId('preview-scroll-container'),
       pageColumn(),
     ]);
@@ -186,7 +191,7 @@ describe('the page frame measures with one observer', () => {
   test('a file the panel cannot preview takes its page frame with it, and the observer follows', () => {
     const harness = render(panel(1));
     commitToPreviewOutput('<h1>Doc</h1>');
-    const first = observers[0];
+    const first = frameObservers()[0];
 
     // An image, say: the frame is unmounted, and the element the observer is watching leaves the
     // document with it.

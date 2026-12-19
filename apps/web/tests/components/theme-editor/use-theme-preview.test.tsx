@@ -225,6 +225,8 @@ function cacheWith(paths: readonly string[]): { cache: ProjectAssetCache; ensure
       loadAssets: jest.fn(),
       assetsSettled: () => true,
       assetVersion: 1,
+      imageRevisionOf: () => undefined,
+      imageRevision: 0,
     },
     ensureAssets,
   };

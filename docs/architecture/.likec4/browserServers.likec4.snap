@@ -1,0 +1,1969 @@
+{
+  "_type": "element",
+  "tags": null,
+  "links": null,
+  "_stage": "layouted",
+  "sourcePath": "views.c4",
+  "description": {
+    "md": "Every call from the browser. Two connections stay open: the WebSocket to\ncollab, and one event stream per project. The page itself comes from the\nNext.js server, which asks the API about the session first, and loads\nwhat project and admin pages open with."
+  },
+  "title": "Level 3 — The browser application: what it asks of the servers",
+  "id": "browserServers",
+  "routing": "ortho",
+  "autoLayout": {
+    "direction": "LR",
+    "nodeSep": 30,
+    "rankSep": 200
+  },
+  "notation": {
+    "nodes": [
+      {
+        "title": "Browser worker thread",
+        "shape": "browser",
+        "color": "quiet",
+        "kinds": [
+          "worker"
+        ]
+      },
+      {
+        "title": "Person",
+        "shape": "person",
+        "color": "secondary",
+        "kinds": [
+          "actor"
+        ]
+      },
+      {
+        "title": "App (apps/*)",
+        "shape": "rectangle",
+        "color": "delivery",
+        "kinds": [
+          "app"
+        ]
+      },
+      {
+        "title": "Module",
+        "shape": "rectangle",
+        "color": "quiet",
+        "kinds": [
+          "module"
+        ]
+      },
+      {
+        "title": "Part of an app that runs on its own",
+        "shape": "rectangle",
+        "color": "delivery",
+        "kinds": [
+          "runtime"
+        ]
+      }
+    ]
+  },
+  "hash": "pE_DAnrd7Z7K0Su0ygCniogGAMnCe8b-oJ4QHdvWyr0",
+  "bounds": {
+    "x": -210,
+    "y": -180,
+    "width": 1500,
+    "height": 2120
+  },
+  "nodes": [
+    {
+      "id": "admin",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1dc6hqb"
+      ],
+      "title": "Administrator",
+      "modelRef": "admin",
+      "shape": "person",
+      "color": "secondary",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Manages users, settings and PDF extensions."
+      },
+      "tags": [],
+      "notation": "Person",
+      "kind": "actor",
+      "x": -200,
+      "y": 1500,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 22,
+        "y": 34,
+        "width": 196,
+        "height": 65
+      }
+    },
+    {
+      "id": "author",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "17qhfti"
+      ],
+      "title": "Project member",
+      "modelRef": "author",
+      "shape": "person",
+      "color": "secondary",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Writes AsciiDoc with others."
+      },
+      "tags": [],
+      "notation": "Person",
+      "kind": "actor",
+      "x": -200,
+      "y": 640,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 25,
+        "y": 43,
+        "width": 190,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.web",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.web.browser",
+        "asciidocollab.web.server"
+      ],
+      "inEdges": [
+        "17qhfti",
+        "1dc6hqb"
+      ],
+      "outEdges": [
+        "q6m0mz",
+        "19cc2jz",
+        "va33ll",
+        "125qp1y",
+        "yef5uy",
+        "1skgiwc",
+        "q49n1a",
+        "15vuxxb",
+        "14ogmlp",
+        "40dhmv",
+        "kg5fjy",
+        "1h6w8zc",
+        "136kap0",
+        "1jiua76",
+        "1ceuov7",
+        "1lokfxh"
+      ],
+      "title": "web",
+      "modelRef": "asciidocollab.web",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "A small server, and the application in the browser."
+      },
+      "tags": [
+        "ring-delivery"
+      ],
+      "notation": "App (apps/*)",
+      "technology": "Next.js 16, React",
+      "kind": "app",
+      "depth": 2,
+      "x": 290,
+      "y": -170,
+      "width": 380,
+      "height": 2100,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 30,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser",
+      "parent": "asciidocollab.web",
+      "level": 1,
+      "children": [
+        "asciidocollab.web.browser.account",
+        "asciidocollab.web.browser.sessions",
+        "asciidocollab.web.browser.presence",
+        "asciidocollab.web.browser.eventsWorker",
+        "asciidocollab.web.browser.gitUi",
+        "asciidocollab.web.browser.review",
+        "asciidocollab.web.browser.editor",
+        "asciidocollab.web.browser.fileTree",
+        "asciidocollab.web.browser.pdf",
+        "asciidocollab.web.browser.symbolIndex"
+      ],
+      "inEdges": [
+        "17qhfti",
+        "1dc6hqb"
+      ],
+      "outEdges": [
+        "zkrx2b",
+        "q6m0mz",
+        "19cc2jz",
+        "va33ll",
+        "125qp1y",
+        "yef5uy",
+        "1skgiwc",
+        "q49n1a",
+        "15vuxxb",
+        "14ogmlp",
+        "40dhmv",
+        "kg5fjy",
+        "136kap0",
+        "1ceuov7"
+      ],
+      "title": "Browser application",
+      "modelRef": "asciidocollab.web.browser",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Where editing, preview and PDF conversion happen."
+      },
+      "tags": [],
+      "notation": "Part of an app that runs on its own",
+      "technology": "React, CodeMirror 6, Yjs",
+      "kind": "runtime",
+      "depth": 1,
+      "navigateTo": "browser",
+      "x": 330,
+      "y": -110,
+      "width": 300,
+      "height": 1780,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 139,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.account",
+      "parent": "asciidocollab.web.browser",
+      "level": 2,
+      "children": [],
+      "inEdges": [
+        "1dc6hqb"
+      ],
+      "outEdges": [
+        "kg5fjy",
+        "136kap0",
+        "1ceuov7"
+      ],
+      "title": "Account and administration",
+      "modelRef": "asciidocollab.web.browser.account",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Sign-in, profile, project settings, admin pages."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 360,
+      "y": 1500,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 13,
+        "y": 22,
+        "width": 213,
+        "height": 89
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.sessions",
+      "parent": "asciidocollab.web.browser",
+      "level": 2,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "q6m0mz"
+      ],
+      "title": "Document sessions",
+      "modelRef": "asciidocollab.web.browser.sessions",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "One Y.Doc per open document, kept until every change is saved."
+      },
+      "tags": [],
+      "notation": "Module",
+      "technology": "Yjs, HocuspocusProvider",
+      "kind": "module",
+      "x": 360,
+      "y": -60,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 13,
+        "y": 25,
+        "width": 215,
+        "height": 83
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.presence",
+      "parent": "asciidocollab.web.browser",
+      "level": 2,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "19cc2jz"
+      ],
+      "title": "Project presence",
+      "modelRef": "asciidocollab.web.browser.presence",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Shares which file each member has open."
+      },
+      "tags": [],
+      "notation": "Module",
+      "technology": "Yjs awareness",
+      "kind": "module",
+      "x": 360,
+      "y": 100,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 13,
+        "y": 34,
+        "width": 213,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.eventsWorker",
+      "parent": "asciidocollab.web.browser",
+      "level": 2,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "va33ll"
+      ],
+      "title": "Event worker",
+      "modelRef": "asciidocollab.web.browser.eventsWorker",
+      "shape": "browser",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "One event stream per project, shared between tabs."
+      },
+      "tags": [],
+      "notation": "Browser worker thread",
+      "technology": "SharedWorker, EventSource",
+      "kind": "worker",
+      "x": 360,
+      "y": 300,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 19,
+        "y": 34,
+        "width": 202,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.gitUi",
+      "parent": "asciidocollab.web.browser",
+      "level": 2,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "125qp1y"
+      ],
+      "title": "Git panels",
+      "modelRef": "asciidocollab.web.browser.gitUi",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Connect, commit, pull, push, branches, history."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 360,
+      "y": 480,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 23,
+        "y": 34,
+        "width": 193,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.review",
+      "parent": "asciidocollab.web.browser",
+      "level": 2,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "yef5uy"
+      ],
+      "title": "Review panel",
+      "modelRef": "asciidocollab.web.browser.review",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Comments and tasks, in text order."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 360,
+      "y": 640,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 23,
+        "y": 34,
+        "width": 193,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.editor",
+      "parent": "asciidocollab.web.browser",
+      "level": 2,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1skgiwc",
+        "q49n1a"
+      ],
+      "title": "Editor",
+      "modelRef": "asciidocollab.web.browser.editor",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Highlighting, completion, outline and review markers."
+      },
+      "tags": [],
+      "notation": "Module",
+      "technology": "CodeMirror 6",
+      "kind": "module",
+      "x": 360,
+      "y": 820,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 26,
+        "y": 34,
+        "width": 187,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.fileTree",
+      "parent": "asciidocollab.web.browser",
+      "level": 2,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "15vuxxb"
+      ],
+      "title": "File tree",
+      "modelRef": "asciidocollab.web.browser.fileTree",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Files and folders, with git colours and presence."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 360,
+      "y": 980,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 36,
+        "y": 34,
+        "width": 169,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.pdf",
+      "parent": "asciidocollab.web.browser",
+      "level": 2,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "14ogmlp"
+      ],
+      "title": "PDF preview and export",
+      "modelRef": "asciidocollab.web.browser.pdf",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Takes a snapshot of the project for the PDF worker."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 360,
+      "y": 1160,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 13,
+        "y": 22,
+        "width": 213,
+        "height": 89
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.symbolIndex",
+      "parent": "asciidocollab.web.browser",
+      "level": 2,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "40dhmv"
+      ],
+      "title": "Project symbol index",
+      "modelRef": "asciidocollab.web.browser.symbolIndex",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Walks the include tree from the main file."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 360,
+      "y": 1320,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 15,
+        "y": 34,
+        "width": 211,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.web.server",
+      "parent": "asciidocollab.web",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "zkrx2b"
+      ],
+      "outEdges": [
+        "1h6w8zc",
+        "1jiua76",
+        "1lokfxh"
+      ],
+      "title": "Next.js server",
+      "modelRef": "asciidocollab.web.server",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Serves the pages and checks the session."
+      },
+      "tags": [],
+      "notation": "Part of an app that runs on its own",
+      "technology": "Next.js, Node.js",
+      "kind": "runtime",
+      "x": 360,
+      "y": 1760,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 20,
+        "y": 34,
+        "width": 201,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.collab",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.collab.wsServer"
+      ],
+      "inEdges": [
+        "q6m0mz",
+        "19cc2jz"
+      ],
+      "outEdges": [],
+      "title": "collab",
+      "modelRef": "asciidocollab.collab",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "The source of truth for a document while it is open."
+      },
+      "tags": [
+        "ring-delivery"
+      ],
+      "notation": "App (apps/*)",
+      "technology": "Hocuspocus 4, Yjs, Node.js",
+      "kind": "app",
+      "depth": 1,
+      "x": 950,
+      "y": -30,
+      "width": 300,
+      "height": 220,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 50,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.api",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.api.eventStream",
+        "asciidocollab.api.gitRoutes",
+        "asciidocollab.api.reviewRoutes",
+        "asciidocollab.api.grammarRoutes",
+        "asciidocollab.api.projectRoutes",
+        "asciidocollab.api.adminRoutes",
+        "asciidocollab.api.authRoutes"
+      ],
+      "inEdges": [
+        "va33ll",
+        "125qp1y",
+        "yef5uy",
+        "1skgiwc",
+        "q49n1a",
+        "15vuxxb",
+        "14ogmlp",
+        "40dhmv",
+        "kg5fjy",
+        "1h6w8zc",
+        "136kap0",
+        "1jiua76",
+        "1ceuov7",
+        "1lokfxh"
+      ],
+      "outEdges": [],
+      "title": "api",
+      "modelRef": "asciidocollab.api",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "REST API, event stream and sessions."
+      },
+      "tags": [
+        "ring-delivery"
+      ],
+      "notation": "App (apps/*)",
+      "technology": "Fastify, Node.js",
+      "kind": "app",
+      "depth": 1,
+      "x": 950,
+      "y": 250,
+      "width": 300,
+      "height": 1580,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 22,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.collab.wsServer",
+      "parent": "asciidocollab.collab",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "q6m0mz",
+        "19cc2jz"
+      ],
+      "outEdges": [],
+      "title": "WebSocket server",
+      "modelRef": "asciidocollab.collab.wsServer",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Merges everyone's updates and sends them on."
+      },
+      "tags": [],
+      "notation": "Module",
+      "technology": "Hocuspocus, port 4002",
+      "kind": "module",
+      "x": 980,
+      "y": 20,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 12,
+        "y": 34,
+        "width": 217,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api.eventStream",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "va33ll"
+      ],
+      "outEdges": [],
+      "title": "Project event stream",
+      "modelRef": "asciidocollab.api.eventStream",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "An in-memory bus per project, streamed to browsers."
+      },
+      "tags": [],
+      "notation": "Module",
+      "technology": "Server-sent events",
+      "kind": "module",
+      "x": 980,
+      "y": 300,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 18,
+        "y": 34,
+        "width": 205,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api.gitRoutes",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "125qp1y"
+      ],
+      "outEdges": [],
+      "title": "Git routes",
+      "modelRef": "asciidocollab.api.gitRoutes",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Queue long operations, pass on short ones."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 980,
+      "y": 480,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 12,
+        "y": 34,
+        "width": 217,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api.reviewRoutes",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "yef5uy"
+      ],
+      "outEdges": [],
+      "title": "Review routes",
+      "modelRef": "asciidocollab.api.reviewRoutes",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Comments, replies, reactions and tasks."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 980,
+      "y": 640,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 21,
+        "y": 34,
+        "width": 198,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api.grammarRoutes",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1skgiwc"
+      ],
+      "outEdges": [],
+      "title": "Grammar routes",
+      "modelRef": "asciidocollab.api.grammarRoutes",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "The project dictionary and ignored suggestions."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 980,
+      "y": 820,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 32,
+        "y": 34,
+        "width": 177,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api.projectRoutes",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "q49n1a",
+        "15vuxxb",
+        "14ogmlp",
+        "40dhmv",
+        "kg5fjy",
+        "1h6w8zc"
+      ],
+      "outEdges": [],
+      "title": "Project routes",
+      "modelRef": "asciidocollab.api.projectRoutes",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Projects, members, files, assets, search."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 980,
+      "y": 1160,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 36,
+        "y": 34,
+        "width": 168,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api.adminRoutes",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "136kap0",
+        "1jiua76"
+      ],
+      "outEdges": [],
+      "title": "Admin routes",
+      "modelRef": "asciidocollab.api.adminRoutes",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Users, invitations, settings, audit log."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 980,
+      "y": 1500,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 29,
+        "y": 34,
+        "width": 182,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api.authRoutes",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1ceuov7",
+        "1lokfxh"
+      ],
+      "outEdges": [],
+      "title": "Auth routes",
+      "modelRef": "asciidocollab.api.authRoutes",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "sm",
+        "textSize": "md"
+      },
+      "description": {
+        "txt": "Sign-in, registration, profile, preferences."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 980,
+      "y": 1660,
+      "width": 240,
+      "height": 135,
+      "labelBBox": {
+        "x": 27,
+        "y": 34,
+        "width": 187,
+        "height": 65
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "1dc6hqb",
+      "source": "admin",
+      "target": "asciidocollab.web.browser.account",
+      "label": "administers in",
+      "points": [
+        [
+          40,
+          1560
+        ],
+        [
+          40,
+          1560
+        ],
+        [
+          352,
+          1560
+        ],
+        [
+          352,
+          1560
+        ]
+      ],
+      "labelBBox": {
+        "x": 150,
+        "y": 1532,
+        "width": 101,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "ku1kmh"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "q6m0mz",
+      "source": "asciidocollab.web.browser.sessions",
+      "target": "asciidocollab.collab.wsServer",
+      "label": "syncs documents with",
+      "points": [
+        [
+          600,
+          40
+        ],
+        [
+          600,
+          40
+        ],
+        [
+          972,
+          40
+        ],
+        [
+          972,
+          40
+        ]
+      ],
+      "labelBBox": {
+        "x": 714,
+        "y": 12,
+        "width": 152,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "10zb91p"
+      ],
+      "color": "delivery",
+      "line": "solid",
+      "head": "normal",
+      "kind": "streams",
+      "isCustomized": true
+    },
+    {
+      "id": "19cc2jz",
+      "source": "asciidocollab.web.browser.presence",
+      "target": "asciidocollab.collab.wsServer",
+      "label": "shares open files through",
+      "points": [
+        [
+          600,
+          120
+        ],
+        [
+          600,
+          120
+        ],
+        [
+          972,
+          120
+        ],
+        [
+          972,
+          120
+        ]
+      ],
+      "labelBBox": {
+        "x": 705,
+        "y": 92,
+        "width": 171,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "y1uj5k"
+      ],
+      "color": "delivery",
+      "line": "solid",
+      "head": "normal",
+      "kind": "streams",
+      "isCustomized": true
+    },
+    {
+      "id": "va33ll",
+      "source": "asciidocollab.web.browser.eventsWorker",
+      "target": "asciidocollab.api.eventStream",
+      "label": "subscribes to",
+      "points": [
+        [
+          600,
+          360
+        ],
+        [
+          600,
+          360
+        ],
+        [
+          972,
+          360
+        ],
+        [
+          972,
+          360
+        ]
+      ],
+      "labelBBox": {
+        "x": 742,
+        "y": 332,
+        "width": 97,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1tijr9l"
+      ],
+      "color": "delivery",
+      "line": "solid",
+      "head": "normal",
+      "kind": "streams",
+      "isCustomized": true
+    },
+    {
+      "id": "125qp1y",
+      "source": "asciidocollab.web.browser.gitUi",
+      "target": "asciidocollab.api.gitRoutes",
+      "label": "runs git through",
+      "points": [
+        [
+          600,
+          540
+        ],
+        [
+          600,
+          540
+        ],
+        [
+          972,
+          540
+        ],
+        [
+          972,
+          540
+        ]
+      ],
+      "labelBBox": {
+        "x": 734,
+        "y": 512,
+        "width": 112,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1ctrt6t"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "yef5uy",
+      "source": "asciidocollab.web.browser.review",
+      "target": "asciidocollab.api.reviewRoutes",
+      "label": "reads and writes comments with",
+      "points": [
+        [
+          600,
+          700
+        ],
+        [
+          600,
+          700
+        ],
+        [
+          972,
+          700
+        ],
+        [
+          972,
+          700
+        ]
+      ],
+      "labelBBox": {
+        "x": 682,
+        "y": 672,
+        "width": 217,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "g36mym"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "1skgiwc",
+      "source": "asciidocollab.web.browser.editor",
+      "target": "asciidocollab.api.grammarRoutes",
+      "label": "reads the dictionary from",
+      "points": [
+        [
+          600,
+          880
+        ],
+        [
+          600,
+          880
+        ],
+        [
+          972,
+          880
+        ],
+        [
+          972,
+          880
+        ]
+      ],
+      "labelBBox": {
+        "x": 705,
+        "y": 852,
+        "width": 170,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1epe7ap"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "q49n1a",
+      "source": "asciidocollab.web.browser.editor",
+      "target": "asciidocollab.api.projectRoutes",
+      "label": "opens and saves files with",
+      "points": [
+        [
+          600,
+          920
+        ],
+        [
+          600,
+          920
+        ],
+        [
+          940,
+          920
+        ],
+        [
+          940,
+          920
+        ],
+        [
+          940,
+          920
+        ],
+        [
+          940,
+          1180
+        ],
+        [
+          940,
+          1180
+        ],
+        [
+          940,
+          1180
+        ],
+        [
+          972,
+          1180
+        ],
+        [
+          972,
+          1180
+        ]
+      ],
+      "labelBBox": {
+        "x": 682,
+        "y": 892,
+        "width": 177,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "nawn6q"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "15vuxxb",
+      "source": "asciidocollab.web.browser.fileTree",
+      "target": "asciidocollab.api.projectRoutes",
+      "label": "changes the tree with",
+      "points": [
+        [
+          600,
+          1080
+        ],
+        [
+          600,
+          1080
+        ],
+        [
+          920,
+          1080
+        ],
+        [
+          920,
+          1080
+        ],
+        [
+          920,
+          1080
+        ],
+        [
+          920,
+          1200
+        ],
+        [
+          920,
+          1200
+        ],
+        [
+          920,
+          1200
+        ],
+        [
+          972,
+          1200
+        ],
+        [
+          972,
+          1200
+        ]
+      ],
+      "labelBBox": {
+        "x": 686,
+        "y": 1052,
+        "width": 148,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "scb7u"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "14ogmlp",
+      "source": "asciidocollab.web.browser.pdf",
+      "target": "asciidocollab.api.projectRoutes",
+      "label": "reads assets and extensions from",
+      "points": [
+        [
+          600,
+          1220
+        ],
+        [
+          600,
+          1220
+        ],
+        [
+          972,
+          1220
+        ],
+        [
+          972,
+          1220
+        ]
+      ],
+      "labelBBox": {
+        "x": 679,
+        "y": 1192,
+        "width": 223,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "ottqkb"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "40dhmv",
+      "source": "asciidocollab.web.browser.symbolIndex",
+      "target": "asciidocollab.api.projectRoutes",
+      "label": "reads included files from",
+      "points": [
+        [
+          600,
+          1340
+        ],
+        [
+          600,
+          1340
+        ],
+        [
+          1000,
+          1340
+        ],
+        [
+          1000,
+          1340
+        ],
+        [
+          1000,
+          1340
+        ],
+        [
+          1000,
+          1303
+        ],
+        [
+          1000,
+          1303
+        ]
+      ],
+      "labelBBox": {
+        "x": 716,
+        "y": 1312,
+        "width": 168,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1w2kdn4"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "kg5fjy",
+      "source": "asciidocollab.web.browser.account",
+      "target": "asciidocollab.api.projectRoutes",
+      "label": "manages projects\nand members with",
+      "points": [
+        [
+          600,
+          1520
+        ],
+        [
+          600,
+          1520
+        ],
+        [
+          940,
+          1520
+        ],
+        [
+          940,
+          1520
+        ],
+        [
+          940,
+          1520
+        ],
+        [
+          940,
+          1360
+        ],
+        [
+          940,
+          1360
+        ],
+        [
+          940,
+          1360
+        ],
+        [
+          1020,
+          1360
+        ],
+        [
+          1020,
+          1360
+        ],
+        [
+          1020,
+          1360
+        ],
+        [
+          1020,
+          1303
+        ],
+        [
+          1020,
+          1303
+        ]
+      ],
+      "labelBBox": {
+        "x": 705,
+        "y": 1475,
+        "width": 130,
+        "height": 42
+      },
+      "parent": null,
+      "relations": [
+        "1r7qa6l"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "1h6w8zc",
+      "source": "asciidocollab.web.server",
+      "target": "asciidocollab.api.projectRoutes",
+      "label": "loads the project and\nits members from",
+      "points": [
+        [
+          600,
+          1840
+        ],
+        [
+          600,
+          1840
+        ],
+        [
+          1280,
+          1840
+        ],
+        [
+          1280,
+          1840
+        ],
+        [
+          1280,
+          1840
+        ],
+        [
+          1280,
+          1260
+        ],
+        [
+          1280,
+          1260
+        ],
+        [
+          1280,
+          1260
+        ],
+        [
+          1228,
+          1260
+        ],
+        [
+          1228,
+          1260
+        ]
+      ],
+      "labelBBox": {
+        "x": 868,
+        "y": 1843,
+        "width": 145,
+        "height": 42
+      },
+      "parent": null,
+      "relations": [
+        "1ysxmrw"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "136kap0",
+      "source": "asciidocollab.web.browser.account",
+      "target": "asciidocollab.api.adminRoutes",
+      "label": "administers through",
+      "points": [
+        [
+          600,
+          1560
+        ],
+        [
+          600,
+          1560
+        ],
+        [
+          972,
+          1560
+        ],
+        [
+          972,
+          1560
+        ]
+      ],
+      "labelBBox": {
+        "x": 721,
+        "y": 1532,
+        "width": 139,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "6v19xy"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "1jiua76",
+      "source": "asciidocollab.web.server",
+      "target": "asciidocollab.api.adminRoutes",
+      "label": "loads settings, reports\nrefused access to",
+      "points": [
+        [
+          600,
+          1820
+        ],
+        [
+          600,
+          1820
+        ],
+        [
+          1260,
+          1820
+        ],
+        [
+          1260,
+          1820
+        ],
+        [
+          1260,
+          1820
+        ],
+        [
+          1260,
+          1600
+        ],
+        [
+          1260,
+          1600
+        ],
+        [
+          1260,
+          1600
+        ],
+        [
+          1228,
+          1600
+        ],
+        [
+          1228,
+          1600
+        ]
+      ],
+      "labelBBox": {
+        "x": 794,
+        "y": 1775,
+        "width": 152,
+        "height": 42
+      },
+      "parent": null,
+      "relations": [
+        "1bscq2f"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "1ceuov7",
+      "source": "asciidocollab.web.browser.account",
+      "target": "asciidocollab.api.authRoutes",
+      "label": "signs in and edits the profile with",
+      "points": [
+        [
+          580,
+          1635
+        ],
+        [
+          580,
+          1635
+        ],
+        [
+          580,
+          1680
+        ],
+        [
+          580,
+          1680
+        ],
+        [
+          580,
+          1680
+        ],
+        [
+          972,
+          1680
+        ],
+        [
+          972,
+          1680
+        ]
+      ],
+      "labelBBox": {
+        "x": 681,
+        "y": 1652,
+        "width": 219,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "rkdktu"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "1lokfxh",
+      "source": "asciidocollab.web.server",
+      "target": "asciidocollab.api.authRoutes",
+      "label": "checks the session with",
+      "points": [
+        [
+          580,
+          1760
+        ],
+        [
+          580,
+          1760
+        ],
+        [
+          580,
+          1720
+        ],
+        [
+          580,
+          1720
+        ],
+        [
+          580,
+          1720
+        ],
+        [
+          972,
+          1720
+        ],
+        [
+          972,
+          1720
+        ]
+      ],
+      "labelBBox": {
+        "x": 700,
+        "y": 1692,
+        "width": 161,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "kvth7t"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "17qhfti",
+      "source": "author",
+      "target": "asciidocollab.web.browser",
+      "label": "writes, reviews and publishes in",
+      "points": [
+        [
+          40,
+          720
+        ],
+        [
+          40,
+          720
+        ],
+        [
+          322,
+          720
+        ],
+        [
+          322,
+          720
+        ]
+      ],
+      "labelBBox": {
+        "x": 74,
+        "y": 692,
+        "width": 212,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "zg876l"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "zkrx2b",
+      "source": "asciidocollab.web.browser",
+      "target": "asciidocollab.web.server",
+      "label": "loads pages from",
+      "points": [
+        [
+          480,
+          1670
+        ],
+        [
+          480,
+          1670
+        ],
+        [
+          480,
+          1752
+        ],
+        [
+          480,
+          1752
+        ]
+      ],
+      "labelBBox": {
+        "x": 355,
+        "y": 1698,
+        "width": 120,
+        "height": 25
+      },
+      "parent": "asciidocollab.web",
+      "relations": [
+        "1gip1se"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    }
+  ],
+  "_layout": "manual"
+}

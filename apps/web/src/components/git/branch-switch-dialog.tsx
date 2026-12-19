@@ -1,0 +1,289 @@
+'use client';
+
+/**
+ * Confirms a branch switch refused because one or both conditions still need acknowledging:
+ * uncommitted local changes (retried with `stashLocal: true`) and files open in live editing
+ * sessions (retried with `confirmAffectsOpenFiles: true`). The route reports every unacknowledged
+ * condition in one refusal, so this dialog warns about all of them at once and its single
+ * "Switch" acknowledges all of them in one retry. Shaped exactly like `PullDialog` — same
+ * Escape/outside-click-proof Content, same "form as its own child component" split so an error
+ * never survives a close/reopen, same `onScreen` unmount guard.
+ */
+import { useEffect, useRef, useState } from 'react';
+import { GitBranch } from 'lucide-react';
+import { readBranchSwitchConfirmCodes } from '@asciidocollab/shared';
+import { AppDialog } from '@/components/ui/app-dialog';
+import { Button } from '@/components/ui/button';
+import { OpenDocumentsNotice } from '@/components/git/open-documents-notice';
+import { ConsequencePoints, type ConsequencePoint } from '@/components/git/consequence-points';
+import type { UseOpenDocuments } from '@/hooks/use-open-documents';
+import {
+  checkoutBranch,
+  type BranchSwitchConfirmCode,
+  type CheckoutBranchInput,
+  type CheckoutBranchResult,
+} from '@/lib/api/git';
+import { ApiError } from '@/lib/api/transport';
+
+/** Said when a retried branch switch is refused for a reason with no more specific wording of its own. */
+const GENERIC_CHECKOUT_FAILURE = "Couldn't switch branches.";
+
+/**
+ * Turns a refused branch switch into the sentence shown on the confirm dialog (or in the header,
+ * for a first attempt refused outright), keyed by the backend's typed error code rather than its
+ * prose. The two confirmation codes are worded for the rare case where a retry that already
+ * acknowledged them is refused for them again.
+ *
+ * @param caught - Whatever the failed `checkoutBranch` call rejected with.
+ * @returns The sentence to show the user.
+ */
+export function describeCheckoutFailure(caught: unknown): string {
+  if (!(caught instanceof ApiError)) return GENERIC_CHECKOUT_FAILURE;
+  switch (caught.code) {
+    case 'insufficient_role': {
+      return 'You need editor access to switch branches.';
+    }
+    case 'git_worker_unavailable': {
+      return 'The git service is unavailable. Try again shortly.';
+    }
+    case 'repository_not_connected': {
+      return 'This project has no connected repository.';
+    }
+    case 'git_operation_in_progress': {
+      return 'Another git operation is still running, so the branch was not switched and nothing was lost. Switch again when it finishes.';
+    }
+    case 'uncommitted_changes': {
+      return 'There are still uncommitted local changes blocking the switch.';
+    }
+    case 'open_files_need_confirm': {
+      return 'Files are still open in live editing sessions blocking the switch.';
+    }
+    default: {
+      return GENERIC_CHECKOUT_FAILURE;
+    }
+  }
+}
+
+/** What each condition newly reported by a refused retry means, for the alert that asks to confirm again. */
+const NEWLY_REPORTED: Readonly<Record<BranchSwitchConfirmCode, string>> = {
+  uncommitted_changes: 'there are also uncommitted local changes',
+  open_files_need_confirm: 'files are now also open for live editing',
+};
+
+/**
+ * Words the alert for a retry refused because a condition appeared after the warning was shown
+ * (another collaborator opened a file, an edit was written back), so the user knows why the
+ * warning just widened rather than seeing a bare failure.
+ */
+function describeNewlyReported(codes: readonly BranchSwitchConfirmCode[]): string {
+  const reasons = codes.map((code) => NEWLY_REPORTED[code]).join(' and ');
+  return `Since this warning opened, ${reasons}. Review the warning and confirm again.`;
+}
+
+/** The dialog's title, one-sentence summary and points for one set of conditions needing acknowledgement. */
+interface ConfirmCopy {
+  title: string;
+  summary: string;
+  points: ConsequencePoint[];
+}
+
+/**
+ * Picks the warning for whichever conditions need acknowledging, in plain words: a title naming the
+ * switch, one summary sentence, then one short point per consequence — uncommitted changes come
+ * along, open documents change for everyone editing them — and the way back, so the user knows what
+ * "Switch" actually does without reading a paragraph.
+ */
+function confirmCopy(codes: ReadonlySet<BranchSwitchConfirmCode>, branchName: string): ConfirmCopy {
+  const points: ConsequencePoint[] = [];
+  if (codes.has('uncommitted_changes')) {
+    points.push({
+      key: 'uncommitted',
+      title: 'Your uncommitted changes come with you.',
+      detail: `They are saved first, so nothing is lost. If one clashes with ${branchName}, you choose what to keep, file by file.`,
+    });
+  }
+  if (codes.has('open_files_need_confirm')) {
+    points.push({
+      key: 'open-documents',
+      title: 'Open documents switch for everyone.',
+      detail: `Anyone editing them sees ${branchName}'s version right away. Nobody needs to reload.`,
+    });
+  }
+  points.push({
+    key: 'undo',
+    title: 'You can undo this.',
+    detail: 'Undo appears right after the switch and puts everything back as it is now.',
+  });
+  return { title: `Switch to ${branchName}?`, summary: 'Nothing you have written is lost.', points };
+}
+
+/** Builds the retry that acknowledges every condition in `codes`. */
+function acknowledgingInput(branchName: string, codes: ReadonlySet<BranchSwitchConfirmCode>): CheckoutBranchInput {
+  const input: CheckoutBranchInput = { name: branchName };
+  if (codes.has('uncommitted_changes')) input.stashLocal = true;
+  if (codes.has('open_files_need_confirm')) input.confirmAffectsOpenFiles = true;
+  return input;
+}
+
+interface BranchSwitchConfirmFormProperties {
+  projectId: string;
+  branchName: string;
+  codes: readonly BranchSwitchConfirmCode[];
+  open: boolean;
+  openDocuments: UseOpenDocuments;
+  onOpenChange: (open: boolean) => void;
+  onConfirmed: (result: CheckoutBranchResult) => void;
+}
+
+/**
+ * The dialog's interactive body: retries the switch acknowledging every condition it has warned
+ * about. A retry refused for a condition that appeared after the warning opened adds it to the
+ * warning (and to the next retry) instead of failing. Lives in its own component, same as the
+ * pull/commit forms, so a failure message never survives a close/reopen.
+ */
+function BranchSwitchConfirmForm({
+  projectId,
+  branchName,
+  codes,
+  open,
+  openDocuments,
+  onOpenChange,
+  onConfirmed,
+}: BranchSwitchConfirmFormProperties) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Every condition this dialog has warned about, and so acknowledges on retry: the ones that
+  // opened it, plus any a refused retry reported since.
+  const [acknowledged, setAcknowledged] = useState<ReadonlySet<BranchSwitchConfirmCode>>(() => new Set(codes));
+
+  // Whether this form is still on screen, so a request that settles after the dialog was
+  // dismissed never touches state on its way out.
+  const onScreen = useRef(true);
+  useEffect(() => {
+    onScreen.current = true;
+    return () => {
+      onScreen.current = false;
+    };
+  }, []);
+
+  // A fresh open starts clean: an error from a previous attempt never lingers into this one.
+  useEffect(() => {
+    if (open) setError(null);
+  }, [open]);
+
+  const copy = confirmCopy(acknowledged, branchName);
+
+  const handleConfirm = async () => {
+    setPending(true);
+    setError(null);
+    try {
+      const result = await checkoutBranch(projectId, acknowledgingInput(branchName, acknowledged));
+      if (!onScreen.current) return;
+      onConfirmed(result);
+      onOpenChange(false);
+    } catch (caughtError) {
+      if (!onScreen.current) return;
+      const required =
+        caughtError instanceof ApiError ? readBranchSwitchConfirmCodes(caughtError.code, caughtError.details) : [];
+      const newlyReported = required.filter((code) => !acknowledged.has(code));
+      if (newlyReported.length > 0) {
+        setAcknowledged(new Set([...acknowledged, ...newlyReported]));
+        setError(describeNewlyReported(newlyReported));
+      } else {
+        setError(describeCheckoutFailure(caughtError));
+      }
+    } finally {
+      if (onScreen.current) setPending(false);
+    }
+  };
+
+  return (
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      icon={GitBranch}
+      title={copy.title}
+      description={
+        <div className="space-y-3">
+          <p>{copy.summary}</p>
+          <ConsequencePoints label="What happens when you switch" points={copy.points} />
+        </div>
+      }
+      error={error}
+      footer={
+        <>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabledReason={pending && 'Switching…'}>
+            Cancel
+          </Button>
+          <Button onClick={() => void handleConfirm()} busy={pending}>
+            {pending ? 'Switching…' : 'Switch'}
+          </Button>
+        </>
+      }
+    >
+      {acknowledged.has('open_files_need_confirm') && (
+        <OpenDocumentsNotice documents={openDocuments.documents} loading={openDocuments.loading} />
+      )}
+    </AppDialog>
+  );
+}
+
+/** Props for {@link BranchSwitchDialog}. */
+export interface BranchSwitchDialogProperties {
+  /** The project a branch switch would apply to. */
+  projectId: string;
+  /** Whether the dialog is currently shown. */
+  open: boolean;
+  /** The branch being switched to. Required whenever `open` is true. */
+  branchName: string | null;
+  /** Every condition the refusal that opened the dialog asked to acknowledge. Non-empty whenever `open` is true. */
+  codes: readonly BranchSwitchConfirmCode[];
+  /**
+   * Called whenever the dialog asks to open or close.
+   *
+   * @param open - The visibility being requested.
+   */
+  onOpenChange: (open: boolean) => void;
+  /**
+   * Called once the retry successfully queues a confirmed branch switch, with the operation to poll.
+   *
+   * @param result - The queued branch-switch operation.
+   */
+  onConfirmed: (result: CheckoutBranchResult) => void;
+  /**
+   * The documents open for live editing and who has each open (from `useOpenDocuments`), listed
+   * under the open-files warning. Omitted, the warning still states the consequence, without a list.
+   */
+  openDocuments?: UseOpenDocuments;
+}
+
+/** Nobody known to have a document open: the warning still explains the consequence, without a list. */
+const NO_OPEN_DOCUMENTS: UseOpenDocuments = { documents: [], loading: false };
+
+/**
+ * Warns before retrying a branch switch refused with `409 uncommitted_changes` and/or
+ * `409 open_files_need_confirm`, covering both in one warning when both apply. Escape and outside clicks never dismiss it — same as the pull/commit
+ * dialogs — so the warning is never lost to a stray click; only Cancel or a confirmed switch closes it.
+ */
+export function BranchSwitchDialog({
+  projectId,
+  open,
+  branchName,
+  codes,
+  onOpenChange,
+  onConfirmed,
+  openDocuments = NO_OPEN_DOCUMENTS,
+}: BranchSwitchDialogProperties) {
+  if (!open || !branchName || codes.length === 0) return null;
+  return (
+    <BranchSwitchConfirmForm
+      projectId={projectId}
+      branchName={branchName}
+      codes={codes}
+      open={open}
+      openDocuments={openDocuments}
+      onOpenChange={onOpenChange}
+      onConfirmed={onConfirmed}
+    />
+  );
+}

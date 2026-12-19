@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Archive, ArchiveRestore } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { projectsApi } from "@/lib/api";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
@@ -49,12 +50,13 @@ export function ArchiveButton({
       {error && (
         <div className="p-2 text-sm text-destructive bg-destructive/10 rounded-md">{error}</div>
       )}
-      <Button variant={isArchived ? "default" : "outline"} onClick={() => setOpen(true)}>
+      <Button variant={isArchived ? "default" : "outline"} icon={isArchived ? <ArchiveRestore /> : <Archive />} opens="dialog" onClick={() => setOpen(true)}>
         {isArchived ? "Restore Project" : "Archive Project"}
       </Button>
       <ConfirmationDialog
         open={open}
         onOpenChange={setOpen}
+        icon={isArchived ? ArchiveRestore : Archive}
         title={isArchived ? "Restore Project" : "Archive Project"}
         description={
           isArchived
@@ -62,7 +64,6 @@ export function ArchiveButton({
             : `Archive "${projectName}"? It will be hidden from the active project list.`
         }
         confirmLabel={isArchived ? "Restore" : "Archive"}
-        variant={isArchived ? "default" : "destructive"}
         onConfirm={handleConfirm}
         loading={loading}
       />

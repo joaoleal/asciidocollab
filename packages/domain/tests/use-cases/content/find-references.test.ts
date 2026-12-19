@@ -256,6 +256,12 @@ describe('FindReferencesUseCase', () => {
     expect(warnings.length).toBeGreaterThan(0); // the degraded read was logged
   });
 
+  it('says where a usage is in the editor when the file has Windows line endings', async () => {
+    await fileStore.write(projectId, FilePath.create('/book.adoc'), Buffer.from('= Book\r\n\r\nSee <<windows>>.\r\n'));
+    const result = await new FindReferencesUseCase(memberRepo, fileNodeRepo, fileStore).execute(actorId, projectId, 'windows');
+    expect(result.success && result.value[0].range.from).toBe('= Book\n\nSee '.length);
+  });
+
   it('uses the file store WITHOUT warning when there is no live source (reader returns null)', async () => {
     const documentRepo = new InMemoryDocumentRepository();
     await documentRepo.save(

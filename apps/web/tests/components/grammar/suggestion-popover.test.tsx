@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { SuggestionPopover } from '@/components/grammar/suggestion-popover';
 import type { GrammarDiagnostic } from '@/lib/codemirror/harper/lint-to-diagnostic';
+import { tooltipOf } from '../../helpers/tooltip';
 
 function diagnostic(overrides: Partial<GrammarDiagnostic> = {}): GrammarDiagnostic {
   return {
@@ -148,7 +149,7 @@ describe('SuggestionPopover', () => {
       render(<SuggestionPopover diagnostic={diagnostic()} onApply={onApply} readOnly />);
       const chip = screen.getByRole('button', { name: 'world' });
       expect(chip).toBeDisabled();
-      expect(chip).toHaveAttribute('title', 'You do not have permission to edit this file.');
+      expect(tooltipOf(chip)).toBe('You do not have permission to edit this file.');
       fireEvent.click(chip);
       expect(onApply).not.toHaveBeenCalled();
     });

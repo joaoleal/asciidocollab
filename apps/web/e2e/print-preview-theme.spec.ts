@@ -2,6 +2,8 @@ import { test, expect, type Page } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject, createTestFile } from './helpers/test-project';
 import { resetEditorPreferences } from './helpers/editor-preferences';
+import { selectPreviewStyle } from './helpers/preview';
+import { showPreview } from './helpers/editor';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
@@ -79,10 +81,9 @@ async function openPrintPreview(page: Page, projectId: string, fileName: string)
   await expect(page.getByText(/loading\.\.\./i)).not.toBeVisible({ timeout: 10_000 });
   await page.getByTestId(`tree-node-${fileName}`).click();
   await expect(page.locator('.cm-editor .cm-content')).toContainText('Body text', { timeout: 30_000 });
-  await page.getByRole('button', { name: /expand preview/i }).click();
+  await showPreview(page);
   await expect(page.getByTestId('asciidoc-output')).toContainText('Body text', { timeout: 20_000 });
-  await page.getByTestId('preview-style-print').click();
-  await expect(page.getByTestId('asciidoc-output')).toHaveAttribute('data-preview-style', 'print');
+  await selectPreviewStyle(page, 'print');
 }
 
 /** One computed style value from an element inside the previewed page. */
@@ -179,17 +180,25 @@ test.describe('the Print preview applies the project theme', () => {
     //
     // The wait belongs here and not in `openPrintPreview`: a helper that guaranteed the fonts were
     // loaded is the fact under test, and this would then be asserting its own setup.
+    //
+    // The application ships a Noto Serif of its own for its other preview styles: a variable face,
+    // weight `100 900`, which the browser loads the moment any of those styles draws a paragraph. A
+    // check on the family name alone was satisfied by THAT face whenever the page had shown another
+    // style first, and so passed without the renderer's face ever being looked at. The renderer's
+    // faces are static instances, one per weight, so the weight is what tells the two apart. The
+    // family is read without the quotes Chromium puts around a name with a space in it when it
+    // serialises a face added through the font-loading API.
     await expect
       .poll(
         async () =>
           page.evaluate(() =>
             [...document.fonts]
               .filter((face) => face.family.includes('Noto Serif'))
-              .map((face) => `${face.family} ${face.status}`),
+              .map((face) => `${face.family.replaceAll('"', '')} ${face.style} ${face.weight} ${face.status}`),
           ),
         { timeout: 15_000 },
       )
-      .toContain('Noto Serif loaded');
+      .toContain('Noto Serif normal 400 loaded');
     expect(await computed(page, 'p', 'font-family')).toContain('Noto Serif');
   });
 

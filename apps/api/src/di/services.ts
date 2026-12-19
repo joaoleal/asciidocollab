@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
+import pino from 'pino';
 import {
   Argon2PasswordHasher,
   HIBPBreachChecker,
@@ -13,9 +14,15 @@ import {
   SmtpRegistrationInvitationNotifier,
   SmtpEmailVerificationNotifier,
   InMemoryActiveCloneRegistry,
+  PrismaGitCredentialStore,
+  PrismaGitCredentialRenewals,
+  PrismaRepositoryWebhookRepository,
+  PrismaPendingWebhookDeregistrationRepository,
+  createWebhookProviderAdapterRegistry,
 } from '@asciidocollab/infrastructure';
 import type { EmailSender } from '@asciidocollab/domain';
 import type { getConfig } from '../config';
+import { GitCredentialRenewal } from '../lib/git-credential-renewal';
 import type { AppContainer } from '..';
 
 /** Inputs required to construct the domain service container. */
@@ -80,6 +87,50 @@ export function createServices(input: CreateServicesInput): AppContainer['servic
     ? new PrismaSessionStore(prisma, sessionEncryption)
     : undefined;
 
+  // A dedicated encryption instance, keyed with the dedicated git.credentialEncryptionKey
+  // (never the session key above): isolates a leaked session key from also decrypting stored
+  // git access tokens.
+  const gitCredentialEncryption = new SessionEncryption({
+    encryptionKey: appConfig.git.credentialEncryptionKey,
+  });
+
+  const gitCredentialStore = prisma
+    ? new PrismaGitCredentialStore(prisma, gitCredentialEncryption)
+    : undefined;
+
+  const gitCredentialRenewal = prisma
+    ? new GitCredentialRenewal({
+        renewals: new PrismaGitCredentialRenewals(prisma, gitCredentialEncryption),
+        oauth: appConfig.git.oauth,
+        logger: pino(),
+      })
+    : undefined;
+
+  // Each repository's webhook secret is sealed under the same dedicated credential key — the
+  // git-worker writes it when it registers the hook, and this process only ever decrypts it to
+  // verify an inbound delivery's signature. No provider token is read on that path.
+  const repositoryWebhookRepository = prisma
+    ? new PrismaRepositoryWebhookRepository(prisma.gitRepositoryWebhook, gitCredentialEncryption)
+    : undefined;
+
+  // A deleted project's provider hook is deleted by the git-worker (the one process that may call a
+  // provider). This process only copies what that needs — still encrypted — before the deletion
+  // cascades it away; it never decrypts it.
+  const pendingWebhookDeregistrations = prisma
+    ? new PrismaPendingWebhookDeregistrationRepository(prisma, gitCredentialEncryption)
+    : undefined;
+
+  const webhookProviderAdapters = createWebhookProviderAdapterRegistry();
+
+  // Another dedicated instance, keyed with git.oauth.stateEncryptionKey — encrypts/decrypts the
+  // OAuth guided-connect flow's stateless `state` parameter (never the session or credential key).
+  // Config loading (`assertGitOAuthConfigConsistent`) already guarantees this key is set whenever
+  // any provider's OAuth is actually configured, so an empty key here only ever occurs when OAuth is
+  // unavailable everywhere and this instance is never exercised.
+  const gitOAuthStateEncryption = new SessionEncryption({
+    encryptionKey: appConfig.git.oauth.stateEncryptionKey,
+  });
+
   const passwordResetNotifier = new SmtpPasswordResetNotifier(
     emailSender,
     appConfig.auth.email.templates.resetRequest.subject,
@@ -125,5 +176,11 @@ export function createServices(input: CreateServicesInput): AppContainer['servic
     registrationInvitationNotifier,
     emailVerificationNotifier,
     activeCloneRegistry,
+    gitCredentialStore,
+    gitOAuthStateEncryption,
+    repositoryWebhookRepository,
+    pendingWebhookDeregistrations,
+    gitCredentialRenewal,
+    webhookProviderAdapters,
   };
 }

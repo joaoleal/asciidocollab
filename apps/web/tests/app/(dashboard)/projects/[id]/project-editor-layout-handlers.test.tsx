@@ -272,14 +272,27 @@ jest.mock('@/hooks/use-file-selection', () => ({
 // a fallback that silently hardcoded the default would be visible rather than accidentally correct.
 const mockPreviewStyle = 'asciidoctor';
 
-jest.mock('@/hooks/use-editor-preferences', () => ({
-  useEditorPreferences: () => ({
+// Whether the preview panel starts shown. Open is what a user who never closed it gets; a spec about
+// the collapsed strip starts from a user who did.
+let mockPreviewPanelOpen = true;
+const mockSetPreviewPanelOpen = jest.fn();
+jest.mock('@/hooks/use-editor-preferences', () => {
+  const react: typeof React = jest.requireActual('react');
+  return {
+  useEditorPreferences: () => {
+    const [previewPanelOpen, setPreviewPanelOpenState] = react.useState(mockPreviewPanelOpen);
+    return {
     scrollSyncEnabled: true,
     setScrollSyncEnabled: jest.fn(),
     previewStyle: mockPreviewStyle,
     setPreviewStyle: jest.fn(),
     commentsPanelOpen: false,
     setCommentsPanelOpen: jest.fn(),
+    previewPanelOpen,
+    setPreviewPanelOpen: (value: boolean) => {
+      mockSetPreviewPanelOpen(value);
+      setPreviewPanelOpenState(value);
+    },
     // The panel-view preferences drive the left/right rails. They are part of the hook's contract,
     // so the stub has to supply them — an absent setter reaches a rail as an undefined onTabChange
     // and any tab click throws.
@@ -291,8 +304,10 @@ jest.mock('@/hooks/use-editor-preferences', () => ({
     setShowIncludedFiles: jest.fn(),
     outlineScope: 'document',
     setOutlineScope: jest.fn(),
-  }),
-}));
+    };
+  },
+  };
+});
 
 // Review wiring (feature 038): the layout consumes the review hook + members API at mount; stub
 // them so a bare mock Y.Doc never reaches the real anchor resolution.
@@ -370,7 +385,8 @@ beforeEach(() => {
   goToSymbolSelect.current = null;
   jest.requireMock('@/components/editor/asciidoc-editor').AsciiDocEditor.mockClear();
   jest.requireMock('@/components/asciidoc-preview').AsciiDocPreview.mockClear();
-  sessionStorage.clear();
+  mockPreviewPanelOpen = true;
+  mockSetPreviewPanelOpen.mockClear();
 });
 
 function lastEditorProperties() {
@@ -383,34 +399,43 @@ function lastPreviewProperties() {
 }
 
 describe('ProjectEditorLayout — preview toggle & scroll sync', () => {
-  test('expanding the preview persists open state and threads scroll/line handlers', () => {
+  test('the preview is shown for a user who never closed it, and threads scroll/line handlers', () => {
     render(<ProjectEditorLayout {...defaultProps} />);
-    fireEvent.click(screen.getByRole('button', { name: /expand preview/i }));
     expect(screen.getByTestId('asciidoc-preview')).toBeInTheDocument();
-    expect(sessionStorage.getItem('asciidoc-preview-open')).toBe('true');
+    expect(screen.queryByRole('button', { name: /expand preview/i })).not.toBeInTheDocument();
     // With the preview open + scrollSyncEnabled, the editor receives scroll/line handlers.
     expect(typeof lastEditorProperties()?.onScrollLine).toBe('function');
     expect(typeof lastEditorProperties()?.onLineClick).toBe('function');
   });
 
-  test('restores the preview-open state from sessionStorage on mount', async () => {
-    sessionStorage.setItem('asciidoc-preview-open', 'true');
+  test('a preview the user closed stays closed on mount', () => {
+    mockPreviewPanelOpen = false;
     render(<ProjectEditorLayout {...defaultProps} />);
-    await waitFor(() => expect(screen.getByTestId('asciidoc-preview')).toBeInTheDocument());
+    expect(screen.queryByTestId('asciidoc-preview')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /expand preview/i })).toBeInTheDocument();
+    expect(lastEditorProperties()?.onLineClick).toBeUndefined();
   });
 
-  test('collapsing the preview hides it and persists the closed state', () => {
+  test('expanding a closed preview shows it and remembers it open', () => {
+    mockPreviewPanelOpen = false;
     render(<ProjectEditorLayout {...defaultProps} />);
     fireEvent.click(screen.getByRole('button', { name: /expand preview/i }));
+    expect(screen.getByTestId('asciidoc-preview')).toBeInTheDocument();
+    expect(mockSetPreviewPanelOpen).toHaveBeenLastCalledWith(true);
+  });
+
+  test('collapsing the preview hides it and remembers it closed', () => {
+    render(<ProjectEditorLayout {...defaultProps} />);
     fireEvent.click(screen.getByRole('button', { name: /collapse preview/i }));
     expect(screen.queryByTestId('asciidoc-preview')).not.toBeInTheDocument();
-    expect(sessionStorage.getItem('asciidoc-preview-open')).toBe('false');
+    expect(mockSetPreviewPanelOpen).toHaveBeenLastCalledWith(false);
   });
 
   // The right panel is a member of the editor's panel group, so a collapsed-preview strip rendered
   // AFTER that group would sit beyond the right panel's rail instead of before it. Keeping the strip
   // inside the group is what holds it in the preview's own place: editor | preview | right panel.
   test('the collapsed preview strip keeps the preview\'s place in the row, inside the panel group', () => {
+    mockPreviewPanelOpen = false;
     render(<ProjectEditorLayout {...defaultProps} />);
 
     const strip = screen.getByRole('button', { name: /expand preview/i });
@@ -424,7 +449,6 @@ describe('ProjectEditorLayout — preview toggle & scroll sync', () => {
 
   test('scroll-sync handler dedups identical lines, line-click always re-fires', () => {
     render(<ProjectEditorLayout {...defaultProps} />);
-    fireEvent.click(screen.getByRole('button', { name: /expand preview/i }));
     const props = lastEditorProperties();
     act(() => { props.onScrollLine(5); });
     act(() => { props.onScrollLine(5); });
@@ -434,7 +458,6 @@ describe('ProjectEditorLayout — preview toggle & scroll sync', () => {
 
   test('preview scroll-sync + style toggles invoke their handlers', () => {
     render(<ProjectEditorLayout {...defaultProps} />);
-    fireEvent.click(screen.getByRole('button', { name: /expand preview/i }));
     fireEvent.click(screen.getByRole('button', { name: /toggle scroll sync/i }));
     fireEvent.click(screen.getByRole('button', { name: /set style/i }));
     // No throw — handlers are wired through to the preference setters.
@@ -558,7 +581,6 @@ describe('ProjectEditorLayout — main-file picker wiring', () => {
   test('the assembled-document preview path is used when the open file is the main file', () => {
     mockFileSelection = adocFile('mainfile-1');
     render(<ProjectEditorLayout {...defaultProps} mainFileNodeId="mainfile-1" />);
-    fireEvent.click(screen.getByRole('button', { name: /expand preview/i }));
     expect(lastPreviewProperties()?.mainPath).toBe('/path/mainfile-1.adoc');
   });
 });
@@ -864,14 +886,14 @@ describe('ProjectEditorLayout — collaboration-backed selection', () => {
     expect(mockGetDocumentContent).toHaveBeenCalledWith('p1', 'cf1');
   });
 
-  test('the offline fallback falls back to an empty buffer when GET /content fails', async () => {
+  test('the offline fallback shows an error, not an empty file, when GET /content fails', async () => {
     mockFileSelection = collabAdocFile();
     mockCollabDoc = { doc: {}, awareness: {}, connectionState: 'offline' };
     mockGetDocumentContent.mockRejectedValue(new Error('boom'));
     render(<ProjectEditorLayout {...defaultProps} />);
     await waitFor(() => expect(mockGetDocumentContent).toHaveBeenCalled());
-    // The editor still mounts read-only with an empty override rather than getting stuck pending.
-    await waitFor(() => expect(screen.getByTestId('asciidoc-editor')).toBeInTheDocument());
+    expect(await screen.findByText(/could not be loaded/)).toBeInTheDocument();
+    expect(screen.queryByTestId('asciidoc-editor')).not.toBeInTheDocument();
   });
 
   test('a reconnect that re-checks the role to observer flips the editor read-only', async () => {
@@ -921,7 +943,6 @@ describe('ProjectEditorLayout — restored-line & index-null edge branches', () 
       contentState: { content: null, etag: null, isLoading: true, error: null, isBinary: false, notFound: false },
     };
     const view = render(<ProjectEditorLayout {...defaultProps} />);
-    fireEvent.click(screen.getByRole('button', { name: /expand preview/i }));
 
     // The fetch lands. Every commit from here on is checked, not just the last one — the defect lived
     // entirely in an intermediate commit that the final state gives no sign of.
@@ -951,7 +972,6 @@ describe('ProjectEditorLayout — restored-line & index-null edge branches', () 
   test('reports the open file as settled when its content fetch fails', () => {
     mockFileSelection = adocFile('first');
     const view = render(<ProjectEditorLayout {...defaultProps} />);
-    fireEvent.click(screen.getByRole('button', { name: /expand preview/i }));
 
     mockFileSelection = {
       selectedFile: { nodeId: 'broken', nodeName: 'doc.adoc', path: '/doc.adoc', nodeType: 'file' as const },
@@ -976,7 +996,6 @@ describe('ProjectEditorLayout — restored-line & index-null edge branches', () 
       },
     };
     render(<ProjectEditorLayout {...defaultProps} />);
-    fireEvent.click(screen.getByRole('button', { name: /expand preview/i }));
 
     expect(lastPreviewProperties()?.contentPending).toBe(true);
   });
@@ -985,7 +1004,6 @@ describe('ProjectEditorLayout — restored-line & index-null edge branches', () 
     mockFileSelection = adocFile('mainfile-1');
     mockPathOf.mockImplementation(() => null);
     render(<ProjectEditorLayout {...defaultProps} mainFileNodeId="mainfile-1" />);
-    fireEvent.click(screen.getByRole('button', { name: /expand preview/i }));
     expect(lastPreviewProperties()?.mainPath).toBeUndefined();
   });
 });

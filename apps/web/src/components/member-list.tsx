@@ -1,11 +1,17 @@
 "use client";
 
 import { useState } from "react";
+import { UserMinus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Select, type SelectOption } from "@/components/ui/select";
 import { membersApi, ProjectMember, ProjectMemberRole } from "@/lib/api";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 
-const ALL_ROLES: ProjectMemberRole[] = ["viewer", "editor", "owner"];
+const ROLE_OPTIONS: readonly SelectOption<ProjectMemberRole>[] = [
+  { value: "viewer", label: "Viewer" },
+  { value: "editor", label: "Editor" },
+  { value: "owner", label: "Owner" },
+];
 
 interface MemberListProperties {
   projectId: string;
@@ -102,36 +108,29 @@ export function MemberList({
 
                 <div className="flex items-center gap-2">
                   {canManageRoles ? (
-                    <select
+                    <Select
+                      aria-label={`Role of ${member.displayName}`}
+                      size="toolbar"
+                      layout="hug"
+                      options={ROLE_OPTIONS}
                       value={member.role}
-                      onChange={(event) => {
-                        const selected = ALL_ROLES.find((r) => r === event.target.value);
-                        if (selected) handleRoleChange(member.userId, selected);
-                      }}
-                      disabled={isArchived || loading === member.userId || isLastOwnerSelf}
-                      title={
-                        isLastOwnerSelf
-                          ? "Assign the owner role to another member before changing your own role"
-                          : undefined
+                      onChange={(role) => void handleRoleChange(member.userId, role)}
+                      disabled={isArchived || loading === member.userId}
+                      disabledReason={
+                        isLastOwnerSelf && "Assign the owner role to another member before changing your own role"
                       }
-                      className="text-sm rounded-md border border-input bg-background px-2 py-1 disabled:opacity-50"
-                    >
-                      {ALL_ROLES.map((role) => (
-                        <option key={role} value={role} disabled={isLastOwnerSelf && role !== "owner"}>
-                          {role.charAt(0).toUpperCase() + role.slice(1)}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   ) : (
                     <span className="text-sm capitalize text-muted-foreground">{member.role}</span>
                   )}
 
                   {canManageRoles && canRemove && (
                     <Button
-                      variant="ghost"
-                      size="sm"
+                      variant="outline"
+                      size="toolbar"
+                      opens="dialog"
                       onClick={() => setRemoveTarget(member.userId)}
-                      disabled={loading === member.userId}
+                      busy={loading === member.userId}
                     >
                       Remove
                     </Button>
@@ -146,8 +145,11 @@ export function MemberList({
       <ConfirmationDialog
         open={!!removeTarget}
         onOpenChange={(isOpen) => { if (!isOpen) setRemoveTarget(null); }}
+        icon={UserMinus}
+        tone="destructive"
+        risk="They will lose access to the project."
         title="Remove member"
-        description="Are you sure you want to remove this member? They will lose access to the project."
+        description="Are you sure you want to remove this member?"
         confirmLabel="Remove"
         onConfirm={handleConfirmRemove}
         loading={!!loading}

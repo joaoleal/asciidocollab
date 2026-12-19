@@ -7,11 +7,10 @@ import { ProjectRepository } from '../../ports/project/project.repository';
 import { ProjectFileStore } from '../../ports/storage/project-file-store';
 import { CollaborativeContentEditor, ContentReplacement } from '../../ports/storage/collaborative-content-editor';
 import { CollaborativeContentReader } from '../../ports/storage/collaborative-content-reader';
-import { Document } from '../../entities/document';
-import { resolveFileContent, liveContentDeps } from './live-content';
+import { resolveFileContent, liveContentDeps, type ResolvedFileContent } from './live-content';
 import { projectInheritedAttributes } from './project-inherited-attributes';
 import { stripLeadingSlash } from '../file-tree/reference-rewrite';
-import { definitionSymbols } from '@asciidocollab/asciidoc-core';
+import { definitionSymbols, restoreLineEndings } from '@asciidocollab/asciidoc-core';
 import { dedupeReplacements } from './content-replacements';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { Logger } from '../../ports/observability/logger';
@@ -45,6 +44,18 @@ export type { RenamableSymbolKind } from './rename-symbol-validation';
  */
 function toReplacements(content: string, edits: Edit[]): ContentReplacement[] {
   return dedupeReplacements(edits.map((edit) => ({ find: content.slice(edit.from, edit.to), replace: edit.replacement })));
+}
+
+/** Each kind of symbol as the refusal of a taken name calls it, with its article. */
+const SYMBOL_WITH_ARTICLE: Record<RenamableSymbolKind, string> = {
+  anchor: 'an anchor',
+  attribute: 'an attribute',
+};
+
+/** A file of the project as the scan read it. */
+interface ScannedFile extends ResolvedFileContent {
+  /** The file's node in the project tree. */
+  readonly node: FileNode;
 }
 
 /** Input for {@link RenameSymbolUseCase}. */
@@ -176,7 +187,7 @@ export class RenameSymbolUseCase {
     // new name, and stage the edits for files that reference/define the old name.
     // Content is read LIVE for files open in a collab room (see resolveFileContent),
     // so a symbol typed in the editor but not yet saved is still found.
-    const staged: Array<{ node: FileNode; content: string; edits: Edit[]; document: Document | null }> = [];
+    const staged: Array<ScannedFile & { edits: Edit[] }> = [];
     let conflictingNewDefinition = false;
     let oldStillDefined = false;
     let newNameDefinitions = 0;
@@ -185,11 +196,11 @@ export class RenameSymbolUseCase {
     // project's content in hand, and the scan below reads the same snapshot — the same files this scan
     // always read, gathered up front so the rewrite pass can reuse them.
     const contentDeps = this.contentDeps(); // build once; reused for every file in the scan
-    const scanned: Array<{ node: FileNode; content: string; document: Document | null }> = [];
+    const scanned: ScannedFile[] = [];
     for (const node of documents) {
       const resolved = await resolveFileContent(contentDeps, projectId, node);
       if (!resolved) continue;
-      scanned.push({ node, content: resolved.content, document: resolved.document });
+      scanned.push({ node, ...resolved });
     }
 
     // Attributes each file inherits from the documents that include it, so a section id derived below
@@ -200,7 +211,7 @@ export class RenameSymbolUseCase {
       await this.mainFileId(projectId),
     );
 
-    for (const { node, content, document } of scanned) {
+    for (const { node, content, original, document } of scanned) {
       const symbols = extractSymbols(node.id.value, content, inherited.get(node.id.value));
       // `definitionSymbols` is the single authority for what defines a name in this family: for an
       // anchor rename it includes a heading's auto-generated section id (same xref namespace) but drops
@@ -224,7 +235,7 @@ export class RenameSymbolUseCase {
       newNameDefinitions += definitions.filter((symbol) => symbol.kind !== 'section' && matchesNew(symbol.name)).length;
 
       const edits = computeEdits(symbolKind, oldName, newName, content, symbols, matchesOld);
-      if (edits.length > 0) staged.push({ node, content, edits, document });
+      if (edits.length > 0) staged.push({ node, content, original, edits, document });
     }
 
     // A distinct new-name definition is a merge conflict for a normal rename. In
@@ -243,7 +254,7 @@ export class RenameSymbolUseCase {
     if (merge) {
       return {
         success: false,
-        error: new ValidationError(`Cannot rename to "${newName}": a ${symbolKind} with that name already exists`),
+        error: new ValidationError(`Cannot rename to "${newName}": ${SYMBOL_WITH_ARTICLE[symbolKind]} with that name already exists`),
       };
     }
 
@@ -255,7 +266,7 @@ export class RenameSymbolUseCase {
     let updatedReferences = 0;
     let rewrittenFiles = 0;
     const warnings: string[] = [];
-    for (const { node, content, edits, document } of staged) {
+    for (const { node, content, original, edits, document } of staged) {
       if (document && this.collaborativeContentEditor) {
         const applied = await this.collaborativeContentEditor.applyReplacements(
           projectId,
@@ -281,7 +292,7 @@ export class RenameSymbolUseCase {
       }
 
       // Apply right-to-left so earlier offsets stay valid as later slices are replaced.
-      const next = applyEdits(content, edits);
+      const next = restoreLineEndings(applyEdits(content, edits), original);
       await this.fileStore.write(projectId, node.path, Buffer.from(next, 'utf8'));
       updatedReferences += edits.length;
       rewrittenFiles += 1;

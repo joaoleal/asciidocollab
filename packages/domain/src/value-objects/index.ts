@@ -5,12 +5,24 @@ export { isSearchableTextFile } from './files/searchable-text-file';
 export { resolveSandboxedPath } from './files/sandboxed-path';
 export type { SandboxedPathResult } from './files/sandboxed-path';
 export { relativeProjectPath, toProjectRelative } from './files/relative-project-path';
+export {
+  hasReservedMetadataSegment,
+  isProjectContentPath,
+  isReservedMetadataName,
+  toRepositoryRelativePath,
+} from './files/repository-path';
+export { isCommitHash } from './git/commit-hash';
+export { isGitBranchName } from './git/git-branch-name';
+export { isValidGitRemoteUrl } from './git/git-remote-url';
 export { Uuid } from './ids/uuid';
 export { UserId } from './ids/user-id';
 export { ProjectId } from './ids/project-id';
 export { FileNodeId } from './ids/file-node-id';
 export { DocumentId } from './ids/document-id';
 export { GitRepositoryId } from './ids/git-repository-id';
+export { GitOperationId } from './ids/git-operation-id';
+export { GitConflictId } from './ids/git-conflict-id';
+export { RepositoryWebhookId } from './ids/repository-webhook-id';
 export { TemplateId } from './ids/template-id';
 export { AuditLogId } from './ids/audit-log-id';
 export { AuthAttemptTelemetryId } from './ids/auth-attempt-telemetry-id';
@@ -25,6 +37,10 @@ export { FileName } from './files/file-name';
 export { ProjectName } from './project/project-name';
 export { Role } from './identity/role';
 export { GitProvider } from './project/git-provider';
+export { DATA_CENTER_SERVER_URL_MAX_LENGTH } from './project/data-center-server-url';
+export { GIT_PROVIDER_STRATEGIES, findGitProviderStrategy } from './project/git-provider-strategies';
+export type { GitProviderStrategy } from './project/git-provider-strategies';
+export { HistoryCursor, HISTORY_CURSOR_MAX_OFFSET } from './git/history-cursor';
 export { MimeType } from './files/mime-type';
 export { FileNodeType } from './files/file-node-type';
 export { TemplateCategory } from './project/template-category';

@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
+import { UserMinus } from "lucide-react";
+import { AppDialog } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -8,8 +10,12 @@ import { adminApi, type AdminUser, ApiError } from "@/lib/api";
 
 interface RemoveTarget {
   user: AdminUser;
-  preview: Array<{ id: string; name: string }>;
+  /** The projects the removal hands to the viewer, or null when they could not be read. */
+  preview: Array<{ id: string; name: string }> | null;
 }
+
+/** Shown on the actions held back while another one is being saved. */
+const SAVING = "Saving the last change…";
 
 /** Admin page component for managing users, invitations, and open-registration settings. */
 export function UsersClient() {
@@ -58,8 +64,9 @@ export function UsersClient() {
   }
 
   async function openRemoveDialog(user: AdminUser) {
-    const preview = await adminApi.getUserRemovalPreview(user.id).catch(() => ({ projectsToTransfer: [] }));
-    setRemoveTarget({ user, preview: preview.projectsToTransfer });
+    // A failed read is shown as such: an empty list would read as "nothing is affected".
+    const preview = await adminApi.getUserRemovalPreview(user.id).catch(() => null);
+    setRemoveTarget({ user, preview: preview === null ? null : preview.projectsToTransfer });
   }
 
   function confirmRemove() {
@@ -91,7 +98,7 @@ export function UsersClient() {
           <p className="font-medium">Open Registration</p>
           <p className="text-sm text-muted-foreground">Allow anyone to self-register</p>
         </div>
-        <Button variant={openRegistration ? "default" : "outline"} onClick={toggleOpenRegistration} disabled={isPending}>
+        <Button variant={openRegistration ? "default" : "outline"} onClick={toggleOpenRegistration} busy={isPending}>
           {openRegistration ? "Enabled — click to disable" : "Disabled — click to enable"}
         </Button>
       </div>
@@ -103,7 +110,7 @@ export function UsersClient() {
             <Label htmlFor="inviteEmail">Email address</Label>
             <Input id="inviteEmail" type="email" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="user@example.com" required />
           </div>
-          <Button type="submit" disabled={isPending || !inviteEmail}>
+          <Button type="submit" busy={isPending} disabledReason={!inviteEmail && "Enter an email address first"}>
             {isPending ? "Sending…" : "Send Invitation"}
           </Button>
         </form>
@@ -142,10 +149,10 @@ export function UsersClient() {
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex gap-2 justify-end">
-                    <Button size="sm" variant="outline" onClick={() => toggleAdmin(user)} disabled={isPending}>
+                    <Button size="toolbar" variant="outline" onClick={() => toggleAdmin(user)} disabledReason={isPending && SAVING}>
                       {user.isAdmin ? "Remove Admin" : "Make Admin"}
                     </Button>
-                    <Button size="sm" variant="destructive" onClick={() => openRemoveDialog(user)} disabled={isPending}>
+                    <Button size="toolbar" variant="destructive" opens="dialog" onClick={() => void openRemoveDialog(user)} disabledReason={isPending && SAVING}>
                       Remove
                     </Button>
                   </div>
@@ -157,24 +164,38 @@ export function UsersClient() {
       </div>
 
       {removeTarget && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-background rounded-lg p-6 max-w-md w-full space-y-4 shadow-lg">
-            <h3 className="text-lg font-semibold">Remove {removeTarget.user.displayName}?</h3>
-            <p className="text-sm text-muted-foreground">This action cannot be undone.</p>
-            {removeTarget.preview.length > 0 && (
-              <div className="text-sm text-destructive space-y-1">
-                <p>These projects will be transferred to you:</p>
-                <ul className="list-disc pl-4">
-                  {removeTarget.preview.map((p) => <li key={p.id}>{p.name}</li>)}
-                </ul>
-              </div>
-            )}
-            <div className="flex gap-2 justify-end">
+        <AppDialog
+          open
+          onOpenChange={(open) => { if (!open) setRemoveTarget(null); }}
+          icon={UserMinus}
+          tone="destructive"
+          risk="The account is deleted. This action cannot be undone."
+          title={`Remove ${removeTarget.user.displayName}?`}
+          description="They can no longer sign in."
+          error={removeTarget.preview === null ? "The projects this would transfer to you could not be loaded, so nothing can be removed yet. Close this and try again." : null}
+          footer={
+            <>
               <Button variant="outline" onClick={() => setRemoveTarget(null)}>Cancel</Button>
-              <Button variant="destructive" onClick={confirmRemove} disabled={isPending}>Confirm</Button>
+              <Button
+                variant="destructive"
+                onClick={confirmRemove}
+                busy={isPending}
+                disabledReason={removeTarget.preview === null && "The list of affected projects could not be loaded"}
+              >
+                Remove
+              </Button>
+            </>
+          }
+        >
+          {removeTarget.preview !== null && removeTarget.preview.length > 0 && (
+            <div className="space-y-1 text-sm">
+              <p>These projects will be transferred to you:</p>
+              <ul className="list-disc pl-4">
+                {removeTarget.preview.map((p) => <li key={p.id}>{p.name}</li>)}
+              </ul>
             </div>
-          </div>
-        </div>
+          )}
+        </AppDialog>
       )}
     </div>
   );

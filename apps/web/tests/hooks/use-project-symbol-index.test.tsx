@@ -33,6 +33,7 @@ function latestSseHandlers(): {
   onEvent: (event: FileTreeEventDto) => void;
   onContentChanged: (event: { type: 'content-changed'; fileNodeId: string }) => void;
   onReconnect: () => void;
+  onTreeChanged: () => void;
 } {
   const calls = mockFileTreeEvents.mock.calls;
   const handlers = calls.at(-1)![1];
@@ -40,6 +41,7 @@ function latestSseHandlers(): {
     onEvent: handlers.onFileTreeEvent!,
     onContentChanged: handlers.onContentChanged!,
     onReconnect: handlers.onReconnect!,
+    onTreeChanged: () => handlers.onTreeChanged!({ type: 'tree-changed' }),
   };
 }
 
@@ -82,6 +84,20 @@ describe('useProjectSymbolIndex', () => {
     expect(result.current.index!.resolveXref('anchor-a')).not.toBe('unresolved');
     expect(result.current.index!.resolveXref('anchor-b')).not.toBe('unresolved');
     expect(result.current.index!.resolveXref('nope')).toBe('unresolved');
+  });
+
+  test("gives an image target the project's render options beneath the document's own lines, as they change", async () => {
+    const { result, rerender } = renderHook(
+      ({ projectAttributes }) => useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main', projectAttributes }),
+      { initialProps: { projectAttributes: new Map([['imagesdir', 'proj']]) } },
+    );
+    await waitFor(() => expect(result.current.index).not.toBeNull());
+    const built = result.current.index!;
+    expect(built.attributeScopesAt('a', [0])[0].get('imagesdir')).toBe('proj');
+
+    rerender({ projectAttributes: new Map([['imagesdir', 'pictures']]) });
+    expect(built.attributeScopesAt('a', [0])[0].get('imagesdir')).toBe('pictures');
+    expect(built.attributeScopesAt('a', [20], ':imagesdir: own\n\nimage::x.png[]\n')[0].get('imagesdir')).toBe('own');
   });
 
   test('fetches every reachable file exactly once and never the unreachable one', async () => {
@@ -442,16 +458,16 @@ describe('useProjectSymbolIndex', () => {
     expect(result.current.index!.resolveXref('anchor-a')).not.toBe('unresolved'); // still resolves safely
   });
 
-  test('clears the entire cache and rebuilds on an SSE reconnect', async () => {
+  test.each(['onReconnect', 'onTreeChanged'] as const)('clears the entire cache and rebuilds on %s', async (signal) => {
     const { result } = renderHook(() => useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main' }));
     await waitFor(() => expect(result.current.index).not.toBeNull());
     await new Promise((resolve) => setTimeout(resolve, 300)); // let the debounced rebuild settle
     const before = mockGetContent.mock.calls.length;
 
-    // A reconnect drops the whole cache + tree and re-reads the full reachable set.
-    const { onReconnect } = latestSseHandlers();
+    // Either one may hide any number of changes, so it drops the whole cache + tree and re-reads the full reachable set.
+    const handlers = latestSseHandlers();
     act(() => {
-      onReconnect();
+      handlers[signal]();
     });
     await waitFor(() => expect(mockGetContent.mock.calls.length).toBeGreaterThan(before));
     const refetched = mockGetContent.mock.calls.slice(before).map((call) => call[1]);

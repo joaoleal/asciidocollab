@@ -1,6 +1,5 @@
 // ForgotPasswordForm component tests.
 // Requires: @testing-library/react, @testing-library/jest-dom, jest-environment-jsdom
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ForgotPasswordForm } from '@/app/(auth)/forgot-password/forgot-password-form';
 

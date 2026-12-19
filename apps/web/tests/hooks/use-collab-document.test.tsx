@@ -15,6 +15,8 @@ const hocuspocusConstructor = jest.fn();
 jest.mock('@hocuspocus/provider', () => ({
   HocuspocusProvider: class {
     awareness = { setLocalState: jest.fn(), setLocalStateField: jest.fn() };
+    configuration = { websocketProvider: { send: jest.fn(), webSocket: null } };
+    unsyncedChanges = 0;
     on = jest.fn();
     off = jest.fn();
     destroy = jest.fn();
@@ -28,6 +30,8 @@ jest.mock('@hocuspocus/provider', () => ({
 class FakeProvider implements CollabProvider {
   awareness = { setLocalState: jest.fn(), setLocalStateField: jest.fn() } as unknown as CollabProvider['awareness'];
   destroy = jest.fn();
+  askAgain = jest.fn();
+  unsyncedChanges = 0;
   document: Y.Doc;
   name: string;
   url: string;
@@ -50,6 +54,28 @@ class FakeProvider implements CollabProvider {
   emit(event: string, payload?: unknown): void {
     for (const handler of this.handlers[event] ?? []) handler(payload);
   }
+
+  /** Reports a new count of unacknowledged changes, the way the real provider does. */
+  count(unsyncedChanges: number): void {
+    this.unsyncedChanges = unsyncedChanges;
+    this.emit('unsyncedChanges', { number: unsyncedChanges });
+  }
+
+  /** Opens the connection: the handshake itself counts as one change until it is acknowledged. */
+  open(): void {
+    this.emit('open');
+    this.count(1);
+  }
+
+  /** Completes the handshake, which also delivers everything that had not been sent. */
+  sync(): void {
+    this.emit('synced', { state: true });
+    this.count(0);
+  }
+
+  drop(): void {
+    this.emit('status', { status: 'disconnected' });
+  }
 }
 
 function setup(enabled = true) {
@@ -58,10 +84,13 @@ function setup(enabled = true) {
     provider = new FakeProvider(arguments_);
     return provider;
   };
+  const initialProperties: { projectId: string; yjsStateId: string; enabled: boolean; retrySignal?: string | null } = {
+    projectId: 'p1', yjsStateId: 'y1', enabled,
+  };
   const view = renderHook(
-    (props: { projectId: string; yjsStateId: string; enabled: boolean }) =>
+    (props: typeof initialProperties) =>
       useCollabDocument({ ...props, createProvider }),
-    { initialProps: { projectId: 'p1', yjsStateId: 'y1', enabled } },
+    { initialProps: initialProperties },
   );
   return { view, getProvider: () => provider as FakeProvider };
 }
@@ -262,5 +291,191 @@ describe('useCollabDocument', () => {
     expect(view.result.current.awareness).toBeNull();
     expect(() => view.unmount()).not.toThrow();
     expect((provider as FakeProvider).destroy).toHaveBeenCalled();
+  });
+});
+
+function refuseForGit(provider: FakeProvider): void {
+  provider.emit('authenticationFailed', { reason: 'git_operation_in_progress' });
+}
+
+describe('useCollabDocument — an editing session the server turns away', () => {
+  test('says that git is the reason, without waiting for the sync timeout', () => {
+    const { view, getProvider } = setup();
+    act(() => refuseForGit(getProvider()));
+    expect(view.result.current.connectionState).toBe('refused');
+    expect(view.result.current.refusal).toBe('git-operation');
+    expect(view.result.current.hasSynced).toBe(false);
+    act(() => { jest.advanceTimersByTime(COLLAB_SYNC_TIMEOUT_MS + 1); });
+    expect(view.result.current.connectionState).toBe('refused');
+  });
+
+  test.each([{ reason: 'Policy Violation' }, {}, undefined])('names no cause for any other refusal (%j)', (payload) => {
+    const { view, getProvider } = setup();
+    act(() => getProvider().emit('authenticationFailed', payload));
+    expect(view.result.current.connectionState).toBe('refused');
+    expect(view.result.current.refusal).toBe('not-accepted');
+  });
+
+  test('asks again by itself until it is let in', () => {
+    const { view, getProvider } = setup();
+    act(() => refuseForGit(getProvider()));
+    act(() => { jest.advanceTimersByTime(2000); });
+    expect(getProvider().askAgain).toHaveBeenCalledTimes(1);
+    act(() => refuseForGit(getProvider()));
+    act(() => { jest.advanceTimersByTime(5000); });
+    expect(getProvider().askAgain).toHaveBeenCalledTimes(2);
+    expect(view.result.current.connectionState).toBe('refused');
+
+    act(() => getProvider().emit('synced', { state: true }));
+    expect(view.result.current.connectionState).toBe('synced');
+    expect(view.result.current.refusal).toBeNull();
+    act(() => { jest.advanceTimersByTime(60_000); });
+    expect(getProvider().askAgain).toHaveBeenCalledTimes(2);
+  });
+
+  test('asks at once when the git operation moves on', () => {
+    const { view, getProvider } = setup();
+    act(() => { view.rerender({ projectId: 'p1', yjsStateId: 'y1', enabled: true, retrySignal: 'op:RUNNING' }); });
+    expect(getProvider().askAgain).not.toHaveBeenCalled();
+    act(() => refuseForGit(getProvider()));
+    act(() => { view.rerender({ projectId: 'p1', yjsStateId: 'y1', enabled: true, retrySignal: null }); });
+    expect(getProvider().askAgain).toHaveBeenCalledTimes(1);
+  });
+
+  test('leaves asking to the reconnect while the connection itself is down', () => {
+    const { view, getProvider } = setup();
+    act(() => refuseForGit(getProvider()));
+    act(() => getProvider().emit('status', { status: 'disconnected' }));
+    act(() => { jest.advanceTimersByTime(COLLAB_SYNC_TIMEOUT_MS + 1); });
+    expect(getProvider().askAgain).not.toHaveBeenCalled();
+    expect(view.result.current.connectionState).toBe('offline');
+  });
+
+  test('keeps the document of a session that had synced before it was turned away', () => {
+    const { view, getProvider } = setup();
+    act(() => getProvider().emit('synced', { state: true }));
+    const { doc } = view.result.current;
+    act(() => getProvider().emit('status', { status: 'disconnected' }));
+    act(() => refuseForGit(getProvider()));
+    expect(view.result.current).toMatchObject({ connectionState: 'refused', hasSynced: true, doc });
+  });
+
+  test('a lost connection that does not come back counts as offline', () => {
+    const { view, getProvider } = setup();
+    act(() => getProvider().emit('synced', { state: true }));
+    act(() => getProvider().emit('status', { status: 'disconnected' }));
+    act(() => { jest.advanceTimersByTime(COLLAB_SYNC_TIMEOUT_MS / 2); });
+    expect(view.result.current.connectionState).toBe('reconnecting');
+    act(() => getProvider().emit('status', { status: 'disconnected' }));
+    act(() => { jest.advanceTimersByTime(COLLAB_SYNC_TIMEOUT_MS / 2 + 1); });
+    expect(view.result.current).toMatchObject({ connectionState: 'offline', hasSynced: true });
+    act(() => getProvider().emit('synced', { state: true }));
+    expect(view.result.current.connectionState).toBe('synced');
+  });
+
+  test('stops asking once the file is closed', () => {
+    const { view, getProvider } = setup();
+    act(() => refuseForGit(getProvider()));
+    view.unmount();
+    act(() => { jest.advanceTimersByTime(60_000); });
+    expect(getProvider().askAgain).not.toHaveBeenCalled();
+  });
+});
+
+function leavingIsStopped(): boolean {
+  const event = new Event('beforeunload', { cancelable: true });
+  globalThis.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+describe('useCollabDocument — text the server has not acknowledged', () => {
+  const FILE_A = { projectId: 'p1', yjsStateId: 'y1', enabled: true };
+  const FILE_B = { projectId: 'p1', yjsStateId: 'y2', enabled: true };
+
+  /** Opens file A, types without a connection and switches to file B. */
+  function switchAwayWithUnsentText() {
+    const { view, getProvider } = setup();
+    const held = getProvider();
+    act(() => { held.open(); held.sync(); held.drop(); });
+    held.document.getText('codemirror').insert(0, 'typed offline');
+    act(() => held.count(1));
+    act(() => view.rerender(FILE_B));
+    return { view, getProvider, held };
+  }
+
+  test('survives a file switch, and is let go of once the server has it', () => {
+    const { held } = switchAwayWithUnsentText();
+    expect(held.destroy).not.toHaveBeenCalled();
+    act(() => { held.open(); });
+    expect(held.destroy).not.toHaveBeenCalled();
+    act(() => held.sync());
+    expect(held.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  test('is not shown to others as an open file while it waits', () => {
+    const { held } = switchAwayWithUnsentText();
+    expect(held.awareness?.setLocalState).toHaveBeenLastCalledWith(null);
+    act(() => { held.open(); held.sync(); });
+  });
+
+  test('is what the file shows when it is opened again, never a second copy', () => {
+    const { view, getProvider, held } = switchAwayWithUnsentText();
+    act(() => view.rerender(FILE_A));
+    expect(view.result.current.doc).toBe(held.document);
+    expect(view.result.current.hasSynced).toBe(true);
+    expect(getProvider().name).toBe('p1/y2');
+    expect(held.awareness?.setLocalState).toHaveBeenLastCalledWith({});
+
+    // Open again, it is an ordinary file: acknowledging its text does not close it.
+    act(() => { held.open(); held.sync(); });
+    expect(held.destroy).not.toHaveBeenCalled();
+    expect(view.result.current.connectionState).toBe('synced');
+    view.unmount();
+    expect(held.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  test('survives leaving the project as well', () => {
+    const { view, getProvider } = setup();
+    const held = getProvider();
+    act(() => { held.open(); held.sync(); held.count(1); });
+    view.unmount();
+    expect(held.destroy).not.toHaveBeenCalled();
+    act(() => held.count(0));
+    expect(held.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  test('a handshake without typing is nothing to wait for', () => {
+    const { view, getProvider } = setup();
+    const first = getProvider();
+    act(() => { first.open(); first.sync(); first.drop(); first.open(); });
+    expect(leavingIsStopped()).toBe(false);
+    act(() => view.rerender(FILE_B));
+    expect(first.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  test('closing the page is stopped only while something is unsent, in any file', () => {
+    const { view, getProvider } = setup();
+    const first = getProvider();
+    act(() => { first.open(); first.sync(); });
+    expect(leavingIsStopped()).toBe(false);
+    act(() => first.count(1));
+    expect(leavingIsStopped()).toBe(true);
+    act(() => { first.drop(); view.rerender(FILE_B); });
+    expect(leavingIsStopped()).toBe(true);
+    act(() => { first.open(); });
+    expect(leavingIsStopped()).toBe(true);
+    act(() => first.sync());
+    expect(leavingIsStopped()).toBe(false);
+  });
+
+  test('goes on asking for a refused session while it waits, and keeps the text', () => {
+    const { view, held } = switchAwayWithUnsentText();
+    act(() => { held.open(); refuseForGit(held); });
+    act(() => { jest.advanceTimersByTime(2000); });
+    expect(held.askAgain).toHaveBeenCalledTimes(1);
+    act(() => refuseForGit(held));
+    act(() => view.rerender(FILE_A));
+    expect(view.result.current).toMatchObject({ connectionState: 'refused', hasSynced: true, doc: held.document });
+    act(() => { held.open(); held.sync(); });
   });
 });

@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { EditorGoToSymbol } from '@/components/editor/editor-go-to-symbol';
 import type { ProjectSymbol } from '@asciidocollab/shared';
 
@@ -85,5 +85,65 @@ describe('EditorGoToSymbol', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'zzz-no-match' } });
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  test('ArrowUp moves the highlight back and stops at the first row', () => {
+    const { onSelect } = renderPalette();
+    const input = screen.getByRole('textbox');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledWith(SYMBOLS[1]);
+
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelect).toHaveBeenLastCalledWith(SYMBOLS[0]);
+  });
+
+  test('ArrowDown stops at the last row', () => {
+    const { onSelect } = renderPalette();
+    const input = screen.getByRole('textbox');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledWith(SYMBOLS[2]);
+  });
+
+  test('typing an ordinary character leaves the highlight where it is', () => {
+    const { onSelect, onClose } = renderPalette();
+    const input = screen.getByRole('textbox');
+    fireEvent.keyDown(input, { key: 'a' });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledWith(SYMBOLS[0]);
+  });
+
+  test('hovering a row moves the highlight to it', () => {
+    const { onSelect } = renderPalette();
+    fireEvent.mouseEnter(screen.getByText('api-reference').closest('button') as HTMLElement);
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledWith(SYMBOLS[2]);
+  });
+
+  test('a click on the backdrop closes the palette, one inside it does not', async () => {
+    const { onClose } = renderPalette();
+    // Radix listens for presses outside from the next tick on.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    fireEvent.pointerDown(screen.getByRole('dialog'));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.pointerDown(document.body);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test('a symbol whose file has no known path is listed and filtered on its name alone', () => {
+    const orphan: ProjectSymbol = { kind: 'anchor', name: 'orphan', fileId: 'gone', range: { from: 0, to: 1 } };
+    renderPalette({ symbols: [...SYMBOLS, orphan] });
+    expect(screen.getByText('orphan')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'orphan' } });
+    expect(screen.getByText('orphan')).toBeInTheDocument();
+    expect(screen.queryByText('overview')).not.toBeInTheDocument();
   });
 });

@@ -1,8 +1,8 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ProjectEditorLayout } from '@/app/(dashboard)/dashboard/projects/[id]/project-editor-layout';
-import type { ConnectionState } from '@/hooks/use-collab-document';
-import type { CollabAuthRole } from '@asciidocollab/shared';
+import type { ConnectionState, SessionRefusal, UseCollabDocumentOptions } from '@/hooks/use-collab-document';
+import type { CollabAuthRole, GitOperationStatusDto } from '@asciidocollab/shared';
 
 // the offline read-only fallback and mid-session role
 // demotion are derived in the layout (research D6, EditorMode). These tests
@@ -11,6 +11,15 @@ import type { CollabAuthRole } from '@asciidocollab/shared';
 
 let mockConnectionState: ConnectionState = 'synced';
 let mockCollabRole: CollabAuthRole = 'editor';
+let mockRefusal: SessionRefusal | null = null;
+let mockHasSynced = true;
+let mockRetrySignal: string | null | undefined;
+const mockContentChangedHandlers = new Set<(event: { fileNodeId: string }) => void>();
+
+const mockGit: { operation: GitOperationStatusDto | null; openConflicts: jest.Mock } = {
+  operation: null,
+  openConflicts: jest.fn(),
+};
 
 jest.mock('@/contexts/current-user-context', () => ({
   useCurrentUser: () => ({ userId: 'u-test', displayName: 'Test User', email: 't@example.com', avatarKey: null }),
@@ -51,8 +60,32 @@ jest.mock('@/hooks/use-file-selection', () => ({
 }));
 
 jest.mock('@/hooks/use-collab-document', () => ({
-  useCollabDocument: () => ({ doc: {}, awareness: {}, connectionState: mockConnectionState }),
+  useCollabDocument: ({ retrySignal }: UseCollabDocumentOptions) => {
+    mockRetrySignal = retrySignal;
+    return {
+      doc: {}, awareness: {}, connectionState: mockConnectionState, refusal: mockRefusal, hasSynced: mockHasSynced,
+    };
+  },
 }));
+jest.mock('@/app/(dashboard)/dashboard/projects/[id]/use-project-git', () => {
+  const actual: typeof import('@/app/(dashboard)/dashboard/projects/[id]/use-project-git') =
+    jest.requireActual('@/app/(dashboard)/dashboard/projects/[id]/use-project-git');
+  return {
+    useProjectGit: (options: Parameters<typeof actual.useProjectGit>[0]) => ({
+      ...actual.useProjectGit(options),
+      activeGitOperation: mockGit.operation,
+      setConflictPanelOpen: mockGit.openConflicts,
+    }),
+  };
+});
+jest.mock('@/hooks/use-file-tree-events', () => ({
+  useFileTreeEvents: (_projectId: string, handlers: { onContentChanged?: (event: { fileNodeId: string }) => void }) => {
+    if (handlers.onContentChanged) mockContentChangedHandlers.add(handlers.onContentChanged);
+  },
+}));
+
+let mockUnsent: 'waiting' | null = null;
+jest.mock('@/hooks/use-unsent-text', () => ({ useUnsentState: (doc: unknown) => (doc ? mockUnsent : null) }));
 
 const mockGetCollabInfo = jest.fn();
 jest.mock('@/lib/api/collab', () => ({ getCollabDocumentInfo: (...a: unknown[]) => mockGetCollabInfo(...a) }));
@@ -107,8 +140,9 @@ jest.mock('react-resizable-panels', () => ({
 
 // Capture the props the editor receives.
 jest.mock('@/components/editor/asciidoc-editor', () => ({
-  AsciiDocEditor: ({ content, canEdit, collab, connectionState }: {
+  AsciiDocEditor: ({ content, canEdit, collab, connectionState, refusalNotice }: {
     content: string; canEdit: boolean; collab?: { role: string } | null; connectionState?: string;
+    refusalNotice?: React.ReactNode;
   }) => (
     <div
       data-testid="editor"
@@ -116,6 +150,7 @@ jest.mock('@/components/editor/asciidoc-editor', () => ({
       data-collab-role={collab?.role ?? 'none'}
       data-connection={connectionState ?? 'none'}
     >
+      {refusalNotice}
       {content}
     </div>
   ),
@@ -137,6 +172,12 @@ const defaultProps = {
 beforeEach(() => {
   mockConnectionState = 'synced';
   mockCollabRole = 'editor';
+  mockRefusal = null;
+  mockHasSynced = true;
+  mockUnsent = null;
+  mockContentChangedHandlers.clear();
+  mockGit.operation = null;
+  mockGit.openConflicts.mockReset();
   mockGetCollabInfo.mockReset();
   mockGetDocumentContent.mockReset();
   // The cross-file symbol index fetches reachable file content (including the open file, which the
@@ -148,6 +189,7 @@ beforeEach(() => {
 describe('ProjectEditorLayout — offline read-only fallback', () => {
   test('when offline, the editor is read-only, seeded from GET /content, with the offline state', async () => {
     mockConnectionState = 'offline';
+    mockHasSynced = false;
     mockGetDocumentContent.mockResolvedValue('= Offline Content');
 
     render(<ProjectEditorLayout {...defaultProps} />);
@@ -214,5 +256,116 @@ describe('ProjectEditorLayout — mid-session role demotion', () => {
     await waitFor(() => expect(mockGetCollabInfo).toHaveBeenCalledWith('p1', 'n1'));
     // The re-check rejected, so the role is unchanged (the editor stays editable).
     expect(screen.getByTestId('editor')).toHaveAttribute('data-collab-role', 'editor');
+  });
+});
+
+function operation(overrides: Partial<GitOperationStatusDto>): GitOperationStatusDto {
+  return { id: 'op-1', kind: 'PULL', state: 'RUNNING', progress: 0, errorCode: null, driftSummary: null, ...overrides };
+}
+
+describe('ProjectEditorLayout — a file whose editing session is turned away', () => {
+  beforeEach(() => {
+    mockConnectionState = 'refused';
+    mockRefusal = 'git-operation';
+    mockHasSynced = false;
+    mockGetDocumentContent.mockResolvedValue('= Saved Content');
+    mockGetCollabInfo.mockResolvedValue(null);
+  });
+
+  test('shows the text the project holds, read-only, and why', async () => {
+    mockGit.operation = operation({});
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.queryByTestId('editor')).not.toBeInTheDocument();
+    const editor = await screen.findByTestId('editor');
+    expect(editor).toHaveTextContent('= Saved Content');
+    expect(editor).toHaveAttribute('data-can-edit', 'false');
+    expect(editor).toHaveAttribute('data-collab-role', 'none');
+    expect(editor).toHaveTextContent(/A pull is running/);
+  });
+
+  test('offers the conflicts to somebody who may resolve them', async () => {
+    mockGit.operation = operation({ kind: 'BRANCH_SWITCH', state: 'AWAITING_CONFLICT' });
+    render(<ProjectEditorLayout {...defaultProps} />);
+    const editor = await screen.findByTestId('editor');
+    expect(editor).toHaveTextContent(/branch switch is waiting for a decision/);
+    fireEvent.click(within(editor).getByRole('button', { name: 'Open conflicts' }));
+    expect(mockGit.openConflicts).toHaveBeenCalledWith(true);
+  });
+
+  test('does not offer the conflicts to a viewer', async () => {
+    mockGit.operation = operation({ state: 'AWAITING_CONFLICT' });
+    render(<ProjectEditorLayout {...defaultProps} canEdit={false} />);
+    const editor = await screen.findByTestId('editor');
+    expect(within(editor).queryByRole('button', { name: 'Open conflicts' })).not.toBeInTheDocument();
+  });
+
+  test('becomes the normal editor when the session is accepted', async () => {
+    const { rerender } = render(<ProjectEditorLayout {...defaultProps} />);
+    await screen.findByTestId('editor');
+    mockConnectionState = 'synced';
+    mockRefusal = null;
+    mockHasSynced = true;
+    rerender(<ProjectEditorLayout {...defaultProps} />);
+    const editor = screen.getByTestId('editor');
+    expect(editor).toHaveAttribute('data-can-edit', 'true');
+    expect(editor).toHaveAttribute('data-collab-role', 'editor');
+    expect(editor).not.toHaveTextContent(/read-only/);
+  });
+
+  test('keeps the document of a session that had synced, but read-only', () => {
+    mockHasSynced = true;
+    render(<ProjectEditorLayout {...defaultProps} />);
+    const editor = screen.getByTestId('editor');
+    expect(editor).toHaveAttribute('data-collab-role', 'editor');
+    expect(editor).toHaveAttribute('data-can-edit', 'false');
+    expect(editor).not.toHaveTextContent(/keep this page open/);
+  });
+
+  test('says that typing is not saved yet, only when there is some', () => {
+    mockHasSynced = true;
+    mockUnsent = 'waiting';
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('editor')).toHaveTextContent(/keep this page open/);
+  });
+
+  test('asks for the session again when the git operation moves on', () => {
+    mockGit.operation = operation({});
+    const { rerender } = render(<ProjectEditorLayout {...defaultProps} />);
+    const whileRunning = mockRetrySignal;
+    mockGit.operation = null;
+    rerender(<ProjectEditorLayout {...defaultProps} />);
+    expect(whileRunning).toBeTruthy();
+    expect(mockRetrySignal).not.toBe(whileRunning);
+  });
+
+  test('follows what others save to the file meanwhile', async () => {
+    render(<ProjectEditorLayout {...defaultProps} />);
+    await screen.findByTestId('editor');
+    mockGetDocumentContent.mockResolvedValue('= Saved Later');
+    act(() => { for (const announce of mockContentChangedHandlers) announce({ fileNodeId: 'n1' }); });
+    await waitFor(() => expect(screen.getByTestId('editor')).toHaveTextContent('= Saved Later'));
+  });
+
+  test('shows an error, never an empty editor, while the text cannot be read, and reads it again by itself', async () => {
+    jest.useFakeTimers();
+    try {
+      mockGetDocumentContent.mockRejectedValue(new Error('network'));
+      render(<ProjectEditorLayout {...defaultProps} />);
+      await act(async () => { await jest.advanceTimersByTimeAsync(0); });
+      expect(screen.queryByTestId('editor')).not.toBeInTheDocument();
+      expect(screen.getByText(/could not be loaded/)).toBeInTheDocument();
+      mockGetDocumentContent.mockResolvedValue('= Saved Content');
+      await act(async () => { await jest.advanceTimersByTimeAsync(5000); });
+      expect(screen.getByTestId('editor')).toHaveTextContent('= Saved Content');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a file still being opened shows a placeholder, not an empty editor', () => {
+    mockConnectionState = 'connecting';
+    mockRefusal = null;
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.queryByTestId('editor')).not.toBeInTheDocument();
   });
 });

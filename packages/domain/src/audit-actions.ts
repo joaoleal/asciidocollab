@@ -45,3 +45,40 @@ export const AUDIT_REVIEW_REANCHORED = 'review.reanchored';
 export const AUDIT_REVIEW_ITEM_DELETED = 'review.item_deleted';
 export const AUDIT_REVIEW_DOCUMENT_CLEARED = 'review.document_cleared';
 export const AUDIT_REVIEW_PROJECT_CLEARED = 'review.project_cleared';
+
+// Git operation terminal outcomes, recorded by the git-worker run loop
+export const AUDIT_GIT_OPERATION_SUCCEEDED = 'git.operation_succeeded';
+export const AUDIT_GIT_OPERATION_FAILED = 'git.operation_failed';
+export const AUDIT_GIT_OPERATION_ABORTED = 'git.operation_aborted';
+
+// Git repository connection lifecycle
+export const AUDIT_GIT_REPOSITORY_CONNECTED = 'git.repository_connected';
+export const AUDIT_GIT_REPOSITORY_DISCONNECTED = 'git.repository_disconnected';
+export const AUDIT_GIT_REPOSITORY_REATTACHED = 'git.repository_reattached';
+
+// Per-file conflict resolution
+export const AUDIT_GIT_CONFLICT_RESOLVED = 'git.conflict_resolved';
+
+// Completing (all conflicts resolved) or undoing a conflicted/clean pull
+export const AUDIT_GIT_CONFLICTS_RESOLVED = 'git.conflicts_resolved';
+export const AUDIT_GIT_PULL_UNDONE = 'git.pull_undone';
+
+// A clean pull landed, but the reconciler hit drift it had to auto-repair or (folder-occupied path)
+// drop — recorded so the user, who has no log access, can see which paths were affected and recover.
+export const AUDIT_GIT_PULL_PARTIALLY_APPLIED = 'git.pull_partially_applied';
+
+// The same drift surfaced while landing a clean branch switch's change-set (the switch counterpart to
+// `git.pull_partially_applied`), recorded only when the reconciler reported at least one anomaly.
+export const AUDIT_GIT_BRANCH_SWITCH_PARTIALLY_APPLIED = 'git.branch_switch_partially_applied';
+
+// Project-level maintainer-editable git-ignore patterns
+export const AUDIT_PROJECT_GIT_IGNORE_PATTERNS_UPDATED = 'project.git_ignore_patterns_updated';
+
+// Short, synchronous mutating git actions (commit/amend/discard/stage/branch/credential)
+export const AUDIT_GIT_CHANGES_COMMITTED = 'git.changes_committed';
+export const AUDIT_GIT_COMMIT_AMENDED = 'git.commit_amended';
+export const AUDIT_GIT_CHANGES_DISCARDED = 'git.changes_discarded';
+export const AUDIT_GIT_CHANGES_STAGED = 'git.changes_staged';
+export const AUDIT_GIT_CHANGES_UNSTAGED = 'git.changes_unstaged';
+export const AUDIT_GIT_BRANCH_CREATED = 'git.branch_created';
+export const AUDIT_GIT_CREDENTIAL_ROTATED = 'git.credential_rotated';

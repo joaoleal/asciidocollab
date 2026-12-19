@@ -1,4 +1,3 @@
-import { User } from '../../entities/user';
 import { UserId } from '../../value-objects/ids/user-id';
 import { EmailVerificationToken } from '../../entities/email-verification-token';
 import { AuditLog } from '../../entities/audit-log';
@@ -61,20 +60,10 @@ export class VerifyEmailUseCase {
     await this.tokenRepo.save(usedToken);
 
     // Mark user verified
-    const verifiedUser = new User(
-      user.id,
-      user.email,
-      user.displayName,
-      user.passwordHash,
-      user.passwordHistory,
-      user.samlSubject,
-      user.mfaSecret,
-      user.isAdmin,
-      user.timestamps,
-      true,
-      user.registrationMethod,
-    );
-    await this.userRepo.save(verifiedUser);
+    const verifiedUser = user.with({ emailVerified: true });
+    if (!(await this.userRepo.saveChanges(user, verifiedUser))) {
+      return { success: false, error: new InvalidTokenError('Invalid or expired verification token') };
+    }
 
     await this.auditLogRepo.save(new AuditLog(
       AuditLogId.create(randomUUID()),

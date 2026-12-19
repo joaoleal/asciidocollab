@@ -1,0 +1,1144 @@
+{
+  "_type": "element",
+  "tags": null,
+  "links": null,
+  "_stage": "layouted",
+  "sourcePath": "views.c4",
+  "description": {
+    "md": "The other half of the ports infrastructure implements. The webhook\nregistrar has a second adapter in the git worker, which is the one that\ncalls the git host. Adapters are green and ports red, as everywhere."
+  },
+  "title": "Level 3 — The ports infrastructure implements: files and services",
+  "id": "portsServices",
+  "routing": "ortho",
+  "autoLayout": {
+    "direction": "LR",
+    "nodeSep": 24,
+    "rankSep": 220
+  },
+  "notation": {
+    "nodes": [
+      {
+        "title": "Adapter: implements a port",
+        "shape": "component",
+        "color": "translation",
+        "kinds": [
+          "adapter"
+        ]
+      },
+      {
+        "title": "Port: an interface the domain owns",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "port"
+        ]
+      }
+    ]
+  },
+  "hash": "_U83wwWMNRl973mSj5j58eUNFUc1A1girmaaTWN81u8",
+  "bounds": {
+    "x": -170,
+    "y": -90,
+    "width": 1900,
+    "height": 1200
+  },
+  "nodes": [
+    {
+      "id": "asciidocollab.infrastructure.filesystemStore",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1n9b6i0"
+      ],
+      "title": "FilesystemProjectFileStore",
+      "modelRef": "asciidocollab.infrastructure.filesystemStore",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Files under the storage root."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": -160,
+      "y": -80,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 68,
+        "y": 69,
+        "width": 194,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.filesystemYjs",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "6q52gh"
+      ],
+      "title": "FilesystemYjsStateStore",
+      "modelRef": "asciidocollab.infrastructure.filesystemYjs",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "State files under the storage root."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": -160,
+      "y": 160,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 74,
+        "y": 69,
+        "width": 181,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.filesystemExtensions",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "112hao0"
+      ],
+      "title": "FilesystemPdfExtensionSource",
+      "modelRef": "asciidocollab.infrastructure.filesystemExtensions",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Scans the extension folder, within limits set in the configuration."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": -160,
+      "y": 420,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 42,
+        "y": 62,
+        "width": 245,
+        "height": 54
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.collabClients",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1qz4uvi"
+      ],
+      "title": "HTTP collaborative editors",
+      "modelRef": "asciidocollab.infrastructure.collabClients",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "HttpCollaborativeContentEditor and HttpStructuredCollaborativeEditor."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": -160,
+      "y": 660,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 69,
+        "y": 62,
+        "width": 193,
+        "height": 54
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.workerDeregistrar",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "69hk9"
+      ],
+      "title": "Webhook deregistrar",
+      "modelRef": "asciidocollab.infrastructure.workerDeregistrar",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Asks the worker to delete a webhook."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": -160,
+      "y": 920,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 63,
+        "y": 69,
+        "width": 203,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.webhookVerifiers",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "o7g461"
+      ],
+      "title": "git-webhooks",
+      "modelRef": "asciidocollab.infrastructure.webhookVerifiers",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "One verifier and parser per provider."
+      },
+      "tags": [
+        "trust-boundary"
+      ],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 880,
+      "y": -80,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 66,
+        "y": 69,
+        "width": 197,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.re2",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "13bt3nv"
+      ],
+      "title": "Re2RegexEngine",
+      "modelRef": "asciidocollab.infrastructure.re2",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Linear-time regular expressions."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 880,
+      "y": 160,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 77,
+        "y": 69,
+        "width": 175,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.cloneRegistryAdapter",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "14mxxkq"
+      ],
+      "title": "InMemoryActiveCloneRegistry",
+      "modelRef": "asciidocollab.infrastructure.cloneRegistryAdapter",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Counts within one API process."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 880,
+      "y": 420,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 55,
+        "y": 69,
+        "width": 219,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.authServices",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1vvr92m"
+      ],
+      "title": "Argon2, HIBP, common passwords, tokens",
+      "modelRef": "asciidocollab.infrastructure.authServices",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Passwords and tokens."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 880,
+      "y": 660,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 79,
+        "y": 60,
+        "width": 172,
+        "height": 58
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.mail",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "11pv58z"
+      ],
+      "title": "NodemailerEmailSender and SMTP notifiers",
+      "modelRef": "asciidocollab.infrastructure.mail",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Sends through SMTP."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": 880,
+      "y": 920,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 76,
+        "y": 60,
+        "width": 177,
+        "height": 58
+      }
+    },
+    {
+      "id": "asciidocollab.domain.fileStore",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "1n9b6i0"
+      ],
+      "outEdges": [],
+      "title": "ProjectFileStore",
+      "modelRef": "asciidocollab.domain.fileStore",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "The bytes of every project file."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 340,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 78,
+        "y": 69,
+        "width": 164,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.domain.yjsStore",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "6q52gh"
+      ],
+      "outEdges": [],
+      "title": "YjsStateStore",
+      "modelRef": "asciidocollab.domain.yjsStore",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "The saved Yjs state of each document."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 340,
+      "y": 160,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 54,
+        "y": 69,
+        "width": 211,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.domain.extensionSource",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "112hao0"
+      ],
+      "outEdges": [],
+      "title": "PdfExtensionSourcePort",
+      "modelRef": "asciidocollab.domain.extensionSource",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "The PDF converter extensions an administrator installed."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 340,
+      "y": 420,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 32,
+        "y": 62,
+        "width": 255,
+        "height": 54
+      }
+    },
+    {
+      "id": "asciidocollab.domain.collabContent",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "1qz4uvi"
+      ],
+      "outEdges": [],
+      "title": "Collaborative content",
+      "modelRef": "asciidocollab.domain.collabContent",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Reads or changes a document somebody may have open."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 340,
+      "y": 660,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 19,
+        "y": 62,
+        "width": 281,
+        "height": 54
+      }
+    },
+    {
+      "id": "asciidocollab.domain.webhookRegistrar",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "69hk9"
+      ],
+      "outEdges": [],
+      "title": "RepositoryWebhookRegistrar",
+      "modelRef": "asciidocollab.domain.webhookRegistrar",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Registers and deletes a push webhook."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 340,
+      "y": 920,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 53,
+        "y": 69,
+        "width": 214,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.domain.webhookAdapter",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "o7g461"
+      ],
+      "outEdges": [],
+      "title": "WebhookProviderAdapter",
+      "modelRef": "asciidocollab.domain.webhookAdapter",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Verifies and parses a webhook delivery."
+      },
+      "tags": [
+        "trust-boundary"
+      ],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 1400,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 52,
+        "y": 69,
+        "width": 216,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.domain.regexEngine",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "13bt3nv"
+      ],
+      "outEdges": [],
+      "title": "RegexEngine",
+      "modelRef": "asciidocollab.domain.regexEngine",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Searches with a pattern a user wrote, in linear time."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 1400,
+      "y": 160,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 36,
+        "y": 62,
+        "width": 248,
+        "height": 54
+      }
+    },
+    {
+      "id": "asciidocollab.domain.cloneRegistry",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "14mxxkq"
+      ],
+      "outEdges": [],
+      "title": "ActiveCloneRegistry",
+      "modelRef": "asciidocollab.domain.cloneRegistry",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Keeps each user to one clone at a time."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 1400,
+      "y": 420,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 52,
+        "y": 69,
+        "width": 215,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.domain.credentialServices",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "1vvr92m"
+      ],
+      "outEdges": [],
+      "title": "Password and token services",
+      "modelRef": "asciidocollab.domain.credentialServices",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Hashes and checks passwords, makes tokens."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 1400,
+      "y": 660,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 33,
+        "y": 69,
+        "width": 253,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.domain.notifiers",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "11pv58z"
+      ],
+      "outEdges": [],
+      "title": "EmailSender and notifiers",
+      "modelRef": "asciidocollab.domain.notifiers",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Verification, invitation and reset mail."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 1400,
+      "y": 920,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 60,
+        "y": 69,
+        "width": 199,
+        "height": 39
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "1n9b6i0",
+      "source": "asciidocollab.infrastructure.filesystemStore",
+      "target": "asciidocollab.domain.fileStore",
+      "label": "implements",
+      "points": [
+        [
+          170,
+          0
+        ],
+        [
+          170,
+          0
+        ],
+        [
+          332,
+          0
+        ],
+        [
+          332,
+          0
+        ]
+      ],
+      "labelBBox": {
+        "x": 207,
+        "y": -28,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1erletu"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "6q52gh",
+      "source": "asciidocollab.infrastructure.filesystemYjs",
+      "target": "asciidocollab.domain.yjsStore",
+      "label": "implements",
+      "points": [
+        [
+          170,
+          240
+        ],
+        [
+          170,
+          240
+        ],
+        [
+          332,
+          240
+        ],
+        [
+          332,
+          240
+        ]
+      ],
+      "labelBBox": {
+        "x": 207,
+        "y": 212,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "kryx9g"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "112hao0",
+      "source": "asciidocollab.infrastructure.filesystemExtensions",
+      "target": "asciidocollab.domain.extensionSource",
+      "label": "implements",
+      "points": [
+        [
+          170,
+          500
+        ],
+        [
+          170,
+          500
+        ],
+        [
+          332,
+          500
+        ],
+        [
+          332,
+          500
+        ]
+      ],
+      "labelBBox": {
+        "x": 207,
+        "y": 472,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "kmxlbo"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "1qz4uvi",
+      "source": "asciidocollab.infrastructure.collabClients",
+      "target": "asciidocollab.domain.collabContent",
+      "label": "implements",
+      "points": [
+        [
+          170,
+          740
+        ],
+        [
+          170,
+          740
+        ],
+        [
+          332,
+          740
+        ],
+        [
+          332,
+          740
+        ]
+      ],
+      "labelBBox": {
+        "x": 207,
+        "y": 712,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "l0tuhe"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "69hk9",
+      "source": "asciidocollab.infrastructure.workerDeregistrar",
+      "target": "asciidocollab.domain.webhookRegistrar",
+      "label": "implements",
+      "points": [
+        [
+          170,
+          1000
+        ],
+        [
+          170,
+          1000
+        ],
+        [
+          332,
+          1000
+        ],
+        [
+          332,
+          1000
+        ]
+      ],
+      "labelBBox": {
+        "x": 207,
+        "y": 972,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "xxgqqc"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "o7g461",
+      "source": "asciidocollab.infrastructure.webhookVerifiers",
+      "target": "asciidocollab.domain.webhookAdapter",
+      "label": "implements",
+      "points": [
+        [
+          1210,
+          0
+        ],
+        [
+          1210,
+          0
+        ],
+        [
+          1392,
+          0
+        ],
+        [
+          1392,
+          0
+        ]
+      ],
+      "labelBBox": {
+        "x": 1257,
+        "y": -28,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1532h1j"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "13bt3nv",
+      "source": "asciidocollab.infrastructure.re2",
+      "target": "asciidocollab.domain.regexEngine",
+      "label": "implements",
+      "points": [
+        [
+          1210,
+          240
+        ],
+        [
+          1210,
+          240
+        ],
+        [
+          1392,
+          240
+        ],
+        [
+          1392,
+          240
+        ]
+      ],
+      "labelBBox": {
+        "x": 1257,
+        "y": 212,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1pvsk9g"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "14mxxkq",
+      "source": "asciidocollab.infrastructure.cloneRegistryAdapter",
+      "target": "asciidocollab.domain.cloneRegistry",
+      "label": "implements",
+      "points": [
+        [
+          1210,
+          500
+        ],
+        [
+          1210,
+          500
+        ],
+        [
+          1392,
+          500
+        ],
+        [
+          1392,
+          500
+        ]
+      ],
+      "labelBBox": {
+        "x": 1257,
+        "y": 472,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "s9ld5u"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "1vvr92m",
+      "source": "asciidocollab.infrastructure.authServices",
+      "target": "asciidocollab.domain.credentialServices",
+      "label": "implements",
+      "points": [
+        [
+          1210,
+          740
+        ],
+        [
+          1210,
+          740
+        ],
+        [
+          1392,
+          740
+        ],
+        [
+          1392,
+          740
+        ]
+      ],
+      "labelBBox": {
+        "x": 1257,
+        "y": 712,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "13enrjr"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "11pv58z",
+      "source": "asciidocollab.infrastructure.mail",
+      "target": "asciidocollab.domain.notifiers",
+      "label": "implements",
+      "points": [
+        [
+          1210,
+          1000
+        ],
+        [
+          1210,
+          1000
+        ],
+        [
+          1392,
+          1000
+        ],
+        [
+          1392,
+          1000
+        ]
+      ],
+      "labelBBox": {
+        "x": 1257,
+        "y": 972,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "28cbm1"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    }
+  ],
+  "_layout": "manual"
+}

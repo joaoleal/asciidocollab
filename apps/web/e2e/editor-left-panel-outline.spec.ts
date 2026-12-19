@@ -6,7 +6,7 @@ import {
   cleanupProject,
   createTestFile,
 } from './helpers/test-project';
-import { setMainFile, waitCollabSynced } from './helpers/editor';
+import { setMainFile, waitCollabSynced, showPreview } from './helpers/editor';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
@@ -102,7 +102,7 @@ test.describe('Editor left panel: Outline view (028)', () => {
     await expect(outlineRow(page, 'Reference')).toBeVisible();
 
     // Open the preview, then click a deep heading: the editor moves there and the preview follows.
-    await page.getByRole('button', { name: /expand preview/i }).click();
+    await showPreview(page);
     await outlineRow(page, 'Reference').click();
     await expect(page.locator('.cm-editor .cm-activeLine')).toContainText('Reference', { timeout: 10_000 });
 

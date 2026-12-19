@@ -156,11 +156,14 @@ export interface LinkHandlerResult {
   /**
    * Handle a mousedown DOM event, potentially triggering navigation.
    *
-   * @param event - The mouse event.
+   * @param event - The mouse event: its modifier keys, where it landed, and its default action.
    * @param view - The editor view to query for document position.
    */
-  handleMousedown: (event: MouseEvent, view: Pick<EditorView, 'state' | 'posAtCoords'>) => void;
+  handleMousedown: (event: LinkClick, view: Pick<EditorView, 'state' | 'posAtCoords'>) => void;
 }
+
+/** The parts of a mousedown the handler reads: the modifier keys, where it landed, its default action. */
+export type LinkClick = Pick<MouseEvent, 'ctrlKey' | 'metaKey' | 'clientX' | 'clientY' | 'preventDefault'>;
 
 /** Creates a link handler that intercepts Ctrl+click events for include paths, xrefs, and URLs. */
 export function createLinkHandler(
@@ -169,7 +172,7 @@ export function createLinkHandler(
   getIndex?: () => ProjectSymbolIndex | null,
 ): LinkHandlerResult {
   function handleMousedown(
-    event: MouseEvent,
+    event: LinkClick,
     view: Pick<EditorView, 'state' | 'posAtCoords'>,
   ): void {
     if (!(event.ctrlKey || event.metaKey)) return;
@@ -205,7 +208,11 @@ export function createLinkHandler(
       rawPath: string,
       kind: 'include' | 'image',
     ): { status: 'ok'; path: string } | { status: 'unresolved' } | { status: 'ignore' } => {
-      const attributes = index ? index.effectiveAttributes(index.activeFileId) : NO_ATTRIBUTES;
+      // The attributes in effect at the macro's line, as Asciidoctor renders it: the project's render
+      // options, then the includers above the include point, then this file's lines above the macro.
+      const attributes = index
+        ? (index.attributeScopesAt(index.activeFileId, [lineObject.from], view.state.doc.toString())[0] ?? NO_ATTRIBUTES)
+        : NO_ATTRIBUTES;
       const resolved =
         kind === 'image'
           ? resolveImageTarget(rawPath, attributes)

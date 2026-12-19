@@ -123,7 +123,8 @@ export class PrismaProjectRepository implements ProjectRepository {
 
 function toDomainProject(record: {
   id: string; name: string; description: string | null;
-  tags: unknown; archivedAt: Date | null; mainFileNodeId?: string | null; language?: string | null; createdAt: Date; updatedAt: Date;
+  tags: unknown; archivedAt: Date | null; mainFileNodeId?: string | null; language?: string | null;
+  createdAt: Date; updatedAt: Date;
 }): Project {
   return new Project(
     ProjectId.create(record.id),
@@ -141,7 +142,8 @@ function toDomainProject(record: {
 
 function toPersistenceProject(project: Project): {
   id: string; name: string; description: string | null;
-  tags: string[]; mainFileNodeId: string | null; language: string | null; createdAt: Date; updatedAt: Date;
+  tags: string[]; mainFileNodeId: string | null; language: string | null;
+  createdAt: Date; updatedAt: Date;
 } {
   return {
     id: project.id.value,

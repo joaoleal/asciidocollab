@@ -46,7 +46,7 @@ export function ResetPasswordForm({ token, passwordPolicy }: ResetPasswordFormPr
           confirmPassword: z.string(),
         })
         .refine((data) => data.newPassword === data.confirmPassword, {
-          message: "Passwords do not match",
+          error: "Passwords do not match",
           path: ["confirmPassword"],
         }),
     [passwordPolicy],
@@ -131,7 +131,7 @@ export function ResetPasswordForm({ token, passwordPolicy }: ResetPasswordFormPr
                 {submitError}
               </p>
             )}
-            <Button type="submit" className="w-full" disabled={!isFormValid || isPending}>
+            <Button type="submit" layout="fill" busy={isPending} disabledReason={!isFormValid && "Fill in every field correctly first"}>
               {isPending ? "Resetting…" : "Reset password"}
             </Button>
           </div>

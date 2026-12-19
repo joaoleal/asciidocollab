@@ -1,8 +1,9 @@
 import { resolveSandboxedPath, type SandboxedPathResult } from '../value-objects/files/sandboxed-path';
+import { relativeProjectPath } from '../value-objects/files/relative-project-path';
 // `{ref}` expansion is the shared zero-dependency authority so the editor and server resolve targets
 // identically; imported for use below AND re-exported so existing domain consumers keep importing it
 // from this module.
-import { substitutePathAttributes } from '@asciidocollab/asciidoc-core';
+import { readsAsUri, substitutePathAttributes } from '@asciidocollab/asciidoc-core';
 export { substitutePathAttributes } from '@asciidocollab/asciidoc-core';
 
 /**
@@ -28,9 +29,10 @@ export { substitutePathAttributes } from '@asciidocollab/asciidoc-core';
  * not viable). Keep the two in sync.
  */
 
-// A target that names its own scheme/root: a URL, data URI, or absolute path. `imagesdir` is
-// never prepended to these (Asciidoctor leaves them as-is; the sandbox boundary then rejects them).
-const REMOTE_OR_ABSOLUTE_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/|data:|[/\\]|[A-Za-z]:[/\\])/i;
+// A path from the root of a disk: Asciidoctor never joins `imagesdir` to it, and the sandbox refuses it.
+const ABSOLUTE_RE = /^(?:[/\\]|[A-Za-z]:[/\\])/;
+/** What a target Asciidoctor reads as a URL resolves to: no project file. */
+const REMOTE: SandboxedPathResult = { ok: false, reason: 'remote' };
 // A synthetic file whose directory is the project root, used as the base for image resolution
 // (images resolve relative to the project root + imagesdir, not the folder of the macro's file).
 const PROJECT_ROOT = '_root_';
@@ -71,7 +73,10 @@ export function resolveIncludeTarget(
   rawTarget: string,
   attributes: ReadonlyMap<string, string>,
 ): SandboxedPathResult {
-  return resolveSandboxedPath(fromPath, substitutePathAttributes(rawTarget, attributes));
+  const target = substitutePathAttributes(rawTarget, attributes);
+  // Asciidoctor refuses to include a target it reads as a URL (`ch:one.adoc`) instead of reading a file.
+  if (readsAsUri(target)) return REMOTE;
+  return resolveSandboxedPath(fromPath, target);
 }
 
 /**
@@ -91,7 +96,33 @@ export function resolveImageTarget(
   attributes: ReadonlyMap<string, string>,
 ): SandboxedPathResult {
   const target = substitutePathAttributes(rawTarget, attributes);
-  if (REMOTE_OR_ABSOLUTE_RE.test(target)) return resolveSandboxedPath(PROJECT_ROOT, target);
+  // Asciidoctor takes a target with a URI scheme (`https:`, `data:`, but also `fig:1.png`) for a URL, and
+  // so does it a target joined to an `imagesdir` that is one.
+  if (readsAsUri(target)) return REMOTE;
+  if (ABSOLUTE_RE.test(target)) return resolveSandboxedPath(PROJECT_ROOT, target);
   const directory = imagesDirectory(attributes);
-  return resolveSandboxedPath(PROJECT_ROOT, directory ? `${directory}/${target}` : target);
+  const located = directory ? `${directory}/${target}` : target;
+  if (readsAsUri(located)) return REMOTE;
+  return resolveSandboxedPath(PROJECT_ROOT, located);
+}
+
+/**
+ * The `image::` target that names `targetPath` under the given attributes: the inverse of
+ * {@link resolveImageTarget}. With no `:imagesdir:` the project-relative path is the target; with one,
+ * the path is written relative to that directory (with `..` where the image lies outside it), because
+ * Asciidoctor prepends `imagesdir` back when it resolves the target.
+ *
+ * @param targetPath - Project-relative path of the image, without a leading slash.
+ * @param attributes - Attribute name (lowercase) → value map (supplies `imagesdir`).
+ * @returns The target to write, or null when `imagesdir` names no folder inside the project (a URL,
+ *   an absolute path, or one that leaves the project), where no relative target can reach the file.
+ */
+export function imageTargetFor(targetPath: string, attributes: ReadonlyMap<string, string>): string | null {
+  const directory = imagesDirectory(attributes);
+  if (!directory) return targetPath;
+  if (readsAsUri(directory) || ABSOLUTE_RE.test(directory)) return null;
+  // Resolve a placeholder file inside the directory to get the directory's normalized project path.
+  const placeholder = resolveSandboxedPath(PROJECT_ROOT, `${directory}/${PROJECT_ROOT}`);
+  if (!placeholder.ok) return null;
+  return relativeProjectPath(placeholder.path, targetPath);
 }

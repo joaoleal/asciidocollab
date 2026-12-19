@@ -5,6 +5,7 @@ import { adminApi, projectsApi, AuditLogItem, AdminUser } from '@/lib/api';
 import { formatAuditAction } from '@/lib/audit-log-format';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
 
 interface Filters {
   fromDate: string;
@@ -109,15 +110,15 @@ export function AuditLogClient() {
           <thead>
             <tr className="border-b bg-muted/50">
               <th className="px-4 py-2 text-left">
-                <button
-                  type="button"
-                  className="flex items-center gap-1 font-medium hover:text-foreground"
+                <Button
+                  size="compact"
+                  variant="ghost"
                   onClick={toggleSort}
                   aria-label={`Timestamp — sorted ${sortDirection === 'desc' ? 'newest first' : 'oldest first'}`}
+                  tooltip={sortDirection === 'desc' ? 'Show the oldest first' : 'Show the newest first'}
                 >
-                  Timestamp
-                  <span aria-hidden>{sortDirection === 'desc' ? '↓' : '↑'}</span>
-                </button>
+                  Timestamp <span aria-hidden="true">{sortDirection === 'desc' ? '↓' : '↑'}</span>
+                </Button>
               </th>
               <th className="px-4 py-2 text-left font-medium">Actor</th>
               <th className="px-4 py-2 text-left font-medium">Action Type</th>
@@ -186,33 +187,26 @@ export function AuditLogClient() {
           </div>
           <div className="space-y-1 flex-1 min-w-[120px]">
             <Label htmlFor="auditUser">User</Label>
-            <select
+            <Select
               id="auditUser"
               aria-label="User"
               value={pending.userId}
-              onChange={(event) => setPending((f) => ({ ...f, userId: event.target.value }))}
-              className={FIELD_CLASS}
-            >
-              <option value="">All users</option>
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>{u.displayName}</option>
-              ))}
-            </select>
+              options={[{ value: "", label: "All users" }, ...users.map((u) => ({ value: u.id, label: u.displayName }))]}
+              onChange={(userId) => setPending((f) => ({ ...f, userId }))}
+            />
           </div>
           <div className="space-y-1 flex-1 min-w-[140px]">
             <Label htmlFor="auditActionType">Action Type</Label>
-            <select
+            <Select
               id="auditActionType"
               aria-label="Action Type"
               value={pending.actionType}
-              onChange={(event) => setPending((f) => ({ ...f, actionType: event.target.value }))}
-              className={FIELD_CLASS}
-            >
-              <option value="">All action types</option>
-              {actionTypes.map((at) => (
-                <option key={at} value={at}>{formatAuditAction(at)}</option>
-              ))}
-            </select>
+              options={[
+                { value: "", label: "All action types" },
+                ...actionTypes.map((at) => ({ value: at, label: formatAuditAction(at) })),
+              ]}
+              onChange={(actionType) => setPending((f) => ({ ...f, actionType }))}
+            />
           </div>
           <div className="flex gap-2 items-end pb-[1px]">
             <Button onClick={applyFilters}>Apply</Button>

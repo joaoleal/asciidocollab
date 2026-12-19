@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { FileTreeActions } from '@/components/file-tree/file-tree-actions';
 
 // Mock Radix dropdown so items render inline for testing
@@ -39,18 +39,23 @@ jest.mock('@/components/confirmation-dialog', () => ({
     open,
     title,
     description,
+    risk,
+    error,
     onConfirm,
     onOpenChange,
   }: {
     open: boolean;
     title: string;
     description: string;
+    risk?: string;
+    error?: string | null;
     onConfirm: () => void;
     onOpenChange: (v: boolean) => void;
   }) => open ? (
     <div data-testid="confirmation-dialog">
       <p data-testid="confirm-title">{title}</p>
-      <p data-testid="confirm-description">{description}</p>
+      <p data-testid="confirm-description">{description}{risk}</p>
+      {error && <p role="alert">{error}</p>}
       <button data-testid="confirm-button" onClick={onConfirm}>Confirm</button>
       <button data-testid="cancel-button" onClick={() => onOpenChange(false)}>Cancel</button>
     </div>
@@ -60,8 +65,9 @@ jest.mock('@/components/confirmation-dialog', () => ({
 jest.mock('@/lib/api/file-tree', () => ({
   createFolder: jest.fn().mockResolvedValue({ fileNodeId: 'new-folder', path: '/new-folder' }),
   createFileNode: jest.fn().mockResolvedValue({ fileNodeId: 'new-file', path: '/new-file.adoc' }),
-  renameFileNode: jest.fn().mockResolvedValue(undefined),
-  moveFileNode: jest.fn().mockResolvedValue(undefined),
+  renameFileNode: jest.fn().mockResolvedValue([]),
+  describeUnrewrittenReferences: jest.requireActual('@/lib/api/file-tree').describeUnrewrittenReferences,
+  moveFileNode: jest.fn().mockResolvedValue([]),
   deleteFileNode: jest.fn().mockResolvedValue(undefined),
   FileTreeApiError: class FileTreeApiError extends Error {
     constructor(public status: number, public code: string, message: string) { super(message); }
@@ -73,10 +79,15 @@ jest.mock('@/hooks/use-drop-upload', () => ({
   useDropUpload: () => ({ onFiles: mockOnFiles, progress: [], clearProgress: jest.fn() }),
 }));
 
+/** The refusal the open name dialog shows above its buttons. */
+async function findDialogRefusal(): Promise<HTMLElement> {
+  return within(await screen.findByTestId('dialog-content')).findByRole('alert');
+}
+
 function openRenameAndConfirm() {
   fireEvent.click(screen.getByText(/Rename/i));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'renamed.adoc' } });
-  fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+  fireEvent.click(within(screen.getByTestId('dialog-content')).getByRole('button', { name: 'Rename' }));
 }
 
 describe('FileTreeActions', () => {
@@ -179,7 +190,7 @@ describe('FileTreeActions', () => {
 
     fireEvent.click(screen.getByText(/Rename/i));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'taken.adoc' } });
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(within(screen.getByTestId('dialog-content')).getByRole('button', { name: 'Rename' }));
 
     await waitFor(() => expect(renameFileNode).toHaveBeenCalled());
     // open=true → dialog-root; open=false → dialog-root-closed. Must stay open.
@@ -205,9 +216,61 @@ describe('FileTreeActions', () => {
     fireEvent.click(screen.getByText(/Rename/i));
     const input = screen.getByRole('textbox');
     fireEvent.change(input, { target: { value: 'renamed.adoc' } });
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(within(screen.getByTestId('dialog-content')).getByRole('button', { name: 'Rename' }));
 
     await waitFor(() => expect(renameFileNode).toHaveBeenCalledWith(projectId, fileNodeId, 'renamed.adoc'));
+  });
+
+  it('Rename Dialog: says while the name is typed that documents cannot refer to it', () => {
+    render(
+      <FileTreeActions
+        projectId={projectId}
+        fileNodeId={fileNodeId}
+        parentId={parentId}
+        nodeType="file"
+        nodeName="test.adoc"
+        hasChildren={false}
+        onUpdate={jest.fn()}
+        onError={jest.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText(/Rename/i));
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'shot [1] 50%.png' } });
+    expect(screen.queryByText(/Documents will not be able to refer to it/)).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: 'shot%20final.png' } });
+    expect(screen.getByText(/Documents will not be able to refer to it: .*"%20"/)).toBeInTheDocument();
+    expect(input).toHaveAttribute('aria-describedby', 'file-tree-name-reference-note');
+  });
+
+  it('Rename Dialog: reports the references the server had to leave at the old name', async () => {
+    const { renameFileNode } = jest.requireMock('@/lib/api/file-tree');
+    renameFileNode.mockResolvedValueOnce(['book.adoc still refers to "test.adoc": why.']);
+    const onError = jest.fn();
+    render(
+      <FileTreeActions
+        projectId={projectId}
+        fileNodeId={fileNodeId}
+        parentId={parentId}
+        nodeType="file"
+        nodeName="test.adoc"
+        hasChildren={false}
+        onUpdate={jest.fn()}
+        onError={onError}
+      />,
+    );
+
+    fireEvent.click(screen.getByText(/Rename/i));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'test%20b.adoc' } });
+    fireEvent.click(within(screen.getByTestId('dialog-content')).getByRole('button', { name: 'Rename' }));
+
+    await waitFor(() =>
+      expect(onError).toHaveBeenLastCalledWith(
+        'Renamed, but one reference still points at the old name: book.adoc still refers to "test.adoc": why.',
+      ),
+    );
   });
 
   // Delete file/empty folder — ConfirmationDialog appears; confirming calls deleteFileNode
@@ -282,12 +345,12 @@ describe('FileTreeActions', () => {
     const input = screen.getByRole('textbox');
     expect(input).toHaveValue('new-document.adoc');
 
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(createFileNode).toHaveBeenCalledWith(projectId, fileNodeId, 'new-document.adoc'));
   });
 
-  // Invalid-name operation calls onError prop (not renders inline span)
-  it('failed rename calls onError prop with error message and does not render inline error span', async () => {
+  // Behind an open dialog the tree's alert is hidden from screen readers, so the refusal is said in the dialog.
+  it('a refused rename says why in the dialog, which stays open, and not in the tree', async () => {
     const { renameFileNode } = jest.requireMock('@/lib/api/file-tree');
     renameFileNode.mockRejectedValueOnce(new Error('Name is invalid.'));
     const onError = jest.fn();
@@ -306,10 +369,11 @@ describe('FileTreeActions', () => {
     );
 
     fireEvent.click(screen.getByText(/Rename/i));
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(within(screen.getByTestId('dialog-content')).getByRole('button', { name: 'Rename' }));
 
-    await waitFor(() => expect(onError).toHaveBeenCalledWith('Name is invalid.'));
-    expect(screen.queryByText('Name is invalid.')).not.toBeInTheDocument();
+    expect(await findDialogRefusal()).toHaveTextContent('Name is invalid.');
+    expect(screen.getByRole('textbox')).toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalledWith('Name is invalid.');
   });
 
   it('shows navigation items when their callbacks are provided', () => {
@@ -329,7 +393,7 @@ describe('FileTreeActions', () => {
         hasSelection
       />,
     );
-    expect(screen.getByText(/Find File…/i)).toBeInTheDocument();
+    expect(screen.getByText(/Find File/i)).toBeInTheDocument();
     expect(screen.getByText(/Collapse All/i)).toBeInTheDocument();
     expect(screen.getByText(/Expand All/i)).toBeInTheDocument();
     expect(screen.getByText(/Reveal in Tree/i)).toBeInTheDocument();
@@ -356,7 +420,7 @@ describe('FileTreeActions', () => {
         hasSelection
       />,
     );
-    fireEvent.click(screen.getByText(/Find File…/i));
+    fireEvent.click(screen.getByText(/Find File/i));
     fireEvent.click(screen.getByText(/Collapse All/i));
     fireEvent.click(screen.getByText(/Expand All/i));
     fireEvent.click(screen.getByText(/Reveal in Tree/i));
@@ -417,7 +481,7 @@ describe('FileTreeActions', () => {
     expect(screen.getByTestId('dialog-root')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('dialog-dismiss'));
-    expect(screen.getByTestId('dialog-root-closed')).toBeInTheDocument();
+    expect(screen.queryByTestId('dialog-root')).not.toBeInTheDocument();
   });
 
   it('dismissing the delete confirmation (onOpenChange=false) closes it', () => {
@@ -462,7 +526,7 @@ describe('FileTreeActions', () => {
     const input = screen.getByRole('textbox');
     expect(input).toHaveValue('New Folder');
 
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(createFolder).toHaveBeenCalledWith(projectId, fileNodeId, 'New Folder'));
   });
 });
@@ -602,9 +666,18 @@ describe('FileTreeActions — Download ZIP (root)', () => {
       const onError = jest.fn();
       render(<FileTreeActions {...baseProperties} onError={onError} onUpdate={jest.fn()} />);
       openRenameAndConfirm();
-      await waitFor(() =>
-        expect(onError).toHaveBeenCalledWith('A file or folder with that name already exists.'),
-      );
+      expect(await findDialogRefusal()).toHaveTextContent('A file or folder with that name already exists.');
+      expect(onError).not.toHaveBeenCalledWith(expect.stringContaining('already exists'));
+    });
+
+    it('says that git is at work, not that the name is taken, when that is why it was refused', async () => {
+      const { renameFileNode, FileTreeApiError } = jest.requireMock('@/lib/api/file-tree');
+      renameFileNode.mockRejectedValueOnce(new FileTreeApiError(409, 'git_operation_in_progress', 'refused'));
+      const onError = jest.fn();
+      render(<FileTreeActions {...baseProperties} onError={onError} onUpdate={jest.fn()} />);
+      openRenameAndConfirm();
+      expect(await findDialogRefusal()).toHaveTextContent('Git is changing');
+      expect(onError).not.toHaveBeenCalledWith(expect.stringContaining('Git is changing'));
     });
 
     it('reports a generic message when the failure is not an Error', async () => {
@@ -613,12 +686,13 @@ describe('FileTreeActions — Download ZIP (root)', () => {
       const onError = jest.fn();
       render(<FileTreeActions {...baseProperties} onError={onError} onUpdate={jest.fn()} />);
       openRenameAndConfirm();
-      await waitFor(() => expect(onError).toHaveBeenCalledWith('An error occurred.'));
+      expect(await findDialogRefusal()).toHaveTextContent('An error occurred.');
+      expect(onError).not.toHaveBeenCalledWith('An error occurred.');
     });
 
     it('tolerates missing onError and onUpdate callbacks on success', async () => {
       const { renameFileNode } = jest.requireMock('@/lib/api/file-tree');
-      renameFileNode.mockResolvedValueOnce(undefined);
+      renameFileNode.mockResolvedValueOnce([]);
       render(<FileTreeActions {...baseProperties} />);
       expect(() => openRenameAndConfirm()).not.toThrow();
       await waitFor(() => expect(renameFileNode).toHaveBeenCalled());
@@ -631,20 +705,34 @@ describe('FileTreeActions — Download ZIP (root)', () => {
       const input = screen.getByRole('textbox');
       fireEvent.change(input, { target: { value: 'via-enter.adoc' } });
       fireEvent.keyDown(input, { key: 'a' }); // non-Enter: no submit
-      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(renameFileNode).not.toHaveBeenCalledWith(projectId, fileNodeId, 'via-enter.adoc');
+      // Enter in a form's field submits the form; jsdom does not do that step itself.
+      fireEvent.submit(input);
       await waitFor(() =>
         expect(renameFileNode).toHaveBeenCalledWith(projectId, fileNodeId, 'via-enter.adoc'),
       );
     });
 
-    it('keeps the delete dialog open when deletion fails', async () => {
+    it('asks again when deletion fails', async () => {
       const { deleteFileNode } = jest.requireMock('@/lib/api/file-tree');
       deleteFileNode.mockRejectedValueOnce(new Error('delete failed'));
       render(<FileTreeActions {...baseProperties} onUpdate={jest.fn()} onError={jest.fn()} />);
       fireEvent.click(screen.getByText(/Delete/i));
       fireEvent.click(screen.getByTestId('confirm-button'));
       await waitFor(() => expect(deleteFileNode).toHaveBeenCalled());
-      expect(screen.getByTestId('confirmation-dialog')).toBeInTheDocument();
+      const dialog = await screen.findByTestId('confirmation-dialog');
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('delete failed');
+    });
+
+    it('opens the next name dialog without the last one\'s refusal', async () => {
+      const { renameFileNode } = jest.requireMock('@/lib/api/file-tree');
+      renameFileNode.mockRejectedValueOnce(new Error('Name is invalid.'));
+      render(<FileTreeActions {...baseProperties} onUpdate={jest.fn()} onError={jest.fn()} />);
+      openRenameAndConfirm();
+      expect(await findDialogRefusal()).toBeInTheDocument();
+      fireEvent.click(within(screen.getByTestId('dialog-content')).getByRole('button', { name: 'Cancel' }));
+      fireEvent.click(screen.getByText(/Rename/i));
+      expect(within(screen.getByTestId('dialog-content')).queryByRole('alert')).not.toBeInTheDocument();
     });
   });
 

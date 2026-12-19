@@ -1,5 +1,6 @@
-import { collectReferencedAssetPaths } from '@/lib/pdf/collect-referenced-assets';
+import { collectReferencedAssetPaths, imageTargetAliases } from '@/lib/pdf/collect-referenced-assets';
 import { resolveImageTarget } from '@/lib/asciidoc/include-path';
+import { resolveRenderedAttributeScopesAt } from '@asciidocollab/asciidoc-core';
 
 const attributes = (entries: Record<string, string> = {}): ReadonlyMap<string, string> =>
   new Map(Object.entries(entries));
@@ -15,6 +16,46 @@ describe('collectReferencedAssetPaths', () => {
         attributes: attributes(),
       });
       expect(paths).toEqual(['diagrams/flow.png', 'icons/logo.svg']);
+    });
+
+    it('resolves each target under the imagesdir in effect at its macro', () => {
+      // Asciidoctor.js 4.0.8 renders main.adoc (`:imagesdir: a`, include ch.adoc) with ch.adoc
+      // (`image::x.png[]`, `:imagesdir: c`, `image::y.png[]`) as a/x.png then c/y.png.
+      const inherited: Record<string, ReadonlyMap<string, string>> = { 'ch.adoc': attributes({ imagesdir: 'a' }) };
+      const paths = collectReferencedAssetPaths({
+        files: {
+          'main.adoc': ':imagesdir: a\n\ninclude::ch.adoc[]\n',
+          'ch.adoc': 'image::x.png[]\n\n:imagesdir: c\n\nimage::y.png[]\n',
+        },
+        attributes: attributes({ imagesdir: 'a' }),
+        attributesAt: (path, content, positions) =>
+          resolveRenderedAttributeScopesAt(content, positions, {
+            projectDefaults: attributes({ imagesdir: 'proj' }),
+            inherited: inherited[path] ?? attributes(),
+          }),
+      });
+      expect(paths).toEqual(['a/x.png', 'c/y.png']);
+    });
+
+    it.each([
+      ['no per-position scope is given', undefined],
+      ['the include tree is not known yet', () => undefined],
+    ])('reads a render option without its soft-default marker when %s', (_case, attributesAt) => {
+      const paths = collectReferencedAssetPaths({
+        files: {
+          'main.adoc': 'image::pic.png[]\n',
+          'book-theme.yml': 'font:\n  catalog:\n    Book:\n      normal: fonts/book.ttf\n',
+          'house-theme.yml': 'font:\n  catalog:\n    House:\n      normal: fonts/house.ttf\n',
+        },
+        attributes: attributes({ imagesdir: 'images@', 'pdf-theme': 'house-theme.yml@' }),
+        ...(attributesAt === undefined ? {} : { attributesAt }),
+      });
+      expect(paths).toEqual(['fonts/house.ttf', 'images/pic.png']);
+      expect(imageTargetAliases({
+        files: { 'main.adoc': 'image::a%20b.png[]\n' },
+        attributes: attributes({ imagesdir: 'images@' }),
+        ...(attributesAt === undefined ? {} : { attributesAt }),
+      })).toEqual(new Map([['images/a%20b.png', 'images/a b.png']]));
     });
 
     it('resolves a target through :imagesdir: exactly as the engine will', () => {

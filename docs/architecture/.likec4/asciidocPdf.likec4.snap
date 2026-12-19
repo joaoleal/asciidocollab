@@ -1,0 +1,1039 @@
+{
+  "_type": "element",
+  "tags": null,
+  "links": null,
+  "_stage": "layouted",
+  "sourcePath": "views.c4",
+  "description": {
+    "md": "The Ruby converter runs unchanged, inside WebAssembly. The worker that\nhosts it supplies what the package leaves open, and nothing in here\nreaches the network."
+  },
+  "title": "Level 3 — Components of asciidoc-pdf",
+  "id": "asciidocPdf",
+  "routing": "ortho",
+  "autoLayout": {
+    "direction": "LR",
+    "nodeSep": 40,
+    "rankSep": 140
+  },
+  "notation": {
+    "nodes": [
+      {
+        "title": "Browser worker thread",
+        "shape": "browser",
+        "color": "quiet",
+        "kinds": [
+          "worker"
+        ]
+      },
+      {
+        "title": "Module",
+        "shape": "rectangle",
+        "color": "quiet",
+        "kinds": [
+          "module"
+        ]
+      },
+      {
+        "title": "Package (packages/*)",
+        "shape": "rectangle",
+        "color": "translation",
+        "kinds": [
+          "package"
+        ]
+      },
+      {
+        "title": "Package (packages/*)",
+        "shape": "rectangle",
+        "color": "entity",
+        "kinds": [
+          "package"
+        ]
+      }
+    ]
+  },
+  "hash": "MEjR1CeItjJJltUMTzwHKAMcJCNOhg-fcXrx1HtuwXE",
+  "bounds": {
+    "x": -181,
+    "y": -140,
+    "width": 1561,
+    "height": 1240
+  },
+  "nodes": [
+    {
+      "id": "asciidocollab.web.browser.pdf",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "yuoxbw"
+      ],
+      "title": "PDF preview and export",
+      "modelRef": "asciidocollab.web.browser.pdf",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Takes a snapshot of the project for the PDF worker."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": -160,
+      "y": 160,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 30,
+        "y": 56,
+        "width": 260,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.web.browser.pdfWorker",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "yuoxbw"
+      ],
+      "outEdges": [
+        "1lcrimr",
+        "eza7th",
+        "15huwpg",
+        "r05pel",
+        "n71xeo",
+        "4ndjzk"
+      ],
+      "title": "PDF worker",
+      "modelRef": "asciidocollab.web.browser.pdfWorker",
+      "shape": "browser",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Hosts the PDF engine."
+      },
+      "tags": [],
+      "notation": "Browser worker thread",
+      "technology": "asciidoc-pdf, MathJax, Graphviz",
+      "kind": "worker",
+      "x": -160,
+      "y": 400,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 66,
+        "y": 55,
+        "width": 189,
+        "height": 67
+      }
+    },
+    {
+      "id": "asciidocollab.asciidocPdf",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.asciidocPdf.protocol",
+        "asciidocollab.asciidocPdf.pipeline",
+        "asciidocollab.asciidocPdf.vfs",
+        "asciidocollab.asciidocPdf.extensions",
+        "asciidocollab.asciidocPdf.convert",
+        "asciidocollab.asciidocPdf.enginePorts",
+        "asciidocollab.asciidocPdf.vm"
+      ],
+      "inEdges": [
+        "1lcrimr",
+        "eza7th",
+        "15huwpg",
+        "r05pel",
+        "n71xeo"
+      ],
+      "outEdges": [],
+      "title": "asciidoc-pdf",
+      "modelRef": "asciidocollab.asciidocPdf",
+      "shape": "rectangle",
+      "color": "translation",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Turns a project into a PDF inside the browser."
+      },
+      "tags": [
+        "ring-adapters"
+      ],
+      "notation": "Package (packages/*)",
+      "technology": "ruby.wasm, Asciidoctor PDF",
+      "kind": "package",
+      "depth": 1,
+      "x": 430,
+      "y": -130,
+      "width": 940,
+      "height": 1220,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 83,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.asciidocPdf.protocol",
+      "parent": "asciidocollab.asciidocPdf",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [],
+      "title": "protocol",
+      "modelRef": "asciidocollab.asciidocPdf.protocol",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The messages between the page and the worker."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 1020,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 20,
+        "y": 56,
+        "width": 280,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.asciidocCore",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "4ndjzk"
+      ],
+      "outEdges": [],
+      "title": "asciidoc-core",
+      "modelRef": "asciidocollab.asciidocCore",
+      "shape": "rectangle",
+      "color": "entity",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The AsciiDoc rules that server and browser share."
+      },
+      "tags": [
+        "ring-core"
+      ],
+      "notation": "Package (packages/*)",
+      "technology": "TypeScript, no dependencies",
+      "kind": "package",
+      "x": -160,
+      "y": 680,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 43,
+        "y": 46,
+        "width": 233,
+        "height": 85
+      }
+    },
+    {
+      "id": "asciidocollab.asciidocPdf.pipeline",
+      "parent": "asciidocollab.asciidocPdf",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "eza7th"
+      ],
+      "outEdges": [
+        "1mq73ho"
+      ],
+      "title": "pipeline",
+      "modelRef": "asciidocollab.asciidocPdf.pipeline",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The stages before conversion, in a fixed order."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 460,
+      "y": 160,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 25,
+        "y": 56,
+        "width": 270,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.asciidocPdf.vfs",
+      "parent": "asciidocollab.asciidocPdf",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "15huwpg"
+      ],
+      "outEdges": [
+        "1nqmmqa"
+      ],
+      "title": "vfs",
+      "modelRef": "asciidocollab.asciidocPdf.vfs",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Writes the project snapshot into the virtual filesystem."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 460,
+      "y": 400,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 18,
+        "y": 56,
+        "width": 283,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.asciidocPdf.extensions",
+      "parent": "asciidocollab.asciidocPdf",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "r05pel"
+      ],
+      "outEdges": [
+        "uww89n"
+      ],
+      "title": "extensions",
+      "modelRef": "asciidocollab.asciidocPdf.extensions",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Mounts the converter extensions a project selected."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 460,
+      "y": 640,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 19,
+        "y": 56,
+        "width": 282,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.asciidocPdf.convert",
+      "parent": "asciidocollab.asciidocPdf",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "n71xeo"
+      ],
+      "outEdges": [
+        "1ogtw9y"
+      ],
+      "title": "convert",
+      "modelRef": "asciidocollab.asciidocPdf.convert",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Runs Asciidoctor PDF and normalises the result."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 460,
+      "y": 880,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 19,
+        "y": 56,
+        "width": 282,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.asciidocPdf.enginePorts",
+      "parent": "asciidocollab.asciidocPdf",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1lcrimr",
+        "1mq73ho"
+      ],
+      "outEdges": [],
+      "title": "ports",
+      "modelRef": "asciidocollab.asciidocPdf.enginePorts",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "IncludeAssembler and RenderShim, which the host implements."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 460,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 17,
+        "y": 56,
+        "width": 287,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.asciidocPdf.vm",
+      "parent": "asciidocollab.asciidocPdf",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1nqmmqa",
+        "uww89n",
+        "1ogtw9y"
+      ],
+      "outEdges": [],
+      "title": "vm",
+      "modelRef": "asciidocollab.asciidocPdf.vm",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "A Ruby VM on WebAssembly behind a WASI bridge."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 1020,
+      "y": 640,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 29,
+        "y": 56,
+        "width": 262,
+        "height": 65
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "yuoxbw",
+      "source": "asciidocollab.web.browser.pdf",
+      "target": "asciidocollab.web.browser.pdfWorker",
+      "label": "converts with",
+      "points": [
+        [
+          0,
+          340
+        ],
+        [
+          0,
+          340
+        ],
+        [
+          0,
+          392
+        ],
+        [
+          0,
+          392
+        ]
+      ],
+      "labelBBox": {
+        "x": -102,
+        "y": 358,
+        "width": 97,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "xnmisg"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1lcrimr",
+      "source": "asciidocollab.web.browser.pdfWorker",
+      "target": "asciidocollab.asciidocPdf.enginePorts",
+      "label": "implements",
+      "points": [
+        [
+          140,
+          400
+        ],
+        [
+          140,
+          400
+        ],
+        [
+          140,
+          380
+        ],
+        [
+          140,
+          380
+        ],
+        [
+          140,
+          380
+        ],
+        [
+          400,
+          380
+        ],
+        [
+          400,
+          380
+        ],
+        [
+          400,
+          380
+        ],
+        [
+          400,
+          80
+        ],
+        [
+          400,
+          80
+        ],
+        [
+          400,
+          80
+        ],
+        [
+          452,
+          80
+        ],
+        [
+          452,
+          80
+        ]
+      ],
+      "labelBBox": {
+        "x": 227,
+        "y": 352,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "qgatgl"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "eza7th",
+      "source": "asciidocollab.web.browser.pdfWorker",
+      "target": "asciidocollab.asciidocPdf.pipeline",
+      "label": "prepares the document with",
+      "points": [
+        [
+          160,
+          420
+        ],
+        [
+          160,
+          420
+        ],
+        [
+          420,
+          420
+        ],
+        [
+          420,
+          420
+        ],
+        [
+          420,
+          420
+        ],
+        [
+          420,
+          320
+        ],
+        [
+          420,
+          320
+        ],
+        [
+          420,
+          320
+        ],
+        [
+          452,
+          320
+        ],
+        [
+          452,
+          320
+        ]
+      ],
+      "labelBBox": {
+        "x": 195,
+        "y": 392,
+        "width": 190,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1uzc90k"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1mq73ho",
+      "source": "asciidocollab.asciidocPdf.pipeline",
+      "target": "asciidocollab.asciidocPdf.enginePorts",
+      "label": "resolves includes, diagrams\nand maths through",
+      "points": [
+        [
+          620,
+          160
+        ],
+        [
+          620,
+          160
+        ],
+        [
+          620,
+          108
+        ],
+        [
+          620,
+          108
+        ]
+      ],
+      "labelBBox": {
+        "x": 625,
+        "y": 107,
+        "width": 186,
+        "height": 42
+      },
+      "parent": "asciidocollab.asciidocPdf",
+      "relations": [
+        "s0y1lz"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "15huwpg",
+      "source": "asciidocollab.web.browser.pdfWorker",
+      "target": "asciidocollab.asciidocPdf.vfs",
+      "label": "loads the project with",
+      "points": [
+        [
+          160,
+          480
+        ],
+        [
+          160,
+          480
+        ],
+        [
+          452,
+          480
+        ],
+        [
+          452,
+          480
+        ]
+      ],
+      "labelBBox": {
+        "x": 236,
+        "y": 452,
+        "width": 148,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "13zm497"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "r05pel",
+      "source": "asciidocollab.web.browser.pdfWorker",
+      "target": "asciidocollab.asciidocPdf.extensions",
+      "label": "mounts extensions with",
+      "points": [
+        [
+          160,
+          540
+        ],
+        [
+          160,
+          540
+        ],
+        [
+          440,
+          540
+        ],
+        [
+          440,
+          540
+        ],
+        [
+          440,
+          540
+        ],
+        [
+          440,
+          600
+        ],
+        [
+          440,
+          600
+        ],
+        [
+          440,
+          600
+        ],
+        [
+          480,
+          600
+        ],
+        [
+          480,
+          600
+        ],
+        [
+          480,
+          600
+        ],
+        [
+          480,
+          632
+        ],
+        [
+          480,
+          632
+        ]
+      ],
+      "labelBBox": {
+        "x": 219,
+        "y": 512,
+        "width": 162,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1nsyk25"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "n71xeo",
+      "source": "asciidocollab.web.browser.pdfWorker",
+      "target": "asciidocollab.asciidocPdf.convert",
+      "label": "converts with",
+      "points": [
+        [
+          160,
+          560
+        ],
+        [
+          160,
+          560
+        ],
+        [
+          420,
+          560
+        ],
+        [
+          420,
+          560
+        ],
+        [
+          420,
+          560
+        ],
+        [
+          420,
+          900
+        ],
+        [
+          420,
+          900
+        ],
+        [
+          420,
+          900
+        ],
+        [
+          452,
+          900
+        ],
+        [
+          452,
+          900
+        ]
+      ],
+      "labelBBox": {
+        "x": 242,
+        "y": 563,
+        "width": 97,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1cg4wxq"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1nqmmqa",
+      "source": "asciidocollab.asciidocPdf.vfs",
+      "target": "asciidocollab.asciidocPdf.vm",
+      "label": "writes files into",
+      "points": [
+        [
+          780,
+          560
+        ],
+        [
+          780,
+          560
+        ],
+        [
+          1040,
+          560
+        ],
+        [
+          1040,
+          560
+        ],
+        [
+          1040,
+          560
+        ],
+        [
+          1040,
+          632
+        ],
+        [
+          1040,
+          632
+        ]
+      ],
+      "labelBBox": {
+        "x": 856,
+        "y": 532,
+        "width": 108,
+        "height": 25
+      },
+      "parent": "asciidocollab.asciidocPdf",
+      "relations": [
+        "alxp9y"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "uww89n",
+      "source": "asciidocollab.asciidocPdf.extensions",
+      "target": "asciidocollab.asciidocPdf.vm",
+      "label": "mounts sources into",
+      "points": [
+        [
+          780,
+          740
+        ],
+        [
+          780,
+          740
+        ],
+        [
+          1012,
+          740
+        ],
+        [
+          1012,
+          740
+        ]
+      ],
+      "labelBBox": {
+        "x": 830,
+        "y": 712,
+        "width": 140,
+        "height": 25
+      },
+      "parent": "asciidocollab.asciidocPdf",
+      "relations": [
+        "1qv06im"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1ogtw9y",
+      "source": "asciidocollab.asciidocPdf.convert",
+      "target": "asciidocollab.asciidocPdf.vm",
+      "label": "runs Asciidoctor PDF in",
+      "points": [
+        [
+          780,
+          900
+        ],
+        [
+          780,
+          900
+        ],
+        [
+          1040,
+          900
+        ],
+        [
+          1040,
+          900
+        ],
+        [
+          1040,
+          900
+        ],
+        [
+          1040,
+          828
+        ],
+        [
+          1040,
+          828
+        ]
+      ],
+      "labelBBox": {
+        "x": 831,
+        "y": 872,
+        "width": 158,
+        "height": 25
+      },
+      "parent": "asciidocollab.asciidocPdf",
+      "relations": [
+        "11l3dq3"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "4ndjzk",
+      "source": "asciidocollab.web.browser.pdfWorker",
+      "target": "asciidocollab.asciidocCore",
+      "label": "assembles includes with",
+      "points": [
+        [
+          0,
+          580
+        ],
+        [
+          0,
+          580
+        ],
+        [
+          0,
+          672
+        ],
+        [
+          0,
+          672
+        ]
+      ],
+      "labelBBox": {
+        "x": -171,
+        "y": 618,
+        "width": 166,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "19aybg2"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    }
+  ],
+  "_layout": "manual"
+}

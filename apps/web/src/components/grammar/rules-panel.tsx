@@ -65,12 +65,10 @@ export function RulesPanel({ config, onToggle, onResetDefaults, readOnly = false
           onChange={(event) => setQuery(event.target.value)}
         />
         <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          className="h-7 px-2 text-xs"
-          disabled={readOnly}
-          title={readOnly ? 'You do not have permission to change rules' : undefined}
+          size="compact"
+          variant="outline"
+          tooltip="Turns every rule back to its default"
+          disabledReason={readOnly && 'You do not have permission to change rules'}
           onClick={() => {
             if (readOnly) return;
             onResetDefaults();

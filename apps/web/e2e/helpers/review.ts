@@ -60,13 +60,34 @@ export async function typeInEditor(page: Page, text: string): Promise<void> {
 }
 
 /**
- * Places the caret on the editor line that renders `passage` and selects that whole line, leaving a
- * non-empty selection so the selected line's gutter "add comment" affordance is revealed.
+ * Selects the whole editor line that renders `passage`, leaving a non-empty selection so the selected
+ * line's gutter "add comment" affordance is revealed.
+ *
+ * The editor wraps long lines, and with the preview and the comments rail open beside it a line of a
+ * few dozen characters already takes two rows. Home and End move to the edges of the visual row, not
+ * of the line, so a click followed by Home / Shift+End selects one row only — which row depends on
+ * where the click lands. The line is selected from the start of its first row to the end of its last
+ * row instead, and the selection is checked to be the whole line before returning.
  */
 export async function selectLineWithText(page: Page, passage: string): Promise<void> {
-  await page.locator('.cm-editor .cm-content').getByText(passage, { exact: false }).first().click();
-  await page.keyboard.press('Home');
-  await page.keyboard.press('Shift+End');
+  const line = page.locator('.cm-editor .cm-line').filter({ hasText: passage }).first();
+  await line.scrollIntoViewIfNeeded();
+  const rows = await line.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return [...range.getClientRects()]
+      .filter((rect) => rect.width > 0 && rect.height > 0)
+      .map((rect) => ({ left: rect.left, right: rect.right, middle: rect.top + rect.height / 2 }));
+  });
+  const first = rows[0];
+  const last = rows.at(-1);
+  if (!first || !last) throw new Error(`The line rendering "${passage}" has no visible text.`);
+  await page.mouse.click(first.left + 1, first.middle);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(last.right - 1, last.middle);
+  await page.keyboard.up('Shift');
+  const lineText = (await line.textContent()) ?? '';
+  await expect.poll(() => page.evaluate(() => globalThis.getSelection()?.toString() ?? '')).toBe(lineText);
 }
 
 /**

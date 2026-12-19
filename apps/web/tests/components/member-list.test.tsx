@@ -1,7 +1,7 @@
-import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemberList } from '@/components/member-list';
 import type { ProjectMember } from '@/lib/api';
+import { pickOption } from '../helpers/select';
 
 const mockUpdateRole = jest.fn();
 const mockRemove = jest.fn();
@@ -70,7 +70,7 @@ describe('MemberList', () => {
       />,
     );
 
-    fireEvent.change(within(rowFor('Alice')).getByRole('combobox'), { target: { value: 'viewer' } });
+    pickOption(within(rowFor('Alice')).getByRole('combobox'), 'Viewer');
 
     await waitFor(() => expect(mockUpdateRole).toHaveBeenCalledWith('p1', 'u1', 'viewer'));
     expect(onUpdateRole).toHaveBeenCalledWith('u1', 'viewer');
@@ -82,7 +82,7 @@ describe('MemberList', () => {
       <MemberList projectId="p1" members={[secondOwner, editor]} currentUserId="owner2" currentUserRole="owner" />,
     );
 
-    fireEvent.change(within(rowFor('Alice')).getByRole('combobox'), { target: { value: 'viewer' } });
+    pickOption(within(rowFor('Alice')).getByRole('combobox'), 'Viewer');
 
     expect(await screen.findByText('Cannot update')).toBeInTheDocument();
   });
@@ -92,7 +92,7 @@ describe('MemberList', () => {
       <MemberList projectId="p1" members={[secondOwner, editor]} currentUserId="owner2" currentUserRole="owner" />,
     );
 
-    fireEvent.change(within(rowFor('Alice')).getByRole('combobox'), { target: { value: 'viewer' } });
+    pickOption(within(rowFor('Alice')).getByRole('combobox'), 'Viewer');
 
     await waitFor(() => expect(mockUpdateRole).toHaveBeenCalledWith('p1', 'u1', 'viewer'));
   });
@@ -115,7 +115,7 @@ describe('MemberList', () => {
       <MemberList projectId="p1" members={[secondOwner, editor]} currentUserId="owner2" currentUserRole="owner" />,
     );
 
-    fireEvent.change(within(rowFor('Alice')).getByRole('combobox'), { target: { value: 'viewer' } });
+    pickOption(within(rowFor('Alice')).getByRole('combobox'), 'Viewer');
 
     expect(await screen.findByText('Failed to update role')).toBeInTheDocument();
   });

@@ -25,7 +25,7 @@ const TARGET_ID = '550e8400-e29b-41d4-a716-446655440002';
 function buildTestServer() {
   const app = Fastify();
   decorateApp(app, 'repos', {
-    user: { findById: jest.fn(), save: jest.fn() },
+    user: { findById: jest.fn(), saveChanges: jest.fn() },
     auditLog: { save: jest.fn() },
     session: { deleteByUserId: jest.fn() },
   });

@@ -1,7 +1,7 @@
 'use client';
 import { useRef, useEffect } from 'react';
 import { ChevronUp, ChevronDown, X } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/button';
 
 interface Properties {
   query: string;
@@ -40,15 +40,9 @@ export function FindPanel({ query, onQueryChange, matchCount, currentMatchIndex,
         {hasQuery && !hasMatches && 'no matches'}
         {hasMatches && `${currentMatchIndex + 1} of ${matchCount}`}
       </span>
-      <Button variant="ghost" size="icon" className="h-5 w-5" aria-label="previous match" onClick={onPrev}>
-        <ChevronUp className="h-3 w-3" />
-      </Button>
-      <Button variant="ghost" size="icon" className="h-5 w-5" aria-label="next match" onClick={onNext}>
-        <ChevronDown className="h-3 w-3" />
-      </Button>
-      <Button variant="ghost" size="icon" className="h-5 w-5" aria-label="dismiss" onClick={onDismiss}>
-        <X className="h-3 w-3" />
-      </Button>
+      <IconButton size="compact" label="previous match" tooltip="Previous match" icon={<ChevronUp />} onClick={onPrev} />
+      <IconButton size="compact" label="next match" tooltip="Next match" icon={<ChevronDown />} onClick={onNext} />
+      <IconButton size="compact" label="dismiss" tooltip="Close search" icon={<X />} onClick={onDismiss} />
     </div>
   );
 }

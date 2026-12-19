@@ -36,7 +36,7 @@ export function Avatar({ avatarKey, displayName, size = 32, className }: AvatarP
   // only context-specific extras via `className`, such as an overlap ring.
   return (
     <span
-      className={cn('inline-block shrink-0 overflow-hidden rounded-full', className)}
+      className={cn('inline-block shrink-0 overflow-hidden rounded-full [&>svg]:!h-full [&>svg]:!w-full', className)}
       style={{ width: size, height: size }}
       dangerouslySetInnerHTML={/* nosemgrep: react-dangerouslysetinnerhtml -- SVG is DiceBear-generated from a fixed first-party style registry, not user HTML */ { __html: svg }}
     />

@@ -1,0 +1,1041 @@
+{
+  "_type": "element",
+  "tags": null,
+  "links": null,
+  "_stage": "layouted",
+  "sourcePath": "views.c4",
+  "description": {
+    "md": "Most git use cases run in the git worker. The API queues an operation\nwhen it may take long, and passes it on when it does not. It runs only a\nfew itself: disconnecting, receiving a webhook, and choosing how remote\nchanges are noticed."
+  },
+  "title": "Level 3 — The API: git routes",
+  "id": "apiGit",
+  "routing": "ortho",
+  "autoLayout": {
+    "direction": "LR",
+    "nodeSep": 40,
+    "rankSep": 140
+  },
+  "notation": {
+    "nodes": [
+      {
+        "title": "App (apps/*)",
+        "shape": "rectangle",
+        "color": "delivery",
+        "kinds": [
+          "app"
+        ]
+      },
+      {
+        "title": "Module",
+        "shape": "rectangle",
+        "color": "quiet",
+        "kinds": [
+          "module"
+        ]
+      },
+      {
+        "title": "Outside this repository",
+        "shape": "rectangle",
+        "color": "gray",
+        "kinds": [
+          "external"
+        ]
+      },
+      {
+        "title": "Package (packages/*)",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "package"
+        ]
+      },
+      {
+        "title": "Port: an interface the domain owns",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "port"
+        ]
+      },
+      {
+        "title": "Use cases",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "usecases"
+        ]
+      }
+    ]
+  },
+  "hash": "q76oQrG9jnIC0qT1go-yeG--S3JuPZdisQBAGpELr-I",
+  "bounds": {
+    "x": -170,
+    "y": -130,
+    "width": 2150,
+    "height": 970
+  },
+  "nodes": [
+    {
+      "id": "asciidocollab.web.browser.gitUi",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "125qp1y"
+      ],
+      "title": "Git panels",
+      "modelRef": "asciidocollab.web.browser.gitUi",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Connect, commit, pull, push, branches, history."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": -160,
+      "y": 180,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 28,
+        "y": 56,
+        "width": 263,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.api.gitRoutes",
+        "asciidocollab.api.gitWatcher",
+        "asciidocollab.api.eventStream",
+        "asciidocollab.api.webhookRoute"
+      ],
+      "inEdges": [
+        "125qp1y",
+        "94hjtj"
+      ],
+      "outEdges": [
+        "1v9umq6",
+        "a1d0l0",
+        "zn4szi",
+        "bog9l6",
+        "s9fxs0",
+        "tstyzx"
+      ],
+      "title": "api",
+      "modelRef": "asciidocollab.api",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "REST API, event stream and sessions."
+      },
+      "tags": [
+        "ring-delivery"
+      ],
+      "notation": "App (apps/*)",
+      "technology": "Fastify, Node.js",
+      "kind": "app",
+      "depth": 1,
+      "x": 410,
+      "y": 130,
+      "width": 920,
+      "height": 700,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 22,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.api.gitRoutes",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "125qp1y"
+      ],
+      "outEdges": [
+        "1kgeae6",
+        "1fy7ei2",
+        "1v9umq6",
+        "zn4szi",
+        "s9fxs0",
+        "tstyzx"
+      ],
+      "title": "Git routes",
+      "modelRef": "asciidocollab.api.gitRoutes",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Queue long operations, pass on short ones."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 440,
+      "y": 180,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 33,
+        "y": 56,
+        "width": 254,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.api.gitWatcher",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1kgeae6"
+      ],
+      "outEdges": [
+        "42p2zi",
+        "bog9l6"
+      ],
+      "title": "Git operation watcher",
+      "modelRef": "asciidocollab.api.gitWatcher",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Announces the tree when a pull or switch settles."
+      },
+      "tags": [],
+      "notation": "Module",
+      "kind": "module",
+      "x": 980,
+      "y": 180,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 21,
+        "y": 56,
+        "width": 277,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.gitWorker",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "s9fxs0"
+      ],
+      "outEdges": [],
+      "title": "git-worker",
+      "modelRef": "asciidocollab.gitWorker",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The only process that runs git."
+      },
+      "tags": [
+        "ring-delivery",
+        "unguarded",
+        "operator-supplied"
+      ],
+      "notation": "App (apps/*)",
+      "technology": "Node.js, git, git-lfs",
+      "kind": "app",
+      "x": 1020,
+      "y": -120,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 58,
+        "y": 55,
+        "width": 205,
+        "height": 67
+      }
+    },
+    {
+      "id": "gitHost",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "tstyzx"
+      ],
+      "outEdges": [
+        "94hjtj"
+      ],
+      "title": "Git host",
+      "modelRef": "gitHost",
+      "shape": "rectangle",
+      "color": "gray",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The remote repository of a connected project."
+      },
+      "tags": [],
+      "notation": "Outside this repository",
+      "technology": "GitHub, GitLab, Bitbucket",
+      "kind": "external",
+      "x": -160,
+      "y": 620,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 33,
+        "y": 46,
+        "width": 253,
+        "height": 85
+      }
+    },
+    {
+      "id": "asciidocollab.api.eventStream",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1fy7ei2",
+        "42p2zi"
+      ],
+      "outEdges": [],
+      "title": "Project event stream",
+      "modelRef": "asciidocollab.api.eventStream",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "An in-memory bus per project, streamed to browsers."
+      },
+      "tags": [],
+      "notation": "Module",
+      "technology": "Server-sent events",
+      "kind": "module",
+      "x": 980,
+      "y": 420,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 24,
+        "y": 46,
+        "width": 272,
+        "height": 85
+      }
+    },
+    {
+      "id": "asciidocollab.api.webhookRoute",
+      "parent": "asciidocollab.api",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "94hjtj"
+      ],
+      "outEdges": [
+        "a1d0l0"
+      ],
+      "title": "Webhook route",
+      "modelRef": "asciidocollab.api.webhookRoute",
+      "shape": "rectangle",
+      "color": "quiet",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Takes push notifications from a git host."
+      },
+      "tags": [
+        "trust-boundary"
+      ],
+      "notation": "Module",
+      "kind": "module",
+      "x": 440,
+      "y": 620,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 26,
+        "y": 65,
+        "width": 268,
+        "height": 47
+      }
+    },
+    {
+      "id": "asciidocollab.domain",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.domain.ucGit",
+        "asciidocollab.domain.gitOperations"
+      ],
+      "inEdges": [
+        "1v9umq6",
+        "a1d0l0",
+        "zn4szi",
+        "bog9l6"
+      ],
+      "outEdges": [],
+      "title": "domain",
+      "modelRef": "asciidocollab.domain",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Entities, ports and use cases. Names no technology."
+      },
+      "tags": [
+        "ring-domain"
+      ],
+      "notation": "Package (packages/*)",
+      "technology": "TypeScript, no external dependencies",
+      "kind": "package",
+      "depth": 1,
+      "x": 1590,
+      "y": 130,
+      "width": 380,
+      "height": 700,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 49,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.domain.ucGit",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1v9umq6",
+        "a1d0l0"
+      ],
+      "outEdges": [],
+      "title": "git",
+      "modelRef": "asciidocollab.domain.ucGit",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Connect, commit, pull, push, branches, conflicts, undo."
+      },
+      "tags": [],
+      "notation": "Use cases",
+      "kind": "usecases",
+      "x": 1620,
+      "y": 620,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 28,
+        "y": 56,
+        "width": 263,
+        "height": 65
+      }
+    },
+    {
+      "id": "asciidocollab.domain.gitOperations",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "zn4szi",
+        "bog9l6"
+      ],
+      "outEdges": [],
+      "title": "GitOperationRepository",
+      "modelRef": "asciidocollab.domain.gitOperations",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "The work queue, and one active operation per project."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 1620,
+      "y": 180,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 18,
+        "y": 56,
+        "width": 284,
+        "height": 65
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "125qp1y",
+      "source": "asciidocollab.web.browser.gitUi",
+      "target": "asciidocollab.api.gitRoutes",
+      "label": "runs git through",
+      "points": [
+        [
+          160,
+          260
+        ],
+        [
+          160,
+          260
+        ],
+        [
+          432,
+          260
+        ],
+        [
+          432,
+          260
+        ]
+      ],
+      "labelBBox": {
+        "x": 244,
+        "y": 232,
+        "width": 112,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1j16fb7"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "1kgeae6",
+      "source": "asciidocollab.api.gitRoutes",
+      "target": "asciidocollab.api.gitWatcher",
+      "label": "hands a queued operation to",
+      "points": [
+        [
+          760,
+          280
+        ],
+        [
+          760,
+          280
+        ],
+        [
+          972,
+          280
+        ],
+        [
+          972,
+          280
+        ]
+      ],
+      "labelBBox": {
+        "x": 774,
+        "y": 252,
+        "width": 192,
+        "height": 25
+      },
+      "parent": "asciidocollab.api",
+      "relations": [
+        "1vtersw"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1fy7ei2",
+      "source": "asciidocollab.api.gitRoutes",
+      "target": "asciidocollab.api.eventStream",
+      "label": "announces changes on",
+      "points": [
+        [
+          740,
+          360
+        ],
+        [
+          740,
+          360
+        ],
+        [
+          740,
+          440
+        ],
+        [
+          740,
+          440
+        ],
+        [
+          740,
+          440
+        ],
+        [
+          972,
+          440
+        ],
+        [
+          972,
+          440
+        ]
+      ],
+      "labelBBox": {
+        "x": 782,
+        "y": 412,
+        "width": 156,
+        "height": 25
+      },
+      "parent": "asciidocollab.api",
+      "relations": [
+        "18p5gdy"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "42p2zi",
+      "source": "asciidocollab.api.gitWatcher",
+      "target": "asciidocollab.api.eventStream",
+      "label": "announces the changed tree on",
+      "points": [
+        [
+          1140,
+          360
+        ],
+        [
+          1140,
+          360
+        ],
+        [
+          1140,
+          412
+        ],
+        [
+          1140,
+          412
+        ]
+      ],
+      "labelBBox": {
+        "x": 925,
+        "y": 378,
+        "width": 210,
+        "height": 25
+      },
+      "parent": "asciidocollab.api",
+      "relations": [
+        "1gq9vxd"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "1v9umq6",
+      "source": "asciidocollab.api.gitRoutes",
+      "target": "asciidocollab.domain.ucGit",
+      "label": null,
+      "points": [
+        [
+          720,
+          360
+        ],
+        [
+          720,
+          360
+        ],
+        [
+          720,
+          580
+        ],
+        [
+          720,
+          580
+        ],
+        [
+          720,
+          580
+        ],
+        [
+          940,
+          580
+        ],
+        [
+          940,
+          580
+        ],
+        [
+          940,
+          580
+        ],
+        [
+          940,
+          640
+        ],
+        [
+          940,
+          640
+        ],
+        [
+          940,
+          640
+        ],
+        [
+          1612,
+          640
+        ],
+        [
+          1612,
+          640
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "axjov3"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "a1d0l0",
+      "source": "asciidocollab.api.webhookRoute",
+      "target": "asciidocollab.domain.ucGit",
+      "label": null,
+      "points": [
+        [
+          760,
+          700
+        ],
+        [
+          760,
+          700
+        ],
+        [
+          1612,
+          700
+        ],
+        [
+          1612,
+          700
+        ]
+      ],
+      "labelBBox": null,
+      "parent": null,
+      "relations": [
+        "nde8g7"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "zn4szi",
+      "source": "asciidocollab.api.gitRoutes",
+      "target": "asciidocollab.domain.gitOperations",
+      "label": "queues operations in",
+      "points": [
+        [
+          740,
+          180
+        ],
+        [
+          740,
+          180
+        ],
+        [
+          740,
+          140
+        ],
+        [
+          740,
+          140
+        ],
+        [
+          740,
+          140
+        ],
+        [
+          1580,
+          140
+        ],
+        [
+          1580,
+          140
+        ],
+        [
+          1580,
+          140
+        ],
+        [
+          1580,
+          200
+        ],
+        [
+          1580,
+          200
+        ],
+        [
+          1580,
+          200
+        ],
+        [
+          1612,
+          200
+        ],
+        [
+          1612,
+          200
+        ]
+      ],
+      "labelBBox": {
+        "x": 1088,
+        "y": 143,
+        "width": 144,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "bg6jbg"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "bog9l6",
+      "source": "asciidocollab.api.gitWatcher",
+      "target": "asciidocollab.domain.gitOperations",
+      "label": "reads operations from",
+      "points": [
+        [
+          1300,
+          260
+        ],
+        [
+          1300,
+          260
+        ],
+        [
+          1612,
+          260
+        ],
+        [
+          1612,
+          260
+        ]
+      ],
+      "labelBBox": {
+        "x": 1385,
+        "y": 232,
+        "width": 151,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1nn81j3"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "isCustomized": true
+    },
+    {
+      "id": "s9fxs0",
+      "source": "asciidocollab.api.gitRoutes",
+      "target": "asciidocollab.gitWorker",
+      "label": "runs short operations on",
+      "points": [
+        [
+          720,
+          180
+        ],
+        [
+          720,
+          180
+        ],
+        [
+          720,
+          40
+        ],
+        [
+          720,
+          40
+        ],
+        [
+          720,
+          40
+        ],
+        [
+          1012,
+          40
+        ],
+        [
+          1012,
+          40
+        ]
+      ],
+      "labelBBox": {
+        "x": 787,
+        "y": 12,
+        "width": 166,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "cguxp4"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "tstyzx",
+      "source": "asciidocollab.api.gitRoutes",
+      "target": "gitHost",
+      "label": "exchanges OAuth codes with",
+      "points": [
+        [
+          440,
+          340
+        ],
+        [
+          440,
+          340
+        ],
+        [
+          200,
+          340
+        ],
+        [
+          200,
+          340
+        ],
+        [
+          200,
+          340
+        ],
+        [
+          200,
+          640
+        ],
+        [
+          200,
+          640
+        ],
+        [
+          200,
+          640
+        ],
+        [
+          168,
+          640
+        ],
+        [
+          168,
+          640
+        ]
+      ],
+      "labelBBox": {
+        "x": 214,
+        "y": 312,
+        "width": 193,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1c9bhtd"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    },
+    {
+      "id": "94hjtj",
+      "source": "gitHost",
+      "target": "asciidocollab.api.webhookRoute",
+      "label": "reports pushes to",
+      "points": [
+        [
+          160,
+          700
+        ],
+        [
+          160,
+          700
+        ],
+        [
+          432,
+          700
+        ],
+        [
+          432,
+          700
+        ]
+      ],
+      "labelBBox": {
+        "x": 239,
+        "y": 672,
+        "width": 123,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "169of3c"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "isCustomized": true
+    }
+  ],
+  "_layout": "manual"
+}

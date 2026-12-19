@@ -121,18 +121,20 @@ export function KeyboardShortcutsCard() {
                         onBlur={() => setCapturingAction(null)}
                       />
                     ) : (
-                      <button
-                        className="w-32 rounded border px-2 py-1 text-sm text-center hover:bg-accent"
+                      <Button
+                        size="toolbar"
+                        variant="outline"
+                        tooltip="Press to record a new shortcut"
                         onClick={() => handleBindingClick(binding.action)}
                       >
                         {binding.keyCombo}
-                      </button>
+                      </Button>
                     )}
                     <Button
-                      variant="ghost"
-                      size="sm"
+                      variant="outline"
+                      size="toolbar"
                       aria-label="reset"
-                      disabled={binding.isDefault}
+                      disabledReason={binding.isDefault && "Already the default shortcut"}
                       onClick={() => resetBinding(binding.action)}
                     >
                       Reset

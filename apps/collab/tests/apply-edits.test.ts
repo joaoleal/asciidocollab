@@ -2,11 +2,15 @@ import { Server, type Extension } from '@hocuspocus/server';
 import * as Y from 'yjs';
 import { Re2RegexEngine } from '@asciidocollab/infrastructure';
 import type { MatchBudget, RegexEngine, YjsStateStore } from '@asciidocollab/domain';
+import { FilePath } from '@asciidocollab/domain';
+import { editInSession, persistedDocumentFixture } from './helpers/persisted-document';
 import {
   applyReplacementsToYText,
   applyEditsToDocument,
   applyStructuredReplacementToDocument,
   readDocumentContent,
+  replaceTextMinimalDiff,
+  replaceDocumentContent,
 } from '../src/apply-edits';
 
 function ytextWith(text: string): Y.Text {
@@ -47,6 +51,282 @@ describe('applyReplacementsToYText', () => {
       ]),
     ).toBe(0);
     expect(ytext.toString()).toBe('keep');
+  });
+});
+
+// Runs replaceTextMinimalDiff inside a real Y.Doc transaction (as production code does), against a
+// real Y.Text, and returns spies on the instance's own delete/insert so a test can assert the exact
+// offsets/lengths used — not just the resulting string — proving the splice is minimal.
+function runMinimalDiff(seed: string, target: string): { ytext: Y.Text; deleteSpy: jest.SpyInstance; insertSpy: jest.SpyInstance } {
+  const document = new Y.Doc();
+  const ytext = document.getText('codemirror');
+  if (seed.length > 0) ytext.insert(0, seed);
+  const deleteSpy = jest.spyOn(ytext, 'delete');
+  const insertSpy = jest.spyOn(ytext, 'insert');
+  document.transact(() => replaceTextMinimalDiff(ytext, target));
+  return { ytext, deleteSpy, insertSpy };
+}
+
+describe('replaceTextMinimalDiff', () => {
+  it('is a no-op when the content is already identical', () => {
+    const { ytext, deleteSpy, insertSpy } = runMinimalDiff('unchanged text', 'unchanged text');
+    expect(ytext.toString()).toBe('unchanged text');
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(insertSpy).not.toHaveBeenCalled();
+  });
+
+  it('appends only the new suffix', () => {
+    const { ytext, deleteSpy, insertSpy } = runMinimalDiff('hello', 'hello world');
+    expect(ytext.toString()).toBe('hello world');
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(insertSpy).toHaveBeenCalledTimes(1);
+    expect(insertSpy).toHaveBeenCalledWith(5, ' world');
+  });
+
+  it('prepends only the new prefix', () => {
+    const { ytext, deleteSpy, insertSpy } = runMinimalDiff('world', 'hello world');
+    expect(ytext.toString()).toBe('hello world');
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(insertSpy).toHaveBeenCalledTimes(1);
+    expect(insertSpy).toHaveBeenCalledWith(0, 'hello ');
+  });
+
+  it('inserts only the changed middle, leaving the shared prefix/suffix untouched', () => {
+    const { ytext, deleteSpy, insertSpy } = runMinimalDiff('foobaz', 'foobarbaz');
+    expect(ytext.toString()).toBe('foobarbaz');
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(insertSpy).toHaveBeenCalledTimes(1);
+    expect(insertSpy).toHaveBeenCalledWith(5, 'rba');
+  });
+
+  it('deletes only the changed middle, leaving the shared prefix/suffix untouched', () => {
+    const { ytext, deleteSpy, insertSpy } = runMinimalDiff('foobarbaz', 'foobaz');
+    expect(ytext.toString()).toBe('foobaz');
+    expect(deleteSpy).toHaveBeenCalledTimes(1);
+    expect(deleteSpy).toHaveBeenCalledWith(5, 3);
+    expect(insertSpy).not.toHaveBeenCalled();
+  });
+
+  it('replaces the whole text when there is no common prefix or suffix', () => {
+    const { ytext, deleteSpy, insertSpy } = runMinimalDiff('abc', 'xyz');
+    expect(ytext.toString()).toBe('xyz');
+    expect(deleteSpy).toHaveBeenCalledTimes(1);
+    expect(deleteSpy).toHaveBeenCalledWith(0, 3);
+    expect(insertSpy).toHaveBeenCalledTimes(1);
+    expect(insertSpy).toHaveBeenCalledWith(0, 'xyz');
+  });
+
+  it('inserts into an empty document', () => {
+    const { ytext, deleteSpy, insertSpy } = runMinimalDiff('', 'hello');
+    expect(ytext.toString()).toBe('hello');
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(insertSpy).toHaveBeenCalledTimes(1);
+    expect(insertSpy).toHaveBeenCalledWith(0, 'hello');
+  });
+
+  it('clears a document down to empty', () => {
+    const { ytext, deleteSpy, insertSpy } = runMinimalDiff('hello', '');
+    expect(ytext.toString()).toBe('');
+    expect(deleteSpy).toHaveBeenCalledTimes(1);
+    expect(deleteSpy).toHaveBeenCalledWith(0, 5);
+    expect(insertSpy).not.toHaveBeenCalled();
+  });
+
+  it('handles a single-character edit as a single-character splice', () => {
+    const { ytext, deleteSpy, insertSpy } = runMinimalDiff('a', 'b');
+    expect(ytext.toString()).toBe('b');
+    expect(deleteSpy).toHaveBeenCalledTimes(1);
+    expect(deleteSpy).toHaveBeenCalledWith(0, 1);
+    expect(insertSpy).toHaveBeenCalledTimes(1);
+    expect(insertSpy).toHaveBeenCalledWith(0, 'b');
+  });
+
+  it('clamps the suffix so it cannot overlap the prefix on a repetitive string', () => {
+    // Naively matching from the end (without capping against the remaining length after the
+    // prefix) would find a 3-char common suffix ("aaa") on top of a 3-char common prefix — 6
+    // total against a 4-char source. The clamp must keep prefix(3) + suffix(0) instead.
+    const { ytext, deleteSpy, insertSpy } = runMinimalDiff('aaaa', 'aaa');
+    expect(ytext.toString()).toBe('aaa');
+    expect(deleteSpy).toHaveBeenCalledTimes(1);
+    expect(deleteSpy).toHaveBeenCalledWith(3, 1);
+    expect(insertSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('replaceDocumentContent', () => {
+  it('loads a dormant document, reconciles it to the target content, and the writeback persists it', async () => {
+    const stored: string[] = [];
+    const seed = '= Doc\n\nold content\n';
+    const extension = {
+      onLoadDocument: async ({ document }: { document: Y.Doc }) => {
+        const ytext = document.getText('codemirror');
+        if (ytext.length === 0) ytext.insert(0, seed);
+      },
+      onStoreDocument: async ({ document }: { document: Y.Doc }) => {
+        stored.push(document.getText('codemirror').toString());
+      },
+    };
+    const server = new Server({ port: 0, extensions: [extension as unknown as Extension] });
+    try {
+      await replaceDocumentContent(server.hocuspocus, {
+        projectId: '770e8400-e29b-41d4-a716-446655440003',
+        yjsStateId: '11111111-e29b-41d4-a716-446655440111',
+        content: '= Doc\n\nnew content\n',
+      });
+
+      // disconnect() forces a writeback; it must see the reconciled (not the stale seeded) text.
+      expect(stored.length).toBeGreaterThan(0);
+      expect(stored.at(-1)).toBe('= Doc\n\nnew content\n');
+    } finally {
+      await server.destroy();
+    }
+  });
+
+  // A pull or branch switch lands new content into a document someone has OPEN. The editor's own
+  // session must keep writing back afterwards — the landing's direct connection disconnecting must not
+  // unload the room or leave its store machinery wedged under the still-connected editor.
+  it('keeps writing back the still-open editor’s later edits after landing new content', async () => {
+    const stored: string[] = [];
+    const extension: Extension = {
+      async onStoreDocument({ document }: { document: Y.Doc }) {
+        stored.push(document.getText('codemirror').toString());
+      },
+    };
+    const server = new Server({ port: 0, debounce: 5, maxDebounce: 50, extensions: [extension] });
+    const room = '770e8400-e29b-41d4-a716-446655440003/11111111-e29b-41d4-a716-446655440111';
+    const editor = await server.hocuspocus.openDirectConnection(room);
+    try {
+      await editor.transact((document) => document.getText('codemirror').insert(0, 'main branch\n'));
+
+      await replaceDocumentContent(server.hocuspocus, {
+        projectId: '770e8400-e29b-41d4-a716-446655440003',
+        yjsStateId: '11111111-e29b-41d4-a716-446655440111',
+        content: 'other branch\n',
+      });
+      expect(server.hocuspocus.documents.has(room)).toBe(true);
+
+      await editor.transact((document) => document.getText('codemirror').insert(0, 'typed after the switch\n'));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(stored.at(-1)).toBe('typed after the switch\nother branch\n');
+    } finally {
+      await editor.disconnect();
+      await server.destroy();
+    }
+  });
+});
+
+// A pull, branch switch or undo lands content into a document nobody has open. The document still has
+// persisted Yjs state from its last session, and the next room open prefers that state over the file —
+// so landing the file alone would reopen the pre-landing text and the room's writeback would then
+// overwrite the landed file. Landing through the collab server reconciles the persisted state itself.
+describe('replaceDocumentContent on a dormant document with persisted Yjs state', () => {
+  it('reopens with the landed content, and the next writeback keeps it plus the new edit', async () => {
+    const fixture = await persistedDocumentFixture();
+    try {
+      await editInSession(fixture.server, fixture.roomName, (text) => text.insert(0, '= Doc\n\nbefore the pull\n'));
+      expect(fixture.server.hocuspocus.documents.has(fixture.roomName)).toBe(false);
+
+      // The landing, exactly as the git worker performs it: the file projection, then the server.
+      const landed = '= Doc\n\npulled content\n';
+      await fixture.fileStore.write(fixture.projectId, FilePath.create('/intro.adoc'), Buffer.from(landed, 'utf8'));
+      await replaceDocumentContent(fixture.server.hocuspocus, {
+        projectId: fixture.projectId.value,
+        yjsStateId: fixture.yjsStateId.value,
+        content: landed,
+      });
+      expect(await fixture.persistedText()).toBe(landed);
+
+      const session = await fixture.server.hocuspocus.openDirectConnection(fixture.roomName);
+      let reopened = '';
+      try {
+        await session.transact((document) => {
+          reopened = document.getText('codemirror').toString();
+        });
+        expect(reopened).toBe(landed);
+        await session.transact((document) => document.getText('codemirror').insert(landed.length, 'typed after\n'));
+      } finally {
+        await session.disconnect();
+      }
+
+      expect(await fixture.fileText('/intro.adoc')).toBe(`${landed}typed after\n`);
+      expect(await fixture.persistedText()).toBe(`${landed}typed after\n`);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  // A session can open between the file write and the landing reaching the server. It loads the
+  // pre-landing state — but it is the same in-memory document the landing then reconciles, so the
+  // editor sees the landed text live and its writeback carries it, rather than reverting it.
+  it('reconciles a session that opened between the file write and the landing', async () => {
+    const fixture = await persistedDocumentFixture();
+    try {
+      await editInSession(fixture.server, fixture.roomName, (text) => text.insert(0, 'before the pull\n'));
+      const landed = 'pulled content\n';
+      await fixture.fileStore.write(fixture.projectId, FilePath.create('/intro.adoc'), Buffer.from(landed, 'utf8'));
+
+      const session = await fixture.server.hocuspocus.openDirectConnection(fixture.roomName);
+      try {
+        let seenBeforeLanding = '';
+        await session.transact((document) => {
+          seenBeforeLanding = document.getText('codemirror').toString();
+        });
+        expect(seenBeforeLanding).toBe('before the pull\n');
+
+        await replaceDocumentContent(fixture.server.hocuspocus, {
+          projectId: fixture.projectId.value,
+          yjsStateId: fixture.yjsStateId.value,
+          content: landed,
+        });
+
+        let seenAfterLanding = '';
+        await session.transact((document) => {
+          seenAfterLanding = document.getText('codemirror').toString();
+          document.getText('codemirror').insert(0, 'typed after\n');
+        });
+        expect(seenAfterLanding).toBe(landed);
+      } finally {
+        await session.disconnect();
+      }
+
+      expect(await fixture.fileText('/intro.adoc')).toBe(`typed after\n${landed}`);
+      expect(await fixture.persistedText()).toBe(`typed after\n${landed}`);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  // A landed rename keeps the document's Yjs state id, so its persisted state follows it to the new
+  // path. The landing reconciles that state and the writeback lands at the destination, not the source.
+  it('lands into a document a rename moved, writing back at the new path', async () => {
+    const fixture = await persistedDocumentFixture();
+    try {
+      await editInSession(fixture.server, fixture.roomName, (text) => text.insert(0, 'before the rename\n'));
+      const landed = 'renamed and changed\n';
+      fixture.moveTo('/preface.adoc');
+      await fixture.fileStore.move(fixture.projectId, FilePath.create('/intro.adoc'), FilePath.create('/preface.adoc'));
+      await fixture.fileStore.write(fixture.projectId, FilePath.create('/preface.adoc'), Buffer.from(landed, 'utf8'));
+
+      await replaceDocumentContent(fixture.server.hocuspocus, {
+        projectId: fixture.projectId.value,
+        yjsStateId: fixture.yjsStateId.value,
+        content: landed,
+      });
+      let reopened = '';
+      await editInSession(fixture.server, fixture.roomName, (text) => {
+        reopened = text.toString();
+        text.insert(text.length, 'typed after\n');
+      });
+
+      expect(reopened).toBe(landed);
+
+      expect(await fixture.fileText('/preface.adoc')).toBe(`${landed}typed after\n`);
+      expect(await fixture.fileText('/intro.adoc')).toBeNull();
+      expect(await fixture.persistedText()).toBe(`${landed}typed after\n`);
+    } finally {
+      await fixture.cleanup();
+    }
   });
 });
 
@@ -271,6 +551,9 @@ function encodeText(text: string): Buffer {
   return Buffer.from(Y.encodeStateAsUpdate(document));
 }
 
+/** Stands in for the files: all of them have `\n` line breaks. */
+const plainTexts = { fileText: async (_room: string, document: Y.Doc) => document.getText('codemirror').toString() };
+
 describe('readDocumentContent', () => {
   const PROJECT_ID = '770e8400-e29b-41d4-a716-446655440003';
   const YJS_STATE_ID = '11111111-e29b-41d4-a716-446655440111';
@@ -283,7 +566,7 @@ describe('readDocumentContent', () => {
     const hocuspocus = { documents: new Map([[ROOM, document]]) } as never;
     const store = fakeStateStore(null);
 
-    const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID });
+    const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID }, plainTexts);
 
     expect(content).toBe(seed);
     expect(store.load).not.toHaveBeenCalled(); // loaded room → no state-store read, no writeback
@@ -294,7 +577,7 @@ describe('readDocumentContent', () => {
     const hocuspocus = { documents: new Map() } as never; // room not loaded
     const store = fakeStateStore(encodeText(seed));
 
-    const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID });
+    const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID }, plainTexts);
 
     expect(content).toBe(seed);
     expect(store.load).toHaveBeenCalledTimes(1);
@@ -309,7 +592,7 @@ describe('readDocumentContent', () => {
     const destroy = jest.spyOn(Y.Doc.prototype, 'destroy');
 
     try {
-      const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID });
+      const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID }, plainTexts);
 
       expect(content).toBe(seed);
       // The scratch document is per-read: leaving it alive leaks a Y.Doc on every dormant read.
@@ -322,7 +605,7 @@ describe('readDocumentContent', () => {
   it('returns null when a dormant room has no persisted state (caller falls back to the file store)', async () => {
     const hocuspocus = { documents: new Map() } as never;
     const store = fakeStateStore(null);
-    const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID });
+    const content = await readDocumentContent(hocuspocus, store, { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID }, plainTexts);
     expect(content).toBeNull();
   });
 });

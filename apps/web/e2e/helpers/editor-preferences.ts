@@ -18,8 +18,8 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
  *  - a test that CHANGES one must put it back (`resetEditorPreferences` in an `afterEach`), so the
  *    account sits at its defaults for everyone else.
  *
- * The second rule is the load-bearing one. Without it a leaked `previewStyle: 'print'` renders every
- * other preview spec's document as a scaled page — and a leaked `scrollSyncEnabled: true` is sticky,
+ * The second rule is the load-bearing one. Without it a leaked `previewStyle: 'asciidoctor'` renders
+ * every other preview spec's document in another stylesheet — and a leaked `scrollSyncEnabled: true` is sticky,
  * so the retry of the test it breaks fails for the same reason the first attempt did.
  */
 export interface SharedEditorPreferences {
@@ -29,6 +29,8 @@ export interface SharedEditorPreferences {
   softWrap?: boolean;
   /** Which stylesheet the rendered preview is presented in. */
   previewStyle?: 'asciidocollab' | 'asciidoctor' | 'print';
+  /** When true, prose is checked for misspellings as it is typed. */
+  spellcheckEnabled?: boolean;
 }
 
 /**
@@ -40,7 +42,8 @@ export interface SharedEditorPreferences {
 export const EDITOR_PREFERENCE_DEFAULTS: Required<SharedEditorPreferences> = {
   scrollSyncEnabled: false,
   softWrap: true,
-  previewStyle: 'asciidocollab',
+  previewStyle: 'print',
+  spellcheckEnabled: true,
 };
 
 /**

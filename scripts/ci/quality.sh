@@ -54,7 +54,11 @@ step "Building packages (generates declaration files) …"
 pnpm -r build
 
 step "Linting …"
-npx eslint .
+# Type-aware lint keeps every workspace's TypeScript program alive in one process: measured at 6.3 GB
+# peak RSS (2026-12), past Node's default ~4 GB old-space limit, where it dies with "JavaScript heap
+# out of memory" (exit 134) before reporting anything. 8 GB leaves headroom and still fits the 16 GB
+# GitHub-hosted runner. Re-measure with `/usr/bin/time -v npx eslint .` if this starts failing again.
+NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=8192" npx eslint .
 
 # Type-check through each workspace's tsconfig.eslint.json, NOT its build tsconfig.json.
 #
@@ -101,6 +105,9 @@ npx tsc -p apps/api/tsconfig.eslint.json --noEmit
 
 step "Type-checking collab (src + tests) …"
 npx tsc -p apps/collab/tsconfig.eslint.json --noEmit
+
+step "Type-checking git-worker (src + tests) …"
+npx tsc -p apps/git-worker/tsconfig.eslint.json --noEmit
 
 # Web needs BOTH projects, because neither covers the other. tsconfig.eslint.json adds tests/ and
 # e2e/; tsconfig.json adds what Next GENERATES into .next/types (the route table and the page-prop

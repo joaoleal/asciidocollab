@@ -6,41 +6,72 @@ import {
 } from '@/lib/codemirror/asciidoc-file-drop';
 
 describe('buildFileMacro', () => {
+  it('escapes a bracket in the name, which would end the macro target', () => {
+    expect(buildFileMacro('shots/shot [1].png')).toEqual({ ok: true, macro: 'image::shots/shot %5B1].png[shot [1]]' });
+    expect(buildFileMacro('notes [draft].adoc')).toEqual({ ok: true, macro: 'include::notes %5Bdraft].adoc[]' });
+  });
+
+  it('writes a name that starts like a URI scheme from the current folder, so Asciidoctor reads a path', () => {
+    expect(buildFileMacro('fig:1.png')).toEqual({ ok: true, macro: 'image::./fig:1.png[fig:1]' });
+    expect(buildFileMacro('ch:one.adoc')).toEqual({ ok: true, macro: 'include::./ch:one.adoc[]' });
+    expect(buildFileMacro('pics/fig:1.png')).toEqual({ ok: true, macro: 'image::pics/fig:1.png[fig:1]' });
+  });
+
+  it('escapes in an image target the quote and angle brackets the HTML address cannot hold', () => {
+    expect(buildFileMacro('the "best" shot.png')).toEqual({ ok: true, macro: 'image::the %22best%22 shot.png[the "best" shot]' });
+  });
+
   it('builds an image:: macro for images, with the filename stem as alt', () => {
-    expect(buildFileMacro('New Folder/pic.png')).toBe('image::New Folder/pic.png[pic]');
+    expect(buildFileMacro('New Folder/pic.png')).toEqual({ ok: true, macro: 'image::New Folder/pic.png[pic]' });
   });
 
   it('builds an include:: macro for non-images', () => {
-    expect(buildFileMacro('chapters/intro.adoc')).toBe('include::chapters/intro.adoc[]');
+    expect(buildFileMacro('chapters/intro.adoc')).toEqual({ ok: true, macro: 'include::chapters/intro.adoc[]' });
   });
 
   it('handles a bare filename with no directory', () => {
-    expect(buildFileMacro('diagram.svg')).toBe('image::diagram.svg[diagram]');
+    expect(buildFileMacro('diagram.svg')).toEqual({ ok: true, macro: 'image::diagram.svg[diagram]' });
   });
 
   it('handles a path with no extension (treated as include)', () => {
-    expect(buildFileMacro('Makefile')).toBe('include::Makefile[]');
+    expect(buildFileMacro('Makefile')).toEqual({ ok: true, macro: 'include::Makefile[]' });
   });
 
   it('relativizes the target to the authoring file so a same-folder include omits the folder', () => {
-    expect(buildFileMacro('New Folder/new-document.adoc', 'New Folder/new-document-2.adoc')).toBe(
-      'include::new-document.adoc[]',
+    expect(buildFileMacro('New Folder/new-document.adoc', 'New Folder/new-document-2.adoc')).toEqual(
+      { ok: true, macro: 'include::new-document.adoc[]' },
     );
   });
 
   it('writes an image target as a project-root-relative path (independent of the authoring file)', () => {
-    expect(buildFileMacro('assets/pic.png', 'chapters/intro.adoc')).toBe('image::assets/pic.png[pic]');
+    expect(buildFileMacro('assets/pic.png', 'chapters/intro.adoc')).toEqual({ ok: true, macro: 'image::assets/pic.png[pic]' });
   });
 
   it('authors an image target relative to imagesdir when it is defined', () => {
     const attributes = new Map([['imagesdir', 'assets']]);
-    expect(buildFileMacro('assets/pic.png', 'chapters/intro.adoc', attributes)).toBe('image::pic.png[pic]');
+    expect(buildFileMacro('assets/pic.png', 'chapters/intro.adoc', attributes)).toEqual({ ok: true, macro: 'image::pic.png[pic]' });
+  });
+});
+
+describe('buildFileMacro for a name no reference can hold', () => {
+  it('gives no macro and says why for a name holding an escape', () => {
+    expect(buildFileMacro('shots/a%20b.png')).toEqual({
+      ok: false,
+      message: 'No document can refer to shots/a%20b.png: a name holding "%" followed by two hexadecimal digits (such as "%20") is read as an escaped character, so a reference cannot name it.',
+    });
+  });
+
+  it('gives no macro for an include whose name ends in a space', () => {
+    expect(buildFileMacro('notes ', 'book.adoc')).toEqual({
+      ok: false,
+      message: 'No document can refer to notes : a reference drops the space at the start or end of a name, so it cannot name this one.',
+    });
   });
 });
 
 describe('macroFromDropPayload', () => {
   it('returns a macro for a valid payload', () => {
-    expect(macroFromDropPayload(JSON.stringify({ path: 'a/b.png' }))).toBe('image::a/b.png[b]');
+    expect(macroFromDropPayload(JSON.stringify({ path: 'a/b.png' }))).toEqual({ ok: true, macro: 'image::a/b.png[b]' });
   });
 
   it('returns null for invalid JSON', () => {
@@ -62,7 +93,7 @@ describe('macroFromDropPayload', () => {
   it('relativizes the dropped target against the authoring file path', () => {
     expect(
       macroFromDropPayload(JSON.stringify({ path: 'New Folder/new-document.adoc' }), 'New Folder/new-document-2.adoc'),
-    ).toBe('include::new-document.adoc[]');
+    ).toEqual({ ok: true, macro: 'include::new-document.adoc[]' });
   });
 });
 

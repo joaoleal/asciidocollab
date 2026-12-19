@@ -1,12 +1,14 @@
-import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { Avatar } from '@/components/avatar';
 
 const avatarConstructor = jest.fn();
 
 jest.mock('@dicebear/core', () => ({
-  Avatar: jest.fn().mockImplementation((style: unknown, options: unknown) => {
-    avatarConstructor(style, options);
+  Style: class {
+    constructor(readonly definition: unknown) {}
+  },
+  Avatar: jest.fn().mockImplementation((style: { definition: unknown }, options: unknown) => {
+    avatarConstructor(style.definition, options);
     return { toString: () => '<svg data-testid="dicebear-svg"><g id="head-x"></g><use href="#head-x"></use></svg>' };
   }),
 }));

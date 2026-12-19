@@ -1,0 +1,40 @@
+import { test } from '@playwright/test';
+import { requirePrerequisite } from './helpers/prerequisites';
+import { signIn } from './helpers/test-project';
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+
+/**
+ * Environment maintenance (not a product test): deletes every project the signed-in user can see,
+ * via the same API the app uses. Used to clear accumulated throwaway demo projects so the git-worker's
+ * background remote-refresh sweep (one FETCH per connected repository per interval) stops congesting
+ * the single serialized operation queue. App-level only — touches no database directly.
+ *
+ * IRREVERSIBLE, and it deletes whatever the configured stack happens to hold — including a
+ * developer's own dashboard when NEXT_PUBLIC_API_URL is left at its :4000 default. So it is asked for
+ * twice: by its `tool:delete-all-projects` script, and by RUN_DESTRUCTIVE_CLEANUP=1.
+ */
+requirePrerequisite(
+  process.env.RUN_DESTRUCTIVE_CLEANUP === '1',
+  'REFUSING to delete every project: it is irreversible. Point NEXT_PUBLIC_API_URL at the stack you mean ' +
+    'to empty and re-run with RUN_DESTRUCTIVE_CLEANUP=1.',
+);
+
+test('ENV CLEANUP: delete all projects', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+
+  let deleted = 0;
+  for (let round = 0; round < 50; round += 1) {
+    const response = await page.request.get(`${API_URL}/api/projects?limit=100`);
+    if (!response.ok()) throw new Error(`list failed: ${response.status()} ${await response.text()}`);
+    const body = await response.json();
+    const projects: Array<{ id: string }> = body.data ?? [];
+    if (projects.length === 0) break;
+    for (const project of projects) {
+      await page.request.delete(`${API_URL}/api/projects/${project.id}`);
+      deleted += 1;
+    }
+  }
+  console.log(`[env-cleanup] deleted ${deleted} projects`);
+});

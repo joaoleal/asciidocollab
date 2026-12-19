@@ -191,6 +191,20 @@ describe('go-to-definition locators', () => {
     const index = buildProjectSymbolIndex('main', getContent, resolveInclude, 'main', pathOf);
     expect(index.lineOf('ghost', 0)).toBe(1);
   });
+
+  test('hands back a file’s raw text, and null for a file it cannot read', () => {
+    // Consumers that re-parse a file (heading levels, include tracing) read it through the index
+    // rather than holding their own reader, so the two never disagree about what a file contains.
+    const index = buildProjectSymbolIndex('main', getContent, resolveInclude, 'main', pathOf);
+    expect(index.getContent('chapter1')).toBe(FILES.chapter1.content);
+    expect(index.getContent('ghost')).toBeNull();
+  });
+
+  test('resolves an include target through the same sandboxed resolver the walk used', () => {
+    const index = buildProjectSymbolIndex('main', getContent, resolveInclude, 'main', pathOf);
+    expect(index.resolveInclude('main', 'chapter1.adoc')).toBe('chapter1');
+    expect(index.resolveInclude('main', '../secret.adoc')).toBeNull();
+  });
 });
 
 describe('makeIncludeResolver (Constitution IX sandbox)', () => {
@@ -205,5 +219,24 @@ describe('makeIncludeResolver (Constitution IX sandbox)', () => {
   });
   test('returns null when the referencing file has no known path', () => {
     expect(resolveInclude('ghost', 'chapter1.adoc')).toBeNull();
+  });
+});
+
+describe('buildProjectSymbolIndex attribute scopes', () => {
+  test('an imagesdir the main file unsets above the include unsets the project render option too', () => {
+    // Asciidoctor.js 4.0.8 with the render option `imagesdir=proj@` renders the chapter's
+    // `image::x.png[]` as `src="x.png"` when main.adoc unsets imagesdir above the include.
+    const files: Record<string, string> = { main: ':imagesdir!:\n\ninclude::chapter1.adoc[]\n', chapter1: 'image::x.png[]\n' };
+    const index = buildProjectSymbolIndex(
+      'main',
+      (id) => files[id] ?? null,
+      resolveInclude,
+      'main',
+      pathOf,
+      () => new Map([['imagesdir', 'proj']]),
+    );
+
+    const [scope] = index.attributeScopesAt('chapter1', [0]);
+    expect(scope.has('imagesdir')).toBe(false);
   });
 });

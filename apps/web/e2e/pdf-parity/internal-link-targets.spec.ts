@@ -50,12 +50,7 @@ const committedReferences = committedReferencePdfs();
 /**
  * Read a fixture's committed reference PDF.
  *
- * It ASSERTS the reference is there; it does not skip. This used to be
- * `test.skip(!existsSync(file), …)`, which contradicted the policy stated at the top of
- * playwright.pdf-parity.config.ts — the suite self-gates on the wasm engine, but "does NOT extend
- * that leniency to a missing reference PDF, since a skip there is a comparison silently deleted" —
- * and contradicted the hardening already applied to `pdf-parity-render.spec.ts`, whose twin
- * assertions this spec's were left behind by.
+ * It ASSERTS the reference is there; it does not skip.
  *
  * The failure mode was concrete: deleting a fixture directory wholesale removes it from
  * `parityCases`, so the render suite loses that comparison, AND turned all three assertions here into

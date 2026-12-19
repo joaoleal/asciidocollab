@@ -6,18 +6,20 @@
 # so the workspace compiles once; no runtime image contains another service, the
 # monorepo source, dev dependencies or a compiler toolchain.
 #
-#   target: migrate  → one-shot job: applies the Prisma schema, then exits
-#   target: api      → apps/api    (Fastify REST + internal auth server)
-#   target: collab   → apps/collab (Hocuspocus WebSocket + internal edit server)
-#   target: web      → apps/web    (Next.js standalone)
+#   target: migrate     → one-shot job: applies the Prisma schema, then exits
+#   target: api         → apps/api         (Fastify REST + internal auth server)
+#   target: collab      → apps/collab      (Hocuspocus WebSocket + internal edit server)
+#   target: git-worker  → apps/git-worker  (runs git/git-lfs: queued operations + internal RPC server)
+#   target: web         → apps/web         (Next.js standalone)
 #
 # Stage graph:
 #   base ─┬─ toolchain ── manifests ─┬─ deps ── build-backend ─┬─ build-web
 #         │                          │                         └─ artifacts
-#         │                          ├─ prod-api ──┐
-#         │                          ├─ prod-collab┤
-#         │                          └─ prod-db ───┤
-#         └─ runtime ────────────────────────────── ┴─ api / collab / migrate / web
+#         │                          ├─ prod-api ────────┐
+#         │                          ├─ prod-collab──────┤
+#         │                          ├─ prod-git-worker──┤
+#         │                          └─ prod-db ─────────┤
+#         └─ runtime ──────────────────────────────────── ┴─ api / collab / git-worker / migrate / web
 #
 # Build context is the REPOSITORY ROOT (compose sets `context: ..`).
 # ─────────────────────────────────────────────────────────────────────────────
@@ -53,6 +55,7 @@ FROM toolchain AS manifests
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json        apps/api/package.json
 COPY apps/collab/package.json     apps/collab/package.json
+COPY apps/git-worker/package.json apps/git-worker/package.json
 COPY apps/web/package.json        apps/web/package.json
 COPY packages/asciidoc-core/package.json   packages/asciidoc-core/package.json
 COPY packages/asciidoc-pdf/package.json    packages/asciidoc-pdf/package.json
@@ -81,7 +84,7 @@ FROM build-backend AS artifacts
 RUN set -eu; \
     for p in packages/asciidoc-core packages/asciidoc-pdf \
              packages/db packages/domain packages/infrastructure packages/primitives packages/shared \
-             apps/api apps/collab; do \
+             apps/api apps/collab apps/git-worker; do \
       if [ -d "/app/$p/dist" ]; then \
         mkdir -p "/artifacts/$p"; \
         cp -R "/app/$p/dist" "/artifacts/$p/dist"; \
@@ -139,6 +142,10 @@ RUN pnpm --filter @asciidocollab/web build
 # node_modules with no .pnpm store indirection.
 #
 # The subsequent `rm -rf` removes @prisma/client's OPTIONAL peer dependencies:
+# The deploys set `inject-workspace-packages` because without it pnpm only offers `--legacy`, which
+# ignores pnpm-lock.yaml and installs the newest version every range allows: the image would run
+# versions that no test and no security scan has seen.
+#
 # pnpm auto-installs `prisma` (the CLI) and `typescript`, and the CLI drags in
 # @prisma/studio-core + effect + pglite — ~145MB of tooling a running service
 # never loads. They are declared optional by @prisma/client, so removing them is
@@ -148,7 +155,7 @@ FROM manifests AS prod-api
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     CI=true pnpm install --frozen-lockfile --prod --filter "@asciidocollab/api..."
 COPY --from=artifacts /artifacts/ ./
-RUN pnpm --filter @asciidocollab/api --prod --legacy --node-linker=hoisted deploy /prod/api \
+RUN pnpm --filter @asciidocollab/api --prod --config.inject-workspace-packages=true --node-linker=hoisted deploy /prod/api \
  && rm -rf /prod/api/node_modules/prisma \
            /prod/api/node_modules/typescript \
            /prod/api/node_modules/@prisma/studio-core \
@@ -161,7 +168,7 @@ FROM manifests AS prod-collab
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     CI=true pnpm install --frozen-lockfile --prod --filter "@asciidocollab/collab..."
 COPY --from=artifacts /artifacts/ ./
-RUN pnpm --filter @asciidocollab/collab --prod --legacy --node-linker=hoisted deploy /prod/collab \
+RUN pnpm --filter @asciidocollab/collab --prod --config.inject-workspace-packages=true --node-linker=hoisted deploy /prod/collab \
  && rm -rf /prod/collab/node_modules/prisma \
            /prod/collab/node_modules/typescript \
            /prod/collab/node_modules/@prisma/studio-core \
@@ -170,13 +177,26 @@ RUN pnpm --filter @asciidocollab/collab --prod --legacy --node-linker=hoisted de
            /prod/collab/node_modules/re2/vendor \
            /prod/collab/node_modules/re2/build/Release/obj.target
 
+FROM manifests AS prod-git-worker
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    CI=true pnpm install --frozen-lockfile --prod --filter "@asciidocollab/git-worker..."
+COPY --from=artifacts /artifacts/ ./
+RUN pnpm --filter @asciidocollab/git-worker --prod --config.inject-workspace-packages=true --node-linker=hoisted deploy /prod/git-worker \
+ && rm -rf /prod/git-worker/node_modules/prisma \
+           /prod/git-worker/node_modules/typescript \
+           /prod/git-worker/node_modules/@prisma/studio-core \
+           /prod/git-worker/node_modules/effect \
+           /prod/git-worker/node_modules/@electric-sql \
+           /prod/git-worker/node_modules/re2/vendor \
+           /prod/git-worker/node_modules/re2/build/Release/obj.target
+
 # The migrate job is the one place that legitimately needs the Prisma CLI, so
 # this install keeps dev dependencies for the db package only.
 FROM manifests AS prod-db
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     CI=true pnpm install --frozen-lockfile --filter "@asciidocollab/db..."
 COPY --from=artifacts /artifacts/ ./
-RUN pnpm --filter @asciidocollab/db --legacy --node-linker=hoisted deploy /prod/db
+RUN pnpm --filter @asciidocollab/db --config.inject-workspace-packages=true --node-linker=hoisted deploy /prod/db
 
 # ─── Runtime base: no toolchain, no package manager work, non-root ────────────
 FROM base AS runtime
@@ -215,6 +235,25 @@ USER root
 RUN mkdir -p /data/storage && chown -R node:node /data
 USER node
 EXPOSE 4002 4003
+CMD ["node", "dist/index.js"]
+
+# ─── git-worker (git CLI runner) ──────────────────────────────────────────────
+# This is the one image that runs the real `git`/`git-lfs` CLIs, which is why they are installed HERE
+# rather than in the shared `runtime` base — no other service ships them.
+FROM runtime AS git-worker
+WORKDIR /app
+USER root
+RUN apk add --no-cache git git-lfs
+COPY --from=prod-git-worker --chown=node:node /prod/git-worker ./
+COPY --from=artifacts       --chown=node:node /artifacts/.prisma ./node_modules/.prisma
+# /data/storage mirrors the api/collab volume mount: a job works on the same per-project storage root.
+# /data/git is the worker's own: conflicts waiting for a decision, and scratch clones. Scratch space
+# must allow executing files, because git runs the credential helper the worker writes there, and it
+# must hold a whole repository, so it is a volume and not a tmpfs.
+RUN mkdir -p /data/storage /data/git/conflicts /data/git/tmp && chown -R node:node /data
+ENV ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT=/data/git/conflicts TMPDIR=/data/git/tmp
+USER node
+EXPOSE 4010
 CMD ["node", "dist/index.js"]
 
 # ─── migrate: applies the schema to Postgres, then exits ──────────────────────

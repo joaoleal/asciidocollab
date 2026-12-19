@@ -1,4 +1,3 @@
-import { User } from '../../entities/user';
 import { UserId } from '../../value-objects/ids/user-id';
 import { UserRepository } from '../../ports/user/user.repository';
 import { DomainError } from '../../errors/domain-error';
@@ -48,22 +47,14 @@ export class UpdateProfileUseCase {
       return { success: false, error: new UserNotFoundError(input.userId.value) };
     }
 
-    const updatedUser = new User(
-      user.id,
-      user.email,
-      input.displayName === undefined ? user.displayName : input.displayName,
-      user.passwordHash,
-      user.passwordHistory,
-      user.samlSubject,
-      user.mfaSecret,
-      user.isAdmin,
-      user.timestamps,
-      user.emailVerified,
-      user.registrationMethod,
-      input.avatarKey === undefined ? user.avatarKey : input.avatarKey,
-      input.appTheme === undefined ? user.appTheme : input.appTheme,
-    );
-    await this.userRepo.save(updatedUser);
+    const updatedUser = user.with({
+      displayName: input.displayName,
+      avatarKey: input.avatarKey,
+      appTheme: input.appTheme,
+    });
+    if (!(await this.userRepo.saveChanges(user, updatedUser))) {
+      return { success: false, error: new UserNotFoundError(input.userId.value) };
+    }
 
     return { success: true, value: { userId: user.id } };
   }

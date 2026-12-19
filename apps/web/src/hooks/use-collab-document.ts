@@ -1,52 +1,21 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import * as Y from 'yjs';
-import { HocuspocusProvider } from '@hocuspocus/provider';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
-import { COLLAB_URL, COLLAB_SYNC_TIMEOUT_MS, collabRoomName } from '@/lib/editor-config';
 import { buildAwarenessUser, type AwarenessUserIdentity } from '@/lib/collab/awareness-user';
+import {
+  NO_SESSION_VIEW,
+  type CollabProvider,
+  type ConnectionState,
+  type CreateCollabProvider,
+  type DocumentSession,
+  type SessionFile,
+  type SessionRefusal,
+} from '@/lib/collab/document-session';
+import { acquireSession, releaseSession, subscribeToSessions } from '@/lib/collab/document-sessions';
 
-/**
- * Connection lifecycle of the collaboration provider, surfaced to the editor to
- * drive banners and read-only gating.
- */
-export type ConnectionState = 'connecting' | 'synced' | 'reconnecting' | 'offline';
-
-/**
- * The subset of HocuspocusProvider the hook depends on. Declared structurally so
- * tests can inject a lightweight fake and so the production provider satisfies it
- * without any cast.
- */
-export interface CollabProvider {
-  /** Awareness instance carrying presence (cursors/selection); null if disabled. */
-  awareness: Awareness | null;
-  /**
-   * Subscribes to a provider event such as `synced` or `status`.
-   *
-   * @param event - The event name to listen for.
-   * @param handler - Called with the event payload.
-   * @returns The provider (chainable) — ignored by this hook.
-   */
-  on(event: string, handler: (payload?: unknown) => void): unknown;
-  /**
-   * Unsubscribes a previously-registered handler.
-   *
-   * @param event - The event name.
-   * @param handler - The handler to remove.
-   * @returns The provider (chainable) — ignored by this hook.
-   */
-  off(event: string, handler: (payload?: unknown) => void): unknown;
-  /** Closes the connection and releases resources. */
-  destroy(): void;
-}
-
-/** Factory that builds a provider for a room; injectable for tests. */
-export type CreateCollabProvider = (arguments_: {
-  url: string;
-  name: string;
-  document: Y.Doc;
-}) => CollabProvider;
+export type { CollabProvider, ConnectionState, CreateCollabProvider, SessionRefusal } from '@/lib/collab/document-session';
 
 /** Inputs to {@link useCollabDocument}. */
 export interface UseCollabDocumentOptions {
@@ -58,6 +27,10 @@ export interface UseCollabDocumentOptions {
   enabled: boolean;
   /** Local user identity published over awareness for presence; omitted = no presence. */
   user?: AwarenessUserIdentity;
+  /** A refused session is asked for again at once whenever this changes, such as when git moves on. */
+  retrySignal?: string | null;
+  /** The file being edited, so that its unsent text can be named, and the file opened again without a server. */
+  file?: SessionFile;
   /** Overrides the provider factory in tests. */
   createProvider?: CreateCollabProvider;
 }
@@ -72,117 +45,53 @@ export interface UseCollabDocumentResult {
   awareness: Awareness | null;
   /** Current connection lifecycle state. */
   connectionState: ConnectionState;
-}
-
-const defaultCreateProvider: CreateCollabProvider = ({ url, name, document }) =>
-  new HocuspocusProvider({ url, name, document });
-
-function readStatus(payload: unknown): string | undefined {
-  if (typeof payload === 'object' && payload !== null && 'status' in payload) {
-    const { status } = payload;
-    return typeof status === 'string' ? status : undefined;
-  }
-  return undefined;
-}
-
-function readSyncedState(payload: unknown): boolean {
-  if (typeof payload === 'object' && payload !== null && 'state' in payload) {
-    const { state } = payload;
-    return state !== false;
-  }
-  // Some emitters fire `synced` with no payload to mean "now synced".
-  return true;
+  /** Why the session was turned away, while `connectionState` is `refused`; otherwise null. */
+  refusal: SessionRefusal | null;
+  /** Whether `doc` has held the file's text since it was opened; before that it is an empty document. */
+  hasSynced: boolean;
 }
 
 /**
- * Owns the HocuspocusProvider + Y.Doc lifecycle for a single collaborative
- * document, keyed on (projectId, yjsStateId). The browser auto-sends the session
- * cookie on the WebSocket handshake, so no token is appended (research D5).
+ * Opens the session of a single collaborative document, keyed on (projectId, yjsStateId), and shows its
+ * state. The browser sends the sign-in cookie with the WebSocket handshake by itself, so no token is needed.
  *
- * Surfaces a {@link ConnectionState} derived from provider events and tears down
- * the provider, Y.Doc, and local awareness on unmount or file switch.
+ * Unmounting or switching files closes the session, except while the server has not acknowledged
+ * everything typed in it: then it goes on in the background, and opening the file again returns to it.
  */
 export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabDocumentResult {
-  const { projectId, yjsStateId, enabled, user } = options;
+  const { projectId, yjsStateId, enabled, user, retrySignal = null } = options;
 
-  // Keep the factory in a ref so passing an inline function does not trigger
-  // reconnects; the room key (projectId/yjsStateId) is the only reconnect trigger.
-  const createProviderReference = useRef<CreateCollabProvider>(options.createProvider ?? defaultCreateProvider);
-  createProviderReference.current = options.createProvider ?? defaultCreateProvider;
+  // The room (projectId/yjsStateId) is the only reason to open another session; the rest is read when one is.
+  const optionsReference = useRef(options);
+  optionsReference.current = options;
 
-  const [ydoc, setYdoc] = useState<Y.Doc | null>(null);
-  const [provider, setProvider] = useState<CollabProvider | null>(null);
-  const [awareness, setAwareness] = useState<Awareness | null>(null);
-  const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
+  const [session, setSession] = useState<DocumentSession | null>(null);
 
   useEffect(() => {
     if (!enabled) {
-      setYdoc(null);
-      setProvider(null);
-      setAwareness(null);
+      setSession(null);
       return;
     }
-
-    const sharedDocument = new Y.Doc();
-    const activeProvider = createProviderReference.current({
-      url: COLLAB_URL,
-      name: collabRoomName(projectId, yjsStateId),
-      document: sharedDocument,
-    });
-
-    let hasSynced = false;
-    setYdoc(sharedDocument);
-    setProvider(activeProvider);
-    setAwareness(activeProvider.awareness);
-    setConnectionState('connecting');
-
-    // Publish the local user's presence identity. Cursor/selection awareness is
-    // managed by y-codemirror; this is the application-supplied `user` field.
-    if (user) {
-      activeProvider.awareness?.setLocalStateField('user', buildAwarenessUser(user));
-    }
-
-    const handleSynced = (payload?: unknown): void => {
-      if (!readSyncedState(payload)) return;
-      hasSynced = true;
-      clearTimeout(offlineTimer);
-      setConnectionState('synced');
-    };
-
-    const handleStatus = (payload?: unknown): void => {
-      const status = readStatus(payload);
-      if (status === 'disconnected') {
-        if (hasSynced) setConnectionState('reconnecting');
-      } else if (status === 'connecting') {
-        setConnectionState((previous) =>
-          previous === 'offline' || (hasSynced && previous === 'reconnecting') ? previous : 'connecting',
-        );
-      }
-    };
-
-    activeProvider.on('synced', handleSynced);
-    activeProvider.on('status', handleStatus);
-
-    const offlineTimer = setTimeout(() => {
-      if (!hasSynced) setConnectionState('offline');
-    }, COLLAB_SYNC_TIMEOUT_MS);
-
-    return () => {
-      clearTimeout(offlineTimer);
-      activeProvider.off('synced', handleSynced);
-      activeProvider.off('status', handleStatus);
-      activeProvider.awareness?.setLocalState(null);
-      activeProvider.destroy();
-      sharedDocument.destroy();
-    };
+    const { file, createProvider, user: openedBy } = optionsReference.current;
+    const acquired = acquireSession({ projectId, yjsStateId, userId: openedBy?.userId, file, createProvider });
+    setSession(acquired);
+    return () => releaseSession(acquired);
   }, [enabled, projectId, yjsStateId]);
 
-  // Keep the published presence identity in sync if the user's profile changes
-  // mid-session. Idempotent with the on-connect set above.
+  const getView = useCallback(() => session?.view ?? NO_SESSION_VIEW, [session]);
+  const view = useSyncExternalStore(subscribeToSessions, getView, getView);
+  const awareness = session?.provider.awareness ?? null;
+
+  useEffect(() => {
+    session?.askNow();
+  }, [retrySignal]);
+
+  // Publish the local user's presence identity, and keep it in step with the user's profile. Cursor and
+  // selection are managed by y-codemirror; this is the application-supplied `user` field.
   useEffect(() => {
     if (!user) return;
     awareness?.setLocalStateField('user', buildAwarenessUser(user));
   }, [awareness, user?.userId, user?.name, user?.avatarKey]);
 
-  return { doc: ydoc, provider, awareness, connectionState };
+  return { doc: session?.doc ?? null, provider: session?.provider ?? null, awareness, ...view };
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { cn } from '@/lib/utilities';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import type { LintScope } from '@/lib/codemirror/harper/harper-linter-source';
 
 /** Props for {@link GrammarScopeToggle}. */
@@ -13,8 +13,6 @@ export interface GrammarScopeToggleProperties {
    * @param next - The new scope.
    */
   onScopeChange: (next: LintScope) => void;
-  /** Extra class names. */
-  className?: string;
 }
 
 const OPTIONS: readonly { value: LintScope; label: string }[] = [
@@ -34,24 +32,8 @@ const OPTIONS: readonly { value: LintScope; label: string }[] = [
  * @param properties - The current scope and change handler.
  * @returns The toggle element.
  */
-export function GrammarScopeToggle({ scope, onScopeChange, className }: GrammarScopeToggleProperties): React.JSX.Element {
+export function GrammarScopeToggle({ scope, onScopeChange }: GrammarScopeToggleProperties): React.JSX.Element {
   return (
-    <div className={cn('inline-flex rounded-md border', className)} role="radiogroup" aria-label="Grammar check scope">
-      {OPTIONS.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          role="radio"
-          aria-checked={scope === option.value}
-          onClick={() => onScopeChange(option.value)}
-          className={cn(
-            'px-2 py-0.5 text-xs transition-colors first:rounded-l-md last:rounded-r-md',
-            scope === option.value ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground',
-          )}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
+    <SegmentedControl kind="radio" label="Grammar check scope" options={OPTIONS} value={scope} onChange={onScopeChange} />
   );
 }

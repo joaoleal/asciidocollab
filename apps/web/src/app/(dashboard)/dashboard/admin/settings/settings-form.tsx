@@ -55,7 +55,7 @@ export function AdminSettingsForm({ initialSettings }: AdminSettingsFormProperti
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {message && <p role="status" className="text-sm text-[hsl(var(--success))]">{message}</p>}
 
-      <Button onClick={handleSave} disabled={isPending}>
+      <Button onClick={handleSave} busy={isPending}>
         {isPending ? 'Saving…' : 'Save Settings'}
       </Button>
     </div>

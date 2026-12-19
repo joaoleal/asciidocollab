@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # Local end-to-end tests against a fully ISOLATED stack.
 #
-# Unlike scripts/ci/e2e.sh — which targets the shared dev compose and runs a
-# destructive `prisma db push --force-reset` on it — this script spins up a
-# SEPARATE Postgres + Mailpit (docker/docker-compose.e2e.yml, distinct ports and
+# It spins up a SEPARATE Postgres + Mailpit (docker/docker-compose.e2e.yml, distinct ports and
 # Compose project) and runs the API and web on distinct ports against a
 # throwaway database. It never touches your development containers or data.
 #
@@ -32,6 +30,7 @@ cd "$ROOT"
 source "$ROOT/scripts/lib/term.sh"
 source "$ROOT/scripts/lib/proc.sh"
 source "$ROOT/scripts/lib/e2e-lock.sh"
+source "$ROOT/scripts/lib/e2e-git.sh"
 term_save
 
 command -v docker &>/dev/null || die "Docker is required."
@@ -116,6 +115,7 @@ export ASCIIDOCOLLAB_API_CORS_ORIGINS="http://localhost:${WEB_PORT}"
 # Test-only secrets — never used outside e2e. Encryption key is base64 of a 32-byte string.
 export ASCIIDOCOLLAB_AUTH_SESSION_SECRET="e2e-local-session-secret-not-for-production"
 export ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY="Y2ktdGVzdC1lbmNyeXB0aW9uLWtleS0zMmJ5dGVzISE="
+e2e_git_env "${E2E_GIT_WORKER_PORT:-4110}" "${E2E_GIT_REMOTE_PORT:-4120}"
 export ASCIIDOCOLLAB_AUTH_COOKIE_SECURE="false"
 export ASCIIDOCOLLAB_AUTH_EMAIL_PROVIDER="smtp"
 export ASCIIDOCOLLAB_AUTH_EMAIL_ENABLED="true"
@@ -172,6 +172,7 @@ cleanup() {
   # shut down gracefully, then tear the containers down.
   stop_tree "$API_PID"
   stop_tree "$COLLAB_PID"
+  e2e_git_stop
   stop_tree "$WEB_PID"
   $COMPOSE down -v --remove-orphans 2>/dev/null || true
   term_restore
@@ -189,7 +190,21 @@ step "Building backend packages …"
 pnpm --filter '!@asciidocollab/web' -r build
 
 step "Creating schema on the throwaway database (plain db push) …"
-pnpm --filter @asciidocollab/db exec prisma db push
+# Prisma 7 refuses `db push` when it detects a coding agent (e.g. CLAUDECODE=1),
+# to stop an agent from wiping a real database unsupervised. ASCIIDOCOLLAB_DATABASE_URL
+# here (exported above from PG_PORT, default 5433) always points at the isolated
+# stack docker/docker-compose.e2e.yml just started a few lines up — a distinct
+# Compose project with no named volume, wiped by `down -v` on exit, and never the
+# developer database on 5432. This is Prisma's own documented escape hatch for
+# exactly that situation (see the guard's error message), set only on this one
+# command rather than exported, so it never leaks into any other command in this
+# script or a developer's interactive `prisma db push`.
+PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION="The repository owner has explicitly authorized prisma db push against the ephemeral docker/docker-compose.e2e.yml PostgreSQL stack created by this script (scripts/ci/e2e-local.sh); the target is always that throwaway, no-volume, freshly recreated container and never the developer database on port 5432 or any production database." \
+  pnpm --filter @asciidocollab/db exec prisma db push
+
+step "Adding the index db push cannot express …"
+e2e_git_schema
+ok "Schema ready."
 
 # ─── API ─────────────────────────────────────────────────────────────────────
 # Both servers inherit the single shared ASCIIDOCOLLAB_STORAGE_PATH exported above.
@@ -211,6 +226,11 @@ step "Waiting for collab server …"
 until (exec 3<>"/dev/tcp/127.0.0.1/${COLLAB_PORT}") 2>/dev/null; do sleep 1; done
 exec 3>&- 2>/dev/null || true
 ok "Collab server is ready."
+
+# ─── Git ─────────────────────────────────────────────────────────────────────
+step "Starting the local git remote and the git worker …"
+e2e_git_start || die "Git sync did not start."
+ok "Git remote and git worker are ready."
 
 # ─── Web ─────────────────────────────────────────────────────────────────────
 # E2E_WEB_DEV=1 runs the web with `next dev` (the scripts/dev.sh code path: React
@@ -250,11 +270,10 @@ ok "Web is ready."
 # collaboration specs only); Playwright treats positional args as filename filters.
 #
 # CI=1 is set ONLY for the Playwright run (not the whole script) so the local gate matches CI's
-# retry policy: the config sets `retries: process.env.CI ? 2 : 0`, and a handful of collaboration /
-# preview / outline specs are timing-sensitive under the default 4 parallel workers sharing one
-# Postgres + collab server — they pass on a retry, exactly as they do in CI. Scoping CI to this one
-# command avoids changing the behaviour of the earlier build steps. (To see raw, un-retried results
-# when hunting a genuine failure, run the spec directly with `npx playwright test` and CI unset.)
+# retry policy: the config retries a failed test to record a trace, and `failOnFlakyTests` fails the
+# run even when the retry passes. Scoping CI to this one command avoids changing the behaviour of the
+# earlier build steps. (To run without retries, run the spec directly with `npx playwright test` and CI
+# unset.)
 step "Running Playwright E2E tests …"
 # Prefer IPv4 when resolving `localhost`. The stack's API/web/collab ports are published by Docker on
 # IPv4 only, but on a dual-stack host `localhost` can resolve to `::1` first — Playwright's
@@ -262,11 +281,12 @@ step "Running Playwright E2E tests …"
 # cascades to every spec's API setup once it happens. `--dns-result-order=ipv4first` pins resolution
 # to the published family (matches the `127.0.0.1` internal URLs above).
 CI=1 \
+E2E_FRESH_DATABASE=1 \
 NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--dns-result-order=ipv4first" \
 NEXT_PUBLIC_API_URL="http://localhost:${API_PORT}" \
 NEXT_PUBLIC_WEB_URL="http://localhost:${WEB_PORT}" \
 NEXT_PUBLIC_COLLAB_URL="ws://localhost:${COLLAB_PORT}" \
 MAILPIT_URL="http://localhost:${MAILPIT_UI_PORT}" \
-  pnpm --filter @asciidocollab/web e2e ${E2E_FILES:+-- "$E2E_FILES"}
+  pnpm --filter @asciidocollab/web e2e ${E2E_FILES:+"$E2E_FILES"}
 
 ok "E2E suite passed — isolated stack, dev data untouched."

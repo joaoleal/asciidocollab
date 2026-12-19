@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { AcceptUserInvitationUseCase } from '@asciidocollab/domain';
-import type { AcceptInviteDto } from '@asciidocollab/shared';
-import '../../types/session';
+import type { AcceptInviteDto, AuthErrorResponseDto } from '@asciidocollab/shared';
+import { startSession } from '../../lib/start-session';
 
 /** Registers the accept invite route on the Fastify instance. */
 export async function acceptInviteRoute(app: FastifyInstance): Promise<void> {
@@ -77,9 +77,17 @@ export async function acceptInviteRoute(app: FastifyInstance): Promise<void> {
       return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: result.error.message } });
     }
 
-    request.session.userId = result.value.userId.value;
-    request.session.emailVerified = true;
-    request.session.isAdmin = false;
+    const signedIn = await startSession(request, {
+      userId: result.value.userId.value,
+      emailVerified: true,
+      isAdmin: false,
+      passwordHash: result.value.passwordHash,
+    });
+    if (!signedIn) {
+      return reply.status(401).send({
+        error: { code: 'UNAUTHORIZED', message: 'Your account was changed. Sign in to continue.' },
+      } satisfies AuthErrorResponseDto);
+    }
 
     return reply.status(201).send({ message: 'Account created' });
   });

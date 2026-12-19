@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { OutlineView } from '@/components/editor/outline-view';
 import type { SectionOutlineEntry } from '@/lib/codemirror/asciidoc-outline';

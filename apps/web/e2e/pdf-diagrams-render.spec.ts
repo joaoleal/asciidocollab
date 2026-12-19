@@ -6,6 +6,7 @@ import { test, expect } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject, createTestFolder } from './helpers/test-project';
 import { createAdocFile, openProject, setMainFile } from './helpers/editor';
+import { requirePrerequisite } from './helpers/prerequisites';
 
 // End-to-end proof that a diagram + math bearing document EXPORTS to a PDF in which the diagram is
 // actually embedded and its labels are readable — the two defects this feature shipped and then fixed:
@@ -19,7 +20,7 @@ import { createAdocFile, openProject, setMainFile } from './helpers/editor';
 
 const ENGINE_WASM_PATH = path.join(process.cwd(), 'public', 'vendor', 'asciidoctor-pdf', 'asciidoctor-pdf.wasm');
 const enginePresent = existsSync(ENGINE_WASM_PATH);
-const ENGINE_GATE_MESSAGE =
+const ENGINE_MISSING =
   'Asciidoctor-PDF wasm engine is not vendored; build it (pnpm --filter @asciidocollab/asciidoc-pdf build:wasm) to run the diagram-render checks.';
 
 const DOC = [
@@ -46,7 +47,7 @@ test.describe('PDF diagram rendering', () => {
   });
 
   test('embeds a subfolder-rooted mermaid diagram with readable (un-mangled) labels', async ({ page }) => {
-    test.skip(!enginePresent, ENGINE_GATE_MESSAGE);
+    requirePrerequisite(enginePresent, ENGINE_MISSING);
 
     await signIn(page);
     const projectId = await createProject(page, `Diagrams PDF ${Date.now()}`);

@@ -1,7 +1,7 @@
 'use client';
 import './editor-themes.css';
 import React from 'react';
-import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
+import { useState, useCallback, useMemo, useRef, useEffect, lazy, Suspense } from 'react';
 import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
 import type { CollabAuthRole, CreateAnchorInput } from '@asciidocollab/shared';
@@ -14,6 +14,8 @@ import {
   flashReviewEffect,
   type ReviewAnchorRange,
 } from '@/lib/codemirror/review-decorations';
+import { setBlameCommitOpenerEffect, setBlameLinesEffect, type BlameCommitReference } from '@/lib/codemirror/blame-gutter';
+import { useBlame } from '@/hooks/use-blame';
 import { captureAnchor } from '@/lib/review/anchor';
 import { renameSuggestion } from '@/lib/codemirror/rename-suggestion/rename-suggestion-state';
 import { findSymbolUsages, renameSymbol } from '@/lib/api/projects';
@@ -40,7 +42,16 @@ import type { CursorSymbol } from '@/lib/codemirror/asciidoc-symbol-at-cursor';
 import { EditorBanners } from './editor-banners';
 import { EditorStatusBar } from './editor-status-bar';
 import { computeMetrics } from '@/lib/codemirror/asciidoc-metrics';
+import { isProseFile } from '@/lib/editor/prose-file';
 import { EditorChrome } from './editor-chrome';
+
+/**
+ * The whole-commit view a blame entry opens. Loaded on first use: it brings the merge view and the
+ * per-language parsers, which the editor itself never needs until a commit is actually opened.
+ */
+const CommitDiffDialog = lazy(() =>
+  import('@/components/git/commit-diff-dialog').then((module) => ({ default: module.CommitDiffDialog })),
+);
 
 /** The grammar-panel state the editor surfaces to the layout so it can render the Grammar rail. */
 export interface EditorGrammarState {
@@ -171,12 +182,25 @@ interface AsciiDocEditorProperties {
    *  so it works from first load without requiring a save first.
    */
   initialEtag?: string | null;
-  /** When false, hides the AsciiDoc toolbar and outline panel (e.g. For plain-text files). */
+  /**
+   * When false, the file is another kind of text (Markdown, `.gitignore`, JSON…): the AsciiDoc toolbar,
+   * language and features are off and the file gets the language its name matches, or plain text.
+   */
   isAsciiDoc?: boolean;
   /** When true (default), enables line wrapping in the editor. */
   softWrap?: boolean;
   /** When true, shows the document text-preview (minimap). Defaults to the user preference (off). */
   minimapEnabled?: boolean;
+  /**
+   * The open file's project-relative path, used to fetch its per-line blame. Null/omitted when
+   * nothing blameable is open, which (together with {@link gitConnected}) hides the blame toggle.
+   */
+  openPath?: string | null;
+  /**
+   * Whether the project has a connected Git repository. Gates the inline blame toggle — with no
+   * connected repository (or no open file) there is nothing to blame, so the toggle is hidden.
+   */
+  gitConnected?: boolean;
   /**
    * Project document language (ISO 639-1) driving the spellchecker, or null when the project has
    * none configured (the editor then falls back to its default). Spellcheck language is a
@@ -228,6 +252,8 @@ interface AsciiDocEditorProperties {
    * `collab` so the offline read-only fallback (no binding) can still show the offline banner.
    */
   connectionState?: ConnectionState;
+  /** What the banner says while `connectionState` is `refused`. */
+  refusalNotice?: React.ReactNode;
   /**
    * Called (the caller debounces) with the 1-based cursor line as it changes, so the position
    * can be persisted for restore.
@@ -325,6 +351,8 @@ export function AsciiDocEditor({
   isAsciiDoc = true,
   softWrap: softWrapProperty,
   minimapEnabled: minimapEnabledProperty,
+  openPath,
+  gitConnected = false,
   spellcheckLanguage,
   getProjectIndex,
   onChange,
@@ -344,6 +372,7 @@ export function AsciiDocEditor({
   onOutlineChange,
   collab,
   connectionState,
+  refusalNotice,
   collabUnavailable = false,
   onGoToSymbol,
   onRefactor,
@@ -378,6 +407,23 @@ export function AsciiDocEditor({
   const { fontSize, theme, softWrap: prefsSoftWrap, minimapEnabled: prefsMinimapEnabled, spellIgnore, spellcheckEnabled, setFontSize, setTheme, setSoftWrap, setMinimapEnabled } = useEditorPreferences();
   const softWrap = softWrapProperty === undefined ? prefsSoftWrap : softWrapProperty;
   const minimapEnabled = minimapEnabledProperty === undefined ? prefsMinimapEnabled : minimapEnabledProperty;
+
+  // Inline per-line blame: a per-file view toggle (not a persisted preference), driven from the
+  // editor toolbar. Available only with a connected Git repository AND an open file — there is
+  // otherwise nothing to blame — and forced off whenever that availability drops (e.g. switching to
+  // a non-git file), so a stale gutter never lingers.
+  const blameAvailable = Boolean(gitConnected && openPath);
+  const [blameEnabled, setBlameEnabled] = useState(false);
+  useEffect(() => {
+    if (!blameAvailable && blameEnabled) setBlameEnabled(false);
+  }, [blameAvailable, blameEnabled]);
+  const { blameLines, error: blameError } = useBlame({
+    projectId,
+    path: openPath,
+    enabled: blameEnabled && blameAvailable,
+  });
+  // The commit a blame entry was clicked on, shown whole with this file and line selected.
+  const [blamedCommit, setBlamedCommit] = useState<BlameCommitReference | null>(null);
   // Spellcheck language comes from the project; fall back to English when the project leaves it unset.
   const effectiveSpellcheckLanguage = spellcheckLanguage ?? 'en';
   // On-device grammar checking: gated on a real project (its render-config supplies the enable flag)
@@ -388,7 +434,10 @@ export function AsciiDocEditor({
   // Gate on `loaded` too: until the render-config has actually been read, `enabled` reflects the
   // "unset ⇒ default-on" assumption, which would warm up the WASM engine for a grammar-DISABLED
   // project only to tear it down when the real config arrives. Wait for the real value first.
-  const grammarEnabled = Boolean(projectId) && grammarSettings.loaded && grammarSettings.enabled;
+  // Spelling and grammar are checked, and words counted, only in prose; a `.gitignore`, a JSON file or a
+  // script would be all false alarms. Without a path, the file kind is all there is to go on.
+  const prose = openPath ? isProseFile(openPath) : isAsciiDoc;
+  const grammarEnabled = prose && Boolean(projectId) && grammarSettings.loaded && grammarSettings.enabled;
   const dictionary = useProjectDictionary(projectId ?? '');
   // Observers get a read-only editor that still renders live remote edits. A text doc with
   // no collaborative backing is also forced read-only so it can never be edited via legacy autosave.
@@ -525,10 +574,13 @@ export function AsciiDocEditor({
     canEdit: effectiveCanEdit,
     softWrap,
     minimapEnabled,
+    blameEnabled: blameEnabled && blameAvailable,
     foldStorageKey: projectId && fileNodeId ? `asciidocollab:folds:${projectId}:${fileNodeId}` : undefined,
     spellIgnore,
+    asciidocEditing: isAsciiDoc,
+    languagePath: openPath ?? null,
     spellcheckLanguage: effectiveSpellcheckLanguage,
-    spellcheckEnabled,
+    spellcheckEnabled: spellcheckEnabled && prose,
     grammarEnabled,
     grammarLanguageIsEnglish: grammarSettings.languageIsEnglish,
     grammarDialect: grammarSettings.dialect,
@@ -591,6 +643,17 @@ export function AsciiDocEditor({
   useEffect(() => {
     viewReference.current?.dispatch({ effects: setReviewRangesEffect.of(reviewRanges ?? []) });
   }, [reviewRanges, viewReference]);
+
+  // Push the resolved per-line blame map into the gutter's backing field whenever it changes — a
+  // fresh fetch when blame is toggled on, a refetch on a file switch, or null when toggled off (which
+  // clears the gutter). The gutter itself is mounted/unmounted by the blame compartment (mount hook).
+  useEffect(() => {
+    // The commit opener travels with every map, because the gutter's state (and so its opener) is
+    // rebuilt each time the blame toggle remounts it.
+    viewReference.current?.dispatch({
+      effects: [setBlameLinesEffect.of(blameLines), setBlameCommitOpenerEffect.of(setBlamedCommit)],
+    });
+  }, [blameLines, viewReference]);
 
   // Emphasise the active review passage (hover ∪ selection). This is a transient view cue only —
   // it never scrolls, so hovering a rail card can't yank the editor around.
@@ -832,10 +895,14 @@ export function AsciiDocEditor({
         theme={theme}
         softWrap={softWrap}
         minimapEnabled={minimapEnabled}
+        blameEnabled={blameEnabled && blameAvailable}
         setFontSize={setFontSize}
         setTheme={setTheme}
         setSoftWrap={setSoftWrap}
         setMinimapEnabled={setMinimapEnabled}
+        // Only offered when there is something to blame (connected repo + open file); otherwise the
+        // toggle is hidden rather than shown disabled.
+        setBlameEnabled={blameAvailable ? setBlameEnabled : undefined}
         tableContext={tableContext}
         awareness={collab?.awareness}
         onGoToSymbol={onGoToSymbol}
@@ -848,8 +915,13 @@ export function AsciiDocEditor({
         onRestoreDraft={restoreDraft}
         onDiscardDraft={discardDraft}
         connectionState={effectiveConnectionState}
+        refusalNotice={refusalNotice}
         readOnly={collab?.role === 'observer'}
         collabUnavailable={collabUnavailable}
+        // Every AsciiDoc document is co-editable, so one without a collaborative document is a fault;
+        // any other text without one is stored as a file, which happens to text too large to edit.
+        notCoEditableType={!isAsciiDoc}
+        blameError={blameEnabled ? blameError : null}
       />
       <div className="flex flex-1 overflow-hidden">
         <div ref={containerReference} className="flex-1 overflow-auto" />
@@ -861,14 +933,28 @@ export function AsciiDocEditor({
             col={cursorPos.col}
             totalLines={cursorPos.totalLines}
             saveState={saveState}
+            document={collab?.doc}
             onRetry={handleRetry}
-            wordCount={metrics.words}
-            readingTimeMin={metrics.readingTimeMin}
+            wordCount={prose ? metrics.words : undefined}
+            readingTimeMin={prose ? metrics.readingTimeMin : undefined}
             // The check-scope toggle lives in the Writing panel's own controls, not here: it
             // configures that panel, so it belongs beside it rather than in the shared status bar.
             grammarStatus={<GrammarStatus counts={grammarCounts} engineReady={grammarEngineReady} />}
           />
         </div>
+      )}
+      {projectId && openPath && blamedCommit && (
+        <Suspense fallback={null}>
+          <CommitDiffDialog
+            projectId={projectId}
+            open
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) setBlamedCommit(null);
+            }}
+            commit={blamedCommit}
+            focus={{ path: openPath, lineNumber: blamedCommit.lineNumber, lineText: blamedCommit.lineText }}
+          />
+        </Suspense>
       )}
     </div>
   );

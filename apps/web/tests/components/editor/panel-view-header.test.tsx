@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { PanelViewHeader } from '@/components/editor/panel-view-header';
 import { PanelViewTabs } from '@/components/editor/panel-view-tabs';
@@ -76,6 +75,6 @@ describe('PanelViewTabs', () => {
     render(
       <PanelViewTabs label="Example views" tabs={[{ id: 'a', label: 'A' }]} active="a" onChange={jest.fn()} />,
     );
-    expect(screen.getByRole('tab', { name: 'A' }).className).toContain('text-xs');
+    expect(screen.getByRole('tablist').className).toContain('text-xs');
   });
 });

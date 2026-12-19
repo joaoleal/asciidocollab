@@ -8,7 +8,7 @@ import {
   createTestFolder,
   createViewerInProject,
 } from './helpers/test-project';
-import { waitCollabSynced } from './helpers/editor';
+import { waitCollabSynced, showPreview } from './helpers/editor';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
@@ -134,7 +134,7 @@ test.describe('Persist & restore file selection', () => {
     await expect(page.locator('.asciidoc-editor').getByText(/^Ln 3, /)).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('.cm-editor .cm-activeLine')).toContainText('Third line is where the cursor lands.');
     // The live preview renders the content within a few seconds.
-    await page.getByRole('button', { name: /expand preview/i }).click();
+    await showPreview(page);
     await expect(page.getByTestId('asciidoc-output')).toContainText('Third line is where the cursor lands.', { timeout: 15_000 });
   });
 

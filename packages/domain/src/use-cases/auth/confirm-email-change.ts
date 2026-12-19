@@ -1,4 +1,3 @@
-import { User } from '../../entities/user';
 import { UserId } from '../../value-objects/ids/user-id';
 import { Email } from '../../value-objects/identity/email';
 import { EmailChangeTokenRepository } from '../../ports/auth-tokens/email-change-token.repository';
@@ -57,20 +56,10 @@ export class ConfirmEmailChangeUseCase {
       };
     }
 
-    const updatedUser = new User(
-      user.id,
-      Email.create(token.pendingEmail),
-      user.displayName,
-      user.passwordHash,
-      user.passwordHistory,
-      user.samlSubject,
-      user.mfaSecret,
-      user.isAdmin,
-      user.timestamps,
-      user.emailVerified,
-      user.registrationMethod,
-    );
-    await this.userRepo.save(updatedUser);
+    const updatedUser = user.with({ email: Email.create(token.pendingEmail) });
+    if (!(await this.userRepo.saveChanges(user, updatedUser))) {
+      return { success: false, error: new InvalidTokenError('This confirmation link is invalid or has expired') };
+    }
     await this.tokenRepo.markAsUsed(token.id.value, new Date());
 
     const previousEmail = user.email.value;

@@ -109,4 +109,36 @@ describe('useProjectRenderConfig', () => {
     });
     expect(mockGet).toHaveBeenCalled();
   });
+
+  it('asks the server once for all the components on a page', async () => {
+    mockGet.mockResolvedValue({ data: { doctype: 'book' } });
+    const { result } = renderHook(() => [useProjectRenderConfig('p1'), useProjectRenderConfig('p1'), useProjectRenderConfig('p1')], { reactStrictMode: true });
+    await waitFor(() => expect(result.current.every(({ loading }) => !loading)).toBe(true));
+    const later = renderHook(() => useProjectRenderConfig('p1'));
+    expect(later.result.current.loading).toBe(false);
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again when the page is opened again', async () => {
+    mockGet.mockResolvedValue({ data: { doctype: 'book' } });
+    const first = renderHook(() => useProjectRenderConfig('p1'));
+    await waitFor(() => expect(first.result.current.loading).toBe(false));
+    first.unmount();
+    const second = renderHook(() => useProjectRenderConfig('p1'));
+    expect(second.result.current.loading).toBe(true);
+    await waitFor(() => expect(second.result.current.loading).toBe(false));
+    expect(mockGet).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a saved configuration everywhere on the page at once', async () => {
+    mockGet.mockResolvedValue({ data: {} });
+    mockSave.mockResolvedValue({ data: { media: 'print' } });
+    const settings = renderHook(() => useProjectRenderConfig('p1'));
+    const preview = renderHook(() => useProjectRenderConfig('p1'));
+    await waitFor(() => expect(preview.result.current.loaded).toBe(true));
+    await act(async () => {
+      await settings.result.current.save({ media: 'print' });
+    });
+    expect(preview.result.current.config).toEqual({ media: 'print' });
+  });
 });

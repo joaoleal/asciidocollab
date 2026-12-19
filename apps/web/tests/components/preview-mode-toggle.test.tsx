@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { PreviewModeToggle } from '@/components/preview-mode-toggle';
 
@@ -23,11 +22,11 @@ describe('PreviewModeToggle', () => {
 
   test('applies the active styling to whichever mode is selected', () => {
     const { rerender } = render(<PreviewModeToggle mode="html" onModeChange={jest.fn()} />);
-    expect(screen.getByTestId('preview-mode-html')).toHaveClass('bg-muted');
+    expect(screen.getByTestId('preview-mode-html')).toHaveClass('bg-accent');
     expect(screen.getByTestId('preview-mode-pdf')).toHaveClass('text-muted-foreground');
 
     rerender(<PreviewModeToggle mode="pdf" onModeChange={jest.fn()} />);
-    expect(screen.getByTestId('preview-mode-pdf')).toHaveClass('bg-muted');
+    expect(screen.getByTestId('preview-mode-pdf')).toHaveClass('bg-accent');
     expect(screen.getByTestId('preview-mode-html')).toHaveClass('text-muted-foreground');
   });
 

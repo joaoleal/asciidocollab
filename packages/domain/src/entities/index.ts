@@ -1,10 +1,13 @@
 /** @file Barrel re-exports for entities. */
-export { User } from './user';
+export { User, type UserChanges } from './user';
 export { Project } from './project';
 export { ProjectMember } from './project-member';
 export { FileNode } from './file-node';
 export { Document } from './document';
 export { GitRepository } from './git-repository';
+export { GitOperation } from './git-operation';
+export { GitConflict } from './git-conflict';
+export { RepositoryWebhook, MISSED_DELIVERY_GRACE_MS } from './repository-webhook';
 export { Asset } from './asset';
 export { Template } from './template';
 export { AuditLog } from './audit-log';

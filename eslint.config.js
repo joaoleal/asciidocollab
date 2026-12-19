@@ -7,12 +7,52 @@ const redos = require('eslint-plugin-redos');
 const security = require('eslint-plugin-security');
 const globals = require('globals');
 
+/**
+ * The repository's own rules. `no-inline-config` refuses every comment that configures ESLint from
+ * inside a file (`eslint-disable`, `eslint-disable-next-line`, `/* eslint rule: … *\/`, `/* global *\/`, …):
+ * a rule that has to give way does so here, for the files that need it, with the reason beside it.
+ * It asks ESLint itself which comments are directives, so it agrees with ESLint on every spelling.
+ * Tested by `apps/web/tests/lint/no-inline-config-rule.test.ts`.
+ */
+const repositoryRules = {
+  rules: {
+    'no-inline-config': {
+      meta: {
+        type: 'problem',
+        docs: { description: 'Refuse comments that configure ESLint from inside a file.' },
+        schema: [],
+        messages: {
+          refused:
+            'Configure ESLint in eslint.config.js, not in a comment: fix the cause, or scope the rule there to the files that need it and say why.',
+        },
+      },
+      create(context) {
+        return {
+          Program() {
+            for (const comment of context.sourceCode.getInlineConfigNodes()) {
+              context.report({ loc: comment.loc, messageId: 'refused' });
+            }
+          },
+        };
+      },
+    },
+  },
+};
+
 module.exports = tseslint.config(
   // Design-sync working artifacts (also .gitignored): generated .jsx/CSS not part of any tsconfig
   // project, so linting them errors out. Keep in sync with the design-sync entries in .gitignore.
   { ignores: ['**/dist/**', '**/*.generated.ts', 'node_modules/**', '**/coverage/**', '**/*.js', '**/*.cjs', '**/*.mjs', '**/*.d.ts', '**/specs/**', '**/.next/**', '**/.next-dev/**', '**/next-env.d.ts', '**/public/vendor/**', '**/prisma.config.ts', '**/scripts/**', '.claude/**', 'ds-bundle/**', '.ds-sync/**', '.design-sync/**'] },
 
   eslint.configs.recommended,
+
+  // No file configures ESLint for itself. `noInlineConfig` makes such a comment inert, so it cannot
+  // switch this rule off either, and the rule turns it into an error.
+  {
+    linterOptions: { noInlineConfig: true },
+    plugins: { asciidocollab: repositoryRules },
+    rules: { 'asciidocollab/no-inline-config': 'error' },
+  },
 
   ...tseslint.configs.recommended,
 
@@ -32,10 +72,15 @@ module.exports = tseslint.config(
   unicorn.configs['flat/recommended'],
 
   // ReDoS detection (recheck engine) — catches polynomial/exponential regex backtracking.
+  // A pattern it cannot decide exactly is fuzzed, and by default a trial that runs past a wall-clock limit
+  // counts as slow: on a busy machine that reported linear patterns at random. Without those limits only
+  // the number of matching steps decides, so the verdict is the same on every run.
   {
     files: ['**/*.{js,jsx,ts,tsx}'],
     plugins: { redos },
-    rules: { 'redos/no-vulnerable': 'error' },
+    rules: {
+      'redos/no-vulnerable': ['error', { attackTimeout: null, incubationTimeout: null, seedingTimeout: null }],
+    },
   },
 
   // Security heuristics — high-signal subset only. The blunt heuristics below are disabled:
@@ -68,6 +113,7 @@ module.exports = tseslint.config(
           './packages/testing/tsconfig.json',
           './apps/api/tsconfig.eslint.json',
           './apps/collab/tsconfig.eslint.json',
+          './apps/git-worker/tsconfig.eslint.json',
           './apps/web/tsconfig.eslint.json',
         ],
         tsconfigRootDir: __dirname,
@@ -122,7 +168,12 @@ module.exports = tseslint.config(
       }],
       'jsdoc/tag-lines': ['error', 'any', { startLines: 1 }],
       'jsdoc/require-description': 'error',
-      'jsdoc/require-description-complete-sentence': 'error',
+      // `abbreviations` keeps the rule from treating the period inside a Latin abbreviation as a
+      // sentence terminator — without it, the auto-fixer capitalizes the word after "e.g."/"i.e."
+      // ("e.g. Via a header"), corrupting mid-sentence prose.
+      'jsdoc/require-description-complete-sentence': ['error', {
+        abbreviations: ['e.g.', 'i.e.', 'etc.'],
+      }],
       'jsdoc/no-blank-blocks': 'error',
       'jsdoc/informative-docs': ['error', {
         uselessWords: [
@@ -179,6 +230,56 @@ module.exports = tseslint.config(
     },
   },
 
+  // One look and one behaviour for every control of the web app: buttons, dialogs, menus, selects and
+  // tooltips come from `components/ui`, which fixes their sizes, cues and accessibility. Everything
+  // here has a counterpart there; the message names it. There is no exception list, and none should be
+  // added: extend the component in `components/ui` instead. Tested by
+  // `apps/web/tests/lint/ui-consistency-rules.test.ts`.
+  {
+    files: ['apps/web/src/**/*.tsx', 'src/**/*.tsx'],
+    ignores: ['**/components/ui/**'],
+    rules: {
+      'no-restricted-syntax': ['error',
+        {
+          selector: 'JSXOpeningElement[name.name="button"]',
+          message:
+            'Use Button or IconButton (@/components/ui/button), SegmentedControl for a choice between a few options, or Pressable for a whole row or card.',
+        },
+        {
+          selector: 'JSXOpeningElement[name.name="select"]',
+          message: 'Use Select (@/components/ui/select). An empty value is allowed for a "Not set" choice.',
+        },
+        {
+          selector: 'JSXOpeningElement[name.name=/^(Button|IconButton)$/] > JSXAttribute[name.name=/^(className|style)$/]',
+          message: 'A button takes its size and spacing from `size` and `layout`, so that all buttons match. Do not style it.',
+        },
+        {
+          selector: 'JSXOpeningElement[name.name=/^(Button|IconButton)$/] > JSXAttribute[name.name="title"]',
+          message: 'Use the `tooltip` prop: a native title is a second tooltip, and the keyboard never reaches it.',
+        },
+        {
+          selector: 'JSXOpeningElement[name.name=/^(Button|IconButton)$/] > JSXAttribute[name.name="disabled"]',
+          message: 'Use `disabledReason`, which disables the button and says why, or `busy` while its own action runs.',
+        },
+        {
+          selector: 'JSXAttribute[name.name="role"][value.value=/^(alert)?dialog$/]',
+          message: 'Use AppDialog (@/components/ui/app-dialog), the one dialog shell.',
+        },
+      ],
+      'no-restricted-imports': ['error', {
+        paths: [
+          ...['@radix-ui/react-dialog', '@radix-ui/react-alert-dialog'].map((name) => ({
+            name,
+            message: 'Use AppDialog (@/components/ui/app-dialog), or ConfirmationDialog for a yes/no question.',
+          })),
+          { name: '@radix-ui/react-tooltip', message: 'Use the `tooltip` prop of a button, or Tooltip (@/components/ui/tooltip).' },
+          { name: '@radix-ui/react-dropdown-menu', message: 'Use DropdownMenu (@/components/ui/dropdown-menu).' },
+          { name: '@radix-ui/react-select', message: 'Use Select (@/components/ui/select).' },
+        ],
+      }],
+    },
+  },
+
   {
     files: ['**/*.test.ts', '**/*.test.tsx', '**/*.spec.ts', '**/tests/**/*.ts', '**/e2e/**/*.ts'],
     rules: {
@@ -195,6 +296,25 @@ module.exports = tseslint.config(
     },
   },
 
+  // No test is ever skipped, in any suite: a skipped test makes a green run say more than it checked.
+  // A test prepares what it needs, or fails when it cannot (`requirePrerequisite` in the e2e helpers);
+  // a tool that is no check belongs in apps/web/playwright.tools.config.ts. Tested by
+  // `apps/web/tests/lint/no-skipped-tests-rule.test.ts`.
+  {
+    files: ['**/tests/**/*.{ts,tsx}', '**/e2e/**/*.ts', '**/*.{test,spec}.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': ['error', ...[
+        'MemberExpression[object.name=/^(it|test|describe|testInfo)$/][property.name=/^(skip|fixme|todo|only)$/]',
+        'MemberExpression[object.property.name=/^(describe|concurrent)$/][property.name=/^(skip|fixme|only)$/]',
+        'MemberExpression[object.callee.property.name="info"][property.name=/^(skip|fixme)$/]',
+        'CallExpression[callee.name=/^(xit|xtest|xdescribe|fdescribe)$/]',
+      ].map((selector) => ({
+        selector,
+        message: 'No skipped or focused tests. Let the test prepare what it needs, and fail when it cannot.',
+      }))],
+    },
+  },
+
   // `packages/testing` is the test harness itself — it has no runtime path into any service, and it
   // is loaded only by jest. `no-console` exists so that production code logs through `request.log` or
   // a pino instance; a harness has neither, and the one call here reports a retried testcontainer
@@ -205,6 +325,65 @@ module.exports = tseslint.config(
     files: ['packages/testing/src/**/*.ts'],
     rules: {
       'no-console': 'off',
+    },
+  },
+
+  // A `*.tool.ts` is a Playwright tool run by hand (`playwright.tools.config.ts`), not a check: what it
+  // prints to the console is its output, the paths and values its user asked for.
+  {
+    files: ['apps/web/e2e/**/*.tool.ts'],
+    rules: {
+      'no-console': 'off',
+    },
+  },
+
+  // The asciidoc-pdf engine integration test prints the source-map sample and alignment rows it
+  // checks, so a failing run in CI shows the coordinates without a re-run.
+  {
+    files: ['packages/asciidoc-pdf/tests/integration/engine.integration.test.ts'],
+    rules: {
+      'no-console': 'off',
+    },
+  },
+
+  // The browser has no server log and the web app no client-side logger, so a failure only the
+  // browser sees is written to its console. Every module reports through this one file.
+  {
+    files: ['apps/web/src/lib/browser-console.ts'],
+    rules: {
+      'no-console': 'off',
+    },
+  },
+
+  // The print-fidelity spec asserts what the preview SHOWS, which is `innerText`: `textContent` also
+  // reads an element hidden with `display: none`, the very line the spec asserts is not shown.
+  {
+    files: ['apps/web/e2e/pdf-parity/print-fidelity/print-fidelity.spec.ts'],
+    rules: {
+      'unicorn/prefer-dom-node-text-content': 'off',
+    },
+  },
+
+  // Patterns whose worst case is polynomial but whose input is one formula's or one diagram's SVG,
+  // produced in the worker, or one diagram block's source. Each file holds those patterns and nothing
+  // else (see its header), so the code that uses them stays under the check.
+  {
+    files: [
+      'apps/web/src/workers/shims/bounded-svg-patterns.ts',
+      'packages/asciidoc-pdf/src/pipeline/stages/bounded-diagram-patterns.ts',
+    ],
+    rules: {
+      'redos/no-vulnerable': 'off',
+    },
+  },
+
+  // Third boundary of the same kind as the two below: `T` is the success payload each git-worker RPC
+  // declares, and there is no runtime schema to check an arbitrary `T` against. The worker and its
+  // client share the envelope by construction, so the one `body.data as T` in this file stays.
+  {
+    files: ['packages/infrastructure/src/services/git-worker-envelope.ts'],
+    rules: {
+      '@typescript-eslint/consistent-type-assertions': 'off',
     },
   },
 

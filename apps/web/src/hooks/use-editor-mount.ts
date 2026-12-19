@@ -13,6 +13,7 @@ import { createLinkHandler, type XrefTarget } from '@/lib/codemirror/asciidoc-li
 import { outlineField } from '@/lib/codemirror/asciidoc-outline';
 import type { SectionOutlineEntry } from '@/lib/codemirror/asciidoc-outline';
 import { buildEditorExtensions, minimapExtension } from '@/lib/codemirror/editor-extensions';
+import { blameExtension } from '@/lib/codemirror/blame-gutter';
 import { createSpellcheckLinter } from '@/lib/codemirror/editor-spellcheck-linter';
 import { createGrammarLinter, refreshGrammarLints } from '@/lib/codemirror/editor-grammar-linter';
 import { createHarperEngine } from '@/lib/create-harper-worker';
@@ -32,6 +33,7 @@ import {
 } from '@/lib/codemirror/harper/included-file-lint';
 import { resetDocumentScope, setDocumentScope } from '@/lib/codemirror/harper/document-scope-store';
 import { asciidocLanguage } from '@/lib/codemirror/asciidoc-language';
+import { loadFileLanguage } from '@/lib/codemirror/file-language';
 import { DEFAULT_GRAMMAR_DIALECT, type GrammarDialect } from '@/lib/codemirror/harper/dialect';
 import { grammarDiagnosticsListener, type PositionedGrammarDiagnostic } from '@/lib/codemirror/harper/grammar-diagnostics';
 import type { LintScope } from '@/lib/codemirror/harper/harper-linter-source';
@@ -45,6 +47,8 @@ import {
   createCtrlClickTooltip,
   wireScrollSync,
 } from '@/lib/codemirror/editor-dom-handlers';
+import { reportError } from '@/lib/browser-console';
+import type { AttributesAt } from '@/lib/asciidoc/include-path';
 
 /**
  * Clamps a remembered 1-based line number to the document's valid range — the "closest
@@ -96,9 +100,18 @@ function toLowercaseNames(scope: ReadonlyMap<string, string>): ReadonlySet<strin
 interface UseEditorMountOptions {
   content: string;
   canEdit: boolean;
+  /**
+   * Whether the open file is AsciiDoc, which gets the AsciiDoc language and every AsciiDoc feature.
+   * Defaults to true. Any other text file gets the language its name matches, or plain text.
+   */
+  asciidocEditing?: boolean;
+  /** The open file's project-relative path, which picks a non-AsciiDoc file's language. */
+  languagePath?: string | null;
   softWrap?: boolean;
   /** When true, shows the document text-preview (minimap). Defaults to false. */
   minimapEnabled?: boolean;
+  /** When true, shows the per-line blame gutter. Defaults to false. */
+  blameEnabled?: boolean;
   /** Persistence key for per-file fold state; omitted ⇒ folds not persisted. */
   foldStorageKey?: string;
   /** Per-user spell-check ignore list. */
@@ -272,8 +285,11 @@ interface UseEditorMountOptions {
 export function useEditorMount({
   content,
   canEdit,
+  asciidocEditing = true,
+  languagePath = null,
   softWrap = true,
   minimapEnabled = false,
+  blameEnabled = false,
   foldStorageKey,
   spellIgnore,
   spellcheckLanguage = 'en',
@@ -323,6 +339,7 @@ export function useEditorMount({
   const spellcheckCompartment = useRef(new Compartment());
   const grammarCompartment = useRef(new Compartment());
   const minimapCompartment = useRef(new Compartment());
+  const blameCompartment = useRef(new Compartment());
   const shortcutsCompartment = useRef(new Compartment());
   // The author's own key combos for the editor's commands, empty until the server answers — at which
   // point the effect below rebinds. Until then the registry's defaults apply, so nothing is dead.
@@ -374,11 +391,12 @@ export function useEditorMount({
     const index = projectIndexAccessor();
     return index ? index.pathOf(index.activeFileId) : null;
   };
-  // Attribute map in scope for the open file (its own definitions plus those inherited from the
-  // files that include it) — for `{attr}` / `imagesdir` substitution in this file's macro targets.
-  const currentAttributes = (): ReadonlyMap<string, string> => {
+  // The attributes in effect at a position of the open file, as Asciidoctor renders it there: the
+  // project's render options, then the includers above the include point, then this file's lines
+  // above the position — for `{attr}` / `imagesdir` in a macro target written or dropped there.
+  const currentAttributes: AttributesAt = (position, content) => {
     const index = projectIndexAccessor();
-    return index ? index.effectiveAttributes(index.activeFileId) : new Map();
+    return (index ? index.attributeScopesAt(index.activeFileId, [position], content)[0] : undefined) ?? new Map();
   };
   const inheritedOffsetReference = useRef(inheritedOffset);
   useEffect(() => { inheritedOffsetReference.current = inheritedOffset; }, [inheritedOffset]);
@@ -493,11 +511,14 @@ export function useEditorMount({
           spellcheck: spellcheckCompartment.current,
           grammar: grammarCompartment.current,
           minimap: minimapCompartment.current,
+          blame: blameCompartment.current,
           shortcuts: shortcutsCompartment.current,
         },
         canEdit,
+        asciidocEditing,
         softWrap,
         minimapEnabled,
+        blameEnabled,
         foldStorageKey: foldStorageKey ?? null,
         getSpellIgnore: () => spellIgnore ?? [],
         spellcheckLanguage,
@@ -561,6 +582,13 @@ export function useEditorMount({
 
     const view = new EditorView({ state, parent: containerReference.current });
     viewReference.current = view;
+    // Any other text file is highlighted in the language its name matches, once that parser has
+    // loaded; until then, and for a name no language matches, it is plain text.
+    if (!asciidocEditing && languagePath) {
+      void loadFileLanguage(languagePath).then((language) => {
+        if (viewReference.current === view) view.dispatch({ effects: languageCompartment.current.reconfigure(language) });
+      });
+    }
     try { onOutlineChange(view.state.field(outlineField)); } catch { /* field not installed */ }
     // A seeded collab view starts with its content already in place, so the update listener's
     // `docChanged` branch never runs for it and the host would keep the stale/empty text it last saw.
@@ -724,6 +752,16 @@ export function useEditorMount({
     if (minimapEnabled) view.dispatch({});
   }, [minimapEnabled]);
 
+  // Sync the blame-gutter toggle live via its Compartment. This only mounts/unmounts the gutter and
+  // its backing field; the blame *data* is pushed in separately (setBlameLinesEffect) by the editor.
+  useEffect(() => {
+    const view = viewReference.current;
+    if (!view) return;
+    view.dispatch({
+      effects: blameCompartment.current.reconfigure(blameEnabled ? blameExtension() : []),
+    });
+  }, [blameEnabled]);
+
   // Bind the author's configurable shortcuts, and rebind them when they change.
   //
   // Runs unconditionally rather than only once the server's bindings arrive: `editorShortcutsKeymap`
@@ -869,8 +907,8 @@ export function useEditorMount({
         // them all — it reads the server, not the engine. That divergence is invisible without this:
         // the reader sees an accepted word underlined and no indication why. Reported rather than
         // rethrown, because a failed hydration must not take down a working editor.
-        // eslint-disable-next-line no-console -- an accepted term that is still flagged must surface.
-        console.error('Failed to hydrate the project dictionary into the grammar engine.', error);
+        // An accepted term that is still flagged must surface.
+        reportError('Failed to hydrate the project dictionary into the grammar engine.', error);
       });
   }, [grammarActive, dictionaryTerms]);
 
@@ -889,8 +927,8 @@ export function useEditorMount({
       .catch((error: unknown) => {
         // Same shape as the dictionary hydration above: a rejection here silently resurrects issues the
         // reader already dismissed, with nothing on screen to explain it.
-        // eslint-disable-next-line no-console -- a resurrected dismissed issue must surface.
-        console.error('Failed to hydrate dismissed grammar issues into the engine.', error);
+        // A resurrected dismissed issue must surface.
+        reportError('Failed to hydrate dismissed grammar issues into the engine.', error);
       });
   }, [grammarActive, ignoredLintsBlob]);
 

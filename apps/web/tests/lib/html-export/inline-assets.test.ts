@@ -47,6 +47,10 @@ describe('collectImageSources', () => {
     expect(collectImageSources(`<img alt="a" src='q.png' width="10">`)).toEqual(['q.png']);
   });
 
+  test('keeps a source whose value contains the other quote character', () => {
+    expect(collectImageSources(`<img src="it's.png"><img src='say "hi".png'>`)).toEqual(["it's.png", 'say "hi".png']);
+  });
+
   test('returns nothing for a document with no images', () => {
     expect(collectImageSources('<p>no pictures here</p>')).toEqual([]);
   });
@@ -65,6 +69,11 @@ describe('rewriteImageSources', () => {
     expect(out).toBe(`<img alt="A cat" src='z' class="x">`);
   });
 
+  test('rewrites a source containing the other quote character, keeping its quote style', () => {
+    const out = rewriteImageSources(`<img src="it's.png">`, new Map([["it's.png", 'z']]));
+    expect(out).toBe('<img src="z">');
+  });
+
   test('rewrites every occurrence of a repeated source', () => {
     const out = rewriteImageSources('<img src="a.png"><img src="a.png">', new Map([['a.png', 'z']]));
     expect(out).toBe('<img src="z"><img src="z">');
@@ -73,7 +82,9 @@ describe('rewriteImageSources', () => {
 
 describe('toDataUri', () => {
   test('encodes bytes as a base64 data URI carrying the content type', () => {
-    expect(toDataUri(new Uint8Array([1, 2, 3]), 'image/png')).toBe(`data:image/png;base64,${btoa('\u0001\u0002\u0003')}`);
+    expect(toDataUri(new Uint8Array([1, 2, 3]), 'image/png')).toBe(
+      `data:image/png;base64,${btoa('\u0001\u0002\u0003')}`,
+    );
   });
 
   test('encodes a payload larger than one chunk without truncating it', () => {

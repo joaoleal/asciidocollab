@@ -1,6 +1,6 @@
 {
   "name": "example",
-  "description": "Template fixture showing the manifest + source layout. Add a reference.pdf produced by the external Asciidoctor-PDF build to activate it.",
+  "description": "Template fixture showing the manifest + source layout. Copy it, and add a reference.pdf produced by the external Asciidoctor-PDF build.",
   "mainFile": "main.adoc",
   "scale": 2,
   "tolerance": { "pixelThreshold": 0.1, "maxMismatchRatio": 0.005 },

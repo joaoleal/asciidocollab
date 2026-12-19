@@ -15,6 +15,7 @@ import { ProjectName } from '../../../src/value-objects/project/project-name';
 import { Role } from '../../../src/value-objects/identity/role';
 import { FileNodeType } from '../../../src/value-objects/files/file-node-type';
 import { FilePath } from '../../../src/value-objects/files/file-path';
+import { UnsupportedFileNameError } from '../../../src/errors/file-tree/unsupported-file-name';
 
 describe('RenameFileUseCase', () => {
   let projectRepo: InMemoryProjectRepository;
@@ -208,6 +209,24 @@ describe('RenameFileUseCase with ProjectFileStore', () => {
     expect(oldContent).toBeNull();
     expect(newContent).toEqual(fileContent);
   });
+
+  test('renames to a name in any script that holds brackets, @, % and #', async () => {
+    const result = await useCase.execute(actorId, fileNodeId, 'Übersicht (1) [v2] @2x 50% #3.txt', projectId);
+    expect(result.success).toBe(true);
+    expect(await fileStore.read(projectId, FilePath.create('/Übersicht (1) [v2] @2x 50% #3.txt'))).toEqual(fileContent);
+  });
+
+  test.each(['a\u0007b.txt', 'cod\u202Eexe.txt', 'NUL.txt', ' padded.txt'])(
+    'answers UnsupportedFileNameError for %j and leaves the file where it was',
+    async (name) => {
+      const result = await useCase.execute(actorId, fileNodeId, name, projectId);
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(UnsupportedFileNameError);
+      expect(await fileStore.read(projectId, oldPath)).toEqual(fileContent);
+      const node = await fileNodeRepo.findById(fileNodeId);
+      expect(node?.name).toBe('original-name.txt');
+    },
+  );
 
   test('returns FileConflictError when new path occupied', async () => {
     await fileStore.write(projectId, FilePath.create('/new-name.txt'), Buffer.from('existing'));
@@ -404,6 +423,45 @@ describe('RenameFileUseCase — reference rewrite + main-file consistency', () =
     expect(book).toContain('include::introduction.adoc[]');
     expect(book).toContain('image::introduction.adoc[]');
     expect(book).not.toContain('include::intro.adoc');
+  });
+
+  it('reports each reference it had to leave, so the caller can say why', async () => {
+    const result = await buildUseCase().execute(actor, introId, 'intro%20final.adoc', project);
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.value.referenceWarnings).toHaveLength(2);
+      expect(result.value.referenceWarnings[0]).toMatch(/^book\.adoc still refers to "intro\.adoc": .*%20/);
+    }
+    const book = (await fileStore.read(project, FilePath.create('/book.adoc')))!.toString('utf8');
+    expect(book).toBe(BOOK);
+  });
+
+  it('reports no warnings when every reference was rewritten', async () => {
+    const result = await buildUseCase().execute(actor, introId, 'intro [v2].adoc', project);
+
+    expect(result.success && result.value.referenceWarnings).toEqual([]);
+    const book = (await fileStore.read(project, FilePath.create('/book.adoc')))!.toString('utf8');
+    expect(book).toBe('= Book\n\ninclude::intro %5Bv2].adoc[]\n\nimage::intro %5Bv2].adoc[]\n');
+  });
+
+  it('writes a new name that starts like a URI scheme from the current folder, so Asciidoctor reads a path', async () => {
+    const result = await buildUseCase().execute(actor, introId, 'ch:one "draft".adoc', project);
+
+    expect(result.success && result.value.referenceWarnings).toEqual([]);
+    const book = (await fileStore.read(project, FilePath.create('/book.adoc')))!.toString('utf8');
+    expect(book).toBe('= Book\n\ninclude::./ch:one "draft".adoc[]\n\nimage::./ch:one %22draft%22.adoc[]\n');
+  });
+
+  it('leaves an include Asciidoctor reads as a URL alone when a file of that name is renamed', async () => {
+    await fileStore.write(project, FilePath.create('/book.adoc'), Buffer.from('include::ch:one.adoc[]\n'));
+    await fileNodeRepo.save(new FileNode(introId, project, rootId, 'ch:one.adoc', FileNodeType.create('file'), FilePath.create('/ch:one.adoc')));
+
+    const result = await buildUseCase().execute(actor, introId, 'chapter.adoc', project);
+
+    expect(result.success).toBe(true);
+    const book = (await fileStore.read(project, FilePath.create('/book.adoc')))!.toString('utf8');
+    expect(book).toBe('include::ch:one.adoc[]\n');
   });
 
   it('keeps the main-file configuration when the main file is renamed to another .adoc', async () => {

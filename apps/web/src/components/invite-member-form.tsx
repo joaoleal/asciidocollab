@@ -3,10 +3,15 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { Select, type SelectOption } from "@/components/ui/select";
 import { UserSearchCombobox } from "@/components/user-search-combobox";
 import { membersApi, ProjectMember, ProjectMemberRole, UserSearchResult } from "@/lib/api";
 
-const INVITE_ROLES: ProjectMemberRole[] = ["viewer", "editor", "owner"];
+const ROLE_OPTIONS: readonly SelectOption<ProjectMemberRole>[] = [
+  { value: "viewer", label: "Viewer" },
+  { value: "editor", label: "Editor" },
+  { value: "owner", label: "Owner" },
+];
 
 interface InviteMemberFormProperties {
   projectId: string;
@@ -60,24 +65,10 @@ export function InviteMemberForm({ projectId, onSuccess }: InviteMemberFormPrope
 
       <div className="space-y-2">
         <Label htmlFor="invite-role">Role *</Label>
-        <select
-          id="invite-role"
-          value={role}
-          onChange={(event) => {
-            const selected = INVITE_ROLES.find((r) => r === event.target.value);
-            if (selected) setRole(selected);
-          }}
-          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-        >
-          {INVITE_ROLES.map((r) => (
-            <option key={r} value={r}>
-              {r.charAt(0).toUpperCase() + r.slice(1)}
-            </option>
-          ))}
-        </select>
+        <Select id="invite-role" options={ROLE_OPTIONS} value={role} onChange={setRole} />
       </div>
 
-      <Button type="submit" disabled={loading || !selectedUser}>
+      <Button type="submit" busy={loading} disabledReason={!selectedUser && "Pick a person first"}>
         {loading ? "Adding…" : "Add Member"}
       </Button>
     </form>

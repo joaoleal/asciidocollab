@@ -13,6 +13,43 @@ export { PrismaProjectRepository } from './persistence/project/prisma-project.re
 export { PrismaProjectMemberRepository } from './persistence/project/prisma-project-member.repository';
 export { PrismaTemplateRepository } from './persistence/project/prisma-template.repository';
 export { PrismaGitRepositoryRepository } from './persistence/project/prisma-git-repository.repository';
+
+// git/
+export { PrismaGitOperationRepository, type PrismaGitOperationRepositoryOptions } from './persistence/git/prisma-git-operation.repository';
+export {
+  BackgroundFetchYieldingGitOperationRepository,
+  type BackgroundFetchYieldingOptions,
+} from './persistence/git/background-fetch-yielding-git-operation.repository';
+export { PrismaGitContentChangeMonitor } from './persistence/git/prisma-git-content-change-monitor';
+export {
+  PrismaGitWorkerPresence,
+  type GitWorkerPresenceRecord,
+  type GitWorkerHoldings,
+  type GitWorkerReleaseOutcome,
+  type HeldGitOperation,
+  type HeldGitProjectLease,
+} from './persistence/git/prisma-git-worker-presence';
+export { PrismaProjectContentWrites } from './persistence/git/prisma-project-content-writes';
+export { PrismaGitCredentialStore, type DecryptedGitCredential } from './persistence/git/prisma-git-credential-store';
+export {
+  PrismaGitCredentialRenewals,
+  GIT_TOKEN_RENEWAL_MARGIN_MS,
+  gitTokenState,
+  type GitCredentialRenewalClaim,
+  type GitTokenLifetime,
+  type RenewedGitTokens,
+} from './persistence/git/prisma-git-credential-renewals';
+export { HttpGitCredentialRenewer, type HttpGitCredentialRenewerConfig } from './services/http-git-credential-renewer';
+export {
+  PrismaRepositoryWebhookRepository,
+  type RepositoryWebhookRow,
+  type RepositoryWebhookRowStore,
+} from './persistence/git/prisma-repository-webhook.repository';
+export {
+  PrismaPendingWebhookDeregistrationRepository,
+  type PendingWebhookDeregistrationStore,
+} from './persistence/git/prisma-pending-webhook-deregistration.repository';
+export { createWebhookProviderAdapterRegistry } from './services/git-webhooks/webhook-provider-adapter-registry';
 export { PrismaCollaborationSessionRepository } from './persistence/project/prisma-collaboration-session-repository';
 export { PrismaProjectRenderConfigRepository } from './persistence/project/prisma-project-render-config.repository';
 export { PrismaProjectDictionaryRepository } from './persistence/grammar/prisma-project-dictionary.repository';
@@ -47,3 +84,9 @@ export {
   FilesystemPdfExtensionSource,
   type FilesystemPdfExtensionSourceOptions,
 } from './persistence/pdf-extensions/filesystem-pdf-extension-source';
+export {
+  verifyDatabaseCredentials,
+  DatabasePasswordMissingError,
+  DATABASE_PASSWORD_MISSING_MESSAGE,
+  type DatabaseProbe,
+} from './persistence/database/database-credentials';

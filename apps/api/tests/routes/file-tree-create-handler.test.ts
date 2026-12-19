@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { fileTreeCreateRoutes } from '../../src/routes/projects/file-tree-create';
 import { FileConflictError } from '@asciidocollab/domain';
 import { decorateApp } from '../helpers/decorate-app';
+import { announcingNothing } from '../helpers/git-activity';
 
 jest.mock('../../src/plugins/require-auth', () => ({
   requireAuth: jest.fn((_request: unknown, _rep: unknown, done: () => void) => done()),
@@ -27,6 +28,9 @@ type BuildOptions = {
   findByIdResult?: unknown;
   fileSaveError?: boolean;
   fileConflict?: boolean;
+  activeGitOperation?: { kind: string } | null;
+  documentSave?: jest.Mock;
+  assetSave?: jest.Mock;
 };
 
 function buildTestServer(options: BuildOptions = {}) {
@@ -50,10 +54,19 @@ function buildTestServer(options: BuildOptions = {}) {
       save: jest.fn().mockResolvedValue(undefined),
     },
     document: {
-      save: jest.fn().mockResolvedValue(undefined),
+      save: options.documentSave ?? jest.fn().mockResolvedValue(undefined),
+    },
+    asset: {
+      save: options.assetSave ?? jest.fn().mockResolvedValue(undefined),
     },
     auditLog: {
       save: jest.fn().mockResolvedValue(undefined),
+    },
+    contentWrites: { during: announcingNothing },
+    gitOperation: {
+      findActiveOperation: jest.fn().mockResolvedValue(
+        options.activeGitOperation === undefined ? null : options.activeGitOperation,
+      ),
     },
   });
 
@@ -93,6 +106,49 @@ describe('POST /projects/:projectId/files — file creation', () => {
     expect(body).toHaveProperty('path');
   });
 
+  test('creates a file whose name is in any script and holds spaces, brackets, @, % and #', async () => {
+    const app = buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'file', parentId: PARENT_ID, name: 'Übersicht (1) [v2] @2x 50% #3.adoc' },
+    });
+    expect(response.statusCode).toBe(201);
+    expect(JSON.parse(response.body).path).toBe('/Übersicht (1) [v2] @2x 50% #3.adoc');
+  });
+
+  test.each([
+    ['a control character', 'a\u0007b.adoc'],
+    ['a text-direction override', 'cod\u202Eexe.adoc'],
+    ['nothing but spaces', '   '],
+    ['a Windows device name', 'aux.adoc'],
+  ])('answers 400 with the reason, not 500, for a file name holding %s', async (_label, name) => {
+    const app = buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'file', parentId: PARENT_ID, name },
+    });
+    expect(response.statusCode).toBe(400);
+    const body = JSON.parse(response.body);
+    expect(body.error.code).toBe('UNSUPPORTED_NAME');
+    expect(body.error.message).toMatch(/^This name cannot be used: /);
+  });
+
+  test('answers 400 with the reason, not 500, for a folder name that cannot be used', async () => {
+    const app = buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'folder', parentId: PARENT_ID, name: 'a\nb' },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(JSON.parse(response.body).error.code).toBe('UNSUPPORTED_NAME');
+  });
+
   test('emits a created file event via fileTreeEventBus', async () => {
     const app = buildTestServer();
     await app.inject({
@@ -128,6 +184,36 @@ describe('POST /projects/:projectId/files — file creation', () => {
       payload: { type: 'file', parentId: PARENT_ID, name: 'notes.md', mimeType: 'text/markdown' },
     });
     expect(response.statusCode).toBe(201);
+  });
+
+  test.each(['.gitignore', 'notes.md', 'config.json', 'doc.adoc'])('records a new %s as an editable document', async (name) => {
+    const documentSave = jest.fn().mockResolvedValue(undefined);
+    const assetSave = jest.fn().mockResolvedValue(undefined);
+    const app = buildTestServer({ documentSave, assetSave });
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'file', parentId: PARENT_ID, name },
+    });
+    expect(response.statusCode).toBe(201);
+    expect(documentSave).toHaveBeenCalledTimes(1);
+    expect(assetSave).not.toHaveBeenCalled();
+  });
+
+  test.each(['logo.png', 'manual.pdf'])('records a new %s as an asset', async (name) => {
+    const documentSave = jest.fn().mockResolvedValue(undefined);
+    const assetSave = jest.fn().mockResolvedValue(undefined);
+    const app = buildTestServer({ documentSave, assetSave });
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'file', parentId: PARENT_ID, name },
+    });
+    expect(response.statusCode).toBe(201);
+    expect(assetSave).toHaveBeenCalledTimes(1);
+    expect(documentSave).not.toHaveBeenCalled();
   });
 
   test('returns 403 when actor is not a project member', async () => {
@@ -178,6 +264,93 @@ describe('POST /projects/:projectId/files — file creation', () => {
       payload: { type: 'file' },
     });
     expect(response.statusCode).toBe(400);
+  });
+
+  test('rejects creating a file literally named .git without touching the file store', async () => {
+    const app = buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'file', parentId: PARENT_ID, name: '.git' },
+    });
+    expect(response.statusCode).toBe(400);
+    const body = JSON.parse(response.body);
+    expect(body.error.code).toBe('RESERVED_PATH');
+    const stores = (app as unknown as { stores: { fileStore: { createExclusive: jest.Mock } } }).stores;
+    expect(stores.fileStore.createExclusive).not.toHaveBeenCalled();
+  });
+
+  test.each(['.GIT', '.Git', '.COLLAB', '.git.'])('rejects creating %s, another spelling of a reserved name', async (name) => {
+    const app = buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'file', parentId: PARENT_ID, name },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(JSON.parse(response.body).error.code).toBe('RESERVED_PATH');
+  });
+
+  test('rejects creating a file literally named .collab without touching the file store', async () => {
+    const app = buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'file', parentId: PARENT_ID, name: '.collab' },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(JSON.parse(response.body).error.code).toBe('RESERVED_PATH');
+  });
+
+  test('still allows creating an ordinary dotfile named .gitignore', async () => {
+    const app = buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'file', parentId: PARENT_ID, name: '.gitignore' },
+    });
+    expect(response.statusCode).toBe(201);
+  });
+
+  test('returns 409 git_operation_in_progress while a content-changing operation (PULL) is active', async () => {
+    const app = buildTestServer({ activeGitOperation: { kind: 'PULL' } });
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'file', parentId: PARENT_ID, name: 'doc.adoc' },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(JSON.parse(response.body).error.code).toBe('git_operation_in_progress');
+    const stores = (app as unknown as { stores: { fileStore: { createExclusive: jest.Mock } } }).stores;
+    expect(stores.fileStore.createExclusive).not.toHaveBeenCalled();
+  });
+
+  test('does not block when the active operation is not content-changing (e.g. PUSH)', async () => {
+    const app = buildTestServer({ activeGitOperation: { kind: 'PUSH' } });
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'file', parentId: PARENT_ID, name: 'doc.adoc' },
+    });
+    expect(response.statusCode).toBe(201);
+  });
+
+  test('returns 403 (not 409) for a non-member while a content-changing operation (PULL) is active', async () => {
+    const app = buildTestServer({ memberResult: null, activeGitOperation: { kind: 'PULL' } });
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'file', parentId: PARENT_ID, name: 'doc.adoc' },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(JSON.parse(response.body).error.code).toBe('FORBIDDEN');
   });
 });
 
@@ -249,5 +422,55 @@ describe('POST /projects/:projectId/files — folder creation', () => {
       payload: { type: 'folder', parentId: PARENT_ID, name: 'my-folder' },
     });
     expect(response.statusCode).toBe(409);
+  });
+
+  test('rejects creating a folder literally named .git without touching the file store', async () => {
+    const app = buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'folder', parentId: PARENT_ID, name: '.git' },
+    });
+    expect(response.statusCode).toBe(400);
+    const body = JSON.parse(response.body);
+    expect(body.error.code).toBe('RESERVED_PATH');
+    const stores = (app as unknown as { stores: { fileStore: { createDirectory: jest.Mock } } }).stores;
+    expect(stores.fileStore.createDirectory).not.toHaveBeenCalled();
+  });
+
+  test('rejects creating a folder literally named .collab without touching the file store', async () => {
+    const app = buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'folder', parentId: PARENT_ID, name: '.collab' },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(JSON.parse(response.body).error.code).toBe('RESERVED_PATH');
+  });
+
+  test('still allows creating an ordinary folder named .github', async () => {
+    const app = buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'folder', parentId: PARENT_ID, name: '.github' },
+    });
+    expect(response.statusCode).toBe(201);
+  });
+
+  test('returns 409 git_operation_in_progress while a content-changing operation (IMPORT) is active', async () => {
+    const app = buildTestServer({ activeGitOperation: { kind: 'IMPORT' } });
+    const response = await app.inject({
+      method: 'POST',
+      url: POST_URL,
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'folder', parentId: PARENT_ID, name: 'my-folder' },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(JSON.parse(response.body).error.code).toBe('git_operation_in_progress');
   });
 });

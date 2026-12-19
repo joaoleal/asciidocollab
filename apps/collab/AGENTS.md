@@ -1,0 +1,52 @@
+# Collaboration server (`apps/collab`)
+
+Loaded when an agent reads files under `apps/collab/`. The web side of the editor (collab vs legacy
+mode) is in `apps/web/AGENTS.md`.
+
+**Collaboration (Hocuspocus 4):** `apps/collab` runs Hocuspocus v4 as a standalone native-ESM process. There are two
+room types, distinguished by name (the convention lives in `@asciidocollab/shared`: `presenceRoomName`/
+`isPresenceRoom`):
+
+- **Document rooms** — name `<projectId>/<yjsStateId>`. On WS connect the auth-hook calls
+  `GET /internal/collab/auth/document` on the Fastify API to verify ≥`viewer` access and resolve the connection role (
+  `editor`/`observer`, via `connectionConfig.readOnly`). Yjs state is persisted to the filesystem as `.yjs` binary
+  files (`apps/collab/src/extensions/persistence.ts`, plain `import * as Y from 'yjs'`).
+- **Presence rooms** — name `presence/<projectId>`. Authorized via `GET /internal/collab/auth/presence` (project
+  membership only). These carry awareness only: no document session, no persistence, exempt from the per-document
+  connection caps, and forced read-only at the WS layer so no content can be written.
+
+Besides the collab→API auth calls above, the API→collab direction has one internal endpoint: *
+*`POST /internal/collab/apply-edits`** (`apps/collab/src/internal-edit-server.ts`, a small loopback HTTP server separate
+from the WS port). The API calls it (via infra `HttpCollaborativeContentEditor`) so a file rename/move can rewrite
+cross-file references inside *live* documents through the Yjs source of truth (
+`hocuspocus.openDirectConnection().transact()`), instead of writing the file store under an open room and being
+clobbered on write-back. Default is loopback HTTP; harden with `ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_SECRET` and/or mTLS (
+`*_INTERNAL_EDIT_TLS_*` on collab, `*_EDIT_TLS_*` on the API) when collab runs off-host. `apps/collab` is native ESM, so
+its Jest specs cannot use `jest.mock`/`require` — use `jest.unstable_mockModule` + dynamic `import` (the `jest` global
+is provided by `apps/collab/tests/jest-setup.ts`); collab unit tests run in Job 2 (`scripts/ci/unit.sh`).
+
+**Sessions and git:** while git holds the write lock a connection is refused with the shared reason
+`git_operation_in_progress`; the web shows the saved text read-only and asks again by itself. Plain-text write-backs
+wait until git is done, the Yjs state is still saved. Every such write is announced (`ProjectContentWrites`) before
+the lock is looked up, because git waits for announced writes.
+
+**Line endings:** the shared `Y.Text` holds `\n` only, because CodeMirror counts a line break as one character; a `\r`
+in it shifts every offset behind it. Text that enters a document goes through `seedFromFile` or
+`withUnixLineEndings`, and text that leaves it for a file or the API through `PersistenceExtension.fileText`. That puts
+the file's endings back line by line from the file itself, and falls back on the usual one kept in the document's
+`file` map (`src/line-endings.ts`).
+
+**Hocuspocus gaps we close; do not remove these without the tests in `apps/collab/tests/`:**
+
+- A client that leaves during setup, or whose document fails to load, gets no `onDisconnect`. `server.ts` gives back its
+  session row and connection slot itself. `room-sessions.ts` orders the row's open and close per room. A row left behind
+  makes the file refuse every save and delete.
+- A closed room is unloaded twice, so reopening it in between gives two diverging documents.
+  `extensions/unload-guard.ts` prevents that.
+
+v4 migration notes: `new Server()` replaces `Server.configure()`; the live-document map moved to
+`server.hocuspocus.documents`; the auth hook reads request headers via web `Headers.get()` and sets
+`connectionConfig.readOnly` (v4 `onConnect` no longer exposes `connection`). Migrating `apps/collab` to ESM (
+`type: module`, node16 resolution, explicit `.js` import specifiers) removed the old `createRequire('yjs')` CJS
+workaround.
+

@@ -113,7 +113,6 @@ const banner = `/**
  *
  * Re-run: pnpm --filter @asciidocollab/web run build:html-export-css
  */
-/* eslint-disable */
 
 `;
 

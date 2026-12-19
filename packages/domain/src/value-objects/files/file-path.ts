@@ -1,12 +1,14 @@
 import { ValidationError } from '../../errors/common/validation-error';
+import { unsupportedNameReason } from './name-rules';
 
 const TRAVERSAL = /(^|\/|\\)(\.\.|\.)(\/|\\|$)/;
-const VALID_PATH = /^\/[a-zA-Z0-9_\-. /]*$/;
 
 /**
  * Represents a file path with security validation.
  * Enforces that the path starts with '/', prevents path traversal sequences
- * (e.g. '..', '.'), and restricts to safe characters.
+ * (e.g. '..', '.'), and holds only names {@link unsupportedNameReason} accepts: any script, spaces and
+ * punctuation such as `@`, `%`, `#` or brackets, but no backslash, control character or text-direction
+ * override.
  */
 export class FilePath {
   private constructor(private readonly _value: string) {}
@@ -14,7 +16,7 @@ export class FilePath {
   /**
    * Creates a new FilePath instance after validating the input.
    * Validates that the path starts with '/', contains no path traversal
-   * sequences, and uses only safe characters.
+   * sequences, and that every name along it is a supported one.
    * 
    * @param value - The file path string to validate and wrap.
    * @returns A new FilePath instance.
@@ -27,8 +29,12 @@ export class FilePath {
     if (TRAVERSAL.test(value)) {
       throw new ValidationError(`Invalid FilePath: path traversal sequences not allowed. Got: ${value}`);
     }
-    if (!VALID_PATH.test(value)) {
-      throw new ValidationError(`Invalid FilePath: invalid characters. Got: ${value}`);
+    for (const segment of value.split('/')) {
+      if (segment === '') continue;
+      const reason = unsupportedNameReason(segment);
+      if (reason !== null) {
+        throw new ValidationError(`Invalid FilePath: ${reason}. Got: ${JSON.stringify(value)}`);
+      }
     }
     return new FilePath(value);
   }

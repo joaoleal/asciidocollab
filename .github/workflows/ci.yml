@@ -176,6 +176,20 @@ jobs:
     # keeps e2e running (via always()) whether pdf-wasm succeeded, was skipped, or failed.
     needs: [unit, integration, pdf-wasm]
     if: ${{ always() && needs.unit.result == 'success' && needs.integration.result == 'success' }}
+    env:
+      # Read by the API, the git worker, the local git remote and the specs alike.
+      # Test only: base64 of a 32-byte string. The API refuses to start without a key.
+      ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY: Y2ktdGVzdC1naXQtY3JlZGVudGlhbC1rZXktMzJieXQ=
+      ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS: github.com,gitlab.com,bitbucket.org,127.0.0.1
+      # The worker refuses loopback remotes, except for the hosts this development-only setting names.
+      ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS: 127.0.0.1
+      ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT: ${{ github.workspace }}/.e2e-storage-git-conflicts
+      ASCIIDOCOLLAB_DEV_GIT_REMOTE_ROOT: ${{ github.workspace }}/.e2e-storage-git-remotes
+      ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT: 4020
+      ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN: e2e-git-token
+      # The folder pdf-extensions.spec.ts drops extensions into, and how soon the API looks again.
+      ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH: ${{ github.workspace }}/.e2e-pdf-extensions
+      ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SCAN_CACHE_TTL: 1000
 
     steps:
       - uses: actions/checkout@v5
@@ -194,18 +208,18 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # Make the Asciidoctor-PDF wasm engine available so the live-PDF specs (pdf-preview-responsive,
-      # pdf-image-embed) run for real instead of test.skip'ing. The web prebuild copies
+      # pdf-image-embed) can run; without it they fail. The web prebuild copies
       # ruby/asciidoctor-pdf.wasm into public/vendor/ when present. Two sources, in order of freshness:
       #   1. this run's pdf-wasm artifact, when a wasm-input change rebuilt the engine;
       #   2. otherwise the cache pdf-wasm populated on an earlier build (same gem closure).
-      # If neither exists yet (cold cache, no wasm change), the specs skip exactly as before — no fail.
+      # One of the two always exists: `changes` runs pdf-wasm whenever no cached engine survives.
       #
       # Gated on pdf-wasm's ENGINE OUTPUT rather than on its result, and that distinction is the whole
       # point of the output existing. That job does two unrelated things: it builds the engine, and it
       # then holds the vendored gems against the committed artifacts derived from them. A drift check
       # failing makes `result` FAILURE even though the engine was built, uploaded and cached — so a
-      # pull request that hand-edits `palette.json` used to leave this step skipped and every live-PDF
-      # spec silently unrun, on top of the drift failure it deserved. The output is set immediately
+      # pull request that hand-edits `palette.json` used to leave this step skipped and the live-PDF
+      # specs without an engine, on top of the drift failure it deserved. The output is set immediately
       # after the upload, so it says exactly "an engine from this run is downloadable" and nothing else.
       - name: Download the PDF wasm engine (when pdf-wasm built it this run)
         if: needs.pdf-wasm.outputs.engine == 'built'
@@ -217,7 +231,7 @@ jobs:
       # Only when pdf-wasm was SKIPPED (no wasm-input change) — deliberately NOT on 'failure': if the
       # build failed we must not run the live-PDF specs against a stale cached engine (a green e2e
       # would mask the broken build). On failure this step is skipped, the engine is absent, and the
-      # specs skip exactly as they do on a cold cache. A job that BUILT the engine and then failed a
+      # specs fail. A job that BUILT the engine and then failed a
       # drift check is not that case — the step above has already downloaded this run's own engine.
       - name: Restore the PDF wasm engine from cache (when pdf-wasm was skipped)
         if: needs.pdf-wasm.result == 'skipped'
@@ -293,6 +307,8 @@ jobs:
           ASCIIDOCOLLAB_PROJECT_RENDER_CONFIG_RATE_LIMIT_MAX: 10000
           ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_RATE_LIMIT_MAX: 10000
           ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SOURCE_RATE_LIMIT_MAX: 10000
+          # 20 clones per hour in production; the clone spec alone spends six per attempt.
+          ASCIIDOCOLLAB_PROJECT_CLONE_RATE_LIMIT_MAX: 10000
 
       - name: Wait for API to be ready
         run: |
@@ -335,6 +351,19 @@ jobs:
           until (exec 3<>/dev/tcp/127.0.0.1/4002) 2>/dev/null; do sleep 1; done
           echo "Collab server is ready."
 
+      - name: Start the local git remote and the git worker
+        run: |
+          nohup node scripts/dev-git-remote.mjs &
+          nohup pnpm --filter @asciidocollab/git-worker start &
+          until (exec 3<>/dev/tcp/127.0.0.1/4020) 2>/dev/null; do sleep 1; done
+          until (exec 3<>/dev/tcp/127.0.0.1/4010) 2>/dev/null; do sleep 1; done
+          echo "Git remote and git worker are ready."
+        env:
+          ASCIIDOCOLLAB_DATABASE_URL: postgresql://asciidocollab:asciidocollab@localhost:5432/asciidocollab
+          ASCIIDOCOLLAB_STORAGE_PATH: ${{ github.workspace }}/.e2e-storage
+          # The worker edits open documents through the collaboration server.
+          ASCIIDOCOLLAB_COLLAB_EDIT_URL: http://127.0.0.1:4003
+
       - name: Build Next.js
         run: pnpm --filter @asciidocollab/web build
         env:
@@ -361,6 +390,8 @@ jobs:
           NEXT_PUBLIC_WEB_URL: http://localhost:3000
           NEXT_PUBLIC_COLLAB_URL: ws://localhost:4002
           MAILPIT_URL: http://localhost:8025
+          # The database starts empty here, so the first-run registration has to be what the first test finds.
+          E2E_FRESH_DATABASE: 1
 
       - name: Upload Playwright report
         uses: actions/upload-artifact@v7
@@ -380,10 +411,8 @@ jobs:
   #
   # The engine is always available by construction: pdf-wasm rebuilds it whenever the inputs changed OR
   # the cached engine was evicted (see the probe in `changes`), so one of the two restore paths below
-  # always produces it. That invariant is what this job's value rests on — without an engine the suite
-  # skips every comparison and reports a green run that verified nothing, the exact failure mode this
-  # job exists to prevent. So a missing engine here is treated as a hard failure, never a benign skip:
-  # it can only mean pdf-wasm failed or was cancelled. scripts/ci/pdf-parity.sh fails hard too.
+  # always produces it. Without an engine the suite fails, which
+  # can only mean pdf-wasm failed or was cancelled. scripts/ci/pdf-parity.sh fails hard too.
   pdf-parity:
     name: PDF reference parity
     runs-on: ubuntu-latest
@@ -485,9 +514,8 @@ jobs:
   # declares what they actually need (240 s, workers: 1, no stack) and nothing invoked it.
   #
   # Needs NO app stack and NO database, so it runs in parallel with e2e, exactly like pdf-parity — and
-  # takes the same two engine-restore paths, for the same reason: the cross-format gate self-skips
-  # without an engine, and a skipped comparison reported green is the failure mode these jobs exist to
-  # prevent. scripts/ci/render-equivalence.sh fails hard rather than skipping.
+  # takes the same two engine-restore paths, for the same reason: the cross-format gate fails
+  # without an engine.
   render-equivalence:
     name: Render equivalence (web-format preview)
     runs-on: ubuntu-latest
@@ -876,9 +904,8 @@ jobs:
   # compiles it. Without this job a broken Dockerfile is found at deploy time, on the machine least
   # convenient to debug it on.
   #
-  # SCOPE, so a green tick is not over-read: this proves the images BUILD. It does not run them, so it
-  # says nothing about whether a service starts, connects, or serves. The e2e job covers runtime
-  # behaviour, but against the dev stack rather than these images.
+  # SCOPE, so a green tick is not over-read: it proves that the images build and that the production
+  # compose stack starts healthy from them. Behaviour is the e2e job's, against the dev build.
   docker:
     name: Docker images (production targets)
     runs-on: ubuntu-latest
@@ -903,9 +930,9 @@ jobs:
       # Cache `mode=min` (final layers only), NOT max: the GitHub cache is a single 10 GB per-repo
       # budget shared with pdf-wasm's rbwasm build cache and the built engine. Exporting every
       # intermediate layer could evict those, and an evicted engine now triggers a fresh 15-25 minute
-      # CRuby compile (see the `changes` probe). One scope for all four targets is deliberate — they
+      # CRuby compile (see the `changes` probe). One scope for all five targets is deliberate — they
       # share the base/toolchain/manifests/deps stages, so a shared scope is a cache hit, not a clash.
-      - name: Build every production image target
+      - name: Build every production image and start the stack
         run: |
           bash scripts/ci/docker.sh \
             --cache-from type=gha,scope=docker-prod \

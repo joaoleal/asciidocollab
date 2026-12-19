@@ -44,7 +44,7 @@ export function PasswordCard({ passwordPolicy }: PasswordCardProperties) {
           confirmPassword: z.string(),
         })
         .refine((data) => data.newPassword === data.confirmPassword, {
-          message: "Passwords do not match",
+          error: "Passwords do not match",
           path: ["confirmPassword"],
         }),
     [passwordPolicy],
@@ -159,8 +159,9 @@ export function PasswordCard({ passwordPolicy }: PasswordCardProperties) {
             )}
             <Button
               type="submit"
-              disabled={
-                !currentPassword || !newPassword || !confirmPassword || !isFormValid || isPending
+              busy={isPending}
+              disabledReason={
+                (!currentPassword || !newPassword || !confirmPassword || !isFormValid) && "Fill in all three fields correctly first"
               }
             >
               {isPending ? "Saving…" : "Save"}

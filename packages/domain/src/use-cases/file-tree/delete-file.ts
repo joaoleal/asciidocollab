@@ -148,44 +148,55 @@ export class DeleteFileUseCase {
     return { success: true, value: { mainFileCleared } };
   }
 
+  /**
+   * Deletes a folder's whole subtree in batches, the deepest nodes first, so that an interruption
+   * leaves a smaller but intact tree rather than files without a parent.
+   */
   private async deleteFolderRecursively(folderId: FileNodeId, projectId: ProjectId): Promise<void> {
-    const stack: FileNodeId[] = [folderId];
-    const toDelete: FileNodeId[] = [];
+    const subtree = await this.listSubtree(folderId, projectId);
     const yjsStateIds: YjsStateId[] = [];
 
-    while (stack.length > 0) {
-      const currentId = stack.pop()!;
-      toDelete.push(currentId);
-
-      const children = await this.fileNodeRepo.findByParentId(currentId);
-
-      for (const child of children) {
-        if (child.type.value === 'file') {
-          const document = await this.documentRepo.findByFileNodeId(child.id);
-          if (document) {
-            yjsStateIds.push(document.yjsStateId);
-            await this.documentRepo.delete(document.id);
-          }
-          toDelete.push(child.id);
-        } else {
-          stack.push(child.id);
-        }
-      }
+    for (const ids of inBatches(subtree.toReversed(), DELETE_BATCH_SIZE)) {
+      const documents = await this.documentRepo.findByFileNodeIds([...ids]);
+      await this.documentRepo.deleteMany(documents.map((document) => document.id));
+      await this.fileNodeRepo.deleteMany(ids);
+      yjsStateIds.push(...documents.map((document) => document.yjsStateId));
     }
 
-    for (const id of toDelete.toReversed()) {
-      await this.fileNodeRepo.delete(id);
-    }
-
-    if (this.yjsStateStore) {
-      for (const stateId of yjsStateIds) {
-        try {
-          await this.yjsStateStore.delete(projectId, stateId);
-        } catch {
-          // Yjs state cleanup failed; DB records are already deleted so the deletion
-          // is semantically complete. The orphaned blob will need manual cleanup.
-        }
-      }
+    const { yjsStateStore } = this;
+    if (!yjsStateStore) return;
+    for (const stateIds of inBatches(yjsStateIds, STATE_CLEANUP_CONCURRENCY)) {
+      // A failed cleanup is ignored: the DB records are already deleted, so the deletion is
+      // semantically complete. The orphaned blob will need manual cleanup.
+      await Promise.allSettled(stateIds.map((stateId) => yjsStateStore.delete(projectId, stateId)));
     }
   }
+
+  /** Lists a folder and everything beneath it, every parent before its children. */
+  private async listSubtree(folderId: FileNodeId, projectId: ProjectId): Promise<FileNodeId[]> {
+    const childrenOf = new Map<string, FileNodeId[]>();
+    for (const node of await this.fileNodeRepo.findByProjectId(projectId)) {
+      if (node.parentId === null) continue;
+      const siblings = childrenOf.get(node.parentId.value);
+      if (siblings) siblings.push(node.id);
+      else childrenOf.set(node.parentId.value, [node.id]);
+    }
+    const subtree = [folderId];
+    // Grows while it is walked: each node adds its children behind it.
+    for (const id of subtree) subtree.push(...(childrenOf.get(id.value) ?? []));
+    return subtree;
+  }
+}
+
+/** How many nodes one delete statement names: few round trips, and far below any parameter limit. */
+const DELETE_BATCH_SIZE = 500;
+
+/** How many collaborative state files are removed at the same time. */
+const STATE_CLEANUP_CONCURRENCY = 16;
+
+/** Splits a list into consecutive runs of at most `size`. */
+function inBatches<T>(items: readonly T[], size: number): T[][] {
+  const batches: T[][] = [];
+  for (let start = 0; start < items.length; start += size) batches.push(items.slice(start, start + size));
+  return batches;
 }

@@ -1,5 +1,8 @@
 'use client';
 
+import { Button } from '@/components/ui/button';
+import '../styles/globals.css';
+
 /**
  * Full-page error boundary fallback rendered by Next.js when the root layout throws.
  */
@@ -27,7 +30,7 @@ export default function GlobalError({
         }}
       >
         <h2>Something went wrong</h2>
-        <button onClick={() => reset()}>Try again</button>
+        <Button onClick={() => reset()}>Try again</Button>
       </body>
     </html>
   );

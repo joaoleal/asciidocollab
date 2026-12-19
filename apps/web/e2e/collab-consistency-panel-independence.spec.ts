@@ -36,7 +36,8 @@ test.describe('Collab consistency — panel independence (outline hidden)', () =
     await openProject(page, projectId);
     await openFile(page, 'child.adoc', /Product is/);
     // Confirm the outline panel is not the active left-panel tab for this scenario.
-    await expect(page.getByTestId('asciidoc-output')).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: /outline/i })).toHaveAttribute('aria-selected', 'false');
+    await expect(page.getByRole('navigation', { name: /section outline/i })).not.toBeVisible();
     await expandPreview(page);
     const previewA = page.getByTestId('asciidoc-output');
     await expect(previewA).toContainText('Product is Acme.', { timeout: 15_000 });

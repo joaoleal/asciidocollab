@@ -52,10 +52,11 @@ const mockUser = {
   displayName: 'Owner User',
 };
 
-function buildTestServer() {
+function buildTestServer(recordForProject?: jest.Mock) {
   const app = Fastify();
+  decorateApp(app, 'services', { pendingWebhookDeregistrations: recordForProject === undefined ? undefined : { recordForProject } });
   decorateApp(app, 'repos', {
-    project: { findById: jest.fn().mockResolvedValue(mockProject), save: jest.fn() },
+    project: { findById: jest.fn().mockResolvedValue(mockProject), save: jest.fn(), delete: jest.fn() },
     projectMember: {
       findByProjectId: jest.fn().mockResolvedValue([mockOwnerMember, mockMember]),
       findByCompositeKey: jest.fn().mockResolvedValue(mockOwnerMember),
@@ -66,8 +67,8 @@ function buildTestServer() {
     auditLog: { save: jest.fn() },
   });
   decorateApp(app, 'stores', {
-    fileStore: { removeDirectory: jest.fn(), remove: jest.fn() },
-    yjsStateStore: { delete: jest.fn() },
+    fileStore: { removeDirectory: jest.fn(), remove: jest.fn(), removeProject: jest.fn() },
+    yjsStateStore: { delete: jest.fn(), deleteAllForProject: jest.fn() },
   });
   app.register(projectRoutes);
   return app;
@@ -246,6 +247,26 @@ describe('POST /api/projects', () => {
 
     expect(response.statusCode).toBe(400);
     expect(JSON.parse(response.body).error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('refuses a name of only spaces with 400 and the reason, without creating anything', async () => {
+    const execute = jest.spyOn(CreateProjectUseCase.prototype, 'execute');
+    // The spy is shared with the tests above; only this request's calls count.
+    execute.mockClear();
+
+    const app = buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/projects',
+      payload: { name: '   ' },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(JSON.parse(response.body).error).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: 'Project name must not be empty',
+    });
+    expect(execute).not.toHaveBeenCalled();
   });
 });
 
@@ -469,5 +490,25 @@ describe('DELETE /api/projects/:id', () => {
     const response = await app.inject({ method: 'DELETE', url: `/api/projects/${PROJECT_ID}` });
 
     expect(response.statusCode).toBe(404);
+  });
+
+  it("records the project's provider webhook for the git worker to delete before the project is deleted", async () => {
+    // The real use case runs here, not the stub the tests above installed.
+    jest.spyOn(DeleteProjectUseCase.prototype, 'execute').mockRestore();
+    const order: string[] = [];
+    const recordForProject = jest.fn(async (projectId: { value: string }) => {
+      order.push(`record ${projectId.value}`);
+      return true;
+    });
+    const app = buildTestServer(recordForProject);
+    await app.ready();
+    jest.mocked(app.repos.project.delete).mockImplementation(async () => {
+      order.push('delete');
+    });
+
+    const response = await app.inject({ method: 'DELETE', url: `/api/projects/${PROJECT_ID}` });
+
+    expect(response.statusCode).toBe(200);
+    expect(order).toEqual([`record ${PROJECT_ID}`, 'delete']);
   });
 });

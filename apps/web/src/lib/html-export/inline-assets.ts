@@ -49,8 +49,25 @@ const SELF_CONTAINED = /^(data:|https?:\/\/|\/\/)/i;
  */
 const IMG_TAG = /<img\b[^<>]*>/gi;
 
-/** Matches the `src` attribute inside one tag, capturing the quote style so it can be preserved. */
-const SRC_ATTRIBUTE = /(\bsrc=)(["'])([^"']*)\2/i;
+/**
+ * Matches the `src` attribute inside one tag. Each quote style is its own alternative, so a value may
+ * contain the other quote character, and there is no backreference for a failed match to backtrack into.
+ */
+const SRC_ATTRIBUTE = /\bsrc=(?:"([^"]*)"|'([^']*)')/i;
+
+/**
+ * Reads the value and quote style out of a `SRC_ATTRIBUTE` match.
+ *
+ * @param doubleQuoted - The double-quoted capture, when that alternative matched.
+ * @param singleQuoted - The single-quoted capture, when that alternative matched.
+ * @returns The attribute value and the quote character it was written with.
+ */
+function readSourceAttribute(
+  doubleQuoted: string | undefined,
+  singleQuoted: string | undefined,
+): { value: string; quote: string } {
+  return doubleQuoted === undefined ? { value: singleQuoted ?? '', quote: "'" } : { value: doubleQuoted, quote: '"' };
+}
 
 /**
  * Marks an `<img>` the export wrote itself, pointing at a file it is already carrying.
@@ -91,8 +108,10 @@ export function collectImageSources(html: string): string[] {
   const seen = new Set<string>();
   for (const [tag] of html.matchAll(IMG_TAG)) {
     if (EXPORT_ASSET_PRESENT.test(tag)) continue;
-    const source = SRC_ATTRIBUTE.exec(tag)?.[3];
-    if (source === undefined || source.length === 0) continue;
+    const match = SRC_ATTRIBUTE.exec(tag);
+    if (match === null) continue;
+    const source = readSourceAttribute(match[1], match[2]).value;
+    if (source.length === 0) continue;
     if (SELF_CONTAINED.test(source) || seen.has(source)) continue;
     seen.add(source);
     sources.push(source);
@@ -112,9 +131,10 @@ export function collectImageSources(html: string): string[] {
  */
 export function rewriteImageSources(html: string, replacements: ReadonlyMap<string, string>): string {
   return html.replaceAll(IMG_TAG, (tag) =>
-    tag.replace(SRC_ATTRIBUTE, (attribute, prefix: string, quote: string, source: string) => {
-      const replacement = replacements.get(source);
-      return replacement === undefined ? attribute : `${prefix}${quote}${replacement}${quote}`;
+    tag.replace(SRC_ATTRIBUTE, (attribute, doubleQuoted?: string, singleQuoted?: string) => {
+      const { value, quote } = readSourceAttribute(doubleQuoted, singleQuoted);
+      const replacement = replacements.get(value);
+      return replacement === undefined ? attribute : `src=${quote}${replacement}${quote}`;
     }),
   );
 }
@@ -190,8 +210,7 @@ export function assetPath(
   extension: string,
   fallbackStem: string,
 ): string {
-  const safeStem =
-    trimDashes(sourceLeaf(source).stem.replaceAll(/[^\w.-]+/g, '-')).slice(0, 40) || fallbackStem;
+  const safeStem = trimDashes(sourceLeaf(source).stem.replaceAll(/[^\w.-]+/g, '-')).slice(0, 40) || fallbackStem;
   return `${folder}/${String(index + 1).padStart(3, '0')}-${safeStem}.${extension}`;
 }
 

@@ -1,0 +1,522 @@
+// What runs: people, apps, stores and the services outside.
+//
+// The packages the apps are built from are in `packages.c4`. Everything here
+// was read from the source. When the model and the code disagree, the code is
+// right.
+
+model {
+
+  author = actor 'Project member' {
+    summary 'Writes AsciiDoc with others.'
+    description 'Writes AsciiDoc with others, as a viewer, editor or owner of a project.'
+  }
+
+  admin = actor 'Administrator' {
+    summary 'Manages users, settings and PDF extensions.'
+    description 'Manages users and system settings, and installs PDF extensions on the host.'
+  }
+
+  gitHost = external 'Git host' {
+    technology 'GitHub, GitLab, Bitbucket'
+    summary 'The remote repository of a connected project.'
+    description '''
+      The remote repository of a connected project. Git and its REST API are
+      reached from the git worker only. The one exception is the OAuth code
+      exchange, which the API does.
+    '''
+  }
+
+  smtp = external 'Mail server' {
+    technology 'SMTP'
+    description 'Delivers verification, invitation and password reset mail.'
+  }
+
+  hibp = external 'Have I Been Pwned' {
+    technology 'HTTPS'
+    summary 'Says whether a password appeared in a breach.'
+    description 'Says whether a password appeared in a breach. Receives the first five characters of its SHA-1 hash, never the password.'
+  }
+
+  asciidocollab = system 'AsciiDoCollab' {
+    summary 'A collaborative AsciiDoc editor, with preview, PDF and git sync.'
+    description '''
+      A collaborative AsciiDoc editor in the browser: several people in one
+      document, with live preview, PDF export in the browser, and git sync.
+    '''
+
+    // ----------------------------------------------------------------- web --
+
+    web = app 'web' {
+      #ring-delivery
+      technology 'Next.js 16, React'
+      summary 'A small server, and the application in the browser.'
+      description 'One workspace that runs in two places: a small server, and the application in the browser.'
+
+      server = runtime 'Next.js server' {
+        technology 'Next.js, Node.js'
+        summary 'Serves the pages and checks the session.'
+        description '''
+          Serves the application and renders its pages. `proxy.ts` asks the API
+          about the session before it lets a dashboard page through. Project
+          and admin pages also load their first data here.
+        '''
+      }
+
+      browser = runtime 'Browser application' {
+        technology 'React, CodeMirror 6, Yjs'
+        summary 'Where editing, preview and PDF conversion happen.'
+        description '''
+          Where the editing, previewing and PDF conversion happen. Document
+          text is rendered on the reader's own machine.
+        '''
+
+        editor = module 'Editor' {
+          technology 'CodeMirror 6'
+          summary 'Highlighting, completion, outline and review markers.'
+          description 'The AsciiDoc editor: highlighting, completion, outline, review markers and the grammar linter.'
+        }
+        sessions = module 'Document sessions' {
+          technology 'Yjs, HocuspocusProvider'
+          summary 'One Y.Doc per open document, kept until every change is saved.'
+          description '''
+            One Y.Doc per open document, kept outside React. A session outlives
+            the closed file until the server has acknowledged every change, so
+            no typing is lost.
+          '''
+        }
+        presence = module 'Project presence' {
+          technology 'Yjs awareness'
+          summary 'Shares which file each member has open.'
+          description 'Shares which file each member has open.'
+        }
+        symbolIndex = module 'Project symbol index' {
+          summary 'Walks the include tree from the main file.'
+          description 'Walks the include tree from the main file, for cross-file links, diagnostics and completion.'
+        }
+        preview = module 'HTML preview' {
+          technology 'DOMPurify, MathJax, Mermaid'
+          summary 'Sanitises the rendered HTML and patches it into the page.'
+          description 'Sanitises what the worker rendered, patches it into the page, then draws maths and diagrams.'
+        }
+        pdf = module 'PDF preview and export' {
+          summary 'Takes a snapshot of the project for the PDF worker.'
+          description 'Takes a snapshot of the project, draws Mermaid diagrams, and hands both to the PDF worker.'
+        }
+        fileTree = module 'File tree' {
+          summary 'Files and folders, with git colours and presence.'
+          description 'Create, move, rename and upload, with git colours and presence markers.'
+        }
+        review = module 'Review panel' {
+          summary 'Comments and tasks, in text order.'
+          description 'Comments and tasks, ordered by where their anchors are in the text.'
+        }
+        gitUi = module 'Git panels' {
+          summary 'Connect, commit, pull, push, branches, history.'
+          description 'Connect, commit, pull, push, branches, history, conflicts and undo.'
+        }
+        account = module 'Account and administration' {
+          summary 'Sign-in, profile, project settings, admin pages.'
+          description 'Sign-in, profile, preferences, project settings and the admin pages.'
+        }
+
+        renderWorker = worker 'Render worker' {
+          technology 'Asciidoctor.js, highlight.js'
+          summary 'Converts AsciiDoc to HTML away from the typing thread.'
+          description 'Converts AsciiDoc to HTML away from the typing thread.'
+        }
+        pdfWorker = worker 'PDF worker' {
+          technology 'asciidoc-pdf, MathJax, Graphviz'
+          summary 'Hosts the PDF engine.'
+          description 'Hosts the PDF engine and supplies its include assembler and rendering shims. The wasm module is its only download.'
+        }
+        harperWorker = worker 'Grammar worker' {
+          technology 'harper.js on WebAssembly'
+          summary 'Checks grammar locally. No text leaves the browser.'
+          description 'Checks grammar locally. No text leaves the browser.'
+        }
+        eventsWorker = worker 'Event worker' {
+          technology 'SharedWorker, EventSource'
+          summary 'One event stream per project, shared between tabs.'
+          description 'Holds one event stream per project and shares it between tabs.'
+        }
+
+        editor -> sessions 'binds its text to'
+        editor -> harperWorker 'checks prose with'
+        editor -> symbolIndex 'resolves links and completions with'
+        preview -> renderWorker 'renders with, debounced'
+        preview -> symbolIndex 'reads the include tree from'
+        pdf -> pdfWorker 'converts with'
+        pdf -> symbolIndex 'reads the include tree from'
+        fileTree -> eventsWorker 'listens to'
+        fileTree -> presence 'marks open files from'
+        review -> eventsWorker 'listens to'
+        gitUi -> eventsWorker 'listens to'
+        symbolIndex -> eventsWorker 'refreshes on'
+      }
+    }
+
+    // ----------------------------------------------------------------- api --
+
+    api = app 'api' {
+      #ring-delivery
+      technology 'Fastify, Node.js'
+      summary 'REST API, event stream and sessions.'
+      description '''
+        The REST API, the event stream and the sessions. Routes parse the
+        request and map the result; the decisions are in the domain.
+      '''
+
+      compositionRoot = module 'di' {
+        summary 'Builds every adapter once.'
+        description 'Builds every adapter once and hands it to the routes.'
+      }
+      guards = module 'Security plugins' {
+        #trust-boundary
+        summary 'Session, admin, origin check, CORS and rate limits.'
+        description 'Session, sign-in, verified email, admin, origin check, CORS and rate limits. They run before a route does.'
+      }
+      authRoutes = module 'Auth routes' {
+        summary 'Sign-in, registration, profile, preferences.'
+        description 'Sign-in, registration, password reset, profile and preferences.'
+      }
+      adminRoutes = module 'Admin routes' {
+        summary 'Users, invitations, settings, audit log.'
+        description 'Users, invitations, system settings, audit log and failed sign-ins.'
+      }
+      projectRoutes = module 'Project routes' {
+        summary 'Projects, members, files, assets, search.'
+        description 'Projects, members, file tree, file content, assets, search, symbol rename, render configuration.'
+      }
+      reviewRoutes = module 'Review routes' {
+        description 'Comments, replies, reactions and tasks.'
+      }
+      grammarRoutes = module 'Grammar routes' {
+        description 'The project dictionary and ignored suggestions.'
+      }
+      gitRoutes = module 'Git routes' {
+        summary 'Queue long operations, pass on short ones.'
+        description '''
+          Queue the long operations and pass the short ones to the git worker.
+          Also runs the guided OAuth sign-in to a git host.
+        '''
+      }
+      webhookRoute = module 'Webhook route' {
+        #trust-boundary
+        summary 'Takes push notifications from a git host.'
+        description 'Takes push notifications from a git host. Public, so it answers every refusal with the same 401.'
+      }
+      internalServer = module 'Internal server' {
+        #trust-boundary
+        technology 'Fastify, port 4001, mutual TLS'
+        summary 'Authorises rooms, takes change notices, renews git tokens.'
+        description 'For the collaboration server: authorises a room, takes change notices, proves both see the same storage. For the git worker: renews the access token of a guided connection, as the OAuth client secrets are only here.'
+      }
+      eventStream = module 'Project event stream' {
+        technology 'Server-sent events'
+        summary 'An in-memory bus per project, streamed to browsers.'
+        description 'An in-memory bus per project, and the route that streams it. Reaches only the browsers connected to this API process.'
+      }
+      gitWatcher = module 'Git operation watcher' {
+        summary 'Announces the tree when a pull or switch settles.'
+        description 'Reads the row of a pull or branch switch until it settles, then announces the changed tree.'
+      }
+
+      projectRoutes -> eventStream 'announces changes on'
+      reviewRoutes -> eventStream 'announces changes on'
+      gitRoutes -> eventStream 'announces changes on'
+      internalServer -> eventStream 'announces changed content on'
+      gitRoutes -> gitWatcher 'hands a queued operation to'
+      gitWatcher -> eventStream 'announces the changed tree on'
+    }
+
+    // -------------------------------------------------------------- collab --
+
+    collab = app 'collab' {
+      #ring-delivery
+      technology 'Hocuspocus 4, Yjs, Node.js'
+      summary 'The source of truth for a document while it is open.'
+      description '''
+        The source of truth for a document while it is open. Two kinds of room:
+        one per document, and one per project that carries presence only.
+      '''
+
+      wsServer = module 'WebSocket server' {
+        technology 'Hocuspocus, port 4002'
+        summary 'Merges everyone\'s updates and sends them on.'
+        description 'Merges the updates of everyone in a room and sends them on.'
+      }
+      authHook = module 'auth-hook' {
+        #trust-boundary
+        summary 'Asks the API who this is and which role they have.'
+        description 'Checks the origin, then asks the API who this is and which role they have. An observer gets a read-only connection.'
+      }
+      connectionLimit = module 'connection-limit' {
+        summary 'Caps connections, rooms and rate per user.'
+        description 'Caps the connections, rooms and connection rate of each user.'
+      }
+      roomSessions = module 'room-sessions' {
+        summary 'One session row per open document.'
+        description 'Keeps one session row per open document. While it exists, REST saves and deletes of that file are refused.'
+      }
+      persistence = module 'persistence' {
+        summary 'Saves Yjs state and plain text.'
+        description '''
+          Loads a document, and saves it as Yjs state and as plain text. While
+          git is changing the project, only the Yjs state is saved and the text
+          waits.
+        '''
+      }
+      anchorHints = module 'review-anchor-hints' {
+        summary 'Refreshes the line each comment points at.'
+        description 'Refreshes the line each review comment points at.'
+      }
+      changeNotifier = module 'change-notifier' {
+        description 'Tells the API that a document changed, debounced.'
+      }
+      unloadGuard = module 'unload-guard' {
+        summary 'Stops a room from being unloaded twice.'
+        description 'Stops a room from being unloaded twice, which would leave two diverging documents.'
+      }
+      editServer = module 'Internal edit server' {
+        #trust-boundary
+        technology 'HTTP, port 4003, mutual TLS'
+        summary 'Reads and edits documents through Yjs.'
+        description 'Lets the API and the git worker read and edit a document through Yjs instead of behind its back.'
+      }
+
+      wsServer -> authHook 'authorises each connection with'
+      wsServer -> connectionLimit 'limits each user with'
+      wsServer -> roomSessions 'opens and closes sessions with'
+      wsServer -> persistence 'loads and stores through'
+      wsServer -> anchorHints 'stores through'
+      wsServer -> changeNotifier 'reports changes to'
+      wsServer -> unloadGuard 'unloads rooms past'
+      editServer -> wsServer 'edits through a direct connection to'
+      editServer -> persistence 'writes held-back text with'
+    }
+
+    // ---------------------------------------------------------- git worker --
+
+    gitWorker = app 'git-worker' {
+      #ring-delivery #unguarded
+      technology 'Node.js, git, git-lfs'
+      summary 'The only process that runs git.'
+      description '''
+        The only process that runs git. Takes long operations from a queue in
+        the database and answers short ones over an internal endpoint.
+      '''
+
+      rpcServer = module 'Internal git server' {
+        #trust-boundary
+        technology 'HTTP, port 4010, mutual TLS'
+        summary 'Short git operations, for the API.'
+        description 'Status, staging, commit, branches, history, conflicts, undo and previews, for the API.'
+      }
+      workerLoop = module 'worker-loop' {
+        summary 'Claims queued operations and renews a heartbeat.'
+        description '''
+          Claims queued operations, each for a different project, and renews a
+          heartbeat while they run. An operation whose worker died, or whose
+          changes did not all reach the project, is claimed again, only by a
+          worker with the same identity: one that merely looks dead may still
+          write. The worker holds its identity in the database, refuses to start
+          while another live process has it, and an operator releases the
+          operations of one that will not come back with release-worker.
+        '''
+      }
+      handlers = module 'dispatch' {
+        #credentials
+        summary 'One handler for each kind of operation.'
+        description 'One handler each for import, initialize, push, pull, branch switch and fetch, and one that finishes an interrupted discard or undo. Decrypts the credential when the job needs it.'
+      }
+      heartbeatRepo = adapter 'Heartbeating repository' {
+        summary 'Keeps a synchronous operation from looking abandoned.'
+        description 'HeartbeatingGitOperationRepository. Keeps a synchronous conflict resolution, undo or discard from looking abandoned, and stops it once another worker has taken it over.'
+      }
+      refreshScheduler = module 'remote-refresh-scheduler' {
+        summary 'Queues a background fetch when one is due.'
+        description 'Queues a background fetch when a repository is due. With an active webhook that is when the host reports a push, and a slower safety net otherwise.'
+      }
+      commandRunner = adapter 'Git command runner' {
+        summary 'Merges in the object database before touching files.'
+        description 'RealGitCommandRunner. Merges in git\'s object database first, so the result is known before any file changes. When a host refuses the token, asks the provider\'s REST API whether the repository exists at all, to tell a missing repository from a rejected token.'
+      }
+      gitProcess = module 'run-git-command' {
+        #credentials
+        summary 'Starts git with a locked-down configuration.'
+        description 'Starts every git process with a locked-down configuration. The token travels through GIT_ASKPASS, never an argument, a URL or a log line.'
+      }
+      egressGuard = module 'remote-egress-guard' {
+        #trust-boundary
+        summary 'Checks a host against the allowlist and private ranges.'
+        description 'Checks the host against the allowlist and its address against private ranges, which only a host an administrator lists as internal may use. Pins the vetted address of a self-hosted server for the whole operation, and carries its large files through a gateway of the worker.'
+      }
+      conflictStageStore = adapter 'FilesystemConflictStageStore' {
+        summary 'Conflicting versions and undo snapshots.'
+      }
+      webhooks = adapter 'Provider webhook registrars' {
+        #credentials
+        summary 'Register, check and delete push webhooks.'
+        description 'Registers, checks and deletes push webhooks through each provider\'s REST API.'
+      }
+
+      workerLoop -> handlers 'dispatches to'
+      commandRunner -> gitProcess 'runs git through'
+      commandRunner -> egressGuard 'clears every remote with'
+      commandRunner -> conflictStageStore 'captures conflicts and undo points in'
+      webhooks -> egressGuard 'clears every API host with'
+      refreshScheduler -> webhooks 'keeps registrations current with'
+    }
+
+    // -------------------------------------------------------------- stores --
+
+    postgres = store 'PostgreSQL' {
+      technology 'PostgreSQL 18'
+      summary 'Users, projects, sessions and the git work queue.'
+      description 'Users, projects, the file tree, sessions, review comments, the audit log, and the git work queue.'
+    }
+
+    projectStorage = store 'Project storage' {
+      technology 'Filesystem'
+      summary 'Project files, which are also the git working tree, and Yjs state.'
+      description '''
+        The files of every project, which are also its git working tree, and
+        the saved Yjs state. Every app that touches it must mount the same
+        volume. At start collab checks that the API sees the files it writes;
+        nothing checks the git worker's mount.
+      '''
+    }
+
+    conflictStore = store 'Conflict store' {
+      technology 'Filesystem'
+      summary 'Conflicting versions and undo snapshots.'
+      description 'Conflicting versions and undo snapshots. Must sit beside the working trees, never inside one, or git would commit or delete it.'
+    }
+
+    extensionFolder = store 'PDF extension folder' {
+      technology 'Filesystem, read-only'
+      summary 'Converter extensions an administrator installed.'
+      description 'Converter extensions an administrator placed on the host. They run in members\' browsers with the trust of the app\'s own code.'
+    }
+
+    // --------------------------------------------- browser to the servers --
+
+    web.browser -[calls]-> web.server 'loads pages from'
+    web.server -[calls]-> api.authRoutes 'checks the session with'
+    web.server -[calls]-> api.projectRoutes 'loads the project and its members from'
+    web.server -[calls]-> api.adminRoutes 'loads settings, reports refused access to'
+
+    web.browser.sessions -[streams]-> collab.wsServer 'syncs documents with'
+    web.browser.presence -[streams]-> collab.wsServer 'shares open files through'
+    web.browser.eventsWorker -[streams]-> api.eventStream 'subscribes to'
+
+    web.browser.account -[calls]-> api.authRoutes 'signs in and edits the profile with'
+    web.browser.account -[calls]-> api.adminRoutes 'administers through'
+    web.browser.account -[calls]-> api.projectRoutes 'manages projects and members with'
+    web.browser.editor -[calls]-> api.projectRoutes 'opens and saves files with'
+    web.browser.editor -[calls]-> api.grammarRoutes 'reads the dictionary from'
+    web.browser.symbolIndex -[calls]-> api.projectRoutes 'reads included files from'
+    web.browser.pdf -[calls]-> api.projectRoutes 'reads assets and extensions from'
+    web.browser.fileTree -[calls]-> api.projectRoutes 'changes the tree with'
+    web.browser.review -[calls]-> api.reviewRoutes 'reads and writes comments with'
+    web.browser.gitUi -[calls]-> api.gitRoutes 'runs git through'
+
+    web.browser.renderWorker -> asciidocollab.asciidocCore.assembly 'assembles includes with'
+    web.browser.symbolIndex -> asciidocollab.asciidocCore.extraction 'finds references with'
+    web.browser.pdfWorker -> asciidocollab.asciidocCore.assembly 'assembles includes with'
+    web.browser.pdfWorker -> asciidocollab.asciidocPdf.pipeline 'prepares the document with'
+    web.browser.pdfWorker -> asciidocollab.asciidocPdf.extensions 'mounts extensions with'
+    web.browser.pdfWorker -> asciidocollab.asciidocPdf.vfs 'loads the project with'
+    web.browser.pdfWorker -> asciidocollab.asciidocPdf.convert 'converts with'
+    web.browser.pdfWorker -[implements]-> asciidocollab.asciidocPdf.enginePorts 'implements'
+
+    // ------------------------------------------------ servers to each other --
+
+    collab.authHook -[calls]-> api.internalServer 'asks who may join a room'
+    collab.changeNotifier -[calls]-> api.internalServer 'reports changed documents to'
+    gitWorker.handlers -[calls]-> api.internalServer 'has expiring access tokens renewed by'
+    gitWorker.rpcServer -[calls]-> api.internalServer 'has expiring access tokens renewed by'
+    api.projectRoutes -[calls]-> collab.editServer 'reads and edits live documents through'
+    api.gitRoutes -[calls]-> gitWorker.rpcServer 'runs short operations on'
+    gitWorker.rpcServer -[calls]-> collab.editServer 'reads live text and merges changes into it through'
+    gitWorker.handlers -[calls]-> collab.editServer 'reads live text and merges changes into it through'
+
+    // --------------------------------------------------- the domain, inward --
+
+    api.guards -> asciidocollab.domain.userRepos 'looks the user up in'
+    api.authRoutes -> asciidocollab.domain.ucAuth
+    api.authRoutes -> asciidocollab.domain.ucSettings
+    api.adminRoutes -> asciidocollab.domain.ucAdmin
+    api.adminRoutes -> asciidocollab.domain.ucAuth
+    api.adminRoutes -> asciidocollab.domain.ucSettings
+    api.projectRoutes -> asciidocollab.domain.ucProject
+    api.projectRoutes -> asciidocollab.domain.ucMembers
+    api.projectRoutes -> asciidocollab.domain.ucAuth
+    api.projectRoutes -> asciidocollab.domain.ucFileTree
+    api.projectRoutes -> asciidocollab.domain.ucContent
+    api.projectRoutes -> asciidocollab.domain.ucSettings
+    api.projectRoutes -> asciidocollab.domain.gitMonitor 'announces file writes through'
+    api.reviewRoutes -> asciidocollab.domain.ucReview
+    api.grammarRoutes -> asciidocollab.domain.ucGrammar
+    api.gitRoutes -> asciidocollab.domain.ucGit
+    api.gitRoutes -> asciidocollab.domain.gitOperations 'queues operations in'
+    api.webhookRoute -> asciidocollab.domain.ucGit
+    api.internalServer -> asciidocollab.domain.ucContent
+    api.gitWatcher -> asciidocollab.domain.gitOperations 'reads operations from'
+    api.compositionRoot -> asciidocollab.infrastructure 'builds the adapters of'
+
+    collab.roomSessions -> asciidocollab.domain.ucProject 'opens and closes sessions with'
+    collab.persistence -> asciidocollab.domain.yjsStore 'loads and saves state through'
+    collab.persistence -> asciidocollab.domain.fileStore 'writes plain text through'
+    collab.persistence -> asciidocollab.domain.gitMonitor 'announces writes and asks whether git is at work'
+    collab.anchorHints -> asciidocollab.domain.reviewRepos 'updates'
+    collab.editServer -> asciidocollab.domain.regexEngine 'matches with'
+    collab.editServer -> asciidocollab.domain.yjsStore 'reads a closed document through'
+
+    gitWorker.rpcServer -> asciidocollab.domain.ucGit 'runs'
+    gitWorker.handlers -> asciidocollab.domain.ucGit 'runs'
+    gitWorker.webhooks -[implements]-> asciidocollab.domain.webhookRegistrar 'implements'
+    gitWorker.commandRunner -[implements]-> asciidocollab.domain.gitRunner 'implements'
+    gitWorker.conflictStageStore -[implements]-> asciidocollab.domain.conflictStages 'implements'
+    gitWorker.rpcServer -> asciidocollab.domain.gitMonitor 'waits for other writers through'
+    gitWorker.handlers -> asciidocollab.domain.gitMonitor 'waits for other writers through'
+    gitWorker.heartbeatRepo -[implements]-> asciidocollab.domain.gitOperations 'implements'
+    gitWorker.workerLoop -> asciidocollab.domain.gitOperations 'claims and settles operations in'
+    gitWorker.refreshScheduler -> asciidocollab.domain.gitOperations 'queues fetches in'
+
+    // -------------------------------------------------------------- stores --
+    //
+    // Apps reach a store through the adapters in `infrastructure`. These edges
+    // say which app does it, for the views that leave the packages out.
+
+    api -[calls]-> postgres 'reads and writes'
+    api -[calls]-> projectStorage 'reads and writes files in'
+    api -[calls]-> extensionFolder 'reads extensions from'
+    collab.roomSessions -[calls]-> postgres 'records open documents in'
+    collab.persistence -[calls]-> postgres 'finds a document\'s file in'
+    collab.anchorHints -[calls]-> postgres 'updates comment lines in'
+    collab.persistence -[calls]-> projectStorage 'reads and writes text and Yjs state in'
+    gitWorker.workerLoop -[calls]-> postgres 'claims operations from'
+    gitWorker.refreshScheduler -[calls]-> postgres 'queues fetches in'
+    gitWorker.rpcServer -[calls]-> postgres 'reads and updates credentials, operations and the file tree in'
+    gitWorker.rpcServer -[calls]-> projectStorage 'writes changed files to'
+    gitWorker.handlers -[calls]-> postgres 'reads credentials and updates the file tree in'
+    gitWorker.handlers -[calls]-> projectStorage 'writes changed files to'
+    gitWorker.gitProcess -[calls]-> projectStorage 'runs in the working trees of'
+    gitWorker.conflictStageStore -[calls]-> conflictStore 'reads and writes'
+  }
+
+  // --------------------------------------------------- the outside world --
+
+  author -[calls]-> asciidocollab.web.browser 'writes, reviews and publishes in'
+  admin -[calls]-> asciidocollab.web.browser.account 'administers in'
+
+  asciidocollab.api -[calls]-> smtp 'sends mail through'
+  asciidocollab.api -[calls]-> hibp 'checks new passwords with'
+  asciidocollab.api.gitRoutes -[calls]-> gitHost 'exchanges OAuth codes with'
+  asciidocollab.api.internalServer -[calls]-> gitHost 'renews access tokens with'
+  asciidocollab.gitWorker.gitProcess -[calls]-> gitHost 'fetches from and pushes to'
+  asciidocollab.gitWorker.webhooks -[calls]-> gitHost 'manages webhooks on'
+  asciidocollab.gitWorker.commandRunner -[calls]-> gitHost 'asks whether a repository exists'
+  gitHost -[calls]-> asciidocollab.api.webhookRoute 'reports pushes to'
+}

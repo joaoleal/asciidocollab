@@ -97,6 +97,20 @@ describe('PrismaFileNodeRepository', () => {
     expect(found).toBeNull();
   });
 
+  it('deletes exactly the named nodes at once, parents and children alike', async () => {
+    const { project } = await setupProject();
+    const folder = createTestFileNode(project.id, { type: FileNodeType.create('folder'), name: 'gone', path: createPath('/gone') });
+    const child = createTestFileNode(project.id, { parentId: folder.id, name: 'a.adoc', path: createPath('/gone/a.adoc') });
+    const other = createTestFileNode(project.id, { type: FileNodeType.create('folder'), name: 'kept', path: createPath('/kept') });
+    for (const node of [folder, child, other]) await repo.save(node);
+
+    await repo.deleteMany([child.id, folder.id, FileNodeId.create('00000000-0000-4000-8000-000000000002')]);
+    await repo.deleteMany([]);
+
+    const left = await repo.findByProjectId(project.id);
+    expect(left.map((node) => node.id.value)).toEqual([other.id.value]);
+  });
+
   it('should handle delete of non-existent node', async () => {
     const id = FileNodeId.create('00000000-0000-4000-8000-000000000002');
     await expect(repo.delete(id)).resolves.not.toThrow();

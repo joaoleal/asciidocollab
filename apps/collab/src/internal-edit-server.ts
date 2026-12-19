@@ -9,10 +9,15 @@ import {
   applyEditsToDocument,
   applyStructuredReplacementToDocument,
   readDocumentContent,
+  replaceDocumentContent,
   type ApplyEditsRequest,
+  type ApplyFullContentRequest,
+  type FileTexts,
+  type HeldWritebacks,
   type ReadContentRequest,
   type StructuredApplyRequest,
 } from './apply-edits.js';
+import { flushProjectWritebacks, type FlushWritebacksRequest } from './flush-writebacks.js';
 
 /** Path of the internal endpoint the API calls to rewrite references in live documents. */
 export const APPLY_EDITS_PATH = '/internal/collab/apply-edits';
@@ -20,14 +25,26 @@ export const APPLY_EDITS_PATH = '/internal/collab/apply-edits';
 /** Path of the internal endpoint the API calls for a selection-/regex-aware replace in live documents. */
 export const APPLY_STRUCTURED_REPLACEMENT_PATH = '/internal/collab/apply-structured-replacement';
 
+/** Path of the internal endpoint the API calls to replace a live document's entire content. */
+export const APPLY_FULL_CONTENT_PATH = '/internal/collab/apply-full-content';
+
 /** Path of the internal endpoint the API calls to read live document content. */
 export const READ_CONTENT_PATH = '/internal/collab/read-content';
+
+/**
+ * Path of the internal endpoint a git status reader calls so the project's pending collaborative
+ * write-backs reach the working tree before it is read.
+ */
+export const FLUSH_WRITEBACKS_PATH = '/internal/collab/flush-writebacks';
 
 /** Header carrying the optional shared secret. */
 const SECRET_HEADER = 'x-collab-internal-secret';
 
 /** Hard cap on the request body, large enough for a project's worth of reference rewrites. */
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
+
+/** The cap where a document travels together with its earlier version: twice as much, for the same document. */
+const MAX_FULL_CONTENT_BODY_BYTES = 2 * MAX_BODY_BYTES;
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -142,13 +159,57 @@ export function parseReadContentBody(raw: string): ReadContentRequest | null {
   return { projectId, yjsStateId };
 }
 
-function readBody(request: IncomingMessage): Promise<string> {
+/**
+ * Validates and normalises an apply-full-content request body. Returns null on any malformed
+ * input — including non-UUID ids and a missing/non-string `content`. An empty string IS a valid
+ * `content` (it legitimately clears the document), so it is not treated as missing.
+ *
+ * @param raw - The raw JSON request body.
+ * @returns The parsed request, or null if invalid.
+ */
+export function parseApplyFullContentBody(raw: string): ApplyFullContentRequest | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(json)) return null;
+  const { projectId, yjsStateId, content, base } = json;
+  if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
+  if (typeof yjsStateId !== 'string' || !UUID_REGEX.test(yjsStateId)) return null;
+  if (typeof content !== 'string') return null;
+  if (base !== undefined && typeof base !== 'string') return null;
+  return { projectId, yjsStateId, content, ...(base === undefined ? {} : { base }) };
+}
+
+/**
+ * Validates a flush-writebacks request body. Returns null on malformed input — including a non-UUID
+ * project id, which would otherwise widen the room-name prefix the flush matches on.
+ *
+ * @param raw - The raw JSON request body.
+ * @returns The parsed request, or null if invalid.
+ */
+export function parseFlushWritebacksBody(raw: string): FlushWritebacksRequest | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(json)) return null;
+  const { projectId, forRunningGitAction } = json;
+  if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
+  return { projectId, ...(forRunningGitAction === true ? { forRunningGitAction } : {}) };
+}
+
+function readBody(request: IncomingMessage, maxBytes: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     request.on('data', (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > maxBytes) {
         // Stop buffering (memory cap) and reject, but do NOT destroy the socket here: the handler
         // still needs to write a clean 413 on the shared response. Pausing the unread request lets
         // Node close the connection after that response (the body is never fully consumed).
@@ -181,12 +242,25 @@ export interface ApplyEditsHandlerDeps {
    */
   applyStructuredReplacement: (request: StructuredApplyRequest) => Promise<number>;
   /**
+   * Replaces the entire content of the live document identified by the request via a minimal diff.
+   *
+   * @param request - The validated apply-full-content request.
+   */
+  applyFullContent: (request: ApplyFullContentRequest) => Promise<void>;
+  /**
    * Reads the live text of the document identified by the request.
    *
    * @param request - The validated read-content request.
    * @returns The current document text, or null when no live source exists (caller uses the file store).
    */
   readContent: (request: ReadContentRequest) => Promise<string | null>;
+  /**
+   * Runs the project's pending collaborative write-backs now, so the working tree holds live text.
+   *
+   * @param request - The validated flush-writebacks request.
+   * @returns How many document rooms had store work that was run or awaited.
+   */
+  flushWritebacks: (request: FlushWritebacksRequest) => Promise<number>;
   /** Optional shared secret; when set, requests without a matching header are rejected (401). */
   secret?: string;
   /** Logger for failures. */
@@ -194,7 +268,8 @@ export interface ApplyEditsHandlerDeps {
 }
 
 /**
- * Builds the node HTTP request handler for the internal apply-edits and read-content endpoints.
+ * Builds the node HTTP request handler for the internal apply, read-content and flush-writebacks
+ * endpoints.
  * Separated from the server so it can be unit-tested with injected functions.
  *
  * @param deps - The apply/read functions, optional secret, and logger.
@@ -207,7 +282,11 @@ export function createApplyEditsRequestHandler(
     const path = (request.url ?? '').split('?')[0];
     if (
       request.method !== 'POST' ||
-      (path !== APPLY_EDITS_PATH && path !== APPLY_STRUCTURED_REPLACEMENT_PATH && path !== READ_CONTENT_PATH)
+      (path !== APPLY_EDITS_PATH &&
+        path !== APPLY_STRUCTURED_REPLACEMENT_PATH &&
+        path !== APPLY_FULL_CONTENT_PATH &&
+        path !== READ_CONTENT_PATH &&
+        path !== FLUSH_WRITEBACKS_PATH)
     ) {
       request.resume(); // drain any body so the keep-alive connection stays healthy
       response.writeHead(404).end();
@@ -221,7 +300,7 @@ export function createApplyEditsRequestHandler(
 
     let raw: string;
     try {
-      raw = await readBody(request);
+      raw = await readBody(request, path === APPLY_FULL_CONTENT_PATH ? MAX_FULL_CONTENT_BODY_BYTES : MAX_BODY_BYTES);
     } catch {
       // Body exceeded the cap (or a read error). The socket is still open (readBody no longer
       // destroys it), so guard against a double-write and respond 413. `connection: close` makes
@@ -243,6 +322,38 @@ export function createApplyEditsRequestHandler(
       } catch (error) {
         deps.logger.error({ err: error }, 'read-content failed');
         response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'read-content failed' }));
+      }
+      return;
+    }
+
+    if (path === FLUSH_WRITEBACKS_PATH) {
+      const parsed = parseFlushWritebacksBody(raw);
+      if (!parsed) {
+        response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Invalid body' }));
+        return;
+      }
+      try {
+        const flushed = await deps.flushWritebacks(parsed);
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ flushed }));
+      } catch (error) {
+        deps.logger.error({ err: error }, 'flush-writebacks failed');
+        response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'flush-writebacks failed' }));
+      }
+      return;
+    }
+
+    if (path === APPLY_FULL_CONTENT_PATH) {
+      const parsed = parseApplyFullContentBody(raw);
+      if (!parsed) {
+        response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Invalid body' }));
+        return;
+      }
+      try {
+        await deps.applyFullContent(parsed);
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }));
+      } catch (error) {
+        deps.logger.error({ err: error }, 'apply-full-content failed');
+        response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'apply-full-content failed' }));
       }
       return;
     }
@@ -281,10 +392,17 @@ export function createApplyEditsRequestHandler(
 
 /** Inputs needed to start the loopback edit endpoint. */
 export interface InternalEditServerOptions {
-  /** The Hocuspocus instance that owns the live documents (apply uses direct connections; read uses the documents map). */
-  hocuspocus: Pick<Hocuspocus, 'openDirectConnection' | 'documents'>;
+  /**
+   * The Hocuspocus instance that owns the live documents (apply uses direct connections; read uses
+   * the documents map; flush uses the documents map and the store debouncer).
+   */
+  hocuspocus: Pick<Hocuspocus, 'openDirectConnection' | 'documents' | 'debouncer'>;
   /** Store used by the read endpoint to decode a dormant room's persisted Yjs state without loading it. */
   yjsStateStore: YjsStateStore;
+  /** The file writes that wait while git is at work, which a landing and git's own flush make at once. */
+  heldWritebacks?: HeldWritebacks;
+  /** Gives the text the read endpoint answers with the line endings of its file. */
+  fileTexts: FileTexts;
   /** Linear-time (RE2) engine used by the structured-apply endpoint to re-match a regex query. */
   regexEngine: RegexEngine;
   /** Interface to bind to — defaults to loopback for safety. */
@@ -312,7 +430,9 @@ export function startInternalEditServer(options: InternalEditServerOptions): Pro
     applyEdits: (request) => applyEditsToDocument(options.hocuspocus, request),
     applyStructuredReplacement: (request) =>
       applyStructuredReplacementToDocument(options.hocuspocus, options.regexEngine, request),
-    readContent: (request) => readDocumentContent(options.hocuspocus, options.yjsStateStore, request),
+    applyFullContent: (request) => replaceDocumentContent(options.hocuspocus, request, options.heldWritebacks),
+    readContent: (request) => readDocumentContent(options.hocuspocus, options.yjsStateStore, request, options.fileTexts),
+    flushWritebacks: (request) => flushProjectWritebacks(options.hocuspocus, request, options.heldWritebacks),
     ...(options.secret ? { secret: options.secret } : {}),
     logger: options.logger,
   });

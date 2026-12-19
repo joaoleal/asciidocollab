@@ -49,6 +49,17 @@
   background: hsl(var(--destructive) / 0.06);
 }
 
+/* A rename that did not go through: the reason wraps onto a line of its own, so all of it can be read. */
+.asciidoc-editor .cm-ad-rename-suggestion[data-failed='true'] {
+  flex-wrap: wrap;
+  border-color: hsl(var(--destructive) / 0.55);
+}
+.asciidoc-editor .cm-ad-rename-suggestion-failure {
+  flex: 1 0 100%;
+  white-space: normal;
+  color: hsl(var(--destructive));
+}
+
 /* Message: a single, never-wrapping line — long identifiers clip (with a title tooltip) rather than
  * pushing the buttons onto a second row, so the offer stays one line even in a narrow editor pane. */
 .asciidoc-editor .cm-ad-rename-suggestion-msg {

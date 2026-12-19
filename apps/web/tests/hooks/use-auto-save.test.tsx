@@ -372,11 +372,14 @@ test('when navigator.onLine is false, saveState transitions to "unsaved" (not st
 // ── Test 8: online event flushes localStorage draft via PUT ───────────────────
 
 test('firing the "online" window event while a draft exists triggers a PUT and clears the draft', async () => {
-  localStorageStore[OFFLINE_QUEUE_KEY_PREFIX + 'file-1'] = 'draft content';
+  isOnline = false;
   mockFetch.mockResolvedValue({ ok: true, status: 204, headers: { get: () => '"etag-v1"' } });
 
-  renderHook(() => useAutoSave(defaultOptions));
+  const { result } = renderHook(() => useAutoSave(defaultOptions));
+  act(() => result.current.save('draft content'));
+  expect(localStorageStore[OFFLINE_QUEUE_KEY_PREFIX + 'file-1']).toBe('draft content');
 
+  isOnline = true;
   await act(async () => {
     fireWindowEvent('online');
     await Promise.resolve();
@@ -387,6 +390,43 @@ test('firing the "online" window event while a draft exists triggers a PUT and c
     expect.objectContaining({ method: 'PUT', body: 'draft content' }),
   );
   expect(mockLocalStorage.removeItem).toHaveBeenCalledWith(OFFLINE_QUEUE_KEY_PREFIX + 'file-1');
+});
+
+test('coming back online never sends a draft left by an earlier visit: the author has yet to accept it', async () => {
+  localStorageStore[OFFLINE_QUEUE_KEY_PREFIX + 'file-1'] = 'old draft';
+  const { result } = renderHook(() => useAutoSave(defaultOptions));
+
+  await act(async () => {
+    fireWindowEvent('online');
+    await Promise.resolve();
+  });
+  expect(mockFetch).not.toHaveBeenCalled();
+  expect(localStorageStore[OFFLINE_QUEUE_KEY_PREFIX + 'file-1']).toBe('old draft');
+
+  // What is typed in this visit is newer than that draft, so it is what goes out.
+  act(() => result.current.save('newer text'));
+  await act(async () => {
+    fireWindowEvent('online');
+    await Promise.resolve();
+  });
+  const bodies = mockFetch.mock.calls.map(([, options]) => options.body);
+  expect(bodies).toEqual(['newer text']);
+});
+
+test('text typed while a save is under way is still sent when the editor closes', async () => {
+  let finishPut!: (value: unknown) => void;
+  mockFetch.mockImplementationOnce(() => new Promise((resolve) => { finishPut = resolve; }));
+  const { result, unmount } = renderHook(() => useAutoSave(defaultOptions));
+  act(() => result.current.save('first'));
+  act(() => { jest.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS); });
+  act(() => result.current.save('second'));
+
+  finishPut({ ok: true, status: 204, headers: { get: () => '"etag-v1"' } });
+  await act(async () => { await Promise.resolve(); });
+  unmount();
+
+  const bodies = mockFetch.mock.calls.map(([, options]) => options.body);
+  expect(bodies).toEqual(['first', 'second']);
 });
 
 // ── Test 9: beforeunload with unsaved content dispatches keepalive fetch ──────
@@ -1433,4 +1473,67 @@ test('changing fileNodeId cancels a pending debounce so no stale PUT fires for t
   );
   // With L190 mutation (false): debounce NOT cancelled → stale PUT fires → length=1 → fails
   expect(putCalls).toHaveLength(0);
+});
+
+async function saveAndWait(save: (content: string) => void, content: string) {
+  act(() => save(content));
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS);
+  });
+}
+
+describe('a save refused because git is changing the files', () => {
+  const refusal = {
+    ok: false,
+    status: 409,
+    headers: { get: () => null },
+    json: async () => ({ error: { code: 'git_operation_in_progress', message: 'Git is changing the files' } }),
+  };
+  const draftKey = `${OFFLINE_QUEUE_KEY_PREFIX}file-1`;
+
+  test('is shown as held, keeps the text as a draft, and is saved once git is done', async () => {
+    mockFetch.mockResolvedValueOnce(refusal);
+    const { result } = renderHook(() => useAutoSave(defaultOptions));
+
+    await saveAndWait(result.current.save, '= typed during a pull');
+
+    expect(result.current.saveState).toBe('held');
+    expect(localStorageStore[draftKey]).toBe('= typed during a pull');
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5000);
+    });
+
+    expect(result.current.saveState).toBe('saved');
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({ method: 'PUT', body: '= typed during a pull' }),
+    );
+    expect(localStorageStore[draftKey]).toBeUndefined();
+  });
+
+  test.each([
+    ['refuses it', () => mockFetch.mockResolvedValue(refusal)],
+    ['can not be reached', () => mockFetch.mockRejectedValue(new TypeError('Failed to fetch'))],
+  ])('keeps text typed just before leaving the file as a draft when the server %s', async (_how, arrange) => {
+    arrange();
+    const { result, unmount } = renderHook(() => useAutoSave(defaultOptions));
+    act(() => result.current.save('= typed and left'));
+
+    unmount();
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(localStorageStore[draftKey]).toBe('= typed and left');
+  });
+
+  test('brings the draft up to date when the page is closed', async () => {
+    mockFetch.mockResolvedValue(refusal);
+    const { result } = renderHook(() => useAutoSave(defaultOptions));
+    await saveAndWait(result.current.save, '= first');
+    act(() => result.current.save('= first and second'));
+
+    act(() => fireWindowEvent('beforeunload'));
+
+    expect(localStorageStore[draftKey]).toBe('= first and second');
+  });
 });

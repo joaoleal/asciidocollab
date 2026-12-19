@@ -183,3 +183,83 @@ export function resolveAttributeScope(arguments_: ProjectScopeArguments): Resolv
   const values = stripReservedAttributes(content === null ? new Map(seed) : applyOwnAttributes(content, seed));
   return { fileId, values, origin };
 }
+
+/**
+ * The attribute scope in effect at each of several positions in one file, in a single document-order
+ * pass. A position sees the `seed` (what the file inherits) plus every definition that starts before
+ * it, so an `:imagesdir:` changed halfway through a file applies only to the macros below the change,
+ * as Asciidoctor applies it.
+ *
+ * @param content - The file's full text.
+ * @param positions - Character offsets into `content`, in any order.
+ * @param seed - Attributes in effect before the file's first line (lowercase name → value).
+ * @returns One attribute map per position, in the order of `positions`.
+ */
+export function resolveAttributeScopesAt(
+  content: string,
+  positions: readonly number[],
+  seed: ReadonlyMap<string, string> = new Map(),
+): Array<ReadonlyMap<string, string>> {
+  const attributes = new Map<string, string>();
+  for (const [name, value] of seed) attributes.set(name.toLowerCase(), value);
+  const events = documentOrderEvents(content).filter(
+    (event): event is Extract<DocumentOrderEvent, { kind: 'attribute' | 'inline-set' }> =>
+      event.kind === 'attribute' || event.kind === 'inline-set',
+  );
+  const order = positions.map((position, index) => ({ position, index })).toSorted((a, b) => a.position - b.position);
+  const scopes: Array<ReadonlyMap<string, string>> = Array.from({ length: positions.length }, () => new Map());
+  let nextEvent = 0;
+  for (const { position, index } of order) {
+    while (nextEvent < events.length && events[nextEvent].pos < position) {
+      applyAttributeEvent(events[nextEvent], attributes);
+      nextEvent += 1;
+    }
+    scopes[index] = stripReservedAttributes(attributes);
+  }
+  return scopes;
+}
+
+/** What a document starts from before its own first line, for {@link resolveRenderedAttributeScopesAt}. */
+export interface DocumentStartAttributes {
+  /**
+   * The project's render options as attribute values (lowercase name → value, without the `@`
+   * soft-default marker): the defaults every document line and every includer replaces.
+   */
+  readonly projectDefaults?: ReadonlyMap<string, string>;
+  /**
+   * What the files that include this one set above the include point (lowercase name → value), as
+   * `buildIncludeGraphWithInheritance` reports it for the include point the walk reaches first.
+   */
+  readonly inherited?: ReadonlyMap<string, string>;
+  /**
+   * The names the includers unset above the include point (lowercase), as
+   * `buildIncludeGraphWithInheritance` reports them: a project default of that name no longer applies,
+   * as Asciidoctor lets a document unset an option that ends in the soft-default `@`.
+   */
+  readonly inheritedUnsets?: ReadonlySet<string>;
+}
+
+/**
+ * The attributes Asciidoctor renders each position of a file with: the project's render options, then
+ * what the main file and the includers set above the include point, then the file's own lines above
+ * the position. This is the one composition every reader of an `image::` target uses (the editor's
+ * navigation, completion and drop, the PDF asset scan, the server's rename rewrite), so they resolve
+ * the target against the same `imagesdir` the preview renders it with.
+ *
+ * @param content - The file's full text.
+ * @param positions - Character offsets into `content`, in any order.
+ * @param start - The project defaults and the inherited attributes the file starts from.
+ * @returns One attribute map per position, in the order of `positions`.
+ */
+export function resolveRenderedAttributeScopesAt(
+  content: string,
+  positions: readonly number[],
+  start: DocumentStartAttributes,
+): Array<ReadonlyMap<string, string>> {
+  const seed = new Map<string, string>();
+  for (const [name, value] of start.projectDefaults ?? []) {
+    if (!start.inheritedUnsets?.has(name.toLowerCase())) seed.set(name.toLowerCase(), value);
+  }
+  for (const [name, value] of start.inherited ?? []) seed.set(name.toLowerCase(), value);
+  return resolveAttributeScopesAt(content, positions, seed);
+}

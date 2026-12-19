@@ -1,0 +1,234 @@
+// The vocabulary the model is written in.
+//
+// Element kinds mirror the words this codebase already uses for itself:
+// AGENTS.md speaks of apps, packages, ports, adapters and use cases, so the
+// model does too.
+
+// `opacity` applies to an element drawn as a boundary around others. Without it
+// the boundary is as strong as what it holds, and the edges inside disappear.
+
+specification {
+
+  // One per layer, outermost first. The hues are the ones Clean Architecture's
+  // own diagram uses. Every view uses the same ones.
+  color delivery #0369A1
+  color translation #15803D
+  color contracts #4338CA
+  color rules #BE3A4F
+  color entity #A16207
+  color tooling #6D28D9
+
+  // Lines in the `layers` view, by the workspace they leave. Mid-tones, so that
+  // they read on a light page and on a dark one.
+  color fromWeb #0284C7
+  color fromApi #EA580C
+  color fromCollab #9333EA
+  color fromGitWorker #DB2777
+  color fromInfrastructure #16A34A
+  color fromPdf #0D9488
+  color fromShared #6366F1
+  color fromDomain #DC2626
+  color fromTesting #94A3B8
+
+  // Dark enough for small white text, which LikeC4's own greys are not.
+  color quiet #475569
+
+  // Where state lives.
+  color state #0F766E
+
+  element actor {
+    notation 'Person'
+    style {
+      shape person
+      color secondary
+    }
+  }
+
+  element system {
+    notation 'System'
+    style {
+      color muted
+      opacity 8%
+    }
+  }
+
+  // A workspace under `apps/`: something that runs.
+  element app {
+    notation 'App (apps/*)'
+    style {
+      color delivery
+      opacity 12%
+    }
+  }
+
+  // One of the two places `apps/web` runs: the Next.js server, or the browser.
+  element runtime {
+    notation 'Part of an app that runs on its own'
+    style {
+      color delivery
+      opacity 12%
+    }
+  }
+
+  // A workspace under `packages/`: a library, never a process.
+  element package {
+    notation 'Package (packages/*)'
+    style {
+      color translation
+      opacity 12%
+    }
+  }
+
+  // Where state lives.
+  element store {
+    notation 'Where state lives'
+    style {
+      shape cylinder
+      color state
+    }
+  }
+
+  // An interface the domain owns and an adapter implements. Where one element
+  // stands for several interfaces, its description names them.
+  element port {
+    notation 'Port: an interface the domain owns'
+    style {
+      color rules
+    }
+  }
+
+  // An implementation of a port.
+  element adapter {
+    notation 'Adapter: implements a port'
+    style {
+      shape component
+      color translation
+    }
+  }
+
+  // A directory under `packages/domain/src/use-cases/`.
+  element usecases {
+    notation 'Use cases'
+    style {
+      color rules
+    }
+  }
+
+  // Code inside an app or package that is none of the above.
+  element module {
+    notation 'Module'
+    style {
+      color quiet
+    }
+  }
+
+  // A Web Worker or SharedWorker: its own thread in the browser.
+  element worker {
+    notation 'Browser worker thread'
+    style {
+      shape browser
+      color quiet
+    }
+  }
+
+  // A service somebody else runs.
+  element external {
+    notation 'Outside this repository'
+    style {
+      color gray
+    }
+  }
+
+  // The rings, innermost first. Every app and package carries exactly one.
+  tag ring-core
+  tag ring-domain
+  tag ring-contracts
+  tag ring-adapters
+  tag ring-delivery
+  tag ring-tooling
+
+  // Not a layer in `onion.config.json`, so `architecture-guard.mjs` does not
+  // check what it imports.
+  tag unguarded
+
+  // Decides who may do something. Removing it opens a hole.
+  tag trust-boundary
+
+  // Holds a git credential in the clear, or hands one over.
+  tag credentials
+
+  // Not in `docker-compose.prod.yml`; whoever deploys the stack may add it.
+  tag operator-supplied
+
+  relationship implements {
+    color green
+    line dashed
+  }
+
+  // A workspace dependency declared in `dependencies`.
+  relationship depends {
+    color muted
+    line solid
+  }
+
+  // A workspace dependency declared only in `devDependencies`.
+  relationship devdepends {
+    color amber
+    line dashed
+  }
+
+  // A call between processes, or from a process to something outside it.
+  relationship calls {
+    color gray
+    line solid
+  }
+
+  // A connection that stays open and carries events.
+  relationship streams {
+    color delivery
+    line solid
+  }
+
+  deploymentNode device {
+    notation 'Device'
+    style {
+      color secondary
+      opacity 12%
+    }
+  }
+  deploymentNode host {
+    notation 'Docker host'
+    style {
+      color muted
+      opacity 8%
+    }
+  }
+  deploymentNode network {
+    notation 'Docker network membership'
+    style {
+      color delivery
+      opacity 8%
+    }
+  }
+  deploymentNode container {
+    notation 'Container'
+    style {
+      color gray
+      opacity 12%
+    }
+  }
+  deploymentNode volume {
+    notation 'Volume or bind mount'
+    style {
+      color state
+      opacity 12%
+    }
+  }
+  deploymentNode outside {
+    notation 'Outside the deployment'
+    style {
+      color gray
+      opacity 8%
+    }
+  }
+}

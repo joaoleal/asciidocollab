@@ -1,0 +1,1290 @@
+{
+  "_type": "element",
+  "tags": null,
+  "links": null,
+  "_stage": "layouted",
+  "sourcePath": "views.c4",
+  "description": {
+    "md": "The domain owns every port and depends on no adapter. One adapter stands\nfor the classes that only store and find. The git operations have a second\nadapter in the git worker."
+  },
+  "title": "Level 3 — The ports infrastructure implements: database",
+  "id": "portsDatabase",
+  "routing": "ortho",
+  "autoLayout": {
+    "direction": "LR",
+    "nodeSep": 24,
+    "rankSep": 220
+  },
+  "notation": {
+    "nodes": [
+      {
+        "title": "Adapter: implements a port",
+        "shape": "component",
+        "color": "translation",
+        "kinds": [
+          "adapter"
+        ]
+      },
+      {
+        "title": "Package (packages/*)",
+        "shape": "rectangle",
+        "color": "translation",
+        "kinds": [
+          "package"
+        ]
+      },
+      {
+        "title": "Package (packages/*)",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "package"
+        ]
+      },
+      {
+        "title": "Port: an interface the domain owns",
+        "shape": "rectangle",
+        "color": "rules",
+        "kinds": [
+          "port"
+        ]
+      }
+    ]
+  },
+  "hash": "rZ2-7TTDNeL6aC8DOi4idjQ_l6Z-eu85xQ5fkPYmaMo",
+  "bounds": {
+    "x": -200,
+    "y": -140,
+    "width": 1480,
+    "height": 1698
+  },
+  "nodes": [
+    {
+      "id": "asciidocollab.infrastructure",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.infrastructure.prismaRepos",
+        "asciidocollab.infrastructure.prismaGitOperations",
+        "asciidocollab.infrastructure.prismaGitCredentials",
+        "asciidocollab.infrastructure.prismaGitMonitor"
+      ],
+      "inEdges": [],
+      "outEdges": [
+        "12oht2k",
+        "18qi6hl",
+        "15uyoko",
+        "1gmxqiq",
+        "l0vmye",
+        "1fpnrfn",
+        "iis1su",
+        "1czph1f",
+        "o4nl21",
+        "dgc5o9",
+        "1nnui0p"
+      ],
+      "title": "infrastructure",
+      "modelRef": "asciidocollab.infrastructure",
+      "shape": "rectangle",
+      "color": "translation",
+      "style": {
+        "opacity": 12,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Implements the domain ports."
+      },
+      "tags": [
+        "ring-adapters"
+      ],
+      "notation": "Package (packages/*)",
+      "technology": "Prisma, argon2, RE2, Nodemailer",
+      "kind": "package",
+      "depth": 1,
+      "x": -190,
+      "y": -130,
+      "width": 400,
+      "height": 1280,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 105,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.prismaRepos",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "12oht2k",
+        "18qi6hl",
+        "15uyoko",
+        "1gmxqiq",
+        "l0vmye",
+        "1fpnrfn",
+        "iis1su",
+        "1czph1f"
+      ],
+      "title": "Prisma repositories",
+      "modelRef": "asciidocollab.infrastructure.prismaRepos",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "One class per repository port."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": -160,
+      "y": 940,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 84,
+        "y": 69,
+        "width": 161,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.prismaGitOperations",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "o4nl21"
+      ],
+      "title": "PrismaGitOperationRepository",
+      "modelRef": "asciidocollab.infrastructure.prismaGitOperations",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "One active operation per project, held by an index."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": -160,
+      "y": 380,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 47,
+        "y": 62,
+        "width": 237,
+        "height": 54
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.prismaGitCredentials",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "dgc5o9"
+      ],
+      "title": "PrismaGitCredentialStore",
+      "modelRef": "asciidocollab.infrastructure.prismaGitCredentials",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Encrypts with a key of its own, never the session key."
+      },
+      "tags": [
+        "credentials"
+      ],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": -160,
+      "y": 140,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 34,
+        "y": 62,
+        "width": 262,
+        "height": 54
+      }
+    },
+    {
+      "id": "asciidocollab.infrastructure.prismaGitMonitor",
+      "parent": "asciidocollab.infrastructure",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "1nnui0p"
+      ],
+      "title": "PrismaGitContentChangeMonitor",
+      "modelRef": "asciidocollab.infrastructure.prismaGitMonitor",
+      "shape": "component",
+      "color": "translation",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Sees a running operation in the queue."
+      },
+      "tags": [],
+      "notation": "Adapter: implements a port",
+      "kind": "adapter",
+      "x": -160,
+      "y": -80,
+      "width": 330,
+      "height": 180,
+      "labelBBox": {
+        "x": 45,
+        "y": 69,
+        "width": 240,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.domain",
+      "parent": null,
+      "level": 0,
+      "children": [
+        "asciidocollab.domain.projectRepos",
+        "asciidocollab.domain.fileTreeRepos",
+        "asciidocollab.domain.userRepos",
+        "asciidocollab.domain.tokenRepos",
+        "asciidocollab.domain.adminRepos",
+        "asciidocollab.domain.reviewRepos",
+        "asciidocollab.domain.grammarRepos",
+        "asciidocollab.domain.gitRepos",
+        "asciidocollab.domain.gitOperations",
+        "asciidocollab.domain.gitCredentials",
+        "asciidocollab.domain.gitMonitor"
+      ],
+      "inEdges": [
+        "12oht2k",
+        "18qi6hl",
+        "15uyoko",
+        "1gmxqiq",
+        "l0vmye",
+        "1fpnrfn",
+        "iis1su",
+        "1czph1f",
+        "o4nl21",
+        "dgc5o9",
+        "1nnui0p"
+      ],
+      "outEdges": [],
+      "title": "domain",
+      "modelRef": "asciidocollab.domain",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 12,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Entities, ports and use cases. Names no technology."
+      },
+      "tags": [
+        "ring-domain"
+      ],
+      "notation": "Package (packages/*)",
+      "technology": "TypeScript, no external dependencies",
+      "kind": "package",
+      "depth": 1,
+      "x": 350,
+      "y": -130,
+      "width": 920,
+      "height": 1640,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 49,
+        "height": 15
+      }
+    },
+    {
+      "id": "asciidocollab.domain.projectRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "12oht2k"
+      ],
+      "outEdges": [],
+      "title": "Project repositories",
+      "modelRef": "asciidocollab.domain.projectRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Projects, members, sessions, render configuration."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 380,
+      "y": 600,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 23,
+        "y": 69,
+        "width": 274,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.domain.fileTreeRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "18qi6hl"
+      ],
+      "outEdges": [],
+      "title": "File tree repositories",
+      "modelRef": "asciidocollab.domain.fileTreeRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "File nodes, documents, assets."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 380,
+      "y": 840,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 75,
+        "y": 69,
+        "width": 169,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.domain.userRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "15uyoko"
+      ],
+      "outEdges": [],
+      "title": "User repositories",
+      "modelRef": "asciidocollab.domain.userRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Users, sessions, invitations, preferences."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 380,
+      "y": 1060,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 49,
+        "y": 69,
+        "width": 222,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.domain.tokenRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1gmxqiq"
+      ],
+      "outEdges": [],
+      "title": "Token repositories",
+      "modelRef": "asciidocollab.domain.tokenRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Password reset, email change, verification."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 380,
+      "y": 1300,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 44,
+        "y": 69,
+        "width": 232,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.domain.adminRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "l0vmye"
+      ],
+      "outEdges": [],
+      "title": "Admin repositories",
+      "modelRef": "asciidocollab.domain.adminRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Audit log, sign-in attempts, system settings."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 920,
+      "y": 600,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 43,
+        "y": 69,
+        "width": 235,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.domain.reviewRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1fpnrfn"
+      ],
+      "outEdges": [],
+      "title": "Review repositories",
+      "modelRef": "asciidocollab.domain.reviewRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Comments and reactions."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 920,
+      "y": 840,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 88,
+        "y": 69,
+        "width": 144,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.domain.grammarRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "iis1su"
+      ],
+      "outEdges": [],
+      "title": "Grammar repositories",
+      "modelRef": "asciidocollab.domain.grammarRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Dictionaries and ignored suggestions."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 920,
+      "y": 1060,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 58,
+        "y": 69,
+        "width": 204,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.domain.gitRepos",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1czph1f"
+      ],
+      "outEdges": [],
+      "title": "Git repositories",
+      "modelRef": "asciidocollab.domain.gitRepos",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Repositories and their webhooks."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 920,
+      "y": 1300,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 69,
+        "y": 69,
+        "width": 181,
+        "height": 39
+      }
+    },
+    {
+      "id": "asciidocollab.domain.gitOperations",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "o4nl21"
+      ],
+      "outEdges": [],
+      "title": "GitOperationRepository",
+      "modelRef": "asciidocollab.domain.gitOperations",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "The work queue, and one active operation per project."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 380,
+      "y": 380,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 36,
+        "y": 62,
+        "width": 249,
+        "height": 54
+      }
+    },
+    {
+      "id": "asciidocollab.domain.gitCredentials",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "dgc5o9"
+      ],
+      "outEdges": [],
+      "title": "GitCredentialStore",
+      "modelRef": "asciidocollab.domain.gitCredentials",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "The access token of each connection, encrypted at rest."
+      },
+      "tags": [
+        "credentials"
+      ],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 380,
+      "y": 140,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 23,
+        "y": 62,
+        "width": 275,
+        "height": 54
+      }
+    },
+    {
+      "id": "asciidocollab.domain.gitMonitor",
+      "parent": "asciidocollab.domain",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "1nnui0p"
+      ],
+      "outEdges": [],
+      "title": "GitContentChangeMonitor",
+      "modelRef": "asciidocollab.domain.gitMonitor",
+      "shape": "rectangle",
+      "color": "rules",
+      "style": {
+        "opacity": 15,
+        "size": "md",
+        "textSize": "sm"
+      },
+      "description": {
+        "txt": "Whether git is changing a project right now."
+      },
+      "tags": [],
+      "notation": "Port: an interface the domain owns",
+      "kind": "port",
+      "x": 380,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 43,
+        "y": 69,
+        "width": 234,
+        "height": 39
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "12oht2k",
+      "source": "asciidocollab.infrastructure.prismaRepos",
+      "target": "asciidocollab.domain.projectRepos",
+      "label": "implements",
+      "points": [
+        [
+          120,
+          940
+        ],
+        [
+          120,
+          940
+        ],
+        [
+          120,
+          760
+        ],
+        [
+          120,
+          760
+        ],
+        [
+          120,
+          760
+        ],
+        [
+          372,
+          760
+        ],
+        [
+          372,
+          760
+        ]
+      ],
+      "labelBBox": {
+        "x": 217,
+        "y": 732,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "cfn910"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "18qi6hl",
+      "source": "asciidocollab.infrastructure.prismaRepos",
+      "target": "asciidocollab.domain.fileTreeRepos",
+      "label": "implements",
+      "points": [
+        [
+          170,
+          980
+        ],
+        [
+          170,
+          980
+        ],
+        [
+          372,
+          980
+        ],
+        [
+          372,
+          980
+        ]
+      ],
+      "labelBBox": {
+        "x": 227,
+        "y": 952,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "f42p4w"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "15uyoko",
+      "source": "asciidocollab.infrastructure.prismaRepos",
+      "target": "asciidocollab.domain.userRepos",
+      "label": "implements",
+      "points": [
+        [
+          170,
+          1080
+        ],
+        [
+          170,
+          1080
+        ],
+        [
+          372,
+          1080
+        ],
+        [
+          372,
+          1080
+        ]
+      ],
+      "labelBBox": {
+        "x": 227,
+        "y": 1052,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "23dbzy"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "1gmxqiq",
+      "source": "asciidocollab.infrastructure.prismaRepos",
+      "target": "asciidocollab.domain.tokenRepos",
+      "label": "implements",
+      "points": [
+        [
+          140,
+          1120
+        ],
+        [
+          140,
+          1120
+        ],
+        [
+          140,
+          1320
+        ],
+        [
+          140,
+          1320
+        ],
+        [
+          140,
+          1320
+        ],
+        [
+          372,
+          1320
+        ],
+        [
+          372,
+          1320
+        ]
+      ],
+      "labelBBox": {
+        "x": 217,
+        "y": 1292,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1uvgsqd"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "l0vmye",
+      "source": "asciidocollab.infrastructure.prismaRepos",
+      "target": "asciidocollab.domain.adminRepos",
+      "label": "implements",
+      "points": [
+        [
+          140,
+          940
+        ],
+        [
+          140,
+          940
+        ],
+        [
+          140,
+          820
+        ],
+        [
+          140,
+          820
+        ],
+        [
+          140,
+          820
+        ],
+        [
+          940,
+          820
+        ],
+        [
+          940,
+          820
+        ],
+        [
+          940,
+          820
+        ],
+        [
+          940,
+          788
+        ],
+        [
+          940,
+          788
+        ]
+      ],
+      "labelBBox": {
+        "x": 497,
+        "y": 792,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "35l963"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "1fpnrfn",
+      "source": "asciidocollab.infrastructure.prismaRepos",
+      "target": "asciidocollab.domain.reviewRepos",
+      "label": "implements",
+      "points": [
+        [
+          170,
+          1040
+        ],
+        [
+          170,
+          1040
+        ],
+        [
+          880,
+          1040
+        ],
+        [
+          880,
+          1040
+        ],
+        [
+          880,
+          1040
+        ],
+        [
+          880,
+          1000
+        ],
+        [
+          880,
+          1000
+        ],
+        [
+          880,
+          1000
+        ],
+        [
+          912,
+          1000
+        ],
+        [
+          912,
+          1000
+        ]
+      ],
+      "labelBBox": {
+        "x": 257,
+        "y": 1012,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "9nj5nj"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "iis1su",
+      "source": "asciidocollab.infrastructure.prismaRepos",
+      "target": "asciidocollab.domain.grammarRepos",
+      "label": "implements",
+      "points": [
+        [
+          170,
+          1100
+        ],
+        [
+          170,
+          1100
+        ],
+        [
+          340,
+          1100
+        ],
+        [
+          340,
+          1100
+        ],
+        [
+          340,
+          1100
+        ],
+        [
+          340,
+          1260
+        ],
+        [
+          340,
+          1260
+        ],
+        [
+          340,
+          1260
+        ],
+        [
+          880,
+          1260
+        ],
+        [
+          880,
+          1260
+        ],
+        [
+          880,
+          1260
+        ],
+        [
+          880,
+          1220
+        ],
+        [
+          880,
+          1220
+        ],
+        [
+          880,
+          1220
+        ],
+        [
+          912,
+          1220
+        ],
+        [
+          912,
+          1220
+        ]
+      ],
+      "labelBBox": {
+        "x": 567,
+        "y": 1263,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "rsq18h"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "1czph1f",
+      "source": "asciidocollab.infrastructure.prismaRepos",
+      "target": "asciidocollab.domain.gitRepos",
+      "label": "implements",
+      "points": [
+        [
+          120,
+          1120
+        ],
+        [
+          120,
+          1120
+        ],
+        [
+          120,
+          1520
+        ],
+        [
+          120,
+          1520
+        ],
+        [
+          120,
+          1520
+        ],
+        [
+          940,
+          1520
+        ],
+        [
+          940,
+          1520
+        ],
+        [
+          940,
+          1520
+        ],
+        [
+          940,
+          1488
+        ],
+        [
+          940,
+          1488
+        ]
+      ],
+      "labelBBox": {
+        "x": 487,
+        "y": 1523,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "1cxy8u5"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "o4nl21",
+      "source": "asciidocollab.infrastructure.prismaGitOperations",
+      "target": "asciidocollab.domain.gitOperations",
+      "label": "implements",
+      "points": [
+        [
+          170,
+          460
+        ],
+        [
+          170,
+          460
+        ],
+        [
+          372,
+          460
+        ],
+        [
+          372,
+          460
+        ]
+      ],
+      "labelBBox": {
+        "x": 227,
+        "y": 432,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "aa85sw"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "dgc5o9",
+      "source": "asciidocollab.infrastructure.prismaGitCredentials",
+      "target": "asciidocollab.domain.gitCredentials",
+      "label": "implements",
+      "points": [
+        [
+          170,
+          220
+        ],
+        [
+          170,
+          220
+        ],
+        [
+          372,
+          220
+        ],
+        [
+          372,
+          220
+        ]
+      ],
+      "labelBBox": {
+        "x": 227,
+        "y": 192,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "fo3b0h"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    },
+    {
+      "id": "1nnui0p",
+      "source": "asciidocollab.infrastructure.prismaGitMonitor",
+      "target": "asciidocollab.domain.gitMonitor",
+      "label": "implements",
+      "points": [
+        [
+          170,
+          0
+        ],
+        [
+          170,
+          0
+        ],
+        [
+          372,
+          0
+        ],
+        [
+          372,
+          0
+        ]
+      ],
+      "labelBBox": {
+        "x": 227,
+        "y": -28,
+        "width": 87,
+        "height": 25
+      },
+      "parent": null,
+      "relations": [
+        "mb47ya"
+      ],
+      "color": "green",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "implements",
+      "isCustomized": true
+    }
+  ],
+  "_layout": "manual"
+}

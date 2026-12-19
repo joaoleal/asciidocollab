@@ -1,12 +1,14 @@
-import React from 'react';
 import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import { FileTree } from '@/components/file-tree/file-tree';
 import type { FileTreeEventDto } from '@asciidocollab/shared';
 import type { FileTreeNode } from '@/components/file-tree/types';
 
+let latestStreamHandlers: { onReconnect?: () => void; onConnected?: () => void; onTreeChanged?: () => void } = {};
+
 // Mock dependencies
 jest.mock('@/hooks/use-file-tree-events', () => ({
-  useFileTreeEvents: jest.fn((_projectId: string, handlers: { onFileTreeEvent?: (event: FileTreeEventDto) => void; onReconnect?: () => void }) => {
+  useFileTreeEvents: jest.fn((_projectId: string, handlers: { onFileTreeEvent?: (event: FileTreeEventDto) => void; onReconnect?: () => void; onConnected?: () => void; onTreeChanged?: () => void }) => {
+    latestStreamHandlers = handlers;
     // expose for test use
     (globalThis as unknown as Record<string, unknown>).__lastOnEvent = handlers.onFileTreeEvent;
     (globalThis as unknown as Record<string, unknown>).__lastOnReconnect = handlers.onReconnect;
@@ -32,8 +34,9 @@ jest.mock('@/hooks/use-drop-upload', () => ({
 
 // The move dialog handlers call these directly; mock so no real network request fires.
 jest.mock('@/lib/api/file-tree', () => ({
-  moveFileNode: jest.fn().mockResolvedValue(undefined),
-  renameFileNode: jest.fn().mockResolvedValue(undefined),
+  moveFileNode: jest.fn().mockResolvedValue([]),
+  renameFileNode: jest.fn().mockResolvedValue([]),
+  describeUnrewrittenReferences: jest.requireActual('@/lib/api/file-tree').describeUnrewrittenReferences,
 }));
 
 // Recursive mock: renders data-node-id (so the reveal scroll query can find a node)
@@ -382,6 +385,81 @@ describe('FileTree', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
 
+  it('re-reads the tree when a git operation changed it as a whole', async () => {
+    const renamed: FileTreeNode = { ...rootNode, children: [{ ...rootNode.children[0], id: 'file-9', name: 'pulled.adoc', type: 'file', path: '/pulled.adoc' }] };
+    globalThis.fetch = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(rootNode) })
+      .mockResolvedValue({ ok: true, json: () => Promise.resolve(renamed) });
+    render(<FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId={null} />);
+    await waitFor(() => screen.getByTestId('node-doc.adoc'));
+
+    await act(async () => latestStreamHandlers.onTreeChanged?.());
+
+    await waitFor(() => expect(screen.getByTestId('node-pulled.adoc')).toBeInTheDocument());
+    expect(screen.queryByTestId('node-doc.adoc')).not.toBeInTheDocument();
+  });
+
+  it('never lets a slow older answer replace a newer tree', async () => {
+    const newer: FileTreeNode = { ...rootNode, children: [{ ...rootNode.children[0], id: 'file-9', name: 'pulled.adoc', type: 'file', path: '/pulled.adoc' }] };
+    const older = Promise.withResolvers<unknown>();
+    globalThis.fetch = jest
+      .fn()
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValue({ ok: true, json: () => Promise.resolve(newer) });
+    render(<FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId={null} />);
+    await act(async () => latestStreamHandlers.onTreeChanged?.());
+    await waitFor(() => screen.getByTestId('node-pulled.adoc'));
+
+    await act(async () => older.resolve({ ok: true, json: () => Promise.resolve(rootNode) }));
+
+    expect(screen.getByTestId('node-pulled.adoc')).toBeInTheDocument();
+    expect(screen.queryByTestId('node-doc.adoc')).not.toBeInTheDocument();
+  });
+
+  it('reads the tree again once a dropped stream is back, but not on the first connection', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(rootNode) });
+    globalThis.fetch = fetchMock;
+    render(<FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId={null} />);
+    await waitFor(() => screen.getByTestId('node-doc.adoc'));
+
+    await act(async () => latestStreamHandlers.onConnected?.());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => latestStreamHandlers.onReconnect?.());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await act(async () => latestStreamHandlers.onConnected?.());
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await act(async () => latestStreamHandlers.onConnected?.());
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('re-reads the tree when the refresh signal changes, and not on the first render', async () => {
+    const restored: FileTreeNode = {
+      ...rootNode,
+      children: [
+        ...rootNode.children,
+        { id: 'folder-ref', name: 'reference', type: 'folder', path: '/reference', parentId: 'root-1', children: [] },
+      ],
+    };
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(rootNode) } as Response)
+      .mockResolvedValue({ ok: true, json: () => Promise.resolve(restored) } as Response);
+    globalThis.fetch = fetchMock;
+
+    const { rerender } = render(
+      <FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId={null} refreshSignal={0} />,
+    );
+    await waitFor(() => screen.getByTestId('node-doc.adoc'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    rerender(<FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId={null} refreshSignal={1} />);
+
+    await waitFor(() => expect(screen.getByTestId('node-reference')).toBeInTheDocument());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   // BUG: tree does not update after file creation because onUpdate is () => {}
   // Fix: onUpdate should trigger fetchTree so the tree re-fetches even if SSE is delayed
   it('refetches and shows new file when a node mutation completes (onUpdate)', async () => {
@@ -464,6 +542,30 @@ describe('FileTree', () => {
     const names = nodes.map((n) => n.dataset['testid']!.replace('node-', ''));
     const sorted = names.toSorted((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
     expect(names).toEqual(sorted);
+  });
+
+  it('orders numbered names by number, as the git file lists do', async () => {
+    const numberedRoot = {
+      id: 'root-1',
+      name: 'root',
+      type: 'folder' as const,
+      path: '/',
+      parentId: null,
+      children: ['page-1000.adoc', 'page-10.adoc', 'page-2.adoc', 'page-100.adoc'].map((name) => ({
+        id: `f-${name}`,
+        name,
+        type: 'file' as const,
+        path: `/${name}`,
+        parentId: 'root-1',
+        children: [],
+      })),
+    };
+    mockFetch(numberedRoot);
+    render(<FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId={null} />);
+    await waitFor(() => expect(screen.getByTestId('node-page-2.adoc')).toBeInTheDocument());
+
+    const names = screen.getAllByTestId(/^node-/).map((n) => n.dataset['testid']!.replace('node-', ''));
+    expect(names).toEqual(['page-2.adoc', 'page-10.adoc', 'page-100.adoc', 'page-1000.adoc']);
   });
 
   // folders are grouped before files, regardless of name
@@ -707,8 +809,8 @@ describe('FileTree move to root (drop on the root area)', () => {
 
   beforeEach(() => {
     const api = jest.requireMock('@/lib/api/file-tree');
-    api.moveFileNode.mockClear().mockResolvedValue(undefined);
-    api.renameFileNode.mockClear().mockResolvedValue(undefined);
+    api.moveFileNode.mockClear().mockResolvedValue([]);
+    api.renameFileNode.mockClear().mockResolvedValue([]);
     globalThis.fetch = jest.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(rootMoveTree) } as Response);
     (globalThis as unknown as Record<string, unknown>).__lastOnEvent = undefined;
   });
@@ -746,12 +848,30 @@ describe('FileTree move to root (drop on the root area)', () => {
     fireEvent.drop(screen.getByTestId('file-tree-drop-zone'), { dataTransfer: { items: {} } });
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: /^confirm$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
 
     await waitFor(() => expect(moveFileNode).toHaveBeenCalledWith(projectId, 'f1', 'root-1'));
     // Dialog closes and the tree re-fetches (initial fetch + post-move fetch).
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('a move that left references at the old path says which and why', async () => {
+    const { moveFileNode } = jest.requireMock('@/lib/api/file-tree');
+    moveFileNode.mockResolvedValueOnce(['book.adoc still refers to "docs/nested.adoc": why.']);
+    globalThis.fetch = jest.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(rootMoveTree) } as Response);
+
+    render(<FileTree projectId={projectId} canEdit onSelectFile={jest.fn()} selectedNodeId={null} />);
+    await waitFor(() => expect(screen.getByTestId('node-nested.adoc')).toBeInTheDocument());
+
+    fireEvent.dragStart(screen.getByTestId('node-nested.adoc'), { dataTransfer: { setData: jest.fn(), effectAllowed: '' } });
+    fireEvent.drop(screen.getByTestId('file-tree-drop-zone'), { dataTransfer: { items: {} } });
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Moved, but one reference still points at the old name: book.adoc still refers to "docs/nested.adoc": why.',
+    );
   });
 
   it('a failed move surfaces an error banner (handleMoveConfirm catch path)', async () => {
@@ -765,9 +885,24 @@ describe('FileTree move to root (drop on the root area)', () => {
     fireEvent.drop(screen.getByTestId('file-tree-drop-zone'), { dataTransfer: { items: {} } });
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: /^confirm$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
 
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/failed to move file/i));
+  });
+
+  it('says that git is at work when that is why a move was refused', async () => {
+    const { moveFileNode } = jest.requireMock('@/lib/api/file-tree');
+    moveFileNode.mockRejectedValueOnce(Object.assign(new Error('refused'), { code: 'git_operation_in_progress' }));
+
+    render(<FileTree projectId={projectId} canEdit onSelectFile={jest.fn()} selectedNodeId={null} />);
+    await waitFor(() => expect(screen.getByTestId('node-nested.adoc')).toBeInTheDocument());
+    fireEvent.dragStart(screen.getByTestId('node-nested.adoc'), { dataTransfer: { setData: jest.fn(), effectAllowed: '' } });
+    fireEvent.drop(screen.getByTestId('file-tree-drop-zone'), { dataTransfer: { items: {} } });
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/git is changing/i));
   });
 
   it('cancelling the move dialog closes it without calling moveFileNode', async () => {
@@ -806,8 +941,8 @@ describe('FileTree move with name conflict (Move & Rename)', () => {
 
   beforeEach(() => {
     const api = jest.requireMock('@/lib/api/file-tree');
-    api.moveFileNode.mockClear().mockResolvedValue(undefined);
-    api.renameFileNode.mockClear().mockResolvedValue(undefined);
+    api.moveFileNode.mockClear().mockResolvedValue([]);
+    api.renameFileNode.mockClear().mockResolvedValue([]);
     globalThis.fetch = jest.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(conflictTree) } as Response);
     (globalThis as unknown as Record<string, unknown>).__lastOnEvent = undefined;
   });

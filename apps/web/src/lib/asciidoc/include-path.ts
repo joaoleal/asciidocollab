@@ -2,7 +2,7 @@ import { resolveSandboxedPath, type SandboxedPathResult } from './sandbox-path';
 // `{ref}` expansion is the shared zero-dependency authority so the editor and server resolve targets
 // identically; imported for use below AND re-exported so existing editor consumers keep importing it
 // from this module.
-import { substitutePathAttributes } from '@asciidocollab/asciidoc-core';
+import { readsAsUri, substitutePathAttributes } from '@asciidocollab/asciidoc-core';
 export { substitutePathAttributes } from '@asciidocollab/asciidoc-core';
 
 /**
@@ -20,11 +20,20 @@ export { substitutePathAttributes } from '@asciidocollab/asciidoc-core';
  * relativizer; a server round-trip per keystroke is not viable. Keep them in sync.
  */
 
-// A target naming its own scheme/root (URL, data URI, absolute path): `imagesdir` is never prepended.
-const REMOTE_OR_ABSOLUTE_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/|data:|[/\\]|[A-Za-z]:[/\\])/i;
+// A path from the root of a disk: Asciidoctor never joins `imagesdir` to it, and the sandbox refuses it.
+const ABSOLUTE_RE = /^(?:[/\\]|[A-Za-z]:[/\\])/;
+/** What a target Asciidoctor reads as a URL resolves to: no project file. */
+const REMOTE: SandboxedPathResult = { ok: false, reason: 'remote' };
 
 /** An empty attribute map, for resolution sites with no attribute context. */
 export const NO_ATTRIBUTES: ReadonlyMap<string, string> = new Map();
+
+/**
+ * Answers the attributes in effect at a position of the open document (lowercase name → value), given
+ * the position and the document's current text: what an `image::` target written there resolves
+ * against, as Asciidoctor renders it.
+ */
+export type AttributesAt = (position: number, content: string) => ReadonlyMap<string, string>;
 
 // A synthetic file whose directory is the project root, used as the base for image resolution
 // (images resolve relative to the project root + imagesdir, not the folder of the macro's file).
@@ -64,7 +73,10 @@ export function resolveIncludeTarget(
   rawTarget: string,
   attributes: ReadonlyMap<string, string>,
 ): SandboxedPathResult {
-  return resolveSandboxedPath(fromPath, substitutePathAttributes(rawTarget, attributes));
+  const target = substitutePathAttributes(rawTarget, attributes);
+  // Asciidoctor refuses to include a target it reads as a URL (`ch:one.adoc`) instead of reading a file.
+  if (readsAsUri(target)) return REMOTE;
+  return resolveSandboxedPath(fromPath, target);
 }
 
 /**
@@ -86,9 +98,43 @@ export function resolveImageTarget(
   attributes: ReadonlyMap<string, string>,
 ): SandboxedPathResult {
   const target = substitutePathAttributes(rawTarget, attributes);
-  if (REMOTE_OR_ABSOLUTE_RE.test(target)) return resolveSandboxedPath(PROJECT_ROOT, target);
+  // Asciidoctor takes a target with a URI scheme (`https:`, `data:`, but also `fig:1.png`) for a URL, and
+  // so does it a target joined to an `imagesdir` that is one.
+  if (readsAsUri(target)) return REMOTE;
+  if (ABSOLUTE_RE.test(target)) return resolveSandboxedPath(PROJECT_ROOT, target);
   const directory = imagesDirectory(attributes);
-  return resolveSandboxedPath(PROJECT_ROOT, directory ? `${directory}/${target}` : target);
+  const located = directory ? `${directory}/${target}` : target;
+  if (readsAsUri(located)) return REMOTE;
+  return resolveSandboxedPath(PROJECT_ROOT, located);
+}
+
+/**
+ * The project-relative path Asciidoctor-PDF looks an image up at: `{attribute}` references replaced
+ * and `imagesdir` prepended, like {@link resolveImageTarget}, but read literally, with no escape
+ * decoded. Where it differs from what {@link resolveImageTarget} resolves, the PDF export puts the
+ * picture there too, so the PDF shows the same file as the preview and the editor.
+ *
+ * @param rawTarget - The macro target exactly as written.
+ * @param attributes - The resolved attribute map (supplies `imagesdir` and any `{ref}` values).
+ * @returns The literal path, or null for a remote, absolute, empty or escaping target.
+ */
+export function literalImagePath(rawTarget: string, attributes: ReadonlyMap<string, string>): string | null {
+  const target = substitutePathAttributes(rawTarget, attributes).trim();
+  if (target === '' || readsAsUri(target) || ABSOLUTE_RE.test(target)) return null;
+  const directory = imagesDirectory(attributes);
+  const located = directory ? `${directory}/${target}` : target;
+  if (readsAsUri(located)) return null;
+  const segments: string[] = [];
+  for (const segment of located.split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment !== '..') {
+      segments.push(segment);
+      continue;
+    }
+    if (segments.length === 0) return null;
+    segments.pop();
+  }
+  return segments.length > 0 ? segments.join('/') : null;
 }
 
 /** Fold `.`/`..`/empty segments, clamping `..` at the project root. */

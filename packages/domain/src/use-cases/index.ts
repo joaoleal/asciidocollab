@@ -18,6 +18,103 @@ export { SetProjectMainFileUseCase } from './project/set-project-main-file';
 export type { SetProjectMainFileInput } from './project/set-project-main-file';
 export { ArchiveProjectUseCase } from './project/archive-project';
 export { RestoreProjectUseCase } from './project/restore-project';
+export { requireGitRole, GIT_RESOURCE_TYPE } from './git/git-role-guard';
+export type { GitRoleAuthzContext, GitRoleTier } from './git/git-role-guard';
+export { ConnectRepositoryUseCase } from './git/connect-repository';
+export type { ConnectRepositoryInput, ConnectRepositoryResult } from './git/connect-repository';
+export { ImportRepositoryUseCase } from './git/import-repository';
+export type { ImportRepositoryInput, ImportRepositoryResult } from './git/import-repository';
+export { InitializeRepositoryUseCase } from './git/initialize-repository';
+export type { InitializeRepositoryInput, InitializeRepositoryResult } from './git/initialize-repository';
+export { DisconnectRepositoryUseCase } from './git/disconnect-repository';
+export type { DisconnectRepositoryInput, DisconnectRepositoryResult } from './git/disconnect-repository';
+export { ReattachRepositoryUseCase } from './git/reattach-repository';
+export type { ReattachRepositoryInput, ReattachRepositoryResult } from './git/reattach-repository';
+export { RotateGitCredentialUseCase } from './git/rotate-git-credential';
+export type { RotateGitCredentialInput, RotateGitCredentialResult } from './git/rotate-git-credential';
+export { ListRemoteBranchesUseCase } from './git/list-remote-branches';
+export type { ListRemoteBranchesInput } from './git/list-remote-branches';
+export { GetGitStatusUseCase } from './git/get-git-status';
+export type { GetGitStatusInput, GetGitStatusResult } from './git/get-git-status';
+export { CreateBranchUseCase } from './git/create-branch';
+export type { CreateBranchInput, CreateBranchResult } from './git/create-branch';
+export { GetBranchesUseCase } from './git/get-branches';
+export type { GetBranchesInput, GetBranchesResult } from './git/get-branches';
+export { StageChangesUseCase } from './git/stage-changes';
+export type { StageChangesAction, StageChangesInput, StageChangesResult } from './git/stage-changes';
+export { CommitChangesUseCase } from './git/commit-changes';
+export type { CommitChangesInput, CommitChangesResult } from './git/commit-changes';
+export { PushChangesUseCase } from './git/push-changes';
+export type { PushChangesInput, PushChangesResult } from './git/push-changes';
+export { PullChangesUseCase } from './git/pull-changes';
+export type { PullChangesInput, PullChangesResult, FileChangeReconciler, ResumeOperationInput } from './git/pull-changes';
+export { SwitchBranchUseCase } from './git/switch-branch';
+export type { SwitchBranchInput, SwitchBranchResult } from './git/switch-branch';
+export { GitChangeReconciler, anomalyAuditMetadata } from './git/git-change-reconciler';
+export type {
+  GitChangeReconcileResult,
+  GitLandingOperation,
+  LandingOptions,
+  GitReconcileAnomaly,
+  GitReconcileAnomalyKind,
+} from './git/git-change-reconciler';
+export { GetBehindAheadUseCase } from './git/get-behind-ahead';
+export type { GetBehindAheadInput } from './git/get-behind-ahead';
+export { RefreshRemoteStatusUseCase } from './git/refresh-remote-status';
+export { ReceiveRepositoryWebhookUseCase } from './git/receive-repository-webhook';
+export type { ReceiveRepositoryWebhookInput, ReceiveRepositoryWebhookResult } from './git/receive-repository-webhook';
+export { GetLiveUpdateModeUseCase } from './git/get-live-update-mode';
+export type { GetLiveUpdateModeInput, GetLiveUpdateModeResult } from './git/get-live-update-mode';
+export { GetGitConnectionUseCase } from './git/get-git-connection';
+export type { GetGitConnectionInput } from './git/get-git-connection';
+export { EnsureRepositoryWebhookUseCase } from './git/ensure-repository-webhook';
+export { DEFAULT_REGISTRATION_LEASE_MS } from './git/ensure-repository-webhook';
+export type { EnsureRepositoryWebhookInput, RepositoryWebhookSettings } from './git/ensure-repository-webhook';
+export { DeregisterRepositoryWebhookUseCase } from './git/deregister-repository-webhook';
+export type { DeregisterRepositoryWebhookInput, DeregisterRepositoryWebhookResult } from './git/deregister-repository-webhook';
+export { SweepPendingWebhookDeregistrationsUseCase } from './git/sweep-pending-webhook-deregistrations';
+export type {
+  PendingWebhookDeregistrationSettings,
+  PendingWebhookDeregistrationSweep,
+} from './git/sweep-pending-webhook-deregistrations';
+export type { RefreshRemoteStatusInput, RefreshRemoteStatusResult } from './git/refresh-remote-status';
+export { ResolveConflictsUseCase } from './git/resolve-conflicts';
+export type { ResolveConflictsInput, ResolveConflictsResult } from './git/resolve-conflicts';
+export { GetConflictStagesUseCase } from './git/get-conflict-stages';
+export type { GetConflictStagesInput, GetConflictStagesResult } from './git/get-conflict-stages';
+export { ListConflictsUseCase } from './git/list-conflicts';
+export type { ListConflictsInput, ListConflictsResult, ConflictSummary } from './git/list-conflicts';
+export { CompleteMergeUseCase } from './git/complete-merge';
+export type { CompleteMergeInput, CompleteMergeResult } from './git/complete-merge';
+export { UndoPullUseCase } from './git/undo-pull';
+export type { UndoPullInput, UndoPullResult } from './git/undo-pull';
+export {
+  GetHistoryUseCase,
+  HISTORY_PAGE_SIZE_DEFAULT,
+  HISTORY_PAGE_SIZE_MAX,
+  HISTORY_FILTER_MAX_LENGTH,
+  normaliseHistoryFilter,
+} from './git/get-history';
+export type { GetHistoryInput, GetHistoryResult, HistoryCommit } from './git/get-history';
+export { GetDiffUseCase } from './git/get-diff';
+export type { GetDiffInput, GetDiffResult } from './git/get-diff';
+export { ListChangedFilesUseCase } from './git/list-changed-files';
+export type { ListChangedFilesInput, ListChangedFilesResult } from './git/list-changed-files';
+export { GetFileDiffUseCase, FILE_DIFF_MAX_CONTENT_BYTES } from './git/get-file-diff';
+export type { GetFileDiffInput, FileDiff } from './git/get-file-diff';
+export { GetBlameUseCase } from './git/get-blame';
+export type { GetBlameInput, GetBlameResult, BlameLine } from './git/get-blame';
+export { PreviewPullUseCase } from './git/preview-pull';
+export type { PreviewPullInput, PreviewPullResult } from './git/preview-pull';
+export { PreviewPushUseCase } from './git/preview-push';
+export type { PreviewPushInput, PreviewPushResult } from './git/preview-push';
+export { DiscardChangesUseCase } from './git/discard-changes';
+export type { DiscardChangesInput, DiscardChangesResult } from './git/discard-changes';
+export { PreviewDiscardUseCase } from './git/preview-discard';
+export type { PreviewDiscardInput } from './git/preview-discard';
+export type { DiscardPlan, DiscardScope, DiscardableChange } from './git/discard-plan';
+export { AmendCommitUseCase } from './git/amend-commit';
+export type { AmendCommitInput, AmendCommitResult } from './git/amend-commit';
 export { CheckSystemSetupUseCase } from './settings/check-system-setup';
 export { UpdateDisplayNameUseCase } from './auth/update-display-name';
 export type { UpdateDisplayNameResult } from './auth/update-display-name';
@@ -77,6 +174,15 @@ export type {
   ReplaceProjectContentInput,
 } from './content/replace-project-content';
 export { isAsciiDocumentFileName } from '../value-objects/files/asciidoc-file-name';
+export {
+  projectFileKind,
+  isEditableTextContent,
+  isBinaryFormatPath,
+  fitsEditableTextSize,
+  documentMimeType,
+  MAX_EDITABLE_TEXT_BYTES,
+} from '../value-objects/files/project-file-kind';
+export type { ProjectFileKind } from '../value-objects/files/project-file-kind';
 export { UploadAssetUseCase } from './content/upload-asset';
 export { GetAssetContentUseCase } from './content/get-asset-content';
 export { GetAssetContentByPathUseCase } from './content/get-asset-content-by-path';

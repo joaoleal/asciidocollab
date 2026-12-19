@@ -3,6 +3,9 @@ import {
   HttpCollaborativeContentEditor,
   COLLAB_APPLY_EDITS_PATH,
   COLLAB_READ_CONTENT_PATH,
+  COLLAB_APPLY_FULL_CONTENT_PATH,
+  COLLAB_FLUSH_WRITEBACKS_PATH,
+  COLLAB_FLUSH_WRITEBACKS_TIMEOUT_MS,
 } from '../../src/services/http-collaborative-content-editor';
 
 describe('HttpCollaborativeContentEditor', () => {
@@ -161,5 +164,159 @@ describe('HttpCollaborativeContentEditor', () => {
     const result = await editor.readContent(projectId, yjsStateId);
     expect(result.success).toBe(true);
     if (result.success) expect(result.value).toBeNull();
+  });
+
+  describe('replaceContent', () => {
+    const targetContent = '= Doc\n\nreplaced body\n';
+
+    it('POSTs to the apply-full-content endpoint and returns ok(undefined) on 200', async () => {
+      const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true }, { status: 200 }));
+      const editor = new HttpCollaborativeContentEditor({
+        baseUrl: 'http://127.0.0.1:4003/',
+        secret: 's3cret',
+        fetch: fetchMock as unknown as typeof globalThis.fetch,
+      });
+
+      const result = await editor.replaceContent(projectId, yjsStateId, targetContent);
+
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.value).toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe(`http://127.0.0.1:4003${COLLAB_APPLY_FULL_CONTENT_PATH}`);
+      expect(init.method).toBe('POST');
+      expect(init.headers['content-type']).toBe('application/json');
+      expect(init.headers['x-collab-internal-secret']).toBe('s3cret');
+      expect(JSON.parse(init.body)).toEqual({
+        projectId: projectId.value,
+        yjsStateId: yjsStateId.value,
+        content: targetContent,
+      });
+    });
+
+    it('sends the content git worked from along, so that what was typed since can be kept', async () => {
+      const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true }, { status: 200 }));
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: fetchMock });
+
+      await editor.replaceContent(projectId, yjsStateId, targetContent, '');
+
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ content: targetContent, base: '' });
+    });
+
+    it('omits the secret header when none is configured', async () => {
+      const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true }, { status: 200 }));
+      const editor = new HttpCollaborativeContentEditor({
+        baseUrl: 'http://127.0.0.1:4003',
+        fetch: fetchMock as unknown as typeof globalThis.fetch,
+      });
+
+      await editor.replaceContent(projectId, yjsStateId, targetContent);
+      expect(fetchMock.mock.calls[0][1].headers['x-collab-internal-secret']).toBeUndefined();
+    });
+
+    it('returns an error result (never throws) on a non-2xx response, without leaking the secret', async () => {
+      const fetchMock = jest.fn().mockResolvedValue(new Response(null, { status: 500 }));
+      const editor = new HttpCollaborativeContentEditor({
+        baseUrl: 'http://127.0.0.1:4003',
+        secret: 's3cret',
+        fetch: fetchMock as unknown as typeof globalThis.fetch,
+      });
+
+      const result = await editor.replaceContent(projectId, yjsStateId, targetContent);
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.message).toContain('500');
+        expect(result.error.message).not.toContain('s3cret');
+      }
+    });
+
+    it('returns an error result (never throws) when the request fails, without leaking the secret', async () => {
+      const fetchMock = jest.fn().mockRejectedValue(new Error('ECONNREFUSED'));
+      const editor = new HttpCollaborativeContentEditor({
+        baseUrl: 'http://127.0.0.1:4003',
+        secret: 's3cret',
+        fetch: fetchMock as unknown as typeof globalThis.fetch,
+      });
+
+      const result = await editor.replaceContent(projectId, yjsStateId, targetContent);
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.message).toContain('ECONNREFUSED');
+        expect(result.error.message).not.toContain('s3cret');
+      }
+    });
+  });
+
+  describe('flushPendingWritebacks', () => {
+    it('POSTs the project id to the flush-writebacks endpoint with the secret, returning ok on 200', async () => {
+      const fetchMock = jest.fn().mockResolvedValue(Response.json({ flushed: 1 }, { status: 200 }));
+      const editor = new HttpCollaborativeContentEditor({
+        baseUrl: 'http://127.0.0.1:4003/',
+        secret: 's3cret',
+        fetch: fetchMock as unknown as typeof globalThis.fetch,
+      });
+
+      const result = await editor.flushPendingWritebacks(projectId);
+
+      expect(result).toEqual({ success: true, value: undefined });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe(`http://127.0.0.1:4003${COLLAB_FLUSH_WRITEBACKS_PATH}`);
+      expect(init.method).toBe('POST');
+      expect(init.headers['x-collab-internal-secret']).toBe('s3cret');
+      expect(JSON.parse(init.body)).toEqual({ projectId: projectId.value });
+    });
+
+    it('says when the caller is the git action that holds the project', async () => {
+      const fetchMock = jest.fn().mockResolvedValue(Response.json({ flushed: 1 }, { status: 200 }));
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: fetchMock });
+
+      await editor.flushPendingWritebacks(projectId, { forRunningGitAction: true });
+
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ projectId: projectId.value, forRunningGitAction: true });
+    });
+
+    // Git status waits on this flush on every poll, so it must give up well before the adapter's
+    // general timeout: a stalled collaboration server may cost status a moment, never seconds.
+    it('bounds the request with the short flush timeout rather than the general one', async () => {
+      const timeout = jest.spyOn(AbortSignal, 'timeout');
+      try {
+        const editor = new HttpCollaborativeContentEditor({
+          baseUrl: 'http://127.0.0.1:4003',
+          timeoutMs: 30_000,
+          fetch: jest.fn().mockResolvedValue(Response.json({ flushed: 0 })) as unknown as typeof globalThis.fetch,
+        });
+
+        await editor.flushPendingWritebacks(projectId);
+
+        expect(timeout).toHaveBeenCalledWith(COLLAB_FLUSH_WRITEBACKS_TIMEOUT_MS);
+        expect(COLLAB_FLUSH_WRITEBACKS_TIMEOUT_MS).toBeLessThan(5000);
+      } finally {
+        timeout.mockRestore();
+      }
+    });
+
+    it('returns an error result (never throws) on a non-2xx response or a failed request', async () => {
+      const notOk = new HttpCollaborativeContentEditor({
+        baseUrl: 'http://127.0.0.1:4003',
+        secret: 's3cret',
+        fetch: jest.fn().mockResolvedValue(new Response(null, { status: 503 })) as unknown as typeof globalThis.fetch,
+      });
+      const refused = new HttpCollaborativeContentEditor({
+        baseUrl: 'http://127.0.0.1:4003',
+        fetch: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')) as unknown as typeof globalThis.fetch,
+      });
+
+      const failedStatus = await notOk.flushPendingWritebacks(projectId);
+      const failedRequest = await refused.flushPendingWritebacks(projectId);
+
+      expect(failedStatus.success).toBe(false);
+      if (!failedStatus.success) {
+        expect(failedStatus.error.message).toContain('503');
+        expect(failedStatus.error.message).not.toContain('s3cret');
+      }
+      expect(failedRequest.success).toBe(false);
+      if (!failedRequest.success) expect(failedRequest.error.message).toContain('ECONNREFUSED');
+    });
   });
 });

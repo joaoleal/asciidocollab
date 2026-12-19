@@ -3,10 +3,20 @@ export const FONT_SIZE_MAX = 32;
 export const DEFAULT_FONT_SIZE = 14;
 export const DEFAULT_THEME = 'default' as const;
 export const DEFAULT_SCROLL_SYNC_ENABLED = false;
-export const DEFAULT_PREVIEW_STYLE = 'asciidocollab' as const;
+/**
+ * A new account previews in the Print style: the HTML preview dressed in the PDF export's page geometry,
+ * typography and colours, so what an author sees first is what they will export.
+ */
+export const DEFAULT_PREVIEW_STYLE = 'print' as const;
 
 /** The document text-preview (minimap) is off by default — it is an opt-in aid, not a baseline. */
 export const DEFAULT_MINIMAP_ENABLED = false;
+
+/**
+ * The privacy-preserving commit-author-email opt-in is off by default — a commit is authored under
+ * the user's real account email unless they explicitly choose otherwise.
+ */
+export const DEFAULT_PRIVATE_COMMIT_EMAIL = false;
 
 /**
  * Selectable editor spellcheck languages (ISO 639-1 codes). The list is limited to languages with a

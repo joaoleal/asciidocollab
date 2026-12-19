@@ -3,7 +3,8 @@ import { PREVIEW_ADAPTIVE_MIN_MS, PREVIEW_DEBOUNCE_MS } from '@/lib/editor-confi
 import { ensureTestUser } from './helpers/test-user';
 import { signIn, createProject, cleanupProject } from './helpers/test-project';
 import { createAdocFile, openProject, openFile, editorContent, expandPreview } from './helpers/editor';
-import { resetEditorPreferences } from './helpers/editor-preferences';
+import { resetEditorPreferences, setEditorPreferences } from './helpers/editor-preferences';
+import { selectPreviewStyle } from './helpers/preview';
 
 // How long an author waits between stopping typing and seeing the preview catch up.
 //
@@ -275,8 +276,7 @@ function report(line: string): void {
  * @param page - The page with the preview open.
  */
 async function selectPrintStyle(page: Page): Promise<void> {
-  await page.getByTestId('preview-style-print').click();
-  await expect(page.getByTestId('asciidoc-output')).toHaveAttribute('data-preview-style', 'print');
+  await selectPreviewStyle(page, 'print');
   await expect(page.getByTestId('print-page-viewport')).toBeVisible();
 }
 
@@ -295,13 +295,16 @@ test.describe('preview refresh delay after the last keystroke', () => {
   test.beforeEach(async ({ page }) => {
     await signIn(page);
     projectId = await createProject(page, `Preview Delay ${Date.now()}`);
+    // The figures the first two measurements are held to were taken in the Asciidocollab style, so
+    // they are measured in it; the Print measurement switches style itself.
+    await setEditorPreferences(page, { previewStyle: 'asciidocollab' });
   });
 
   test.afterEach(async ({ page }) => {
     // Cleanup first, so a failing reset cannot strand the project (the reset asserts on its requests).
     if (projectId) await cleanupProject(page, projectId);
-    // One of these measurements is taken under the Print style, which is stored on the shared
-    // account — hand it back rather than leaving every later preview spec rendering a scaled page.
+    // These measurements choose a style, which is stored on the shared account — hand it back rather
+    // than leaving every later preview spec rendering in the style the last one picked.
     await resetEditorPreferences(page);
   });
 

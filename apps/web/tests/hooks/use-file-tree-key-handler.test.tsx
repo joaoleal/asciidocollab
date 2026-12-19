@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import { useRef } from 'react';
 import { render, fireEvent, renderHook } from '@testing-library/react';
 import { useFileTreeKeyHandler, type FileTreeKeyCallbacks } from '@/hooks/use-file-tree-key-handler';
 

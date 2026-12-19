@@ -1,5 +1,6 @@
 import React from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
+import { FILE_STATUS_STYLES } from '@/components/git/pending-changes-model';
 import { FileTreeNode } from '@/components/file-tree/file-tree-node';
 
 // The open-by-others marker renders the shared DiceBear avatar; stub it so the tree tests don't
@@ -584,6 +585,171 @@ describe('FileTreeNode — Download as ZIP (root project node)', () => {
       />,
     );
     expect(screen.queryByTestId('open-by-others-marker')).not.toBeInTheDocument();
+  });
+
+  it('renders a git status badge for a file with a non-unchanged status', () => {
+    render(
+      <FileTreeNode
+        node={fileNode}
+        depth={0}
+        projectId="proj-1"
+        canEdit={false}
+        selectedNodeId={null}
+        onSelect={jest.fn()}
+        onContextMenu={jest.fn()}
+        statusByFileNodeId={{ 'file-1': 'modified' }}
+      />,
+    );
+    expect(screen.getByRole('img', { name: 'Modified' })).toBeInTheDocument();
+  });
+
+  it('renders no git status badge for a file with an unchanged status', () => {
+    render(
+      <FileTreeNode
+        node={fileNode}
+        depth={0}
+        projectId="proj-1"
+        canEdit={false}
+        selectedNodeId={null}
+        onSelect={jest.fn()}
+        onContextMenu={jest.fn()}
+        statusByFileNodeId={{ 'file-1': 'unchanged' }}
+      />,
+    );
+    expect(screen.queryByRole('img', { name: /modified|added|new|deleted|conflicted/i })).not.toBeInTheDocument();
+  });
+
+  it('renders no git status badge for a file missing from the status map', () => {
+    render(
+      <FileTreeNode
+        node={fileNode}
+        depth={0}
+        projectId="proj-1"
+        canEdit={false}
+        selectedNodeId={null}
+        onSelect={jest.fn()}
+        onContextMenu={jest.fn()}
+        statusByFileNodeId={{}}
+      />,
+    );
+    expect(screen.queryByRole('img', { name: /modified|added|new|deleted|conflicted/i })).not.toBeInTheDocument();
+  });
+
+  it('renders no git status badge for a folder node, even if the status map carries its id', () => {
+    render(
+      <FileTreeNode
+        node={folderNode}
+        depth={0}
+        projectId="proj-1"
+        canEdit={false}
+        selectedNodeId={null}
+        onSelect={jest.fn()}
+        onContextMenu={jest.fn()}
+        statusByFileNodeId={{ 'folder-1': 'modified' }}
+      />,
+    );
+    expect(screen.queryByRole('img', { name: 'Modified' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['modified', 'Modified', FILE_STATUS_STYLES.modified.className],
+    ['untracked', 'New', FILE_STATUS_STYLES.untracked.className],
+    ['ignored', 'Ignored', FILE_STATUS_STYLES.ignored.className],
+  ] as const)('draws the name of a file that is %s in the colour the git dialogs use', (status, label, className) => {
+    render(
+      <FileTreeNode
+        node={fileNode}
+        depth={0}
+        projectId="proj-1"
+        canEdit={false}
+        selectedNodeId={null}
+        onSelect={jest.fn()}
+        onContextMenu={jest.fn()}
+        statusByFileNodeId={{ 'file-1': status }}
+      />,
+    );
+    expect(screen.getByText(fileNode.name)).toHaveClass(className);
+    expect(screen.getByRole('img', { name: label })).toBeInTheDocument();
+    expect(screen.getByText(fileNode.name)).toHaveAttribute('title', `${fileNode.name} (${label.toLowerCase()})`);
+  });
+
+  it('marks a folder git ignores as a whole, and one with changes in the colour of its most urgent change', () => {
+    const properties = { depth: 0, projectId: 'proj-1', canEdit: false, selectedNodeId: null, onSelect: jest.fn(), onContextMenu: jest.fn() };
+    const { rerender } = render(<FileTreeNode node={folderNode} {...properties} statusByFileNodeId={{ 'folder-1': 'ignored' }} />);
+    expect(screen.getByRole('img', { name: 'Ignored' })).toBeInTheDocument();
+    expect(screen.getByText(folderNode.name)).toHaveClass(FILE_STATUS_STYLES.ignored.className);
+
+    rerender(<FileTreeNode node={folderNode} {...properties} statusByFileNodeId={{ 'file-1': 'untracked' }} />);
+    expect(screen.getByText(folderNode.name)).toHaveClass(FILE_STATUS_STYLES.untracked.className);
+  });
+
+  it('renders a roll-up badge on a folder when a descendant file has a changed status', () => {
+    render(
+      <FileTreeNode
+        node={folderNode}
+        depth={0}
+        projectId="proj-1"
+        canEdit={false}
+        selectedNodeId={null}
+        onSelect={jest.fn()}
+        onContextMenu={jest.fn()}
+        statusByFileNodeId={{ 'file-1': 'modified' }}
+      />,
+    );
+    expect(screen.getByRole('img', { name: 'Contains changes: Modified' })).toBeInTheDocument();
+  });
+
+  it('renders a roll-up badge on a folder for a status on a DEEPLY nested descendant', () => {
+    const grandchild = { id: 'gc', name: 'deep.adoc', type: 'file' as const, path: '/src/sub/deep.adoc', parentId: 'sub', children: [] };
+    const childFolder = { id: 'sub', name: 'sub', type: 'folder' as const, path: '/src/sub', parentId: 'folder-1', children: [grandchild] };
+    const parent = { ...folderNode, children: [childFolder] };
+    render(
+      <FileTreeNode
+        node={parent}
+        depth={0}
+        projectId="proj-1"
+        canEdit={false}
+        selectedNodeId={null}
+        onSelect={jest.fn()}
+        onContextMenu={jest.fn()}
+        statusByFileNodeId={{ gc: 'conflicted' }}
+      />,
+    );
+    expect(screen.getByRole('img', { name: 'Contains changes: Conflicted' })).toBeInTheDocument();
+  });
+
+  it('renders no roll-up badge on a folder when every descendant is unchanged', () => {
+    render(
+      <FileTreeNode
+        node={folderNode}
+        depth={0}
+        projectId="proj-1"
+        canEdit={false}
+        selectedNodeId={null}
+        onSelect={jest.fn()}
+        onContextMenu={jest.fn()}
+        statusByFileNodeId={{ 'file-1': 'unchanged' }}
+      />,
+    );
+    expect(screen.queryByRole('img', { name: /contains changes/i })).not.toBeInTheDocument();
+  });
+
+  it('passes the status map down to child nodes when a folder is expanded', () => {
+    render(
+      <FileTreeNode
+        node={folderNode}
+        depth={0}
+        projectId="proj-1"
+        canEdit={false}
+        selectedNodeId={null}
+        onSelect={jest.fn()}
+        onContextMenu={jest.fn()}
+        isExpanded
+        onToggle={jest.fn()}
+        statusByFileNodeId={{ 'file-1': 'added' }}
+      />,
+    );
+    expect(screen.getByRole('img', { name: 'Added' })).toBeInTheDocument();
   });
 
   it('expands a nested child folder according to expandedState', () => {

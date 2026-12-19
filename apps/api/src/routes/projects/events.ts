@@ -1,3 +1,4 @@
+import type { ServerResponse } from 'node:http';
 import type { FastifyInstance } from 'fastify';
 import {
   UserId,
@@ -11,6 +12,15 @@ const KEEPALIVE_INTERVAL_MS = 30_000;
 
 /** Registers the SSE endpoint for file tree events. */
 export async function eventsRoutes(app: FastifyInstance): Promise<void> {
+  // A stream never ends by itself, so without this a shutdown would wait for every client to leave.
+  const openStreams = new Set<ServerResponse>();
+  app.addHook('preClose', async () => {
+    for (const stream of openStreams) {
+      stream.once('finish', () => stream.socket?.destroy());
+      stream.end();
+    }
+  });
+
   app.get<{ Params: { projectId: string } }>(
     '/projects/:projectId/events',
     async (request, reply) => {
@@ -30,6 +40,7 @@ export async function eventsRoutes(app: FastifyInstance): Promise<void> {
       flushFastifyHeadersToRaw(reply);
 
       reply.raw.flushHeaders();
+      openStreams.add(reply.raw);
 
       // Serialize every ProjectEventDto union member verbatim; the client discriminates on `type`.
       const sendEvent = (event: ProjectEventDto) => {
@@ -37,6 +48,7 @@ export async function eventsRoutes(app: FastifyInstance): Promise<void> {
       };
 
       const unsubscribe = request.server.fileTreeEventBus.subscribe(projectId.value, sendEvent);
+      void request.server.gitOperationWatcher.watchActive(projectId);
 
       const keepalive = setInterval(() => {
         reply.raw.write(': keepalive\n\n');
@@ -45,6 +57,7 @@ export async function eventsRoutes(app: FastifyInstance): Promise<void> {
       request.raw.on('close', () => {
         clearInterval(keepalive);
         unsubscribe();
+        openStreams.delete(reply.raw);
       });
 
       await new Promise<void>((resolve) => request.raw.on('close', resolve));

@@ -1,5 +1,6 @@
 "use client";
 
+import { Pressable } from "@/components/ui/pressable";
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { z } from "zod";
@@ -115,9 +116,8 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
               <Label>Avatar style</Label>
               <div className="flex gap-1.5 overflow-x-auto pb-1">
                 {Object.entries(DICEBEAR_STYLES).map(([key, entry]) => (
-                  <button
+                  <Pressable
                     key={key}
-                    type="button"
                     aria-pressed={selectedStyle === key}
                     onClick={() => setSelectedAvatarKey(key)}
                     className={`flex flex-col items-center gap-0.5 rounded-md border p-1.5 text-[10px] w-14 flex-shrink-0 transition-colors hover:bg-accent ${
@@ -126,7 +126,7 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
                   >
                     <Avatar avatarKey={key} displayName={displayName || initialDisplayName} size={32} />
                     <span className="truncate w-full text-center leading-none">{entry.label}</span>
-                  </button>
+                  </Pressable>
                 ))}
               </div>
             </div>
@@ -136,10 +136,10 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
                 <Label>Variant</Label>
                 <div className="flex flex-wrap gap-2">
                   {variants.map((variant, index) => (
-                    <button
+                    <Pressable
                       key={variant.id}
-                      type="button"
                       aria-label={`Variant ${index + 1}`}
+                      tooltip={`Variant ${index + 1}`}
                       aria-pressed={selectedVariant === variant.id}
                       onClick={() => setSelectedAvatarKey(`${selectedStyle}:${variant.id}`)}
                       className={`rounded-md border p-1.5 transition-colors hover:bg-accent ${
@@ -147,7 +147,7 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
                       }`}
                     >
                       <Avatar avatarKey={`${selectedStyle}:${variant.id}`} displayName={displayName || initialDisplayName} size={40} />
-                    </button>
+                    </Pressable>
                   ))}
                 </div>
               </div>
@@ -165,7 +165,8 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
             )}
             <Button
               type="submit"
-              disabled={isUnchanged || !displayName || !isFormValid || isPending}
+              busy={isPending}
+              disabledReason={isUnchanged ? "Nothing has changed" : (!displayName || !isFormValid) && "Enter a valid display name first"}
             >
               {isPending ? "Saving…" : "Save"}
             </Button>

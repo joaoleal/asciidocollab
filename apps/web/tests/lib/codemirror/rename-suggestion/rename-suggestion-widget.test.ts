@@ -39,7 +39,19 @@ describe('RenameSuggestionWidget', () => {
     const apply = dom.querySelector<HTMLButtonElement>('[data-testid="rename-suggestion-apply"]')!;
     expect(apply.disabled).toBe(true);
     apply.click();
+    // A click routed straight to the listener — an assistive technology activating the control, or a
+    // synthetic event — must be refused too, not only the one the browser already suppresses.
+    apply.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  test('swallows the editor’s own handling of events inside the widget', () => {
+    // The buttons manage their own clicks; letting the events reach the editor underneath would move
+    // the cursor (or start a selection) every time the author reached for Apply.
+    const widget = new RenameSuggestionWidget({
+      oldName: 'a', newName: 'b', kind: 'attribute', usageCount: 1, fileCount: 1, collision: false, revalidating: false, applied: false,
+    });
+    expect(widget.ignoreEvent(new MouseEvent('mousedown'))).toBe(true);
   });
 
   test('keeps the offer compact: shows the ref count but omits the file count for a single file', () => {
@@ -96,9 +108,26 @@ describe('RenameSuggestionWidget', () => {
     expect(dispatch.mock.calls[0][0].effects.is(dismissRequestEffect)).toBe(true);
   });
 
+  test('a failure is announced, and shown beside the offer it is about', () => {
+    const { view, dispatch } = fakeView();
+    const widget = new RenameSuggestionWidget({
+      oldName: 'a', newName: 'b', kind: 'attribute', usageCount: 1, fileCount: 1, collision: false, revalidating: false, applied: false, failure: 'Try later.',
+    });
+    const dom = widget.toDOM(view);
+    expect(dom.dataset.failed).toBe('true');
+    const failure = dom.querySelector('[data-testid="rename-suggestion-failure"]');
+    expect(failure?.textContent).toBe('Try later.');
+    expect(failure?.getAttribute('role')).toBe('alert');
+    const retry = dom.querySelector<HTMLButtonElement>('[data-testid="rename-suggestion-apply"]')!;
+    expect(retry.textContent).toBe('Retry');
+    retry.click();
+    expect(dispatch.mock.calls[0][0].effects.is(applyRequestEffect)).toBe(true);
+  });
+
   test('eq() is true only when the visible data matches (decoration reuse)', () => {
     const data = { oldName: 'a', newName: 'b', kind: 'attribute' as const, usageCount: 1, fileCount: 1, collision: false, revalidating: false, applied: false };
     expect(new RenameSuggestionWidget(data).eq(new RenameSuggestionWidget({ ...data }))).toBe(true);
     expect(new RenameSuggestionWidget(data).eq(new RenameSuggestionWidget({ ...data, newName: 'c' }))).toBe(false);
+    expect(new RenameSuggestionWidget(data).eq(new RenameSuggestionWidget({ ...data, failure: 'Try later.' }))).toBe(false);
   });
 });

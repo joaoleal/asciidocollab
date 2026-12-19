@@ -1,7 +1,7 @@
-import React from 'react';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import type { RenderDiagnostic, RenderError } from '@asciidocollab/asciidoc-pdf';
 import { PdfPreviewPanel } from '@/components/pdf-preview-panel';
+import { chosenOption, optionNames, pickOption } from '../helpers/select';
 
 // pdf.js paints into a real 2D canvas context, which only exists in a browser. The unit test mocks
 // the whole module so we assert the component's render orchestration (invocation, cancellation,
@@ -729,9 +729,8 @@ describe('PdfPreviewPanel', () => {
     await waitFor(() => expect(mockPageRender).toHaveBeenCalledTimes(2));
     expect(mockGetViewport).toHaveBeenCalledWith({ scale: 2 });
     // The preset control stays in fit mode and its Fit option shows the live fitted percentage.
-    const preset = screen.getByTestId('pdf-zoom-preset') as HTMLSelectElement;
-    await waitFor(() => expect(preset).toHaveValue('fit'));
-    await waitFor(() => expect(preset).toHaveTextContent('Fit (200%)'));
+    const preset = screen.getByTestId('pdf-zoom-preset');
+    await waitFor(() => expect(chosenOption(preset)).toBe('Fit (200%)'));
 
     // A sub-pixel change below the threshold does not spawn another render.
     await act(async () => {
@@ -745,7 +744,7 @@ describe('PdfPreviewPanel', () => {
     await act(async () => {
       resizeViewport(432);
     });
-    const preset = screen.getByTestId('pdf-zoom-preset') as HTMLSelectElement;
+    const preset = screen.getByTestId('pdf-zoom-preset');
     // Wait until the fitted scale has been committed so the zoom step builds on 200%, not the fallback.
     await waitFor(() => expect(preset).toHaveTextContent('Fit (200%)'));
 
@@ -753,14 +752,15 @@ describe('PdfPreviewPanel', () => {
     fireEvent.click(screen.getByTestId('pdf-zoom-in'));
     await waitFor(() => expect(mockGetViewport).toHaveBeenCalledWith({ scale: 2.5 }));
     // 2.5 is not a preset, so the control surfaces it as a reflective custom entry reading 250%.
-    expect(preset).toHaveValue('custom');
-    expect(preset).toHaveTextContent('250%');
+    expect(chosenOption(preset)).toBe('250%');
+    expect(optionNames(preset)).toEqual(['Fit', '75%', '100%', '125%', '150%', '200%', '250%']);
 
     // Zooming out steps back down (2.5 / 1.25 = 2).
     fireEvent.click(screen.getByTestId('pdf-zoom-out'));
     await waitFor(() => expect(mockGetViewport).toHaveBeenCalledWith({ scale: 2 }));
     // 2 matches the 200% preset.
-    expect(preset).toHaveValue('2');
+    expect(chosenOption(preset)).toBe('200%');
+    expect(optionNames(preset)).toEqual(['Fit', '75%', '100%', '125%', '150%', '200%']);
   });
 
   test('selecting a preset sets the scale and Fit returns to fit mode', async () => {
@@ -768,17 +768,17 @@ describe('PdfPreviewPanel', () => {
     await act(async () => {
       resizeViewport(432);
     });
-    const preset = screen.getByTestId('pdf-zoom-preset') as HTMLSelectElement;
-    await waitFor(() => expect(preset).toHaveValue('fit'));
+    const preset = screen.getByTestId('pdf-zoom-preset');
+    await waitFor(() => expect(chosenOption(preset)).toBe('Fit (200%)'));
 
     // Choosing the 125% preset pins that custom scale and re-renders against it.
-    fireEvent.change(preset, { target: { value: '1.25' } });
-    expect(preset).toHaveValue('1.25');
+    pickOption(preset, '125%');
+    expect(chosenOption(preset)).toBe('125%');
     await waitFor(() => expect(mockGetViewport).toHaveBeenCalledWith({ scale: 1.25 }));
 
     // Choosing Fit returns to width-fitting and re-renders at the fitted scale (400 / 200 = 2).
-    fireEvent.change(preset, { target: { value: 'fit' } });
-    expect(preset).toHaveValue('fit');
+    pickOption(preset, 'Fit');
+    expect(chosenOption(preset)).toBe('Fit (200%)');
     await waitFor(() => expect(mockGetViewport).toHaveBeenCalledWith({ scale: 2 }));
   });
 
@@ -787,7 +787,7 @@ describe('PdfPreviewPanel', () => {
     await act(async () => {
       resizeViewport(432);
     });
-    const preset = screen.getByTestId('pdf-zoom-preset') as HTMLSelectElement;
+    const preset = screen.getByTestId('pdf-zoom-preset');
     await waitFor(() => expect(preset).toHaveTextContent('Fit (200%)'));
 
     const zoomInButton = screen.getByTestId('pdf-zoom-in') as HTMLButtonElement;

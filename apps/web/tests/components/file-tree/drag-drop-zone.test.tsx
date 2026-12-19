@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { DragDropZone } from '@/components/file-tree/drag-drop-zone';
 import type { UploadProgress } from '@/hooks/use-drop-upload';

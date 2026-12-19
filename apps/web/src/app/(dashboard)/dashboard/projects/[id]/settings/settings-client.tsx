@@ -17,10 +17,12 @@
 
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { FileWarning } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BackButton } from "@/components/back-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { projectsApi, Project, ProjectMemberRole } from "@/lib/api";
 import { setProjectMainFile } from "@/lib/api/projects";
 import { updateProjectSchema, type UpdateProjectInput } from "@asciidocollab/shared";
@@ -34,6 +36,8 @@ import {
   useRenderConfigDraft,
 } from "@/components/render-config-settings";
 import { ExtensionsSection } from "@/components/settings/extensions-section";
+import { RepositorySection } from "@/components/git/repository-section";
+import { GitignoreSection } from "@/components/git/gitignore-section";
 import { SectionNav } from "@/components/settings/section-nav";
 import {
   resolveSettingsSection,
@@ -45,13 +49,20 @@ import { SPELLCHECK_LANGUAGE_OPTIONS } from "@/lib/codemirror/spellcheck-languag
 import { GrammarSettingsSection } from "@/components/settings/grammar-settings-section";
 import { DEFAULT_GRAMMAR_DIALECT } from "@/lib/codemirror/harper/dialect";
 
+const LANGUAGE_OPTIONS = [
+  { value: "", label: "Not set" },
+  ...SPELLCHECK_LANGUAGE_OPTIONS.map(({ code, label }) => ({ value: code, label })),
+];
+
 interface SettingsClientProperties {
   project: Project;
   currentUserRole: ProjectMemberRole;
+  /** The signed-in user: the editor remembers per user which file to open. */
+  currentUserId: string;
 }
 
 /** Client component for editing project settings. */
-export function SettingsClient({ project, currentUserRole }: SettingsClientProperties) {
+export function SettingsClient({ project, currentUserRole, currentUserId }: SettingsClientProperties) {
   const router = useRouter();
   const searchParameters = useSearchParams();
   const isArchived = !!project.archivedAt;
@@ -79,6 +90,7 @@ export function SettingsClient({ project, currentUserRole }: SettingsClientPrope
       <RenderConfigProvider projectId={project.id} canEdit={!isArchived}>
         <SectionedSettings
           project={project}
+          currentUserId={currentUserId}
           isOwner={isOwner}
           isArchived={isArchived}
           section={section}
@@ -95,6 +107,7 @@ export function SettingsClient({ project, currentUserRole }: SettingsClientPrope
 
 interface SectionedSettingsProperties {
   project: Project;
+  currentUserId: string;
   isOwner: boolean;
   isArchived: boolean;
   section: SettingsSectionId;
@@ -129,6 +142,7 @@ const RENDER_CONFIG_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsS
 
 function SectionedSettings({
   project,
+  currentUserId,
   isOwner,
   isArchived,
   section,
@@ -197,6 +211,16 @@ function SectionedSettings({
           <RenderConfigSection section={section} />
         )}
         {section === "extensions" && <ExtensionsSection />}
+        {section === "repository" && isOwner && (
+          <>
+            <RepositorySection projectId={project.id} />
+            <GitignoreSection
+              projectId={project.id}
+              userId={currentUserId}
+              onOpenEditor={() => router.push(`/dashboard/projects/${project.id}`)}
+            />
+          </>
+        )}
         {section === "danger" && isOwner && <DangerSection project={project} router={router} />}
       </div>
 
@@ -205,8 +229,11 @@ function SectionedSettings({
         onOpenChange={(open) => {
           if (!open) setPendingSection(null);
         }}
+        icon={FileWarning}
+        tone="warning"
+        risk="This section has changes you have not saved. Leaving it now discards them."
         title="Discard unsaved changes?"
-        description="This section has changes you have not saved. Leaving it now discards them."
+        description="Stay here to save them first."
         confirmLabel="Discard and leave"
         cancelLabel="Stay here"
         onConfirm={() => {
@@ -375,23 +402,16 @@ function GeneralSection({
           Document language for the editor&apos;s spell checker. Applies to everyone editing this
           project.
         </p>
-        <select
+        <Select
           id="language"
           value={language ?? ""}
-          onChange={(event) => {
+          options={LANGUAGE_OPTIONS}
+          onChange={(code) => {
             markEdited();
-            setLanguage(event.target.value || null);
+            setLanguage(code || null);
           }}
           disabled={isArchived}
-          className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
-        >
-          <option value="">Not set</option>
-          {SPELLCHECK_LANGUAGE_OPTIONS.map((option) => (
-            <option key={option.code} value={option.code}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+        />
       </div>
 
       {/*
@@ -419,7 +439,7 @@ function GeneralSection({
           <Button type="button" variant="outline" onClick={() => router.back()}>
             Cancel
           </Button>
-          <Button type="submit" disabled={loading}>
+          <Button type="submit" busy={loading}>
             {loading ? "Saving…" : "Save Changes"}
           </Button>
         </div>

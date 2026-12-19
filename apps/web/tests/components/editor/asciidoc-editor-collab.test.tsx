@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
@@ -95,7 +94,7 @@ jest.mock('@/lib/codemirror/asciidoc-fold', () => ({ asciidocFold: {} }));
 jest.mock('@/lib/codemirror/asciidoc-table-context', () => ({ tableContextField: { field: true } }));
 
 jest.mock('@/hooks/use-editor-preferences', () => ({
-  useEditorPreferences: () => ({ fontSize: 14, theme: 'default', softWrap: true, spellIgnore: [], setFontSize: jest.fn(), setTheme: jest.fn(), setSoftWrap: jest.fn() }),
+  useEditorPreferences: () => ({ fontSize: 14, theme: 'default', softWrap: true, spellIgnore: [], spellcheckEnabled: true, setFontSize: jest.fn(), setTheme: jest.fn(), setSoftWrap: jest.fn() }),
 }));
 
 // Surface the collab presence bar so we can assert it renders on the collab path.
@@ -254,6 +253,19 @@ describe('AsciiDocEditor — collaboration path', () => {
 describe('AsciiDocEditor — collab-unavailable read-only fallback', () => {
   test('forces read-only and disables autosave', () => {
     render(<AsciiDocEditor content="x" canEdit projectId="p1" fileNodeId="f1" collabUnavailable />);
+    expect(mountSpy.mock.calls.at(-1)?.[0].canEdit).toBe(false);
+    expect(mockUseAutoSave).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
+  });
+
+  test('says an AsciiDoc document without its collaborative document is a fault to reload past', () => {
+    render(<AsciiDocEditor content="x" canEdit projectId="p1" fileNodeId="f1" collabUnavailable />);
+    expect(screen.getByTestId('collab-banner-unavailable')).toHaveTextContent(/reload/i);
+  });
+
+  test('says a text file stored as a file, not as an editable document, is read-only by its type, and keeps it read-only', () => {
+    render(<AsciiDocEditor content="# Readme" canEdit projectId="p1" fileNodeId="f1" isAsciiDoc={false} collabUnavailable />);
+    expect(screen.getByTestId('collab-banner-not-co-editable')).toBeInTheDocument();
+    expect(screen.queryByTestId('collab-banner-unavailable')).not.toBeInTheDocument();
     expect(mountSpy.mock.calls.at(-1)?.[0].canEdit).toBe(false);
     expect(mockUseAutoSave).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
   });
@@ -603,5 +615,41 @@ describe('AsciiDocEditor — grammar actions and edit permission', () => {
       act(() => grammar.apply(issue, fix));
       expect(documentEdits()).toEqual([]);
     });
+  });
+});
+
+describe('AsciiDocEditor — a text file that is not AsciiDoc', () => {
+  test('opens a .gitignore editable in its own language, with no spelling or grammar check and no word count', () => {
+    render(
+      <AsciiDocEditor content={'node_modules/\n'} canEdit collab={makeBinding('editor')} projectId="p1" fileNodeId="f1" openPath=".gitignore" isAsciiDoc={false} />,
+    );
+    const options = mountSpy.mock.calls.at(-1)?.[0];
+    expect(options.canEdit).toBe(true);
+    expect(options.asciidocEditing).toBe(false);
+    expect(options.languagePath).toBe('.gitignore');
+    expect(options.spellcheckEnabled).toBe(false);
+    expect(options.grammarEnabled).toBe(false);
+    expect(screen.getByTestId('editor-status-bar')).toBeInTheDocument();
+    expect(screen.queryByTestId('editor-word-count')).toBeNull();
+    expect(screen.queryByTestId('editor-reading-time')).toBeNull();
+    expect(screen.queryByTestId('collab-banner-not-co-editable')).toBeNull();
+  });
+
+  test('keeps the spelling check and the word count for prose such as a README.md', () => {
+    render(
+      <AsciiDocEditor content={'# Read me\n'} canEdit collab={makeBinding('editor')} projectId="p1" fileNodeId="f1" openPath="docs/README.md" isAsciiDoc={false} />,
+    );
+    const options = mountSpy.mock.calls.at(-1)?.[0];
+    expect(options.asciidocEditing).toBe(false);
+    expect(options.spellcheckEnabled).toBe(true);
+    expect(screen.getByTestId('editor-word-count')).toBeInTheDocument();
+  });
+
+  test('keeps the AsciiDoc language and features for an AsciiDoc file', () => {
+    render(<AsciiDocEditor content="= Title" canEdit collab={makeBinding('editor')} projectId="p1" fileNodeId="f1" openPath="index.adoc" />);
+    const options = mountSpy.mock.calls.at(-1)?.[0];
+    expect(options.asciidocEditing).toBe(true);
+    expect(options.spellcheckEnabled).toBe(true);
+    expect(screen.getByTestId('editor-word-count')).toBeInTheDocument();
   });
 });

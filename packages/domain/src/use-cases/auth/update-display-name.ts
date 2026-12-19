@@ -1,4 +1,3 @@
-import { User } from '../../entities/user';
 import { UserId } from '../../value-objects/ids/user-id';
 import { UserRepository } from '../../ports/user/user.repository';
 import { DomainError } from '../../errors/domain-error';
@@ -34,20 +33,10 @@ export class UpdateDisplayNameUseCase {
       return { success: false, error: new UserNotFoundError(userId.value) };
     }
 
-    const updatedUser = new User(
-      user.id,
-      user.email,
-      displayName,
-      user.passwordHash,
-      user.passwordHistory,
-      user.samlSubject,
-      user.mfaSecret,
-      user.isAdmin,
-      user.timestamps,
-      user.emailVerified,
-      user.registrationMethod,
-    );
-    await this.userRepo.save(updatedUser);
+    const updatedUser = user.with({ displayName });
+    if (!(await this.userRepo.saveChanges(user, updatedUser))) {
+      return { success: false, error: new UserNotFoundError(userId.value) };
+    }
 
     return { success: true, value: { userId: user.id } };
   }

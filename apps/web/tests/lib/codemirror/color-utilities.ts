@@ -41,6 +41,12 @@ function hue2rgb(p: number, q: number, t: number): number {
   return p;
 }
 
+/** A colour as gamma-encoded red, green and blue channels, each in [0, 1]. */
+export type RGB = readonly [number, number, number];
+
+/** Convert HSL (degrees, %, %) to its gamma-encoded sRGB [0, 1] triple. */
+export const hslToSRGB = (hsl: HSLTuple): RGB => hslToLinearRGB(hsl);
+
 /** Convert HSL (degrees, %, %) to linear RGB [0, 1] triple. */
 export function hslToLinearRGB(hsl: HSLTuple): [number, number, number] {
   const h = hsl.h / 360;
@@ -70,7 +76,10 @@ function linearize(c: number): number {
  * Result is in [0, 1] (0 = black, 1 = white).
  */
 export function relativeLuminance(hsl: HSLTuple): number {
-  const [r, g, b] = hslToLinearRGB(hsl);
+  return luminanceOf(hslToSRGB(hsl));
+}
+
+function luminanceOf([r, g, b]: RGB): number {
   return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
 }
 
@@ -79,8 +88,13 @@ export function relativeLuminance(hsl: HSLTuple): number {
  * Returns a ratio ≥ 1 (1 = identical, 21 = black on white).
  */
 export function wcagContrastRatio(fg: HSLTuple, bg: HSLTuple): number {
-  const l1 = relativeLuminance(fg);
-  const l2 = relativeLuminance(bg);
+  return contrastOf(hslToSRGB(fg), hslToSRGB(bg));
+}
+
+/** {@link wcagContrastRatio} for colours already blended with what is behind them. */
+export function contrastOf(fg: RGB, bg: RGB): number {
+  const l1 = luminanceOf(fg);
+  const l2 = luminanceOf(bg);
   const lighter = Math.max(l1, l2);
   const darker = Math.min(l1, l2);
   return (lighter + 0.05) / (darker + 0.05);

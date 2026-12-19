@@ -1,4 +1,3 @@
-import { User } from '../../entities/user';
 import { UserId } from '../../value-objects/ids/user-id';
 import { UserRepository } from '../../ports/user/user.repository';
 import { DomainError } from '../../errors/domain-error';
@@ -9,6 +8,7 @@ import { PasswordPolicy, validatePassword } from '../../value-objects/identity/p
 import { Result } from '../../types/result';
 import { PasswordHasher } from '../../services/password-hasher';
 import { BreachChecker } from '../../services/breach-checker';
+import { SessionRepository } from '../../ports/user/session.repository';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { RequestContext } from '../../types/request-context';
 import { Logger } from '../../ports/observability/logger';
@@ -26,7 +26,8 @@ export interface ChangePasswordResult {
  *
  * Validates current password, validates new password against policy,
  * checks password history, checks for breached passwords, updates the hash,
- * and rotates history.
+ * rotates history, and ends the user's other sessions: whoever knew the old
+ * password may be signed in on one of them.
  */
 export class ChangePasswordUseCase {
   /**
@@ -34,6 +35,9 @@ export class ChangePasswordUseCase {
    * @param passwordHasher - Service for password hashing and verification.
    * @param passwordPolicy - Password policy to validate the new password against.
    * @param breachChecker - Service to check if a password appears in breach databases.
+   * @param auditLogRepo - Repository the change is recorded in.
+   * @param sessionRepo - Repository used to end the user's other sessions.
+   * @param logger - Reports an audit entry that could not be written.
    */
   constructor(
     private readonly userRepo: UserRepository,
@@ -41,6 +45,7 @@ export class ChangePasswordUseCase {
     private readonly passwordPolicy: PasswordPolicy,
     private readonly breachChecker: BreachChecker,
     private readonly auditLogRepo: AuditLogRepository,
+    private readonly sessionRepo: SessionRepository,
     private readonly logger?: Logger,
   ) {}
 
@@ -51,6 +56,8 @@ export class ChangePasswordUseCase {
    * @param currentPassword - The user's current plaintext password.
    * @param newPassword - The new plaintext password to set.
    * @param historyDepth - Maximum number of previous passwords to retain.
+   * @param currentSessionId - The session the change is made from, the only one that stays signed in.
+   * @param context - Where the request came from, for the audit entry.
    * @returns Success with userId, or a DomainError for validation failure, invalid password, or reuse.
    */
   async execute(
@@ -58,6 +65,7 @@ export class ChangePasswordUseCase {
     currentPassword: string,
     newPassword: string,
     historyDepth: number,
+    currentSessionId: string,
     context?: RequestContext,
   ): Promise<Result<ChangePasswordResult, DomainError>> {
     const validationError = validatePassword(newPassword, this.passwordPolicy);
@@ -109,20 +117,11 @@ export class ChangePasswordUseCase {
     const newPasswordHash = await this.passwordHasher.hash(newPassword);
     const updatedHistory = [...user.passwordHistory, user.passwordHash].slice(-historyDepth);
 
-    const updatedUser = new User(
-      user.id,
-      user.email,
-      user.displayName,
-      newPasswordHash,
-      updatedHistory,
-      user.samlSubject,
-      user.mfaSecret,
-      user.isAdmin,
-      user.timestamps,
-      user.emailVerified,
-      user.registrationMethod,
-    );
-    await this.userRepo.save(updatedUser);
+    const updatedUser = user.with({ passwordHash: newPasswordHash, passwordHistory: updatedHistory });
+    if (!(await this.userRepo.saveChanges(user, updatedUser))) {
+      return { success: false, error: new InvalidPasswordError('Current password is incorrect') };
+    }
+    await this.sessionRepo.deleteByUserId(userId, currentSessionId);
 
     // Best-effort: the password change already committed before the audit write, so an
     // audit-store failure must NOT surface as the result (the failure reason must stay

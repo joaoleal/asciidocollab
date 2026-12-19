@@ -55,4 +55,12 @@ export interface FileNodeRepository {
    * @returns A promise that resolves when the operation completes.
    */
   delete(id: FileNodeId): Promise<void>;
+
+  /**
+   * Removes many file nodes at once, all or none of them. An id without a node is ignored.
+   *
+   * @param ids - The file nodes to delete; keep the list to a size one database statement can carry.
+   * @returns A promise that resolves when they are gone.
+   */
+  deleteMany(ids: readonly FileNodeId[]): Promise<void>;
 }

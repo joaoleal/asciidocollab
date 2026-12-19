@@ -212,4 +212,21 @@ describe('invalidation keeps the document styled while the replacement is fetche
     await cache.sync([themeEntry]);
     expect(cache.getFiles()['corporate-theme.yml']).toBe('base:\n  font-color: #ff0000\n');
   });
+
+  it('reads every held file again after a change that names none', async () => {
+    const contents = { 'node-theme': 'base:\n', 'node-bib': '@book{a}' };
+    const entries = [themeEntry, { path: 'refs.bib', fileNodeId: 'node-bib' }];
+    const cache = createAuxiliaryTextCache(fetcherFor(contents));
+    await cache.sync(entries);
+    contents['node-theme'] = 'base:\n  font-size: 12\n';
+    contents['node-bib'] = '@book{b}';
+
+    cache.invalidateAll();
+    await cache.sync(entries);
+
+    expect(cache.getFiles()).toEqual({
+      'corporate-theme.yml': 'base:\n  font-size: 12\n',
+      'refs.bib': '@book{b}',
+    });
+  });
 });

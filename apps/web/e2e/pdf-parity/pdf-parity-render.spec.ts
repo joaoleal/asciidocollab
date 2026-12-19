@@ -14,9 +14,8 @@
  *   citations   the reference-list entries, order and (numeric styles) assigned numbers
  *   ink         rasterized ink-map footprint/position + text labels (math, diagrams)
  *
- * The suite self-gates on the ENGINE only: absent wasm ⇒ a clean skip, because a developer who has
- * not built a 70 MiB wasm module has not broken anything. An absent reference PDF is not the same
- * situation and is not treated the same way — see {@link committedReferencePdfs}.
+ * It fails without the built wasm engine, and when a committed reference PDF is missing (see
+ * {@link committedReferencePdfs}).
  */
 
 import { execFileSync } from 'node:child_process';
@@ -43,6 +42,7 @@ import {
   compareCitationFacts,
   CITED_WORKS,
 } from './harness/citations-check';
+import { requirePrerequisite } from '../helpers/prerequisites';
 
 const WEB_ROOT = process.cwd();
 const WASM_PATH = path.join(WEB_ROOT, '..', '..', 'packages', 'asciidoc-pdf', 'ruby', 'asciidoctor-pdf.wasm');
@@ -55,7 +55,6 @@ const MATHJAX_BUNDLE_DIR = path.join(WEB_ROOT, 'node_modules', 'mathjax');
 const MATHJAX_FONTS_DIR = path.join(WEB_ROOT, 'node_modules', '@mathjax');
 
 const enginePresent = existsSync(WASM_PATH);
-const parityCases = loadParityCases(FIXTURES_DIR);
 
 /**
  * Every reference PDF the repository is committed to, as absolute paths.
@@ -92,6 +91,12 @@ function committedReferencePdfs(fixturesDirectory: string): ReadonlySet<string> 
 }
 
 const committedReferences = committedReferencePdfs(FIXTURES_DIR);
+
+const declaredCases = loadParityCases(FIXTURES_DIR);
+/** The cases that have a reference to compare with; only the template has none, which a test below holds. */
+const parityCases = declaredCases.filter(
+  (entry) => existsSync(entry.referencePath) || committedReferences.has(entry.referencePath),
+);
 
 /**
  * Build the fixture's snapshot: its source tree plus the render fields its manifest declares.
@@ -207,10 +212,8 @@ test.describe('PDF reference parity (render vs external build)', () => {
   let mathjaxFontsServer: StaticServer;
 
   test.beforeAll(async () => {
-    test.skip(
-      !enginePresent,
-      `Asciidoctor-PDF wasm engine not present at ${WASM_PATH}; build it to enable the parity suite.`,
-    );
+    requirePrerequisite(enginePresent, `No Asciidoctor-PDF wasm engine at ${WASM_PATH}; build it with \`pnpm wasm\`.`);
+    requirePrerequisite(existsSync(MERMAID_BUNDLE), `No mermaid bundle at ${MERMAID_BUNDLE}; run \`pnpm install\`.`);
     engine = await createParityEngine(WASM_PATH);
     mathjaxServer = await startStaticServer(MATHJAX_BUNDLE_DIR);
     mathjaxFontsServer = await startStaticServer(MATHJAX_FONTS_DIR);
@@ -235,9 +238,15 @@ test.describe('PDF reference parity (render vs external build)', () => {
 
   // The corpus-wide half of the same gate, which names every loss at once instead of leaving them to
   // be found one failing case at a time. A reference PDF that vanishes must not quietly remove a
-  // comparison: before this, `existsSync` below turned it into a skip, and a skip inside a green run
+  // comparison: before this, it turned into a skip, and a skip inside a green run
   // is how the suite would go on reporting success having compared one document fewer than it did
   // yesterday. `example` is exempt by construction, not by name — see {@link committedReferencePdfs}.
+  // A fixture without a reference compares nothing, and it would do so without a word.
+  test('every fixture but the template has a reference to compare with', () => {
+    const inert = declaredCases.filter((entry) => !parityCases.includes(entry)).map((entry) => entry.fixture);
+    expect(inert).toEqual(['example']);
+  });
+
   test('no fixture has lost its committed reference PDF', () => {
     const lost = parityCases
       .filter((entry) => committedReferences.has(entry.referencePath) && !existsSync(entry.referencePath))
@@ -247,25 +256,13 @@ test.describe('PDF reference parity (render vs external build)', () => {
 
   for (const parityCase of parityCases) {
     test(`${parityCase.id} matches the reference build`, async ({ page }) => {
-      // Absent AND untracked ⇒ a fixture that never had a reference: the declared template, inert on
-      // purpose. Absent but TRACKED ⇒ a reference this repository is committed to has gone missing,
-      // which is a defect in the corpus and is asserted rather than skipped past.
       const referenceLabel = path.relative(FIXTURES_DIR, parityCase.referencePath);
       const referencePresent = existsSync(parityCase.referencePath);
-      test.skip(
-        !referencePresent && !committedReferences.has(parityCase.referencePath),
-        `${referenceLabel} not committed yet; this fixture stays inert until a reference is generated for it.`,
-      );
       expect(
         referencePresent,
         `${referenceLabel} is committed to git but missing from the working tree — the reference was ` +
           `lost, not never generated. Restore it (git checkout) rather than regenerating it.`,
       ).toBe(true);
-
-      test.skip(
-        parityCase.needsBrowser && !existsSync(MERMAID_BUNDLE),
-        'mermaid bundle not installed.',
-      );
 
       const shims = parityCase.needsBrowser
         ? browserShims(page as Page, {
@@ -332,8 +329,7 @@ test.describe('PDF reference parity (render vs external build)', () => {
   test('the same theme and document render identically twice', async ({ page }) => {
     // Guards the fixture directory being gone, not its reference being absent: this test renders
     // twice and compares the two renders to each other, so it never reads a reference PDF at all.
-    test.skip(determinismCase === undefined, 'theme-editing fixture is not present.');
-    if (determinismCase === undefined) return;
+    requirePrerequisite(determinismCase !== undefined, 'The theme-editing fixture is missing.');
 
     const shims = determinismCase.needsBrowser
       ? browserShims(page as Page, {

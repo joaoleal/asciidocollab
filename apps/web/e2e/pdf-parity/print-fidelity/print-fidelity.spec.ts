@@ -778,7 +778,6 @@ for (const { name, why } of FIXTURES) {
             // `innerText`, not `textContent`, and that is the whole point: `textContent` reports the
             // text of a `display: none` element too, so it would read the details line the page is
             // being asserted not to show.
-            // eslint-disable-next-line unicorn/prefer-dom-node-text-content -- see above
             text: (column as HTMLElement).innerText,
             title: column.querySelector('h1')?.textContent ?? '',
             hasHeader: column.querySelector('#header') !== null,
@@ -791,7 +790,6 @@ for (const { name, why } of FIXTURES) {
           const details = column.querySelector('#header .details');
           const measured = {
             detailsHeightPx: (details as HTMLElement | null)?.getBoundingClientRect().height ?? -1,
-            // eslint-disable-next-line unicorn/prefer-dom-node-text-content -- as above
             textWithHeader: (column as HTMLElement).innerText,
           };
           standalone.remove();

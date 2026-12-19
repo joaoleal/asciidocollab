@@ -4,12 +4,14 @@ import {
   UserId,
   ProjectId,
   FileNodeId,
+  hasReservedMetadataSegment,
 } from '@asciidocollab/domain';
 import type { FileTreeEventDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { requestLogger } from '../../lib/request-logger';
-import { sendFileTreeError, toNodeType } from './file-tree-errors';
+import { requireProjectMembership, writeProjectFiles } from '../../lib/git-write-lock';
+import { sendFileTreeError, toNodeType, sendHiddenMetadataError } from './file-tree-errors';
 
 /** Registers DELETE /projects/:projectId/files/:fileNodeId. */
 export async function fileTreeDeleteRoutes(app: FastifyInstance): Promise<void> {
@@ -32,15 +34,32 @@ export async function fileTreeDeleteRoutes(app: FastifyInstance): Promise<void> 
       );
 
       const fileNodeBeforeDelete = await request.server.repos.fileNode.findById(fileNodeId);
-      const result = await useCase.execute(actorId, fileNodeId, projectId, requestContextFrom(request));
-      if (!result.success) {
-        return sendFileTreeError(reply, result.error);
+
+      // Defense-in-depth: a node whose stored path resolves into .git/.collab must never be
+      // deleted through the app, even if such a node somehow exists (it can never be created or
+      // renamed into one via this API — see file-tree-create.ts / file-tree-patch.ts).
+      if (fileNodeBeforeDelete && hasReservedMetadataSegment(fileNodeBeforeDelete.path.value)) {
+        return sendHiddenMetadataError(reply);
       }
-      if (fileNodeBeforeDelete) {
-        const event: FileTreeEventDto = { type: 'deleted', fileNodeId: fileNodeId.value, nodeType: toNodeType(fileNodeBeforeDelete.type.value), name: fileNodeBeforeDelete.name, path: fileNodeBeforeDelete.path.value, parentId: fileNodeBeforeDelete.parentId?.value ?? null };
-        request.server.fileTreeEventBus.emit(projectId.value, event);
+
+      // Membership gate: a non-member must be refused (403) before the write-lock is looked up below, or
+      // its 409 would leak that the project exists and has active git activity.
+      const membershipCheck = await requireProjectMembership(request, actorId, projectId);
+      if (!membershipCheck.success) {
+        return sendFileTreeError(reply, membershipCheck.error);
       }
-      return reply.status(204).send();
+
+      return writeProjectFiles(request, reply, projectId, async () => {
+        const result = await useCase.execute(actorId, fileNodeId, projectId, requestContextFrom(request));
+        if (!result.success) {
+          return sendFileTreeError(reply, result.error);
+        }
+        if (fileNodeBeforeDelete) {
+          const event: FileTreeEventDto = { type: 'deleted', fileNodeId: fileNodeId.value, nodeType: toNodeType(fileNodeBeforeDelete.type.value), name: fileNodeBeforeDelete.name, path: fileNodeBeforeDelete.path.value, parentId: fileNodeBeforeDelete.parentId?.value ?? null };
+          request.server.fileTreeEventBus.emit(projectId.value, event);
+        }
+        return reply.status(204).send();
+      });
     },
   );
 }

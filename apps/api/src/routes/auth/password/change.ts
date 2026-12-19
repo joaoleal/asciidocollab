@@ -46,6 +46,7 @@ export async function passwordChangeRoute(app: FastifyInstance): Promise<void> {
       buildPasswordPolicy(),
       request.server.services.breachChecker,
       request.server.repos.auditLog,
+      request.server.repos.session,
       requestLogger(request),
     );
 
@@ -54,6 +55,7 @@ export async function passwordChangeRoute(app: FastifyInstance): Promise<void> {
       currentPassword,
       newPassword,
       historyDepth,
+      request.session.sessionId,
       requestContextFrom(request),
     );
 

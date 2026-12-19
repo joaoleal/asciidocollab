@@ -118,7 +118,8 @@ export function EmailCard({ email: currentEmail }: EmailCardProperties) {
             )}
             <Button
               type="submit"
-              disabled={isUnchanged || !newEmail || !isFormValid || isPending}
+              busy={isPending}
+              disabledReason={isUnchanged ? "Nothing has changed" : (!newEmail || !isFormValid) && "Enter a valid email address first"}
             >
               {isPending ? "Saving…" : "Save"}
             </Button>

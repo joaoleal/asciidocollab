@@ -1,6 +1,7 @@
 import { ResetPasswordUseCase } from '../../../src/use-cases/auth/reset-password';
 import { InMemoryUserRepository } from '../../ports/user/in-memory-user.repository';
 import { InMemoryPasswordResetTokenRepository } from '../../ports/auth-tokens/in-memory-password-reset-token.repository';
+import { InMemorySessionRepository } from '../../ports/user/in-memory-session.repository';
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
 import { User } from '../../../src/entities/user';
 import { UserId } from '../../../src/value-objects/ids/user-id';
@@ -57,15 +58,17 @@ describe('ResetPasswordUseCase', () => {
   let userRepo: InMemoryUserRepository;
   let tokenRepo: InMemoryPasswordResetTokenRepository;
   let auditLogRepo: InMemoryAuditLogRepository;
+  let sessionRepo: InMemorySessionRepository;
 
   beforeEach(() => {
     userRepo = new InMemoryUserRepository();
     tokenRepo = new InMemoryPasswordResetTokenRepository();
     auditLogRepo = new InMemoryAuditLogRepository();
+    sessionRepo = new InMemorySessionRepository();
   });
 
   function makeUseCase(hasher = makePasswordHasher()) {
-    return new ResetPasswordUseCase(userRepo, tokenRepo, hasher, makeTokenGenerator(), defaultPolicy, auditLogRepo);
+    return new ResetPasswordUseCase(userRepo, tokenRepo, hasher, makeTokenGenerator(), defaultPolicy, auditLogRepo, sessionRepo);
   }
 
   test('returns InvalidTokenError when token not found', async () => {
@@ -115,6 +118,24 @@ describe('ResetPasswordUseCase', () => {
     expect(updated?.passwordHash).toBe('new-hash');
   });
 
+  test('ends every session of the user, and nobody else\'s', async () => {
+    const userId = UserId.create(randomUUID());
+    await userRepo.save(makeUser(userId));
+    await tokenRepo.save(makeToken(userId));
+    sessionRepo.sessions.set('first', userId.value);
+    sessionRepo.sessions.set('second', userId.value);
+    sessionRepo.sessions.set('somebody-else', randomUUID());
+
+    await makeUseCase().execute(RAW_TOKEN, VALID_PASSWORD, 5);
+
+    expect([...sessionRepo.sessions.keys()]).toEqual(['somebody-else']);
+  });
+
+  test('leaves the sessions alone when the reset is refused', async () => {
+    await makeUseCase().execute(RAW_TOKEN, VALID_PASSWORD, 5);
+    expect(sessionRepo.deletedUserIds).toEqual([]);
+  });
+
   test('records an audit log entry on successful password reset', async () => {
     const userId = UserId.create(randomUUID());
     await userRepo.save(makeUser(userId));
@@ -135,7 +156,7 @@ describe('ResetPasswordUseCase', () => {
     const throwingAudit = { save: jest.fn().mockRejectedValue(new Error('audit db down')) } as never;
     const logger = { warn: jest.fn() };
     const useCase = new ResetPasswordUseCase(
-      userRepo, tokenRepo, makePasswordHasher(), makeTokenGenerator(), defaultPolicy, throwingAudit, logger,
+      userRepo, tokenRepo, makePasswordHasher(), makeTokenGenerator(), defaultPolicy, throwingAudit, sessionRepo, logger,
     );
 
     // The password reset (the business operation) committed before the audit write,

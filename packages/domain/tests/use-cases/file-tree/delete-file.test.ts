@@ -24,6 +24,9 @@ import { MimeType } from '../../../src/value-objects/files/mime-type';
 import { ContentId } from '../../../src/value-objects/ids/content-id';
 import { YjsStateId } from '../../../src/value-objects/ids/yjs-state-id';
 
+/** A distinct valid id per kind and index. */
+const uuid = (kind: string, index: number) => `${kind}e8400-e29b-41d4-a716-${String(index).padStart(12, '0')}`;
+
 describe('DeleteFileUseCase', () => {
   let projectRepo: InMemoryProjectRepository;
   let fileNodeRepo: InMemoryFileNodeRepository;
@@ -179,6 +182,40 @@ describe('DeleteFileUseCase', () => {
     const logs = await auditLogRepo.findByProjectId(projectId);
     expect(logs).toHaveLength(1);
     expect(logs[0].action).toBe('file.deleted');
+  });
+
+  test('cascades through nested folders and deletes files that have no document', async () => {
+    const nestedFolderId = FileNodeId.create('110e8400-e29b-41d4-a716-44665544001a');
+    const documentlessFileId = FileNodeId.create('220e8400-e29b-41d4-a716-44665544001b');
+
+    await fileNodeRepo.save(
+      new FileNode(
+        nestedFolderId,
+        projectId,
+        childFolderId,
+        'nested-folder',
+        FileNodeType.create('folder'),
+        FilePath.create('/child-folder/nested-folder'),
+      ),
+    );
+    await fileNodeRepo.save(
+      new FileNode(
+        documentlessFileId,
+        projectId,
+        nestedFolderId,
+        'plain.txt',
+        FileNodeType.create('file'),
+        FilePath.create('/child-folder/nested-folder/plain.txt'),
+      ),
+    );
+
+    const result = await useCase.execute(actorId, childFolderId, projectId);
+
+    expect(result.success).toBe(true);
+    expect(await fileNodeRepo.findById(childFolderId)).toBeNull();
+    expect(await fileNodeRepo.findById(nestedFolderId)).toBeNull();
+    expect(await fileNodeRepo.findById(documentlessFileId)).toBeNull();
+    expect(await fileNodeRepo.findById(rootFolderId)).not.toBeNull();
   });
 
   test('returns error when deleting root folder', async () => {
@@ -390,6 +427,50 @@ describe('DeleteFileUseCase with ProjectFileStore + YjsStateStore', () => {
     expect(result.success).toBe(true);
 
     expect(await yjsStateStore.load(projectId, childYjsStateId)).toBeNull();
+  });
+
+  it('deletes a large nested folder in a few batches, leaving the rest of the project alone', async () => {
+    let parentId = folderNodeId;
+    let parentPath = '/child-folder';
+    for (let index = 0; index < 1200; index += 1) {
+      if (index % 400 === 0) {
+        const id = FileNodeId.create(uuid('aaa', index));
+        parentPath = `${parentPath}/level-${index}`;
+        await fileNodeRepo.save(new FileNode(id, projectId, parentId, `level-${index}`, FileNodeType.create('folder'), FilePath.create(parentPath)));
+        parentId = id;
+      }
+      const id = FileNodeId.create(uuid('bbb', index));
+      const name = `file-${index}.adoc`;
+      await fileNodeRepo.save(new FileNode(id, projectId, parentId, name, FileNodeType.create('file'), FilePath.create(`${parentPath}/${name}`)));
+      const stateId = YjsStateId.create(uuid('ccc', index));
+      await documentRepo.save(new Document(DocumentId.create(uuid('ddd', index)), id, ContentId.create(uuid('eee', index)), stateId, MimeType.create('text/asciidoc')));
+      await yjsStateStore.save(projectId, stateId, Buffer.from('state'));
+    }
+    const nodeBatches = jest.spyOn(fileNodeRepo, 'deleteMany');
+    const singles = jest.spyOn(fileNodeRepo, 'delete');
+
+    expect(await useCase.execute(actorId, folderNodeId, projectId)).toEqual({ success: true, value: { mainFileCleared: false } });
+
+    const left = await fileNodeRepo.findByProjectId(projectId);
+    expect(left.map((node) => node.name).toSorted()).toEqual(['Root', 'test-file.txt']);
+    expect(await documentRepo.findByFileNodeId(FileNodeId.create(uuid('bbb', 1199)))).toBeNull();
+    expect(await documentRepo.findByFileNodeId(fileNodeId)).not.toBeNull();
+    expect(await yjsStateStore.load(projectId, YjsStateId.create(uuid('ccc', 600)))).toBeNull();
+    expect(nodeBatches).toHaveBeenCalledTimes(3);
+    expect(singles).not.toHaveBeenCalled();
+    // The folder itself goes last, so an interrupted run never leaves files without a parent.
+    expect(nodeBatches.mock.calls.at(-1)?.[0].at(-1)).toEqual(folderNodeId);
+    expect(await auditLogRepo.findByProjectId(projectId)).toHaveLength(1);
+  });
+
+  it('completes a folder delete although a collaborative state can not be removed', async () => {
+    const childId = FileNodeId.create('ff0e8400-e29b-41d4-a716-446655440030');
+    await fileNodeRepo.save(new FileNode(childId, projectId, folderNodeId, 'n.adoc', FileNodeType.create('file'), FilePath.create('/child-folder/n.adoc')));
+    await documentRepo.save(new Document(DocumentId.create('ff0e8400-e29b-41d4-a716-446655440031'), childId, ContentId.create('aa0e8400-e29b-41d4-a716-446655440033'), YjsStateId.create('ff0e8400-e29b-41d4-a716-446655440032'), MimeType.create('text/asciidoc')));
+    jest.spyOn(yjsStateStore, 'delete').mockRejectedValue(new Error('disk'));
+
+    expect(await useCase.execute(actorId, folderNodeId, projectId)).toMatchObject({ success: true });
+    expect(await fileNodeRepo.findById(childId)).toBeNull();
   });
 
   it('returns FileNodeNotFoundError when the file node belongs to a different project', async () => {
@@ -658,6 +739,36 @@ describe('DeleteFileUseCase — main-file consistency', () => {
     if (result.success) expect(result.value.mainFileCleared).toBe(true);
     const reloaded = await projectRepo.findById(project);
     expect(reloaded!.mainFileNodeId).toBeNull();
+  });
+
+  it('clears the main-file configuration when the folder containing the main file is deleted', async () => {
+    const chaptersId = FileNodeId.create('cc0e8400-e29b-41d4-a716-44665544000c');
+    const nestedMainId = FileNodeId.create('dd0e8400-e29b-41d4-a716-44665544000d');
+    await fileNodeRepo.save(new FileNode(chaptersId, project, rootId, 'chapters', FileNodeType.create('folder'), FilePath.create('/chapters')));
+    await fileNodeRepo.save(new FileNode(nestedMainId, project, chaptersId, 'intro.adoc', FileNodeType.create('file'), FilePath.create('/chapters/intro.adoc')));
+    projectEntity.setMainFile(nestedMainId);
+    await projectRepo.save(projectEntity);
+
+    const result = await buildUseCase().execute(actor, chaptersId, project);
+
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.value.mainFileCleared).toBe(true);
+    const reloaded = await projectRepo.findById(project);
+    expect(reloaded!.mainFileNodeId).toBeNull();
+  });
+
+  it('leaves the main-file configuration intact when a folder that does not contain it is deleted', async () => {
+    const chaptersId = FileNodeId.create('cc0e8400-e29b-41d4-a716-44665544000c');
+    await fileNodeRepo.save(new FileNode(chaptersId, project, rootId, 'chapters', FileNodeType.create('folder'), FilePath.create('/chapters')));
+    projectEntity.setMainFile(mainId);
+    await projectRepo.save(projectEntity);
+
+    const result = await buildUseCase().execute(actor, chaptersId, project);
+
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.value.mainFileCleared).toBe(false);
+    const reloaded = await projectRepo.findById(project);
+    expect(reloaded!.mainFileNodeId!.value).toBe(mainId.value);
   });
 
   it('leaves the main-file configuration intact when a different file is deleted', async () => {

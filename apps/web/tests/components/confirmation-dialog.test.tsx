@@ -1,12 +1,40 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
+import { Trash2 } from 'lucide-react';
 import { ConfirmationDialog } from '@/components/confirmation-dialog';
+
+/** The shape of the dismissal events Radix hands to the outside-interaction guards. */
+interface DismissEvent {
+  preventDefault: () => void;
+}
+
+// Radix decides on its own whether an outside pointer-down counts as a dismissal, and under jsdom
+// it never does — so the guard the dialog installs would go untested. Capturing the handler off
+// Radix's Content (while still rendering the real one) lets the guard be exercised directly.
+let capturedPointerDownOutside: ((event: DismissEvent) => void) | undefined;
+jest.mock('@radix-ui/react-dialog', () => {
+  const actual = jest.requireActual('@radix-ui/react-dialog');
+  return {
+    ...actual,
+    Content: ({
+      onPointerDownOutside,
+      ...rest
+    }: {
+      onPointerDownOutside: (event: DismissEvent) => void;
+      children: React.ReactNode;
+    }) => {
+      capturedPointerDownOutside = onPointerDownOutside;
+      return <actual.Content onPointerDownOutside={onPointerDownOutside} {...rest} />;
+    },
+  };
+});
 
 describe('ConfirmationDialog', () => {
   test('renders title and description when open', () => {
     render(
       <ConfirmationDialog
         open={true}
+        icon={Trash2}
         onOpenChange={jest.fn()}
         title="Remove member"
         description="Are you sure you want to remove this member?"
@@ -22,6 +50,7 @@ describe('ConfirmationDialog', () => {
     render(
       <ConfirmationDialog
         open={true}
+        icon={Trash2}
         onOpenChange={jest.fn()}
         title="Delete"
         description="Permanent."
@@ -37,6 +66,7 @@ describe('ConfirmationDialog', () => {
     render(
       <ConfirmationDialog
         open={true}
+        icon={Trash2}
         onOpenChange={onOpenChange}
         title="Delete"
         description="Permanent."
@@ -51,6 +81,7 @@ describe('ConfirmationDialog', () => {
     render(
       <ConfirmationDialog
         open={false}
+        icon={Trash2}
         onOpenChange={jest.fn()}
         title="Hidden title"
         description="Hidden."
@@ -64,6 +95,7 @@ describe('ConfirmationDialog', () => {
     render(
       <ConfirmationDialog
         open={true}
+        icon={Trash2}
         onOpenChange={jest.fn()}
         title="Archive"
         description="Archive it?"
@@ -80,6 +112,7 @@ describe('ConfirmationDialog', () => {
     render(
       <ConfirmationDialog
         open={true}
+        icon={Trash2}
         onOpenChange={jest.fn()}
         title="Delete"
         description="Permanent."
@@ -98,6 +131,7 @@ describe('ConfirmationDialog', () => {
     render(
       <ConfirmationDialog
         open={true}
+        icon={Trash2}
         onOpenChange={onOpenChange}
         title="Sticky"
         description="Stays open."
@@ -112,15 +146,33 @@ describe('ConfirmationDialog', () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
+  test('refuses an outside pointer-down as a way of dismissing the decision', () => {
+    capturedPointerDownOutside = undefined as ((event: DismissEvent) => void) | undefined;
+    render(
+      <ConfirmationDialog
+        open={true}
+        icon={Trash2}
+        onOpenChange={jest.fn()}
+        title="Sticky"
+        description="Stays open."
+        onConfirm={jest.fn()}
+      />,
+    );
+    const preventDefault = jest.fn();
+    expect(capturedPointerDownOutside).toBeDefined();
+    capturedPointerDownOutside?.({ preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+  });
+
   test('awaits an async onConfirm handler', async () => {
     const onConfirm = jest.fn().mockResolvedValue(undefined);
     render(
       <ConfirmationDialog
         open={true}
+        icon={Trash2}
         onOpenChange={jest.fn()}
         title="Delete"
         description="Permanent."
-        variant="default"
         onConfirm={onConfirm}
       />,
     );

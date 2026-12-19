@@ -1,5 +1,9 @@
 import React from 'react';
 import { useState, useMemo, useEffect, useRef } from 'react';
+import { Hash } from 'lucide-react';
+import { AppDialog } from '@/components/ui/app-dialog';
+import { Button } from '@/components/ui/button';
+import { Pressable } from '@/components/ui/pressable';
 import type { ProjectSymbol } from '@asciidocollab/shared';
 
 interface EditorGoToSymbolProperties {
@@ -79,51 +83,57 @@ export function EditorGoToSymbol({ open, symbols, pathOf, onSelect, onClose }: E
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-[12vh]"
-      onMouseDown={onClose}
+    <AppDialog
+      open
+      onOpenChange={onClose}
+      dismissal="escape-or-outside"
+      icon={Hash}
+      title="Go to symbol"
+      description="Type to find a heading, anchor or attribute, then press Enter to open it."
+      size="md"
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        inputReference.current?.focus();
+      }}
+      footer={
+        <Button variant="outline" onClick={onClose}>
+          Close
+        </Button>
+      }
     >
-      <div
-        role="dialog"
+      <input
+        ref={inputReference}
+        type="text"
         aria-label="Go to symbol"
-        className="w-full max-w-lg rounded-lg border bg-background shadow-lg"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <input
-          ref={inputReference}
-          type="text"
-          aria-label="Go to symbol"
-          placeholder="Go to symbol…"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={handleKeyDown}
-          className="w-full bg-transparent px-4 py-3 text-sm outline-none border-b"
-        />
-        <ul className="max-h-80 overflow-y-auto py-1">
-          {matches.length === 0 ? (
-            <li className="px-4 py-2 text-sm text-muted-foreground">No matching symbols.</li>
-          ) : (
-            matches.map((symbol, index) => (
-              <li key={`${symbol.fileId}:${symbol.kind}:${symbol.name}:${symbol.range.from}`}>
-                <button
-                  type="button"
-                  className={`flex w-full items-baseline justify-between gap-3 px-4 py-1.5 text-left text-sm ${
-                    index === highlight ? 'bg-accent' : 'hover:bg-muted'
-                  }`}
-                  onMouseEnter={() => setHighlight(index)}
-                  onClick={() => onSelect(symbol)}
-                >
-                  <span className="truncate">
-                    <span className="font-medium">{symbol.name}</span>
-                    <span className="ml-2 text-xs text-muted-foreground">{symbol.kind}</span>
-                  </span>
-                  <span className="shrink-0 text-xs text-muted-foreground truncate">{pathOf(symbol.fileId) ?? ''}</span>
-                </button>
-              </li>
-            ))
-          )}
-        </ul>
-      </div>
-    </div>
+        placeholder="Go to symbol…"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={handleKeyDown}
+        className="h-9 w-full shrink-0 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      />
+      <ul className="scroll-area max-h-80 overflow-y-auto rounded-md border py-1">
+        {matches.length === 0 ? (
+          <li className="px-4 py-2 text-sm text-muted-foreground">No matching symbols.</li>
+        ) : (
+          matches.map((symbol, index) => (
+            <li key={`${symbol.fileId}:${symbol.kind}:${symbol.name}:${symbol.range.from}`}>
+              <Pressable
+                className={`flex w-full items-baseline justify-between gap-3 px-4 py-1.5 text-sm ${
+                  index === highlight ? 'bg-accent' : 'hover:bg-muted'
+                }`}
+                onMouseEnter={() => setHighlight(index)}
+                onClick={() => onSelect(symbol)}
+              >
+                <span className="truncate">
+                  <span className="font-medium">{symbol.name}</span>
+                  <span className="ml-2 text-xs text-muted-foreground">{symbol.kind}</span>
+                </span>
+                <span className="shrink-0 text-xs text-muted-foreground truncate">{pathOf(symbol.fileId) ?? ''}</span>
+              </Pressable>
+            </li>
+          ))
+        )}
+      </ul>
+    </AppDialog>
   );
 }

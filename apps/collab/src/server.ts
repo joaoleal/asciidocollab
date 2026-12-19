@@ -4,12 +4,15 @@ import type {
   onConnectPayload,
   onDisconnectPayload,
   beforeHandleMessagePayload,
+  WebSocketLike,
 } from '@hocuspocus/server';
 import type { SystemSettingRepository, DocumentRepository } from '@asciidocollab/domain';
 import { YjsStateId, ProjectId, DocumentId } from '@asciidocollab/domain';
 import type { Result } from '@asciidocollab/domain';
 import { PRESENCE_ROOM_PREFIX, isPresenceRoom, parseContentRoom } from '@asciidocollab/shared';
 import pino from 'pino';
+import { UnloadGuardExtension } from './extensions/unload-guard.js';
+import { RoomSessions } from './room-sessions.js';
 
 const defaultLogger = pino({ redact: ['req.headers.cookie', 'req.headers.Cookie'] });
 
@@ -37,7 +40,25 @@ export interface SessionCallbacks {
    * @returns Result indicating success or failure.
    */
   onRoomClose(projectId: ProjectId, documentId: DocumentId): Promise<Result<void, Error>>;
+  /**
+   * Called when a connection is refused here after every extension accepted it.
+   *
+   * Hocuspocus fires no `onDisconnect` for such a connection, so whatever an extension reserved for
+   * it has to be freed now.
+   *
+   * @param socketId - Hocuspocus' id of the refused connection.
+   */
+  onConnectionRejected?(socketId: string): void;
 }
+
+/** The part of a `ws` state machine that says the other side is gone, or going. */
+const SOCKET_CLOSING = 2;
+
+/**
+ * Refuses a connection whose client has already gone. Not an `Error`: Hocuspocus prints those, and a
+ * reader who clicks through files quickly is nothing to report.
+ */
+const CLIENT_LEFT = { code: 1001, reason: 'Going Away' };
 
 /** WebSocket close code for an over-limit message (RFC 6455 "Message Too Big"). */
 const MESSAGE_TOO_BIG = { code: 1009, reason: 'Message Too Big' };
@@ -93,11 +114,54 @@ export async function createCollabServer(
     : COLLAB_WRITEBACK_INTERVAL_DEFAULT;
   const maxDebounce = intervalSeconds * 1000;
 
+  // Both are only read from the hooks, which cannot run before the server below exists.
+  const sessions = new RoomSessions(() => server.hocuspocus);
+  // Every open socket by its upgrade request, with the document behind each room it opened a session for.
+  const sockets = new WeakMap<Request, { socket: WebSocketLike; documents: Map<string, DocumentId> }>();
+
+  /** Hocuspocus does not tell a hook that the client has already gone, so the hooks ask its socket. */
+  const hasLeft = (request: Request): boolean => (sockets.get(request)?.socket.readyState ?? 0) >= SOCKET_CLOSING;
+
+  /** Opens the session row of a content room, and takes it back if the client left in the meantime. */
+  const openSession = async (payload: onConnectPayload, callbacks: SessionCallbacks, documents: DocumentByYjsStateLookup) => {
+    const { documentName } = payload;
+    const { projectId, yjsStateId } = parseRoomName(documentName);
+    const document = await documents.findByYjsStateId(yjsStateId);
+    if (!document) {
+      logger.warn({ documentName }, 'Document not found for room; rejecting connection');
+      throw new Error('Document not found');
+    }
+    if (hasLeft(payload.request)) throw CLIENT_LEFT;
+    const result = await sessions.open(documentName, () => callbacks.onRoomOpen(projectId, document.id));
+    if (!result.success) {
+      logger.error({ err: result.error, documentName }, 'Failed to open collaboration session; rejecting connection to preserve the edit lock');
+      throw result.error;
+    }
+    // From here to the moment Hocuspocus owns the connection nothing waits for I/O, so a client that
+    // is still here now gets its onDisconnect. One that is not never will: without this its row would
+    // keep the file locked against saves and deletes until the server restarts.
+    if (hasLeft(payload.request)) {
+      await closeSession(documentName, callbacks, projectId, document.id);
+      throw CLIENT_LEFT;
+    }
+    sockets.get(payload.request)?.documents.set(documentName, document.id);
+    // Best-effort fast path: stash the documentId so onDisconnect can skip a DB lookup IF the
+    // context is preserved. Hocuspocus does NOT reliably carry the onConnect-mutated context
+    // into onDisconnect, so onDisconnect must (and does) fall back to a yjsStateId lookup.
+    payload.context.documentId = document.id;
+  };
+
+  /** Removes the session row of a room nobody is in any more. */
+  const closeSession = (documentName: string, callbacks: SessionCallbacks, projectId: ProjectId, documentId: DocumentId) =>
+    sessions.closeIfEmpty(documentName, async () => {
+      const result = await callbacks.onRoomClose(projectId, documentId);
+      if (!result.success) {
+        logger.error({ err: result.error, documentName }, 'Failed to close collaboration session');
+      }
+    });
+
   const onConnect = sessionCallbacks && documentRepository
     ? async (payload: onConnectPayload) => {
-        // Feature 024: presence rooms carry no document and have no CollaborationSession lifecycle —
-        // skip the document lookup + session open entirely (parseRoomName would also reject them).
-        if (isPresenceRoom(payload.documentName)) return;
         // This hook creates the CollaborationSession row behind the active-session edit lock
         // (spec-018): while a room is open, REST PUT /content and delete on the file are
         // blocked. It therefore REJECTS (throws) on ANY failure rather than letting a live room
@@ -106,32 +170,20 @@ export async function createCollabServer(
         // connection counting. onRoomOpen is an idempotent upsert, so calling it on every connect
         // is safe and avoids the two-simultaneous-first-connections race.
         //
-        // Trade-off: this hook runs AFTER ConnectionLimitExtension (which has already counted the
-        // connection) and Hocuspocus fires no onDisconnect for a connection rejected in onConnect,
-        // so a rejection here leaks that user's ConnectionLimit accounting (connection + room +
-        // socketUsers entry) until the next restart. Likewise, if the socket dies AFTER a
-        // successful onConnect but before Hocuspocus finishes setup, no onDisconnect fires and the
-        // session row stays open until restart (closeAll). Both are accepted, restart-recoverable
-        // costs of the best-effort in-memory ledger — see plan.md "ConnectionLimitExtension is a
-        // best-effort in-memory ledger" for the reconciliation follow-up that would self-heal them.
+        // It runs after every extension's onConnect, and Hocuspocus fires no onDisconnect for a
+        // connection that is rejected here, so a rejection frees the connection-limit slot itself.
+        // A document that fails to load after this hook is handled where it is loaded, below.
         try {
-          const { projectId, yjsStateId } = parseRoomName(payload.documentName);
-          const document = await documentRepository.findByYjsStateId(yjsStateId);
-          if (!document) {
-            logger.warn({ documentName: payload.documentName }, 'Document not found for room; rejecting connection');
-            throw new Error('Document not found');
-          }
-          const result = await sessionCallbacks.onRoomOpen(projectId, document.id);
-          if (!result.success) {
-            logger.error({ err: result.error, documentName: payload.documentName }, 'Failed to open collaboration session; rejecting connection to preserve the edit lock');
-            throw result.error;
-          }
-          // Best-effort fast path: stash the documentId so onDisconnect can skip a DB lookup IF the
-          // context is preserved. Hocuspocus does NOT reliably carry the onConnect-mutated context
-          // into onDisconnect, so onDisconnect must (and does) fall back to a yjsStateId lookup.
-          payload.context.documentId = document.id;
+          if (hasLeft(payload.request)) throw CLIENT_LEFT;
+          // Feature 024: presence rooms carry no document and have no CollaborationSession lifecycle —
+          // skip the document lookup + session open entirely (parseRoomName would also reject them).
+          if (isPresenceRoom(payload.documentName)) return;
+          await openSession(payload, sessionCallbacks, documentRepository);
         } catch (error) {
-          logger.error({ err: error, documentName: payload.documentName }, 'Error in onConnect; rejecting connection');
+          sessionCallbacks.onConnectionRejected?.(payload.socketId);
+          if (error !== CLIENT_LEFT) {
+            logger.error({ err: error, documentName: payload.documentName }, 'Error in onConnect; rejecting connection');
+          }
           throw error;
         }
       }
@@ -198,10 +250,7 @@ export async function createCollabServer(
               'Failed to flush the write-back before closing the collaboration session; the file store may lag',
             );
           }
-          const result = await sessionCallbacks.onRoomClose(projectId, documentId);
-          if (!result.success) {
-            logger.error({ err: result.error, documentName: payload.documentName }, 'Failed to close collaboration session');
-          }
+          await closeSession(payload.documentName, sessionCallbacks, projectId, documentId);
         } catch (error) {
           logger.error({ err: error, documentName: payload.documentName }, 'Error in onDisconnect');
         }
@@ -212,6 +261,13 @@ export async function createCollabServer(
     ? createMaxPayloadGuard(config.maxPayloadBytes)
     : undefined;
 
+  // The document of each load, by the connection settings Hocuspocus passes to both the load and its
+  // hooks; they belong to one load alone.
+  const loading = new WeakMap<object, { destroy(): void }>();
+  const rememberLoading: Extension = {
+    onLoadDocument: async ({ connectionConfig, document }) => { loading.set(connectionConfig, document); },
+  };
+
   // Hocuspocus v4: `Server` is a class wrapping the WS server + a Hocuspocus instance. The v2
   // static `Server.configure({...})` is replaced by `new Server({...})`; `ServerConfiguration`
   // extends the Hocuspocus `Configuration`, so the hooks/extensions/debounce config still apply.
@@ -219,11 +275,50 @@ export async function createCollabServer(
     port: config.port,
     debounce: 2000,
     maxDebounce,
-    extensions,
+    extensions: [new UnloadGuardExtension(), rememberLoading, ...extensions],
     ...(onConnect && { onConnect }),
     ...(onDisconnect && { onDisconnect }),
     ...(beforeHandleMessage && { beforeHandleMessage }),
   });
+
+  const accept = server.hocuspocus.handleConnection.bind(server.hocuspocus);
+  server.hocuspocus.handleConnection = (socket, request, context) => {
+    sockets.set(request, { socket, documents: new Map() });
+    return accept(socket, request, context);
+  };
+
+  // Hocuspocus drops the half-made document of a failed load without destroying it, and the timer inside
+  // keeps it in memory for good.
+  const read = server.hocuspocus.loadDocument.bind(server.hocuspocus);
+  server.hocuspocus.loadDocument = async (documentName, request, socketId, connection, context) => {
+    try {
+      return await read(documentName, request, socketId, connection, context);
+    } catch (error) {
+      loading.get(connection)?.destroy();
+      throw error;
+    }
+  };
+
+  // A failed load is told to every client that waited for it by a rejection here, and nowhere else:
+  // Hocuspocus refuses those connections without an onDisconnect, so each gives back what it holds.
+  const load = server.hocuspocus.createDocument.bind(server.hocuspocus);
+  server.hocuspocus.createDocument = async (documentName, request, socketId, connection, context) => {
+    try {
+      return await load(documentName, request, socketId, connection, context);
+    } catch (error) {
+      // An edit the API applies loads documents too, but has no socket, session row or slot.
+      const client = sockets.get(request);
+      if (sessionCallbacks && client) {
+        logger.error({ err: error, documentName }, 'Failed to load the document; rejecting connection');
+        sessionCallbacks.onConnectionRejected?.(socketId);
+        const documentId = client.documents.get(documentName);
+        if (documentId) {
+          await closeSession(documentName, sessionCallbacks, parseRoomName(documentName).projectId, documentId);
+        }
+      }
+      throw error;
+    }
+  };
 
   return server;
 }

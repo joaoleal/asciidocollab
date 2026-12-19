@@ -5,6 +5,7 @@ import { PREVIEW_DEBOUNCE_MS, PREVIEW_MAX_WAIT_MS } from '@/lib/editor-config';
 import { acquireRenderWorker, type RenderWorkerHandle } from '@/lib/create-render-worker';
 import { createMaxWaitDebounce, type MaxWaitDebounce } from '@/lib/max-wait-debounce';
 import { adaptiveDelayMs } from '@/lib/preview/adaptive-delay';
+import { showCurrentImages, type ImageRevisionOf } from '@/lib/preview/image-revisions';
 import { morphPreview } from '@/lib/preview/morph-preview';
 import type { RenderRequest, RenderResult, RenderTimings } from '@/workers/render-protocol';
 
@@ -43,6 +44,10 @@ export interface UseAsciidocPreviewOptions {
   scrollToLine: ScrollRequest | null;
   /** Base path Asciidoctor prepends to relative image targets (the project's image endpoint). */
   imagesDir?: string;
+  /** Answers which revision of a project image is current (see `lib/preview/image-revisions`). */
+  imageRevisionOf?: ImageRevisionOf;
+  /** Bumps whenever {@link imageRevisionOf} may answer differently; the images on screen follow it. */
+  imageRevision?: number;
   /**
    * Project-relative path of the configured main file. When set with {@link getFiles}, the preview
    * renders the assembled main document (includes inlined, sandbox-confined) instead of `content`.
@@ -161,6 +166,8 @@ export function useAsciidocPreview({
   contentPending = false,
   scrollToLine,
   imagesDir,
+  imageRevisionOf,
+  imageRevision,
   mainPath,
   getFiles,
   rootFileId,
@@ -189,6 +196,14 @@ export function useAsciidocPreview({
   // re-running the debounce effects when it changes (it is stable per editor session).
   const imagesDirectoryReference = useRef(imagesDir);
   imagesDirectoryReference.current = imagesDir;
+  const imageRevisionOfReference = useRef(imageRevisionOf);
+  imageRevisionOfReference.current = imageRevisionOf;
+  /** Points the project images under `root` at their current version. */
+  const refreshImages = (root: ParentNode): void => {
+    const directory = imagesDirectoryReference.current;
+    const revisionOf = imageRevisionOfReference.current;
+    if (directory !== undefined && revisionOf !== undefined) showCurrentImages(root, directory, revisionOf);
+  };
   // Include-assembly inputs, read lazily at render time (the files snapshot changes identity often).
   const mainPathReference = useRef(mainPath);
   mainPathReference.current = mainPath;
@@ -296,12 +311,17 @@ export function useAsciidocPreview({
           // downstream ever parses this HTML again, and the nodes go straight into the document: no
           // serialization of the rendered tree happens on this path at all, because nothing on screen
           // is waiting on the string it would produce.
-          const sanitized = DOMPurify.sanitize(result.html, {
-            ...SANITIZE_PROFILE,
-            RETURN_DOM_FRAGMENT: true,
-          });
+          // DOMPurify answers null when it cannot parse the input at all. Nothing it could not vet may
+          // reach the screen, and leaving the previous render up would claim it still describes the
+          // document, so an unparseable render clears the preview.
+          const sanitized =
+            DOMPurify.sanitize(result.html, {
+              ...SANITIZE_PROFILE,
+              RETURN_DOM_FRAGMENT: true,
+            }) ?? document.createDocumentFragment();
           const output = outputReference.current;
           if (output !== null) {
+            refreshImages(sanitized);
             // Patch what is on screen into the shape of this render instead of replacing it, so the
             // work the client already did on the unchanged parts — diagrams drawn, expressions
             // typeset — and the reader's own position and focus all survive the refresh.
@@ -638,6 +658,11 @@ export function useAsciidocPreview({
     if (!isEnabled || !isWorthRendering(content)) return;
     scheduleRender(content);
   }, [mainPath, rootFileId, showIncludes, filesVersion, projectAttributes]);
+
+  // An image file changed without any text changing: no render is due, only another look at the images.
+  useEffect(() => {
+    if (outputReference.current !== null) refreshImages(outputReference.current);
+  }, [imageRevision]);
 
   // Scroll to line when scrollToLine changes.
   useEffect(() => {

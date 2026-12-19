@@ -9,6 +9,8 @@ export {
   resolveIncludeTarget,
   resolveImageTarget,
 } from './asciidoc-path';
+// How a file's line endings are kept apart from the text people edit; the collaboration server needs it.
+export { restoreLineEndings, usualLineEnding, withUnixLineEndings, type LineEnding } from '@asciidocollab/asciidoc-core';
 export type { PasswordHasher } from './password-hasher';
 export type { BreachChecker } from './breach-checker';
 export type { EmailSender } from './email-sender';

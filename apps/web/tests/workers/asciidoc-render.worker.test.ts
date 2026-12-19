@@ -51,7 +51,8 @@ import type { OnDemandGrammar } from '@/workers/hljs-languages.generated';
 import type { LanguageFn } from 'highlight.js';
 
 // The engine exposes `load` as a module function, not a processor factory, and it resolves a promise.
-jest.mock('asciidoctor', () => ({ __esModule: true, load: mockLoad }));
+// The preview's converter extends the engine's HTML converter, so the stand-in engine supplies one.
+jest.mock('asciidoctor', () => ({ __esModule: true, load: mockLoad, Html5Converter: class {} }));
 
 function makeBlock(options: {
   lineNumber: number | null;
@@ -259,6 +260,48 @@ describe('asciidoc-render.worker', () => {
     expect(options.attributes.icons).toBe(SOFT_DEFAULT_SUFFIX);
   });
 
+  it('addresses an image by its file name, encoded once, whatever the name holds', async () => {
+    // What Asciidoctor writes for `a b.png`, `50%.png`, `a#b.png`, `a?b.png`, `x&y.png` and `Übersicht.png`.
+    mockConvert.mockResolvedValueOnce(
+      '<img src="a%20b.png"><img src="50%.png"><img src="./pics/a#b.png"><img src="a?b.png"><img src="x&amp;y.png"><img src="Übersicht.png">',
+    );
+    mockFindBy.mockReturnValueOnce([]);
+    require('@/workers/asciidoc-render.worker');
+    await sendMessage({ requestId: 56, content: '= Doc', imagesDir: 'https://api/projects/p1/images' });
+    const { html } = postMessageMock.mock.calls[0][0];
+    const sources = [...(html as string).matchAll(/src="([^"]*)"/g)].map((match) => match[1]);
+    expect(sources).toEqual([
+      'https://api/projects/p1/images/a%20b.png',
+      'https://api/projects/p1/images/50%25.png',
+      'https://api/projects/p1/images/pics/a%23b.png',
+      'https://api/projects/p1/images/a%3Fb.png',
+      'https://api/projects/p1/images/x%26y.png',
+      'https://api/projects/p1/images/%C3%9Cbersicht.png',
+    ]);
+  });
+
+  it('gives no address to an image the PDF export and the editor refuse', async () => {
+    // `image::a%2520b.png[]` decodes to `a%20b.png`, an escape that survives decoding; `%2e%2e/x.png` leaves the project.
+    mockConvert.mockResolvedValueOnce('<img src="a%2520b.png"><img src="%2e%2e/x.png"><img src="ok%20[1].png">');
+    mockFindBy.mockReturnValueOnce([]);
+    require('@/workers/asciidoc-render.worker');
+    await sendMessage({ requestId: 57, content: '= Doc', imagesDir: 'https://api/projects/p1/images' });
+    const { html } = postMessageMock.mock.calls[0][0];
+    const sources = [...(html as string).matchAll(/src="([^"]*)"/g)].map((match) => match[1]);
+    expect(sources).toEqual(['', '', 'https://api/projects/p1/images/ok%20%5B1%5D.png']);
+  });
+
+  it('addresses an image whose name starts like a one-letter scheme, and leaves one Asciidoctor took for a URL', async () => {
+    // Asciidoctor reads `fig:1.png` as a URL and writes it unjoined; `a:1.png` and `./fig:1.png` are paths to it.
+    mockConvert.mockResolvedValueOnce('<img src="a:1.png"><img src="./fig:1.png"><img src="fig:1.png">');
+    mockFindBy.mockReturnValueOnce([]);
+    require('@/workers/asciidoc-render.worker');
+    await sendMessage({ requestId: 58, content: '= Doc', imagesDir: 'https://api/projects/p1/images' });
+    const { html } = postMessageMock.mock.calls[0][0];
+    const sources = [...(html as string).matchAll(/src="([^"]*)"/g)].map((match) => match[1]);
+    expect(sources).toEqual(['https://api/projects/p1/images/a%3A1.png', 'https://api/projects/p1/images/fig%3A1.png', 'fig:1.png']);
+  });
+
   it('leaves an absolute image URL untouched', async () => {
     mockConvert.mockResolvedValueOnce('<img src="https://cdn.example.com/x.png">');
     mockFindBy.mockReturnValueOnce([]);
@@ -275,6 +318,25 @@ describe('asciidoc-render.worker', () => {
     await sendMessage({ requestId: 55, content: '= Doc', imagesDir: 'https://api/projects/p1/images' });
     const { html } = postMessageMock.mock.calls[0][0];
     expect(html).toContain('data="https://api/projects/p1/images/diagram.svg"');
+  });
+
+  it('renders with the converter that keeps an image address unambiguous', async () => {
+    mockFindBy.mockReturnValueOnce([]);
+    require('@/workers/asciidoc-render.worker');
+    const { PreviewHtml5Converter } = require('@/workers/preview-html5-converter');
+    await sendMessage({ requestId: 58, content: 'image::50% off%20.png[]', imagesDir: 'https://api/projects/p1/images' });
+    expect(mockLoad.mock.calls[0][1]).toEqual(expect.objectContaining({ converter: PreviewHtml5Converter }));
+  });
+
+  it('shows no picture for an address the editor and the PDF export refuse', async () => {
+    // Asciidoctor.js 4.0.8, through the preview's converter, writes `image::50% off%20.png[]` under
+    // imagesdir `pics` as this address; it reads back to the target as written, which holds an escape.
+    mockConvert.mockResolvedValueOnce('<img src="pics/50%25%20off%2520.png" alt="50% off%20">');
+    mockFindBy.mockReturnValueOnce([]);
+    require('@/workers/asciidoc-render.worker');
+    await sendMessage({ requestId: 59, content: 'image::50% off%20.png[]', imagesDir: 'https://api/projects/p1/images' });
+    const { html } = postMessageMock.mock.calls[0][0];
+    expect(html).toContain('<img src="" alt="50% off%20">');
   });
 
   it('omits the imagesdir attribute when no imagesDir is provided', async () => {

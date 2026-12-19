@@ -6,7 +6,6 @@
  * is set in Urbanist 800 and falls back to the UI font when the `--font-urbanist`
  * variable is not loaded.
  */
-import * as React from "react";
 
 function cx(...parts: Array<string | false | undefined>) {
   return parts.filter(Boolean).join(" ");

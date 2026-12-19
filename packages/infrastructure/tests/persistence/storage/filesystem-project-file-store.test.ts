@@ -1,10 +1,19 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { FilesystemProjectFileStore } from '../../../src/persistence/storage/filesystem-project-file-store';
 import { ProjectId } from '@asciidocollab/domain';
 import { FilePath } from '@asciidocollab/domain';
 import { FileConflictError } from '@asciidocollab/domain';
+
+// The fs/promises module is mocked so a single write can be made to fail partway. Every export
+// defaults to the real implementation via requireActual — only `writeFile` is a jest.fn wrapping
+// the real one, and a per-test mockImplementationOnce reproduces a partial-then-failing write.
+jest.mock('node:fs/promises', () => {
+  const actual = jest.requireActual('node:fs/promises');
+  return { __esModule: true, ...actual, writeFile: jest.fn(actual.writeFile) };
+});
 
 describe('FilesystemProjectFileStore', () => {
   let storageRoot: string;
@@ -48,6 +57,31 @@ describe('FilesystemProjectFileStore', () => {
       await store.write(projectId, nestedPath, content);
       const result = await store.read(projectId, nestedPath);
       expect(result).toEqual(content);
+    });
+
+    it('leaves no .tmp orphan when writeFile fails partway, and does not touch the final path', async () => {
+      // Materialise the project directory so we can read it back after the failed write.
+      await store.createDirectory(projectId, FilePath.create('/'));
+      const projectDirectory = path.join(storageRoot, projectId.value);
+
+      // Reproduce a partial write that then fails (disk full / quota / I/O error): create the temp
+      // file on disk via a DIFFERENT fs call, then throw. If cleanup only wrapped the rename, this
+      // unique-suffix temp would be left behind forever. mockImplementationOnce reverts writeFile to
+      // the real implementation afterwards, so the rest of the suite is unaffected.
+      const failingWrite = jest.mocked(fsPromises.writeFile);
+      failingWrite.mockImplementationOnce(async (target) => {
+        await fsPromises.appendFile(target, Buffer.from('partial bytes'));
+        throw Object.assign(new Error('simulated disk full'), { code: 'ENOSPC' });
+      });
+
+      await expect(store.write(projectId, filePath, content)).rejects.toMatchObject({ code: 'ENOSPC' });
+
+      // No `.tmp` orphan is left in the target directory...
+      const entries = await fsPromises.readdir(projectDirectory);
+      const orphans = entries.filter((entry) => entry.endsWith('.tmp'));
+      expect(orphans).toEqual([]);
+      // ...and the final path was never created.
+      expect(await store.read(projectId, filePath)).toBeNull();
     });
   });
 
@@ -144,6 +178,71 @@ describe('FilesystemProjectFileStore', () => {
       await expect(store.createDirectory(projectId, FilePath.create('/'))).resolves.toBeUndefined();
       await store.write(projectId, filePath, content);
       expect(await store.read(projectId, filePath)).toEqual(content);
+    });
+  });
+
+  describe('hidden-metadata guard', () => {
+    it('rejects a path whose first segment is exactly .git', async () => {
+      await expect(store.read(projectId, FilePath.create('/.git'))).rejects.toThrow('Path traversal detected: /.git');
+    });
+
+    it('rejects a path whose first segment is exactly .collab', async () => {
+      await expect(store.read(projectId, FilePath.create('/.collab'))).rejects.toThrow('Path traversal detected: /.collab');
+    });
+
+    it('rejects a path where .git appears as a nested segment', async () => {
+      await expect(store.read(projectId, FilePath.create('/.git/config'))).rejects.toThrow('Path traversal detected: /.git/config');
+    });
+
+    it('rejects a path where .collab appears as a nested segment', async () => {
+      await expect(store.read(projectId, FilePath.create('/.collab/state.bin'))).rejects.toThrow('Path traversal detected: /.collab/state.bin');
+    });
+
+    it('rejects .git/.collab segments across every mutating operation, not just read', async () => {
+      await expect(store.write(projectId, FilePath.create('/.git/HEAD'), content)).rejects.toThrow('Path traversal detected');
+      await expect(store.createExclusive(projectId, FilePath.create('/.git/HEAD'), content)).rejects.toThrow('Path traversal detected');
+      await expect(store.remove(projectId, FilePath.create('/.git/HEAD'))).rejects.toThrow('Path traversal detected');
+      await expect(store.createDirectory(projectId, FilePath.create('/.collab'))).rejects.toThrow('Path traversal detected');
+      await expect(store.removeDirectory(projectId, FilePath.create('/.collab'))).rejects.toThrow('Path traversal detected');
+      await expect(store.readStream(projectId, FilePath.create('/.git/HEAD'))).rejects.toThrow('Path traversal detected');
+      await expect(store.move(projectId, FilePath.create('/valid.txt'), FilePath.create('/.git/dest'))).rejects.toThrow('Path traversal detected');
+      await expect(store.move(projectId, FilePath.create('/.collab/src'), FilePath.create('/valid.txt'))).rejects.toThrow('Path traversal detected');
+    });
+
+    it.each(['/.GIT/config', '/chapters/.Git/HEAD', '/.COLLAB/state.bin'])(
+      'rejects %s, which some volumes would open as the metadata itself',
+      async (filePath) => {
+        await expect(store.write(projectId, FilePath.create(filePath), content)).rejects.toThrow('Path traversal detected');
+      },
+    );
+
+    it('does NOT reject a file literally named mygit (not a .git segment)', async () => {
+      await store.write(projectId, FilePath.create('/mygit'), content);
+      expect(await store.read(projectId, FilePath.create('/mygit'))).toEqual(content);
+    });
+
+    it('does NOT reject a dotfile named .gitignore (not the .git directory)', async () => {
+      await store.write(projectId, FilePath.create('/.gitignore'), content);
+      expect(await store.read(projectId, FilePath.create('/.gitignore'))).toEqual(content);
+    });
+
+    it('does NOT reject a folder named .github (tracked dotfile directory, not .git)', async () => {
+      const nested = FilePath.create('/.github/workflows.yml');
+      await store.write(projectId, nested, content);
+      expect(await store.read(projectId, nested)).toEqual(content);
+    });
+
+    it('does NOT reject a normal nested path containing "collaboration" as a segment (not .collab)', async () => {
+      const nested = FilePath.create('/collaboration/notes.txt');
+      await store.write(projectId, nested, content);
+      expect(await store.read(projectId, nested)).toEqual(content);
+    });
+
+    it('still allows normal paths and still rejects the pre-existing leading-double-slash escape', async () => {
+      await store.write(projectId, filePath, content);
+      expect(await store.read(projectId, filePath)).toEqual(content);
+      const escaping = FilePath.create('//etc/passwd');
+      await expect(store.read(projectId, escaping)).rejects.toThrow('Path traversal detected: //etc/passwd');
     });
   });
 

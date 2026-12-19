@@ -1,22 +1,18 @@
 /**
- * @file Gated integration test that drives the REAL Asciidoctor-PDF wasm engine through the package's
+ * @file Integration test that drives the REAL Asciidoctor-PDF wasm engine through the package's
  * own bridge and asserts on syntax highlighting, deterministic output, and performance timings.
  *
- * The engine wasm is a large, separately-built artifact that is not present in a clean checkout or on
- * CI without the dedicated build job. This test therefore SKIPS when the wasm is absent (keeping the
- * suite green everywhere) and runs the real assertions only when it is present. The heavy lifting
+ * The engine wasm is a large, separately-built artifact that is not present in a clean checkout, so
+ * this runs where it was built, through jest.engine.config.cjs, and fails without it. The heavy lifting
  * happens in a standalone Node ESM harness (`engine-smoke.mjs`) — the ESM-only interop libraries are
  * awkward under ts-jest/CommonJS, so the harness runs as its own Node process and this test spawns it,
  * parses its JSON summary, and asserts on the measured results.
  */
 
-import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const HARNESS = path.join(__dirname, 'engine-smoke.mjs');
-const WASM_PATH = path.join(__dirname, '..', '..', 'ruby', 'asciidoctor-pdf.wasm');
-const enginePresent = existsSync(WASM_PATH);
 
 interface HarnessTimings {
   readonly moduleCompileMs: number;
@@ -267,9 +263,7 @@ function runHarness(): HarnessSummary {
   return parseSummary(parsed);
 }
 
-const describeOrSkip = enginePresent ? describe : describe.skip;
-
-describeOrSkip('Asciidoctor-PDF engine (real wasm)', () => {
+describe('Asciidoctor-PDF engine (real wasm)', () => {
   // Cold-start module compile + two converts + a text-extraction pass: give it plenty of headroom.
   jest.setTimeout(180_000);
 
@@ -285,12 +279,10 @@ describeOrSkip('Asciidoctor-PDF engine (real wasm)', () => {
     expect(summary.highlighting.rougeRequireable).toBe(true);
     expect(summary.highlighting.highlighterUnavailableWarnings).toEqual([]);
 
-    // When a PDF text extractor is available, the highlighted code text must survive into the PDF.
-    // Otherwise the clean convert + zero highlighter warnings above stand as the verification.
-    if (summary.highlighting.textExtractorAvailable) {
-      for (const [fragment, found] of Object.entries(summary.highlighting.foundCodeFragments)) {
-        expect(`${fragment}:${String(found)}`).toBe(`${fragment}:true`);
-      }
+    // The highlighted code text must survive into the PDF, which poppler's pdftotext reads.
+    expect(summary.highlighting.textExtractorAvailable).toBe(true);
+    for (const [fragment, found] of Object.entries(summary.highlighting.foundCodeFragments)) {
+      expect(`${fragment}:${String(found)}`).toBe(`${fragment}:true`);
     }
   });
 
@@ -319,7 +311,6 @@ describeOrSkip('Asciidoctor-PDF engine (real wasm)', () => {
     expect(summary.sourceMap.allEntriesValid).toBe(true);
 
     // The emitted sample is surfaced here so the coordinates are visible in the run log.
-    // eslint-disable-next-line no-console
     console.info('Emitted source map sample:', JSON.stringify(summary.sourceMap.sample));
 
     for (const entry of summary.sourceMap.sample) {
@@ -346,7 +337,6 @@ describeOrSkip('Asciidoctor-PDF engine (real wasm)', () => {
     // shifted every later `lineno` by −7, cumulatively, so scroll sync drifted further off with each
     // block. The rewrite therefore has to preserve each block's line span.
     expect(summary.alignment.lineCountPreserved).toBe(true);
-    // eslint-disable-next-line no-console
     console.info('Alignment rows:', JSON.stringify(summary.alignment.rows));
     for (const row of summary.alignment.rows) {
       expect(`${row.needle}:${String(row.mapped)}`).toBe(`${row.needle}:true`);

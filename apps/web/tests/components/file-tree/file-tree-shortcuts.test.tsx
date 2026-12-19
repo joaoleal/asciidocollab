@@ -45,8 +45,9 @@ jest.mock('@radix-ui/react-dialog', () => ({
 jest.mock('@/lib/api/file-tree', () => ({
   createFolder: jest.fn().mockResolvedValue({ fileNodeId: 'new-folder', path: '/new-folder' }),
   createFileNode: jest.fn().mockResolvedValue({ fileNodeId: 'new-file', path: '/new-file.adoc' }),
-  renameFileNode: jest.fn().mockResolvedValue(undefined),
-  moveFileNode: jest.fn().mockResolvedValue(undefined),
+  renameFileNode: jest.fn().mockResolvedValue([]),
+  describeUnrewrittenReferences: jest.requireActual('@/lib/api/file-tree').describeUnrewrittenReferences,
+  moveFileNode: jest.fn().mockResolvedValue([]),
   deleteFileNode: jest.fn().mockResolvedValue(undefined),
   FileTreeApiError: class FileTreeApiError extends Error {
     constructor(public status: number, public code: string, message: string) { super(message); }
@@ -140,7 +141,7 @@ describe('acting on a file tree node from the keyboard', () => {
 
     const input = await screen.findByRole('textbox');
     fireEvent.change(input, { target: { value: 'overview.adoc' } });
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
 
     await waitFor(() =>
       expect(renameFileNode).toHaveBeenCalledWith(projectId, 'file-1', 'overview.adoc'),
@@ -200,7 +201,7 @@ describe('acting on a file tree node from the keyboard', () => {
     const input = await screen.findByRole('textbox');
     expect(input).toHaveValue('new-document.adoc');
 
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() =>
       expect(createFileNode).toHaveBeenCalledWith(projectId, 'folder-1', 'new-document.adoc'),
@@ -215,7 +216,7 @@ describe('acting on a file tree node from the keyboard', () => {
     const input = await screen.findByRole('textbox');
     expect(input).toHaveValue('New Folder');
 
-    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => expect(createFolder).toHaveBeenCalledWith(projectId, 'folder-1', 'New Folder'));
   });
@@ -225,7 +226,7 @@ describe('acting on a file tree node from the keyboard', () => {
 
     pressShortcut({ key: 'n', ctrlKey: true });
 
-    fireEvent.click(await screen.findByRole('button', { name: /confirm/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Create' }));
 
     // A file directly under the root resolves to the root's own menu, which carries the same two
     // create items — so the shortcut works everywhere in the tree rather than only inside folders.

@@ -37,7 +37,7 @@ export type {
   UserRemovalPreviewDto,
 } from './admin.dto';
 export type { FileTreeEventDto } from './file-tree-event.dto';
-export type { ContentChangedEventDto, MainFileChangedEventDto, ReviewItemsChangedEventDto, ProjectEventDto } from './project-event.dto';
+export type { ContentChangedEventDto, MainFileChangedEventDto, ReviewItemsChangedEventDto, GitStateChangedEventDto, TreeChangedEventDto, ProjectEventDto } from './project-event.dto';
 export type { KeyBindingDto } from './key-binding.dto';
 export type { EditorPreferencesDto, SpellcheckLanguageDto } from './editor-preferences.dto';
 export type { AuditLogDto, AuditLogPageDto } from './audit-log.dto';
@@ -55,3 +55,74 @@ export type {
   ReplaceRequestDto,
   ReplaceResultDto,
 } from './project-replace.dto';
+export type {
+  GitProvider,
+  GitSyncStatus,
+  GitRepositoryDto,
+  BranchDto,
+  BranchListDto,
+  RemoteBranchListDto,
+  BranchSwitchConfirmCode,
+  BranchSwitchConfirmDetails,
+  CommitDto,
+  GitHistoryPageDto,
+  PendingChangeType,
+  PendingChangeDto,
+  IgnoredPathsDto,
+  GitStatusDto,
+  GitReattachResultDto,
+  BehindAheadDto,
+  DiffDto,
+  ChangedFileDto,
+  ChangedFilesDto,
+  FileDiffDto,
+  DiscardableChangeDto,
+  DiscardPreviewDto,
+  BlameLineDto,
+  BlameDto,
+  FileGitStatus,
+  ConflictResolution,
+  ConflictSummaryDto,
+  ConflictListDto,
+  ConflictsInProgressDto,
+  NoConflictsInProgressDto,
+  ConflictStagesDto,
+  GitOperationKind,
+  GitOperationState,
+  GitOperationStatusDto,
+  GitDriftSummaryDto,
+  GitDriftAnomalyDto,
+  ActiveGitOperationDto,
+  PullPreviewDto,
+  PushPreviewDto,
+  GitLiveUpdatesDto,
+  GitConnectionDto,
+  GitLiveUpdatesDelivery,
+  GitLiveUpdatesReason,
+  GitProviderAvailabilityReason,
+  GitProviderAvailabilityDto,
+  GitProvidersDto,
+} from './git.dto';
+export {
+  GIT_PROVIDERS,
+  GIT_PROVIDERS_ACCEPTING_ACCOUNT_USERNAME,
+  GIT_ACCOUNT_USERNAME_MAX_LENGTH,
+  isGitProvider,
+  GIT_SYNC_STATUSES,
+  isGitSyncStatus,
+  PENDING_CHANGE_TYPES,
+  isPendingChangeType,
+  FILE_GIT_STATUSES,
+  isFileGitStatus,
+  CONFLICT_RESOLUTIONS,
+  isConflictResolution,
+  GIT_OPERATION_KINDS,
+  isGitOperationKind,
+  GIT_OPERATION_STATES,
+  isGitOperationState,
+  BRANCH_SWITCH_CONFIRM_CODES,
+  isBranchSwitchConfirmCode,
+  readBranchSwitchConfirmCodes,
+} from './git.dto';
+export type { ChangedSinceReason, ChangesSinceOperationDto, GitErrorCode, GitErrorDto } from './git-error.dto';
+export { GIT_ERROR_CODES, isGitErrorCode, parseChangesSinceOperation } from './git-error.dto';

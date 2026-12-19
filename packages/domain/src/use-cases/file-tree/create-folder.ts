@@ -2,13 +2,12 @@ import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
 import { FilePath } from '../../value-objects/files/file-path';
-import { FileName } from '../../value-objects/files/file-name';
 import { FileNodeType } from '../../value-objects/files/file-node-type';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { ProjectFileStore } from '../../ports/storage/project-file-store';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
-import { buildParentPath } from './file-tree-helpers';
+import { buildParentPath, pathForNewName } from './file-tree-helpers';
 import { FileNodeNotFoundError } from '../../errors/file-tree/file-node-not-found';
 import { FileConflictError } from '../../errors/file-tree/file-conflict';
 import { DomainError } from '../../errors/domain-error';
@@ -68,9 +67,9 @@ export class CreateFolderUseCase {
       return { success: false, error: new FileConflictError(`Folder '${name}' already exists`, duplicate.id.value) };
     }
 
-    FileName.create(name); // throws ValidationError for invalid names
-    const parentPath = buildParentPath(parent.path.value);
-    const newPath = FilePath.create(`${parentPath}${name}`);
+    const named = pathForNewName(buildParentPath(parent.path.value), name);
+    if (!named.success) return named;
+    const newPath = named.value;
 
     await this.fileStore.createDirectory(projectId, newPath);
 

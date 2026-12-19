@@ -35,7 +35,45 @@ import { fileContentRoutes } from '../routes/projects/file-content';
 import { fileTreeRoutes } from '../routes/projects/file-tree';
 import { projectMainFileRoutes } from '../routes/projects/main-file';
 import { renderConfigRoutes } from '../routes/projects/render-config';
+import { gitOperationStatusRoutes } from '../routes/projects/git/operation-status';
+import { gitActiveOperationRoutes } from '../routes/projects/git/active-operation';
+import { gitStatusRoutes } from '../routes/projects/git/status';
+import { gitInitializeRoutes } from '../routes/projects/git/initialize';
+import { gitConnectRoutes } from '../routes/projects/git/connect';
+import { gitOAuthStartRoutes } from '../routes/projects/git/oauth-start';
+import { gitDisconnectRoutes } from '../routes/projects/git/disconnect';
+import { gitCredentialRoutes } from '../routes/projects/git/credential';
+import { gitReattachRoutes } from '../routes/projects/git/reattach';
+import { gitBehindAheadRoutes } from '../routes/projects/git/behind-ahead';
+import { gitTreeStatusRoutes } from '../routes/projects/git/tree-status';
+import { gitStageRoutes } from '../routes/projects/git/stage';
+import { gitUnstageRoutes } from '../routes/projects/git/unstage';
+import { gitCommitRoutes } from '../routes/projects/git/commit';
+import { gitDiscardRoutes } from '../routes/projects/git/discard';
+import { gitAmendRoutes } from '../routes/projects/git/amend';
+import { gitPushRoutes } from '../routes/projects/git/push';
+import { gitFetchRoutes } from '../routes/projects/git/fetch';
+import { gitPullRoutes } from '../routes/projects/git/pull';
+import { gitBranchesRoutes } from '../routes/projects/git/branches';
+import { gitCheckoutRoutes } from '../routes/projects/git/checkout';
+import { gitConflictsRoutes } from '../routes/projects/git/conflicts';
+import { gitPullCompleteRoutes } from '../routes/projects/git/pull-complete';
+import { gitUndoPullRoutes } from '../routes/projects/git/undo-pull';
+import { gitHistoryRoutes } from '../routes/projects/git/history';
+import { gitDiffRoutes } from '../routes/projects/git/diff';
+import { gitBlameRoutes } from '../routes/projects/git/blame';
+import { gitFileDiffRoutes } from '../routes/projects/git/file-diff';
+import { gitPreviewPullRoutes } from '../routes/projects/git/preview-pull';
+import { gitPreviewPushRoutes } from '../routes/projects/git/preview-push';
 import { cloneRoutes } from '../routes/projects/clone';
+import { gitImportRoutes } from '../routes/git/import';
+import { gitRemoteBranchesRoutes } from '../routes/git/remote-branches';
+import { gitOAuthCallbackRoutes } from '../routes/git/oauth-callback';
+import { gitOAuthProvidersRoutes } from '../routes/git/oauth-providers';
+import { gitProvidersRoutes } from '../routes/git/providers';
+import { gitWebhookRoutes } from '../routes/git/webhooks';
+import { gitLiveUpdatesRoutes } from '../routes/projects/git/live-updates';
+import { gitConnectionRoutes } from '../routes/projects/git/connection';
 import { dictionaryRoutes } from '../routes/grammar/dictionary';
 import { ignoredLintsRoutes } from '../routes/grammar/ignored-lints';
 import { pdfExtensionRoutes } from '../routes/projects/pdf-extensions';
@@ -71,6 +109,19 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   await app.register(verifyEmailRoute);
   await app.register(openRegistrationStatusRoute);
 
+  // The guided-OAuth callback is PUBLIC by necessity, not by oversight: the provider bounces the
+  // browser back here as a cross-site top-level navigation, which a SameSite=Strict session cookie
+  // is withheld from — behind `requireAuth` the callback answered 401 and could never complete.
+  // It authenticates from its own encrypted, expiring `state` blob and the cookie its start step left
+  // in the browser instead, and the connect it performs is OWNER-re-checked downstream. See the
+  // route's own docs.
+  await app.register(gitOAuthCallbackRoutes);
+
+  // Provider webhook deliveries are PUBLIC for the same reason: the caller is the provider, which
+  // holds no session. Each delivery authenticates itself by its signature over the raw body, under the
+  // per-repository secret the git-worker registered — see the route's own docs.
+  await app.register(gitWebhookRoutes);
+
   // Protected routes — require authentication
   await app.register(async function protectedRoutes(scopedApp: FastifyInstance) {
     scopedApp.addHook('preHandler', requireAuth);
@@ -92,7 +143,43 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await innerApp.register(fileTreeRoutes);
       await innerApp.register(projectMainFileRoutes);
       await innerApp.register(renderConfigRoutes);
+      await innerApp.register(gitOperationStatusRoutes);
+      await innerApp.register(gitActiveOperationRoutes);
+      await innerApp.register(gitStatusRoutes);
+      await innerApp.register(gitInitializeRoutes);
+      await innerApp.register(gitConnectRoutes);
+      await innerApp.register(gitOAuthStartRoutes);
+      await innerApp.register(gitDisconnectRoutes);
+      await innerApp.register(gitCredentialRoutes);
+      await innerApp.register(gitReattachRoutes);
+      await innerApp.register(gitBehindAheadRoutes);
+      await innerApp.register(gitLiveUpdatesRoutes);
+      await innerApp.register(gitConnectionRoutes);
+      await innerApp.register(gitTreeStatusRoutes);
+      await innerApp.register(gitStageRoutes);
+      await innerApp.register(gitUnstageRoutes);
+      await innerApp.register(gitCommitRoutes);
+      await innerApp.register(gitDiscardRoutes);
+      await innerApp.register(gitAmendRoutes);
+      await innerApp.register(gitPushRoutes);
+      await innerApp.register(gitFetchRoutes);
+      await innerApp.register(gitPullRoutes);
+      await innerApp.register(gitBranchesRoutes);
+      await innerApp.register(gitCheckoutRoutes);
+      await innerApp.register(gitConflictsRoutes);
+      await innerApp.register(gitPullCompleteRoutes);
+      await innerApp.register(gitUndoPullRoutes);
+      await innerApp.register(gitHistoryRoutes);
+      await innerApp.register(gitDiffRoutes);
+      await innerApp.register(gitBlameRoutes);
+      await innerApp.register(gitFileDiffRoutes);
+      await innerApp.register(gitPreviewPullRoutes);
+      await innerApp.register(gitPreviewPushRoutes);
       await innerApp.register(cloneRoutes);
+      await innerApp.register(gitImportRoutes);
+      await innerApp.register(gitRemoteBranchesRoutes);
+      await innerApp.register(gitOAuthProvidersRoutes);
+      await innerApp.register(gitProvidersRoutes);
       await innerApp.register(dictionaryRoutes);
       await innerApp.register(ignoredLintsRoutes);
       await innerApp.register(pdfExtensionRoutes);

@@ -22,9 +22,10 @@ export interface CollaborativeContentReader {
    *
    * @param projectId - The project that owns the document.
    * @param yjsStateId - The Yjs state identifier of the document's collaborative room.
-   * @returns The live document text; `null` when there is no live source for it (a dormant room
-   *   with no persisted state — not an error, the caller uses the file store); or an error when the
-   *   read could not be delivered (for instance, the collaboration server is unreachable).
+   * @returns The live document text, with the line endings of its file; `null` when there is no live
+   *   source for it (a dormant room with no persisted state — not an error, the caller uses the file
+   *   store); or an error when the read could not be delivered (for instance, the collaboration server
+   *   is unreachable).
    */
   readContent(projectId: ProjectId, yjsStateId: YjsStateId): Promise<Result<string | null, Error>>;
 }

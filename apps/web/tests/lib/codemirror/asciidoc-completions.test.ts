@@ -17,6 +17,7 @@ import {
   sourceLanguageCompletionSource,
 } from '@/lib/codemirror/asciidoc-completions';
 import type { ProjectSymbolIndex } from '@/lib/codemirror/asciidoc-symbol-index';
+import { resolveRenderedAttributeScopesAt } from '@asciidocollab/asciidoc-core';
 import { createTestBlockTokenizer, createTestBlockContext } from '../../helpers/asciidoc-test-tokenizer';
 
 const grammarPath = path.resolve(__dirname, '../../../src/lib/codemirror/asciidoc.grammar');
@@ -31,6 +32,11 @@ const asciidocLang = LRLanguage.define({ name: 'asciidoc', parser: lezerParser }
 const asciidocExtension = new LanguageSupport(asciidocLang);
 
 type CompletionSource = (context: CompletionContext) => Promise<CompletionResult | null> | CompletionResult | null;
+
+/** The attributes at a position as Asciidoctor renders it, under the project imagesdir render option `proj`. */
+function attributesUnderProjectImagesdir(position = 0, content = ''): ReadonlyMap<string, string> {
+  return resolveRenderedAttributeScopesAt(content, [position], { projectDefaults: new Map([['imagesdir', 'proj']]) })[0];
+}
 
 async function getCompletions(source: CompletionSource, documentContent: string, triggerPosition: number) {
   const state = EditorState.create({
@@ -48,6 +54,18 @@ async function getCompletions(source: CompletionSource, documentContent: string,
     },
   } as CompletionContext;
   return source(context);
+}
+
+/** Applies the first option and returns what it inserted. */
+async function insertedBy(source: CompletionSource, document: string): Promise<string> {
+  const result = await getCompletions(source, document, document.length);
+  let insertedText = '';
+  const mockView = {
+    dispatch: jest.fn((tr: { changes: { insert: string } }) => { insertedText = tr.changes.insert; }),
+    focus: jest.fn(),
+  };
+  (result!.options[0].apply as (...arguments_: unknown[]) => void)(mockView, result!.options[0], document.length, document.length);
+  return insertedText;
 }
 
 describe('AsciiDoc Completion Sources', () => {
@@ -342,6 +360,15 @@ describe('AsciiDoc Completion Sources', () => {
       expect(labels).toContain('sub/icon.png');
     });
 
+    test('offers image paths relative to the imagesdir in effect at the macro', async () => {
+      // As Asciidoctor renders it: the project's imagesdir render option, replaced by `:imagesdir: a`
+      // above the macro; the `:imagesdir: c` below it does not reach the macro.
+      const source = createImageCompletionSource(['a/logo.png', 'c/logo.png'], attributesUnderProjectImagesdir);
+      const document = ':imagesdir: a\n\nimage::\n\n:imagesdir: c\n';
+      const result = await getCompletions(source, document, document.indexOf('image::') + 'image::'.length);
+      expect(result?.options.map((o) => o.label)).toEqual(['logo.png', '../c/logo.png']);
+    });
+
     test('triggers after image: (single colon) and returns image files', async () => {
       const paths = ['images/photo.jpg', 'docs/readme.adoc'];
       const source = createImageCompletionSource(paths);
@@ -447,6 +474,29 @@ describe('AsciiDoc Completion Sources', () => {
       const closingPipePos = document.lastIndexOf('|===');
       const result = await getCompletions(tableCellCompletionSource, document, closingPipePos + 1);
       expect(result).toBeNull();
+    });
+  });
+
+  describe('path completions escape what the macro syntax cannot hold', () => {
+    test('an include of a name with a bracket', async () => {
+      const source = createIncludeCompletionSource(['notes [draft].adoc']);
+      expect(await insertedBy(source, 'include::')).toBe('notes %5Bdraft].adoc[]');
+    });
+
+    test('a block and an inline image of a name with a bracket', async () => {
+      const source = createImageCompletionSource(['shot [1].png']);
+      expect(await insertedBy(source, 'image::')).toBe('shot %5B1].png[]');
+      expect(await insertedBy(source, 'See image:')).toBe('shot %5B1].png[]');
+    });
+    test('a file no target can name is not offered, since written as it is it names another file', async () => {
+      const images = createImageCompletionSource(['a%20b.png', 'ok.png']);
+      const includes = createIncludeCompletionSource(['part%41.adoc', 'ok.adoc']);
+      const labels = async (source: typeof images, document: string) => {
+        const result = await getCompletions(source, document, document.length);
+        return result?.options.map((option) => option.label);
+      };
+      expect(await labels(images, 'image::')).toEqual(['ok.png']);
+      expect(await labels(includes, 'include::')).toEqual(['ok.adoc']);
     });
   });
 

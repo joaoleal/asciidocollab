@@ -20,6 +20,7 @@
 import type { PipelineStage, StageContext, StageResult } from '../orchestrator';
 import type { RenderShim, ShimAssetFormat } from '../../ports/shim';
 import { computeSourceHash } from '../../cache/content-address';
+import { MERMAID_IMG_SRC_RE, PLANTUML_DOT_HINT_RE } from './bounded-diagram-patterns';
 import type {
   DiagnosticCode,
   DiagnosticSeverity,
@@ -126,14 +127,6 @@ function dotSourceFetchesRemoteResource(source: string): boolean {
   return false;
 }
 
-/**
- * Mermaid's one remote-fetch vector from source text: an `<img src="…">` HTML embed inside a node label.
- * With HTML labels enabled the browser retrieves that `src`, so a remote one must be skipped. A URL that
- * merely appears as label TEXT (not inside an `<img src>`) is drawn inertly and fetched by nothing, so it
- * is not matched here.
- */
-// eslint-disable-next-line redos/no-vulnerable -- Worst case is quadratic, but the input is one already-isolated diagram block's authored source (bounded), never an unbounded attacker stream; a linear rewrite is impossible in JS without atomic groups and would change match semantics.
-const MERMAID_IMG_SRC_RE = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
 
 /**
  * Whether a mermaid source embeds a remote `<img src>` ({@link MERMAID_IMG_SRC_RE}) — the only vector by
@@ -289,13 +282,6 @@ export const DIAGRAM_NOTATIONS: ReadonlySet<string> = new Set(
  */
 export const UNSUPPORTED_DIAGRAM_NOTATIONS: ReadonlySet<string> = new Set(UNSUPPORTED_DIAGRAM_BLOCKS);
 
-/**
- * Recognise a PlantUML body that actually wraps Graphviz/DOT — a `digraph`/`graph { … }` definition or
- * a `!include` of a DOT file — so the skip diagnostic can point at the offline `graphviz` engine (which
- * renders that same source) rather than at mermaid.
- */
-// eslint-disable-next-line redos/no-vulnerable -- Worst case is quadratic, but the input is one already-isolated diagram block's authored source (bounded), never an unbounded attacker stream; a linear rewrite is impossible in JS without atomic groups and would change match semantics.
-const PLANTUML_DOT_HINT_RE = /\bdigraph\b|\bgraph\s+[^\n{]*\{|^\s*!include\b/im;
 
 /**
  * The honest, actionable advice appended to a skipped unsupported-offline block's warning: it NAMES a

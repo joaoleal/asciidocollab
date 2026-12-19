@@ -7,6 +7,7 @@ import { API_BASE_URL } from '@/lib/api/file-content';
 // in which a setter could fire against the default state and persist defaults over the saved values.
 const useBrowserLayoutEffect = typeof document === 'undefined' ? useEffect : useLayoutEffect;
 import { isPreviewStyleValue, type PreviewStyleValue } from '@/components/preview-style-control';
+import { reportWarning } from '@/lib/browser-console';
 
 // Re-exported so consumers/tests that read preferences can validate tokens from one import.
 export { isPreviewStyleValue } from '@/components/preview-style-control';
@@ -65,6 +66,11 @@ interface EditorPrefs {
   spellcheckEnabled: boolean;
   /** Whether the editor shows the document text-preview (minimap). Synced to the account; defaults off. */
   minimapEnabled: boolean;
+  /**
+   * Whether a git commit authored by this account uses a privacy-preserving email instead of the
+   * account's real email. Synced to the account; defaults off.
+   */
+  privateCommitEmail: boolean;
   /** 028: the active left-panel view. Client-only — kept in localStorage, never PUT to the account. */
   leftPanelTab: LeftPanelTab;
   rightPanelTab: RightPanelTab;
@@ -74,9 +80,14 @@ interface EditorPrefs {
   outlineScope: OutlineScope;
   /** 038: whether the review comments panel is shown. Client-only — kept in localStorage, never PUT to the account. */
   commentsPanelOpen: boolean;
+  /**
+   * Whether the document preview panel is shown beside the editor. Client-only — kept in localStorage,
+   * never PUT to the account. Open by default, so a first visit shows the rendered document.
+   */
+  previewPanelOpen: boolean;
 }
 
-const DEFAULT_PREFS: EditorPrefs = { fontSize: 14, theme: 'default', scrollSyncEnabled: false, softWrap: true, previewStyle: 'asciidocollab', spellIgnore: [], spellcheckEnabled: true, minimapEnabled: false, leftPanelTab: 'files', rightPanelTab: 'comments', showIncludedFiles: false, outlineScope: 'full', commentsPanelOpen: false };
+const DEFAULT_PREFS: EditorPrefs = { fontSize: 14, theme: 'default', scrollSyncEnabled: false, softWrap: true, previewStyle: 'print', spellIgnore: [], spellcheckEnabled: true, minimapEnabled: false, privateCommitEmail: false, leftPanelTab: 'files', rightPanelTab: 'comments', showIncludedFiles: false, outlineScope: 'full', commentsPanelOpen: false, previewPanelOpen: true };
 
 // Preference keys kept on THIS device only — never sent to (or read back from) the account API. The
 // PUT-payload strip in schedulePut() is driven by this list, so a new client-only preference can never
@@ -101,7 +112,7 @@ const DEFAULT_PREFS: EditorPrefs = { fontSize: 14, theme: 'default', scrollSyncE
 // Nothing is lost by not sending it. The dictionary's only store on either side of the wire is this
 // browser's localStorage, and the defect the flush exists to prevent — the next load's account fetch
 // overwriting a local value with a stale server one — cannot touch a field the account never returns.
-const CLIENT_ONLY_KEYS = ['leftPanelTab', 'rightPanelTab', 'showIncludedFiles', 'outlineScope', 'commentsPanelOpen', 'spellIgnore'] as const satisfies readonly (keyof EditorPrefs)[];
+const CLIENT_ONLY_KEYS = ['leftPanelTab', 'rightPanelTab', 'showIncludedFiles', 'outlineScope', 'commentsPanelOpen', 'previewPanelOpen', 'spellIgnore'] as const satisfies readonly (keyof EditorPrefs)[];
 
 /** The same list as a set, for the membership test below. */
 const CLIENT_ONLY: ReadonlySet<string> = new Set<string>(CLIENT_ONLY_KEYS);
@@ -125,7 +136,7 @@ function isSyncedKey(key: string): key is keyof EditorPrefs {
  */
 const SYNCED_KEYS: readonly (keyof EditorPrefs)[] = Object.keys(DEFAULT_PREFS).filter(isSyncedKey);
 
-function isStoredPrefs(value: unknown): value is { fontSize?: number; theme?: string; scrollSyncEnabled?: boolean; softWrap?: boolean; previewStyle?: string; spellIgnore?: unknown; spellcheckEnabled?: boolean; minimapEnabled?: boolean; leftPanelTab?: unknown; rightPanelTab?: unknown; showIncludedFiles?: unknown; outlineScope?: unknown; commentsPanelOpen?: unknown } {
+function isStoredPrefs(value: unknown): value is { fontSize?: number; theme?: string; scrollSyncEnabled?: boolean; softWrap?: boolean; previewStyle?: string; spellIgnore?: unknown; spellcheckEnabled?: boolean; minimapEnabled?: boolean; privateCommitEmail?: boolean; leftPanelTab?: unknown; rightPanelTab?: unknown; showIncludedFiles?: unknown; outlineScope?: unknown; commentsPanelOpen?: unknown; previewPanelOpen?: unknown } {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -150,11 +161,13 @@ function loadFromStorage(): EditorPrefs {
           spellIgnore: toStringArray(parsed.spellIgnore),
           spellcheckEnabled: typeof parsed.spellcheckEnabled === 'boolean' ? parsed.spellcheckEnabled : DEFAULT_PREFS.spellcheckEnabled,
           minimapEnabled: typeof parsed.minimapEnabled === 'boolean' ? parsed.minimapEnabled : DEFAULT_PREFS.minimapEnabled,
+          privateCommitEmail: typeof parsed.privateCommitEmail === 'boolean' ? parsed.privateCommitEmail : DEFAULT_PREFS.privateCommitEmail,
           leftPanelTab: isLeftPanelTab(parsed.leftPanelTab) ? parsed.leftPanelTab : DEFAULT_PREFS.leftPanelTab,
           rightPanelTab: isRightPanelTab(parsed.rightPanelTab) ? parsed.rightPanelTab : DEFAULT_PREFS.rightPanelTab,
           showIncludedFiles: typeof parsed.showIncludedFiles === 'boolean' ? parsed.showIncludedFiles : DEFAULT_PREFS.showIncludedFiles,
           outlineScope: isOutlineScope(parsed.outlineScope) ? parsed.outlineScope : DEFAULT_PREFS.outlineScope,
           commentsPanelOpen: typeof parsed.commentsPanelOpen === 'boolean' ? parsed.commentsPanelOpen : DEFAULT_PREFS.commentsPanelOpen,
+          previewPanelOpen: typeof parsed.previewPanelOpen === 'boolean' ? parsed.previewPanelOpen : DEFAULT_PREFS.previewPanelOpen,
         };
       }
     }
@@ -476,8 +489,8 @@ function schedulePut(next: EditorPrefs): void {
           if (pendingPayload === serverPayload) pendingPayload = null;
           // Dropped, so it is no longer owed — and the account's answer stops being one to distrust.
           clearUnsaved(serverPayload);
-          // eslint-disable-next-line no-console -- a change the account refused must leave a trace.
-          console.warn(`The editor preferences could not be saved (HTTP ${response.status}).`);
+          // A change the account refused must leave a trace.
+          reportWarning(`The editor preferences could not be saved (HTTP ${response.status}).`);
           return;
         }
         // Cleared HERE, once the request has actually reached the server, and not when it was
@@ -544,11 +557,13 @@ interface UseEditorPreferencesResult {
   spellIgnore: string[];
   spellcheckEnabled: boolean;
   minimapEnabled: boolean;
+  privateCommitEmail: boolean;
   leftPanelTab: LeftPanelTab;
   rightPanelTab: RightPanelTab;
   showIncludedFiles: boolean;
   outlineScope: OutlineScope;
   commentsPanelOpen: boolean;
+  previewPanelOpen: boolean;
   setFontSize: (size: number) => void;
   setTheme: (theme: EditorThemeValue) => void;
   setScrollSyncEnabled: (enabled: boolean) => void;
@@ -557,11 +572,13 @@ interface UseEditorPreferencesResult {
   addSpellIgnore: (word: string) => void;
   setSpellcheckEnabled: (enabled: boolean) => void;
   setMinimapEnabled: (enabled: boolean) => void;
+  setPrivateCommitEmail: (enabled: boolean) => void;
   setLeftPanelTab: (tab: LeftPanelTab) => void;
   setRightPanelTab: (tab: RightPanelTab) => void;
   setShowIncludedFiles: (value: boolean) => void;
   setOutlineScope: (scope: OutlineScope) => void;
   setCommentsPanelOpen: (value: boolean) => void;
+  setPreviewPanelOpen: (value: boolean) => void;
 }
 
 /** Manages editor font size, theme, and scroll sync preference, persisting to localStorage and API. */
@@ -635,6 +652,7 @@ export function useEditorPreferences(): UseEditorPreferencesResult {
             previewStyle: settle('previewStyle', typeof data.previewStyle === 'string' && isPreviewStyleValue(data.previewStyle) ? data.previewStyle : undefined),
             spellcheckEnabled: settle('spellcheckEnabled', typeof data.spellcheckEnabled === 'boolean' ? data.spellcheckEnabled : undefined),
             minimapEnabled: settle('minimapEnabled', typeof data.minimapEnabled === 'boolean' ? data.minimapEnabled : undefined),
+            privateCommitEmail: settle('privateCommitEmail', typeof data.privateCommitEmail === 'boolean' ? data.privateCommitEmail : undefined),
             // Client-only keys (see CLIENT_ONLY_KEYS) are never returned by the account API, so always keep
             // the local value — the server response can never overwrite the chosen view or scope.
             //
@@ -649,6 +667,7 @@ export function useEditorPreferences(): UseEditorPreferencesResult {
             showIncludedFiles: previous.showIncludedFiles,
             outlineScope: previous.outlineScope,
             commentsPanelOpen: previous.commentsPanelOpen,
+            previewPanelOpen: previous.previewPanelOpen,
           };
         });
         // Anything this device holds that the account contradicts, with no save left on its way to tell
@@ -693,8 +712,8 @@ export function useEditorPreferences(): UseEditorPreferencesResult {
         // attempt the change gets, so a failure here is the change being lost. Swallowed in silence
         // it looked exactly like a save that worked, which is how a body over the `keepalive` cap
         // came to defeat the whole mechanism without leaving a trace anywhere.
-        // eslint-disable-next-line no-console -- the last save attempt failing must leave a trace.
-        console.warn('The final editor-preferences save could not be sent.', error);
+        // The last save attempt failing must leave a trace.
+        reportWarning('The final editor-preferences save could not be sent.', error);
       });
     };
     globalThis.addEventListener('pagehide', flush);
@@ -744,6 +763,10 @@ export function useEditorPreferences(): UseEditorPreferencesResult {
     applyChange((previous) => ({ ...previous, minimapEnabled }), { sync: true });
   }, []);
 
+  const setPrivateCommitEmail = useCallback((privateCommitEmail: boolean) => {
+    applyChange((previous) => ({ ...previous, privateCommitEmail }), { sync: true });
+  }, []);
+
   // Client-only setter (028): persists the chosen view to localStorage but never schedules a PUT, so
   // the value stays on this device and is excluded from the account preferences.
   const setLeftPanelTab = useCallback((leftPanelTab: LeftPanelTab) => {
@@ -773,5 +796,11 @@ export function useEditorPreferences(): UseEditorPreferencesResult {
     applyChange((previous) => ({ ...previous, commentsPanelOpen }), { sync: false });
   }, []);
 
-  return { fontSize: prefs.fontSize, theme: prefs.theme, scrollSyncEnabled: prefs.scrollSyncEnabled, softWrap: prefs.softWrap, previewStyle: prefs.previewStyle, spellIgnore: prefs.spellIgnore, spellcheckEnabled: prefs.spellcheckEnabled, minimapEnabled: prefs.minimapEnabled, leftPanelTab: prefs.leftPanelTab, rightPanelTab: prefs.rightPanelTab, showIncludedFiles: prefs.showIncludedFiles, outlineScope: prefs.outlineScope, commentsPanelOpen: prefs.commentsPanelOpen, setFontSize, setTheme, setScrollSyncEnabled, setSoftWrap, setPreviewStyle, addSpellIgnore, setSpellcheckEnabled, setMinimapEnabled, setLeftPanelTab, setRightPanelTab, setShowIncludedFiles, setOutlineScope, setCommentsPanelOpen };
+  // Client-only setter: whether the preview panel is shown stays on this device, like the comments
+  // panel's, and is remembered across reloads and projects.
+  const setPreviewPanelOpen = useCallback((previewPanelOpen: boolean) => {
+    applyChange((previous) => ({ ...previous, previewPanelOpen }), { sync: false });
+  }, []);
+
+  return { fontSize: prefs.fontSize, theme: prefs.theme, scrollSyncEnabled: prefs.scrollSyncEnabled, softWrap: prefs.softWrap, previewStyle: prefs.previewStyle, spellIgnore: prefs.spellIgnore, spellcheckEnabled: prefs.spellcheckEnabled, minimapEnabled: prefs.minimapEnabled, privateCommitEmail: prefs.privateCommitEmail, leftPanelTab: prefs.leftPanelTab, rightPanelTab: prefs.rightPanelTab, showIncludedFiles: prefs.showIncludedFiles, outlineScope: prefs.outlineScope, commentsPanelOpen: prefs.commentsPanelOpen, previewPanelOpen: prefs.previewPanelOpen, setFontSize, setTheme, setScrollSyncEnabled, setSoftWrap, setPreviewStyle, addSpellIgnore, setSpellcheckEnabled, setMinimapEnabled, setPrivateCommitEmail, setLeftPanelTab, setRightPanelTab, setShowIncludedFiles, setOutlineScope, setCommentsPanelOpen, setPreviewPanelOpen };
 }

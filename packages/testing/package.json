@@ -1,6 +1,6 @@
 {
   "name": "@asciidocollab/testing",
-  "version": "0.1.0",
+  "version": "0.9.0",
   "private": true,
   "type": "commonjs",
   "main": "dist/index.js",
@@ -12,7 +12,7 @@
   "dependencies": {
     "@asciidocollab/db": "workspace:*",
     "@prisma/adapter-pg": "^7.9.1",
-    "testcontainers": "^12.1.0"
+    "testcontainers": "^12.2.3"
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",

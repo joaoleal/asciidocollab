@@ -63,7 +63,7 @@ describe('ConfirmEmailChangeUseCase', () => {
     userRepo = {
       findById: jest.fn().mockResolvedValue(testUser),
       findByEmail: jest.fn(),
-      save: jest.fn().mockResolvedValue(undefined),
+      saveChanges: jest.fn().mockResolvedValue(true),
       hasAny: jest.fn(),
     } as unknown as UserRepository;
     tokenGenerator = makeTokenGenerator('raw-token');
@@ -80,7 +80,7 @@ describe('ConfirmEmailChangeUseCase', () => {
     const markedToken = await tokenRepo.findByTokenHash('hashed-raw-token');
     expect(markedToken?.isUsed).toBe(true);
 
-    const savedUser = (userRepo.save as jest.Mock).mock.calls[0][0] as User;
+    const savedUser = (userRepo.saveChanges as jest.Mock).mock.calls[0][1] as User;
     expect(savedUser.email.value).toBe('new@example.com');
   });
 
@@ -116,7 +116,7 @@ describe('ConfirmEmailChangeUseCase', () => {
     // result. The change succeeds; only the audit failure is logged.
     const result = await useCaseWithLogger.execute('raw-token');
     expect(result.success).toBe(true);
-    const savedUser = (userRepo.save as jest.Mock).mock.calls[0][0] as User;
+    const savedUser = (userRepo.saveChanges as jest.Mock).mock.calls[0][1] as User;
     expect(savedUser.email.value).toBe('new@example.com');
     expect(logger.warn).toHaveBeenCalled();
   });
@@ -169,5 +169,22 @@ describe('ConfirmEmailChangeUseCase', () => {
     if (!result.success) {
       expect(result.error.name).toBe('InvalidTokenError');
     }
+  });
+
+  test('valid token whose account has since been deleted returns InvalidTokenError', async () => {
+    const token = createValidToken('hashed-raw-token');
+    await tokenRepo.save(token);
+    (userRepo.findById as jest.Mock).mockResolvedValue(null);
+
+    const result = await useCase.execute('raw-token');
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.name).toBe('InvalidTokenError');
+    }
+    expect(userRepo.saveChanges).not.toHaveBeenCalled();
+    const untouched = await tokenRepo.findByTokenHash('hashed-raw-token');
+    expect(untouched?.isUsed).toBe(false);
+    expect(await auditRepo.findAll()).toHaveLength(0);
   });
 });

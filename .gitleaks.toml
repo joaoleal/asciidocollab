@@ -66,4 +66,14 @@ regexes = [
   # name — the list staying explicit is the point.
   '''heading_h6_margin_top''',
   '''heading_h6_margin_bottom''',
+  # Git repository sync fixtures, each a deliberately fake value that is already in pushed history, so
+  # changing the file now would not remove it from the scan:
+  # - the e2e stack's git credential encryption key (base64 of "ci-test-git-credential-key-32byt"),
+  #   set in scripts/ci/e2e-local.sh to boot an isolated throwaway stack, the same role as the
+  #   "ci-test-encryption-key-32bytes!!" session key above;
+  # - a placeholder GitHub-token-shaped string the in-memory credential store tests save and read back;
+  # - the worker-auth secret the HTTP git-worker client test asserts is never logged.
+  '''Y2ktdGVzdC1naXQtY3JlZGVudGlhbC1rZXktMzJieXQ=''',
+  '''ghp_abcdefgh1234''',
+  '''sup3r-s3nsitiv3-w0rker-secret''',
 ]

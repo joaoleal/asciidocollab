@@ -6,23 +6,25 @@ import { FileTreeActions } from './file-tree-actions';
 import { DragDropZone } from './drag-drop-zone';
 import { FindPanel } from './find-panel';
 import { MoveConfirmationDialog } from './move-confirmation-dialog';
-import { moveFileNode, renameFileNode } from '@/lib/api/file-tree';
-import { Button } from '@/components/ui/button';
+import { describeUnrewrittenReferences, moveFileNode, renameFileNode } from '@/lib/api/file-tree';
+import { isRefusedDuringGit, REFUSED_DURING_GIT_MESSAGE } from '@/lib/git/refused-during-git';
+import { Button, IconButton } from '@/components/ui/button';
 import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
 import { useKeyBindings } from '@/hooks/use-key-bindings';
 import { useFileTreeKeyHandler } from '@/hooks/use-file-tree-key-handler';
 import { useFileTreeUIState } from '@/hooks/use-file-tree-ui-state';
 import type { FileTreeNode as FileTreeNodeType, NodeActionKind, NodeActionRequest } from './types';
 import type { ParticipantPresence } from '@/hooks/use-collab-presence';
-import type { FileTreeEventDto } from '@asciidocollab/shared';
+import type { FileGitStatus, FileTreeEventDto } from '@asciidocollab/shared';
 import { API_BASE_URL } from '@/lib/api/base-url';
+import { compareFileNames } from '@/lib/file-name-order';
 
-// Folders are grouped before files; within each group, entries are ordered alphabetically
-// (case-insensitive). This single comparator governs both the initial load and every real-time
+// Folders are grouped before files; within each group, entries are ordered by name the way every
+// git file list orders them (`compareFileNames`: numbers by value, case-insensitive). This single comparator governs both the initial load and every real-time
 // SSE mutation, so the folders-first invariant holds after creates, renames and moves too.
 const sortComparator = (a: FileTreeNodeType, b: FileTreeNodeType) => {
   if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
-  return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  return compareFileNames(a.name, b.name);
 };
 
 function sortChildren(node: FileTreeNodeType): FileTreeNodeType {
@@ -39,6 +41,12 @@ interface Properties {
   selectedNodeId: string | null;
   /** Feature 024: other users currently editing each file, keyed by file node id (for the marker). */
   presenceByFile?: ReadonlyMap<string, ParticipantPresence[]>;
+  /**
+   * Current git status per file, keyed by file node id, for the per-node status badge (folders show a
+   * roll-up of their descendants). Absent for a project with no connected git repository, in which
+   * case no badges render.
+   */
+  statusByFileNodeId?: Record<string, FileGitStatus>;
   /** When provided, renders a collapse button in the header and calls this on click. */
   onCollapse?: () => void;
   // A request to reveal and select a file by its project-relative path, such as from a Ctrl+click
@@ -51,6 +59,12 @@ interface Properties {
   // so it never overrides a restored selection. Once the tree has loaded the node is selected once;
   // thereafter the user's own navigation is remembered and restored instead.
   autoSelectNodeId?: string | null;
+  /**
+   * Re-reads the whole tree whenever this value changes (not on the first render). Git operations
+   * rewrite the project's files outside the API's file-tree events, so the caller bumps it when one
+   * lands.
+   */
+  refreshSignal?: number;
 }
 
 function applyEvent(tree: FileTreeNodeType | null, event: FileTreeEventDto): FileTreeNodeType | null {
@@ -158,7 +172,7 @@ function findNodeByPath(node: FileTreeNodeType, path: string): FileTreeNodeType 
 }
 
 /** Renders the full file tree for a project, with real-time SSE updates and keyboard shortcut support. */
-export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, presenceByFile, onCollapse, openPathRequest, autoSelectNodeId }: Properties) {
+export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, presenceByFile, statusByFileNodeId, onCollapse, openPathRequest, autoSelectNodeId, refreshSignal }: Properties) {
   const [tree, setTree] = useState<FileTreeNodeType | null>(null);
   const [fetchError, setFetchError] = useState(false);
   const [draggedNodeId, setDraggedNodeId] = useState<string | null>(null);
@@ -208,24 +222,36 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
     }, 0);
   }, [selectedNodeId, revealSelected]);
 
+  // Several triggers can ask for the tree at nearly the same moment (a git operation's own callback
+  // and its event). Only the latest request may write, so a slow older answer can't bring back files.
+  const fetchSequence = useRef(0);
   const fetchTree = useCallback(async () => {
+    const sequence = ++fetchSequence.current;
+    const isLatest = () => sequence === fetchSequence.current;
     try {
       setFetchError(false);
       const response = await fetch(`${API_BASE_URL}/projects/${projectId}/files`, { credentials: 'include' });
       if (response.ok) {
         const data = await response.json();
-        setTree(sortChildren(data));
-      } else {
+        if (isLatest()) setTree(sortChildren(data));
+      } else if (isLatest()) {
         setFetchError(true);
       }
     } catch {
-      setFetchError(true);
+      if (isLatest()) setFetchError(true);
     }
   }, [projectId]);
 
   useEffect(() => {
     fetchTree();
   }, [fetchTree]);
+
+  const lastRefreshSignalReference = useRef(refreshSignal);
+  useEffect(() => {
+    if (refreshSignal === lastRefreshSignalReference.current) return;
+    lastRefreshSignalReference.current = refreshSignal;
+    fetchTree();
+  }, [refreshSignal, fetchTree]);
 
   useEffect(() => {
     if (tree && !autoExpandedReference.current) {
@@ -288,11 +314,20 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
     setTree((previous) => applyEvent(previous, event));
   }, []);
 
+  // Events sent while the stream was down are lost, so the tree is read again when it drops and once
+  // more when it is back: only the second read is certain to include what happened in between.
+  const streamDroppedReference = useRef(false);
   const onReconnect = useCallback(() => {
+    streamDroppedReference.current = true;
+    fetchTree();
+  }, [fetchTree]);
+  const onConnected = useCallback(() => {
+    if (!streamDroppedReference.current) return;
+    streamDroppedReference.current = false;
     fetchTree();
   }, [fetchTree]);
 
-  useFileTreeEvents(projectId, { onFileTreeEvent: onEvent, onReconnect });
+  useFileTreeEvents(projectId, { onFileTreeEvent: onEvent, onTreeChanged: fetchTree, onReconnect, onConnected });
 
   // Resolve a Ctrl+click navigation request (project-relative path) to a node and select it.
   // Selecting a file updates `selectedNodeId`, which drives the auto-reveal/scroll effect above.
@@ -429,10 +464,11 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
     if (!moveDialog) return;
     setMoveDialog(null);
     try {
-      await moveFileNode(projectId, moveDialog.sourceId, moveDialog.targetId);
+      const warnings = await moveFileNode(projectId, moveDialog.sourceId, moveDialog.targetId);
       await fetchTree();
-    } catch {
-      setOperationError('Failed to move file. Please try again.');
+      if (warnings.length > 0) setOperationError(describeUnrewrittenReferences('Moved', warnings));
+    } catch (error) {
+      setOperationError(isRefusedDuringGit(error) ? REFUSED_DURING_GIT_MESSAGE : 'Failed to move file. Please try again.');
     }
   }, [moveDialog, projectId, fetchTree, setOperationError]);
 
@@ -443,11 +479,16 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
     if (!sourceNode) return;
     const newName = `${sourceNode.name.replace(/(\.[^.]+)$/, '')} (1)${sourceNode.name.match(/(\.[^.]+)$/)?.[0] ?? ''}`;
     try {
-      await renameFileNode(projectId, moveDialog.sourceId, newName);
-      await moveFileNode(projectId, moveDialog.sourceId, moveDialog.targetId);
+      const warnings = [
+        ...(await renameFileNode(projectId, moveDialog.sourceId, newName)),
+        ...(await moveFileNode(projectId, moveDialog.sourceId, moveDialog.targetId)),
+      ];
       await fetchTree();
-    } catch {
-      setOperationError('Failed to move and rename file. Please try again.');
+      if (warnings.length > 0) setOperationError(describeUnrewrittenReferences('Moved and renamed', warnings));
+    } catch (error) {
+      setOperationError(
+        isRefusedDuringGit(error) ? REFUSED_DURING_GIT_MESSAGE : 'Failed to move and rename file. Please try again.',
+      );
     }
   }, [moveDialog, tree, projectId, fetchTree, setOperationError]);
 
@@ -495,17 +536,15 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
             </span>
           )}
           {onCollapse && (
-            <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="collapse sidebar" onClick={onCollapse}>
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
+            <IconButton size="compact" label="collapse sidebar" tooltip="Hide the file tree" icon={<ChevronLeft />} onClick={onCollapse} />
           )}
         </div>
       </div>
 
       {fetchError && (
         <div className="p-4 text-sm text-muted-foreground">
-          <p>Failed to load files.</p>
-          <button onClick={fetchTree} className="underline" aria-label="retry">Retry</button>
+          <p className="mb-2">Failed to load files.</p>
+          <Button size="compact" variant="outline" onClick={() => void fetchTree()} aria-label="retry">Retry</Button>
         </div>
       )}
 
@@ -539,7 +578,7 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
           {operationError && (
             <div role="alert" className="flex items-center justify-between px-2 py-1 text-xs text-destructive border-b bg-destructive/10">
               <span>{operationError}</span>
-              <button onClick={() => setOperationError(null)} aria-label="dismiss error" className="ml-2 underline">Dismiss</button>
+              <Button size="compact" variant="outline" onClick={() => setOperationError(null)} aria-label="dismiss error">Dismiss</Button>
             </div>
           )}
           <DragDropZone targetFolderId={tree.id} projectId={projectId} onComplete={fetchTree} onNodeMove={handleRootDrop} className="min-h-[200px]" data-testid="file-tree-drop-zone">
@@ -563,6 +602,7 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
                   expandedState={expandedState}
                   onFolderDrop={handleFolderDrop}
                   presenceByFile={presenceByFile}
+                  statusByFileNodeId={statusByFileNodeId}
                   actionRequest={actionRequest}
                 />
               ))

@@ -4,12 +4,13 @@ Everything Docker-related lives in this folder:
 
 | File                      | Purpose                                              |
 |---------------------------|------------------------------------------------------|
-| `docker-compose.prod.yml` | Production stack (Postgres, api, collab, web, Caddy) |
+| `docker-compose.prod.yml` | Production stack (Postgres, api, collab, git-worker, web, Caddy) |
 | `docker-compose.dev.yml`  | Local development dependencies (Postgres + Mailpit)  |
 | `docker-compose.e2e.yml`  | Isolated end-to-end test stack                       |
 | `Dockerfile`              | Multi-stage build; one image per service             |
 | `Caddyfile`               | Edge proxy: TLS, security headers, path routing      |
 | `generate-secrets.sh`     | Generates `docker/.env` and the internal mTLS PKI    |
+| `git-worker-egress-policy.md` | Network-layer egress allowlist for the git-worker container |
 
 ---
 
@@ -92,13 +93,63 @@ Two things to know:
 
 You provide a domain and SMTP credentials. Everything else is derived:
 
-- Postgres password, session secret, session encryption key and the api↔collab
-  shared secret are generated with `openssl rand`.
-- An internal certificate authority plus mTLS keypairs for api and collab.
+- Postgres password, session secret, session encryption key, the key that
+  encrypts stored repository tokens, and the secrets the services share with each
+  other are generated with `openssl rand`.
+- An internal certificate authority plus mTLS keypairs for api, collab and git-worker.
 - TLS certificates for the public domain, via ACME, renewed automatically.
 - CORS origins, WebSocket allowed origins, the frontend URL and every internal
   service URL are derived from your domain.
 - The database schema is applied on first start by a one-shot `migrate` job.
+
+### Git sync settings
+
+Git sync works without any settings: users connect GitHub, GitLab, Bitbucket Cloud
+or their own Bitbucket Data Center server with an access token. To change something,
+add it to `docker/.env` and run `docker compose -f docker/docker-compose.prod.yml up -d`.
+`generate-secrets.sh` keeps these lines when it runs again.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` | `github.com,gitlab.com,bitbucket.org` | Hosts repositories may be on |
+| `ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS` | empty | Allowlisted hosts that may be on your private network, like a self-managed `gitlab.internal` at `10.0.12.7`. Add each to the allowlist too |
+| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS` | `enabled` | `disabled` stops users from naming their own Bitbucket Data Center server |
+| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS` | empty | Networks such a server may never be in, like `10.0.5.0/24` |
+| `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH` | empty | For servers with a certificate from your own CA: put the PEM file in `docker/git-ca/` and set `/run/git-ca/<file>` |
+| `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` | empty | Set it to `https://<your domain>` to have providers announce pushes. The provider must be able to reach that address. When empty, the worker checks for new commits itself |
+| `ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB` | `500` | Largest repository that can be imported |
+| `ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES` | `10485760` | Files from this size on are stored with Git LFS |
+| `ASCIIDOCOLLAB_GIT_OAUTH_<PROVIDER>_CLIENT_ID`, `..._CLIENT_SECRET` | empty | Adds "connect with" sign-in for `GITHUB`, `GITLAB` or `BITBUCKET`. Register `https://<your domain>/api/git/oauth/<provider>/callback` as the redirect URL, with the provider in lower case |
+
+Every other git setting (the worker identity, concurrency, refresh intervals, OAuth scopes and
+endpoints, proxy variables, ...) reaches its container the same way: add it to `docker/.env`. The
+compose file names each one without a value, so one that is not set there is left out and its
+documented default applies; a value set in the shell that runs `docker compose` is passed on too.
+They are listed with their defaults and examples in
+[Git repository sync](../CONFIGURATION.md#git-repository-sync). For example:
+
+```sh
+# docker/.env
+ASCIIDOCOLLAB_GIT_WORKER_MAX_CONCURRENT_OPERATIONS=2
+ASCIIDOCOLLAB_GIT_OAUTH_GITLAB_AUTHORIZE_URL=https://gitlab.internal/oauth/authorize
+ASCIIDOCOLLAB_GIT_OAUTH_GITLAB_TOKEN_URL=https://gitlab.internal/oauth/token
+```
+
+Two things to know before connecting a self-hosted server:
+
+- A self-hosted GitLab or GitHub Enterprise server must be on
+  `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`. If it is only on your private network (`10.0.0.5`), list
+  it on `ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS` as well; otherwise users are told it resolves to a
+  private address. The worked example is in
+  [Self-hosted GitLab or GitHub Enterprise Server](../CONFIGURATION.md#self-hosted-gitlab-or-github-enterprise-server).
+- Users who may connect a repository can therefore make the worker open HTTPS connections to
+  servers on your private network. Read `git-worker-egress-policy.md` before opening the
+  instance to people you do not trust with that, and list the networks they must never reach in
+  `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS`.
+
+Do not scale `git-worker` with `--scale`: the copies would share one worker identity, and all but
+one exit. If a worker is removed for good while it was in the middle of an operation, release it
+as described in [Several git workers](../CONFIGURATION.md#several-git-workers).
 
 ## 3. How it fits together
 
@@ -111,12 +162,16 @@ You provide a domain and SMTP credentials. Everything else is derived:
                                │                      │
                     ┌──────────┴──── backend network (internal: true) ─────┐
                     │ api ◄──mTLS──► collab      postgres:5432             │
-                    │  └── shared volume: project_storage at /data/storage │
-                    └──────────────────────────────────────────────────────┘
+                    │  └──mTLS──► git-worker ──mTLS──► collab              │
+                    │ shared volume: project_storage at /data/storage      │
+                    └──────────────────────┬───────────────────────────────┘
+                                           │ git-egress network
+                                           └──► GitHub, GitLab, Bitbucket
 ```
 
-Only Caddy publishes ports. Postgres and the internal api/collab channels sit on
-a network with no route off the host.
+Only Caddy publishes ports. Postgres and the internal channels sit on a network
+with no route off the host. The git-worker is the only service that contacts the
+git providers, over a network of its own.
 
 Everything is served from one origin, so session cookies stay first-party and
 CORS never enters the picture:
@@ -130,13 +185,16 @@ CORS never enters the picture:
 If you add a top-level Next.js route, check it against the API prefixes above —
 an overlap would be shadowed by the api.
 
-### mTLS between api and collab
+### mTLS between the services
 
-The two services talk over two internal channels: collab calls the api's auth
+Five internal channels connect them: collab calls the api's auth
 server (4001) to authorise every WebSocket connection, and the api calls
-collab's edit server (4003) to rewrite references inside live documents.
+collab's edit server (4003) to rewrite references inside live documents. The api
+calls the git-worker (4010) for git actions. The git-worker calls collab's edit
+server so that commits and pulls see live documents, and the api's server on 4001 to have
+the access token of a guided connection renewed before it runs out.
 
-In a single-process deployment both are loopback-only. Under Docker they must
+In a single-process deployment all of them are loopback-only. Under Docker they must
 bind `0.0.0.0`, so they are protected by three independent layers: the internal
 network, a shared secret, and mutual TLS against a private CA. `generate-secrets.sh`
 issues the certificates, so this is on by default with no extra work.
@@ -156,15 +214,27 @@ timestamped backup first:
 ./docker/generate-secrets.sh --rotate certs          # internal mTLS PKI
 ./docker/generate-secrets.sh --rotate session        # signs every user out
 ./docker/generate-secrets.sh --rotate collab-secret  # api <-> collab shared secret
+./docker/generate-secrets.sh --rotate git-worker-secret  # api <-> git-worker shared secret
 ./docker/generate-secrets.sh --rotate db-password    # see below
 ./docker/generate-secrets.sh --rotate all
 ```
 
-After `--rotate certs` or `--rotate collab-secret`:
+After `--rotate certs`:
 
 ```bash
-docker compose -f docker/docker-compose.prod.yml restart api collab
+docker compose -f docker/docker-compose.prod.yml restart api collab git-worker
 ```
+
+After `--rotate collab-secret` or `--rotate git-worker-secret`, recreate the
+services instead; a restart keeps the old values:
+
+```bash
+docker compose -f docker/docker-compose.prod.yml up -d api collab git-worker
+```
+
+`ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY` is never rotated. It encrypts the
+stored repository tokens, so with a different key every connected repository needs
+its token entered again.
 
 **Rotating the database password** needs the stack running, because the password
 lives in two places: `docker/.env` and the role inside the database volume. The
@@ -175,7 +245,7 @@ working credentials intact.
 ```bash
 docker compose -f docker/docker-compose.prod.yml up -d postgres
 ./docker/generate-secrets.sh --rotate db-password
-docker compose -f docker/docker-compose.prod.yml up -d api collab
+docker compose -f docker/docker-compose.prod.yml up -d api collab git-worker
 ```
 
 There is no flag that regenerates everything at once — rotating the wrong
@@ -185,9 +255,12 @@ secret silently is how a working deployment gets locked out of its own database.
 
 ### Backups
 
-Back up both volumes **together**. They reference each other — the database
-holds project metadata, the storage volume holds file contents — so a restore
-from two different points in time will be inconsistent.
+Back up the volumes **together**. They reference each other: the database holds
+project metadata, `project_storage` the file contents and git history, and
+`git_worker_data` the pulls that still wait for conflicts to be resolved. A restore
+from different points in time will be inconsistent. Keep a copy of `docker/.env` as
+well, in a safe place: without its git encryption key the stored repository tokens in
+the database backup cannot be read.
 
 ```bash
 # Database
@@ -197,17 +270,23 @@ docker compose -f docker/docker-compose.prod.yml exec -T postgres \
 # Project files
 docker run --rm -v asciidocollab-prod_project_storage:/data:ro \
   -v "$PWD":/backup alpine tar czf /backup/storage-$(date +%F).tar.gz -C /data .
+
+# Unfinished conflict resolutions
+docker run --rm -v asciidocollab-prod_git_worker_data:/data:ro \
+  -v "$PWD":/backup alpine tar czf /backup/git-worker-$(date +%F).tar.gz -C /data conflicts
 ```
 
 Restore:
 
 ```bash
-docker compose -f docker/docker-compose.prod.yml stop api collab
+docker compose -f docker/docker-compose.prod.yml stop api collab git-worker
 docker compose -f docker/docker-compose.prod.yml exec -T postgres \
   pg_restore -U asciidocollab -d asciidocollab --clean --if-exists < backup-YYYY-MM-DD.dump
 docker run --rm -v asciidocollab-prod_project_storage:/data \
   -v "$PWD":/backup alpine sh -c "rm -rf /data/* && tar xzf /backup/storage-YYYY-MM-DD.tar.gz -C /data"
-docker compose -f docker/docker-compose.prod.yml start api collab
+docker run --rm -v asciidocollab-prod_git_worker_data:/data \
+  -v "$PWD":/backup alpine sh -c "rm -rf /data/conflicts && tar xzf /backup/git-worker-YYYY-MM-DD.tar.gz -C /data"
+docker compose -f docker/docker-compose.prod.yml start api collab git-worker
 ```
 
 A backup you have never restored is a guess. Test the restore path.
@@ -216,6 +295,7 @@ A backup you have never restored is a guess. Test the restore path.
 
 ```bash
 git pull
+./docker/generate-secrets.sh    # adds settings and certificates that are new; keeps the rest
 docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
 
@@ -259,7 +339,7 @@ restore the database from backup.
 
 ```bash
 docker compose -f docker/docker-compose.prod.yml ps
-docker compose -f docker/docker-compose.prod.yml logs -f api collab
+docker compose -f docker/docker-compose.prod.yml logs -f api collab git-worker
 ```
 
 Logs are JSON-file with rotation at 10 MB × 5 per container.
@@ -297,15 +377,16 @@ can read them owns the instance. Both are gitignored — including the timestamp
 backups that rotation creates — and are never copied into an image.
 
 `docker/pki/ca.key` is the most sensitive file: it can mint certificates the
-services will trust. No container ever needs it, so it stays readable only by
-you.
+services will trust. No container ever needs it and none gets it: each
+service is given its own certificate and key and the CA certificate, not the directory.
+It stays readable only by you.
 
 ### What the stack does for you
 
 - Only the reverse proxy is reachable from outside. The database publishes no
   port at all, and sits on a network with no route off the host.
-- The API and collaboration server authenticate each other with mutual TLS, so
-  neither internal endpoint is usable by anything else on the host — including a
+- The API, the collaboration server and the git worker authenticate each other with
+  mutual TLS, so no internal endpoint is usable by anything else on the host — including a
   compromised web container.
 - HTTPS is obtained and renewed automatically, HTTP is redirected, and responses
   carry HSTS, a content-security policy, and clickjacking/MIME-sniffing
@@ -336,7 +417,9 @@ docker compose -f docker/docker-compose.prod.yml exec postgres psql -U asciidoco
   that machine, so treat host access as the real boundary.
 - **One instance of each service, on one host.** No replication or failover, and
   the collaboration server keeps open documents in memory, so it cannot simply be
-  scaled to multiple replicas. Backups are not shipped off-host, and there is no
+  scaled to multiple replicas. A second git worker needs an
+  `ASCIIDOCOLLAB_GIT_WORKER_ID` of its own and is never a replica of the first (see
+  [Several git workers](../CONFIGURATION.md#several-git-workers)). Backups are not shipped off-host, and there is no
   log aggregation or metrics — connect those to your own infrastructure.
 - **Upgrades apply database migrations automatically.** Take a backup first; see
   [Upgrading](#upgrading).

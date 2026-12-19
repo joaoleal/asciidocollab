@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import {
   RenderConfigProvider,
@@ -7,6 +6,7 @@ import {
 } from '@/components/render-config-settings';
 import { useProjectRenderConfig } from '@/hooks/use-project-render-config';
 import { useProjectFolders, type FolderNode } from '@/hooks/use-project-folders';
+import { chosenOption, optionNames, pickOption } from '../helpers/select';
 
 jest.mock('@/hooks/use-project-render-config', () => ({ useProjectRenderConfig: jest.fn() }));
 jest.mock('@/hooks/use-project-folders', () => ({ useProjectFolders: jest.fn() }));
@@ -107,7 +107,7 @@ describe('RenderConfigSection', () => {
   it('seeds the controls from the stored config', () => {
     stub({ config: { doctype: 'book', toc: true, imagesdir: 'images', extraFontDirs: ['assets/fonts'] } });
     renderBoth();
-    expect(screen.getByLabelText('Document type')).toHaveValue('book');
+    expect(chosenOption(screen.getByLabelText('Document type'))).toBe('Book');
     expect(screen.getByLabelText('Table of contents')).toBeChecked();
     expect(within(imagesTree()).getByLabelText('images')).toBeChecked();
     expect(within(fontTree()).getByLabelText('assets/fonts')).toBeChecked();
@@ -119,27 +119,24 @@ describe('RenderConfigSection', () => {
   it('names font icons as the effective default in the unset admonition-icons option', () => {
     stub({ config: {} });
     renderBoth();
-    expect(screen.getByLabelText('Admonition icons')).toHaveValue('');
-    expect(screen.getByRole('option', { name: /not set \(font icons\)/i })).toBeInTheDocument();
+    expect(chosenOption(screen.getByLabelText('Admonition icons'))).toBe('Not set (font icons)');
   });
 
   it('saves a payload assembled from every edited control', async () => {
     const save = stub({ config: {} });
     renderBoth();
 
-    fireEvent.change(screen.getByLabelText('Document type'), { target: { value: 'book' } });
-    fireEvent.change(screen.getByLabelText('Admonition icons'), { target: { value: 'font' } });
+    pickOption(screen.getByLabelText('Document type'), 'Book');
+    pickOption(screen.getByLabelText('Admonition icons'), 'Font icons');
     fireEvent.click(within(imagesTree()).getByLabelText('img'));
     fireEvent.click(screen.getByLabelText('Table of contents'));
     fireEvent.click(screen.getByLabelText('Number sections'));
     fireEvent.click(screen.getByLabelText('Experimental macros'));
     fireEvent.click(screen.getByLabelText('Hard line breaks'));
-    fireEvent.change(screen.getByLabelText('PDF theme file'), {
-      target: { value: 'branding/corporate-theme.yml' },
-    });
-    fireEvent.change(screen.getByLabelText('Output target'), { target: { value: 'print' } });
-    fireEvent.change(screen.getByLabelText('Page size'), { target: { value: 'A4' } });
-    fireEvent.change(screen.getByLabelText('Orientation'), { target: { value: 'landscape' } });
+    pickOption(screen.getByLabelText('PDF theme file'), 'branding/corporate-theme.yml');
+    pickOption(screen.getByLabelText('Output target'), 'Print');
+    pickOption(screen.getByLabelText('Page size'), 'A4');
+    pickOption(screen.getByLabelText('Orientation'), 'Landscape');
     fireEvent.click(screen.getByLabelText('Hyphenation'));
     fireEvent.click(screen.getByLabelText('Auto-fit wide blocks'));
     fireEvent.click(within(fontTree()).getByRole('button', { name: 'Expand assets' }));
@@ -179,8 +176,8 @@ describe('RenderConfigSection', () => {
     const save = stub({ config: {} });
     renderBoth();
 
-    fireEvent.change(screen.getByLabelText('Document type'), { target: { value: 'book' } });
-    fireEvent.change(screen.getByLabelText('Page size'), { target: { value: 'A4' } });
+    pickOption(screen.getByLabelText('Document type'), 'Book');
+    pickOption(screen.getByLabelText('Page size'), 'A4');
 
     // Saving from the PDF Layout & Theme section still carries the AsciiDoc section's edit…
     fireEvent.click(saveButtons()[1]);
@@ -194,7 +191,7 @@ describe('RenderConfigSection', () => {
   it('re-seeds every section from the saved response', async () => {
     stub({ config: { doctype: 'book', pdfPageSize: 'A4' } });
     const { rerender } = renderBoth();
-    expect(screen.getByLabelText('Document type')).toHaveValue('book');
+    expect(chosenOption(screen.getByLabelText('Document type'))).toBe('Book');
 
     // The hook swaps `config` for the server's response after a save; both sections must follow it.
     stub({ config: { doctype: 'article' } });
@@ -204,8 +201,8 @@ describe('RenderConfigSection', () => {
         <RenderConfigSection section="pdf" />
       </RenderConfigProvider>,
     );
-    await waitFor(() => expect(screen.getByLabelText('Document type')).toHaveValue('article'));
-    expect(screen.getByLabelText('Page size')).toHaveValue('');
+    await waitFor(() => expect(chosenOption(screen.getByLabelText('Document type'))).toBe('Article'));
+    expect(chosenOption(screen.getByLabelText('Page size'))).toBe('Not set');
   });
 
   it('resets the images directory to the project root', async () => {
@@ -267,7 +264,7 @@ describe('RenderConfigSection', () => {
   it('clearing a select removes the option from the draft', async () => {
     const save = stub({ config: { doctype: 'book' } });
     renderSection('rendering');
-    fireEvent.change(screen.getByLabelText('Document type'), { target: { value: '' } });
+    pickOption(screen.getByLabelText('Document type'), 'Not set (article)');
     fireEvent.click(saveButtons()[0]);
     await waitFor(() => expect(save).toHaveBeenCalledWith({}));
   });
@@ -319,7 +316,7 @@ describe('RenderConfigSection — bibliography controls', () => {
     expect(screen.getByLabelText('Bibliography file')).toHaveValue('refs.bib');
 
     fireEvent.change(screen.getByLabelText('Citation style'), { target: { value: 'ieee' } });
-    fireEvent.change(screen.getByLabelText('Reference order'), { target: { value: 'alphabetical' } });
+    pickOption(screen.getByLabelText('Reference order'), 'Alphabetical');
     fireEvent.click(saveButtons()[0]);
 
     await waitFor(() =>
@@ -348,10 +345,10 @@ describe('RenderConfigSection — resolved theme', () => {
   it('offers the project’s theme files as the selection', () => {
     stub({ config: {} });
     renderSection('pdf');
-    const select = screen.getByLabelText('PDF theme file');
-    expect(within(select).getByRole('option', { name: 'branding/corporate-theme.yml' })).toBeInTheDocument();
+    const names = optionNames(screen.getByLabelText('PDF theme file'));
+    expect(names).toContain('branding/corporate-theme.yml');
     // Non-theme files are not offered — the renderer would not accept them.
-    expect(within(select).queryByRole('option', { name: 'docs/intro.adoc' })).not.toBeInTheDocument();
+    expect(names).not.toContain('docs/intro.adoc');
   });
 
   it('names the theme the project falls back to when nothing is selected', () => {
@@ -390,7 +387,7 @@ describe('RenderConfigSection — resolved theme', () => {
   it('keeps a stored selection whose file is gone, and says the export will not use it', async () => {
     const save = stub({ config: { pdfTheme: 'deleted-theme.yml' } });
     renderSection('pdf');
-    expect(screen.getByLabelText('PDF theme file')).toHaveValue('deleted-theme.yml');
+    expect(chosenOption(screen.getByLabelText('PDF theme file'))).toBe('deleted-theme.yml (missing)');
     expect(resolvedTheme()).toMatch(/not in this project/i);
     // Preserved, not silently reset — the owner decides what to do about it.
     fireEvent.click(saveButtons()[0]);
@@ -493,23 +490,22 @@ describe('HTML export section', () => {
   it('seeds both controls from the stored config', () => {
     stub({ config: { htmlExport: { packaging: 'zip', theme: 'auto' } } });
     renderSection('html');
-    expect(screen.getByLabelText(/export format/i)).toHaveValue('zip');
-    expect(screen.getByLabelText(/colour scheme/i)).toHaveValue('auto');
+    expect(chosenOption(screen.getByLabelText(/export format/i))).toBe('Zip with a separate assets folder');
+    expect(chosenOption(screen.getByLabelText(/colour scheme/i))).toBe('Follow the reader’s system setting');
   });
 
   it('shows the effective default in the "Not set" option, so an unset project is not a mystery', () => {
     stub({ config: {} });
     renderSection('html');
-    expect(screen.getByLabelText(/export format/i)).toHaveValue('');
-    expect(screen.getByRole('option', { name: /not set \(one self-contained file\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: /not set \(light\)/i })).toBeInTheDocument();
+    expect(chosenOption(screen.getByLabelText(/export format/i))).toBe('Not set (one self-contained file)');
+    expect(chosenOption(screen.getByLabelText(/colour scheme/i))).toBe('Not set (light)');
   });
 
   it('saves each field under the htmlExport section', async () => {
     const save = stub({ config: {} });
     renderSection('html');
-    fireEvent.change(screen.getByLabelText(/export format/i), { target: { value: 'zip' } });
-    fireEvent.change(screen.getByLabelText(/colour scheme/i), { target: { value: 'dark' } });
+    pickOption(screen.getByLabelText(/export format/i), 'Zip with a separate assets folder');
+    pickOption(screen.getByLabelText(/colour scheme/i), 'Always dark');
     fireEvent.click(screen.getByRole('button', { name: /save render options/i }));
     await waitFor(() => expect(save).toHaveBeenCalled());
     expect(save.mock.calls.at(-1)?.[0]).toMatchObject({ htmlExport: { packaging: 'zip', theme: 'dark' } });
@@ -518,7 +514,7 @@ describe('HTML export section', () => {
   it('keeps the sibling field when only one is changed', async () => {
     const save = stub({ config: { htmlExport: { theme: 'dark' } } });
     renderSection('html');
-    fireEvent.change(screen.getByLabelText(/export format/i), { target: { value: 'zip' } });
+    pickOption(screen.getByLabelText(/export format/i), 'Zip with a separate assets folder');
     fireEvent.click(screen.getByRole('button', { name: /save render options/i }));
     await waitFor(() => expect(save).toHaveBeenCalled());
     expect(save.mock.calls.at(-1)?.[0]).toMatchObject({ htmlExport: { packaging: 'zip', theme: 'dark' } });
@@ -529,7 +525,7 @@ describe('HTML export section', () => {
     // leave a config indistinguishable from one that never had the section.
     const save = stub({ config: { htmlExport: { packaging: 'zip' } } });
     renderSection('html');
-    fireEvent.change(screen.getByLabelText(/export format/i), { target: { value: '' } });
+    pickOption(screen.getByLabelText(/export format/i), 'Not set (one self-contained file)');
     fireEvent.click(screen.getByRole('button', { name: /save render options/i }));
     await waitFor(() => expect(save).toHaveBeenCalled());
     expect(save.mock.calls.at(-1)?.[0].htmlExport).toBeUndefined();
@@ -543,7 +539,7 @@ describe('HTML export section', () => {
         <RenderConfigSection section="html" />
       </RenderConfigProvider>,
     );
-    fireEvent.change(screen.getByLabelText(/colour scheme/i), { target: { value: 'light' } });
+    pickOption(screen.getByLabelText(/colour scheme/i), 'Always light');
     fireEvent.click(screen.getAllByRole('button', { name: /save render options/i })[0]);
     await waitFor(() => expect(save).toHaveBeenCalled());
     expect(save.mock.calls.at(-1)?.[0]).toMatchObject({ doctype: 'book', htmlExport: { theme: 'light' } });
@@ -561,8 +557,8 @@ describe('HTML export style', () => {
   it('seeds the style control from the stored config and saves a change', async () => {
     const save = stub({ config: { htmlExport: { style: 'asciidoctor' } } });
     renderSection('html');
-    expect(screen.getByLabelText(/^style$/i)).toHaveValue('asciidoctor');
-    fireEvent.change(screen.getByLabelText(/^style$/i), { target: { value: 'asciidocollab' } });
+    expect(chosenOption(screen.getByLabelText(/^style$/i))).toBe('Asciidoctor');
+    pickOption(screen.getByLabelText(/^style$/i), 'AsciidoCollab');
     fireEvent.click(screen.getByRole('button', { name: /save render options/i }));
     await waitFor(() => expect(save).toHaveBeenCalled());
     expect(save.mock.calls.at(-1)?.[0]).toMatchObject({ htmlExport: { style: 'asciidocollab' } });
@@ -571,16 +567,13 @@ describe('HTML export style', () => {
   it('leaves style unset by default, which means each person exports in their own preview style', () => {
     stub({ config: {} });
     renderSection('html');
-    expect(screen.getByLabelText(/^style$/i)).toHaveValue('');
-    expect(
-      screen.getByRole('option', { name: /not set \(each person’s own preview style\)/i }),
-    ).toBeInTheDocument();
+    expect(chosenOption(screen.getByLabelText(/^style$/i))).toBe('Not set (each person’s own preview style)');
   });
 
   it('clearing style back to "Not set" removes it without disturbing its siblings', async () => {
     const save = stub({ config: { htmlExport: { style: 'asciidoctor', packaging: 'zip' } } });
     renderSection('html');
-    fireEvent.change(screen.getByLabelText(/^style$/i), { target: { value: '' } });
+    pickOption(screen.getByLabelText(/^style$/i), 'Not set (each person’s own preview style)');
     fireEvent.click(screen.getByRole('button', { name: /save render options/i }));
     await waitFor(() => expect(save).toHaveBeenCalled());
     expect(save.mock.calls.at(-1)?.[0].htmlExport).toEqual({ packaging: 'zip' });

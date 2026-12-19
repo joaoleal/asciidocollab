@@ -39,7 +39,8 @@ const mockGetAttribute = jest.fn();
 const mockLoad = jest.fn();
 
 // The engine exposes `load` as a module function, not a processor factory, and it resolves a promise.
-jest.mock('asciidoctor', () => ({ __esModule: true, load: mockLoad }));
+// The preview's converter extends the engine's HTML converter, so the stand-in engine supplies one.
+jest.mock('asciidoctor', () => ({ __esModule: true, load: mockLoad, Html5Converter: class {} }));
 
 interface MockBlockOptions {
   lineNumber: number | null;

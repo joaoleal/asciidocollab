@@ -1,6 +1,5 @@
 // AcceptInvitePage server-component tests.
 // Requires: @testing-library/react, @testing-library/jest-dom, jest-environment-jsdom
-import React from 'react';
 
 jest.mock('@/app/(auth)/accept-invite/accept-invite-form', () => ({
   AcceptInviteForm: ({ token }: { token: string }) => <div data-testid="form">token:{token}</div>,

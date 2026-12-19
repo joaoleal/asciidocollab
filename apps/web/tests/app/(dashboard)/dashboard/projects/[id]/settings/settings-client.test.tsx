@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { SettingsClient } from '@/app/(dashboard)/dashboard/projects/[id]/settings/settings-client';
+import { chosenOption, pickOption } from '../../../../../../helpers/select';
 
 const mockRouter = {
   refresh: jest.fn(),
@@ -72,6 +73,19 @@ jest.mock('@/components/render-config-settings', () => ({
 
 jest.mock('@/components/settings/extensions-section', () => ({
   ExtensionsSection: () => <div data-testid="extensions-section" />,
+}));
+
+jest.mock('@/components/git/repository-section', () => ({
+  RepositorySection: () => <div data-testid="repository-section" />,
+}));
+
+// Finding or creating the file is its own suite's business; here it only says where it goes.
+jest.mock('@/components/git/gitignore-section', () => ({
+  GitignoreSection: ({ onOpenEditor }: { onOpenEditor: () => void }) => (
+    <button type="button" onClick={onOpenEditor}>
+      open-gitignore
+    </button>
+  ),
 }));
 
 interface ArchiveButtonProperties {
@@ -148,6 +162,7 @@ function renderClient(
   const properties: React.ComponentProps<typeof SettingsClient> = {
     project: PROJECT,
     currentUserRole: 'owner',
+    currentUserId: '550e8400-e29b-41d4-a716-446655440009',
     ...overrides,
   };
   return render(<SettingsClient {...properties} />);
@@ -253,6 +268,24 @@ describe('SettingsClient — unsaved edit protection', () => {
       '/dashboard/projects/proj-1/settings?section=pdf',
       { scroll: false },
     );
+  });
+
+  test('offers the project\'s .gitignore in the repository section, opening it in the project\'s editor', () => {
+    renderClient({}, 'repository');
+
+    fireEvent.click(screen.getByRole('button', { name: 'open-gitignore' }));
+
+    expect(mockRouter.push).toHaveBeenCalledWith('/dashboard/projects/proj-1');
+  });
+
+  test('leaves the repository section at once: nothing there is a draft', () => {
+    renderClient({}, 'repository');
+    fireEvent.click(screen.getByRole('link', { name: 'General' }));
+
+    expect(screen.queryByText(/discard unsaved changes/i)).not.toBeInTheDocument();
+    expect(mockRouter.replace).toHaveBeenCalledWith('/dashboard/projects/proj-1/settings?section=general', {
+      scroll: false,
+    });
   });
 
   test('does not ask when the section is unedited', () => {
@@ -390,7 +423,7 @@ describe('SettingsClient — grammar checking sits with Language', () => {
     renderClient();
     expect(screen.getByRole('checkbox', { name: /enable grammar checking/i })).not.toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'fr' } });
+    pickOption(screen.getByLabelText('Language'), 'French');
     expect(screen.getByRole('checkbox', { name: /enable grammar checking/i })).toBeDisabled();
     // The whole group goes inert, not only the inputs, so it does not read as an active setting.
     expect(screen.getByRole('group', { name: 'Grammar checking' })).toBeDisabled();
@@ -401,7 +434,7 @@ describe('SettingsClient — grammar checking sits with Language', () => {
     renderConfigDraft.draft = { grammarCheckEnabled: false, grammarDialect: 'en-US' };
     renderClient();
     expect(screen.getByRole('checkbox', { name: /enable grammar checking/i })).not.toBeChecked();
-    expect(screen.getByLabelText('English dialect')).toHaveValue('en-US');
+    expect(chosenOption(screen.getByLabelText('English dialect'))).toBe('American English');
   });
 
   test('writes changes to the shared draft rather than the project form', () => {
@@ -409,7 +442,7 @@ describe('SettingsClient — grammar checking sits with Language', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /enable grammar checking/i }));
     expect(renderConfigDraft.set).toHaveBeenCalledWith('grammarCheckEnabled', false);
 
-    fireEvent.change(screen.getByLabelText('English dialect'), { target: { value: 'en-US' } });
+    pickOption(screen.getByLabelText('English dialect'), 'American English');
     expect(renderConfigDraft.set).toHaveBeenCalledWith('grammarDialect', 'en-US');
   });
 

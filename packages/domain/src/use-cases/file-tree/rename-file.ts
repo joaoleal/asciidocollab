@@ -1,11 +1,10 @@
 import { FileNode } from '../../entities/file-node';
 import { Timestamps } from '../../value-objects/common/timestamps';
-import { cascadePathUpdate } from './file-tree-helpers';
+import { cascadePathUpdate, pathForNewName } from './file-tree-helpers';
 import { UserId } from '../../value-objects/ids/user-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FilePath } from '../../value-objects/files/file-path';
-import { FileName } from '../../value-objects/files/file-name';
 import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
@@ -15,6 +14,7 @@ import { CollaborativeContentEditor } from '../../ports/storage/collaborative-co
 import { CollaborativeContentReader } from '../../ports/storage/collaborative-content-reader';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import { FileNodeNotFoundError } from '../../errors/file-tree/file-node-not-found';
+import { ProjectRenderConfigRepository } from '../../ports/project/project-render-config.repository';
 import { Logger } from '../../ports/observability/logger';
 import { RequestContext } from '../../types/request-context';
 import { recordAuthorizationDenial, recordAuditSuccess } from '../audit-recording';
@@ -50,6 +50,9 @@ export class RenameFileUseCase {
     // Optional: lets the reference-rewrite SCAN read a referencing file's live Yjs content so an
     // unsaved reference is still found and corrected (mirrors the symbol-rename scan).
     private readonly collaborativeContentReader?: CollaborativeContentReader,
+    // Optional: the project-wide `imagesdir` render option, so an image reference is found where it
+    // is rendered from.
+    private readonly renderConfigRepo?: Pick<ProjectRenderConfigRepository, 'findByProjectId'>,
   ) {}
 
   /**
@@ -59,7 +62,8 @@ export class RenameFileUseCase {
    * @param fileNodeId - The file or folder to rename.
    * @param newName - The new name for the file or folder.
    * @param projectId - The project containing the file or folder.
-   * @returns The updated file node ID, new name, and new path.
+   * @returns The updated file node ID, new name and new path, and why any reference to it could not be
+   *   rewritten (each one is left as it was).
    * On failure returns `PermissionDeniedError` if `actorId` is not a project member,
    * or `FileNodeNotFoundError` if the file node does not exist.
    */
@@ -69,7 +73,7 @@ export class RenameFileUseCase {
     newName: string,
     projectId: ProjectId,
     context?: RequestContext,
-  ): Promise<Result<{ fileNodeId: FileNodeId; newName: string; newPath: FilePath; mainFileCleared: boolean }, DomainError>> {
+  ): Promise<Result<{ fileNodeId: FileNodeId; newName: string; newPath: FilePath; mainFileCleared: boolean; referenceWarnings: string[] }, DomainError>> {
     // Renaming a file mutates the project's structure, so it requires write
     // access (editor or owner). A viewer — including every member of a read-only
     // shared project such as the bundled demo — is denied here.
@@ -92,12 +96,13 @@ export class RenameFileUseCase {
       return { success: false, error: new FileNodeNotFoundError(fileNodeId.value) };
     }
 
-    FileName.create(newName); // throws ValidationError for invalid names
     const previousName = fileNode.name;
     const pathString = fileNode.path.value;
     const lastSlash = pathString.lastIndexOf('/');
     const parentPath = pathString.slice(0, lastSlash + 1);
-    const newPath = FilePath.create(parentPath + newName);
+    const named = pathForNewName(parentPath, newName);
+    if (!named.success) return named;
+    const newPath = named.value;
 
     // Capture the old → new path map BEFORE the cascade rewrites descendant paths
     // For a file it is a single entry; for a folder, every descendant file.
@@ -141,11 +146,12 @@ export class RenameFileUseCase {
       throw error;
     }
 
+    let referenceWarnings: string[] = [];
     if (this.fileStore) {
       // Best-effort: the rename has already persisted, so a reference-rewrite
       // I/O failure must not fail the rename — log and continue (as audit writes do).
       try {
-        await rewriteReferencesForPathChanges(
+        ({ warnings: referenceWarnings } = await rewriteReferencesForPathChanges(
           {
             fileNodeRepo: this.fileNodeRepo,
             fileStore: this.fileStore,
@@ -153,10 +159,12 @@ export class RenameFileUseCase {
             ...(this.collaborativeContentEditor && { collaborativeContentEditor: this.collaborativeContentEditor }),
             ...(this.collaborativeContentReader && { collaborativeContentReader: this.collaborativeContentReader }),
             ...(this.logger && { logger: this.logger }),
+            ...(this.projectRepo && { projectRepo: this.projectRepo }),
+            ...(this.renderConfigRepo && { renderConfigRepo: this.renderConfigRepo }),
           },
           projectId,
           pathChanges,
-        );
+        ));
       } catch (error) {
         this.logger?.warn('Cross-file reference rewrite failed after rename', { error, fileNodeId: fileNodeId.value });
       }
@@ -186,7 +194,7 @@ export class RenameFileUseCase {
 
     return {
       success: true,
-      value: { fileNodeId, newName, newPath, mainFileCleared },
+      value: { fileNodeId, newName, newPath, mainFileCleared, referenceWarnings },
     };
   }
 }

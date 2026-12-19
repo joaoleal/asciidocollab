@@ -1,6 +1,6 @@
 'use client';
 import type { ReactNode } from 'react';
-import { cn } from '@/lib/utilities';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 
 /** One selectable sub-view of a panel view. */
 export interface PanelViewTab<Id extends string> {
@@ -44,23 +44,15 @@ interface PanelViewTabsProperties<Id extends string> {
 export function PanelViewTabs<Id extends string>({ label, tabs, active, onChange, children }: PanelViewTabsProperties<Id>) {
   return (
     <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1">
-      <div role="tablist" aria-label={label} className="flex min-w-0 flex-wrap items-center gap-1">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={active === tab.id}
-            data-testid={tab.testId}
-            onClick={() => onChange(tab.id)}
-            className={cn(
-              'rounded px-2 py-0.5 text-xs font-medium transition-colors',
-              active === tab.id ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            {tab.label}
-          </button>
-        ))}
+      <div className="min-w-0 flex-1">
+        <SegmentedControl
+          kind="tabs"
+          layout="fill"
+          label={label}
+          options={tabs.map((tab) => ({ value: tab.id, label: tab.label, testId: tab.testId }))}
+          value={active}
+          onChange={onChange}
+        />
       </div>
       {children && <div className="ml-auto flex items-center gap-0.5">{children}</div>}
     </div>

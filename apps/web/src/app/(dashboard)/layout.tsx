@@ -4,6 +4,7 @@ import { CurrentUserProvider } from "@/contexts/current-user-context";
 import { UserMenu } from "@/components/user-menu";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Logo } from "@/components/logo";
+import { HeldTextNotice } from "@/components/held-text-notice";
 
 interface DashboardLayoutProperties {
   children: React.ReactNode;
@@ -28,6 +29,7 @@ export default async function DashboardLayout({ children }: DashboardLayoutPrope
             <UserMenu profile={profile} />
           </div>
         </div>
+        <HeldTextNotice userId={profile.userId} />
         <main className="flex-1 overflow-auto p-6">{children}</main>
       </div>
     </CurrentUserProvider>
