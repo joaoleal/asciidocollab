@@ -9,7 +9,7 @@
  *
  *  - a generated file differs from what `sync.sh` last recorded in `scripts/ai/generated-files.sha256`,
  *    or a file was added to or removed from the generated set since;
- *  - the recorded Spec Kit or Architecture Guard version is not the pinned one;
+ *  - the recorded Spec Kit, Architecture Guard or Security Review version is not the pinned one;
  *  - Claude Code and OpenCode do not have the same Spec Kit commands;
  *  - a skill in `.agents/skills` (the only place authored skills live) is not linked into `.claude/skills`,
  *    a link there is broken, or an authored skill sits in `.claude/skills` itself;
@@ -30,6 +30,12 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const LOCK = 'scripts/ai/generated-files.sha256';
 const VERSIONS = 'scripts/ai/versions.env';
+
+/** The Spec Kit extensions installed from a pin outside the CLI, by registry id, display name and pin key. */
+const PINNED_EXTENSIONS = [
+  { id: 'architecture-guard', name: 'Architecture Guard', pin: 'ARCHITECTURE_GUARD_VERSION' },
+  { id: 'security-review', name: 'Security Review', pin: 'SECURITY_REVIEW_VERSION' },
+];
 
 /** Paths under `.specify/` that people write or that are per-checkout state, so never part of the lock. */
 const SPECIFY_NOT_GENERATED = [
@@ -238,12 +244,14 @@ function checkVersions(errors) {
     errors.push(`.specify/init-options.json records Spec Kit ${options.speckit_version}. Run scripts/ai/sync.sh.`);
   }
   if (registry) {
-    const guard = registry.extensions?.['architecture-guard']?.version;
-    if (guard !== pins.ARCHITECTURE_GUARD_VERSION) {
-      errors.push(
-        `Architecture Guard ${guard ?? 'is not installed'}${guard ? ' is installed' : ''}, but ${VERSIONS} pins ` +
-          `${pins.ARCHITECTURE_GUARD_VERSION}. Run scripts/ai/sync.sh.`,
-      );
+    for (const { id, name, pin } of PINNED_EXTENSIONS) {
+      const installed = registry.extensions?.[id]?.version;
+      if (installed !== pins[pin]) {
+        errors.push(
+          `${name} ${installed ?? 'is not installed'}${installed ? ' is installed' : ''}, but ${VERSIONS} pins ` +
+            `${pins[pin]}. Run scripts/ai/sync.sh.`,
+        );
+      }
     }
   }
 }

@@ -1,0 +1,362 @@
+# Security Review Document Field Summaries
+# Machine-readable schema for YAML frontmatter fields used in security review documents.
+# Source of truth: docs/field-registry.md
+# Purpose: LLM reads this schema before reading any document body, enabling header-first decisions.
+
+version: "1.0"
+
+document_fields:
+  document_type:
+    type: string
+    enum: [security-review]
+    description: "Always 'security-review'. Allows indexers to skip non-review documents."
+    index: false
+
+  review_type:
+    type: string
+    enum: [audit, branch, staged, plan, tasks, followup, export, verify]
+    description: "Which command generated this document. Determines expected sections and scope."
+    index: true
+
+  assessment_date:
+    type: string
+    format: "YYYY-MM-DD"
+    description: "ISO 8601 date the review was performed."
+    index: true
+
+  codebase_analyzed:
+    type: string
+    description: "Name or path of the repository or component reviewed."
+    index: false
+
+  total_files_analyzed:
+    type: integer
+    minimum: 0
+    description: "Number of files the agent analyzed. Provides signal on review depth."
+    index: false
+
+  total_findings:
+    type: integer
+    minimum: 0
+    description: "Total count of all findings across all severities."
+    index: false
+
+  assessment_kind:
+    type: string
+    enum: [whitebox-review, report-synthesis]
+    description: "Export-only provenance: whether the report directly reviewed source or synthesized prior reports."
+    index: false
+
+  source_artifacts:
+    type: array
+    items:
+      type: string
+    description: "Export-only list of source reports or artifact identifiers used for synthesis."
+    index: false
+
+  commit_or_branch:
+    type: string
+    description: "Export-only commit or branch reviewed, or 'unknown' when source was not directly accessed."
+    index: false
+
+  reviewed_commit:
+    type: string
+    description: "Exact commit reviewed by a full audit, or unknown."
+    index: false
+
+  reviewed_branch:
+    type: string
+    description: "Branch reviewed by a full audit, or unknown."
+    index: false
+
+  working_tree_state:
+    type: string
+    enum: [clean, dirty, unknown]
+    description: "Whether the reviewed working tree had local changes."
+    index: false
+
+  untracked_files_included:
+    type: boolean
+    description: "Whether untracked files were included in the review."
+    index: false
+
+  exclusions:
+    type: array
+    items:
+      type: string
+    description: "Explicitly excluded paths or patterns."
+    index: false
+
+  unreadable_areas:
+    type: array
+    items:
+      type: string
+    description: "Areas the review could not inspect."
+    index: false
+
+  assessment_narrative:
+    type: string
+    description: "Provenance-aware assessment narrative."
+    index: false
+
+  cvss_version:
+    type: string
+    enum: ["3.1", "4.0"]
+    description: "CVSS version used for report-level scoring."
+    index: false
+
+  findings_evaluated:
+    type: integer
+    minimum: 0
+    description: "Verification-only: count of evaluated candidate findings, including false positives and accepted risks excluded from total_findings."
+    index: false
+
+  confirmed_count:
+    type: integer
+    minimum: 0
+    description: "Verification-only: count of confirmed exploitable findings."
+    index: false
+
+  false_positive_count:
+    type: integer
+    minimum: 0
+    description: "Verification-only: count of verified false positives."
+    index: false
+
+  mitigated_count:
+    type: integer
+    minimum: 0
+    description: "Verification-only: count of findings with active mitigating controls."
+    index: false
+
+  accepted_risk_count:
+    type: integer
+    minimum: 0
+    description: "Verification-only: count of accepted architectural risks."
+    index: false
+
+  fix_suggestion_count:
+    type: integer
+    minimum: 0
+    description: "Verification-only: count of independently verified hygiene or defense-in-depth suggestions."
+    index: false
+
+  e2e_verified:
+    type: boolean
+    description: "Verification-only: whether browser-based Playwright E2E verification was executed."
+    index: false
+
+  coverage_complete:
+    type: boolean
+    description: "Whether every planned surface was reviewed and closed. Omitted completeness renders as false with the caveat 'completeness not recorded'."
+    index: false
+
+  coverage_caveats:
+    type: array
+    items:
+      type: string
+    description: "Why the review is incomplete; required and non-empty when coverage_complete is false."
+    index: false
+
+risk_fields:
+  overall_risk:
+    type: string
+    enum: [CRITICAL, HIGH, MEDIUM, LOW, INFORMATIONAL, NONE]
+    description: "Highest severity tier with active findings, or NONE when no active findings exist. Primary routing signal for INDEX.md filtering."
+    index: true
+
+  critical_count:
+    type: integer
+    minimum: 0
+    description: "Number of Critical findings (CVSS 9.0-10.0)."
+    index: true
+    index_compact: "C:{value}"
+
+  high_count:
+    type: integer
+    minimum: 0
+    description: "Number of High findings (CVSS 7.0-8.9)."
+    index: true
+    index_compact: "H:{value}"
+
+  medium_count:
+    type: integer
+    minimum: 0
+    description: "Number of Medium findings (CVSS 4.0-6.9)."
+    index: true
+    index_compact: "M:{value}"
+
+  low_count:
+    type: integer
+    minimum: 0
+    description: "Number of Low findings (CVSS 0.1-3.9)."
+    index: true
+    index_compact: "L:{value}"
+
+  informational_count:
+    type: integer
+    minimum: 0
+    description: "Number of Informational findings."
+    index: false
+
+classification_fields:
+  owasp_categories:
+    type: array
+    items:
+      type: string
+      pattern: "^A(0[1-9]|10)$"
+    description: "OWASP Top 10 2025 categories (A01-A10) with at least one finding. Enables topic-based filtering."
+    index: true
+    index_format: "comma-separated codes only, e.g. A01,A05,A07"
+
+  cwe_ids:
+    type: array
+    items:
+      type: string
+      pattern: "^CWE-[0-9]+"
+    description: "CWE identifiers referenced in the document."
+    index: false
+
+  asvs_requirements:
+    type: array
+    items:
+      type: string
+      pattern: "^(V[0-9]+(\\.[0-9]+)*|v[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+\\.[0-9]+\\.[0-9]+)$"
+    description: "Verified OWASP ASVS requirements referenced by findings."
+    index: false
+
+  asvs_version:
+    type: string
+    description: "Selected ASVS release used for version-qualified requirement identifiers, or unknown for legacy IDs with no version evidence."
+    index: false
+
+  mitre_techniques:
+    type: array
+    items:
+      type: string
+      pattern: "^T[0-9]+(\\.[0-9]+)?$"
+    description: "Verified MITRE ATT&CK techniques applicable to findings."
+    index: false
+
+finding_level_fields:
+  finding_id:
+    type: string
+    pattern: "^SEC-[0-9]{3}$"
+    description: "Unique finding identifier (SEC-NNN). Used for cross-referencing and Spec-Kit task linkage."
+
+  location:
+    type: string
+    format: "path/to/artifact:line"
+    description: "Artifact or code path and line number supporting the finding."
+
+  evidence_provenance:
+    type: string
+    enum: [tested, statically-reviewed, source-reported, unverified, not-assessed]
+    description: "How the evidence for this finding was obtained; export reports must not imply direct source review for source-reported evidence."
+
+  owasp_category:
+    type: string
+    pattern: "^A(0[1-9]|10):2025-.+"
+    description: "OWASP Top 10 2025 category. Format: AXX:2025-CategoryName."
+
+  cwe:
+    type: string
+    pattern: "^CWE-[0-9]+: .+"
+    description: "Common Weakness Enumeration identifier with short name."
+
+  cvss_score:
+    type: string
+    description: "Versioned CVSS score; a CVSS 4.0 score is computed from cvss_vector when one is given, and kept as supplied without one. Preserve explicitly versioned historical CVSS 3.1 values."
+
+  cvss_vector:
+    type: string
+    description: "CVSS vector for the finding; for 4.0 the CLI computes the score from it (JSON key cvssVector)."
+
+  cvssVersion:
+    type: string
+    enum: ["3.1", "4.0"]
+    description: "CVSS version for the finding score; JSON key is cvssVersion."
+
+  cvss_version:
+    type: string
+    enum: ["3.1", "4.0"]
+    description: "CVSS version for the associated finding score; preserve imported historical versions."
+
+  security_task:
+    type: string
+    pattern: "^TASK-SEC-[0-9]{3}$"
+    description: "Security task ID for backlog tracking and remediation follow-up (supports legacy spec_kit_task as alias)."
+
+  spec_kit_task:
+    type: string
+    pattern: "^TASK-SEC-[0-9]{3}$"
+    description: "Legacy Spec-Kit task ID alias."
+
+  confidence:
+    type: string
+    enum: [high, medium, low]
+    description: "Calibrated confidence; required unless the finding carries none of the closure fields (legacy)."
+
+  confidence_rationale:
+    type: string
+    description: "The specific gap; required when confidence is not high. JSON key: confidenceRationale."
+
+  counterevidence:
+    type: string
+    description: "The strongest case against the finding, or what was checked and found absent."
+
+  severity_change_conditions:
+    type: string
+    description: "The one piece of evidence that would raise or lower the severity. JSON key: severityChangeConditions."
+
+coverage_entry_fields:
+  surface:
+    type: string
+    description: "What was assessed (route, file, component)."
+  risk_area:
+    type: string
+    description: "The risk class assessed on that surface. JSON key: riskArea."
+  outcome:
+    type: string
+    enum: [reported, ruled_out, no_issue_found, not_applicable, needs_follow_up]
+    description: "How the candidate closed."
+  evidence:
+    type: string
+    description: "Required for ruled_out (the control), not_applicable (the reason), and needs_follow_up (the gap)."
+
+index_md_row:
+  description: "Compact routing row for docs/memory/INDEX.md. Enables LLM to filter documents without loading bodies."
+  format: "| {doc_path} | {review_type} | {assessment_date} | {overall_risk} | C:{critical} H:{high} M:{medium} L:{low} | {owasp_codes} |"
+  example: "| docs/security-reviews/2026-05-07-auth.md | audit | 2026-05-07 | HIGH | C:2 H:4 M:6 L:4 | A01,A05,A07 |"
+
+sqlite_phase1_schema:
+  description: "Future SQL schema when flash-mem SQLite Phase 1 or the compatibility memory-hub optimizer is implemented. No rework needed — values come directly from frontmatter."
+  table: security_reviews
+  columns:
+    - name: doc_path
+      sql_type: TEXT PRIMARY KEY
+      source: frontmatter.document_fields.codebase_analyzed + path
+    - name: review_type
+      sql_type: TEXT
+      source: frontmatter.document_fields.review_type
+    - name: assessment_date
+      sql_type: TEXT
+      source: frontmatter.document_fields.assessment_date
+    - name: overall_risk
+      sql_type: TEXT
+      source: frontmatter.risk_fields.overall_risk
+    - name: critical_count
+      sql_type: INTEGER
+      source: frontmatter.risk_fields.critical_count
+    - name: high_count
+      sql_type: INTEGER
+      source: frontmatter.risk_fields.high_count
+    - name: medium_count
+      sql_type: INTEGER
+      source: frontmatter.risk_fields.medium_count
+    - name: low_count
+      sql_type: INTEGER
+      source: frontmatter.risk_fields.low_count
+    - name: owasp_categories
+      sql_type: TEXT
+      source: frontmatter.classification_fields.owasp_categories (comma-joined)

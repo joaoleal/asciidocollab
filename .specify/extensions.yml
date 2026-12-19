@@ -3,6 +3,7 @@ installed:
 - architecture-guard
 - git
 - github
+- security-review
 settings:
   auto_execute_hooks: true
 hooks:
@@ -32,6 +33,15 @@ hooks:
       Constitution violations?
     description: ''
     condition: null
+  - extension: security-review
+    command: speckit.security-review.plan
+    enabled: true
+    optional: true
+    priority: 10
+    prompt: Would you like to perform a security review on the proposed technical
+      plan?
+    description: ''
+    condition: null
   after_tasks:
   - extension: git
     command: speckit.git.commit
@@ -49,6 +59,15 @@ hooks:
     prompt: Would you like to generate architectural refactor tasks before implementation?
     description: ''
     condition: null
+  - extension: security-review
+    command: speckit.security-review.tasks
+    enabled: true
+    optional: true
+    priority: 10
+    prompt: Would you like to verify that security boundaries are represented in the
+      tasks?
+    description: ''
+    condition: null
   after_implement:
   - extension: git
     command: speckit.git.commit
@@ -64,6 +83,14 @@ hooks:
     optional: true
     priority: 10
     prompt: Would you like to run a post-implementation architecture review?
+    description: ''
+    condition: null
+  - extension: security-review
+    command: speckit.security-review.branch
+    enabled: true
+    optional: true
+    priority: 10
+    prompt: Would you like to scan the new implementation for security vulnerabilities?
     description: ''
     condition: null
   before_constitution:

@@ -45,14 +45,14 @@ function buildFixture(): string {
   const root = mkdtempSync(path.join(tmpdir(), 'ai-tooling-'));
   mkdirSync(path.join(root, 'scripts', 'ci'), { recursive: true });
   copyFileSync(CHECK, path.join(root, 'scripts', 'ci', 'ai-tooling.mjs'));
-  put(root, 'scripts/ai/versions.env', 'SPECIFY_VERSION=1.5.1\nARCHITECTURE_GUARD_VERSION=3.15.1\n');
+  put(root, 'scripts/ai/versions.env', 'SPECIFY_VERSION=1.5.1\nARCHITECTURE_GUARD_VERSION=3.15.1\nSECURITY_REVIEW_VERSION=2.2.1\n');
   put(
     root,
     '.specify/integration.json',
     JSON.stringify({ version: '1.5.1', installed_integrations: ['opencode', 'claude'], default_integration: 'claude' }),
   );
   put(root, '.specify/init-options.json', JSON.stringify({ speckit_version: '1.5.1' }));
-  put(root, '.specify/extensions/.registry', JSON.stringify({ extensions: { 'architecture-guard': { version: '3.15.1' } } }));
+  put(root, '.specify/extensions/.registry', JSON.stringify({ extensions: { 'architecture-guard': { version: '3.15.1' }, 'security-review': { version: '2.2.1' } } }));
   put(root, '.specify/extensions/agent-context/agent-context-config.yml', 'context_file: AGENTS.md\n');
   put(root, '.specify/extensions.yml', 'hooks: {}\n');
   put(root, '.specify/scripts/bash/common.sh', '# generated\n');
@@ -163,13 +163,23 @@ describe('the AI tooling check', () => {
     ],
     [
       'Spec Kit files from another version',
-      () => put(root, 'scripts/ai/versions.env', 'SPECIFY_VERSION=1.6.0\nARCHITECTURE_GUARD_VERSION=3.15.1\n'),
+      () => put(root, 'scripts/ai/versions.env', 'SPECIFY_VERSION=1.6.0\nARCHITECTURE_GUARD_VERSION=3.15.1\nSECURITY_REVIEW_VERSION=2.2.1\n'),
       /record 1\.5\.1, but scripts\/ai\/versions\.env pins 1\.6\.0/,
     ],
     [
       'another Architecture Guard version',
-      () => put(root, 'scripts/ai/versions.env', 'SPECIFY_VERSION=1.5.1\nARCHITECTURE_GUARD_VERSION=3.16.0\n'),
+      () => put(root, 'scripts/ai/versions.env', 'SPECIFY_VERSION=1.5.1\nARCHITECTURE_GUARD_VERSION=3.16.0\nSECURITY_REVIEW_VERSION=2.2.1\n'),
       /Architecture Guard 3\.15\.1 is installed, but .* pins 3\.16\.0/,
+    ],
+    [
+      'another Security Review version',
+      () => put(root, 'scripts/ai/versions.env', 'SPECIFY_VERSION=1.5.1\nARCHITECTURE_GUARD_VERSION=3.15.1\nSECURITY_REVIEW_VERSION=2.3.0\n'),
+      /Security Review 2\.2\.1 is installed, but .* pins 2\.3\.0/,
+    ],
+    [
+      'Security Review missing',
+      () => put(root, '.specify/extensions/.registry', JSON.stringify({ extensions: { 'architecture-guard': { version: '3.15.1' } } })),
+      /Security Review is not installed, but .* pins 2\.2\.1/,
     ],
     [
       'OpenCode as the default agent',
