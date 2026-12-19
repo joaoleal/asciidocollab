@@ -64,7 +64,9 @@ for the whole guarded action; `enqueue` takes the same lease around its insert, 
 can start meanwhile, from any process. The lease is typed Prisma only (insert = acquire, PK conflict = busy, conditional
 `updateMany` = renew / take over an expired lease, conditional `deleteMany` = release) and holds **no DB transaction**
 while the action does git/network work; it lives 30 s by default, renewed every 5 s while the action runs. The row
-records its holder's worker identity (`GitProjectLock.workerId`, null for the API). **An expired lease is taken over
+records its holder's worker identity (`GitProjectLock.workerId`, null for the API) and what it is held for
+(`GitProjectLock.purpose`, the `GitGuardOptions.purpose` every `withGuard` caller passes; `ENQUEUE` for `enqueue`'s
+own), so the API can tell a connect still at work (`isGuardedByWorkerFor(projectId, 'CONNECT')`) from any other holder. **An expired lease is taken over
 only by the same identity** (the worker restarted), never while an action of that same process still holds it, or by
 anyone once `release-worker` deleted it; another worker or the API answers busy (`409 git_operation_in_progress`)
 meanwhile, for the reason given under the claim rule below. An expired API lease is anybody's: the API has no identity

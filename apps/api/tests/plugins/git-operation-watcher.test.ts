@@ -4,6 +4,7 @@ import {
   GitOperationId,
   ProjectId,
   UserId,
+  type GitGuardPurpose,
   type GitOperationKind,
   type GitOperationState,
 } from '@asciidocollab/domain';
@@ -30,15 +31,15 @@ function operationIn(state: GitOperationState, kind: GitOperationKind = 'PULL'):
 async function build() {
   const findById = jest.fn<Promise<GitOperation | null>, [GitOperationId]>().mockResolvedValue(operationIn('RUNNING'));
   const findActiveOperation = jest.fn<Promise<GitOperation | null>, [ProjectId]>().mockResolvedValue(null);
-  const isGuardedByWorker = jest.fn<Promise<boolean>, [ProjectId]>().mockResolvedValue(true);
+  const isGuardedByWorkerFor = jest.fn<Promise<boolean>, [ProjectId, GitGuardPurpose]>().mockResolvedValue(true);
   const app = Fastify();
-  decorateApp(app, 'repos', { gitOperation: { findById, findActiveOperation, isGuardedByWorker } });
+  decorateApp(app, 'repos', { gitOperation: { findById, findActiveOperation, isGuardedByWorkerFor } });
   await app.register(fileTreeEventBusPlugin);
   await app.register(gitOperationWatcherPlugin);
   await app.ready();
   const received: string[] = [];
   app.fileTreeEventBus.subscribe(PROJECT_ID.value, (event) => received.push(event.type));
-  return { app, findById, findActiveOperation, isGuardedByWorker, received };
+  return { app, findById, findActiveOperation, isGuardedByWorkerFor, received };
 }
 
 describe('git operation watcher', () => {
@@ -143,48 +144,49 @@ describe('git operation watcher', () => {
   });
 
   it('announces a new repository state once the worker that is connecting the project lets go of it', async () => {
-    const { app, isGuardedByWorker, received } = await build();
+    const { app, isGuardedByWorkerFor, received } = await build();
     app.gitOperationWatcher.watchConnect(PROJECT_ID);
     app.gitOperationWatcher.watchConnect(PROJECT_ID);
     await jest.advanceTimersByTimeAsync(WATCH_INTERVAL_MS * 3);
     expect(received).toEqual([]);
-    expect(isGuardedByWorker).toHaveBeenCalledTimes(3);
+    expect(isGuardedByWorkerFor).toHaveBeenCalledTimes(3);
 
-    isGuardedByWorker.mockResolvedValue(false);
+    isGuardedByWorkerFor.mockResolvedValue(false);
     await jest.advanceTimersByTimeAsync(WATCH_INTERVAL_MS * 5);
 
     expect(received).toEqual(['git-state-changed']);
-    expect(isGuardedByWorker).toHaveBeenCalledTimes(4);
+    expect(isGuardedByWorkerFor).toHaveBeenCalledTimes(4);
+    expect(isGuardedByWorkerFor).toHaveBeenCalledWith(expect.objectContaining({ value: PROJECT_ID.value }), 'CONNECT');
     await app.close();
   });
 
   it('keeps watching a connect when the guard cannot be read, and stops once the server closed', async () => {
-    const { app, isGuardedByWorker, received } = await build();
+    const { app, isGuardedByWorkerFor, received } = await build();
     const warn = jest.spyOn(app.log, 'warn');
-    isGuardedByWorker.mockRejectedValueOnce(new Error('database unreachable'));
+    isGuardedByWorkerFor.mockRejectedValueOnce(new Error('database unreachable'));
     app.gitOperationWatcher.watchConnect(PROJECT_ID);
     await jest.advanceTimersByTimeAsync(WATCH_INTERVAL_MS * 2);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(received).toEqual([]);
 
     await app.close();
-    isGuardedByWorker.mockClear();
+    isGuardedByWorkerFor.mockClear();
     await jest.advanceTimersByTimeAsync(WATCH_SLOW_INTERVAL_MS * 3);
-    expect(isGuardedByWorker).not.toHaveBeenCalled();
+    expect(isGuardedByWorkerFor).not.toHaveBeenCalled();
   });
 
   it('stops watching a connect after a bounded time, even while the guard stays held or cannot be read', async () => {
     for (const guard of ['held', 'unreadable'] as const) {
-      const { app, isGuardedByWorker, received } = await build();
-      if (guard === 'unreadable') isGuardedByWorker.mockRejectedValue(new Error('database unreachable'));
+      const { app, isGuardedByWorkerFor, received } = await build();
+      if (guard === 'unreadable') isGuardedByWorkerFor.mockRejectedValue(new Error('database unreachable'));
       app.gitOperationWatcher.watchConnect(PROJECT_ID);
       await jest.advanceTimersByTimeAsync(WATCH_CONNECT_GIVE_UP_AFTER_MS + WATCH_SLOW_INTERVAL_MS);
       // The page is told to read the repository again, so it does not wait for an announcement forever.
       expect(received).toEqual(['git-state-changed']);
 
-      isGuardedByWorker.mockClear();
+      isGuardedByWorkerFor.mockClear();
       await jest.advanceTimersByTimeAsync(WATCH_SLOW_INTERVAL_MS * 3);
-      expect(isGuardedByWorker).not.toHaveBeenCalled();
+      expect(isGuardedByWorkerFor).not.toHaveBeenCalled();
       await app.close();
     }
   });

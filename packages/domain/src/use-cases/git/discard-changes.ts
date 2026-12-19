@@ -156,8 +156,10 @@ export class DiscardChangesUseCase {
       return { success: false, error: new RepositoryNotConnectedError() };
     }
 
-    const guarded = await this.gitOperationRepo.withGuard(input.projectId, () =>
-      this.discardWhileGuarded(input),
+    const guarded = await this.gitOperationRepo.withGuard(
+      input.projectId,
+      () => this.discardWhileGuarded(input),
+      { purpose: 'DISCARD' },
     );
     // `withGuard` wraps the inner Result in its own Result (its failure is
     // `GitOperationInProgressError`, a peer of the inner step's own refusals) — unwrap so callers

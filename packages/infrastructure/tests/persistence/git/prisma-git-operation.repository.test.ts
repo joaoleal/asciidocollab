@@ -66,7 +66,7 @@ function guardHoldingFor(repo: GitOperationRepository, projectId: ProjectId, hol
         ran = true;
         await wait(holdMs);
         return 'guarded';
-      }),
+      }, { purpose: 'COMMIT' }),
     ran: () => ran,
   };
 }
@@ -103,7 +103,7 @@ async function guardAndEnqueueLetIn(
   projectId: ProjectId,
   userId: UserId,
 ): Promise<{ guarded: boolean; enqueued: boolean }> {
-  const guard = await repository.withGuard(projectId, async () => 'ran');
+  const guard = await repository.withGuard(projectId, async () => 'ran', { purpose: 'COMMIT' });
   const enqueued = await enqueueReportingRefusal(repository, projectId, userId);
   return { guarded: guard.success, enqueued };
 }
@@ -513,7 +513,7 @@ describe('PrismaGitOperationRepository', () => {
       const { project, owner } = await setupProjectAndUser();
 
       const guarded = await repo.withGuard(project.id, () =>
-        repo.begin({ projectId: project.id, kind: 'DISCARD', triggeredByUserId: owner.id }),
+        repo.begin({ projectId: project.id, kind: 'DISCARD', triggeredByUserId: owner.id }), { purpose: 'COMMIT' },
       );
 
       if (!guarded.success) throw guarded.error;
@@ -550,7 +550,7 @@ describe('PrismaGitOperationRepository', () => {
       });
 
       await watching.withGuard(project.id, () =>
-        client.gitProjectLock.update({ where: { projectId: project.id.value }, data: { holderId: randomUUID() } }),
+        client.gitProjectLock.update({ where: { projectId: project.id.value }, data: { holderId: randomUUID() } }), { purpose: 'COMMIT' },
       );
 
       expect(held).toEqual([true, false]);
@@ -584,20 +584,49 @@ describe('PrismaGitOperationRepository', () => {
       expect(result.success && result.value.errorCode).toBe('REPOSITORY_UNREACHABLE');
     });
 
-    it('tells whether a git worker holds the project guard right now, as a connect does', async () => {
+    it('tells whether a git worker holds the project guard right now for a given purpose, as a connect does', async () => {
       const worker = new PrismaGitOperationRepository(client, { workerId: 'worker-a' });
       const { project } = await setupProjectAndUser();
-      const seenWhileHeld: boolean[] = [];
+      const seenWhileHeld: Array<[boolean, boolean]> = [];
+      const look = async () => {
+        seenWhileHeld.push([
+          await repo.isGuardedByWorkerFor(project.id, 'CONNECT'),
+          await repo.isGuardedByWorkerFor(project.id, 'COMMIT'),
+        ]);
+      };
 
-      await worker.withGuard(project.id, async () => {
-        seenWhileHeld.push(await repo.isGuardedByWorker(project.id));
-      });
-      await repo.withGuard(project.id, async () => {
-        seenWhileHeld.push(await repo.isGuardedByWorker(project.id));
+      await worker.withGuard(project.id, look, { purpose: 'CONNECT' });
+      await worker.withGuard(project.id, look, { purpose: 'COMMIT' });
+      await repo.withGuard(project.id, look, { purpose: 'CONNECT' });
+
+      // A worker's connect, a worker's commit, then a lease the API holds, which no worker's work is behind.
+      expect(seenWhileHeld).toEqual([
+        [true, false],
+        [false, true],
+        [false, false],
+      ]);
+      expect(await repo.isGuardedByWorkerFor(project.id, 'CONNECT')).toBe(false);
+    });
+
+    it('records what the holder of the project guard is doing, and that an operation is being queued', async () => {
+      const { project, owner } = await setupProjectAndUser();
+      const purposes: Array<string | null | undefined> = [];
+      const leasePurpose = async () => {
+        const lease = await client.gitProjectLock.findUnique({ where: { projectId: project.id.value } });
+        return lease?.purpose;
+      };
+
+      await repo.withGuard(project.id, async () => purposes.push(await leasePurpose()), { purpose: 'DISCARD' });
+      await repo.enqueue({
+        projectId: project.id,
+        kind: 'PULL',
+        triggeredByUserId: owner.id,
+        beforeQueued: async () => {
+          purposes.push(await leasePurpose());
+        },
       });
 
-      expect(seenWhileHeld).toEqual([true, false]);
-      expect(await repo.isGuardedByWorker(project.id)).toBe(false);
+      expect(purposes).toEqual(['DISCARD', 'ENQUEUE']);
     });
 
     it('moves a RUNNING operation to ABORTED, recording why it was refused', async () => {
@@ -685,7 +714,7 @@ describe('PrismaGitOperationRepository', () => {
         expect(await monitor.isChangingContent(project.id)).toBe(true);
         await client.gitProjectLock.updateMany({ data: { expiresAt: new Date(Date.now() - 1000) } });
         expect(await monitor.isChangingContent(project.id)).toBe(false);
-      });
+      }, { purpose: 'COMMIT' });
 
       expect(await monitor.isChangingContent(project.id)).toBe(false);
     });
@@ -695,7 +724,7 @@ describe('PrismaGitOperationRepository', () => {
     it('runs the action and returns its value when the project has no active operation', async () => {
       const { project } = await setupConnectedProject();
 
-      const result = await repo.withGuard(project.id, async () => 'done');
+      const result = await repo.withGuard(project.id, async () => 'done', { purpose: 'COMMIT' });
 
       expect(result).toEqual({ success: true, value: 'done' });
     });
@@ -705,7 +734,7 @@ describe('PrismaGitOperationRepository', () => {
       await repo.enqueue({ projectId: project.id, kind: 'PUSH', triggeredByUserId: owner.id });
       const action = jest.fn(async () => 'should not run');
 
-      const result = await repo.withGuard(project.id, action);
+      const result = await repo.withGuard(project.id, action, { purpose: 'COMMIT' });
 
       expect(result.success).toBe(false);
       expect(!result.success && result.error).toBeInstanceOf(GitOperationInProgressError);
@@ -717,7 +746,7 @@ describe('PrismaGitOperationRepository', () => {
       const { project: projectB } = await setupConnectedProject();
       await repo.enqueue({ projectId: projectA.id, kind: 'PUSH', triggeredByUserId: owner.id });
 
-      const result = await repo.withGuard(projectB.id, async () => 'unblocked');
+      const result = await repo.withGuard(projectB.id, async () => 'unblocked', { purpose: 'COMMIT' });
 
       expect(result).toEqual({ success: true, value: 'unblocked' });
     });
@@ -735,8 +764,8 @@ describe('PrismaGitOperationRepository', () => {
       };
 
       const [first, second] = await Promise.all([
-        repo.withGuard(project.id, () => action('first')),
-        repo.withGuard(project.id, () => action('second')),
+        repo.withGuard(project.id, () => action('first'), { purpose: 'COMMIT' }),
+        repo.withGuard(project.id, () => action('second'), { purpose: 'COMMIT' }),
       ]);
 
       const results = [first, second];
@@ -760,7 +789,7 @@ describe('PrismaGitOperationRepository', () => {
       await expect(
         repo.withGuard(project.id, async () => {
           throw boom;
-        }),
+        }, { purpose: 'COMMIT' }),
       ).rejects.toBe(boom);
     });
 
@@ -779,7 +808,7 @@ describe('PrismaGitOperationRepository', () => {
           const result = await repo.withGuard(project.id, async () => {
             await gitRepositoryRepo.delete(existing!.id);
             return 'disconnected';
-          });
+          }, { purpose: 'COMMIT' });
 
           expect(result).toEqual({ success: true, value: 'disconnected' });
           expect(await gitRepositoryRepo.findByProjectId(project.id)).toBeNull();
@@ -798,7 +827,7 @@ describe('PrismaGitOperationRepository', () => {
               createTestGitRepository(project.id, { id: existing!.id, currentBranch: 'feature', syncStatus: 'BEHIND' }),
             );
             return 'undone';
-          });
+          }, { purpose: 'COMMIT' });
 
           expect(result).toEqual({ success: true, value: 'undone' });
           const row = await client.gitRepository.findUniqueOrThrow({ where: { projectId: project.id.value } });
@@ -858,7 +887,7 @@ describe('PrismaGitOperationRepository', () => {
               createTestGitRepository(project.id, { id: existing!.id, currentBranch: 'before-pull' }),
             );
             return recent.map((operation) => operation.id.value);
-          });
+          }, { purpose: 'COMMIT' });
 
           expect(result).toEqual({ success: true, value: [pulled.id.value] });
           const row = await client.gitRepository.findUniqueOrThrow({ where: { projectId: project.id.value } });
@@ -879,7 +908,7 @@ describe('PrismaGitOperationRepository', () => {
             held.markEntered();
             await held.released;
             return 'done';
-          });
+          }, { purpose: 'COMMIT' });
           await held.entered;
           const openTransactions = await client.$queryRaw<{ count: number }[]>`
           SELECT count(*)::int AS "count" FROM pg_stat_activity
@@ -904,9 +933,9 @@ describe('PrismaGitOperationRepository', () => {
           held.markEntered();
           await held.released;
           return 'first';
-        });
+        }, { purpose: 'COMMIT' });
         await held.entered;
-        const second = repo.withGuard(project.id, secondAction);
+        const second = repo.withGuard(project.id, secondAction, { purpose: 'COMMIT' });
         await wait(100); // let the second call reach the guard while the first still holds it
         held.release();
 
@@ -925,7 +954,7 @@ describe('PrismaGitOperationRepository', () => {
           held.markEntered();
           await held.released;
           return 'committed';
-        });
+        }, { purpose: 'COMMIT' });
         await held.entered;
 
         await expect(
@@ -947,10 +976,10 @@ describe('PrismaGitOperationRepository', () => {
           held.markEntered();
           await held.released;
           return 'a';
-        });
+        }, { purpose: 'COMMIT' });
         await held.entered;
 
-        const otherGuard = await repo.withGuard(projectB.id, async () => 'b');
+        const otherGuard = await repo.withGuard(projectB.id, async () => 'b', { purpose: 'COMMIT' });
         const otherEnqueue = await repo.enqueue({ projectId: projectB.id, kind: 'PULL', triggeredByUserId: owner.id });
         held.release();
 
@@ -989,7 +1018,7 @@ describe('PrismaGitOperationRepository', () => {
         const { project, owner } = await setupConnectedProject();
         await leaveLeaseBehind(client, project.id.value, new Date(Date.now() - 1000));
 
-        expect(await repo.withGuard(project.id, async () => 'recovered')).toEqual({
+        expect(await repo.withGuard(project.id, async () => 'recovered', { purpose: 'COMMIT' })).toEqual({
           success: true,
           value: 'recovered',
         });
@@ -1009,8 +1038,8 @@ describe('PrismaGitOperationRepository', () => {
           holders.push(lease?.workerId);
         };
 
-        await worker.withGuard(project.id, readHolder);
-        await repo.withGuard(project.id, readHolder);
+        await worker.withGuard(project.id, readHolder, { purpose: 'COMMIT' });
+        await repo.withGuard(project.id, readHolder, { purpose: 'COMMIT' });
 
         expect(holders).toEqual(['git-worker-a', null]);
       });
@@ -1062,7 +1091,7 @@ describe('PrismaGitOperationRepository', () => {
           held.markEntered();
           await held.released;
           return 'still running';
-        });
+        }, { purpose: 'COMMIT' });
         await held.entered;
         // Renewals that did not get through for a whole lease lifetime, a database outage for instance.
         await client.gitProjectLock.update({
@@ -1101,7 +1130,7 @@ describe('PrismaGitOperationRepository', () => {
         await leaveLeaseBehind(client, project.id.value, new Date(Date.now() + 60_000));
         const action = jest.fn(async () => 'should not run');
 
-        const result = await repo.withGuard(project.id, action);
+        const result = await repo.withGuard(project.id, action, { purpose: 'COMMIT' });
 
         expect(!result.success && result.error).toBeInstanceOf(GitOperationInProgressError);
         expect(action).not.toHaveBeenCalled();
@@ -1122,10 +1151,10 @@ describe('PrismaGitOperationRepository', () => {
           held.markEntered();
           await held.released;
           return 'long action';
-        });
+        }, { purpose: 'COMMIT' });
         await held.entered;
         await wait(1200); // three lease lifetimes
-        const contendingGuard = await contender.withGuard(project.id, async () => 'should not run');
+        const contendingGuard = await contender.withGuard(project.id, async () => 'should not run', { purpose: 'COMMIT' });
         const contendingEnqueue = contender
           .enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id })
           .then(
@@ -1146,11 +1175,11 @@ describe('PrismaGitOperationRepository', () => {
         await expect(
           repo.withGuard(project.id, async () => {
             throw new Error('commit failed');
-          }),
+          }, { purpose: 'COMMIT' }),
         ).rejects.toThrow('commit failed');
 
         expect(await client.gitProjectLock.findUnique({ where: { projectId: project.id.value } })).toBeNull();
-        expect(await repo.withGuard(project.id, async () => 'next')).toEqual({ success: true, value: 'next' });
+        expect(await repo.withGuard(project.id, async () => 'next', { purpose: 'COMMIT' })).toEqual({ success: true, value: 'next' });
       });
 
       it('does not release a lease another holder has since taken over', async () => {
@@ -1161,7 +1190,7 @@ describe('PrismaGitOperationRepository', () => {
           // What a takeover looks like from the database once this holder was presumed dead.
           await client.gitProjectLock.update({ where: { projectId: project.id.value }, data: { holderId: successor } });
           return 'done';
-        });
+        }, { purpose: 'COMMIT' });
 
         const lease = await client.gitProjectLock.findUnique({ where: { projectId: project.id.value } });
         expect(lease?.holderId).toBe(successor);
@@ -1182,9 +1211,9 @@ describe('PrismaGitOperationRepository', () => {
             held.markEntered();
             await held.released;
             return 'first process';
-          });
+          }, { purpose: 'COMMIT' });
           await held.entered;
-          const otherGuard = await secondProcess.withGuard(project.id, async () => 'should not run');
+          const otherGuard = await secondProcess.withGuard(project.id, async () => 'should not run', { purpose: 'COMMIT' });
           const otherEnqueue = await secondProcess
             .enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id })
             .then(
@@ -1196,7 +1225,7 @@ describe('PrismaGitOperationRepository', () => {
           expect(!otherGuard.success && otherGuard.error).toBeInstanceOf(GitOperationInProgressError);
           expect(otherEnqueue).toBeInstanceOf(GitOperationInProgressError);
           expect(await guarded).toEqual({ success: true, value: 'first process' });
-          expect(await secondProcess.withGuard(project.id, async () => 'second process')).toEqual({
+          expect(await secondProcess.withGuard(project.id, async () => 'second process', { purpose: 'COMMIT' })).toEqual({
             success: true,
             value: 'second process',
           });
@@ -1213,7 +1242,7 @@ describe('PrismaGitOperationRepository', () => {
       expect(claimed?.id.value).toBe(enqueued.id.value);
       expect(claimed?.state).toBe('RUNNING'); // sanity: genuinely active, not still QUEUED
 
-      const result = await repo.withGuard(project.id, async () => 'done', claimed!.id);
+      const result = await repo.withGuard(project.id, async () => 'done', { purpose: 'INITIALIZE', excludeOperationId: claimed!.id });
 
       expect(result).toEqual({ success: true, value: 'done' });
     });
@@ -1241,7 +1270,7 @@ describe('PrismaGitOperationRepository', () => {
           );
           return 'published';
         },
-        claimed!.id,
+        { purpose: 'INITIALIZE', excludeOperationId: claimed!.id },
       );
 
       expect(result).toEqual({ success: true, value: 'published' });
@@ -1261,7 +1290,7 @@ describe('PrismaGitOperationRepository', () => {
           async () => {
             throw boom;
           },
-          claimed!.id,
+          { purpose: 'INITIALIZE', excludeOperationId: claimed!.id },
         ),
       ).rejects.toBe(boom);
     });

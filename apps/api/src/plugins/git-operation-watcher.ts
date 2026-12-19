@@ -48,7 +48,7 @@ export interface GitOperationWatcher {
    */
   watchActive(projectId: ProjectId): Promise<void>;
   /**
-   * Watches a connect whose answer from the worker was lost while the worker still holds the project,
+   * Watches a connect whose answer from the worker was lost while a worker still holds the project for it,
    * and tells every client of the project that its repository changed once the worker lets go. A
    * connect leaves no operation row to watch; the worker's hold on the project is all there is, and
    * it ends by itself when the worker finishes or its lease lapses. The watch never outlasts
@@ -111,7 +111,7 @@ async function plugin(app: FastifyInstance): Promise<void> {
   async function checkConnect(projectId: ProjectId, startedAt: number): Promise<void> {
     let stillHeld: boolean;
     try {
-      stillHeld = await app.repos.gitOperation.isGuardedByWorker(projectId);
+      stillHeld = await app.repos.gitOperation.isGuardedByWorkerFor(projectId, 'CONNECT');
     } catch (error) {
       app.log.warn({ err: error, projectId: projectId.value }, 'could not read whether a git worker still connects a project; trying again');
       stillHeld = true;

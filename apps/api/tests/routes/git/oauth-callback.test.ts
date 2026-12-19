@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import fastifyCookie from '@fastify/cookie';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { GitProvider, GitRepository, GitRepositoryId, ProjectId, UserId } from '@asciidocollab/domain';
+import { GitProvider, GitRepository, GitRepositoryId, ProjectId, UserId, type GitGuardPurpose } from '@asciidocollab/domain';
 import { SessionEncryption } from '@asciidocollab/infrastructure';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { gitOAuthCallbackRoutes } from '../../../src/routes/git/oauth-callback';
@@ -72,8 +72,8 @@ interface HarnessOptions {
   repositoryBefore?: GitRepository | null;
   /** The project's repository link once the worker was called. */
   repositoryAfterwards?: GitRepository | null;
-  /** Whether a git worker holds the project's guard once the worker was called, as a running connect does. */
-  guardedAfterwards?: boolean;
+  /** What a git worker holds the project's guard for once the worker was called; a running connect's is CONNECT. */
+  guardedAfterwardsFor?: GitGuardPurpose;
 }
 
 /** A link the worker saved for the project, connected by `connectedBy`. */
@@ -102,7 +102,7 @@ function buildHarness(options: HarnessOptions = {}) {
     captureWarnCalls,
     repositoryBefore = null,
     repositoryAfterwards = null,
-    guardedAfterwards = false,
+    guardedAfterwardsFor,
   } = options;
 
   let workerCalled = false;
@@ -112,7 +112,9 @@ function buildHarness(options: HarnessOptions = {}) {
     return connectResult;
   });
   const findByProjectId = jest.fn(async () => (workerCalled ? repositoryAfterwards : repositoryBefore));
-  const isGuardedByWorker = jest.fn(async () => workerCalled && guardedAfterwards);
+  const isGuardedByWorkerFor = jest.fn(
+    async (_projectId: ProjectId, purpose: GitGuardPurpose) => workerCalled && guardedAfterwardsFor === purpose,
+  );
   const watchConnect = jest.fn();
 
   const app = Fastify();
@@ -133,7 +135,7 @@ function buildHarness(options: HarnessOptions = {}) {
   } as never);
   app.decorate('services', { gitOAuthStateEncryption: stateEncryption } as never);
   app.decorate('stores', { gitWorkerClient: { connect } } as never);
-  app.decorate('repos', { gitRepository: { findByProjectId }, gitOperation: { isGuardedByWorker } } as never);
+  app.decorate('repos', { gitRepository: { findByProjectId }, gitOperation: { isGuardedByWorkerFor } } as never);
   app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn(), watchConnect });
 
   if (captureWarnCalls) {
@@ -431,7 +433,7 @@ describe('GET /api/git/oauth/:provider/callback', () => {
     });
 
     it('redirects to a still-connecting indicator, and watches the connect, while a worker still holds the project', async () => {
-      const { build, watchConnect } = buildHarness({ connectError: lost, guardedAfterwards: true });
+      const { build, watchConnect } = buildHarness({ connectError: lost, guardedAfterwardsFor: 'CONNECT' });
       const app = await build();
 
       const response = await callback(app, 'github', { code: AUTH_CODE, state: mintValidState() });
@@ -442,7 +444,7 @@ describe('GET /api/git/oauth/:provider/callback', () => {
     });
 
     it('redirects to the failure indicator, never to an error page, when it could not read what was there before', async () => {
-      const { build, connect } = buildHarness({ connectError: lost, guardedAfterwards: true });
+      const { build, connect } = buildHarness({ connectError: lost, guardedAfterwardsFor: 'CONNECT' });
       const app = await build();
       const failingRead = jest.fn(async () => {
         throw new Error('database unreachable');
@@ -456,12 +458,23 @@ describe('GET /api/git/oauth/:provider/callback', () => {
       await app.close();
     });
 
+    it('does not take a worker holding the project for some other change for a connect still under way', async () => {
+      const { build, watchConnect } = buildHarness({ connectError: lost, guardedAfterwardsFor: 'COMMIT' });
+      const app = await build();
+
+      const response = await callback(app, 'github', { code: AUTH_CODE, state: mintValidState() });
+
+      expect(response.headers.location).toBe(`${settings}?gitOAuth=failed`);
+      expect(watchConnect).not.toHaveBeenCalled();
+      await app.close();
+    });
+
     it('does not take a link that was there before, or that somebody else saved, for the outcome', async () => {
       for (const options of [
         { repositoryBefore: savedRepository(ACTOR_ID), repositoryAfterwards: savedRepository(ACTOR_ID) },
         { repositoryAfterwards: savedRepository(FOREIGN_ACTOR_ID) },
       ]) {
-        const { build, watchConnect } = buildHarness({ connectError: lost, guardedAfterwards: true, ...options });
+        const { build, watchConnect } = buildHarness({ connectError: lost, guardedAfterwardsFor: 'CONNECT', ...options });
         const app = await build();
 
         const response = await callback(app, 'github', { code: AUTH_CODE, state: mintValidState() });

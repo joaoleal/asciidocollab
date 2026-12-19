@@ -14,6 +14,8 @@ import type {
   ConflictResolution,
   CreateGitConflictInput,
   EnqueueGitOperationInput,
+  GitGuardOptions,
+  GitGuardPurpose,
   GitOperationKind,
   GitOperationRepository,
   GitOperationTransitionInput,
@@ -38,8 +40,8 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
   private readonly operations = new Map<string, GitOperation>();
   private readonly insertionOrder = new Map<string, number>();
   private readonly conflicts = new Map<string, GitConflict>();
-  /** Projects a synchronous `withGuard` action is running for right now. */
-  private readonly guardedProjects = new Set<string>();
+  /** Projects a synchronous `withGuard` action is running for right now, with what it is held for. */
+  private readonly guardedProjects = new Map<string, GitGuardPurpose>();
   private nextSequence = 0;
 
   /**
@@ -176,8 +178,9 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
   async withGuard<T>(
     projectId: ProjectId,
     action: () => Promise<T>,
-    excludeOperationId?: GitOperationId,
+    options: GitGuardOptions,
   ): Promise<Result<T, GitOperationInProgressError>> {
+    const { excludeOperationId, purpose } = options;
     const busy = [...this.operations.values()].some(
       (op) =>
         op.projectId.value === projectId.value &&
@@ -188,7 +191,7 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
       return { success: false, error: new GitOperationInProgressError() };
     }
     if (excludeOperationId !== undefined) return { success: true, value: await action() };
-    this.guardedProjects.add(projectId.value);
+    this.guardedProjects.set(projectId.value, purpose);
     try {
       return { success: true, value: await action() };
     } finally {
@@ -196,9 +199,9 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
     }
   }
 
-  /** True while a synchronous guarded action runs for the project; this fake is the worker. */
-  async isGuardedByWorker(projectId: ProjectId): Promise<boolean> {
-    return this.guardedProjects.has(projectId.value);
+  /** True while a synchronous guarded action for `purpose` runs for the project; this fake is the worker. */
+  async isGuardedByWorkerFor(projectId: ProjectId, purpose: GitGuardPurpose): Promise<boolean> {
+    return this.guardedProjects.get(projectId.value) === purpose;
   }
 
   async findById(operationId: GitOperationId): Promise<GitOperation | null> {

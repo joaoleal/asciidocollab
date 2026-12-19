@@ -177,8 +177,10 @@ export class UndoPullUseCase {
     // that still has a snapshot. If another operation IS active (any kind/state other than the case
     // above), `withGuard` itself refuses with `GitOperationInProgressError` — the correct outcome,
     // since something else really is in progress.
-    const guarded = await this.gitOperationRepo.withGuard(input.projectId, () =>
-      this.undoMostRecentSucceededContentOp(input),
+    const guarded = await this.gitOperationRepo.withGuard(
+      input.projectId,
+      () => this.undoMostRecentSucceededContentOp(input),
+      { purpose: 'UNDO_PULL' },
     );
     return guarded.success ? guarded.value : guarded;
   }

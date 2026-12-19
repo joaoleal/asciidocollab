@@ -766,7 +766,7 @@ show the code):
 | Code | Users see | Check |
 |---|---|---|
 | `git_worker_unavailable` | The git service is unavailable. Try again shortly. | The worker runs; `ASCIIDOCOLLAB_GIT_WORKER_URL`; the secret on both sides; the mTLS files; `ASCIIDOCOLLAB_GIT_WORKER_TIMEOUT_MS` and `ASCIIDOCOLLAB_GIT_WORKER_CHANGE_TIMEOUT_MS` for slow remotes |
-| `connect_unfinished` | The repository is still being connected. This page shows it as soon as that is done; there is no need to connect again. | Nothing to fix: the API stopped waiting (`ASCIIDOCOLLAB_GIT_WORKER_CHANGE_TIMEOUT_MS`) while the worker still held the project. The settings page updates itself once the worker lets go |
+| `connect_unfinished` | The repository is still being connected. This page shows it as soon as that is done; there is no need to connect again. | Nothing to fix: the API stopped waiting (`ASCIIDOCOLLAB_GIT_WORKER_CHANGE_TIMEOUT_MS`) while a worker still held the project for that connect. The settings page updates itself once the worker lets go |
 | `remote_host_not_allowed` | This server is not allowed to reach `<host>`. Ask an administrator to add the host to the git egress allowlist. | The host is on the worker's `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` |
 | `remote_host_private_address` | `<host>` resolves to a private network address. This server reaches a private network only for hosts an administrator lists as internal git servers (ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS); ask them to add it there. | The host is allowlisted but resolves to a private address: list it on `ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS` if it is your server, or fix its DNS |
 | `remote_requires_https` | The remote URL starts with http:// ... | Use the `https://` clone URL |

@@ -143,8 +143,10 @@ export class ConnectRepositoryUseCase {
       return { success: false, error: new RepositoryAlreadyConnectedError() };
     }
 
-    const guarded = await this.gitOperationRepo.withGuard(input.projectId, () =>
-      this.connectWhileGuarded(input, identity.value),
+    const guarded = await this.gitOperationRepo.withGuard(
+      input.projectId,
+      () => this.connectWhileGuarded(input, identity.value),
+      { purpose: 'CONNECT' },
     );
     // `withGuard` wraps the inner Result in its own Result (its failure is
     // `GitOperationInProgressError`, a peer of the inner step's own refusals) — unwrap so callers

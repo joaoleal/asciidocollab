@@ -75,7 +75,7 @@ function redirectPending(reply: FastifyReply, frontendUrl: string, projectId: st
  *
  * The worker finishes connecting whether or not this request still waits, so a lost answer is read
  * back as the connect route reads it: a link saved since for the actor of the attempt redirects to
- * `connected`; a worker still holding a project with no link redirects to `pending` and is watched, so
+ * `connected`; a worker holding a project with no link for a connect redirects to `pending` and is watched, so
  * the settings page hears when it is done; anything else is `failed`.
  *
  * Rate-limited on the shared git budget because it is reachable unauthenticated — an unreadable

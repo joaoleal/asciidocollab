@@ -122,14 +122,14 @@ describe('PrismaGitWorkerPresence', () => {
         data: { projectId: project.id.value, holderId: randomUUID(), workerId: WORKER, expiresAt },
       });
       const workerB = new PrismaGitOperationRepository(client, { workerId: 'worker-b' });
-      const beforeRelease = await workerB.withGuard(project.id, async () => 'before release');
+      const beforeRelease = await workerB.withGuard(project.id, async () => 'before release', { purpose: 'COMMIT' });
       const holdings = await presence.holdings(WORKER);
       const outcome = await presence.release(WORKER, new Date(Date.now() - ALIVE_WINDOW_MS));
 
       expect(beforeRelease.success).toBe(false);
       expect(holdings.projectLeases).toEqual([{ projectId: project.id.value, expiresAt }]);
       expect(outcome).toEqual({ released: true, operationIds: [], leaseProjectIds: [project.id.value] });
-      expect(await workerB.withGuard(project.id, async () => 'after release')).toEqual({
+      expect(await workerB.withGuard(project.id, async () => 'after release', { purpose: 'COMMIT' })).toEqual({
         success: true,
         value: 'after release',
       });

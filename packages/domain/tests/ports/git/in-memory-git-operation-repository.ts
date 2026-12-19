@@ -12,6 +12,8 @@ import {
   CreateGitConflictInput,
   EnqueueGitOperationInput,
   GIT_OPERATION_LEGAL_TRANSITIONS,
+  GitGuardOptions,
+  GitGuardPurpose,
   GitOperationRepository,
   GitOperationTransitionInput,
   GitOperationTransitionTarget,
@@ -28,8 +30,11 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
   private readonly operations = new Map<string, GitOperation>();
   private readonly insertionOrder = new Map<string, number>();
   private readonly conflicts = new Map<string, GitConflict>();
-  /** Projects whose synchronous `withGuard` action is currently in flight (the adapter's guard lock). */
-  private readonly guardedProjects = new Set<string>();
+  /**
+   * Projects whose synchronous `withGuard` action (or queuing) is currently in flight, with what it is
+   * held for (the adapter's guard lease and its recorded purpose).
+   */
+  private readonly guardedProjects = new Map<string, GitGuardPurpose>();
   private nextSequence = 0;
 
   /** @param clock - Time source for timestamps; defaults to the wall clock. */
@@ -52,7 +57,7 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
       throw new GitOperationInProgressError();
     }
     if (input.beforeQueued !== undefined) {
-      this.guardedProjects.add(input.projectId.value);
+      this.guardedProjects.set(input.projectId.value, 'ENQUEUE');
       try {
         await input.beforeQueued();
       } finally {
@@ -198,8 +203,9 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
   async withGuard<T>(
     projectId: ProjectId,
     action: () => Promise<T>,
-    excludeOperationId?: GitOperationId,
+    options: GitGuardOptions,
   ): Promise<Result<T, GitOperationInProgressError>> {
+    const { excludeOperationId, purpose } = options;
     const busy = [...this.operations.values()].some(
       (op) =>
         op.projectId.value === projectId.value &&
@@ -215,7 +221,7 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
     if (this.guardedProjects.has(projectId.value)) {
       return { success: false, error: new GitOperationInProgressError() };
     }
-    this.guardedProjects.add(projectId.value);
+    this.guardedProjects.set(projectId.value, purpose);
     try {
       return { success: true, value: await action() };
     } finally {
@@ -223,9 +229,9 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
     }
   }
 
-  /** True while a synchronous guarded action is in flight for the project; this fake plays the worker. */
-  async isGuardedByWorker(projectId: ProjectId): Promise<boolean> {
-    return this.guardedProjects.has(projectId.value);
+  /** True while a synchronous guarded action for `purpose` is in flight for the project; this fake plays the worker. */
+  async isGuardedByWorkerFor(projectId: ProjectId, purpose: GitGuardPurpose): Promise<boolean> {
+    return this.guardedProjects.get(projectId.value) === purpose;
   }
 
   /** Finds the project's current active (QUEUED/RUNNING/AWAITING_CONFLICT) operation, or null. */

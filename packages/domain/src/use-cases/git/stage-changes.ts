@@ -106,8 +106,10 @@ export class StageChangesUseCase {
       return { success: false, error: new RepositoryNotConnectedError() };
     }
 
-    const guarded = await this.gitOperationRepo.withGuard(input.projectId, () =>
-      this.stageWhileGuarded(input),
+    const guarded = await this.gitOperationRepo.withGuard(
+      input.projectId,
+      () => this.stageWhileGuarded(input),
+      { purpose: 'STAGE' },
     );
     // `withGuard` wraps the inner Result in its own Result (its failure is
     // `GitOperationInProgressError`, a peer of the inner step's own refusals) — unwrap so callers

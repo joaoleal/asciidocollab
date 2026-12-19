@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
-import { GitProvider, GitRepository, GitRepositoryId, ProjectId, UserId } from '@asciidocollab/domain';
+import { GitProvider, GitRepository, GitRepositoryId, ProjectId, UserId, type GitGuardPurpose } from '@asciidocollab/domain';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { gitConnectRoutes } from '../../../../src/routes/projects/git/connect';
 import { errorHandler } from '../../../../src/plugins/error-handler';
@@ -44,8 +44,8 @@ interface HarnessOptions {
   repositoryBefore?: GitRepository | null;
   /** The project's repository link once the worker was called. */
   repositoryAfterwards?: GitRepository | null;
-  /** Whether a git worker holds the project's guard once the worker was called, as a running connect does. */
-  guardedAfterwards?: boolean;
+  /** What a git worker holds the project's guard for once the worker was called; a running connect's is CONNECT. */
+  guardedAfterwardsFor?: GitGuardPurpose;
 }
 
 /** The link the worker saves for `VALID_BODY`, connected by `connectedBy`. */
@@ -76,7 +76,9 @@ function buildHarness(options: HarnessOptions = {}) {
   } = options;
   let workerCalled = false;
   const findByProjectId = jest.fn(async () => (workerCalled ? repositoryAfterwards : repositoryBefore));
-  const isGuardedByWorker = jest.fn(async () => workerCalled && options.guardedAfterwards === true);
+  const isGuardedByWorkerFor = jest.fn(
+    async (_projectId: ProjectId, purpose: GitGuardPurpose) => workerCalled && options.guardedAfterwardsFor === purpose,
+  );
   const emit = jest.fn();
   const watchConnect = jest.fn();
 
@@ -99,7 +101,7 @@ function buildHarness(options: HarnessOptions = {}) {
       },
       auditLog: { save: auditSave },
       gitRepository: { findByProjectId },
-      gitOperation: { isGuardedByWorker },
+      gitOperation: { isGuardedByWorkerFor },
     } as never);
     app.decorate('stores', { gitWorkerClient: { connect } } as never);
     app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
@@ -323,7 +325,7 @@ describe('POST /projects/:projectId/git/connect', () => {
     });
 
     it('answers that the connection is still being made, and watches it, while a worker still holds the project', async () => {
-      const { build, watchConnect } = buildHarness({ clientError: lost, guardedAfterwards: true });
+      const { build, watchConnect } = buildHarness({ clientError: lost, guardedAfterwardsFor: 'CONNECT' });
       const app = await build();
 
       const response = await connectRepository(app, PROJECT_ID);
@@ -331,6 +333,17 @@ describe('POST /projects/:projectId/git/connect', () => {
       expect(response.statusCode).toBe(409);
       expect(response.json().error.code).toBe('connect_unfinished');
       expect(watchConnect).toHaveBeenCalledWith(expect.objectContaining({ value: PROJECT_ID }));
+      await app.close();
+    });
+
+    it('does not take a worker holding the project for some other change for a connect still under way', async () => {
+      const { build, watchConnect } = buildHarness({ clientError: lost, guardedAfterwardsFor: 'COMMIT' });
+      const app = await build();
+
+      const response = await connectRepository(app, PROJECT_ID);
+
+      expect(response.statusCode).toBe(502);
+      expect(watchConnect).not.toHaveBeenCalled();
       await app.close();
     });
 

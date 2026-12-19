@@ -174,7 +174,7 @@ export class InitializeRepositoryUseCase {
     const guarded = await this.gitOperationRepo.withGuard(
       input.projectId,
       () => this.publishWhileGuarded(input, identity.value, existing),
-      input.operationId,
+      { purpose: 'INITIALIZE', excludeOperationId: input.operationId },
     );
     // `withGuard` wraps the inner Result in its own Result (its failure is
     // `GitOperationInProgressError`, a peer of the inner step's own refusals) — unwrap so callers

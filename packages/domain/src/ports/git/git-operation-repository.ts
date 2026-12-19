@@ -92,6 +92,41 @@ export interface CreateGitConflictInput {
 }
 
 /**
+ * Every change that may hold a project's git guard, recorded with the guard so a caller can tell what
+ * its holder is doing: the synchronous git changes, and `ENQUEUE` for the moment an operation is queued.
+ */
+export const GIT_GUARD_PURPOSES = [
+  'CONNECT',
+  'DISCONNECT',
+  'REATTACH',
+  'INITIALIZE',
+  'STAGE',
+  'COMMIT',
+  'AMEND',
+  'DISCARD',
+  'UNDO_PULL',
+  'ENQUEUE',
+] as const;
+
+/** One of {@link GIT_GUARD_PURPOSES}. */
+export type GitGuardPurpose = (typeof GIT_GUARD_PURPOSES)[number];
+
+/** How {@link GitOperationRepository.withGuard} is to hold a project's guard. */
+export interface GitGuardOptions {
+  /** The change the guard is held for, recorded with it. */
+  readonly purpose: GitGuardPurpose;
+  /**
+   * The id of the operation currently running the action, when there is one. A queued operation (e.g.
+   * `INITIALIZE`) is claimed into `RUNNING` before its use case ever takes the guard, so the plain
+   * active-operation check would find that very row and report the operation as conflicting with
+   * itself. Passing the operation's own id excludes it from the check, so it only fails on a genuinely
+   * different active operation; no guard is taken then. Omitted by every synchronous caller, which
+   * never holds a claimed operation row of its own.
+   */
+  readonly excludeOperationId?: GitOperationId;
+}
+
+/**
  * Persists and dispatches `GitOperation` work items, and their `GitConflict`
  * children. This port is the durable work-list a pool of workers pulls from
  * (`claimNextQueued`), the liveness tracker that lets a crashed worker's claim
@@ -194,32 +229,30 @@ export interface GitOperationRepository {
    *
    * @param projectId - The project to guard.
    * @param action - The action to run while holding the guard.
-   * @param excludeOperationId - The id of the operation currently running `action`, when there is
-   *   one. A queued operation (e.g. `INITIALIZE`) is claimed into `RUNNING` before its use case
-   *   ever calls `withGuard`, so the plain active-operation check would find that very row and
-   *   report the operation as conflicting with itself. Passing the operation's own id here excludes
-   *   it from the check so it only fails on a genuinely different active operation. Omitted by every
-   *   synchronous caller (stage/commit/discard/amend/disconnect/undo-pull/connect), which never
-   *   holds a claimed operation row of its own.
+   * @param options - What the guard is held for, recorded with it, and the operation running
+   *   `action`, if any (see {@link GitGuardOptions}).
    * @returns `action`'s result on success, or `GitOperationInProgressError`
    *   when another operation is already active for the project.
    */
   withGuard<T>(
     projectId: ProjectId,
     action: () => Promise<T>,
-    excludeOperationId?: GitOperationId,
+    options: GitGuardOptions,
   ): Promise<Result<T, GitOperationInProgressError>>;
 
   /**
-   * Tells whether a git worker is running a synchronous {@link withGuard} action for the project right
-   * now. Such an action leaves no operation row behind, so this is the only way for a caller whose
-   * request to the worker went unanswered (a connect, say) to learn that the worker is still at it.
+   * Tells whether a git worker holds the project's guard right now for `purpose`. A synchronous
+   * {@link withGuard} action leaves no operation row behind, so this is the only way for a caller whose
+   * request to the worker went unanswered (a connect, say) to learn that the worker is still at it, and
+   * at that very change rather than another.
    *
    * @param projectId - The project to look at.
-   * @returns True while a worker holds the project's guard; false when nobody does or only the API does.
+   * @param purpose - The change the caller asked for.
+   * @returns True while a worker holds the project's guard for `purpose`; false when nobody does, only
+   *   the API does, or the holder is doing something else.
    * @throws {Error} When the guard cannot be read.
    */
-  isGuardedByWorker(projectId: ProjectId): Promise<boolean>;
+  isGuardedByWorkerFor(projectId: ProjectId, purpose: GitGuardPurpose): Promise<boolean>;
 
   /**
    * Finds the project's current active operation — the one in `QUEUED`, `RUNNING`, or

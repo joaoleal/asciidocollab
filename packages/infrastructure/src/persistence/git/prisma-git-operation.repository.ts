@@ -16,6 +16,8 @@ import {
   GitConflictNotFoundError,
 } from '@asciidocollab/domain';
 import type {
+  GitGuardOptions,
+  GitGuardPurpose,
   GitOperationKind,
   GitOperationState,
   ConflictResolution,
@@ -187,7 +189,7 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
    */
   async enqueue(input: EnqueueGitOperationInput): Promise<GitOperation> {
     try {
-      const outcome = await this.guardLock.runExclusive(input.projectId.value, async (lease) => {
+      const outcome = await this.guardLock.runExclusive(input.projectId.value, 'ENQUEUE', async (lease) => {
         if (input.beforeQueued !== undefined) {
           const active = await this.prisma.gitOperation.findFirst({
             where: { projectId: input.projectId.value, state: { in: [...ACTIVE_GIT_OPERATION_STATES] } },
@@ -384,9 +386,9 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
   async withGuard<T>(
     projectId: ProjectId,
     action: () => Promise<T>,
-    excludeOperationId?: GitOperationId,
+    options: GitGuardOptions,
   ): Promise<Result<T, GitOperationInProgressError>> {
-    if (excludeOperationId) {
+    if (options.excludeOperationId) {
       // The caller already holds this project's one-and-only active operation row (claimed into
       // RUNNING by claimNextQueued before withGuard is ever called), and the
       // GitOperation_one_active_per_project partial-unique index guarantees no other active row can
@@ -395,7 +397,7 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
       return { success: true, value: await action() };
     }
 
-    const outcome = await this.guardLock.runExclusive(projectId.value, async (): Promise<GuardedRun<T>> => {
+    const outcome = await this.guardLock.runExclusive(projectId.value, options.purpose, async (): Promise<GuardedRun<T>> => {
       const active = await this.prisma.gitOperation.findFirst({
         where: { projectId: projectId.value, state: { in: [...ACTIVE_GIT_OPERATION_STATES] } },
         select: { id: true },
@@ -410,16 +412,18 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
   }
 
   /**
-   * Reads the project's guard lease: held by a worker while it is unexpired and names a worker
-   * identity. An expired lease is a holder that crashed, not one still at work.
+   * Reads the project's guard lease: held by a worker for `purpose` while it is unexpired, names a
+   * worker identity and records that purpose. An expired lease is a holder that crashed, not one still
+   * at work.
    *
    * @param projectId - The project whose lease is read.
-   * @returns True while an unexpired lease names a git-worker identity.
+   * @param purpose - The change the caller asks about.
+   * @returns True while an unexpired lease names a git-worker identity and `purpose`.
    * @throws {Error} When the database cannot be read.
    */
-  async isGuardedByWorker(projectId: ProjectId): Promise<boolean> {
+  async isGuardedByWorkerFor(projectId: ProjectId, purpose: GitGuardPurpose): Promise<boolean> {
     const lease = await this.prisma.gitProjectLock.findFirst({
-      where: { projectId: projectId.value, expiresAt: { gt: new Date() }, workerId: { not: null } },
+      where: { projectId: projectId.value, expiresAt: { gt: new Date() }, workerId: { not: null }, purpose },
       select: { projectId: true },
     });
     return lease !== null;

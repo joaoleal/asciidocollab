@@ -174,8 +174,10 @@ export class CommitChangesUseCase {
       return { success: false, error: new RepositoryNotConnectedError() };
     }
 
-    const guarded = await this.gitOperationRepo.withGuard(input.projectId, () =>
-      this.commitWhileGuarded(input),
+    const guarded = await this.gitOperationRepo.withGuard(
+      input.projectId,
+      () => this.commitWhileGuarded(input),
+      { purpose: 'COMMIT' },
     );
     // `withGuard` wraps the inner Result in its own Result (its failure is
     // `GitOperationInProgressError`, a peer of the inner step's own refusals) — unwrap so callers

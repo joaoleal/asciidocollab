@@ -91,7 +91,7 @@ describe('a git route on a project whose guard another process holds', () => {
       markEntered();
       await released;
       return 'committed';
-    });
+    }, { purpose: 'COMMIT' });
     await entered;
     return { release, guarded };
   }

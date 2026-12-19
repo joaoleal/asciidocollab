@@ -122,6 +122,28 @@ describe('ConnectRepositoryUseCase', () => {
     expect(storedCredential!.tokenHint).toBe('7890');
   });
 
+  test('connects under the project guard recorded as a connect, so whoever lost its answer can tell it is still at work', async () => {
+    const harness = await buildHarness('owner');
+    const seenWhileConnecting: boolean[] = [];
+    const attach = harness.commandRunner.attachToRemote.bind(harness.commandRunner);
+    harness.commandRunner.attachToRemote = async (...attached) => {
+      seenWhileConnecting.push(await harness.gitOperationRepo.isGuardedByWorkerFor(PROJECT_ID, 'CONNECT'));
+      return attach(...attached);
+    };
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'github',
+      remoteUrl: REMOTE_URL,
+      token: TOKEN,
+    });
+
+    expect(result.success).toBe(true);
+    expect(seenWhileConnecting).toEqual([true]);
+    expect(await harness.gitOperationRepo.isGuardedByWorkerFor(PROJECT_ID, 'CONNECT')).toBe(false);
+  });
+
   test('an OWNER connecting authenticates against the remote before storing anything', async () => {
     const harness = await buildHarness('owner');
 
@@ -475,10 +497,10 @@ describe('ConnectRepositoryUseCase', () => {
     // this one gets the guard.
     const { gitOperationRepo, credentialStore, gitRepositoryRepo } = harness;
     const withGuard = gitOperationRepo.withGuard.bind(gitOperationRepo);
-    gitOperationRepo.withGuard = async (projectId, action, excludeOperationId) => {
+    gitOperationRepo.withGuard = async (projectId, action, options) => {
       await credentialStore.save(PROJECT_ID, { token: otherToken, provider: GitProvider.create('gitlab'), createdByUserId: OWNER_ID });
       await gitRepositoryRepo.save(other);
-      return withGuard(projectId, action, excludeOperationId);
+      return withGuard(projectId, action, options);
     };
 
     const result = await harness.useCase.execute({

@@ -55,8 +55,8 @@ interface GitConnectBody {
  *
  * The worker finishes connecting whether or not the API still waits, so when its answer is lost (a
  * timeout, a dropped connection) the route reads the repository link back and answers 201 when the
- * worker saved one for this caller. With no link yet but a worker still holding the project, the
- * connect is under way: it is watched, so the project's clients hear when it is done, and answered
+ * worker saved one for this caller. With no link yet but a worker holding the project's guard for a
+ * connect, the connect is under way: it is watched, so the project's clients hear when it is done, and answered
  * 409 `connect_unfinished`. Only otherwise is the worker unavailable.
  *
  * @param app - The Fastify instance the endpoint is registered on.

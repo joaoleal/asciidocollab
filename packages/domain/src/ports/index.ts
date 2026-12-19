@@ -25,12 +25,14 @@ export type { GitCredentialStore, GitCredentialRecord, GitCredentialSaveInput } 
 export type { ConflictStageStore, ConflictStages, ConflictUndoSnapshot, GitOperationOutcomeState } from './git/conflict-stage-store';
 export type {
   GitOperationRepository,
+  GitGuardOptions,
+  GitGuardPurpose,
   EnqueueGitOperationInput,
   CreateGitConflictInput,
   GitOperationTransitionTarget,
   GitOperationTransitionInput,
 } from './git/git-operation-repository';
-export { GIT_OPERATION_LEGAL_TRANSITIONS } from './git/git-operation-repository';
+export { GIT_GUARD_PURPOSES, GIT_OPERATION_LEGAL_TRANSITIONS } from './git/git-operation-repository';
 export type {
   GitCommandRunner,
   GitReadPort,
