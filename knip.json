@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignore": ["**/dist/**", "**/*.d.ts", "**/coverage/**", "**/.next/**", "specs/**"],
+  "ignore": [".specify/extensions/**", "**/dist/**", "**/*.d.ts", "**/coverage/**", "**/.next/**", "specs/**"],
   "ignoreDependencies": [
     "dictionary-.+",
     "tailwindcss-animate",

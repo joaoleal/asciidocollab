@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regenerates every generated AI-tooling file from the versions pinned in scripts/ai/versions.env:
 # the Spec Kit skills and commands for Claude Code and OpenCode, the Spec Kit scripts and templates,
-# and the git, github, agent-context and architecture-guard extensions. It also links every skill in
+# and the git, github, agent-context, architecture-guard and security-review extensions. It also links every skill in
 # .agents/skills into .claude/skills, then records and checks the result (scripts/ci/ai-tooling.mjs).
 #
 # Usage: scripts/ai/sync.sh [--force] [--skills]
@@ -71,6 +71,17 @@ if [[ $FORCE == 1 || $installed_guard != "$ARCHITECTURE_GUARD_VERSION" ]]; then
     --from "https://github.com/DyanGalih/architecture-guard/archive/${ARCHITECTURE_GUARD_COMMIT}.zip" < <(yes)
 else
   step "Architecture Guard ${ARCHITECTURE_GUARD_VERSION} already installed"
+fi
+
+installed_review="$(json_field .specify/extensions/.registry extensions security-review version)"
+if [[ $FORCE == 1 || $installed_review != "$SECURITY_REVIEW_VERSION" ]]; then
+  step "Security Review ${installed_review:-none} → ${SECURITY_REVIEW_VERSION}"
+  REGENERATED=1
+  # Installed from the pinned commit like Architecture Guard, for the same reasons.
+  specify extension add security-review --force \
+    --from "https://github.com/DyanGalih/security-review/archive/${SECURITY_REVIEW_COMMIT}.zip" < <(yes)
+else
+  step "Security Review ${SECURITY_REVIEW_VERSION} already installed"
 fi
 
 # An extension registers its commands only for the default integration. Making each one the default
