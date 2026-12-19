@@ -327,7 +327,10 @@ export async function clickGitAction(
   const exact = typeof name === 'string';
   await expect(async () => {
     const button = page.getByRole('button', { name, exact });
-    if ((await button.isVisible()) && (await button.isEnabled())) {
+    if (await button.isVisible()) {
+      // The primary action is never also a menu item, so a disabled one is waited out here: opening
+      // the menu to look for it would only spend that attempt's whole item wait.
+      if (!(await button.isEnabled())) throw new Error(`The header's "${String(name)}" action is still disabled.`);
       await button.click({ timeout: GIT_ACTION_ATTEMPT_MS });
       return;
     }
