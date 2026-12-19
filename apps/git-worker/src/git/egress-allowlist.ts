@@ -523,9 +523,14 @@ export async function assertRemoteHostAllowed(
   }
 
   const host = extractRemoteHost(remoteUrl);
-  if (host === null || !isHostAllowed(host, allowedHosts)) {
+  // Never the raw URL in the message: one no host could be read from may still carry a
+  // `user:token@` part, and the message reaches logs.
+  if (host === null) {
+    throw new RemoteHostNotAllowedError('The remote has no host the git egress allowlist can check.', 'not_allowlisted');
+  }
+  if (!isHostAllowed(host, allowedHosts)) {
     throw new RemoteHostNotAllowedError(
-      `Remote host "${host ?? remoteUrl}" is not in the configured git egress allowlist.`,
+      `Remote host "${host}" is not in the configured git egress allowlist.`,
       'not_allowlisted',
     );
   }
