@@ -10,6 +10,7 @@ import {
 import { fileTreeEventBusPlugin } from '../../src/plugins/file-tree-event-bus';
 import {
   gitOperationWatcherPlugin,
+  WATCH_CONNECT_GIVE_UP_AFTER_MS,
   WATCH_INTERVAL_MS,
   WATCH_SLOW_AFTER_MS,
   WATCH_SLOW_INTERVAL_MS,
@@ -170,5 +171,21 @@ describe('git operation watcher', () => {
     isGuardedByWorker.mockClear();
     await jest.advanceTimersByTimeAsync(WATCH_SLOW_INTERVAL_MS * 3);
     expect(isGuardedByWorker).not.toHaveBeenCalled();
+  });
+
+  it('stops watching a connect after a bounded time, even while the guard stays held or cannot be read', async () => {
+    for (const guard of ['held', 'unreadable'] as const) {
+      const { app, isGuardedByWorker, received } = await build();
+      if (guard === 'unreadable') isGuardedByWorker.mockRejectedValue(new Error('database unreachable'));
+      app.gitOperationWatcher.watchConnect(PROJECT_ID);
+      await jest.advanceTimersByTimeAsync(WATCH_CONNECT_GIVE_UP_AFTER_MS + WATCH_SLOW_INTERVAL_MS);
+      // The page is told to read the repository again, so it does not wait for an announcement forever.
+      expect(received).toEqual(['git-state-changed']);
+
+      isGuardedByWorker.mockClear();
+      await jest.advanceTimersByTimeAsync(WATCH_SLOW_INTERVAL_MS * 3);
+      expect(isGuardedByWorker).not.toHaveBeenCalled();
+      await app.close();
+    }
   });
 });

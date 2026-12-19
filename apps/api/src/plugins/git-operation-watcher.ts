@@ -16,6 +16,13 @@ export const WATCH_INTERVAL_MS = 1000;
 export const WATCH_SLOW_INTERVAL_MS = 5000;
 /** How long an operation is expected to take at most before reading it less often. */
 export const WATCH_SLOW_AFTER_MS = 60_000;
+/**
+ * How long a connect is watched at most. The worker's hold on a project ends by itself when it finishes
+ * or its lease lapses, but one renewed on and on, or a database that stays unreadable, would keep a
+ * timer per project for good; a clone that takes this long is not expected. The project's clients are
+ * then told to read the repository again, so a page left waiting for the announcement is not stuck.
+ */
+export const WATCH_CONNECT_GIVE_UP_AFTER_MS = 30 * 60_000;
 
 /**
  * Tells every client of a project that a queued git operation is over.
@@ -44,7 +51,8 @@ export interface GitOperationWatcher {
    * Watches a connect whose answer from the worker was lost while the worker still holds the project,
    * and tells every client of the project that its repository changed once the worker lets go. A
    * connect leaves no operation row to watch; the worker's hold on the project is all there is, and
-   * it ends by itself when the worker finishes or its lease lapses.
+   * it ends by itself when the worker finishes or its lease lapses. The watch never outlasts
+   * {@link WATCH_CONNECT_GIVE_UP_AFTER_MS}.
    *
    * @param projectId - The project being connected.
    */
@@ -101,17 +109,20 @@ async function plugin(app: FastifyInstance): Promise<void> {
   }
 
   async function checkConnect(projectId: ProjectId, startedAt: number): Promise<void> {
+    let stillHeld: boolean;
     try {
-      if (await app.repos.gitOperation.isGuardedByWorker(projectId)) {
-        scheduleConnect(projectId, startedAt);
-        return;
-      }
-      timers.delete(connectKey(projectId));
-      app.fileTreeEventBus.emit(projectId.value, { type: 'git-state-changed' });
+      stillHeld = await app.repos.gitOperation.isGuardedByWorker(projectId);
     } catch (error) {
       app.log.warn({ err: error, projectId: projectId.value }, 'could not read whether a git worker still connects a project; trying again');
-      scheduleConnect(projectId, startedAt);
+      stillHeld = true;
     }
+    if (stillHeld && Date.now() - startedAt < WATCH_CONNECT_GIVE_UP_AFTER_MS) {
+      scheduleConnect(projectId, startedAt);
+      return;
+    }
+    if (stillHeld) app.log.warn({ projectId: projectId.value }, 'stopped watching a git connect that has not ended; its clients read the repository again');
+    timers.delete(connectKey(projectId));
+    app.fileTreeEventBus.emit(projectId.value, { type: 'git-state-changed' });
   }
 
   const watcher: GitOperationWatcher = {
