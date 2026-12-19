@@ -282,18 +282,18 @@ test.describe('Git repository sync — demo journey', () => {
     await expect(historyDialog).toBeHidden({ timeout: 10_000 });
 
     // ── 10. Blame ─────────────────────────────────────────────────────────────────────────────
-    // Blame is an inline CodeMirror gutter, toggled from the editor settings panel rather than a
-    // dialog of its own — open the settings surface, then flip the "Blame" toggle on.
-    await page.getByRole('button', { name: 'Editor settings' }).click();
-    const blameToggle = page.getByRole('checkbox', { name: 'Blame' });
+    // Blame is an inline CodeMirror gutter, toggled from the toolbar's Settings tab rather than a
+    // dialog of its own — open the tab, then press the "Blame" toggle.
+    await page.getByRole('tab', { name: 'Settings' }).click();
+    const blameToggle = page.getByRole('button', { name: 'Blame' });
     await expect(blameToggle).toBeVisible({ timeout: 10_000 });
-    await blameToggle.check();
-    await expect(blameToggle).toBeChecked();
+    await blameToggle.click();
+    await expect(blameToggle).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('.cm-blame-gutter').first()).toBeVisible({ timeout: 15_000 });
     await shot(page, '14-blame-view');
 
-    // Close the settings panel back down before continuing the journey.
-    await page.getByRole('button', { name: 'Editor settings' }).click();
+    // Back to the writing tools before continuing the journey.
+    await page.getByRole('tab', { name: 'Write' }).click();
 
     // Switch back to the branch the collaborator below actually pushes to.
     await switchBranch(page, branch);

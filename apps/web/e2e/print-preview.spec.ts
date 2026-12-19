@@ -236,7 +236,7 @@ test.describe('the Print preview style', () => {
       await expect(async () => {
         expect(await misfits(page.getByTestId('preview-header')), `preview header, ${where}`).toEqual([]);
         expect(await misfits(page.getByTestId('editor-status-bar')), `status bar, ${where}`).toEqual([]);
-        expect(await misfits(page.getByRole('toolbar', { name: 'Editor toolbar' })), `toolbar, ${where}`).toEqual([]);
+        expect(await misfits(page.getByRole('region', { name: 'Editor toolbar' })), `toolbar, ${where}`).toEqual([]);
       }).toPass({ timeout: 10_000 });
     };
     const header = page.getByTestId('preview-header');

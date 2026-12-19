@@ -27,3 +27,9 @@ A new spec that touches any of these preferences belongs in `PREFERENCE_SPECS`. 
 "disabled by default" assertion in one file starts failing — permanently, retries included — because
 another file clicked a toggle.
 
+**`toolbarRows` is never written to the shared account, not even with a restore.** The editor ribbon's layout
+(one or two lines of tools) changes every toolbar's height, so a leaked value would move every other spec's
+measurements. A spec that needs a layout answers the preferences itself: `page.route` the GET to the stored values with
+`toolbarRows` overridden, and the PUT with what was sent (`stubPreferences` in `editor-ribbon.spec.ts`). That spec
+therefore stays out of `PREFERENCE_SPECS`.
+

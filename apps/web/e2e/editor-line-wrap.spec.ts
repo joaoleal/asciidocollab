@@ -34,7 +34,7 @@ test.describe('line-wrap toggle', () => {
     await resetEditorPreferences(page);
   });
 
-  test('Soft Wrap is reachable in the settings panel and toggles wrapping, persisting across reload', async ({ page }) => {
+  test('Soft Wrap is reachable in the Settings tab and toggles wrapping, persisting across reload', async ({ page }) => {
     // Force the REST/offline path to isolate the soft-wrap compartment from collab remounts.
     await page.route('**/collab/**', (route) => route.abort());
     await createAdocFile(page, projectId, 'wrap.adoc', LONG_LINE);
@@ -47,9 +47,9 @@ test.describe('line-wrap toggle', () => {
     await openFile(page, 'wrap.adoc');
     await prefsLoaded;
 
-    // Interaction 1: open editor settings. Interaction 2: toggle Soft Wrap.
-    await page.getByRole('button', { name: /editor settings/i }).click();
-    const softWrapToggle = page.getByLabel(/soft wrap/i);
+    // Interaction 1: open the Settings tab. Interaction 2: toggle Soft Wrap.
+    await page.getByRole('tab', { name: 'Settings' }).click();
+    const softWrapToggle = page.getByRole('button', { name: 'Soft Wrap' });
     await expect(softWrapToggle).toBeVisible();
 
     // Default is on (wrapping enabled): the .cm-content carries the line-wrapping class.
@@ -63,7 +63,7 @@ test.describe('line-wrap toggle', () => {
       .waitForResponse((response) => response.url().includes('editor-preferences') && response.request().method() === 'PUT', { timeout: 8000 })
       .catch(() => undefined);
     await softWrapToggle.click();
-    await expect(softWrapToggle).not.toBeChecked();
+    await expect(softWrapToggle).toHaveAttribute('aria-pressed', 'false');
     await expect(content).not.toHaveClass(/cm-lineWrapping/, { timeout: 8000 });
 
     // Persists across reload (wait for the debounced save to reach the server first).

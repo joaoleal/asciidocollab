@@ -30,6 +30,13 @@ component cannot do what you need, extend it there; never add an exception.
   runs. It stays focusable, so the keyboard reaches the reason.
 - A button inside a form that submits it needs `type="submit"`; the default is `button`.
 - One `default` or `destructive` button per dialog or toolbar.
+- **A row of controls is a `Toolbar`**: one Tab stop for the whole row, the arrow keys (wrapping), Home and End
+  move inside it, and Tab leaves it. It remembers the item last focused, starts on a selected tab, and skips items
+  under `[inert]`. Keys from a menu or popup it opened (a portal) are not its own, so a menu keeps its arrows. Never
+  give the items their own `tabIndex`; the toolbar manages it.
+- **On is fill plus an underline.** A pressed `Button`/`IconButton` and the chosen `SegmentedControl` option draw
+  `PRESSED_INDICATOR` (`ui/pressed-indicator.ts`) over the accent fill, so the state never rests on colour alone. An
+  open menu trigger (`aria-expanded`) gets the fill without the underline.
 
 ## Dialogs
 
