@@ -236,12 +236,12 @@ contrast are built and checked in T002 and T003).
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T029 [P] Confirm the app-wide indicator on the screens research R1 lists: their existing test suites pass
+- [x] T029 [P] Confirm the app-wide indicator on the screens research R1 lists: their existing test suites pass
   unchanged, and the before/after appearance is checked on the dev stack in light and dark (non-functional review of
   T002 and T003's reach; FR-001, FR-017).
 - [x] T030 [P] Document the `Toolbar` primitive and the roving rule in `apps/web/src/components/AGENTS.md`
   (non-functional).
-- [ ] T031 Walk through `specs/049-editor-ribbon/quickstart.md` on the dev stack in a real browser and record the result
+- [x] T031 Walk through `specs/049-editor-ribbon/quickstart.md` on the dev stack in a real browser and record the result
   (non-functional).
 - [ ] T032 End-of-feature verification: `RUN_WASM=1 RUN_DOCKER=1 pnpm gate` with e2e (security scan included), then the
   `/code-review` loop until it returns no findings (Constitution §End-of-Feature Verification; non-functional).
@@ -295,6 +295,15 @@ Implementation review pass 3 (security clean; architecture one P1, one P2, one a
   spec (FR-013, US4) and `contracts/ribbon-ui.md` were updated to match.
 - Advisory, not changed: the tab row's fit counts the tools row's group gap and padding, so tab names drop slightly
   early; harmless.
+
+Polish results:
+
+- T029: the fill-plus-underline indicator checked in a real browser, light and dark, on the editor (ribbon tabs, a
+  pressed Bold, the preview's HTML/PDF switch) and the settings page (theme, editor theme, preview style). The screens'
+  unit suites pass unchanged in the full web run.
+- T031: quickstart steps 1–4, 6 and 7 are the ribbon e2e spec's cases and pass. Step 5 walked with a throwaway editor
+  account: one row takes the toolbar from 114 px to 78 px and a second browser shows one row. Step 8: a theme YAML file
+  shows no ribbon and keeps the standalone settings gear. Run on the isolated e2e stack, not `scripts/dev.sh`.
 
 ## Dependencies & Execution Order
 
