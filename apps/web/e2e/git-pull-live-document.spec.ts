@@ -1,11 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { ensureTestUser } from './helpers/test-user';
-import { signIn, cleanupProject } from './helpers/test-project';
+import { signIn, cleanupProject, createProject } from './helpers/test-project';
+import { createAdocFile } from './helpers/editor';
 import { commentOnPassage, openFileInEditor, typeInEditor } from './helpers/review';
 import {
   commitViaUi,
-  createFileViaUi,
-  createProjectViaUi,
   importViaUi,
   initializeViaUi,
   pullViaUi,
@@ -50,10 +49,8 @@ test.describe('Git pull into a live document — comment anchors react to what t
     const remote = requireEmptyRemote('e2e-pull');
     const branch = `e2e-pull-stable-${Date.now()}`;
 
-    projectId = await createProjectViaUi(page, `Git Pull Stable ${Date.now()}`);
-    await createFileViaUi(page, FILE_NAME);
-    await openFileInEditor(page, projectId, FILE_NAME);
-    await typeInEditor(page, 'Intro line\nSTABLE passage the remote change leaves alone\nOutro line\n');
+    projectId = await createProject(page, `Git Pull Stable ${Date.now()}`);
+    await createAdocFile(page, projectId, FILE_NAME, 'Intro line\nSTABLE passage the remote change leaves alone\nOutro line\n');
     await initializeViaUi(page, projectId, remote, branch);
     await openFileInEditor(page, projectId, FILE_NAME);
 
@@ -69,10 +66,10 @@ test.describe('Git pull into a live document — comment anchors react to what t
     // A second collaborator, entirely through their own project's UI (a second browser context,
     // imported from the same remote branch), appends a new line — the commented passage's text is
     // untouched.
-    const collaboratorContext = await browser.newContext();
+    // Same account, already signed in: logging in again is not what this spec checks.
+    const collaboratorContext = await browser.newContext({ storageState: await page.context().storageState() });
     try {
       const collaboratorPage = await collaboratorContext.newPage();
-      await signIn(collaboratorPage);
       const collaboratorProjectId = await importViaUi(collaboratorPage, remote, { branch });
       await openFileInEditor(collaboratorPage, collaboratorProjectId, FILE_NAME);
       await typeInEditor(collaboratorPage, 'Appended by an external push.\n');
@@ -103,10 +100,8 @@ test.describe('Git pull into a live document — comment anchors react to what t
     const remote = requireEmptyRemote('e2e-pull');
     const branch = `e2e-pull-rewrite-${Date.now()}`;
 
-    projectId = await createProjectViaUi(page, `Git Pull Rewrite ${Date.now()}`);
-    await createFileViaUi(page, FILE_NAME);
-    await openFileInEditor(page, projectId, FILE_NAME);
-    await typeInEditor(page, 'Intro line\nREWRITTEN passage the remote change replaces\nOutro line\n');
+    projectId = await createProject(page, `Git Pull Rewrite ${Date.now()}`);
+    await createAdocFile(page, projectId, FILE_NAME, 'Intro line\nREWRITTEN passage the remote change replaces\nOutro line\n');
     await initializeViaUi(page, projectId, remote, branch);
     await openFileInEditor(page, projectId, FILE_NAME);
 
@@ -115,10 +110,10 @@ test.describe('Git pull into a live document — comment anchors react to what t
     await expect(rail.getByTestId('review-thread-card').first()).toBeVisible({ timeout: 10_000 });
 
     // A second collaborator replaces the commented line's text entirely, through their own editor.
-    const collaboratorContext = await browser.newContext();
+    // Same account, already signed in: logging in again is not what this spec checks.
+    const collaboratorContext = await browser.newContext({ storageState: await page.context().storageState() });
     try {
       const collaboratorPage = await collaboratorContext.newPage();
-      await signIn(collaboratorPage);
       const collaboratorProjectId = await importViaUi(collaboratorPage, remote, { branch });
       await openFileInEditor(collaboratorPage, collaboratorProjectId, FILE_NAME);
       await replaceEditorContentViaUi(collaboratorPage, 'Intro line\nCompletely different wording now.\nOutro line\n');
