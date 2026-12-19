@@ -14,6 +14,8 @@ interface ConfirmationDialogBaseProperties {
   cancelLabel?: string;
   onConfirm: () => void | Promise<void>;
   loading?: boolean;
+  /** Why the last confirmation failed, shown above the buttons and announced when it appears. */
+  error?: string | null;
 }
 
 /** A yes/no question; a warning or destructive one also has to say what can be lost. */

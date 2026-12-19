@@ -138,6 +138,10 @@ export function FileTreeActions({
   const relativePath = (nodePath ?? '').replace(/^\//, '');
   const [dialog, setDialog] = useState<DialogKind>(null);
   const [inputValue, setInputValue] = useState('');
+  // Why the open name dialog's last submit was refused. It is shown in the dialog itself: while a
+  // dialog is open everything behind it is hidden from screen readers, so the tree's alert would
+  // never be heard.
+  const [dialogError, setDialogError] = useState<string | null>(null);
 
   // Upload support. Uploads target this node's folder (or the root). Files dropped via the OS
   // picker reuse the same upload pipeline as drag-and-drop (useDropUpload), so nested folders
@@ -170,16 +174,17 @@ export function FileTreeActions({
   const handleAction = async (action: () => Promise<void>): Promise<boolean> => {
     try {
       onError?.(null);
+      setDialogError(null);
       await action();
       onUpdate?.();
       return true;
     } catch (error_) {
       if (isRefusedDuringGit(error_)) {
-        onError?.(REFUSED_DURING_GIT_MESSAGE);
+        setDialogError(REFUSED_DURING_GIT_MESSAGE);
       } else if (error_ instanceof FileTreeApiError && error_.status === 409) {
-        onError?.('A file or folder with that name already exists.');
+        setDialogError('A file or folder with that name already exists.');
       } else {
-        onError?.(error_ instanceof Error ? error_.message : 'An error occurred.');
+        setDialogError(error_ instanceof Error ? error_.message : 'An error occurred.');
       }
       return false;
     }
@@ -187,6 +192,7 @@ export function FileTreeActions({
 
   const openDialog = (kind: NonNullable<DialogKind>) => {
     setInputValue(initialInputValue(kind));
+    setDialogError(null);
     setDialog(kind);
   };
 
@@ -216,6 +222,7 @@ export function FileTreeActions({
     if ((action === 'create-file' || action === 'create-folder') && !(canCreate && nodeType === 'folder')) return;
     const kind: NonNullable<DialogKind> = action === 'rename' ? { type: 'rename', currentName: nodeName } : { type: action };
     setInputValue(initialInputValue(kind));
+    setDialogError(null);
     setDialog(kind);
   }, [actionRequest, nodeName, isRoot, canCreate, nodeType, deleting]);
 
@@ -425,6 +432,7 @@ export function FileTreeActions({
           icon={inputDialog.icon}
           title={inputDialog.title}
           description={inputDialog.description}
+          error={dialogError}
           onSubmit={(event) => {
             event.preventDefault();
             void handleConfirm();
@@ -465,6 +473,7 @@ export function FileTreeActions({
         title={`Delete ${nodeName}?`}
         description={`Are you sure you want to delete "${nodeName}"?`}
         confirmLabel="Delete"
+        error={dialogError}
         onConfirm={async () => {
           // A large folder takes a moment: the tree shows it on the node itself, and with the dialog
           // gone it cannot be confirmed twice. A failure brings the question back for another try.
@@ -473,7 +482,8 @@ export function FileTreeActions({
           const ok = await handleAction(() => deleteFileNode(projectId, fileNodeId));
           if (ok) return;
           onDeletingChange?.(false);
-          openDialog({ type: 'delete' });
+          // Reopened with the refusal kept, so the question comes back saying why it failed.
+          setDialog({ type: 'delete' });
         }}
       />
 

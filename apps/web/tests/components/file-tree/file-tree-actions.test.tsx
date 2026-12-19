@@ -40,6 +40,7 @@ jest.mock('@/components/confirmation-dialog', () => ({
     title,
     description,
     risk,
+    error,
     onConfirm,
     onOpenChange,
   }: {
@@ -47,12 +48,14 @@ jest.mock('@/components/confirmation-dialog', () => ({
     title: string;
     description: string;
     risk?: string;
+    error?: string | null;
     onConfirm: () => void;
     onOpenChange: (v: boolean) => void;
   }) => open ? (
     <div data-testid="confirmation-dialog">
       <p data-testid="confirm-title">{title}</p>
       <p data-testid="confirm-description">{description}{risk}</p>
+      {error && <p role="alert">{error}</p>}
       <button data-testid="confirm-button" onClick={onConfirm}>Confirm</button>
       <button data-testid="cancel-button" onClick={() => onOpenChange(false)}>Cancel</button>
     </div>
@@ -75,6 +78,11 @@ const mockOnFiles = jest.fn();
 jest.mock('@/hooks/use-drop-upload', () => ({
   useDropUpload: () => ({ onFiles: mockOnFiles, progress: [], clearProgress: jest.fn() }),
 }));
+
+/** The refusal the open name dialog shows above its buttons. */
+async function findDialogRefusal(): Promise<HTMLElement> {
+  return within(await screen.findByTestId('dialog-content')).findByRole('alert');
+}
 
 function openRenameAndConfirm() {
   fireEvent.click(screen.getByText(/Rename/i));
@@ -341,8 +349,8 @@ describe('FileTreeActions', () => {
     await waitFor(() => expect(createFileNode).toHaveBeenCalledWith(projectId, fileNodeId, 'new-document.adoc'));
   });
 
-  // Invalid-name operation calls onError prop (not renders inline span)
-  it('failed rename calls onError prop with error message and does not render inline error span', async () => {
+  // Behind an open dialog the tree's alert is hidden from screen readers, so the refusal is said in the dialog.
+  it('a refused rename says why in the dialog, which stays open, and not in the tree', async () => {
     const { renameFileNode } = jest.requireMock('@/lib/api/file-tree');
     renameFileNode.mockRejectedValueOnce(new Error('Name is invalid.'));
     const onError = jest.fn();
@@ -363,8 +371,9 @@ describe('FileTreeActions', () => {
     fireEvent.click(screen.getByText(/Rename/i));
     fireEvent.click(within(screen.getByTestId('dialog-content')).getByRole('button', { name: 'Rename' }));
 
-    await waitFor(() => expect(onError).toHaveBeenCalledWith('Name is invalid.'));
-    expect(screen.queryByText('Name is invalid.')).not.toBeInTheDocument();
+    expect(await findDialogRefusal()).toHaveTextContent('Name is invalid.');
+    expect(screen.getByRole('textbox')).toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalledWith('Name is invalid.');
   });
 
   it('shows navigation items when their callbacks are provided', () => {
@@ -657,9 +666,8 @@ describe('FileTreeActions — Download ZIP (root)', () => {
       const onError = jest.fn();
       render(<FileTreeActions {...baseProperties} onError={onError} onUpdate={jest.fn()} />);
       openRenameAndConfirm();
-      await waitFor(() =>
-        expect(onError).toHaveBeenCalledWith('A file or folder with that name already exists.'),
-      );
+      expect(await findDialogRefusal()).toHaveTextContent('A file or folder with that name already exists.');
+      expect(onError).not.toHaveBeenCalledWith(expect.stringContaining('already exists'));
     });
 
     it('says that git is at work, not that the name is taken, when that is why it was refused', async () => {
@@ -668,7 +676,8 @@ describe('FileTreeActions — Download ZIP (root)', () => {
       const onError = jest.fn();
       render(<FileTreeActions {...baseProperties} onError={onError} onUpdate={jest.fn()} />);
       openRenameAndConfirm();
-      await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining('Git is changing')));
+      expect(await findDialogRefusal()).toHaveTextContent('Git is changing');
+      expect(onError).not.toHaveBeenCalledWith(expect.stringContaining('Git is changing'));
     });
 
     it('reports a generic message when the failure is not an Error', async () => {
@@ -677,7 +686,8 @@ describe('FileTreeActions — Download ZIP (root)', () => {
       const onError = jest.fn();
       render(<FileTreeActions {...baseProperties} onError={onError} onUpdate={jest.fn()} />);
       openRenameAndConfirm();
-      await waitFor(() => expect(onError).toHaveBeenCalledWith('An error occurred.'));
+      expect(await findDialogRefusal()).toHaveTextContent('An error occurred.');
+      expect(onError).not.toHaveBeenCalledWith('An error occurred.');
     });
 
     it('tolerates missing onError and onUpdate callbacks on success', async () => {
@@ -710,7 +720,19 @@ describe('FileTreeActions — Download ZIP (root)', () => {
       fireEvent.click(screen.getByText(/Delete/i));
       fireEvent.click(screen.getByTestId('confirm-button'));
       await waitFor(() => expect(deleteFileNode).toHaveBeenCalled());
-      expect(await screen.findByTestId('confirmation-dialog')).toBeInTheDocument();
+      const dialog = await screen.findByTestId('confirmation-dialog');
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('delete failed');
+    });
+
+    it('opens the next name dialog without the last one\'s refusal', async () => {
+      const { renameFileNode } = jest.requireMock('@/lib/api/file-tree');
+      renameFileNode.mockRejectedValueOnce(new Error('Name is invalid.'));
+      render(<FileTreeActions {...baseProperties} onUpdate={jest.fn()} onError={jest.fn()} />);
+      openRenameAndConfirm();
+      expect(await findDialogRefusal()).toBeInTheDocument();
+      fireEvent.click(within(screen.getByTestId('dialog-content')).getByRole('button', { name: 'Cancel' }));
+      fireEvent.click(screen.getByText(/Rename/i));
+      expect(within(screen.getByTestId('dialog-content')).queryByRole('alert')).not.toBeInTheDocument();
     });
   });
 

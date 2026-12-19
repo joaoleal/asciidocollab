@@ -158,9 +158,8 @@ test.describe('File management', () => {
     await openRootActions(page);
     await page.getByRole('menuitem', { name: /New File/i }).click();
     const dialog = page.getByRole('dialog');
-    // The tree shows the refusal above its nodes, behind the open dialog; the modal hides it from the
-    // accessibility tree, so it is found by its role attribute rather than by role.
-    const refusal = page.locator('[role="alert"]').filter({ hasText: /\S/ });
+    // Said in the dialog itself, where a screen reader hears it: behind an open dialog it would not be.
+    const refusal = dialog.getByRole('alert');
 
     const refusals: ReadonlyArray<readonly [string, string]> = [
       ['', 'a name needs at least one visible character'],
