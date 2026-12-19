@@ -37,6 +37,7 @@ export function createStores(
   const gitWorkerClient = new HttpGitWorkerClient({
     baseUrl: appConfig.git.workerUrl,
     timeoutMs: appConfig.git.workerTimeoutMs,
+    changeTimeoutMs: appConfig.git.workerChangeTimeoutMs,
     ...(appConfig.git.workerSecret ? { secret: appConfig.git.workerSecret } : {}),
     ...(useWorkerMtls
       ? { tls: { cert: readFileSync(workerTls.cert), key: readFileSync(workerTls.key), ca: readFileSync(workerTls.ca) } }

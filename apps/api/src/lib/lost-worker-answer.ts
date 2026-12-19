@@ -1,0 +1,144 @@
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { GitOperation, GitOperationKind, ProjectId, UserId } from '@asciidocollab/domain';
+import { sendGitErrorResponse, sendGitWorkerUnavailableResponse } from './git-error-response';
+
+/**
+ * What a project's git operations looked like just before a change was asked of the worker, so that
+ * an operation begun by that request can be told apart from every earlier one when its answer is lost.
+ */
+export interface OperationsBefore {
+  /** The newest operation of the requested kind, or null when there was none. */
+  readonly newestId: string | null;
+  /** The operation waiting on a conflict, which abandoning a conflict moves on without a new operation. */
+  readonly awaitingConflict: GitOperation | null;
+}
+
+/** What became of a change whose answer from the worker never arrived. */
+export type LostAnswerOutcome =
+  | { readonly status: 'not_begun' }
+  | { readonly status: 'under_way'; readonly operation: GitOperation }
+  | { readonly status: 'succeeded'; readonly operation: GitOperation }
+  | { readonly status: 'ended'; readonly operation: GitOperation };
+
+/**
+ * Notes where a project's git operations stand before a discard or an undo is sent to the worker.
+ *
+ * @param request - The request about to call the worker; its server's repositories are read.
+ * @param projectId - The project the change is for.
+ * @param kind - The kind of operation the worker begins for the change.
+ * @returns The newest operation of that kind and the one waiting on a conflict, if any.
+ * @throws {Error} Whatever the operation repository throws; nothing has been sent to the worker yet.
+ */
+export async function operationsBefore(
+  request: FastifyRequest,
+  projectId: ProjectId,
+  kind: GitOperationKind,
+): Promise<OperationsBefore> {
+  const operations = request.server.repos.gitOperation;
+  const [newest, active] = await Promise.all([
+    operations.findMostRecentByKind(projectId, kind),
+    operations.findActiveOperation(projectId),
+  ]);
+  return {
+    newestId: newest === null ? null : newest.id.value,
+    awaitingConflict: active !== null && active.state === 'AWAITING_CONFLICT' ? active : null,
+  };
+}
+
+/**
+ * Finds out what became of a change whose answer was lost: the worker goes on with a request whatever
+ * happens to the connection, so "unavailable" is only true when nothing was begun. Looks for an
+ * operation of the kind that is newer than `before` and was begun by the caller, then (for abandoning a
+ * conflict, which begins none) at the operation that was waiting on the conflict.
+ *
+ * @param request - The request whose call to the worker failed.
+ * @param projectId - The project the change was for.
+ * @param actorId - Who asked for it.
+ * @param kind - The kind of operation the worker begins for it.
+ * @param before - Where the project's operations stood before the call.
+ * @returns `not_begun` when the worker never began the change, otherwise the operation and whether it
+ *   is still under way, succeeded or ended without succeeding.
+ * @throws {Error} Whatever the operation repository throws.
+ */
+export async function outcomeOfLostAnswer(
+  request: FastifyRequest,
+  projectId: ProjectId,
+  actorId: UserId,
+  kind: GitOperationKind,
+  before: OperationsBefore,
+): Promise<LostAnswerOutcome> {
+  const operations = request.server.repos.gitOperation;
+  const newest = await operations.findMostRecentByKind(projectId, kind);
+  if (newest !== null && newest.id.value !== before.newestId && newest.triggeredByUserId.equals(actorId)) {
+    if (newest.state === 'QUEUED' || newest.state === 'RUNNING') return { status: 'under_way', operation: newest };
+    if (newest.state === 'SUCCEEDED') return { status: 'succeeded', operation: newest };
+    return { status: 'ended', operation: newest };
+  }
+  if (before.awaitingConflict !== null) {
+    // Abandoning a conflict runs the waiting operation again and ends it ABORTED; a failure puts it back.
+    const abandoned = await operations.findById(before.awaitingConflict.id);
+    if (abandoned?.state === 'RUNNING') return { status: 'under_way', operation: abandoned };
+    if (abandoned?.state === 'ABORTED') return { status: 'succeeded', operation: abandoned };
+  }
+  return { status: 'not_begun' };
+}
+
+/**
+ * Answers a change whose answer from the worker was lost with what became of it: a change still under
+ * way is watched, so everybody is told when it is done, and answered like one whose landing is
+ * unfinished; one that ended is announced and answered with its own outcome; only one that never
+ * began is "unavailable".
+ *
+ * @param request - The request whose call to the worker failed.
+ * @param reply - Fastify reply the answer is sent on.
+ * @param projectId - The project the change was for.
+ * @param outcome - What became of the change.
+ * @param succeeded - Sends the route's own success answer for the operation that succeeded.
+ * @returns The reply, sent.
+ */
+export function sendLostAnswerOutcome(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  projectId: ProjectId,
+  outcome: LostAnswerOutcome,
+  succeeded: (operation: GitOperation) => FastifyReply | Promise<FastifyReply>,
+): FastifyReply | Promise<FastifyReply> {
+  if (outcome.status === 'not_begun') return sendGitWorkerUnavailableResponse(reply);
+  if (outcome.status === 'under_way') {
+    request.server.gitOperationWatcher.watch(outcome.operation);
+    return sendGitErrorResponse(reply, 'LandingUnfinishedError');
+  }
+  request.server.fileTreeEventBus.emit(projectId.value, { type: 'tree-changed' });
+  if (outcome.status === 'succeeded') return succeeded(outcome.operation);
+  return sendGitErrorResponse(reply, outcome.operation.errorCode ?? 'GitCommandFailedError');
+}
+
+/**
+ * Reads what became of a change whose answer was lost and sends it, falling back to "unavailable"
+ * when even that cannot be read.
+ *
+ * @param request - The request whose call to the worker failed.
+ * @param reply - Fastify reply the answer is sent on.
+ * @param change - The project, the caller, the operation kind and where operations stood before.
+ * @param succeeded - Sends the route's own success answer for the operation that succeeded.
+ * @returns The reply, sent.
+ */
+export async function answerLostChange(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  change: { readonly projectId: ProjectId; readonly actorId: UserId; readonly kind: GitOperationKind; readonly before: OperationsBefore },
+  succeeded: (operation: GitOperation) => FastifyReply | Promise<FastifyReply>,
+): Promise<FastifyReply> {
+  let outcome: LostAnswerOutcome;
+  try {
+    outcome = await outcomeOfLostAnswer(request, change.projectId, change.actorId, change.kind, change.before);
+  } catch (error) {
+    request.log.warn({ err: error, projectId: change.projectId.value }, 'could not read what became of a git change whose answer was lost');
+    return sendGitWorkerUnavailableResponse(reply);
+  }
+  request.log.warn(
+    { projectId: change.projectId.value, kind: change.kind, outcome: outcome.status },
+    'the git worker did not answer a change in time; answering with what became of it',
+  );
+  return sendLostAnswerOutcome(request, reply, change.projectId, outcome, succeeded);
+}

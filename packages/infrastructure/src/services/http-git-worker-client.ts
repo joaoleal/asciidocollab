@@ -252,6 +252,12 @@ export interface HttpGitWorkerClientConfig {
   secret?: string;
   /** Request timeout in milliseconds. */
   timeoutMs?: number;
+  /**
+   * Timeout in milliseconds of the synchronous calls that change the project or its connection
+   * (connect, discard, undo). The worker finishes those whether or not anybody waits, so cutting one
+   * short only loses the answer; it gets a budget of its own, `timeoutMs` when unset.
+   */
+  changeTimeoutMs?: number;
   /** Client mTLS material; when set (and no explicit `fetch`), requests present this client certificate. */
   tls?: { cert: Buffer; key: Buffer; ca: Buffer };
   /** Injectable fetch (overrides `tls`); defaults to an mTLS fetch when `tls` is set, else the global fetch. */
@@ -503,11 +509,12 @@ export class HttpGitWorkerClient implements GitWorkerClient {
    *
    * @param path - The endpoint path.
    * @param body - The JSON-serialisable request body.
+   * @param timeoutMs - How long to wait for the answer; the configured `timeoutMs` when unset.
    * @returns The parsed `{ok, ...}` envelope.
    * @throws {GitWorkerTransportError} On a non-200 response, a fetch/timeout error, or a body that
    *   does not parse as JSON or does not match the envelope shape. Never includes the secret.
    */
-  private async post<T>(path: string, body: unknown): Promise<GitWorkerResult<T>> {
+  private async post<T>(path: string, body: unknown, timeoutMs?: number): Promise<GitWorkerResult<T>> {
     const url = `${stripTrailingSlashes(this.config.baseUrl)}${path}`;
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     if (this.config.secret) headers[SECRET_HEADER] = this.config.secret;
@@ -518,7 +525,7 @@ export class HttpGitWorkerClient implements GitWorkerClient {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(this.config.timeoutMs ?? 5000),
+        signal: AbortSignal.timeout(timeoutMs ?? this.config.timeoutMs ?? 5000),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -545,6 +552,11 @@ export class HttpGitWorkerClient implements GitWorkerClient {
     }
 
     return parseEnvelope<T>(json);
+  }
+
+  /** The budget of a call that changes the project or its connection. */
+  private changeTimeoutMs(): number | undefined {
+    return this.config.changeTimeoutMs ?? this.config.timeoutMs;
   }
 
   async getStatus(input: GitWorkerStatusInput): Promise<GitWorkerResult<GitWorkerStatusData>> {
@@ -598,7 +610,7 @@ export class HttpGitWorkerClient implements GitWorkerClient {
       ...(input.refreshToken === undefined ? {} : { refreshToken: input.refreshToken }),
       ...(input.tokenExpiresAt === undefined ? {} : { tokenExpiresAt: input.tokenExpiresAt }),
       ...(input.branch === undefined ? {} : { branch: input.branch }),
-    });
+    }, this.changeTimeoutMs());
   }
 
   async listRemoteBranches(input: GitWorkerRemoteBranchesInput): Promise<GitWorkerResult<GitWorkerRemoteBranchListData>> {
@@ -682,7 +694,7 @@ export class HttpGitWorkerClient implements GitWorkerClient {
       projectId: input.projectId,
       actorId: input.actorId,
       ...(input.operationId === undefined ? {} : { operationId: input.operationId }),
-    });
+    }, this.changeTimeoutMs());
   }
 
   async getHistory(input: GitWorkerHistoryInput): Promise<GitWorkerResult<GitWorkerHistoryData>> {
@@ -751,7 +763,7 @@ export class HttpGitWorkerClient implements GitWorkerClient {
       paths: input.paths,
       fingerprint: input.fingerprint,
       ...(input.fromCommit === undefined ? {} : { fromCommit: input.fromCommit }),
-    });
+    }, this.changeTimeoutMs());
   }
 
   async amendCommit(input: GitWorkerAmendInput): Promise<GitWorkerResult<GitWorkerCommitData>> {

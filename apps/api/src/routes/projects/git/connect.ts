@@ -1,10 +1,45 @@
-import type { FastifyInstance } from 'fastify';
-import { ProjectId, UserId } from '@asciidocollab/domain';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { ProjectId, UserId, type GitRepository } from '@asciidocollab/domain';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { GIT_ACCOUNT_USERNAME_MAX_LENGTH, isGitProvider, type GitRepositoryDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { requireOwnerRole } from '../../../lib/git-write-lock';
 import { sendGitErrorResponse, sendGitWorkerUnavailableResponse } from '../../../lib/git-error-response';
+
+/**
+ * The link a connect saved for `actorId`, read when the worker's answer was lost. Null when there is
+ * none (the connect never got that far), when somebody else's is there, or when it cannot be read.
+ */
+async function connectedSince(request: FastifyRequest, projectId: ProjectId, actorId: UserId): Promise<GitRepository | null> {
+  let repository: GitRepository | null;
+  try {
+    repository = await request.server.repos.gitRepository.findByProjectId(projectId);
+  } catch (error) {
+    request.log.warn({ err: error, projectId: projectId.value }, 'could not read whether a connect whose answer was lost went through');
+    return null;
+  }
+  const isTheCallers = repository?.connectedByUserId?.equals(actorId) === true && repository.syncStatus !== 'DISCONNECTED';
+  request.log.warn({ projectId: projectId.value, connected: isTheCallers }, 'the git worker did not answer a connect in time');
+  return isTheCallers ? repository : null;
+}
+
+/** The wire shape of a repository link the worker saved, read back from the database. */
+function toGitRepositoryDto(repository: GitRepository): GitRepositoryDto {
+  const provider = repository.provider.value;
+  if (!isGitProvider(provider)) throw new Error(`Unexpected git provider "${provider}" stored for a repository`);
+  return {
+    id: repository.id.value,
+    projectId: repository.projectId.value,
+    provider,
+    remoteUrl: repository.remoteUrl,
+    currentBranch: repository.currentBranch,
+    defaultBranch: repository.defaultBranch,
+    syncStatus: repository.syncStatus,
+    lastSyncAt: repository.lastSyncAt === null ? null : repository.lastSyncAt.toISOString(),
+    connectedByUserId: repository.connectedByUserId === null ? null : repository.connectedByUserId.value,
+    createdAt: repository.createdAt.toISOString(),
+  };
+}
 
 /** Body accepted by `POST /projects/:projectId/git/connect`. */
 interface GitConnectBody {
@@ -33,6 +68,10 @@ interface GitConnectBody {
  * reach the worker. `ConnectRepositoryUseCase` (constructed worker-side) self-gates OWNER and saves
  * the credential itself; the `requireOwnerRole` check here is defense-in-depth, run BEFORE the
  * worker call.
+ *
+ * The worker finishes connecting whether or not the API still waits, so when its answer is lost (a
+ * timeout, a dropped connection) the route reads the repository link back and answers 201 when the
+ * worker saved one for this caller; only otherwise is the worker unavailable.
  *
  * @param app - The Fastify instance the endpoint is registered on.
  */
@@ -76,6 +115,7 @@ export async function gitConnectRoutes(app: FastifyInstance): Promise<void> {
 
       const { provider, remoteUrl, token, accountUsername, branch } = request.body;
 
+      const connectedBefore = await request.server.repos.gitRepository.findByProjectId(projectId);
       let result;
       try {
         result = await request.server.stores.gitWorkerClient.connect({
@@ -89,7 +129,11 @@ export async function gitConnectRoutes(app: FastifyInstance): Promise<void> {
         });
       } catch (error) {
         if (error instanceof GitWorkerTransportError) {
-          return sendGitWorkerUnavailableResponse(reply);
+          // The worker finishes connecting whether or not anybody still waits for it: a link it saved
+          // for this caller since is this request's.
+          const connected = connectedBefore === null ? await connectedSince(request, projectId, actorId) : null;
+          if (connected === null) return sendGitWorkerUnavailableResponse(reply);
+          return reply.status(201).send({ repository: toGitRepositoryDto(connected) });
         }
         throw error;
       }

@@ -87,8 +87,10 @@ export interface GitConfig {
   workerUrl: string;
   /** Optional shared secret sent to the git-worker's internal endpoint (must match the worker's own secret). */
   workerSecret: string;
-  /** Timeout (milliseconds) bounding each synchronous git-worker RPC (connect/preview run git ls-remote/fetch against the remote). */
+  /** Timeout (milliseconds) bounding each synchronous git-worker RPC but connect, discard and undo (the previews fetch from the remote). */
   workerTimeoutMs: number;
+  /** Timeout (milliseconds) of the synchronous git-worker calls that change the project or its connection (connect, discard, undo). */
+  workerChangeTimeoutMs: number;
   /** Client mTLS material for the git-worker's internal endpoint. All fields empty disables mTLS (loopback HTTP). */
   workerTls: {
     /** Path to the PEM file containing the client certificate presented to the git-worker. */
@@ -284,10 +286,16 @@ export const gitSchema: convict.Schema<GitConfig> = {
     env: 'ASCIIDOCOLLAB_GIT_WORKER_SECRET',
   },
   workerTimeoutMs: {
-    doc: 'Timeout (milliseconds) bounding each synchronous git-worker RPC. Connect and pull/push preview run git ls-remote/fetch against the remote inside this budget; raise it for very large remotes, lower it to fail a hung worker sooner.',
+    doc: 'Timeout (milliseconds) bounding each synchronous git-worker RPC except connect, discard and undo (see workerChangeTimeoutMs). The pull/push previews run git fetch against the remote inside this budget; raise it for very large remotes, lower it to fail a hung worker sooner.',
     format: 'positive-int',
     default: 30_000,
     env: 'ASCIIDOCOLLAB_GIT_WORKER_TIMEOUT_MS',
+  },
+  workerChangeTimeoutMs: {
+    doc: 'Timeout (milliseconds) of the synchronous git-worker calls that change the project or its connection: connect, discard and undo. The worker finishes them whether or not the API still waits, so this is set well above ASCIIDOCOLLAB_GIT_WORKER_TIMEOUT_MS; when it is spent anyway, the API reads what became of the change instead of calling the worker unavailable.',
+    format: 'positive-int',
+    default: 300_000,
+    env: 'ASCIIDOCOLLAB_GIT_WORKER_CHANGE_TIMEOUT_MS',
   },
   workerTls: {
     cert: {
