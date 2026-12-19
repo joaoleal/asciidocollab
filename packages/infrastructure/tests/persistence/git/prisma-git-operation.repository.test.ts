@@ -584,6 +584,18 @@ describe('PrismaGitOperationRepository', () => {
       expect(result.success && result.value.errorCode).toBe('REPOSITORY_UNREACHABLE');
     });
 
+    it('moves a RUNNING operation to ABORTED, recording why it was refused', async () => {
+      const { project, owner } = await setupProjectAndUser();
+      const begun = await repo.begin({ projectId: project.id, kind: 'DISCARD', triggeredByUserId: owner.id });
+
+      const result = await repo.transition(begun.id, 'ABORTED', { errorCode: 'ChangesOutdatedError' });
+
+      expect(result.success && result.value.state).toBe('ABORTED');
+      expect(result.success && result.value.errorCode).toBe('ChangesOutdatedError');
+      const reread = await repo.findById(begun.id);
+      expect(reread?.errorCode).toBe('ChangesOutdatedError');
+    });
+
     it('moves a RUNNING operation to AWAITING_CONFLICT, then back to RUNNING on resolve', async () => {
       const { project, owner } = await setupProjectAndUser();
       const enqueued = await repo.enqueue({ projectId: project.id, kind: 'PULL', triggeredByUserId: owner.id });

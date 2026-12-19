@@ -349,7 +349,7 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
         // It is a claim like any other, so it gets an id of its own, and the time spent waiting for the
         // user is no running time.
         ...(toState === 'RUNNING' ? { heartbeatAt: now, startedAt: now, claimId: randomUUID(), workerId: this.workerId } : {}),
-        errorCode: toState === 'FAILED' ? (input.errorCode ?? null) : null,
+        errorCode: toState === 'FAILED' || toState === 'ABORTED' ? (input.errorCode ?? null) : null,
         // Recorded only on a terminal SUCCEEDED move carrying a summary (a pull whose reconcile hit
         // drift); every other move clears it back to null so a row's summary reflects its final run.
         driftSummary:

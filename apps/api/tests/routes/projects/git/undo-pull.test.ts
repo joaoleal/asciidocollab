@@ -235,6 +235,21 @@ describe('POST /projects/:projectId/git/undo-pull', () => {
       await app.close();
     });
 
+    it('answers the refusal of an undo that would lose later work, announcing no change', async () => {
+      const { build, emit } = buildHarness({
+        clientError: lost,
+        undoAfterwards: operation(UNDO_ID, 'UNDO_PULL', 'ABORTED', 'ChangedSinceOperationError'),
+      });
+      const app = await build();
+
+      const response = await postUndo(app, PROJECT_ID, { operationId: PULL_ID });
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.code).toBe('changed_since_operation');
+      expect(emit).not.toHaveBeenCalled();
+      await app.close();
+    });
+
     it('says the worker is unavailable only when nothing was begun for the request', async () => {
       const { build } = buildHarness({
         clientError: lost,

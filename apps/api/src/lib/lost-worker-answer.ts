@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { GitOperation, GitOperationKind, ProjectId, UserId } from '@asciidocollab/domain';
-import { sendGitErrorResponse, sendGitWorkerUnavailableResponse } from './git-error-response';
+import { sendChangedSinceOperationResponse, sendGitErrorResponse, sendGitWorkerUnavailableResponse } from './git-error-response';
 
 /**
  * What a project's git operations looked like just before a change was asked of the worker, so that
@@ -18,6 +18,7 @@ export type LostAnswerOutcome =
   | { readonly status: 'not_begun' }
   | { readonly status: 'under_way'; readonly operation: GitOperation }
   | { readonly status: 'succeeded'; readonly operation: GitOperation }
+  | { readonly status: 'refused'; readonly operation: GitOperation }
   | { readonly status: 'ended'; readonly operation: GitOperation };
 
 /**
@@ -57,7 +58,7 @@ export async function operationsBefore(
  * @param kind - The kind of operation the worker begins for it.
  * @param before - Where the project's operations stood before the call.
  * @returns `not_begun` when the worker never began the change, otherwise the operation and whether it
- *   is still under way, succeeded or ended without succeeding.
+ *   is still under way, succeeded, was refused before it changed anything, or ended without succeeding.
  * @throws {Error} Whatever the operation repository throws.
  */
 export async function outcomeOfLostAnswer(
@@ -72,6 +73,8 @@ export async function outcomeOfLostAnswer(
   if (newest !== null && newest.id.value !== before.newestId && newest.triggeredByUserId.equals(actorId)) {
     if (newest.state === 'QUEUED' || newest.state === 'RUNNING') return { status: 'under_way', operation: newest };
     if (newest.state === 'SUCCEEDED') return { status: 'succeeded', operation: newest };
+    // Refused before it changed anything; the refusal is its error code.
+    if (newest.state === 'ABORTED') return { status: 'refused', operation: newest };
     return { status: 'ended', operation: newest };
   }
   if (before.awaitingConflict !== null) {
@@ -86,8 +89,9 @@ export async function outcomeOfLostAnswer(
 /**
  * Answers a change whose answer from the worker was lost with what became of it: a change still under
  * way is watched, so everybody is told when it is done, and answered like one whose landing is
- * unfinished; one that ended is announced and answered with its own outcome; only one that never
- * began is "unavailable".
+ * unfinished; one that was refused is answered with its refusal, as the worker would have, and
+ * announces nothing since nothing changed; one that ended otherwise is announced and answered with its
+ * own outcome; only one that never began is "unavailable".
  *
  * @param request - The request whose call to the worker failed.
  * @param reply - Fastify reply the answer is sent on.
@@ -107,6 +111,12 @@ export function sendLostAnswerOutcome(
   if (outcome.status === 'under_way') {
     request.server.gitOperationWatcher.watch(outcome.operation);
     return sendGitErrorResponse(reply, 'LandingUnfinishedError');
+  }
+  if (outcome.status === 'refused') {
+    const refusal = outcome.operation.errorCode ?? 'GitCommandFailedError';
+    // What would have been lost is not recorded on the operation, so the refusal comes without it.
+    if (refusal === 'ChangedSinceOperationError') return sendChangedSinceOperationResponse(reply, undefined);
+    return sendGitErrorResponse(reply, refusal);
   }
   request.server.fileTreeEventBus.emit(projectId.value, { type: 'tree-changed' });
   if (outcome.status === 'succeeded') return succeeded(outcome.operation);

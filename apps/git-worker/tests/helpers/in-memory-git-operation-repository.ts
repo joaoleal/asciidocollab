@@ -160,7 +160,7 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
       operation.branch,
       isTerminal ? 100 : operation.progress,
       toState === 'RUNNING' ? now : operation.heartbeatAt,
-      toState === 'FAILED' ? (input.errorCode ?? null) : null,
+      toState === 'FAILED' || toState === 'ABORTED' ? (input.errorCode ?? null) : null,
       toState === 'RUNNING' ? now : operation.startedAt,
       isTerminal ? now : operation.finishedAt,
       operation.createdAt,

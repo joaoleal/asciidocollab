@@ -285,7 +285,7 @@ export class UndoPullUseCase {
     });
     const flushed = await this.writebackFlusher.flushPendingWritebacks(input.projectId, { forRunningGitAction: true });
     if (!flushed.success) {
-      await this.gitOperationRepo.transition(undoId, 'ABORTED');
+      await this.gitOperationRepo.transition(undoId, 'ABORTED', { errorCode: 'ChangesNotSettledError' });
       return { success: false, error: new ChangesNotSettledError() };
     }
     const undone = await this.takeBack(input, operation, gitRepository, {});
@@ -293,7 +293,7 @@ export class UndoPullUseCase {
       if (undone.error instanceof LandingUnfinishedError) return undone;
       // Refused or failed before anything was touched.
       await (undone.error instanceof ChangedSinceOperationError
-        ? this.gitOperationRepo.transition(undoId, 'ABORTED')
+        ? this.gitOperationRepo.transition(undoId, 'ABORTED', { errorCode: undone.error.name })
         : this.gitOperationRepo.transition(undoId, 'FAILED', { errorCode: undone.error.name }));
       return undone;
     }

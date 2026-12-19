@@ -363,6 +363,21 @@ describe('POST /projects/:projectId/git/discard', () => {
       await app.close();
     });
 
+    it('answers 409 changes_outdated, announcing no change, when the discard was refused as outdated', async () => {
+      const { build, emit } = buildHarness({
+        clientError: lost,
+        discardAfterwards: discardOperation(THIS_DISCARD_ID, 'ABORTED', { errorCode: 'ChangesOutdatedError' }),
+      });
+      const app = await build();
+
+      const response = await discard(app, PROJECT_ID, { fingerprint: 'stale', paths: ['docs/a.adoc'] });
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.code).toBe('changes_outdated');
+      expect(emit).not.toHaveBeenCalled();
+      await app.close();
+    });
+
     it('says the worker is unavailable only when no discard was begun for the request', async () => {
       const { build, emit } = buildHarness({ clientError: lost });
       const app = await build();

@@ -203,7 +203,7 @@ export class DiscardChangesUseCase {
     });
     const reviewed = await this.reviewedPaths(input);
     if (!reviewed.success) {
-      await this.gitOperationRepo.transition(operationId, 'ABORTED');
+      await this.gitOperationRepo.transition(operationId, 'ABORTED', { errorCode: reviewed.error.name });
       return reviewed;
     }
     const changeSet = await this.commandRunner.discardChanges(input.projectId, {

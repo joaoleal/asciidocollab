@@ -23,7 +23,10 @@ export type GitOperationTransitionTarget = Exclude<GitOperationState, 'QUEUED'>;
 
 /** Input for {@link GitOperationRepository.transition}. */
 export interface GitOperationTransitionInput {
-  /** Typed, safe error code to record. Required (and only meaningful) when `toState` is `FAILED`. */
+  /**
+   * Typed, safe error code to record: required when `toState` is `FAILED`, and on `ABORTED` the refusal
+   * that ended an operation before it changed anything (so a caller that lost the answer can give it).
+   */
   errorCode?: string;
   /**
    * Reconcile-drift summary to record. Meaningful only on a terminal `SUCCEEDED` move for a pull
@@ -159,12 +162,12 @@ export interface GitOperationRepository {
    * Moves an operation to a new state, validating the move against
    * {@link GIT_OPERATION_LEGAL_TRANSITIONS}. Sets `finishedAt` and `progress = 100` when `toState`
    * is terminal (`SUCCEEDED`/`FAILED`/`ABORTED`); records `errorCode` only when `toState` is
-   * `FAILED` (cleared to null for every other target). Moving to `RUNNING` is a claim: it freshens the
+   * `FAILED` or `ABORTED` (cleared to null for every other target). Moving to `RUNNING` is a claim: it freshens the
    * heartbeat and gives the operation a new {@link GitOperation.claimId}.
    *
    * @param operationId - The operation to transition.
    * @param toState - The state to move it to.
-   * @param input - `errorCode`, required (and only meaningful) when `toState` is `FAILED`.
+   * @param input - `errorCode`, required when `toState` is `FAILED` and kept on `ABORTED`.
    * @returns The updated operation, or an `IllegalGitOperationTransitionError` when the move is
    *   not a legal edge from the operation's current state, the operation does not exist, or it is no
    *   longer held under the given claim.
