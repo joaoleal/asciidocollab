@@ -29,14 +29,15 @@ function operationIn(state: GitOperationState, kind: GitOperationKind = 'PULL'):
 async function build() {
   const findById = jest.fn<Promise<GitOperation | null>, [GitOperationId]>().mockResolvedValue(operationIn('RUNNING'));
   const findActiveOperation = jest.fn<Promise<GitOperation | null>, [ProjectId]>().mockResolvedValue(null);
+  const isGuardedByWorker = jest.fn<Promise<boolean>, [ProjectId]>().mockResolvedValue(true);
   const app = Fastify();
-  decorateApp(app, 'repos', { gitOperation: { findById, findActiveOperation } });
+  decorateApp(app, 'repos', { gitOperation: { findById, findActiveOperation, isGuardedByWorker } });
   await app.register(fileTreeEventBusPlugin);
   await app.register(gitOperationWatcherPlugin);
   await app.ready();
   const received: string[] = [];
   app.fileTreeEventBus.subscribe(PROJECT_ID.value, (event) => received.push(event.type));
-  return { app, findById, findActiveOperation, received };
+  return { app, findById, findActiveOperation, isGuardedByWorker, received };
 }
 
 describe('git operation watcher', () => {
@@ -138,5 +139,36 @@ describe('git operation watcher', () => {
     findById.mockClear();
     await jest.advanceTimersByTimeAsync(WATCH_SLOW_INTERVAL_MS * 3);
     expect(findById).not.toHaveBeenCalled();
+  });
+
+  it('announces a new repository state once the worker that is connecting the project lets go of it', async () => {
+    const { app, isGuardedByWorker, received } = await build();
+    app.gitOperationWatcher.watchConnect(PROJECT_ID);
+    app.gitOperationWatcher.watchConnect(PROJECT_ID);
+    await jest.advanceTimersByTimeAsync(WATCH_INTERVAL_MS * 3);
+    expect(received).toEqual([]);
+    expect(isGuardedByWorker).toHaveBeenCalledTimes(3);
+
+    isGuardedByWorker.mockResolvedValue(false);
+    await jest.advanceTimersByTimeAsync(WATCH_INTERVAL_MS * 5);
+
+    expect(received).toEqual(['git-state-changed']);
+    expect(isGuardedByWorker).toHaveBeenCalledTimes(4);
+    await app.close();
+  });
+
+  it('keeps watching a connect when the guard cannot be read, and stops once the server closed', async () => {
+    const { app, isGuardedByWorker, received } = await build();
+    const warn = jest.spyOn(app.log, 'warn');
+    isGuardedByWorker.mockRejectedValueOnce(new Error('database unreachable'));
+    app.gitOperationWatcher.watchConnect(PROJECT_ID);
+    await jest.advanceTimersByTimeAsync(WATCH_INTERVAL_MS * 2);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(received).toEqual([]);
+
+    await app.close();
+    isGuardedByWorker.mockClear();
+    await jest.advanceTimersByTimeAsync(WATCH_SLOW_INTERVAL_MS * 3);
+    expect(isGuardedByWorker).not.toHaveBeenCalled();
   });
 });

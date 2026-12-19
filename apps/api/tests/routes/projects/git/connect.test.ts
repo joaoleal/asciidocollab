@@ -44,6 +44,8 @@ interface HarnessOptions {
   repositoryBefore?: GitRepository | null;
   /** The project's repository link once the worker was called. */
   repositoryAfterwards?: GitRepository | null;
+  /** Whether a git worker holds the project's guard once the worker was called, as a running connect does. */
+  guardedAfterwards?: boolean;
 }
 
 /** The link the worker saves for `VALID_BODY`, connected by `connectedBy`. */
@@ -74,6 +76,9 @@ function buildHarness(options: HarnessOptions = {}) {
   } = options;
   let workerCalled = false;
   const findByProjectId = jest.fn(async () => (workerCalled ? repositoryAfterwards : repositoryBefore));
+  const isGuardedByWorker = jest.fn(async () => workerCalled && options.guardedAfterwards === true);
+  const emit = jest.fn();
+  const watchConnect = jest.fn();
 
   const connect = jest.fn(async (_input: unknown) => {
     workerCalled = true;
@@ -94,14 +99,17 @@ function buildHarness(options: HarnessOptions = {}) {
       },
       auditLog: { save: auditSave },
       gitRepository: { findByProjectId },
+      gitOperation: { isGuardedByWorker },
     } as never);
     app.decorate('stores', { gitWorkerClient: { connect } } as never);
+    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
+    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn(), watchConnect });
     await app.register(gitConnectRoutes);
     await app.ready();
     return app;
   };
 
-  return { build, connect, auditSave };
+  return { build, connect, auditSave, emit, watchConnect };
 }
 
 function connectRepository(app: FastifyInstance, projectId: string, payload: Record<string, unknown> = VALID_BODY) {
@@ -311,6 +319,18 @@ describe('POST /projects/:projectId/git/connect', () => {
       expect(response.statusCode).toBe(201);
       expect(response.json()).toEqual({ repository: CONNECTED_REPOSITORY });
       expect(JSON.stringify(response.json())).not.toContain(TOKEN);
+      await app.close();
+    });
+
+    it('answers that the connection is still being made, and watches it, while a worker still holds the project', async () => {
+      const { build, watchConnect } = buildHarness({ clientError: lost, guardedAfterwards: true });
+      const app = await build();
+
+      const response = await connectRepository(app, PROJECT_ID);
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.code).toBe('connect_unfinished');
+      expect(watchConnect).toHaveBeenCalledWith(expect.objectContaining({ value: PROJECT_ID }));
       await app.close();
     });
 

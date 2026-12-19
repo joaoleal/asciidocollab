@@ -38,6 +38,8 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
   private readonly operations = new Map<string, GitOperation>();
   private readonly insertionOrder = new Map<string, number>();
   private readonly conflicts = new Map<string, GitConflict>();
+  /** Projects a synchronous `withGuard` action is running for right now. */
+  private readonly guardedProjects = new Set<string>();
   private nextSequence = 0;
 
   /**
@@ -185,8 +187,18 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
     if (busy) {
       return { success: false, error: new GitOperationInProgressError() };
     }
-    const value = await action();
-    return { success: true, value };
+    if (excludeOperationId !== undefined) return { success: true, value: await action() };
+    this.guardedProjects.add(projectId.value);
+    try {
+      return { success: true, value: await action() };
+    } finally {
+      this.guardedProjects.delete(projectId.value);
+    }
+  }
+
+  /** True while a synchronous guarded action runs for the project; this fake is the worker. */
+  async isGuardedByWorker(projectId: ProjectId): Promise<boolean> {
+    return this.guardedProjects.has(projectId.value);
   }
 
   async findById(operationId: GitOperationId): Promise<GitOperation | null> {

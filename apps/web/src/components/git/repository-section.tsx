@@ -19,6 +19,7 @@ import { GitBranch, KeyRound, Link2, Unplug } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useGitStatus } from '@/hooks/use-git-status';
 import { useGitConnection } from '@/hooks/use-git-connection';
+import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
 import { GIT_PROVIDER_DESCRIPTORS } from '@/lib/git/git-provider-descriptors';
 import { ReattachRepositoryNotice } from '@/components/git/reattach-repository-notice';
 import { ConnectOrInitializeDialog } from './repository-connect-dialog';
@@ -104,6 +105,9 @@ export function RepositorySection({ projectId }: RepositorySectionProperties) {
   const reloadAfterChange = useCallback(() => {
     void refetch();
   }, [refetch]);
+  // A change made elsewhere, or a connect the server finished after it had to stop waiting for it, is
+  // announced on the project's event stream: the section re-reads which view to show.
+  useFileTreeEvents(projectId, { onGitStateChanged: reloadAfterChange });
   // A rotation re-registers a webhook the old token could not: the live-update line is read again so
   // it says at once whether the new token may manage webhooks, instead of the old token's state.
   const [rotations, setRotations] = useState(0);

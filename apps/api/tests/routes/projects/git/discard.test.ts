@@ -103,7 +103,7 @@ function buildHarness(options: HarnessOptions = {}) {
     app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { discardChanges, previewDiscard } } as never);
     app.decorate('contentWrites', { settled: settledWrites });
-    app.decorate('gitOperationWatcher', { watch, watchActive });
+    app.decorate('gitOperationWatcher', { watch, watchActive, watchConnect: jest.fn() });
     await app.register(gitDiscardRoutes);
     await app.ready();
     return app;

@@ -210,6 +210,15 @@ export class HeartbeatingGitOperationRepository implements GitOperationRepositor
 
   /**
    * @param projectId - Forwarded unchanged; see the port.
+   * @returns Whether a git worker holds the project's guard right now.
+   * @throws {Error} When the guard cannot be read.
+   */
+  isGuardedByWorker(projectId: ProjectId): Promise<boolean> {
+    return this.inner.isGuardedByWorker(projectId);
+  }
+
+  /**
+   * @param projectId - Forwarded unchanged; see the port.
    * @returns The project's active operation, or null.
    */
   findActiveOperation(projectId: ProjectId): Promise<GitOperation | null> {

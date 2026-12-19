@@ -89,7 +89,7 @@ function buildHarness(options: HarnessOptions = {}) {
 
   const build = async (): Promise<FastifyInstance> => {
     await app.register(rateLimit, { global: false });
-    app.decorate('gitOperationWatcher', { watch, watchActive: jest.fn() });
+    app.decorate('gitOperationWatcher', { watch, watchActive: jest.fn(), watchConnect: jest.fn() });
     app.decorate('config', { git: { rateLimitMax: 20, rateLimitWindow: 60_000 } } as never);
     app.decorate('repos', {
       projectMember: {
@@ -404,7 +404,7 @@ describe('POST /projects/:projectId/git/checkout', () => {
     const app = Fastify();
     app.setErrorHandler(errorHandler);
     await app.register(rateLimit, { global: false });
-    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn() });
+    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn(), watchConnect: jest.fn() });
     app.decorate('config', { git: { rateLimitMax: 1, rateLimitWindow: 60_000 } } as never);
     app.decorate('repos', {
       projectMember: { findByCompositeKey: jest.fn(async () => ({ role: { value: 'editor' } })) },
@@ -432,7 +432,7 @@ describe('POST /projects/:projectId/git/checkout', () => {
     const app = Fastify();
     app.setErrorHandler(errorHandler);
     await app.register(rateLimit, { global: false });
-    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn() });
+    app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn(), watchConnect: jest.fn() });
     app.decorate('config', { git: { rateLimitMax: 20, rateLimitWindow: 60_000 } } as never);
     app.addHook('preHandler', async (request) => {
       (request as unknown as { session: Record<string, unknown> }).session = {};

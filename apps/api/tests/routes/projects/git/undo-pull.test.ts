@@ -87,7 +87,7 @@ function buildHarness(options: HarnessOptions = {}) {
     } as never);
     app.decorate('contentWrites', { settled: settledWrites });
     app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
-    app.decorate('gitOperationWatcher', { watch, watchActive });
+    app.decorate('gitOperationWatcher', { watch, watchActive, watchConnect: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { undoPull } } as never);
     await app.register(gitUndoPullRoutes);
     await app.ready();

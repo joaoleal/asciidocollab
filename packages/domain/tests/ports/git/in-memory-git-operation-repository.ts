@@ -223,6 +223,11 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
     }
   }
 
+  /** True while a synchronous guarded action is in flight for the project; this fake plays the worker. */
+  async isGuardedByWorker(projectId: ProjectId): Promise<boolean> {
+    return this.guardedProjects.has(projectId.value);
+  }
+
   /** Finds the project's current active (QUEUED/RUNNING/AWAITING_CONFLICT) operation, or null. */
   async findActiveOperation(projectId: ProjectId): Promise<GitOperation | null> {
     return (

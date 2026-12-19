@@ -143,6 +143,12 @@ describe('describeConnectFailure', () => {
     );
   });
 
+  it('asks to wait, not to try again, while the server is still connecting the repository', () => {
+    expect(describeConnectFailure(apiError('connect_unfinished'))).toBe(
+      'The repository is still being connected. This page shows it as soon as that is done; there is no need to connect again.',
+    );
+  });
+
   it('falls back to generic wording for an unrecognised typed code', () => {
     expect(describeConnectFailure(apiError('teapot'))).toBe("Couldn't connect the repository.");
   });

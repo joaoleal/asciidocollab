@@ -24,7 +24,7 @@ async function buildTestServer(isMember: boolean) {
     openReplies.push(reply.raw);
   });
   await app.register(fileTreeEventBusPlugin);
-  decorateApp(app, 'gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn().mockResolvedValue(undefined) });
+  decorateApp(app, 'gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn().mockResolvedValue(undefined), watchConnect: jest.fn() });
 
   // Mock repos
   decorateApp(app, 'repos', {

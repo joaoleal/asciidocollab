@@ -584,6 +584,22 @@ describe('PrismaGitOperationRepository', () => {
       expect(result.success && result.value.errorCode).toBe('REPOSITORY_UNREACHABLE');
     });
 
+    it('tells whether a git worker holds the project guard right now, as a connect does', async () => {
+      const worker = new PrismaGitOperationRepository(client, { workerId: 'worker-a' });
+      const { project } = await setupProjectAndUser();
+      const seenWhileHeld: boolean[] = [];
+
+      await worker.withGuard(project.id, async () => {
+        seenWhileHeld.push(await repo.isGuardedByWorker(project.id));
+      });
+      await repo.withGuard(project.id, async () => {
+        seenWhileHeld.push(await repo.isGuardedByWorker(project.id));
+      });
+
+      expect(seenWhileHeld).toEqual([true, false]);
+      expect(await repo.isGuardedByWorker(project.id)).toBe(false);
+    });
+
     it('moves a RUNNING operation to ABORTED, recording why it was refused', async () => {
       const { project, owner } = await setupProjectAndUser();
       const begun = await repo.begin({ projectId: project.id, kind: 'DISCARD', triggeredByUserId: owner.id });

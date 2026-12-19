@@ -409,6 +409,22 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
     return { success: true, value: outcome.value.value };
   }
 
+  /**
+   * Reads the project's guard lease: held by a worker while it is unexpired and names a worker
+   * identity. An expired lease is a holder that crashed, not one still at work.
+   *
+   * @param projectId - The project whose lease is read.
+   * @returns True while an unexpired lease names a git-worker identity.
+   * @throws {Error} When the database cannot be read.
+   */
+  async isGuardedByWorker(projectId: ProjectId): Promise<boolean> {
+    const lease = await this.prisma.gitProjectLock.findFirst({
+      where: { projectId: projectId.value, expiresAt: { gt: new Date() }, workerId: { not: null } },
+      select: { projectId: true },
+    });
+    return lease !== null;
+  }
+
   /** Finds the project's current active (QUEUED/RUNNING/AWAITING_CONFLICT) operation, or null. */
   async findActiveOperation(projectId: ProjectId): Promise<GitOperation | null> {
     const record = await this.prisma.gitOperation.findFirst({

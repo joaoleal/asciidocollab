@@ -4,23 +4,36 @@ import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import { GIT_ACCOUNT_USERNAME_MAX_LENGTH, isGitProvider, type GitRepositoryDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { requireOwnerRole } from '../../../lib/git-write-lock';
-import { sendGitErrorResponse, sendGitWorkerUnavailableResponse } from '../../../lib/git-error-response';
+import { sendConnectUnfinishedResponse, sendGitErrorResponse, sendGitWorkerUnavailableResponse } from '../../../lib/git-error-response';
+
+/** What became of a connect whose answer from the worker was lost. */
+type LostConnectOutcome =
+  | { readonly status: 'connected'; readonly repository: GitRepository }
+  | { readonly status: 'under_way' }
+  | { readonly status: 'not_begun' };
 
 /**
- * The link a connect saved for `actorId`, read when the worker's answer was lost. Null when there is
- * none (the connect never got that far), when somebody else's is there, or when it cannot be read.
+ * Reads what became of a connect whose answer from the worker was lost: the link the worker saved for
+ * `actorId` since; or, with no link yet, a worker still holding the project, which on a project that is
+ * not connected can only be that connect at work. Anything else, a link somebody else saved included,
+ * or state that cannot be read, is a connect that never began as far as the caller can tell.
  */
-async function connectedSince(request: FastifyRequest, projectId: ProjectId, actorId: UserId): Promise<GitRepository | null> {
-  let repository: GitRepository | null;
+async function whatBecameOfConnect(request: FastifyRequest, projectId: ProjectId, actorId: UserId): Promise<LostConnectOutcome> {
+  let outcome: LostConnectOutcome;
   try {
-    repository = await request.server.repos.gitRepository.findByProjectId(projectId);
+    const repository = await request.server.repos.gitRepository.findByProjectId(projectId);
+    if (repository === null) {
+      outcome = (await request.server.repos.gitOperation.isGuardedByWorker(projectId)) ? { status: 'under_way' } : { status: 'not_begun' };
+    } else {
+      const isTheCallers = repository.connectedByUserId?.equals(actorId) === true && repository.syncStatus !== 'DISCONNECTED';
+      outcome = isTheCallers ? { status: 'connected', repository } : { status: 'not_begun' };
+    }
   } catch (error) {
     request.log.warn({ err: error, projectId: projectId.value }, 'could not read whether a connect whose answer was lost went through');
-    return null;
+    return { status: 'not_begun' };
   }
-  const isTheCallers = repository?.connectedByUserId?.equals(actorId) === true && repository.syncStatus !== 'DISCONNECTED';
-  request.log.warn({ projectId: projectId.value, connected: isTheCallers }, 'the git worker did not answer a connect in time');
-  return isTheCallers ? repository : null;
+  request.log.warn({ projectId: projectId.value, outcome: outcome.status }, 'the git worker did not answer a connect in time');
+  return outcome;
 }
 
 /** The wire shape of a repository link the worker saved, read back from the database. */
@@ -71,7 +84,9 @@ interface GitConnectBody {
  *
  * The worker finishes connecting whether or not the API still waits, so when its answer is lost (a
  * timeout, a dropped connection) the route reads the repository link back and answers 201 when the
- * worker saved one for this caller; only otherwise is the worker unavailable.
+ * worker saved one for this caller. With no link yet but a worker still holding the project, the
+ * connect is under way: it is watched, so the project's clients hear when it is done, and answered
+ * 409 `connect_unfinished`. Only otherwise is the worker unavailable.
  *
  * @param app - The Fastify instance the endpoint is registered on.
  */
@@ -131,9 +146,15 @@ export async function gitConnectRoutes(app: FastifyInstance): Promise<void> {
         if (error instanceof GitWorkerTransportError) {
           // The worker finishes connecting whether or not anybody still waits for it: a link it saved
           // for this caller since is this request's.
-          const connected = connectedBefore === null ? await connectedSince(request, projectId, actorId) : null;
-          if (connected === null) return sendGitWorkerUnavailableResponse(reply);
-          return reply.status(201).send({ repository: toGitRepositoryDto(connected) });
+          const outcome: LostConnectOutcome =
+            connectedBefore === null ? await whatBecameOfConnect(request, projectId, actorId) : { status: 'not_begun' };
+          if (outcome.status === 'connected') return reply.status(201).send({ repository: toGitRepositoryDto(outcome.repository) });
+          if (outcome.status === 'under_way') {
+            // Still at it: everybody on the project is told once the worker lets go of it.
+            request.server.gitOperationWatcher.watchConnect(projectId);
+            return sendConnectUnfinishedResponse(reply);
+          }
+          return sendGitWorkerUnavailableResponse(reply);
         }
         throw error;
       }

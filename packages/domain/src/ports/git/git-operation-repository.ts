@@ -211,6 +211,17 @@ export interface GitOperationRepository {
   ): Promise<Result<T, GitOperationInProgressError>>;
 
   /**
+   * Tells whether a git worker is running a synchronous {@link withGuard} action for the project right
+   * now. Such an action leaves no operation row behind, so this is the only way for a caller whose
+   * request to the worker went unanswered (a connect, say) to learn that the worker is still at it.
+   *
+   * @param projectId - The project to look at.
+   * @returns True while a worker holds the project's guard; false when nobody does or only the API does.
+   * @throws {Error} When the guard cannot be read.
+   */
+  isGuardedByWorker(projectId: ProjectId): Promise<boolean>;
+
+  /**
    * Finds the project's current active operation — the one in `QUEUED`, `RUNNING`, or
    * `AWAITING_CONFLICT` state, if any (at most one can exist per project). Used by the write-lock
    * check on file-tree mutations and new collaboration/edit sessions to detect whether a

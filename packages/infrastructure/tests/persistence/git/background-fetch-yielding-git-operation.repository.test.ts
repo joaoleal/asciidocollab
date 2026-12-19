@@ -71,6 +71,11 @@ class SingleSlotRepository implements WithdrawableFetchRepository {
     return { success: true, value: await action() };
   }
 
+  /** Never asked here: the yielding wrapper only forwards it. */
+  async isGuardedByWorker(): Promise<boolean> {
+    return false;
+  }
+
   async findActiveOperation(): Promise<GitOperation | null> {
     this.reads += 1;
     if (this.fetchInsertInFlight) {

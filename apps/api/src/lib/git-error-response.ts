@@ -320,3 +320,21 @@ export function sendGitWorkerUnavailableResponse(reply: FastifyReply) {
     error: { code: 'git_worker_unavailable', message: 'The git service is temporarily unavailable' },
   });
 }
+
+/**
+ * Sends the `409` answer for a connect whose answer from the worker was lost while the worker is still
+ * connecting the project. Nothing failed: the worker finishes on its own, and the project's clients are
+ * told when it has, so the user is asked to wait rather than to try again (which would be refused as
+ * already connected, or as busy).
+ *
+ * @param reply - Fastify reply the answer is sent on.
+ * @returns The sent reply.
+ */
+export function sendConnectUnfinishedResponse(reply: FastifyReply) {
+  return reply.status(409).send({
+    error: {
+      code: 'connect_unfinished',
+      message: 'The repository is still being connected; this page shows it once that is done',
+    },
+  });
+}

@@ -274,6 +274,11 @@ export function describeConnectFailure(caught: unknown, remoteUrl = ''): string 
     case 'git_worker_unavailable': {
       return WORKER_UNAVAILABLE_MESSAGE;
     }
+    case 'connect_unfinished': {
+      // The server lost the worker's answer but the worker is still connecting; connecting again
+      // would only be refused. The settings section re-reads the connection when it is announced.
+      return 'The repository is still being connected. This page shows it as soon as that is done; there is no need to connect again.';
+    }
     default: {
       return "Couldn't connect the repository.";
     }

@@ -40,6 +40,15 @@ export interface GitOperationWatcher {
    * @returns Resolves once the project's active operation, if any, is watched; never rejects.
    */
   watchActive(projectId: ProjectId): Promise<void>;
+  /**
+   * Watches a connect whose answer from the worker was lost while the worker still holds the project,
+   * and tells every client of the project that its repository changed once the worker lets go. A
+   * connect leaves no operation row to watch; the worker's hold on the project is all there is, and
+   * it ends by itself when the worker finishes or its lease lapses.
+   *
+   * @param projectId - The project being connected.
+   */
+  watchConnect(projectId: ProjectId): void;
 }
 
 declare module 'fastify' {
@@ -51,6 +60,11 @@ declare module 'fastify' {
 /** Whether an operation is still going to change files without anyone asking for it again. */
 function isUnderWay(operation: GitOperation): boolean {
   return operation.state === 'QUEUED' || operation.state === 'RUNNING';
+}
+
+/** Slot in the timer map for a watched connect; never an operation id, which is a bare UUID. */
+function connectKey(projectId: ProjectId): string {
+  return `connect:${projectId.value}`;
 }
 
 async function plugin(app: FastifyInstance): Promise<void> {
@@ -80,6 +94,26 @@ async function plugin(app: FastifyInstance): Promise<void> {
     }
   }
 
+  function scheduleConnect(projectId: ProjectId, startedAt: number): void {
+    if (closed) return;
+    const delay = Date.now() - startedAt < WATCH_SLOW_AFTER_MS ? WATCH_INTERVAL_MS : WATCH_SLOW_INTERVAL_MS;
+    timers.set(connectKey(projectId), setTimeout(() => void checkConnect(projectId, startedAt), delay).unref());
+  }
+
+  async function checkConnect(projectId: ProjectId, startedAt: number): Promise<void> {
+    try {
+      if (await app.repos.gitOperation.isGuardedByWorker(projectId)) {
+        scheduleConnect(projectId, startedAt);
+        return;
+      }
+      timers.delete(connectKey(projectId));
+      app.fileTreeEventBus.emit(projectId.value, { type: 'git-state-changed' });
+    } catch (error) {
+      app.log.warn({ err: error, projectId: projectId.value }, 'could not read whether a git worker still connects a project; trying again');
+      scheduleConnect(projectId, startedAt);
+    }
+  }
+
   const watcher: GitOperationWatcher = {
     watch(operation) {
       if (timers.has(operation.id.value) || !TREE_CHANGING_KINDS.has(operation.kind) || !isUnderWay(operation)) return;
@@ -93,6 +127,11 @@ async function plugin(app: FastifyInstance): Promise<void> {
       } catch (error) {
         app.log.warn({ err: error, projectId: projectId.value }, 'could not look for a running git operation');
       }
+    },
+
+    watchConnect(projectId) {
+      if (timers.has(connectKey(projectId))) return;
+      scheduleConnect(projectId, Date.now());
     },
   };
   app.decorate('gitOperationWatcher', watcher);
