@@ -43,7 +43,8 @@ builds on.
   light and dark from the design tokens (`apps/web/tests/lib/theme-tokens.ts`) (research R1, FR-017, SC-006).
 - [ ] T003 [P] Give the selected option of every `SegmentedControl` kind (`tabs`, `toggle`, `radio`) in
   `apps/web/src/components/ui/segmented-control.tsx` today's fill plus an underline, app-wide, measuring at least 3:1 in
-  light and dark; for `kind="tabs"` add per-option `id` and `aria-controls` and `ref` passthrough (the enclosing
+  light and dark; for `kind="tabs"` add opt-in per-option `id` and `aria-controls` (emitted only when panel ids are given, so existing
+  tab switchers render the same attributes as today) and `ref` passthrough (the enclosing
   `Toolbar` owns `tabIndex`). It gains no key handling, so switchers outside the ribbon keep today's keyboard behaviour
   (research R1, FR-016, FR-017, SC-006).
 - [ ] T004 [P] Extend `apps/web/src/components/ui/dropdown-menu.tsx` with checkable and single-choice items (from the
@@ -99,12 +100,13 @@ height is constant, and each action is in the row or in More tools.
   holding the tools `Toolbar` in the fixed two-row layout, the Heading and Admonition menus, tooltips "name · shortcut ·
   markup" rendered as text, Bold/Italic/Monospace shortcuts resolved through `useKeyBindings('editor')` (a markup or reason containing `<b>x</b>` shows literally), a runner that returns focus to the
   editor after every command, pressed states and the checked heading level from `useRibbonEditorState`, an `inert`,
-  `aria-hidden` measuring row feeding `fitRibbon`, `useElementWidth` for the available width, and open menus closing when
+  `aria-hidden` measuring row rendered outside the "Editor toolbar" region feeding `fitRibbon`, `useElementWidth` for the available width, and open menus closing when
   the width changes. Until T026, today's settings gear and surface sit at the end of the tab row (research R1, R3, R5,
   contracts/ribbon-ui.md, FR-001–FR-009, FR-015, security constraints 5–6). Depends on T001–T004, T009–T012.
 - [ ] T014 [US1] Mount the ribbon in `apps/web/src/components/editor/editor-chrome.tsx` in place of `EditorToolbar`, migrate
   the remaining assertions of `apps/web/tests/components/editor/editor-toolbar.test.tsx` to the ribbon tests, then delete
-  `editor-toolbar.tsx` and its test. Verified in the browser by the ribbon e2e spec (plan § Source Code): the width sweep
+  `editor-toolbar.tsx` and its test. Verified in the browser by the ribbon e2e spec (plan § Source Code), every test of which stubs the preferences GET
+  (setting `toolbarRows` to the value it needs) and PUT: the width sweep
   240–1440 px on Write and Insert in the two-row layout (no clipped or wrapped control, constant height of at most 116
   px, no tool in More at 520 px, every action reachable within SC-002's activation count, tab row shortening, a menu
   closing on resize) and, in a real browser, a heading level replaced and removed, the checked level, Bold pressed and
@@ -194,7 +196,8 @@ see Go to Symbol, Refactor and the gear.
   `apps/web/tests/components/editor/editor-settings-control.test.tsx` unchanged (research R10, FR-001, FR-013).
 - [ ] T024 [US4] Add the Settings tab to the ribbon, set apart from the writing tabs: the horizontal settings panel plus a
   "Toolbar rows" radio (1 row / 2 rows), settings controls ranked and fitted like the other rows; thread `toolbarRows`
-  from `apps/web/src/components/editor/asciidoc-editor.tsx` through `editor-chrome.tsx` and drive the fixed one-row
+  from `apps/web/src/components/editor/asciidoc-editor.tsx` through `editor-chrome.tsx` as optional props defaulting to 2
+  (the theme editor stays unchanged) and drive the fixed one-row
   layout of at most 82 px from it; verified in the browser by the ribbon e2e spec: the one-row
   layout, the switch and the Settings tab in the width sweep of both layouts, stubbing the preferences GET **and** PUT
   with `page.route` in every such test so the shared account is never written (research R5, R10, R11, FR-005, FR-006,
@@ -238,7 +241,7 @@ contrast are built and checked in T002 and T003).
   (non-functional).
 - [ ] T031 Walk through `specs/049-editor-ribbon/quickstart.md` on the dev stack in a real browser and record the result
   (non-functional).
-- [ ] T032 End-of-feature verification: `pnpm gate` with e2e (security scan included) plus `RUN_DOCKER=1`, then the
+- [ ] T032 End-of-feature verification: `RUN_WASM=1 RUN_DOCKER=1 pnpm gate` with e2e (security scan included), then the
   `/code-review` loop until it returns no findings (Constitution §End-of-Feature Verification; non-functional).
 
 ---

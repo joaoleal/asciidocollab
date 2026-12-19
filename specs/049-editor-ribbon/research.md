@@ -20,7 +20,8 @@ The tab row is a `Toolbar` holding the tabs and the Go to Symbol and Refactor bu
 
 The kit changes FR-016 to FR-018 need, each with tests under `tests/components/ui/`:
 
-- `SegmentedControl`: the same underline on the selected option of every kind, app-wide; for `kind="tabs"` also per-option
+- `SegmentedControl`: the same underline on the selected option of every kind, app-wide; for `kind="tabs"`, only when the caller passes panel ids (opt-in, so the three existing tab switchers render the same
+  attributes as today), per-option
   `id` and `aria-controls` so the tabpanel can be labelled by its tab, and `ref` passthrough (the `Toolbar` container
   sets `tabIndex`). It gains no key handling: arrow roving comes from an enclosing `Toolbar`, Enter/Space are native
   button activation, and switchers outside the ribbon keep today's keyboard behaviour.
@@ -146,8 +147,9 @@ Table and Settings, so FR-006 holds on all of them: table actions and settings c
 like the writing tools. An overflowed table action appears in More tools with its unavailable reason; overflowed
 settings appear as menu entries (toggles as checkable entries, Theme and Toolbar rows as single-choice lists, font size
 as Decrease and Increase entries). The Font size stepper keeps the highest keep-rank. Widths come from a measuring row rendered once
-per tab, which is `inert` and `aria-hidden`, renders no tooltips and is outside the accessibility tree, so it neither
-duplicates accessible names nor adds Tab stops. `available` comes from the existing `useElementWidth`. Open menus close
+per tab, which is `inert` and `aria-hidden`, renders no tooltips, is outside the accessibility tree, and is rendered
+outside the "Editor toolbar" region (a sibling taken out of the layout flow), so it neither duplicates accessible names,
+adds Tab stops, nor counts as overflow in the region (`print-preview.spec.ts`'s `misfits` check stays as it is). `available` comes from the existing `useElementWidth`. Open menus close
 when the available width changes (spec edge case). The ribbon height is fixed per layout (FR-005), so fitting only ever
 changes widths.
 
@@ -234,7 +236,8 @@ adds the "Toolbar rows" `SegmentedControl kind="radio"`, which appears only ther
 `EditorSettingsSurface` leave the AsciiDoc path. Read-only users get a gear `IconButton` named "Editor settings" that
 shows the Settings row in a region of the same name below the tab row; the toolbar grows while it is open, as today's
 panel does (spec assumption). `toolbarRows` is threaded from `useEditorPreferences` in `asciidoc-editor.tsx` through
-`EditorChrome` like the other preferences.
+`EditorChrome` like the other preferences, as optional `toolbarRows?`/`setToolbarRows?` props (like `blameEnabled?`),
+read only on the AsciiDoc path and defaulting to 2, so the theme editor, `EditorChrome`'s other host, stays unchanged.
 
 **Why**: one set of controls, so the two settings surfaces cannot drift (the risk `editor-settings-control.tsx:12-13`
 warns about).
@@ -248,8 +251,10 @@ switch, the Tab-stop count (SC-004), and the activation counts of SC-002.
 
 **Shared-account safety**: every spec signs in as one shared account, and `toolbarRows` decides which tools sit in the
 row, so flipping it would break any concurrently running spec that clicks a tool. The spec therefore **never writes
-`toolbarRows` to the account**: the one-row layout is exercised by stubbing `GET /auth/me/editor-preferences` with
-`page.route`, and **every test that stubs the GET also stubs the PUT**, because the hook saves a full snapshot on any
+`toolbarRows` to the account and never depends on its stored value**: every ribbon test stubs
+`GET /auth/me/editor-preferences` with `page.route` (`route.fetch()`, then `toolbarRows` set to the 1 or 2 the test
+needs), satisfying `e2e/AGENTS.md` rule 1 (a test that depends on a value seeds it), and **every test that stubs the GET
+also stubs the PUT**, because the hook saves a full snapshot on any
 setting change and an unstubbed PUT would carry `toolbarRows: 1` to the shared account; the switch is checked by
 asserting that stubbed PUT's body. Persistence itself is proved
 by the API route tests (`app.inject`) and the Prisma repository integration test. The spec is therefore not a

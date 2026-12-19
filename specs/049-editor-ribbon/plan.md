@@ -67,7 +67,7 @@ new e2e spec, 5 e2e files updated.
 | **X. No Source Egress** | Not engaged: no document content leaves the client. |
 | **XI. Reference-Build Parity** | Not engaged: no rendering path changes. |
 | **XII. Deterministic Output** | Not engaged. |
-| **XIII. Non-Blocking Responsiveness** | Satisfied by design: per-update work is one syntax-tree lookup at the cursor, with equality-gated re-renders (R4); fitting is resize-driven (R5). |
+| **XIII. Non-Blocking Responsiveness** | Satisfied by design: per-update work is one tree lookup at the cursor plus one parse of the cursor line (nested spans re-parse only the found span), with equality-gated re-renders (R4); fitting is resize-driven (R5). |
 | **XIV. Sandbox-Safe Dependencies** | Not engaged: no dependency added. |
 | **XV. Fidelity Verified Before Done** | Not engaged: no rendering change. |
 
