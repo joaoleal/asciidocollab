@@ -292,6 +292,28 @@ describe('renewing the access token of a guided connection', () => {
       await patient.close();
     });
 
+    it('goes on storing past the lapse of its claim while the database cannot even be reached to hold it', async () => {
+      await connect(-MINUTE_MS);
+      const real = new PrismaGitCredentialRenewals(container.client, encryption);
+      const renewals = renewalsFailingToStore(real, STORE_ATTEMPTS_BEFORE_ANSWERING + 4);
+      // The claim was taken long enough ago that it lapses while the database is out of reach…
+      renewals.claim = async (...claimed: Parameters<PrismaGitCredentialRenewals['claim']>) => {
+        const claim = await real.claim(...claimed);
+        return claim === null ? null : { ...claim, claimedAt: new Date(claim.claimedAt.getTime() - 55_000) };
+      };
+      // …so it cannot be held either. Nobody else can claim meanwhile, for the same reason.
+      renewals.holdClaim = async () => {
+        throw new Error('the database is out of order');
+      };
+      const patient = await serve(endpointUrl, undefined, { renewals, storeRetry: { intervalMs: 10, giveUpAfterMs: 5000 } });
+
+      expect(await renew(patient)).toEqual({ outcome: 'unavailable' });
+
+      await eventually(async () => (await storedToken()) === 'access-token-1');
+      expect(logged.join('\n')).not.toContain('were lost');
+      await patient.close();
+    });
+
     it('never says the tokens were stored after another renewal took over its lapsed claim', async () => {
       await connect(-MINUTE_MS);
       const real = new PrismaGitCredentialRenewals(container.client, encryption);

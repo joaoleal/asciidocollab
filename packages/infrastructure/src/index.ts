@@ -34,7 +34,6 @@ export { PrismaGitCredentialStore, type DecryptedGitCredential } from './persist
 export {
   PrismaGitCredentialRenewals,
   GIT_TOKEN_RENEWAL_MARGIN_MS,
-  ABANDONED_CLAIM_AFTER_MS as GIT_RENEWAL_CLAIM_LAPSE_MS,
   gitTokenState,
   type GitCredentialRenewalClaim,
   type GitTokenLifetime,
