@@ -72,6 +72,28 @@ function walk(directory, skip = new Set()) {
 }
 
 /**
+ * Lists the files under a directory that git would keep: tracked, or untracked but not ignored.
+ *
+ * Going through git keeps local litter that `.gitignore` covers (`.DS_Store`, editor swap files) out of
+ * the generated set, so it can neither fail a local run nor be recorded and then fail CI. Outside a git
+ * checkout (the test fixtures), it falls back to walking the directory.
+ *
+ * @param directory - Repository-relative directory.
+ * @returns Paths relative to `directory`, with `/` separators.
+ */
+function listFiles(directory) {
+  if (!existsSync(path.join(ROOT, '.git'))) return walk(path.join(ROOT, directory));
+  const output = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z', '--', directory], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+  return output
+    .split('\0')
+    .filter((file) => file && existsSync(path.join(ROOT, file)) && lstatSync(path.join(ROOT, file)).isFile())
+    .map((file) => file.slice(directory.length + 1));
+}
+
+/**
  * Hashes every file in the generated set.
  *
  * @returns Repository-relative path → SHA-256 hex digest, sorted by path.
@@ -79,7 +101,7 @@ function walk(directory, skip = new Set()) {
 function generatedFiles() {
   const hashes = new Map();
   for (const { directory, includes } of GENERATED) {
-    for (const relative of walk(path.join(ROOT, directory))) {
+    for (const relative of listFiles(directory)) {
       if (!includes(relative)) continue;
       const file = `${directory}/${relative}`;
       hashes.set(file, createHash('sha256').update(readFileSync(path.join(ROOT, file))).digest('hex'));
@@ -166,7 +188,7 @@ function checkLock(errors) {
   const actual = generatedFiles();
   const hint =
     'Generated files are rewritten on every upgrade, so edits there are lost: customize through ' +
-    '.specify/templates/overrides/ or .agents/skills/, then run scripts/ai/sync.sh.';
+    '.specify/templates/overrides/ or .agents/skills/, then run scripts/ai/sync.sh --force to regenerate.';
   let failed = false;
   for (const [file, hash] of actual) {
     if (!recorded.has(file)) {
@@ -297,16 +319,52 @@ function checkSkills(errors) {
   }
 }
 
+/**
+ * Strips surrounding whitespace and one pair of YAML quotes.
+ *
+ * @param value - A scalar as written in YAML.
+ * @returns The bare value.
+ */
+function unquote(value) {
+  return value.trim().replace(/^["']|["']$/g, '');
+}
+
+/**
+ * Reads the `context_files` list, written inline (`[a, b]`) or as a block of `- a` lines.
+ *
+ * @param config - The agent-context config's text.
+ * @returns The listed file names; empty when the key is absent or the list is empty.
+ */
+function contextFiles(config) {
+  const lines = config.split('\n');
+  const start = lines.findIndex((line) => /^context_files:/.test(line));
+  if (start === -1) return [];
+  const inline = lines[start].slice('context_files:'.length).replace(/#.*$/, '').trim();
+  if (inline.startsWith('[')) {
+    return inline.slice(1, inline.lastIndexOf(']')).split(',').map(unquote).filter(Boolean);
+  }
+  const entries = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s*(#|$)/.test(line)) continue;
+    const match = /^\s*-\s*(.*)$/.exec(line);
+    if (!match) break;
+    entries.push(unquote(match[1].replace(/#.*$/, '')));
+  }
+  return entries;
+}
+
 /** Checks that agent context goes to `AGENTS.md` and that no `CLAUDE.md` exists. */
 function checkContextFile(errors) {
-  const config = read('.specify/extensions/agent-context/agent-context-config.yml');
+  const file = '.specify/extensions/agent-context/agent-context-config.yml';
+  const config = read(file);
   if (config !== undefined) {
-    const value = /^context_file:\s*(.*)$/m.exec(config)?.[1]?.trim().replace(/^["']|["']$/g, '');
+    const value = unquote(/^context_file:\s*(.*)$/m.exec(config)?.[1] ?? '');
     if (value !== 'AGENTS.md') {
-      errors.push(
-        `.specify/extensions/agent-context/agent-context-config.yml sets context_file to "${value ?? ''}". ` +
-          'It must be AGENTS.md, or Spec Kit writes a CLAUDE.md.',
-      );
+      errors.push(`${file} sets context_file to "${value}". It must be AGENTS.md, or Spec Kit writes a CLAUDE.md.`);
+    }
+    // A non-empty `context_files` takes precedence over `context_file`, so it must not name anything else.
+    for (const entry of contextFiles(config).filter((name) => name !== 'AGENTS.md')) {
+      errors.push(`${file} lists "${entry}" in context_files. Agent context goes in AGENTS.md only.`);
     }
   }
   for (const file of claudeFiles()) {

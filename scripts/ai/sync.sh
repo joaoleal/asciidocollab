@@ -5,7 +5,7 @@
 # .agents/skills into .claude/skills, then records and checks the result (scripts/ci/ai-tooling.mjs).
 #
 # Usage: scripts/ai/sync.sh [--force] [--skills]
-#   --force   reinstall everything even when the pinned versions are already installed
+#   --force   regenerate everything from the pins, replacing any hand edit to a generated file
 #   --skills  also restore .agents/skills from skills-lock.json (network; fails if upstream changed)
 #
 # Only what changed is reinstalled, because a reinstall rewrites timestamps and reorders hooks. Never
@@ -40,11 +40,17 @@ export COLUMNS=160
 specify() { uvx --quiet --from "git+https://github.com/github/spec-kit.git@${SPECIFY_COMMIT}" specify "$@"; }
 json_field() { node -e 'const [file, ...path] = process.argv.slice(1); let value = JSON.parse(require("fs").readFileSync(file, "utf8")); for (const key of path) value = value?.[key]; process.stdout.write(String(value ?? ""));' "$@"; }
 
+# Set when this run regenerated files from the pins; only then may it record them as generated.
+REGENERATED=0
+
 installed_speckit="$(json_field .specify/integration.json version)"
 if [[ $FORCE == 1 || $installed_speckit != "$SPECIFY_VERSION" ]]; then
   step "Spec Kit ${installed_speckit:-none} → ${SPECIFY_VERSION}: integrations and bundled extensions"
-  specify integration upgrade opencode </dev/null
-  specify integration upgrade claude </dev/null
+  REGENERATED=1
+  # --force: everything these write is generated (customizations live in templates/overrides), so a
+  # file that differs is a hand edit to replace, not a customization to keep.
+  specify integration upgrade opencode --force </dev/null
+  specify integration upgrade claude --force </dev/null
   # Bundled extensions ship inside the CLI, so this installs the versions that belong to the pin.
   # `--force` here replaces the extension's files but keeps its *-config.yml.
   for extension in git github agent-context; do
@@ -57,6 +63,7 @@ fi
 installed_guard="$(json_field .specify/extensions/.registry extensions architecture-guard version)"
 if [[ $FORCE == 1 || $installed_guard != "$ARCHITECTURE_GUARD_VERSION" ]]; then
   step "Architecture Guard ${installed_guard:-none} → ${ARCHITECTURE_GUARD_VERSION}"
+  REGENERATED=1
   # Not in the configured catalog, so `extension update` cannot reach it. The CLI asks to confirm a
   # source outside the catalog; the commit pinned in versions.env is that confirmation. Fed by process
   # substitution, not a pipe: under pipefail, `yes` dying of SIGPIPE would fail the whole step.
@@ -102,7 +109,10 @@ for link in .claude/skills/*; do
   if [[ -L $link && ! -e $link ]]; then rm "$link"; fi
 done
 
-step "Recording the generated files"
-node scripts/ci/ai-tooling.mjs --write-lock
-node scripts/ci/ai-tooling.mjs
+# Recording is only honest after a regeneration: otherwise it would accept a hand edit as generated.
+if [[ $REGENERATED == 1 ]]; then
+  step "Recording the generated files"
+  node scripts/ci/ai-tooling.mjs --write-lock
+fi
+node scripts/ci/ai-tooling.mjs || die "Check failed. A hand edit to a generated file: move it to its authored place (AGENTS.md → AI tooling), then run scripts/ai/sync.sh --force to regenerate."
 git status --short -- .claude .agents .opencode .specify scripts/ai AGENTS.md

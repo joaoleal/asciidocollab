@@ -115,6 +115,31 @@ describe('the AI tooling check', () => {
     expect(runCheck(root)).toMatchObject({ code: 0 });
   });
 
+  it('allows context_files that name only AGENTS.md', () => {
+    put(root, '.specify/extensions/agent-context/agent-context-config.yml', 'context_file: AGENTS.md\ncontext_files: [AGENTS.md]\n');
+    expect(runCheck(root)).toMatchObject({ code: 0 });
+  });
+
+  it('ignores a file git ignores inside a generated folder', () => {
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    put(root, '.gitignore', '*.swp\n');
+    put(root, '.specify/templates/.tasks-template.md.swp', 'editor litter\n');
+    expect(runCheck(root)).toMatchObject({ code: 0 });
+  });
+
+  it('counts an untracked file git does not ignore inside a generated folder', () => {
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    put(root, '.specify/templates/extra.md', '# extra\n');
+    const { code, output } = runCheck(root);
+    expect(code).toBe(1);
+    expect(output).toMatch(/extra\.md is in the generated set but was not written/);
+  });
+
+  it('points a hand edit to a regeneration with --force', () => {
+    appendFileSync(path.join(root, '.claude/skills/speckit-plan/SKILL.md'), 'edited\n');
+    expect(runCheck(root).output).toMatch(/run scripts\/ai\/sync\.sh --force to regenerate/);
+  });
+
   it.each<[string, () => void, RegExp]>([
     [
       'a hand edit to a generated skill',
@@ -185,6 +210,26 @@ describe('the AI tooling check', () => {
       'agent context written anywhere but AGENTS.md',
       () => put(root, '.specify/extensions/agent-context/agent-context-config.yml', 'context_file: ""\n'),
       /context_file to ""/,
+    ],
+    [
+      'a CLAUDE.md listed inline in context_files',
+      () =>
+        put(
+          root,
+          '.specify/extensions/agent-context/agent-context-config.yml',
+          'context_file: AGENTS.md\ncontext_files: [AGENTS.md, "CLAUDE.md"]\n',
+        ),
+      /lists "CLAUDE\.md" in context_files/,
+    ],
+    [
+      'a CLAUDE.md listed as a block in context_files',
+      () =>
+        put(
+          root,
+          '.specify/extensions/agent-context/agent-context-config.yml',
+          'context_file: AGENTS.md\ncontext_files:\n  - AGENTS.md\n  - CLAUDE.md\n',
+        ),
+      /lists "CLAUDE\.md" in context_files/,
     ],
     [
       'a CLAUDE.md',
