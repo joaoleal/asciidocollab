@@ -15,7 +15,8 @@ The schema keeps `additionalProperties: false` and `required: ["fontSize", "them
 |---|---|
 | `toolbarRows: 1` with valid required fields | 204; the next GET returns `toolbarRows: 1` |
 | `toolbarRows` omitted | 204; the stored value is kept (default 2) |
-| `toolbarRows: 3`, `0`, `"2"` or `1.5` | 400, as for any schema violation; nothing is stored |
+| `toolbarRows: 3`, `0`, `1.5` or `"two"` | 400, as for any schema violation; nothing is stored |
+| `toolbarRows: "2"` | 204; Fastify's default AJV `coerceTypes` turns the numeric string into the integer `2`, as for every other field on this route, so the number `2` is stored |
 | unauthenticated | 401, unchanged |
 
 Rate limiting: none, deliberately, as the security constitution allows for cheap authenticated routes when the reason

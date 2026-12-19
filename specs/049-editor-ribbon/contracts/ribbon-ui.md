@@ -19,7 +19,12 @@ What tests and screen readers rely on. Names are the accessible names.
   activation away (SC-002).
 - Settings: "Decrease font size", "Increase font size", "Font size", "Theme", "Soft Wrap", "Text preview", "Blame" (kept
   names), plus a radio group "Toolbar rows" with "1 row" and "2 rows".
-- Read-only: no Write, Insert or Table tab; a button named "Editor settings" toggles the Settings row (the same name as
-  today's gear, so existing selectors keep working for read-only views).
-- Keyboard: Tab enters the tab row, Tab again enters the tools row, Tab again leaves; arrows, Home and End move inside a
-  row.
+- Read-only: no Write, Insert or Table tab; the tab row holds Go to Symbol, Refactor and a button named "Editor
+  settings" (`aria-expanded`, `aria-controls`) that shows and hides a region named "Editor settings" holding the Settings
+  row (the gear keeps today's name, so existing selectors keep working for read-only views).
+- Keyboard: Tab enters the tab row, Tab again enters the tools row, Tab again leaves; ArrowLeft/ArrowRight, Home and End
+  move inside a row and always rove, including from the Font size field, where ArrowUp/ArrowDown change the value.
+- Every ribbon command returns focus to the editor after it runs, as today's buttons do.
+- Overflow on every tab: the Table and Settings rows fit like the others; an overflowed table action appears in More
+  tools with its reason; overflowed settings appear as menu entries (toggles as checkable entries, Theme as a
+  single-choice list, font size as Decrease and Increase entries, Toolbar rows as a single-choice pair).

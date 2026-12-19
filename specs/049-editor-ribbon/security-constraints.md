@@ -2,8 +2,9 @@
 
 1. `toolbarRows` is validated at both layers: the `PUT /auth/me/editor-preferences` body schema declares
    `{ "type": "integer", "enum": [...TOOLBAR_ROWS_VALUES] }` with `additionalProperties: false` kept, and the
-   `EditorPreferences` constructor throws `ValidationError` for any other value. A route test covers `3`, `0`, `"2"`
-   and `1.5` → 400, nothing stored.
+   `EditorPreferences` constructor throws `ValidationError` for any other value. A route test covers `3`, `0`, `1.5`
+   and `"two"` → 400 with nothing stored, and `"2"` → accepted and stored as the number `2` (Fastify's default AJV
+   type coercion, unchanged for this route).
 2. The route reads and writes only the authenticated caller's record (user ID from the session, never from the body or
    URL). No user or project identifier is added to the request.
 3. The route's contract records the deliberate "no rate limit" decision and its reason (authenticated, single own-row

@@ -33,7 +33,7 @@ An author writing AsciiDoc picks a formatting or insert action from a toolbar or
 **Acceptance Scenarios**:
 
 1. **Given** an AsciiDoc file open for editing, **When** the author chooses Insert → Admonition → TIP, **Then** a TIP admonition block is inserted at the cursor exactly as today's TIP button inserts it.
-2. **Given** an editor panel 520 px wide, **When** the toolbar is shown, **Then** it occupies at most 116 px of height in the two-row layout and every Write and Insert action is visible in the row without opening a menu.
+2. **Given** an editor panel 520 px wide, **When** the toolbar is shown, **Then** it occupies at most 116 px of height in the two-row layout and no Write or Insert tool has moved into More tools.
 3. **Given** an editor panel 240 px wide, **When** the author opens the More menu, **Then** every tool not shown in the row is listed there with its name and markup, and choosing one performs the action.
 4. **Given** the author widens the panel, **When** space allows, **Then** tools return from the More menu and names reappear.
 5. **Given** any tool, **When** the author hovers or focuses it, **Then** a tooltip shows its name, its shortcut if it has one, and the markup it writes.
@@ -138,8 +138,8 @@ Keyboard users reach the toolbar with few Tab presses: each toolbar row is one T
 - **FR-011**: The separate table toolbar strip MUST be removed, so the editor text does not move when the cursor enters or leaves a table.
 - **FR-012**: An unavailable action MUST stay focusable and state why it is unavailable, in its tooltip and to assistive technology.
 - **FR-013**: The ribbon MUST offer a Settings tab, placed apart from the writing tabs, holding font size, editor theme, soft wrap, text preview, blame and the row layout (FR-005); the existing settings MUST keep their current persistence and effect. The separate gear settings panel for AsciiDoc files MUST be removed.
-- **FR-014**: Users who cannot edit the file MUST see no Write, Insert or Table tab; a gear button MUST open the Settings row for them.
-- **FR-015**: Every tool's tooltip MUST show its name, its keyboard shortcut if it has one, and the markup it writes; More-menu and submenu entries MUST show the markup too.
+- **FR-014**: Users who cannot edit the file MUST see no Write, Insert or Table tab; their tab row holds Go to Symbol, Refactor and an Editor settings gear, which shows and hides the Settings row below it.
+- **FR-015**: Every tool's tooltip MUST show its name, its keyboard shortcut if it has one, and the markup it writes (table actions, which rewrite the table rather than write markup, show their name and any unavailable reason); More-menu and submenu entries MUST show the markup too.
 - **FR-016**: Each toolbar row MUST be a single Tab stop with arrow-key, Home and End navigation inside it; tabs MUST be announced as tabs with the selected one identified; pressed and on-states MUST be announced.
 - **FR-017**: The selected tab and every pressed or on-state MUST be shown by more than colour, with an indicator of at least 3:1 contrast against its background in light and dark mode.
 - **FR-018**: The ribbon MUST use the application's existing UI controls and design tokens; where a control lacks a needed capability, that control MUST be extended rather than bypassed.
@@ -163,6 +163,8 @@ Keyboard users reach the toolbar with few Tab presses: each toolbar row is one T
 
 ## Assumptions
 
+- Bold, Italic and Monospace's keyboard shortcuts run the same commands as their tools, so they also toggle a style off inside styled text.
+- For read-only users the toolbar's height follows the gear: the Settings row appears below the tab row when opened, as today's settings panel does; FR-005's fixed height applies to people who can edit.
 - The editor opens on the Write tab each time; the last-used tab is not remembered between sessions.
 - Settings keep today's storage: font size, theme, soft wrap, text preview and blame continue to persist exactly as they do now; the row layout is stored the same way as the account-level ones.
 - The 240 px lower bound is the narrowest editor panel the layout allows in practice; nothing narrower is designed for.

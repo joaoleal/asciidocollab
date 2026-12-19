@@ -9,7 +9,8 @@ Run against the dev stack (`scripts/dev.sh`), signed in as an editor, with an As
 4. **Table**: move the cursor into a table. A Table tab appears, the text does not move; on the header row, Remove Row
    is unavailable and says why. Leave the table: the tab goes away.
 5. **Settings**: open Settings, switch to "1 row"; reload in another browser and sign in: still one row.
-6. **Read-only**: open as a viewer: only the gear and Settings; no Write/Insert/Table.
+6. **Read-only**: open as a viewer: the tab row holds Go to Symbol, Refactor and the Editor settings gear; the gear
+   shows the Settings row; no Write/Insert/Table.
 7. **Keyboard**: Tab into the toolbar; 3 Tab presses get past it; arrows move inside each row.
 8. **Theme file**: open a theme YAML file: the old settings control is unchanged.
 

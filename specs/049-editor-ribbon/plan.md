@@ -45,7 +45,7 @@ on typing.
 `SegmentedControl` tabs, `DropdownMenu` checkable items and secondary text); 3 new editor modules (heading toggle,
 inline format, insert commands moved), the format keymap re-pointed at the inline-format owner; 1 new state hook
 replacing `useTableContext`; the ribbon component family (6 files); 2 removed components (toolbar, table strip) with their
-tests migrated; 1 extracted settings-controls component; 1 preference field through 7 layers including `primitives`; 1
+tests migrated; a `layout` prop on the settings panel; 1 preference field through 7 layers including `primitives`; 1
 new e2e spec, 6 e2e files updated.
 
 ## Constitution Check
@@ -104,11 +104,11 @@ packages/db/prisma/
 └── migrations/0_init/migration.sql                 # column folded in (after asking)
 packages/primitives/src/toolbar-rows.ts             # NEW ToolbarRowsValue, TOOLBAR_ROWS_VALUES, isToolbarRowsValue
 packages/domain/src/
-├── constants/editor-preferences.ts                 # + DEFAULT_TOOLBAR_ROWS
-├── entities/editor-preferences.ts                  # + toolbarRows (last param, validated) + parseToolbarRows
+├── value-objects/editor/toolbar-rows.ts           # NEW ToolbarRows (parse, default), like PreviewStyle
+├── entities/editor-preferences.ts                  # + toolbarRows: ToolbarRows (last param, defaulted)
 └── use-cases/settings/save-editor-preferences.ts    # + toolbarRows merge
 packages/infrastructure/src/persistence/user/prisma-editor-preferences.repository.ts
-packages/shared/src/dtos/editor-preferences.dto.ts  # + toolbarRows?: 1 | 2
+packages/shared/src/dtos/editor-preferences.dto.ts  # + toolbarRows?: ToolbarRowsValue
 apps/api/src/routes/auth/me/editor-preferences.ts   # schema enum, body type, mapping, GET field
 
 apps/web/src/
@@ -130,19 +130,19 @@ apps/web/src/
 │   ├── editor-table-context-toolbar.tsx            # REMOVED
 │   ├── editor-chrome.tsx                           # mounts the ribbon; no table strip, no tableContext prop
 │   ├── editor-settings-control.tsx                 # keeps only the non-AsciiDoc control
-│   ├── editor-settings-panel.tsx                   # renders EditorSettingsControls (vertical)
-│   ├── editor-settings-controls.tsx                # NEW the one set of settings controls, vertical or horizontal
-│   └── asciidoc-editor.tsx                         # drops useTableContext and the tableContext prop
+│   ├── editor-settings-panel.tsx                   # + layout: vertical (today) | horizontal (ribbon)
+│   └── asciidoc-editor.tsx                         # drops useTableContext/tableContext; threads toolbarRows
 ├── lib/codemirror/
 │   ├── asciidoc-insert-commands.ts                 # NEW home of today's insert helpers (moved unchanged)
 │   ├── asciidoc-heading-toggle.ts                  # NEW headingLevelAt / setHeadingLevel
+│   ├── asciidoc-verbatim.ts                        # NEW exported verbatim-only predicate (list continuation reuses it)
 │   ├── asciidoc-inline-format.ts                   # NEW inlineFormatAt / toggleInlineFormat (one owner)
 │   └── asciidoc-format-keymap.ts                   # bold/italic/code commands call toggleInlineFormat
 ├── hooks/
 │   ├── use-ribbon-editor-state.ts                  # NEW useSyncExternalStore over one listener per view
 │   ├── use-table-context.ts                        # REMOVED (the ribbon is the only reader)
 │   └── use-editor-preferences.ts                   # + toolbarRows
-└── components/theme-editor/theme-editor.tsx        # follows the toolbar prop changes only
+└── components/theme-editor/theme-editor.tsx        # drops tableContext={null}; otherwise unchanged
 
 apps/web/e2e/
 ├── editor-ribbon.spec.ts                           # NEW width sweep, table shift, tab stops; row layout via stubbed GET/PUT

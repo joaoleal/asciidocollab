@@ -9,8 +9,9 @@ start with `packages/` or `docs/`.
 It handles ArrowLeft/ArrowRight/Home/End with **one keydown listener on the container** (event delegation), moving focus
 across every focusable item inside it in DOM order and keeping `tabIndex` 0 on the current item and -1 on the rest.
 Delegation matters because `Button` drops `onKeyDown` while `disabledReason` or `busy` is set (`button.tsx:167-175`), so
-per-item handlers would stop at an unavailable tool. Arrows are left alone while focus is in a text input such as the
-font size field, where they move the caret. Both ribbon rows use it.
+per-item handlers would stop at an unavailable tool. ArrowLeft/ArrowRight always rove, including from the Font size
+field (a short number field, where ArrowUp/ArrowDown change the value), so no control in a row can trap focus. Both
+ribbon rows use it.
 
 The tab row is a `Toolbar` holding the tabs and the Go to Symbol and Refactor buttons as one roving set. Tabs use
 **manual activation**: arrows move focus, Enter or Space selects (WAI-ARIA tabs pattern, manual variant).
@@ -20,6 +21,8 @@ The kit changes FR-016 to FR-018 need, each with tests under `tests/components/u
 - `SegmentedControl` (`kind="tabs"`): a non-colour selected indicator (underline), per-option `id` and `aria-controls`
   so the tabpanel can be labelled by its tab, and `ref`/`tabIndex` passthrough so the container can rove over it.
 - `Button`/`IconButton`: `pressed` gains a non-colour indicator (an underline bar), since today it is `bg-accent` only.
+  The indicator follows `aria-pressed` only, not `aria-expanded` (which shares the pressed colour today), so open menu
+  triggers elsewhere in the app do not gain an underline.
 - `DropdownMenu`: a checkable item (`DropdownMenuCheckboxItem`/radio item from the Radix primitive already wrapped) for
   the Heading menu's current level, and a secondary-text slot for the markup shown beside each entry.
 - `EditorToolbarButton`: a `pressed` passthrough.
@@ -75,8 +78,11 @@ document tree alone would miss most real text.
 
 **Decision**: `inlineFormatAt(state, format)` in `src/lib/codemirror/asciidoc-inline-format.ts`:
 
-1. Returns nothing when the cursor is in a verbatim block (`isInVerbatimBlock`, existing), so listings are never
-   toggled.
+1. Returns nothing when the cursor is in a verbatim block: listing, literal, passthrough, comment or STEM. Today's
+   `isInVerbatimBlock` in `asciidoc-list-continuation.ts` is module-private and also counts tables (where list
+   continuation must stop but inline styles do parse), so the verbatim-only check moves to an exported predicate in
+   `src/lib/codemirror/asciidoc-verbatim.ts`, and list continuation composes it with its table kinds, behaviour
+   unchanged. Table cells therefore toggle like any other text.
 2. Takes the main selection's line, strips a leading heading marker, block-title dot or list marker so only its inline
    text remains, and **parses that text alone with the same AsciiDoc Lezer parser**. A lone line parses as a
    first paragraph line, so the grammar's boundary-aware inline tokens apply to every line, with one owner for the
@@ -89,6 +95,8 @@ document tree alone would miss most real text.
 `ponytail:` a styled span that crosses a line break is not detected; pressing the style there wraps, as today.
 
 `toggleInlineFormat(view, format)` removes the markers when `inlineFormatAt` returns a span, otherwise wraps as today.
+The ribbon's tool runner returns focus to the editor after every command (heading, style, insert, table), as today's
+buttons do; the keyboard path keeps focus where it already is.
 It becomes **the single owner of inline wrapping**: `formatCommands['editor:bold' | 'editor:italic' | 'editor:code']` in
 `asciidoc-format-keymap.ts` call it, so Ctrl+B on bold text removes bold just as the ribbon does, and today's
 `wrapOrInsert` is replaced by it (wrapping keeps `wrapWith`'s existing behaviour). `asciidoc-format-keymap.ts` and its
@@ -96,6 +104,9 @@ test are in scope. The pressed state for all six styles comes from the same func
 
 **Rejected**: regex scanning around the cursor (re-implements the tokenizer's boundary rules and drifts from them);
 narrowing FR-009 to first lines (most bold text sits on continuation lines; SC-005 has no exceptions).
+
+Recorded in the spec's assumptions: because the shortcuts and the tools share one command, Ctrl+B, Ctrl+I and Ctrl+`
+also toggle off inside styled text.
 
 ## R4. One editor-state bridge, one composite ribbon state
 
@@ -116,7 +127,11 @@ XIII: per-update work is one tree lookup at the cursor plus a one-line parse).
 **Decision**: a pure function `fitRibbon(tools, available, widths, rows)` in `src/components/editor/ribbon/fit-ribbon.ts`
 returns, for each tool, `named | bare | more`. It applies the spec's order: drop names one whole name-rank at a time,
 then move tools to More by keep-rank, then restore names while they fit. The same function fits the tab row: below its
-width, tab labels shorten and Settings becomes its icon (spec edge case). Widths come from a measuring row rendered once
+width, tab labels shorten and Settings becomes its icon (spec edge case). **Every tab fits by the same rule**, including
+Table and Settings, so FR-006 holds on all of them: table actions and settings controls carry name- and keep-ranks
+like the writing tools. An overflowed table action appears in More tools with its unavailable reason; overflowed
+settings appear as menu entries (toggles as checkable entries, Theme and Toolbar rows as single-choice lists, font size
+as Decrease and Increase entries). The Font size stepper keeps the highest keep-rank. Widths come from a measuring row rendered once
 per tab, which is `inert` and `aria-hidden`, renders no tooltips and is outside the accessibility tree, so it neither
 duplicates accessible names nor adds Tab stops. `available` comes from the existing `useElementWidth`. Open menus close
 when the available width changes (spec edge case). The ribbon height is fixed per layout (FR-005), so fitting only ever
@@ -131,10 +146,13 @@ changes widths.
 ## R6. Tool definitions: one table, one owner
 
 **Decision**: `src/components/editor/ribbon/ribbon-tools.ts` holds every tool once: id, name (today's label), icon,
-shortcut binding id, markup shown in tooltips, name-rank, keep-rank, tab and group, and its command. The insert helpers
+shortcut binding id, markup shown in tooltips, name-rank, keep-rank, the tabs it appears on (Link is on Write and
+Insert, from one record) and group, and its command. Table actions carry ranks but no markup: they rewrite the table
+rather than write markup, so their tooltip is name plus any reason (FR-015 as amended). The insert helpers
 (`insertSnippet`, `insertSnippetAt`, `insertSourceBlock`, `insertCaption`, `insertLinePrefix`) move unchanged from
 `editor-toolbar.tsx` into `src/lib/codemirror/asciidoc-insert-commands.ts`; inline wrapping goes to
-`toggleInlineFormat` (R3) instead of a third copy. Heading 1–5 and the five admonitions become two menu tools whose
+`toggleInlineFormat` (R3) instead of a third copy. Because the tool table needs commands for all six styles, the
+heading and inline-format modules (R2, R3) are built in the foundational phase, before the tool table. Heading 1–5 and the five admonitions become two menu tools whose
 entries are the existing commands.
 
 **Tests move with the code**: every assertion in `tests/components/editor/editor-toolbar.test.tsx` (about 25 tests) and
@@ -170,10 +188,12 @@ that file's cursor (spec edge case), and a collaborator's edit that removes the 
 `TOOLBAR_ROWS_VALUES`, `isToolbarRowsValue`, exactly as `preview-style.ts` does for preview styles. Every layer derives
 from it:
 
-- domain: `DEFAULT_TOOLBAR_ROWS`, the entity's last, defaulted constructor parameter (throws `ValidationError` for a
-  value outside the set), the save use case's merge, and a `parseToolbarRows(value: number)` that infrastructure uses to
-  narrow the Prisma `Int` without a type assertion;
-- db: `toolbarRows Int @default(2)`; infrastructure: repository mapping through `parseToolbarRows`;
+- domain: a `ToolbarRows` value object in `value-objects/editor/toolbar-rows.ts` following `PreviewStyle` (`parse`
+  returning a `Result` with `ValidationError` outside the set, `default()` = 2, `.value`); the entity's last, defaulted
+  constructor parameter of that type; the save use case parses the input (a failure is its `ValidationError` result)
+  and merges as for the other fields. Infrastructure maps the Prisma `Int` through `ToolbarRows.parse` and falls back
+  to `default()` for an out-of-set row, so no type assertion is needed and a bad row never fails a read;
+- db: `toolbarRows Int @default(2)`; infrastructure: repository mapping through `ToolbarRows.parse` with the default fallback;
 - shared: `EditorPreferencesDto.toolbarRows?: ToolbarRowsValue`;
 - api: schema `{ type: 'integer', enum: [...TOOLBAR_ROWS_VALUES] }`, body type and mapping, GET field;
 - web hook: `EditorPrefs`, `DEFAULT_PREFS`, storage and GET-merge validation through `isToolbarRowsValue`, a synced
@@ -192,12 +212,15 @@ cannot merge until it is answered.
 
 ## R10. Settings tab: one controls component, two layouts
 
-**Decision**: the controls inside `EditorSettingsPanel` are extracted into one `EditorSettingsControls` component with a
-`layout` of `vertical` (today's panel) or `horizontal` (the ribbon's Settings row). The non-AsciiDoc
-`EditorSettingsControl` keeps rendering the vertical layout and is asserted unchanged (FR-001). The ribbon's Settings row
+**Decision**: `EditorSettingsPanel` gains a `layout` prop: `vertical` (today, the default) or `horizontal` (the
+ribbon's Settings row), so there is one set of controls and no near-duplicate component. The non-AsciiDoc
+`EditorSettingsControl` keeps rendering the vertical layout and is asserted unchanged (FR-001); its tests for
+`EditorSettingsButton`/`EditorSettingsSurface` stay with it, since that control still uses them. The ribbon's Settings row
 adds the "Toolbar rows" `SegmentedControl kind="radio"`, which appears only there. `EditorSettingsButton`/
 `EditorSettingsSurface` leave the AsciiDoc path. Read-only users get a gear `IconButton` named "Editor settings" that
-shows the Settings row (FR-014).
+shows the Settings row in a region of the same name below the tab row; the toolbar grows while it is open, as today's
+panel does (spec assumption). `toolbarRows` is threaded from `useEditorPreferences` in `asciidoc-editor.tsx` through
+`EditorChrome` like the other preferences.
 
 **Why**: one set of controls, so the two settings surfaces cannot drift (the risk `editor-settings-control.tsx:9-12`
 warns about).
@@ -212,12 +235,15 @@ switch, the Tab-stop count (SC-004), and the activation counts of SC-002.
 **Shared-account safety**: every spec signs in as one shared account, and `toolbarRows` decides which tools sit in the
 row, so flipping it would break any concurrently running spec that clicks a tool. The spec therefore **never writes
 `toolbarRows` to the account**: the one-row layout is exercised by stubbing `GET /auth/me/editor-preferences` with
-`page.route`, and the switch is checked by asserting the outgoing `PUT` body, also stubbed. Persistence itself is proved
+`page.route`, and **every test that stubs the GET also stubs the PUT**, because the hook saves a full snapshot on any
+setting change and an unstubbed PUT would carry `toolbarRows: 1` to the shared account; the switch is checked by
+asserting that stubbed PUT's body. Persistence itself is proved
 by the API route tests (`app.inject`) and the Prisma repository integration test. The spec is therefore not a
 `PREFERENCE_SPECS` member; `e2e/AGENTS.md` records that `toolbarRows` must never be written to the shared account.
 
-The specs that click the old controls (`editor-line-wrap`, `git-sync-demo`, `editor-insert-source`,
-`editor-refactoring`, `print-preview`) and `e2e/demo/git-sync.demo.ts` are updated to the ribbon. Contrast (SC-006) is
+The specs that click the old controls (`editor-line-wrap`, `git-sync-demo`, `editor-insert-source`, `print-preview`)
+and `e2e/demo/git-sync.demo.ts` are updated to the ribbon. `editor-refactoring` and `editor-refactoring-collab` find
+the Refactor button by name, which the ribbon keeps, so they stay as they are and must keep passing. Contrast (SC-006) is
 checked from the design tokens in a unit test using the existing `tests/lib/theme-tokens.ts` helper, as
 `tests/components/git/file-status-contrast.test.ts` does.
 
