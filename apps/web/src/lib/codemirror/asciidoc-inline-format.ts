@@ -168,10 +168,11 @@ export function toggleInlineFormatChange(state: EditorState, format: InlineForma
  * A command toggling `format`, for key bindings and the toolbar alike.
  *
  * @param format - Style toggled.
- * @returns The command; it always handles the key.
+ * @returns The command; it handles the key unless the editor is read-only, where it changes nothing.
  */
 export function toggleInlineFormat(format: InlineFormat): Command {
   return (view) => {
+    if (view.state.readOnly) return false;
     view.dispatch(toggleInlineFormatChange(view.state, format));
     return true;
   };

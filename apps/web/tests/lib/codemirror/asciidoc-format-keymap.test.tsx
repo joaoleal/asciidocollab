@@ -240,3 +240,16 @@ describe('autoWrapInputHandler', () => {
     }
   });
 });
+
+describe('style shortcuts in a read-only editor', () => {
+  it.each(['Mod-b', 'Mod-i', 'Mod-`'])('%s leaves the text alone and lets the key pass', (key) => {
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const view = new EditorView({
+      state: EditorState.create({ doc: 'some words', selection: { anchor: 0, head: 4 }, extensions: [asciidocLang, EditorState.readOnly.of(true)] }),
+      parent,
+    });
+    mounted.push(view);
+    expect(runCommand(view, bindingFor(key))).toMatchObject({ handled: false, doc: 'some words' });
+  });
+});
