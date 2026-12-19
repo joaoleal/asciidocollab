@@ -37,12 +37,12 @@ builds on.
   DOM order (including items with a `disabledReason`); ArrowLeft/ArrowRight rove from a number field too, leaving
   ArrowUp/ArrowDown to change its value, so no control traps focus; the container re-applies the Tab order when its
   contents change and when focus enters, so an item mounted later adds no Tab stop (research R1, contracts/ribbon-ui.md).
-- [ ] T002 [P] Give `Button`/`IconButton`'s `pressed` state a non-colour indicator tied to `aria-pressed` only (not
-  `aria-expanded`) in `apps/web/src/components/ui/button.tsx`, and add a `pressed` passthrough to
+- [ ] T002 [P] Give `Button`/`IconButton`'s `pressed` state today's fill plus an underline, tied to `aria-pressed` only
+  (not `aria-expanded`), app-wide, in `apps/web/src/components/ui/button.tsx`, and add a `pressed` passthrough to
   `apps/web/src/components/editor/editor-toolbar-button.tsx`; the indicator measures at least 3:1 against its background in
   light and dark from the design tokens (`apps/web/tests/lib/theme-tokens.ts`) (research R1, FR-017, SC-006).
-- [ ] T003 [P] Extend `SegmentedControl` `kind="tabs"` in `apps/web/src/components/ui/segmented-control.tsx` with an
-  underline on the selected tab, per-option `id` and `aria-controls`, and `ref` passthrough (the enclosing `Toolbar` owns
+- [ ] T003 [P] Extend `SegmentedControl` `kind="tabs"` in `apps/web/src/components/ui/segmented-control.tsx` with today's
+  fill plus an underline on the selected option, app-wide, per-option `id` and `aria-controls`, and `ref` passthrough (the enclosing `Toolbar` owns
   `tabIndex`); manual activation (arrows focus, Enter/Space select); the underline measures at least 3:1 in light and dark (research
   R1, FR-016, FR-017, SC-006).
 - [ ] T004 [P] Extend `apps/web/src/components/ui/dropdown-menu.tsx` with checkable and single-choice items (from the
@@ -230,11 +230,14 @@ contrast are built and checked in T002 and T003).
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T029 [P] Document the `Toolbar` primitive and the roving rule in `apps/web/src/components/AGENTS.md`
+- [ ] T029 [P] Confirm the app-wide indicator on the screens research R1 lists: their existing test suites pass
+  unchanged, and the before/after appearance is checked on the dev stack in light and dark (non-functional review of
+  T002 and T003's reach; FR-001, FR-017).
+- [ ] T030 [P] Document the `Toolbar` primitive and the roving rule in `apps/web/src/components/AGENTS.md`
   (non-functional).
-- [ ] T030 Walk through `specs/049-editor-ribbon/quickstart.md` on the dev stack in a real browser and record the result
+- [ ] T031 Walk through `specs/049-editor-ribbon/quickstart.md` on the dev stack in a real browser and record the result
   (non-functional).
-- [ ] T031 End-of-feature verification: `pnpm gate` with e2e (security scan included) plus `RUN_DOCKER=1`, then the
+- [ ] T032 End-of-feature verification: `pnpm gate` with e2e (security scan included) plus `RUN_DOCKER=1`, then the
   `/code-review` loop until it returns no findings (Constitution §End-of-Feature Verification; non-functional).
 
 ---
@@ -252,7 +255,7 @@ contrast are built and checked in T002 and T003).
   after US3's T016.
 - **US5 (T028)** last among the stories.
 - **e2e spec order**: `editor-ribbon.spec.ts` is created by T014 and extended in sequence T016 → T024 → T025 → T028.
-- **Polish (T029–T031)** last.
+- **Polish (T029–T032)** last.
 
 ## Parallel Examples
 

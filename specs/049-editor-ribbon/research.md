@@ -20,11 +20,16 @@ The tab row is a `Toolbar` holding the tabs and the Go to Symbol and Refactor bu
 
 The kit changes FR-016 to FR-018 need, each with tests under `tests/components/ui/`:
 
-- `SegmentedControl` (`kind="tabs"`): a non-colour selected indicator (underline), per-option `id` and `aria-controls`
+- `SegmentedControl` (`kind="tabs"`): the same underline on the selected option, app-wide, per-option `id` and `aria-controls`
   so the tabpanel can be labelled by its tab, and `ref` passthrough (the `Toolbar` container sets `tabIndex`).
-- `Button`/`IconButton`: `pressed` gains a non-colour indicator (an underline bar), since today it is `bg-accent` only.
-  The indicator follows `aria-pressed` only, not `aria-expanded` (which shares the pressed colour today), so open menu
-  triggers elsewhere in the app do not gain an underline.
+- `Button`/`IconButton`: `pressed` keeps today's fill and gains an underline bar (`--primary`, 2 px), since today it is
+  `bg-accent` only (1.1–1.4:1 against the bar, under 3:1). The underline follows `aria-pressed` only, not `aria-expanded`
+  (which shares the pressed colour today), so open menu triggers do not gain it. **App-wide by decision** (spec
+  clarification): every pressed `Button` and every selected `SegmentedControl` tab option gets it. Affected screens
+  today: `asciidoc-preview.tsx`, `pdf-preview-panel.tsx`, `editor/search-view.tsx`, `review/reaction-bar.tsx`,
+  `review/task-panel.tsx`, `show-includes-control.tsx` (pressed buttons) and `editor/panel-view-tabs.tsx`,
+  `review/comment-rail.tsx`, `review/task-panel.tsx` (tab switchers). `Pressable` (the avatar picker) and `RailTab`
+  are other components and are unchanged.
 - `DropdownMenu`: a checkable item (`DropdownMenuCheckboxItem`/radio item from the Radix primitive already wrapped) for
   the Heading menu's current level, and a secondary-text slot for the markup shown beside each entry.
 - `EditorToolbarButton`: a `pressed` passthrough.

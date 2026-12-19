@@ -19,6 +19,7 @@ Only the editor toolbar changes. The project header, Git controls, export, side 
 ### Session 2026-12-19
 
 - Q: Should the tool area always use two rows, or should each person choose between one and two rows? → A: Each person chooses in the Settings tab; two rows is the default, and the choice is saved to the account like the other editor settings.
+- Q: Should the non-colour indicator for pressed buttons and selected tabs appear only in the ribbon, or everywhere the app shows those states? → A: Everywhere: the shared pressed-button and tab-switcher styles keep today's fill and gain an underline, after the user reviewed the change on the real screens.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -125,7 +126,7 @@ Keyboard users reach the toolbar with few Tab presses: each toolbar row is one T
 
 ### Functional Requirements
 
-- **FR-001**: The AsciiDoc editor's formatting toolbar MUST be replaced by a ribbon with a tab row and a tools area. Only the editor toolbar changes; the project header, Git controls, export, side panels, preview, and the settings control for non-AsciiDoc files MUST stay unchanged.
+- **FR-001**: The AsciiDoc editor's formatting toolbar MUST be replaced by a ribbon with a tab row and a tools area. Only the editor toolbar changes; the project header, Git controls, export, side panels, preview, and the settings control for non-AsciiDoc files MUST stay unchanged, except for the app-wide pressed and selected indicator of FR-017.
 - **FR-002**: The ribbon MUST offer a Write tab (Heading menu with Heading 1-5; Bold, Italic, Monospace, Highlight, Subscript, Superscript; Ordered, Unordered, Check and Description lists; Link) and an Insert tab (Table, Image, Caption; Admonition menu with NOTE, TIP, WARNING, IMPORTANT, CAUTION; Code Block, Example Block, Sidebar, Blockquote, STEM Block, Comment Block; Link, Cross-reference, Footnote).
 - **FR-003**: Every action in today's formatting toolbar MUST remain available under its current name, and MUST write the same markup as today except where FR-008 and FR-009 change the behaviour.
 - **FR-004**: Go to Symbol and Refactor MUST be available from the tab row on every tab, with their current shortcuts.
@@ -141,7 +142,7 @@ Keyboard users reach the toolbar with few Tab presses: each toolbar row is one T
 - **FR-014**: Users who cannot edit the file MUST see no Write, Insert or Table tab; their tab row holds Go to Symbol, Refactor and an Editor settings gear, which shows and hides the Settings row below it.
 - **FR-015**: Every tool's tooltip MUST show its name, its keyboard shortcut if it has one, and the markup it writes (table actions, which rewrite the table rather than write markup, show their name and any unavailable reason); More-menu and submenu entries MUST show the markup too.
 - **FR-016**: Each toolbar row MUST be a single Tab stop with arrow-key, Home and End navigation inside it; tabs MUST be announced as tabs with the selected one identified; pressed and on-states MUST be announced.
-- **FR-017**: The selected tab and every pressed or on-state MUST be shown by more than colour, with an indicator of at least 3:1 contrast against its background in light and dark mode.
+- **FR-017**: The selected tab and every pressed or on-state MUST be shown by more than colour, with an indicator of at least 3:1 contrast against its background in light and dark mode. The indicator (today's fill plus an underline) MUST apply app-wide wherever a pressed button or a selected option of a tab switcher appears, not only in the ribbon; nothing else about those screens changes.
 - **FR-018**: The ribbon MUST use the application's existing UI controls and design tokens; where a control lacks a needed capability, that control MUST be extended rather than bypassed.
 
 ### Key Entities
@@ -159,7 +160,7 @@ Keyboard users reach the toolbar with few Tab presses: each toolbar row is one T
 - **SC-003**: Moving the cursor into or out of a table moves the editor text by 0 px.
 - **SC-004**: A keyboard user passes the whole toolbar in 3 Tab presses or fewer, against about 35 today.
 - **SC-005**: Choosing the current heading level, or pressing a style on already-styled text, produces no duplicated markers in any of the six text styles or five heading levels.
-- **SC-006**: All state indicators measure at least 3:1 contrast in light and dark mode.
+- **SC-006**: All state indicators, in the ribbon and on every other screen with a pressed button or tab switcher, measure at least 3:1 contrast in light and dark mode.
 
 ## Assumptions
 
