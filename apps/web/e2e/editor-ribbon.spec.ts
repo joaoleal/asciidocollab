@@ -287,6 +287,14 @@ test.describe('editor ribbon', () => {
       await expect(gear).toHaveAttribute('aria-expanded', 'true');
       const settings = viewerPage.getByRole('region', { name: 'Editor settings' });
       await expect(settings.getByRole('button', { name: 'Soft Wrap' })).toBeVisible();
+
+      // In a narrow panel the settings row still fits on its one line, moving what does not into More tools.
+      await setPaneWidth(viewerPage, 240);
+      await expect(async () => {
+        expect(await misfits(settings), 'settings row at 240px').toEqual([]);
+        expect(await misfits(ribbon(viewerPage)), 'tab row at 240px').toEqual([]);
+      }).toPass({ timeout: 5000 });
+      await expect(settings.getByRole('button', { name: 'More tools' })).toBeVisible();
     } finally {
       await context.close();
     }
