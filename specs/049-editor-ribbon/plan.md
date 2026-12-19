@@ -13,7 +13,7 @@ When space runs out, names drop and then tools move into a "More tools" menu, by
 level, and the six inline styles show a pressed state and toggle off.
 
 The work is almost entirely in `apps/web`. One field, `toolbarRows`, joins the existing per-account editor preferences,
-which touches domain, infrastructure, shared, db and api along a path `minimapEnabled` already took. No new package, no
+which touches primitives, domain, infrastructure, shared, db and api along a path `minimapEnabled` already took. No new package, no
 new route, no new runtime dependency.
 
 ## Technical Context
@@ -55,7 +55,7 @@ new e2e spec, 5 e2e files updated.
 | Principle | Assessment |
 |---|---|
 | **I. Clean Code** | Tool ranks and heights are named constants in the tool table, not literals in components. Each command does one thing; detection (`inlineFormatAt`, `headingLevelAt`) is pure and separate from dispatch. |
-| **II. TDD (NON-NEGOTIABLE)** | Every task goes through `/tdd`. Layout, focus and table-shift behaviour that jsdom cannot measure is driven by the e2e spec: each ribbon task carries its own e2e cases, written first as that task's failing check. |
+| **II. TDD (NON-NEGOTIABLE)** | Every task goes through `/tdd`. Layout, focus and table-shift behaviour that jsdom cannot measure is verified in the browser by the e2e spec, whose cases belong to the ribbon task they verify (no separate test-only tasks). |
 | **III. Seam Testing** | The save use case is tested against the existing in-memory `EditorPreferencesRepository` fake; the Prisma adapter by its Testcontainers integration test. |
 | **IV. Reuse Before Rebuild** | Reuses the Lezer grammar for inline detection on every line by parsing the cursor line alone (R3), the heading nodes (R2), `tableContextField` and the table operations (R8), the insert helpers moved unchanged (R6), `Button`'s `pressed`/`disabledReason` (R1), `useElementWidth` (R5), the settings controls (R10), the preference path and the `primitives` closed-set pattern (R9). `@radix-ui/react-toolbar` was weighed and does not fit a row mixing a tablist, a Select and a number input under one Tab stop; R1 records why, so the kit gains one small first-party primitive. |
 | **V. Design Tokens** | Ribbon colours, underline and check marks use tokens only; SC-006 contrast is unit-tested from the tokens in light and dark. |

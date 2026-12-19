@@ -166,7 +166,7 @@ Keyboard users reach the toolbar with few Tab presses: each toolbar row is one T
 - Bold, Italic and Monospace's keyboard shortcuts run the same commands as their tools, so they also toggle a style off inside styled text.
 - For read-only users the toolbar's height follows the gear: the Settings row appears below the tab row when opened, as today's settings panel does; FR-005's fixed height applies to people who can edit.
 - The editor opens on the Write tab each time; the last-used tab is not remembered between sessions.
-- Settings keep today's storage: font size, theme, soft wrap, text preview and blame continue to persist exactly as they do now; the row layout is stored the same way as the account-level ones.
+- Settings keep today's storage: font size, theme, soft wrap and text preview persist as they do now, and blame stays a toggle that is not saved, as today; the row layout is stored the same way as the account-level ones.
 - The 240 px lower bound is the narrowest editor panel the layout allows in practice; nothing narrower is designed for.
 - Admonitions and headings are grouped into menus; the individual Heading 1-5 and admonition buttons are not kept alongside them.
 - The Description List action keeps today's markup, even though it is not a complete description-list entry; changing it is out of scope.
