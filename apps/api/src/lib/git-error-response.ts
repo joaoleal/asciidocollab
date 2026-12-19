@@ -164,6 +164,14 @@ const GIT_ERROR_TABLE: Readonly<Record<string, GitErrorTableEntry>> = {
     code: 'remote_requires_https',
     message: 'The remote repository has an http address; only https is allowed',
   },
+  // The remote URL names a user or a password. A credential reaches git only through GIT_ASKPASS, so the
+  // address alone is accepted. The URL is never repeated.
+  RemoteUrlHasCredentialsError: {
+    status: 422,
+    code: 'remote_url_has_credentials',
+    message:
+      'The remote URL contains a user name or password. Use the address alone (https://host/owner/repo.git); the token goes in its own field',
+  },
   // The Data Center server a user named resolved to an address no connection may reach (loopback,
   // link-local/metadata, multicast, a public address, or an administrator-denied range).
   RemoteAddressNotPermittedError: {

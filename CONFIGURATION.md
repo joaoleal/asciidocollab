@@ -311,6 +311,10 @@ The worker refuses to contact a remote unless all of these hold:
 1. The remote is `https://`. A plain `http://` remote is refused before anything is sent ("Use an
    https:// address", code `remote_requires_https`), except on the machine itself during
    development.
+   Nor does its URL name a user or a password (`https://user:token@host/...`): a credential
+   reaches git only through `GIT_ASKPASS`, so such a URL is refused when it is typed and, for a
+   connection stored before that, before anything is sent (code `remote_url_has_credentials`; an
+   owner disconnects and connects again with the address alone).
 2. Its host is on `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` (exact, case-insensitive match).
 3. Every address the host resolves to is public. Private (`10/8`, `172.16/12`, `192.168/16`,
    `100.64/10`, `fc00::/7`), loopback, link-local and cloud metadata addresses are refused, even
@@ -765,6 +769,7 @@ show the code):
 | `remote_host_not_allowed` | This server is not allowed to reach `<host>`. Ask an administrator to add the host to the git egress allowlist. | The host is on the worker's `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` |
 | `remote_host_private_address` | `<host>` resolves to a private network address. This server reaches a private network only for hosts an administrator lists as internal git servers (ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS); ask them to add it there. | The host is allowlisted but resolves to a private address: list it on `ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS` if it is your server, or fix its DNS |
 | `remote_requires_https` | The remote URL starts with http:// ... | Use the `https://` clone URL |
+| `remote_url_has_credentials` | The remote URL contains a user name or password ... | Give the clone URL without the `user@` or `user:password@` part; the token goes in its own field. A connection stored with one is disconnected and connected again |
 | `remote_address_not_permitted` | The server's address is not one this service may reach ... | A user-named Data Center server or an internal host resolved to loopback, link-local, a cloud service address or (Data Center) a deny CIDR |
 | `datacenter_servers_disabled` | An administrator has turned off connecting to Bitbucket Data Center servers by URL ... | `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS`, and the allowlist |
 | `not_bitbucket_datacenter_server` | The server at that address didn't identify itself as Bitbucket Data Center. | The URL points at the Data Center server, and `/rest/api/1.0/application-properties` answers without login |

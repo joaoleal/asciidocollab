@@ -6,6 +6,7 @@ import { AuthenticationFailedError } from '../../../src/errors/git/authenticatio
 import { RemoteAccessDeniedError } from '../../../src/errors/git/remote-access-denied';
 import { PushAccessDeniedError } from '../../../src/errors/git/push-access-denied';
 import { RepositoryAlreadyConnectedError } from '../../../src/errors/git/repository-already-connected';
+import { RemoteUrlHasCredentialsError } from '../../../src/errors/git/remote-url-has-credentials';
 import { ProjectMember } from '../../../src/entities/project-member';
 import { GitRepository } from '../../../src/entities/git-repository';
 import { GitRepositoryId } from '../../../src/value-objects/ids/git-repository-id';
@@ -412,6 +413,26 @@ describe('ConnectRepositoryUseCase', () => {
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
     expect(harness.commandRunner.remoteAccessCalls).toHaveLength(0);
+  });
+
+  test('a remote URL carrying a user name and token is refused before any remote check, without repeating it', async () => {
+    const harness = await buildHarness('owner');
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      provider: 'github',
+      remoteUrl: 'https://octocat:ghp_inTheUrl@github.com/acme/handbook.git',
+      token: TOKEN,
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toBeInstanceOf(RemoteUrlHasCredentialsError);
+      expect(result.error.message).not.toContain('ghp_inTheUrl');
+    }
+    expect(harness.commandRunner.remoteAccessCalls).toHaveLength(0);
+    expect(await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID)).toBeNull();
   });
 
   test('a project that already has a repository link is refused with RepositoryAlreadyConnectedError', async () => {

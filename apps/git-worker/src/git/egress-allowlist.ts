@@ -19,7 +19,10 @@ export const DEFAULT_ALLOWED_GIT_HOSTS: readonly string[] = ['github.com', 'gitl
  *   exemption never reaches (loopback, link-local/metadata, multicast, an administrator deny CIDR);
  * - `user_servers_disabled` — a Data Center server the allowlist refused, with user-named servers
  *   turned off by the administrator;
- * - `not_bitbucket_server` — a user-named server did not identify itself as Bitbucket.
+ * - `not_bitbucket_server` — a user-named server did not identify itself as Bitbucket;
+ * - `credentials_in_url` — the remote URL carries a user name or password, which git never gets that
+ *   way (a credential reaches it only through `GIT_ASKPASS`). Kept for a link stored before such URLs
+ *   were refused at the door.
  *
  * All but `unresolvable` and `not_bitbucket_server` are the server's egress POLICY refusing the
  * remote — only an administrator can change that outcome. `unresolvable` is an ordinary
@@ -32,7 +35,8 @@ export type RemoteHostRejectionReason =
   | 'unresolvable'
   | 'address_not_permitted'
   | 'user_servers_disabled'
-  | 'not_bitbucket_server';
+  | 'not_bitbucket_server'
+  | 'credentials_in_url';
 
 /**
  * Raised when a git remote's host is rejected by the network egress allowlist: either the

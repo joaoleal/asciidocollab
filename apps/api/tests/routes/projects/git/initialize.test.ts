@@ -333,6 +333,20 @@ describe('POST /projects/:projectId/git/initialize', () => {
     await app.close();
   });
 
+  it('refuses a remote URL carrying a user name and token, without repeating it and before anything is written', async () => {
+    const { build, save } = buildHarness();
+    const app = await build();
+
+    const response = await initialize(app, PROJECT_ID, { ...VALID_BODY, remoteUrl: 'https://octocat:ghp_inTheUrl@github.com/acme/handbook.git' });
+
+    expect(response.statusCode).toBe(422);
+    expect(response.json().error.code).toBe('remote_url_has_credentials');
+    expect(response.body).not.toContain('ghp_inTheUrl');
+    expect(save).not.toHaveBeenCalled();
+
+    await app.close();
+  });
+
   it('answers 400 when the token is missing', async () => {
     const { build, save } = buildHarness();
     const app = await build();

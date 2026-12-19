@@ -397,6 +397,24 @@ describe('a plain http address', () => {
   });
 });
 
+describe('a remote URL carrying a user name or password', () => {
+  const refusal = new ApiError(422, 'remote_url_has_credentials', 'nope');
+  const advice = /user name or password.*token field/;
+
+  it('is answered with the address alone by every form that takes an address', () => {
+    expect(describeConnectFailure(refusal)).toMatch(advice);
+    expect(describeRemoteLookupFailure(refusal)).toMatch(advice);
+    expect(describeInitializeStartFailure(refusal)).toMatch(advice);
+    expect(describeOAuthStartFailure(refusal)).toMatch(advice);
+    expect(describeOperationFailure('remote_url_has_credentials')).toMatch(advice);
+  });
+
+  it('tells an owner how to fix a connection stored that way, whatever contacts the remote', () => {
+    expect(describeFailedOperation('remote_url_has_credentials', 'The pull failed.')).toMatch(/disconnect it and connect it again/);
+    expect(describeRotateFailure(refusal)).toMatch(/disconnect it and connect it again.*credential is unchanged/);
+  });
+});
+
 describe('a repository holding files inside .git or .collab', () => {
   it('is named by the import, the connect form, and a failed pull or branch switch', () => {
     const advice = /inside a \.git or \.collab folder.*Rename or remove them in the repository/;

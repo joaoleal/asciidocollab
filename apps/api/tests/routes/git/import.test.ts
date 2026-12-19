@@ -403,6 +403,19 @@ describe('POST /api/git/import', () => {
     await app.close();
   });
 
+  it('refuses a remote URL carrying a user name and token, without repeating it and before anything is written', async () => {
+    const { app, savedProjects } = await buildHarness();
+
+    const response = await importRepo(app, { ...VALID_BODY, remoteUrl: 'https://octocat:ghp_inTheUrl@github.com/acme/handbook.git' });
+
+    expect(response.statusCode).toBe(422);
+    expect(response.json().error.code).toBe('remote_url_has_credentials');
+    expect(response.body).not.toContain('ghp_inTheUrl');
+    expect(savedProjects).toHaveLength(0);
+
+    await app.close();
+  });
+
   it('answers 400 when the token is missing', async () => {
     const { app, savedProjects } = await buildHarness();
 

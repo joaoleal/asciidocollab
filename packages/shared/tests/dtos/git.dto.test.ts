@@ -1,6 +1,7 @@
 import {
   GIT_PROVIDERS,
   isGitProvider,
+  remoteUrlCarriesCredentials,
   GIT_SYNC_STATUSES,
   isGitSyncStatus,
   PENDING_CHANGE_TYPES,
@@ -420,5 +421,18 @@ describe('git operation state', () => {
     expect(isGitOperationState('PENDING')).toBe(false);
     expect(isGitOperationState('succeeded')).toBe(false);
     expect(isGitOperationState('')).toBe(false);
+  });
+});
+
+describe('remoteUrlCarriesCredentials', () => {
+  it.each(['https://octocat:ghp_secret@github.com/o/r.git', 'https://jsmith@bitbucket.org/w/r.git', 'HTTPS://u@h/r.git'])(
+    'finds a user name or password in %p',
+    (remoteUrl) => {
+      expect(remoteUrlCarriesCredentials(remoteUrl)).toBe(true);
+    },
+  );
+
+  it.each(['https://github.com/o/r.git', 'https://github.com/o/r@v.git', 'git@github.com:o/r.git'])('finds none in %p', (remoteUrl) => {
+    expect(remoteUrlCarriesCredentials(remoteUrl)).toBe(false);
   });
 });

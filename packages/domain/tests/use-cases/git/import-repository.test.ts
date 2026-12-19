@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { ImportRepositoryUseCase } from '../../../src/use-cases/git/import-repository';
 import { ValidationError } from '../../../src/errors/common/validation-error';
+import { RemoteUrlHasCredentialsError } from '../../../src/errors/git/remote-url-has-credentials';
 import { RepositoryUnreachableError } from '../../../src/errors/git/repository-unreachable';
 import { ClonedRepository } from '../../../src/ports/git/git-command-runner';
 import { Project } from '../../../src/entities/project';
@@ -486,6 +487,25 @@ describe('ImportRepositoryUseCase', () => {
 
       expect(result.success).toBe(false);
       if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+      expect(harness.commandRunner.cloneCalls).toHaveLength(0);
+    });
+
+    test('a remote URL carrying a user name and token is refused before any clone runs, without repeating it', async () => {
+      const harness = buildHarness();
+
+      const result = await harness.useCase.execute({
+        actorId: OWNER_ID,
+        projectId: ProjectId.create(randomUUID()),
+        provider: 'github',
+        remoteUrl: 'https://octocat:ghp_inTheUrl@github.com/acme/handbook.git',
+        token: TOKEN,
+      });
+
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toBeInstanceOf(RemoteUrlHasCredentialsError);
+        expect(result.error.message).not.toContain('ghp_inTheUrl');
+      }
       expect(harness.commandRunner.cloneCalls).toHaveLength(0);
     });
 

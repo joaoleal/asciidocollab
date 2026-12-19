@@ -52,6 +52,7 @@ const INPUT_REFUSAL_CODES: ReadonlySet<string> = new Set([
   'remote_host_not_allowed',
   'remote_host_private_address',
   'remote_requires_https',
+  'remote_url_has_credentials',
   'remote_address_not_permitted',
   'not_bitbucket_datacenter_server',
   'datacenter_servers_disabled',

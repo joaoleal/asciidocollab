@@ -1,6 +1,7 @@
 import { InitializeRepositoryUseCase } from '../../../src/use-cases/git/initialize-repository';
 import { InsufficientRoleError } from '../../../src/errors/git/insufficient-role';
 import { ValidationError } from '../../../src/errors/common/validation-error';
+import { RemoteUrlHasCredentialsError } from '../../../src/errors/git/remote-url-has-credentials';
 import { RepositoryUnreachableError } from '../../../src/errors/git/repository-unreachable';
 import { AuthenticationFailedError } from '../../../src/errors/git/authentication-failed';
 import { RemoteAlreadyInitializedError } from '../../../src/errors/git/remote-already-initialized';
@@ -352,6 +353,24 @@ describe('InitializeRepositoryUseCase', () => {
 
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+    expect(harness.commandRunner.initializeAndPublishCalls).toHaveLength(0);
+  });
+
+  test('a remote URL carrying a user name and token is refused before the adapter is called', async () => {
+    const harness = await buildHarness('owner');
+    await seedPlaceholderRepository(harness.gitRepositoryRepo);
+
+    const result = await harness.useCase.execute({
+      actorId: OWNER_ID,
+      projectId: PROJECT_ID,
+      operationId: OPERATION_ID,
+      provider: 'github',
+      remoteUrl: 'https://octocat:ghp_inTheUrl@github.com/acme/handbook.git',
+      token: TOKEN,
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(RemoteUrlHasCredentialsError);
     expect(harness.commandRunner.initializeAndPublishCalls).toHaveLength(0);
   });
 

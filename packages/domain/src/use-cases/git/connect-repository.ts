@@ -12,7 +12,8 @@ import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { ValidationError } from '../../errors/common/validation-error';
-import { isValidGitRemoteUrl } from '../../value-objects/git/git-remote-url';
+import { gitRemoteUrlCarriesCredentials, isValidGitRemoteUrl } from '../../value-objects/git/git-remote-url';
+import { RemoteUrlHasCredentialsError } from '../../errors/git/remote-url-has-credentials';
 import { isGitBranchName } from '../../value-objects/git/git-branch-name';
 import { RepositoryAlreadyConnectedError } from '../../errors/git/repository-already-connected';
 import { requireGitRole } from './git-role-guard';
@@ -118,13 +119,16 @@ export class ConnectRepositoryUseCase {
     );
     if (!roleCheck.success) return roleCheck;
 
+    if (gitRemoteUrlCarriesCredentials(input.remoteUrl)) {
+      return { success: false, error: new RemoteUrlHasCredentialsError() };
+    }
     const identity = resolveGitCredentialIdentity(input.provider, input.accountUsername, input.remoteUrl);
     if (!identity.success) return identity;
 
     if (!isValidGitRemoteUrl(input.remoteUrl)) {
       return {
         success: false,
-        error: new ValidationError(`Invalid Git remote URL: ${input.remoteUrl}`),
+        error: new ValidationError('Invalid Git remote URL'),
       };
     }
     if (input.branch !== undefined && !isGitBranchName(input.branch)) {

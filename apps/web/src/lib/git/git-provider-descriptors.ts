@@ -8,7 +8,7 @@
  * username git authenticates with); the web never imports the domain, so the two agree through the
  * shared `GitProvider` union and `GIT_PROVIDERS_ACCEPTING_ACCOUNT_USERNAME`.
  */
-import type { GitProvider } from '@asciidocollab/shared';
+import { remoteUrlCarriesCredentials, type GitProvider } from '@asciidocollab/shared';
 
 /** Where a provider documents creating the credential the forms ask for. */
 export interface GitProviderTokenGuide {
@@ -335,6 +335,13 @@ export function accountUsernameMissing(provider: GitProvider, tokenKind: string,
 }
 
 /**
+ * Said for a URL whose authority names a user or a password, as some clone buttons copy it. The server
+ * refuses it whatever the provider: a credential reaches git only on its own, never inside the address.
+ */
+const CREDENTIALS_IN_URL_PROBLEM =
+  'Remove the user name or password from the address (the part before @). Your token goes in the token field.';
+
+/**
  * What is wrong with a typed remote URL for a provider, if anything the browser can tell.
  *
  * @param provider - The selected provider.
@@ -344,5 +351,6 @@ export function accountUsernameMissing(provider: GitProvider, tokenKind: string,
 export function remoteUrlProblem(provider: GitProvider, remoteUrl: string): string | null {
   const trimmed = remoteUrl.trim();
   if (trimmed.length === 0) return null;
+  if (remoteUrlCarriesCredentials(trimmed)) return CREDENTIALS_IN_URL_PROBLEM;
   return GIT_PROVIDER_DESCRIPTORS[provider].remoteUrlProblem(trimmed);
 }

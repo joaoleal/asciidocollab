@@ -3,6 +3,7 @@ import {
   RemoteHostNotAllowedError,
   RemoteHostPrivateAddressError,
   RemoteRequiresHttpsError,
+  RemoteUrlHasCredentialsError,
   RepositoryUnreachableError,
   type DomainError,
   type Result,
@@ -59,6 +60,16 @@ describe('egress refusals surface as their own typed error, distinct from an unr
     const { error, gitCalls } = await runAgainst(runner, call, ALLOWED_REMOTE.replace('https:', 'http:'));
 
     expect(error).toBeInstanceOf(RemoteRequiresHttpsError);
+    expect(gitCalls).toEqual([]);
+  });
+
+  it.each(NETWORK_CALLS)('%s never hands git a stored remote that carries a user name and token', async (_name, call) => {
+    const runner = new RealGitCommandRunner(await newStorageRoot(), ['git.example.com']);
+
+    const { error, gitCalls } = await runAgainst(runner, call, ALLOWED_REMOTE.replace('https://', 'https://octocat:ghp_inTheUrl@'));
+
+    expect(error).toBeInstanceOf(RemoteUrlHasCredentialsError);
+    expect(error.message).not.toContain('ghp_inTheUrl');
     expect(gitCalls).toEqual([]);
   });
 
