@@ -1,0 +1,527 @@
+---
+
+description: "Task list for the safe API for LLM agents"
+---
+
+# Tasks: Safe API for LLM Agents
+
+**Input**: Design documents from `/specs/050-llm-agent-api/`: [plan.md](./plan.md), [spec.md](./spec.md),
+[research.md](./research.md) (decisions D1–D23), [data-model.md](./data-model.md), [contracts/](./contracts/),
+[quickstart.md](./quickstart.md), [security-constraints.md](./security-constraints.md).
+
+**Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/. The security constitution amendment
+(1.4.0, delegated agent credentials) is ratified, so token issuance may be built.
+
+**Implementation**: Every task MUST be executed via the `/tdd` skill (see Constitution §Implementation
+Discipline). Tasks describe WHAT to implement; the skill owns the red-green-refactor cycle. DO NOT split
+a deliverable into separate "write test" and "write implementation" tasks — one deliverable = one task.
+
+**Organization**: Tasks are grouped by user story to enable independent implementation and testing of each story.
+
+**Rules that hold for every task** (root and package `AGENTS.md`):
+
+- Requirement and task IDs (`FR-…`, `SC-…`, `T…`, `US…`, `D…`) appear here only. Code, comments and test names
+  describe the behaviour instead.
+- Every new port gets a hand-written in-memory fake under `packages/domain/tests/ports/<area>/in-memory-*.ts` backed by
+  a `Map` keyed by the ID's `.value`. Every port whose contract states atomicity or sharing gets a contract suite
+  (`describe<Port>Contract(factory)`) in `packages/domain/tests/ports/<area>/`, run against the fake and every adapter
+  (research D23).
+- Every new route gets an `app.inject()` test in `apps/api/tests/routes/` covering the happy path, 403 and 404, plus
+  401 for agent-authenticated routes; decorate through `decorateApp`. Test UUIDs are valid v4.
+- Every component that calls `fetch` covers success, HTTP error and network failure.
+- Every new time rule takes the `Clock` port, never `new Date()`. Every new expiry rule is a sweep use case over a
+  repository `expireBefore(now)`; timers live only in composition roots and ages come from config.
+- Every new writer of project content goes through `GitWriteGuard.during` and is added to `writes-during-git.test.ts`
+  (apps/api and apps/git-worker `AGENTS.md`).
+- Every state-changing use case writes an `AuditLog` entry; agent actions carry `metadata { via, grantId, clientId,
+  agentName, requestedById? }`, and every refusal is recorded with `recordAuthorizationDenial`.
+- `prisma migrate dev` output is folded into `packages/db/prisma/migrations/0_init/migration.sql` without asking
+  (standing pre-version-1 instruction).
+- Agent-supplied and client-supplied text is rendered as plain text through the existing sanitizer, with length
+  limits.
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: Can run in parallel (different files, no dependencies)
+- **[Story]**: Which user story this task belongs to (e.g., US1, US2, US3)
+- Include exact file paths in descriptions
+
+## Path Conventions
+
+Test files MUST live in a dedicated `tests/` directory at the package or app root, mirroring the source tree. **Never
+use `__tests__/` directories or co-locate test files with source files.**
+
+| Package / App             | Source root                    | Test root                        |
+|---------------------------|--------------------------------|----------------------------------|
+| `packages/primitives`     | `packages/primitives/src/`     | `packages/primitives/tests/`     |
+| `packages/domain`         | `packages/domain/src/`         | `packages/domain/tests/`         |
+| `packages/infrastructure` | `packages/infrastructure/src/` | `packages/infrastructure/tests/` |
+| `apps/api`                | `apps/api/src/`                | `apps/api/tests/`                |
+| `apps/collab`             | `apps/collab/src/`             | `apps/collab/tests/`             |
+| `apps/mcp`                | `apps/mcp/src/`                | `apps/mcp/tests/`                |
+| `apps/web`                | `apps/web/src/`                | `apps/web/tests/`, `apps/web/e2e/` |
+
+A test for `apps/api/src/routes/agent/v1/files.ts` → `apps/api/tests/routes/agent/v1/files.test.ts`. Drop `src/`, keep
+the rest. In `apps/web`, `.test.ts` runs in Node and `.test.tsx` in jsdom.
+
+New domain folders this feature adds: `entities/agent-*.ts`, `value-objects/agent/`, `value-objects/live/`,
+`ports/agent/`, `ports/live/`, `ports/events/`, `ports/time/`, `ports/notification/`, `ports/content/`, `text/`,
+`services/`, `use-cases/agent/`, `use-cases/live/`, `use-cases/sweeps/`, `use-cases/notifications/`. Consumers import
+from `@asciidocollab/domain`.
+
+---
+
+## Phase 1: Setup (Shared Infrastructure)
+
+**Purpose**: Dependencies, closed value sets, configuration and constants every story uses.
+
+- [ ] T001 Add `jose` (exact version pin, MIT) to `packages/infrastructure/package.json` only, and record it in the licence and audit checks the gate runs (`scripts/ci/security.sh` must stay green).
+- [ ] T002 [P] Define the agent closed value sets in `packages/primitives/src/agent/` (scopes with their minimum role, capabilities, policy modes, delete-and-move choices, grant states, pause and revoke reasons, client states and creation routes, token kinds and audiences, pending action kinds and states, suggestion operations and outcomes, agent activities, notification kinds, refusal reasons, AgentRequest not-delivered reasons) exactly as listed in data-model.md (`AgentClient.state`, `AgentClient.createdVia`, `AgentClient.grantTypes`, `AgentGrant.scopes`, `AgentGrant.state`, `AgentGrant.pauseReason`, `AgentGrant.revokedReason`, `AgentGrantProject.removedReason`, `AgentToken.kind`, `AgentToken.audience`, `AgentDeviceAuthorization.state`, `ProjectAgentPolicy.mode`, `ProjectAgentPolicy.deleteMove`, `PendingAction.kind`, `PendingAction.state`, `ReviewComment.suggestionOp`, `ReviewComment.outcome`, `AgentEditSession.activity`, `Notification.kind`, `AgentRequest.notDeliveredReason`) and contracts/agent-api.md (`refusal.reason`); export them from `packages/primitives/src/index.ts`.
+- [ ] T003 [P] Move the mirrored review value sets (item kinds, statuses, anchor states) into `packages/primitives/src/review.ts`, add the `SUGGESTION` item kind (data-model.md `ReviewComment.kind`), make `packages/domain` and `packages/shared/src/review/enums.ts` import them, and remove their entries from `apps/api/tests/architecture/layer-mirror-parity.test.ts`.
+- [ ] T004 Allow `infrastructure` and `collab` to import `primitives` in `onion.config.json`, add the matching workspace dependencies and tsconfig references, and keep `scripts/ci/architecture-guard.mjs` green.
+- [ ] T005 [P] Add the agent configuration fragment `apps/api/src/config/schema-agent.ts` and compose it into `apps/api/src/config/schema.ts`: one `rateLimitMax`/`rateLimitWindow` pair per OAuth endpoint (`discovery`, `authorize`, `decision`, `deviceAuthorization`, `deviceVerify`, `token`, `revoke`, `introspect`, `register`), per agent route family (`read`, `search`, `write`, `upload`, `events`) and per browser agent route, each bound to `ASCIIDOCOLLAB_AGENT_…` variables; token lifetimes; seed defaults for `agents.defaults` (limits, quotas, max grant lifetime 90 days, idle revoke 30 days, deletion threshold 20 % / 2,000 chars); the per-grant stream cap (4), maximum stream age (2 hours), stream recheck period (30 s), collab call deadline (5 s); and `ASCIIDOCOLLAB_AGENT_NONCE_SECRET` (required in production). Add the variables to `docker/` env examples and compose files.
+- [ ] T006 [P] Add `authorization`, `dpop`, `refresh_token`, `access_token`, `code`, `code_verifier`, `device_code`, `user_code`, `subject_token`, `subject_dpop` and `client_secret` to the pino `redact` arrays in `apps/api/src/index.ts` and `apps/collab/src/index.ts`, with a test that a logged request carrying each is redacted.
+- [ ] T007 [P] Add the `AUDIT_AGENT_*` action constants (grant created, narrowed, paused, resumed, revoked; token issued, refreshed, reuse detected, revoked; refusal; read; propose; accept; reject; withdraw; undo; edit; create; upload; delete; move; commit; push requested; pending action approved, rejected, expired, cancelled; policy changed; client registered, approved, suspended, removed; instance setting changed; disconnected by owner) to `packages/domain/src/audit-actions.ts`.
+
+---
+
+## Phase 2: Foundational (Blocking Prerequisites)
+
+**Purpose**: Schema, entities, ports and services every story depends on.
+
+**⚠️ CRITICAL**: No user story work can begin until this phase is complete
+
+- [ ] T008 Extend `packages/db/prisma/schema.prisma` with every model and column in data-model.md (`AgentClient`, `AgentGrant`, `AgentGrantProject`, `AgentAuthorizationCode`, `AgentDeviceAuthorization`, `DeviceCodeAttempt`, `AgentToken`, `DpopProofReplay`, `ProjectAgentPolicy`, `Proposal`, `ReviewMention`, `AgentRequest`, `PendingAction`, `StagedAsset`, `AgentEditSession`, `AgentChangeMarker`, `AgentUsageDay`, `Notification`; the `ReviewComment` suggestion columns with `ReviewComment.documentId` nullable and `onDelete: SetNull`; `Asset.sha256`), with the unique keys and indexes it names; run `cd packages/db && pnpm exec prisma migrate dev --name agent-api`, fold the SQL into `packages/db/prisma/migrations/0_init/migration.sql`, delete the generated directory, and keep `scripts/ci/check-migrations.sh` green.
+- [ ] T009 [P] Add the `Clock` port in `packages/domain/src/ports/time/clock.ts`, a settable fake in `packages/domain/tests/ports/time/in-memory-clock.ts`, and `SystemClock` in `packages/infrastructure/src/live/system-clock.ts`.
+- [ ] T010 [P] Add the agent value objects in `packages/domain/src/value-objects/agent/`: `Scope` (minimum role per scope, FR-015), `Capability` and the scope-to-capability map (research D5), `PathPattern` (data-model.md `AgentGrant.pathPatterns`: project-relative, no `..`, no absolute; one shared matcher used by reads, searches, moves, creates and uploads), and `AgentRefusal` (reason codes from T002 with a plain-language detail).
+- [ ] T011 [P] Add the `AgentClient` entity in `packages/domain/src/entities/agent-client.ts` (data-model.md `AgentClient.clientId`, `AgentClient.name`, `AgentClient.redirectUris`, `AgentClient.grantTypes`, `AgentClient.secretHash`, `AgentClient.state`, `AgentClient.createdVia`) with the state transitions and exact-match redirect URI check (SEC-011).
+- [ ] T012 [P] Add the `AgentGrant` entity with its `AgentGrantProject` rows in `packages/domain/src/entities/agent-grant.ts` (data-model.md `AgentGrant.scopes`, `AgentGrant.pathPatterns`, `AgentGrant.allowRequestsFromEditors`, `AgentGrant.expiresAt`, `AgentGrant.lastUsedAt`, `AgentGrant.state`, `AgentGrant.pauseReason`, `AgentGrant.revokedReason`, `AgentGrant.quotas`, `AgentGrantProject.removedReason`), listing its invariants under `@invariant`; `narrow()` is the only change allowed without consent, and `lastUsedAt` advances at most once a minute.
+- [ ] T013 [P] Add the `ProjectAgentPolicy` entity in `packages/domain/src/entities/project-agent-policy.ts` (data-model.md `ProjectAgentPolicy.mode`, `ProjectAgentPolicy.allowDirectEdits`, `ProjectAgentPolicy.allowNewFiles`, `ProjectAgentPolicy.allowGitCommits`, `ProjectAgentPolicy.allowPushRequests`, `ProjectAgentPolicy.deleteMove`, `ProjectAgentPolicy.deletionThresholdPercent`, `ProjectAgentPolicy.deletionThresholdChars`, `ProjectAgentPolicy.allowedClientIds`): a missing row reads as the default; `allowDirectEdits` and `deleteMove = WITHOUT_APPROVAL` can be set only while a git repository is connected; `resetForNoGit()` returns the reviewed equivalents.
+- [ ] T014 [P] Add the `PendingAction` entity in `packages/domain/src/entities/pending-action.ts` (data-model.md `PendingAction.kind`, `PendingAction.payload`, `PendingAction.effects`, `PendingAction.state`, `PendingAction.expiresAt`, `PendingAction.requestedById`) with its transitions (`PENDING` → `APPROVED` → `APPLIED` | `FAILED`; `REJECTED`, `EXPIRED`, `CANCELLED`).
+- [ ] T015 Add repository ports in `packages/domain/src/ports/agent/` (`AgentClientRepository`, `AgentGrantRepository` with `findActiveForProject`, `revokeAllForUser`, `markProjectRemoved`, `expireBefore`, `idleBefore`; `ProjectAgentPolicyRepository`; `PendingActionRepository` with `cancelPendingForProject` and `expireBefore`) with in-memory fakes in `packages/domain/tests/ports/agent/`.
+- [ ] T016 Implement the Prisma adapters for T015 in `packages/infrastructure/src/persistence/agent/` (`prisma-agent-client.repository.ts`, `prisma-agent-grant.repository.ts`, `prisma-project-agent-policy.repository.ts`, `prisma-pending-action.repository.ts`), tested against Testcontainers Postgres in `packages/infrastructure/tests/persistence/agent/`.
+- [ ] T017 [P] Add the `AgentUsageRepository` port with `consume(grantId, day, kind, limit)` (atomic check-and-increment by contract; research D18, D23) in `packages/domain/src/ports/agent/agent-usage.repository.ts`, its fake and its contract suite with a concurrent `consume` race, and the Prisma adapter over `AgentUsageDay` (data-model.md `AgentUsageDay.day`, UTC) in `packages/infrastructure/src/persistence/agent/prisma-agent-usage.repository.ts` passing the same suite.
+- [ ] T018 [P] Add the instance agent settings service `packages/domain/src/services/instance-agent-settings.ts` over the existing `SystemSettingRepository` (keys `agents.mode`, `agents.clientSelfRegistration`, `agents.defaults`; mode `off` by default on new installs and on upgrade; config values seed defaults that the admin overrides, research D20).
+- [ ] T019 Add the `AgentAuthorizer` service in `packages/domain/src/services/agent-authorizer.ts`: `evaluate(principal, projectId, capability, paths[])` intersects the grant (state, expiry, scopes, live project rows, path patterns), the current `ProjectMember` role, the project policy and its switches (treating direct edits and deletes without approval as off when the project has no `GitRepository` row), the allowed clients, and the instance mode (`off` refuses, `approval_required` turns writes and creations into "needs approval"); returns an allowed decision or a typed `AgentRefusal`; global administrator rights never apply; `not_in_grant` is indistinguishable from not found; every refusal is recorded with `recordAuthorizationDenial`.
+- [ ] T020 [P] Add the event ports in `packages/domain/src/ports/events/`: `ProjectEventPublisher` (every event a use case emits) and `StreamRegistry` (`register`, `countFor`, `close(selector, reason)` with selectors by grant, user, project, client and "all"), with fakes; adapters `apps/api/src/plugins/project-event-publisher.ts` over the existing `fileTreeEventBus` and `apps/api/src/plugins/agent-stream-registry.ts` (in memory), wired in the API composition.
+- [ ] T021 [P] Move `apps/collab/src/carry-over.ts` and its tests to `packages/domain/src/text/carry-over.ts` and `packages/domain/tests/text/carry-over.test.ts`, add the shared "expected text is still at this anchor" rule there (research D7), and make collab import it from `@asciidocollab/domain`.
+- [ ] T022 Add the domain `GitWriteGuard.during(projectId, work)` in `packages/domain/src/services/git-write-guard.ts` over `ProjectContentWrites` and `GitOperationRepository`: refuses with `GitOperationInProgressError` while git holds the project and otherwise holds the write announcement for the whole of `work`; make `writeProjectFiles` in `apps/api/src/lib/git-write-lock.ts` a thin caller, keeping `writes-during-git.test.ts` green.
+- [ ] T023 [P] Add the `Notification` entity (data-model.md `Notification.kind`, `Notification.text`, `Notification.subjectType`, `Notification.subjectId`), the `NotificationRepository` port in `packages/domain/src/ports/notification/` with its fake, the Prisma adapter in `packages/infrastructure/src/persistence/notification/`, and the `NotifyUsers` use case in `packages/domain/src/use-cases/notifications/notify-users.ts`, which builds text from server-side templates and inserts agent-supplied strings as plain text.
+- [ ] T024 [P] Add the Problem Details error handler `apps/api/src/plugins/agent-problem-details.ts` for the `/agent/v1` scope (RFC 9457 `type`, `title`, `status`, `detail`, `refusal`, `conflicts`; no internals) and the RFC 6749 error JSON helper for `/oauth` (research D17), with the `DomainError`-to-status map.
+- [ ] T025 [P] Add `apps/api/src/plugins/agent-rate-limit.ts`: per-route limits keyed by grant id (never by IP, so the user's browser buckets are untouched), `RateLimit-Policy` and `RateLimit` headers on every agent response, `429` with `Retry-After`; tested to leave the browser buckets of the same IP unchanged.
+- [ ] T026 [P] Add the `CollaborativeDocumentService` port in `packages/domain/src/ports/storage/collaborative-document-service.ts` (read versioned, changes since, apply anchored edits, apply suggestions, agent presence; typed results including `ApplyOutcomeUnknown` and `DeadlineExceeded`; every write carries an absolute `deadline`) with its fake.
+- [ ] T027 Add `ConsumeAgentQuota` in `packages/domain/src/use-cases/agent/consume-agent-quota.ts` over `AgentUsageRepository.consume`: on exhaustion the grant is paused with `QUOTA`, its user is notified (`AGENT_PAUSED_QUOTA`), and the request is refused with `refusal.reason=quota`; used by every agent write use case.
+
+**Checkpoint**: Foundation ready - user story implementation can now begin
+
+---
+
+## Phase 3: User Story 1 - Connect an agent that can read, and only what I allow (Priority: P1) 🎯 MVP
+
+**Goal**: A user delegates read access to an approved agent through browser consent or a device code; the agent reads
+only the granted projects and paths with versioned responses, and every revocation takes effect on its next request.
+
+**Independent Test**: On a project an owner opted in, connect an agent through the browser flow and through the code
+flow with read scopes on that project; confirm it lists only that project, reads its files, is refused everything else;
+downgrade, remove and revoke in turn and confirm each takes effect on the agent's next request (quickstart 2–4).
+
+### Credentials and the authorization server
+
+- [ ] T028 [P] [US1] Add the DPoP ports in `packages/domain/src/ports/agent/`: `DpopProofVerifier` (signature against the embedded JWK, `htm`, `htu`, `iat` ±60 s, `ath`, nonce, thumbprint), `DpopReplayCache.seenBefore(jti, jkt, expiresAt)` (atomic and shared by every API process, stated in its JSDoc) and the stateless `DpopNonceIssuer`, with fakes and a contract suite for the replay cache including a concurrent race.
+- [ ] T029 [P] [US1] Implement `JoseDpopProofVerifier` in `packages/infrastructure/src/services/dpop-proof-verifier.ts` (`ES256` and `EdDSA` only; `none` and symmetric algorithms refused), `HmacDpopNonceIssuer` in `packages/infrastructure/src/services/dpop-nonce-issuer.ts` (5-minute slots, current and previous accepted, keyed by the nonce secret), and `PrismaDpopReplayCache` in `packages/infrastructure/src/persistence/agent/prisma-dpop-replay-cache.ts` (data-model.md `DpopProofReplay.jti`, `DpopProofReplay.jkt`, `DpopProofReplay.expiresAt`; unique on `(jti, jkt)`) passing the T028 contract suite.
+- [ ] T030 [P] [US1] Add the credential repositories in `packages/domain/src/ports/agent/` (`AgentTokenRepository`, `AgentAuthorizationCodeRepository`, `AgentDeviceAuthorizationRepository`, `DeviceCodeAttemptRepository`, each with `expireBefore`), fakes, and Prisma adapters in `packages/infrastructure/src/persistence/agent/` storing only sha256 hashes (data-model.md `AgentToken.tokenHash`, `AgentToken.audience`, `AgentToken.jkt`, `AgentToken.familyId`, `AgentToken.expiresAt`, `AgentToken.usedAt`, `AgentAuthorizationCode.codeChallenge`, `AgentAuthorizationCode.expiresAt`, `AgentAuthorizationCode.usedAt`, `AgentDeviceAuthorization.userCodeHash`, `AgentDeviceAuthorization.expiresAt`, `AgentDeviceAuthorization.interval`, `DeviceCodeAttempt.lockedUntil`).
+- [ ] T031 [US1] Add `StartAuthorization` in `packages/domain/src/use-cases/agent/start-authorization.ts`: validates client state, exact redirect URI, `code_challenge_method=S256` for every client, `resource` (agent API or MCP) and `authorization_details` (projects, paths, expiry within the instance maximum); unknown, unapproved or mismatched requests produce an error result that is never a redirect.
+- [ ] T032 [US1] Add `DecideConsent` in `packages/domain/src/use-cases/agent/decide-consent.ts`: only narrows what was requested, refuses projects whose policy is disabled, creates the grant with at least one project, issues a 60-second single-use authorization code (data-model.md `AgentAuthorizationCode`), and audits.
+- [ ] T033 [US1] Add `IssueTokens` and `ExchangeAuthorizationCode` in `packages/domain/src/use-cases/agent/`: PKCE verification, single use (a second use revokes the grant it produced), access (10 min) and refresh tokens bound to the proof's `jkt` and the requested audience, refresh never outliving the grant; audited.
+- [ ] T034 [US1] Add `StartDeviceAuthorization`, `VerifyUserCode` and `PollDeviceToken` in `packages/domain/src/use-cases/agent/`: 8-character user code from an unambiguous alphabet, 10-minute expiry, single use, attempt limit per session and per address with temporary lockout counted in `DeviceCodeAttempt`, and `authorization_pending`, `slow_down`, `access_denied`, `expired_token` answers.
+- [ ] T035 [US1] Add `RefreshAgentToken` in `packages/domain/src/use-cases/agent/refresh-agent-token.ts`: each renewal replaces the refresh token in the same family; presenting a replaced refresh token revokes the grant with reason `REFRESH_REUSE` and audits it.
+- [ ] T036 [P] [US1] Add `RevokeAgentToken` (revoking a refresh token revokes the grant) and `IntrospectAgentToken` (answers only for tokens issued to the calling client, otherwise `{ active: false }`; every call audited) in `packages/domain/src/use-cases/agent/`.
+- [ ] T037 [US1] Add `AuthenticateAgentRequest` in `packages/domain/src/use-cases/agent/authenticate-agent-request.ts`: token lookup by hash, audience check, DPoP verification with replay cache and nonce, key mismatch on a valid token revokes the grant, grant state and expiry, `lastUsedAt` bump, returning an `AgentPrincipal`.
+- [ ] T038 [US1] Add the agent scope plugin `apps/api/src/plugins/agent-auth.ts`: refuses a request carrying the `sessionId` cookie (401 `agent_credentials_required`) or any `Origin` header (403), parses `Authorization: DPoP` and `DPoP`, builds the expected `htu` from `config.server.frontendUrl` plus the request path (never request headers), calls `AuthenticateAgentRequest`, and answers `WWW-Authenticate: DPoP` with `DPoP-Nonce` when a fresh nonce is needed; plus a test pinning that browser routes refuse an `Authorization: DPoP` header without a session.
+- [ ] T039 [US1] Add the OAuth routes in `apps/api/src/routes/oauth/` per contracts/oauth.md: `well-known.ts` (RFC 8414 metadata and the RFC 9728 document for `/agent/v1`, issuer and resource from `frontendUrl`), `authorize.ts` (sign-in redirect, then redirect to the web `/agent-consent` page), `decision.ts` (session and origin check; `200 { redirectTo }` with `code`, `state`, `iss`), `device.ts` (`device_authorization`, `device/verify`), `token.ts` (form-encoded, `DPoP` required, `use_dpop_nonce`), `revoke.ts`, `introspect.ts`; each with its configured rate limit and `agents.mode = off` refusal.
+- [ ] T040 [P] [US1] Add the agent client administration use cases in `packages/domain/src/use-cases/agent/` (`RegisterAgentClient` returning the secret once, `ApproveAgentClient`, `SuspendAgentClient` closing the client's streams, `RemoveAgentClient` revoking every grant of the client, `ListAgentClients` searchable and paged) and `apps/api/src/routes/oauth/register.ts` (RFC 7591, only while self-registration is on; new clients start `PENDING`).
+- [ ] T041 [P] [US1] Add `apps/api/src/routes/admin/agents.ts`: `GET /admin/agents/clients`, `POST /admin/agents/clients`, `POST /admin/agents/clients/:id/approve|suspend|remove` (admin session only) per contracts/browser-api.md.
+
+### Revocation triggers
+
+- [ ] T042 [US1] Extend `packages/domain/src/use-cases/auth/change-password.ts`, `reset-password.ts` and `remove-user.ts` to revoke every grant of the user (reasons `PASSWORD_CHANGED`, `PASSWORD_RESET`, `ACCOUNT_DELETED`) and close their streams through `StreamRegistry`.
+- [ ] T043 [US1] Extend `packages/domain/src/use-cases/members/remove-member.ts` to mark the user's grant-project rows `MEMBER_REMOVED` (permanent: re-adding the user does not restore them) and close the user's agent streams on the project.
+- [ ] T044 [P] [US1] Add the sweep use cases in `packages/domain/src/use-cases/sweeps/` for expired authorization codes and device authorizations, DPoP replay rows, expired access tokens, expired grants (`EXPIRED`) and idle grants (`IDLE`, 30 days by default, with an `AGENT_IDLE_REVOKED` notification), and wire their timers in the API composition root.
+
+### Versions and reading
+
+- [ ] T045 [P] [US1] Add `ContentVersion.next(previous, now)` and `Revision` in `packages/domain/src/value-objects/live/` (`max(previous + 1, now in ms)`; an empty journal starts at `now`) and the retention rule (room loaded, or an agent edit session, live stream or request in the last 10 minutes).
+- [ ] T046 [P] [US1] Add the live ports in `packages/domain/src/ports/live/`: `RevisionJournalStore` (`append` assigns the version atomically and holds the open revision, closed on a read, an agent edit or 1 s after its first change; `since` → revisions or too old; `current`; `discard`), `AgentFileActivityStore` (`touch`, `isInUse`, `activeAgents`) and `LiveDocumentGateway` (`exclusive`, `transact` with a `LiveTextDocument`), with fakes and contract suites including concurrent `append`.
+- [ ] T047 [P] [US1] Implement `InMemoryRevisionJournalStore` and `InMemoryAgentFileActivityStore` in `packages/infrastructure/src/live/`, passing the T046 contract suites.
+- [ ] T048 [US1] Implement `YjsLiveDocumentGateway` in `apps/collab/src/yjs-live-document-gateway.ts` (per-document promise queue for `exclusive`; `transact` lands every replace of one `work` as one Yjs transaction with an attribution; loads a dormant room on demand) and wire the live ports in `apps/collab/src/composition-root.ts`.
+- [ ] T049 [US1] Add `RecordRevision` and `ReleaseIdleJournals` in `packages/domain/src/use-cases/live/`, feed `RecordRevision` from a Yjs update observer in collab with the change's author, and run `ReleaseIdleJournals` on a collab timer.
+- [ ] T050 [US1] Add the collab internal endpoints `read-versioned` (closes the open revision first) and the activity part of `agent-presence` (touch per file) to `apps/collab/src/internal-edit-server.ts`, each a thin call into a use case, per contracts/internal-collab.md.
+- [ ] T051 [US1] Implement `HttpCollaborativeDocumentService` in `packages/infrastructure/src/services/http-collaborative-document-service.ts` over the internal collab endpoints (shared secret, mTLS when configured, `deadline` on every write, a timeout mapped to `ApplyOutcomeUnknown`), growing with each endpoint later stories add.
+- [ ] T052 [US1] Add the agent read use cases in `packages/domain/src/use-cases/agent/`: `ListGrantedProjects` (current role, policy, effective capabilities), `GetGrantedProject`, `ListGrantedFiles` (filtered by path patterns), `ReadAgentFile` (text through `CollaborativeDocumentService.readVersioned` with a line range; binary with its stored type, size and `sha256`, computed and saved on read when empty), `GetFileOutline`, and `SearchGrantedProject` (≤ 200 results; include resolution and results never cross the grant); each calls `AgentAuthorizer`, audits, reports the file use to collab, and marks document text untrusted; people appear only as display name and kind.
+- [ ] T053 [US1] Add the agent read routes in `apps/api/src/routes/agent/v1/` (`projects.ts`, `files.ts`, `outline.ts`, `search.ts`, `me.ts`) with Fastify JSON schemas: `ETag` versions, `If-None-Match` → 304, `Agent-Content-Trust: untrusted` and `{ untrusted, text }` wrapping, `Link` paging, size limits checked before work (`413`/`422`), binary download headers (`nosniff`, `attachment` for SVG and HTML, SVG sandbox CSP, `no-store`), and identical 404 bodies for missing and out-of-grant resources.
+- [ ] T054 [US1] Register the `/agent/v1` scope outside `protectedRoutes` in the API composition with the auth, problem-details and rate-limit plugins, and serve the OpenAPI 3.1 document generated from the route schemas at `GET /agent/v1/openapi.json`, with a test that every agent route appears in it.
+
+### Web: consent, device code, connected agents
+
+- [ ] T055 [P] [US1] Add the account section navigation in `apps/web/src/app/(dashboard)/dashboard/account/` (profile, password, email, connected agents), reusing the project options' section navigation component, with the existing cards moved into their sections.
+- [ ] T056 [US1] Add the Connected agents section `apps/web/src/components/agents/connected-agents-section.tsx` with the routes it needs (`GET /auth/me/agents`, `POST /auth/me/agents/:grantId/pause|resume|revoke`, `POST /auth/me/agents/revoke-all` in `apps/api/src/routes/auth/me/agents.ts` and their use cases in `packages/domain/src/use-cases/agent/`): each grant's agent, projects, scopes, expiry and last use; pause, resume, revoke, revoke all (closing streams); the MCP server address and device-code entry with copy buttons; searchable, filterable by state and paged.
+- [ ] T057 [US1] Add the consent page `apps/web/src/app/agent-consent/page.tsx` with `GET /auth/me/agent-consent/projects` (`apps/api/src/routes/auth/me/agent-consent.ts`): agent name and approval state, the account it acts for, each permission in plain words with only read and suggest pre-selected, a searchable paged project picker showing by default only projects whose owners allow agents (role and policy per row, selected count, select-all, disabled projects shown unavailable with why), path narrowing, expiry, "allow requests from other editors", the warning that content leaves for the agent's provider; "Allow" navigates by script to `redirectTo` (edge CSP unchanged, SEC-012).
+- [ ] T058 [P] [US1] Add the device-code entry page `apps/web/src/app/device/page.tsx` (code entry, lockout message, then the consent form for that request).
+- [ ] T059 [P] [US1] Add edge routes in `docker/Caddyfile` for `/oauth*`, `/agent/v1*` and `/.well-known/oauth-*` to the API (the consent and device pages stay on web), with the compose files updated.
+- [ ] T060 [US1] Add the test agent `apps/api/tools/agent-demo.tool.ts` with an `agent:demo` script: ES256 key, device and code flows, DPoP proofs with nonce retry, read calls; usable for quickstart scenarios 2–4.
+- [ ] T061 [US1] Add the e2e spec `apps/web/e2e/agent-connect.spec.ts`: device-code consent for one project, read allowed, other project 404, copied token without proof refused, browser cookie on `/agent/v1` refused, revoke takes effect on the next request.
+
+**Checkpoint**: User Story 1 is fully functional and testable independently
+
+---
+
+## Phase 4: Live event streams (shared by several stories)
+
+**Purpose**: The agent event stream (FR-067, FR-010a) is used by US1 (revocation), US2 (disabled), US3 and US10 (review
+and request events) and US7 (subscriptions). It comes right after US1 and has no story label because several
+stories share it.
+
+- [ ] T062 Add `AuthorizeStreamEvent` and `RecheckStream` in `packages/domain/src/use-cases/agent/`: each event filtered by the grant's paths and `AgentAuthorizer`; every 30 s the stream re-checks the grant state, so a stream on another API replica closes within 30 s.
+- [ ] T063 Add `GET /agent/v1/projects/{p}/events` in `apps/api/src/routes/agent/v1/events.ts`: SSE with `retry:`, the per-grant stream cap through `StreamRegistry.countFor`, events `file-changed`, `review-changed`, `proposal-changed`, `pending-action-changed`, `request` and `access-revoked` (written before close), closed after 2 hours at most; registered in the stream registry so every revocation trigger closes it at once on this replica.
+
+---
+
+## Phase 5: User Story 2 - Project owners decide whether agents may act here (Priority: P1)
+
+**Goal**: Projects start disabled; owners set disabled, suggest-only or allowed with per-kind switches; administrators
+switch agents off for the instance; every change takes effect on the next request.
+
+**Independent Test**: With a connected agent holding full scopes, switch the project between disabled, suggest-only and
+allowed and the instance setting between off, approval-required and on; confirm each combination allows exactly what it
+promises on the next request (quickstart 1, 14).
+
+- [ ] T064 [US2] Add `GetAgentPolicy` and `UpdateAgentPolicy` in `packages/domain/src/use-cases/agent/`: any member reads (with `gitConnected`); only an owner in a browser session updates; review-free choices without git refused with `git_repository_required`; audited; every project member notified (`PROJECT_AGENT_POLICY_CHANGED`); switching to disabled closes the project's streams and cancels its pending agent actions while keeping grants.
+- [ ] T065 [US2] Add `DisconnectAgentFromProject` in `packages/domain/src/use-cases/agent/`: an owner or the grant's user removes the project from the grant (`OWNER_DISCONNECTED` or `USER_NARROWED`), closes its streams on the project, notifies the member when an owner did it (`AGENT_DISCONNECTED_BY_OWNER`), and leaves the grant's other projects untouched.
+- [ ] T066 [P] [US2] Extend `packages/domain/src/use-cases/project/clone-project.ts` to copy `ProjectAgentPolicy` before the owner `ProjectMember` row is written (apps/api `AGENTS.md`), with cleanup on failure.
+- [ ] T067 [P] [US2] Extend `packages/domain/src/use-cases/git/disconnect-repository.ts` to reset the stored policy to the reviewed equivalents, publish the change through `ProjectEventPublisher`, and notify members with agents (`AGENT_FALLBACK_NO_GIT`).
+- [ ] T068 [P] [US2] Add `GetInstanceAgentSettings` and `UpdateInstanceAgentSettings` in `packages/domain/src/use-cases/agent/` (admin only, audited; turning the mode off closes every agent stream) and `GET`/`PATCH /admin/agents/settings` in `apps/api/src/routes/admin/agents.ts`.
+- [ ] T069 [US2] Add the browser routes in `apps/api/src/routes/projects/agent-policy.ts` and `apps/api/src/routes/projects/agents.ts`: `GET`/`PUT /projects/:projectId/agent-policy`, `GET /projects/:projectId/agents` (searchable, filterable by state, paged; actions only on the viewer's own agents unless owner), `DELETE /projects/:projectId/agents/:grantId`; with configured rate limits.
+- [ ] T070 [US2] Add the owner-only `agents` section to `apps/web/src/components/settings/sections.ts` and its view `apps/web/src/components/agents/agent-policy-section.tsx`: the policy with a plain explanation of each choice and of the default; when allowed, toggles for direct edits, new files, git commits and push requests, the three-way delete-and-move choice and the deletion threshold; the "AsciiDoCollab cannot undo this; git is the only way back" statement on review-free choices, which are unavailable with the reason while no git repository is connected; the allowed-clients list; and the connected agents list with disconnect (searchable, filterable, paged).
+- [ ] T071 [P] [US2] Add the instance AI agents section `apps/web/src/app/(dashboard)/dashboard/admin/agents/page.tsx`: the instance mode, the client list (searchable, paged) with approve, suspend and remove, the self-registration switch, and the default limits, quotas, expiries and threshold.
+- [ ] T072 [US2] Add the notification centre: `GET /auth/me/notifications` and `POST /auth/me/notifications/read` in `apps/api/src/routes/auth/me/notifications.ts` with their use cases in `packages/domain/src/use-cases/notifications/`, and `apps/web/src/components/notifications/notification-centre.tsx` in the header (unread count, list linking each notification to where it is acted on, mark read; fed by the project event stream and a poll on window focus).
+- [ ] T073 [P] [US2] Add the project header policy chip `apps/web/src/components/agents/agent-policy-chip.tsx` (current policy always visible to every member, in text, not by colour alone).
+- [ ] T074 [US2] Write the first version of the Guided Tour chapter `apps/api/data/demo-project/chapters/07-ai-agents.adoc` (what a grant is and can never do; connecting by browser consent and device code; the project policy, its disabled default and the AI agents section; the safety model; controls visible but disabled in the read-only tour), include it after the Git chapter in `apps/api/data/demo-project/index.adoc`, and add its entry with fixed UUID v4 values to `apps/api/src/bootstrap/demo-project/manifest.ts`.
+- [ ] T075 [US2] Add the e2e spec `apps/web/e2e/agent-policy.spec.ts`: disabled by default, suggest-only refuses a direct write and allows a proposal, editors cannot open the section, disabled closes the agent's stream, instance off refuses everything.
+
+**Checkpoint**: User Stories 1 and 2 work independently
+
+---
+
+## Phase 6: User Story 9 - See every agent connected, and what it is doing (Priority: P1)
+
+**Goal**: Every surface shows which agents are connected and active now, for whom, and what they do.
+
+**Independent Test**: Connect two agents for two members; one reads, the other reads several files; confirm the
+project header, file tree, review badge, project card, project options list and account page show each agent, for whom
+and its activity within 5 seconds, and clear it 10 minutes after its last request (editing surfaces come with US5).
+
+- [ ] T076 [P] [US9] Add the `--agent` design token (violet) with light and dark values meeting WCAG AA for text and 3:1 for non-text marks in `apps/web/src/styles/`, with a contrast test, and an `AgentBadge` component `apps/web/src/components/agents/agent-badge.tsx` naming "<agent> for <user>" in text.
+- [ ] T077 [US9] Add `ListActiveProjectAgents` in `packages/domain/src/use-cases/agent/`: agents active now (a request in the last 10 minutes from `AgentFileActivityStore`, or a live stream from `StreamRegistry`), each with the member it acts for, its files and current activity (reading, editing a named file or section, proposing, waiting for approval), never crossing what the viewer may see; exposed on `GET /projects/:projectId/agents?active=true` and published as `agents-changed` project events.
+- [ ] T078 [US9] Add the project header agent list `apps/web/src/components/agents/project-agent-list.tsx`: "N agents active" opening the list (agent, member, activity, actions allowed to the viewer: owner disconnects; own user pauses, resumes, disconnects, opens its activity), keyboard operable, connections and disconnections announced politely without stealing focus.
+- [ ] T079 [P] [US9] Mark files an active agent is reading or editing in `apps/web/src/components/file-tree/file-tree-node.tsx` through a new `agent-activity-marker.tsx` beside `open-by-others-marker.tsx`, with the agent named on hover and in the accessible name.
+- [ ] T080 [P] [US9] Show the project's agent policy and whether agents are active now on `apps/web/src/components/project-card.tsx`, from a field added to the project list DTO.
+- [ ] T081 [P] [US9] Add the review panel and project header count of open suggestions and pending actions (`GET /projects/:projectId/review-queue/count` in `apps/api/src/routes/projects/suggestions.ts`, shown by `apps/web/src/components/agents/review-queue-count.tsx`), each pending action reachable in one click; zero until US3 and US4 create them.
+
+**Checkpoint**: Delivery phase 1 (US1, US2, US9) ships on its own
+
+---
+
+## Phase 7: User Story 3 - Review an agent's proposed changes with one click (Priority: P2)
+
+**Goal**: Agents send proposals of suggestions; people accept or reject them one by one or in bulk; collab applies
+accepts to the live document whether or not anyone has it open; the accept notice offers Undo for 20 seconds.
+
+**Independent Test**: Have an agent create a proposal with suggestions in two files; accept one, reject one, accept all
+the rest from the rail and from the project review list; edit one suggestion's text first and confirm it is skipped and
+reported; take the bulk accept back with the notice's Undo button; accept with no editor open (quickstart 5–6).
+
+- [ ] T082 [US3] Extend `packages/domain/src/entities/review-comment.ts` with the suggestion kind (data-model.md `ReviewComment.suggestionOp`, `ReviewComment.suggestionText`, `ReviewComment.suggestionAssetId`, `ReviewComment.suggestionTargetPath`, `ReviewComment.targetFileNodeId`, `ReviewComment.baseAssetSha256`, `ReviewComment.outcome`, `ReviewComment.rejectReason`, `ReviewComment.proposalId`, `ReviewComment.grantId`, `ReviewComment.answersThreadId`, `ReviewComment.requestedById`, `ReviewComment.documentId`): a root item with no status, assignee or due date; the anchor and target invariants; outcome transitions per the data-model diagram.
+- [ ] T083 [P] [US3] Add the `Proposal` entity (data-model.md `Proposal.title`, `Proposal.rationale`) in `packages/domain/src/entities/proposal.ts`, a `ProposalRepository` port with fake, and its Prisma adapter.
+- [ ] T084 [US3] Extend `packages/domain/src/ports/review/review-comment.repository.ts`, its fake and its Prisma adapter in `packages/infrastructure/src/persistence/review/` with `claimForAccept([{ id, updatedAt }])` (compare-and-set `OPEN` → `ACCEPTING`, contract suite with a concurrent race), suggestion queries for the review queue, and `expireBefore(now)` for `ACCEPTING` left after a crash and for open suggestions untouched for 30 days.
+- [ ] T085 [US3] Add `CreateProposal` in `packages/domain/src/use-cases/agent/create-proposal.ts`: `review.write` through `AgentAuthorizer`, every anchor checked against the current text first (nothing stored on mismatch; the answer names each and the current text), one suggestion per separated region using the line pass of `carry-over.ts`, quotas (suggestions per proposal; open suggestions per project), audit, `PROPOSAL_WAITING` notification to the grant's user, `proposal-changed` event.
+- [ ] T086 [P] [US3] Add `CreateHumanSuggestion` in `packages/domain/src/use-cases/review/create-suggestion.ts` (editor or owner; behaves like an agent's suggestion without a grant).
+- [ ] T087 [US3] Add the live use cases `ApplySuggestions` and `UndoAcceptedChanges` in `packages/domain/src/use-cases/live/`: inside `LiveDocumentGateway.exclusive`, resolve each relative-position anchor, check the expected text with the shared rule, apply the matching items in one `transact` attributed to the accepting user (never partly), journal the revision, drop the work once its `deadline` has passed, and return per item its new range and replaced text; `undo` items carry the accepted text as expected text.
+- [ ] T088 [US3] Add the collab endpoint `apply-suggestions` (both item shapes) to `apps/collab/src/internal-edit-server.ts` and its client method in `HttpCollaborativeDocumentService`.
+- [ ] T089 [US3] Add `AcceptSuggestions` in `packages/domain/src/use-cases/review/accept-suggestions.ts`: editor or owner (allowed while the project is disabled for agents or the grant is revoked), claims exactly the listed ids and versions, calls collab once per document inside `GitWriteGuard.during`, deletes applied suggestions, marks mismatches and `ApplyOutcomeUnknown` results `OUTDATED` with the current text, reports skipped ids, audits the user as actor with proposal and originating agent, notifies the agent through `review-changed`, and adds no agent change marker.
+- [ ] T090 [P] [US3] Add `UndoAcceptedChangesForUser` in `packages/domain/src/use-cases/review/undo-accept.ts`: every `fileId` must be a file of the project (otherwise not found), editor or owner, applied through `apply-suggestions` `undo` items, touched changes left alone and reported, audited.
+- [ ] T091 [P] [US3] Add `RejectSuggestions` (optional reason ≤ 1000 chars, data-model.md `ReviewComment.rejectReason`, reaches the agent), `WithdrawSuggestions` (agent, own open suggestions only) and `ReplaceSuggestion` (agent, outdated suggestion replaced by a corrected one) in `packages/domain/src/use-cases/review/` and `packages/domain/src/use-cases/agent/`; each deletes the decided suggestion and audits.
+- [ ] T092 [P] [US3] Add the sweeps in `packages/domain/src/use-cases/sweeps/`: suggestions left in `ACCEPTING` longer than the collab call timeout become `OUTDATED`; open suggestions untouched for 30 days become `OUTDATED`; outdated ones past 30 days are deleted with an audit record.
+- [ ] T093 [US3] Add the agent routes `POST /agent/v1/projects/{p}/proposals`, `POST …/suggestions/{id}/replace` and `POST …/suggestions/withdraw` in `apps/api/src/routes/agent/v1/review.ts`, with no accept or reject route for agents.
+- [ ] T094 [US3] Add the browser routes in `apps/api/src/routes/projects/suggestions.ts`: `POST /projects/:projectId/suggestions`, `…/accept`, `…/undo-accept`, `…/reject`, and `GET /projects/:projectId/review-queue` (suggestions and pending actions together, filterable by agent and file, paged).
+- [ ] T095 [US3] Add the suggestion card `apps/web/src/components/review/suggestion-card.tsx` in the comment rail, detached tray and project review list: tick and cross, outdated state with the current text beside it, "asked by" when present, collapsed to size and first lines when larger than 3 lines, plain-text rationale; viewers see it without the controls.
+- [ ] T096 [US3] Add the CodeMirror suggestion decorations `apps/web/src/lib/codemirror/suggestion-decorations.ts`: inline strike-through and highlight for small changes; for more than 3 replaced lines, the lines marked in place and the new text as one block below with word-level highlights computed lazily per visible block, its size, accept and reject, a side-by-side view and a collapse control; typing never blocks (Principle XIII).
+- [ ] T097 [P] [US3] Add the invisible and bidirectional character marks `apps/web/src/lib/codemirror/invisible-char-marks.ts`, used by every suggestion diff (inline, block, side by side, rail).
+- [ ] T098 [US3] Add `apps/web/src/hooks/use-suggestion-accept.ts` and the bulk bar `apps/web/src/components/review/suggestion-bulk-bar.tsx`: accept or reject one, a proposal's open suggestions, or everything matching the rail's or the project review list's current filter, sending exactly the ids and versions shown, with no confirmation dialog; the accept notice shows the result (applied, outdated, skipped) and offers Undo for 20 seconds, holding the ranges only in memory.
+- [ ] T099 [US3] Add the e2e spec `apps/web/e2e/agent-suggestions.spec.ts`: proposal appears live in rail and editor, accept one, reject one with a reason, accept all with one co-edited suggestion outdated, Undo restores the text, accept from the project review list with no editor open; registered in `PREFERENCE_SPECS` if it touches editor preferences.
+
+**Checkpoint**: User Story 3 works on its own
+
+---
+
+## Phase 8: User Story 10 - Ask an agent for work in a comment (Priority: P2)
+
+**Goal**: People address agents (and each other) by mention or task assignment; agents read review items as untrusted
+data and answer in the thread; agents never trigger agents.
+
+**Independent Test**: With an agent connected for user A, have A mention the agent, have editor B assign it a task with
+and without A's permission, and have another agent mention it; confirm request events only where allowed, replies and
+suggestions attach to the thread, accepting them closes the task, every comment read carries its author and is marked
+untrusted (quickstart 13).
+
+- [ ] T100 [P] [US10] Add the `ReviewMention` and `AgentRequest` entities (data-model.md `ReviewMention.targetUserId`, `ReviewMention.targetGrantId`, `AgentRequest.delivered`, `AgentRequest.notDeliveredReason`) with repository ports, fakes and Prisma adapters.
+- [ ] T101 [US10] Add `DecideAgentRequest` in `packages/domain/src/use-cases/review/decide-agent-request.ts`: a request event is sent only when the author is the grant's user, or an editor or owner and the grant allows requests from editors; never when the author is an agent (`FROM_AGENT`) or the grant is inactive; the requester is recorded.
+- [ ] T102 [US10] Extend `create-review-comment.ts`, `reply-to-thread.ts` and `assign-task.ts` in `packages/domain/src/use-cases/review/` with mentions (members who can see the project, and grants connected to it) and agent task assignment (data-model.md `ReviewComment.assigneeGrantId`): mentioned members get a `MENTIONED` notification; agent mentions go through `DecideAgentRequest` and a `request` event; the thread records whether the agent was asked and why not.
+- [ ] T103 [US10] Carry `requestedById` from the request onto every proposal, suggestion, pending action and audit record that answers it, and close a task when an accept leaves no open suggestion answering it (`answersThreadId`), in `create-proposal.ts` and `accept-suggestions.ts`.
+- [ ] T104 [US10] Add the agent routes `GET /agent/v1/projects/{p}/review-items` (comments, replies, tasks and suggestions with anchors, quoted text, state, author as display name and kind; text wrapped as untrusted) and `POST …/review-items/{id}/replies` (agent mentions never create requests) in `apps/api/src/routes/agent/v1/review.ts`.
+- [ ] T105 [US10] Extend the browser review routes in `apps/api/src/routes/review/index.ts` with `mentions` on create and reply, `assigneeGrantId` on task assignment, and `GET /projects/:projectId/mention-candidates?q=` (members and connected agents).
+- [ ] T106 [US10] Add the mention picker to `apps/web/src/components/review/composer.tsx` (members and "<agent> for <user>" entries set apart; inserts `@Name` tokens and sends the targets), agent assignees in `task-controls.tsx`, and in `thread-card.tsx` the "agent was asked / not asked because …" line and "asked by <member>".
+- [ ] T107 [US10] Extend the Guided Tour chapter `07-ai-agents.adoc` with suggestions, proposals, one-click accept, reject and bulk actions, Undo, and asking an agent in a comment; update `01-welcome.adoc` ("what you will learn"), the roles section and `04-collaborating.adoc` (suggestions as a review item kind, usable by people too).
+- [ ] T108 [US10] Add the e2e spec `apps/web/e2e/agent-requests.spec.ts`: own-user mention delivers, editor assignment delivers only when allowed, agent mention never delivers, reply and suggestion attach to the thread, accepting closes the task.
+
+**Checkpoint**: Delivery phase 2 (US3, US10) ships on its own
+
+---
+
+## Phase 9: User Story 8 - Oversee what agents do and turn down what they propose (Priority: P2)
+
+**Goal**: Users see each agent's usage, quotas and actions, decline everything one agent proposed in one click, and
+resume or revoke it; owners trace every change to an agent and a member.
+
+**Independent Test**: Drive an agent past its daily edit cap; confirm it is paused and the user notified, the activity
+list is complete, "decline all" closes every open suggestion and pending action and changes no document, and resume
+works (quickstart 15).
+
+- [ ] T109 [US8] Add `DeclineAllForAgent` in `packages/domain/src/use-cases/review/decline-all-for-agent.ts`: closes exactly the listed suggestions and pending actions of one grant (as shown, with their versions) as rejected, changes no document, tells the agent, and audits; and `POST /auth/me/agents/:grantId/decline-all` plus the agent filter on the project review list.
+- [ ] T110 [P] [US8] Add `NarrowAgentGrant` and the "allow requests from other editors" switch (`PATCH /auth/me/agents/:grantId`, narrowing only; widening goes through consent again) in `packages/domain/src/use-cases/agent/narrow-agent-grant.ts`.
+- [ ] T111 [P] [US8] Add `ListAgentActivity` in `packages/domain/src/use-cases/agent/list-agent-activity.ts` from the audit log (`GET /auth/me/agents/:grantId/activity` in `apps/api/src/routes/auth/me/agents.ts`, paged) and an agent filter on the admin audit log (`apps/web/src/app/(dashboard)/dashboard/admin/audit-log/`) so one agent's day is one view.
+- [ ] T112 [US8] Extend `apps/web/src/components/agents/connected-agents-section.tsx` with today's usage against each quota, current activity, recent actions, narrowing, the editors switch and "decline all", and add "decline all for this agent" to the project review list filtered to that agent.
+- [ ] T113 [US8] Add the e2e spec `apps/web/e2e/agent-oversight.spec.ts`: quota pause and notification, decline all from the review list, resume.
+
+**Checkpoint**: User Story 8 works on its own
+
+---
+
+## Phase 10: User Story 4 - Let a trusted agent edit directly without losing anyone's work (Priority: P2)
+
+**Goal**: Where the owner allows direct edits and git backs the project, agents apply anchored, expected-text,
+all-or-nothing batches that never overwrite concurrent typing.
+
+**Independent Test**: Run an agent edit concurrently with scripted human typing in the same file: elsewhere (applies,
+human text intact), in the target span (refused with current text), and after a lost answer (the re-read shows the
+change landed once) (quickstart 7–10).
+
+- [ ] T114 [US4] Add the live use case `ApplyAnchoredEdits` in `packages/domain/src/use-cases/live/apply-anchored-edits.ts`: inside `exclusive`, read the journal since `baseVersion` and the live claims; resolve anchors by lines, section id or n-th occurrence in the base revision and carry them over later revisions (a touched range is a conflict); refuse another grant's edit inside a live claim; answer "over threshold" without applying when the removal exceeds the passed threshold; then in one `transact` compare the expected text and apply all (atomic) or the clean ones (partial) right to left; drop work past its `deadline`; journal the revision with the attribution; return outcomes, applied ranges as relative positions, removed and document character counts; a too-old base answers the current version and applies nothing.
+- [ ] T115 [US4] Add the collab endpoint `apply-anchored-edits` to `apps/collab/src/internal-edit-server.ts` and its client method in `HttpCollaborativeDocumentService`.
+- [ ] T116 [US4] Add the concurrency property test `apps/collab/tests/integration/anchored-edits-property.test.ts`: 1,000 anchored edits applied while scripted Yjs clients type in the same files; zero lost keystrokes and zero edits applied to unexpected text.
+- [ ] T117 [P] [US4] Add the `AgentChangeMarker` entity (data-model.md `AgentChangeMarker.anchorRelPos`, `AgentChangeMarker.agentName`, `AgentChangeMarker.appliedAt`), repository port with fake, Prisma adapter, and the 30-day sweep.
+- [ ] T118 [US4] Add `EditAgentFile` in `packages/domain/src/use-cases/agent/edit-agent-file.ts`: `edit` capability with the policy's direct-edits switch and a connected git repository; base version required (428 when missing); authorizer at the start and again immediately before dispatch; quota consumed; `GitWriteGuard.during`; the deletion threshold passed to collab; over threshold → an `OVERSIZE_EDIT` pending action and instance approval-required → a `DIRECT_WRITE` pending action (both 202); conflicts and claims returned as 409; change markers recorded for applied ranges; audited.
+- [ ] T119 [US4] Add the `PendingAction` use cases `CreatePendingAction`, `ApprovePendingAction` (approver is the grant's user or a project owner; re-runs `AgentAuthorizer` for the agent's user and the payload's preconditions at run time; `APPLIED` or `FAILED` with the reason; executors for `OVERSIZE_EDIT` and `DIRECT_WRITE`), `RejectPendingAction` and the 24-hour expiry sweep in `packages/domain/src/use-cases/agent/`, each publishing `pending-action-changed` and notifying (`PENDING_ACTION_WAITING`).
+- [ ] T120 [US4] Add `POST /agent/v1/projects/{p}/files/{f}/edits` and `GET …/pending-actions/{id}` in `apps/api/src/routes/agent/v1/edits.ts`, and `POST /projects/:projectId/pending-actions/:id/approve|reject` in `apps/api/src/routes/projects/pending-actions.ts`.
+- [ ] T121 [US4] Add the agent change markers to the editor in `apps/web/src/lib/codemirror/agent-change-markers.ts` (marker on the range while it resolves; hover names agent, user and time; accessible name) fed by `GET /projects/:projectId/files/:fileId/agent-changes`.
+- [ ] T122 [US4] Add the pending action card `apps/web/src/components/review/pending-action-card.tsx` in the review queue (effects listed exactly, "asked by", approve and reject with the suggestion buttons).
+
+**Checkpoint**: User Story 4 works on its own
+
+---
+
+## Phase 11: User Story 5 - Agents notice others and others notice agents (Priority: P2)
+
+**Goal**: Agents open edit sessions with region claims, learn of concurrent changes in every response, and appear in
+the editor with a labelled band and a cursor; humans are never blocked.
+
+**Independent Test**: Open an edit session claiming a section; have a human edit inside and outside it; confirm the next
+response of any kind reports both with overlap flagged; a second agent's claim is refused; presence shows the agent.
+
+- [ ] T123 [P] [US5] Add the `AgentEditSession` entity (data-model.md `AgentEditSession.fileNodeIds`, `AgentEditSession.lastSeen`, `AgentEditSession.activity`, `AgentEditSession.expiresAt`), repository port with fake and Prisma adapter, and its expiry sweep.
+- [ ] T124 [P] [US5] Add the `RegionClaim` value object (`overlaps`, `isLive(now)`, 5-minute expiry after the agent's last request) and the `RegionClaimStore` port (`tryClaim` atomic by contract, `refresh`, `release`, `liveFor`) with fake and a contract suite including concurrent `tryClaim`, and `InMemoryRegionClaimStore` in `packages/infrastructure/src/live/` passing it.
+- [ ] T125 [US5] Add the `AgentPresencePublisher` port and `TakeRegionClaims` live use case (inside `exclusive`; refused claims list the holder), and implement the synthetic awareness adapter `apps/collab/src/agent-presence.ts` (one awareness client per live session in the document room and in `presence/<projectId>`, fields `user { kind: 'agent', agentName, onBehalfOf, color }`, `claimedRanges`, `openFileNodeId`; null on removal; expiry 10 minutes after the last upsert).
+- [ ] T126 [US5] Complete the collab endpoint `agent-presence` (upsert and remove with claims) in `apps/collab/src/internal-edit-server.ts` and add `changes-since` with the `ReadChangesSince` live use case in `packages/domain/src/use-cases/live/read-changes-since.ts` (excludes the asking grant's own revisions; `tooOld` when past the journal), with client methods in `HttpCollaborativeDocumentService`.
+- [ ] T127 [US5] Add `OpenEditSession`, `UpdateEditSession` and `CloseEditSession` in `packages/domain/src/use-cases/agent/` (claims through collab; 409 naming holder and expiry) and the routes `POST`/`PATCH`/`DELETE /agent/v1/projects/{p}/edit-sessions` in `apps/api/src/routes/agent/v1/edit-sessions.ts`.
+- [ ] T128 [US5] Add `ReportConcurrentChanges` in `packages/domain/src/use-cases/agent/report-concurrent-changes.ts` and an `onSend` hook in the agent scope: after any handler, for the agent's open sessions, ask collab for changes since each file's last-seen version, set `Agent-Changes: files=<n>; overlapping=<n>` and the `changes` member of JSON bodies, never crossing the grant.
+- [ ] T129 [US5] Add `GET /agent/v1/projects/{p}/files/{f}/changes?since=` (`410 version_too_old` → re-read; 304 when unchanged) and `GET …/files/{f}/presence` (display names only) in `apps/api/src/routes/agent/v1/files.ts`; a renamed file keeps its id and a deleted one answers gone.
+- [ ] T130 [US5] Show agents in the editor: agent badge in `apps/web/src/components/editor/collab-presence-bar.tsx`, the claimed region band with label in `apps/web/src/lib/codemirror/agent-claims.ts`, and the agent's own cursor, from the synthetic awareness entries; announced politely to assistive technology.
+- [ ] T131 [US5] Extend the Guided Tour chapter `07-ai-agents.adoc` with direct edits and why they never overwrite anyone's work, edit sessions and claimed regions, and how agents appear in the editor, file tree, project header and review panel.
+- [ ] T132 [US5] Add the e2e spec `apps/web/e2e/agent-presence.spec.ts`: the band and badge appear within 5 seconds for a person with the file open, a second agent's claim is refused, a person types inside the claimed region unhindered, the band clears when the session closes.
+
+**Checkpoint**: Delivery phase 3 (US4, US5) ships on its own
+
+---
+
+## Phase 12: User Story 6 - Destructive actions and git wait for a human, unless the owner trusts agents with them (Priority: P3)
+
+**Goal**: Agents create, upload, replace, delete and move files and commit, with pending actions where the project
+requires approval; pushes always wait for approval and re-authentication; uploads are checked against their content.
+
+**Independent Test**: With create, delete and commit scopes, have an agent create a file (applies), delete one and
+request a push (both pending); approve one and reject the other; confirm the delete applies only after approval, the
+push only after approval and re-authentication, and nothing applies when the approver lost the role (quickstart 11–12).
+
+- [ ] T133 [P] [US6] Add the `MediaTypeSniffer` port in `packages/domain/src/ports/content/media-type-sniffer.ts` and the hand-written magic-byte table adapter in `packages/infrastructure/src/services/media-type-sniffer.ts` (every allowlisted type with a signature; UTF-8 check for `text/plain` and `text/csv`; `application/octet-stream` as-is), tested against fixture files.
+- [ ] T134 [P] [US6] Add the `SvgValidator` port in `packages/domain/src/ports/content/svg-validator.ts` and the adapter in `packages/infrastructure/src/services/svg-validator.ts` (strict XML parse with no DTD or entities, size, depth and node limits, allowlist of drawing elements and presentation attributes; refuses `script`, `foreignObject`, event handlers, link-changing animation, and any link or CSS `url()` other than a same-file `#id`, with the reason; never modifies the file).
+- [ ] T135 [US6] Wire both into `packages/domain/src/use-cases/content/upload-asset.ts` for every upload, people's included, and fill `Asset.sha256` from the bytes written (data-model.md `Asset.sha256`).
+- [ ] T136 [US6] Clear `Asset.sha256` in every other writer of asset bytes (`packages/domain/src/use-cases/git/git-change-reconciler.ts` including projection-only writes, `git/import-repository.ts`, `project/clone-project.ts`, the file-tree create use case, and demo-project provisioning in `apps/api/src/bootstrap/demo-project/`) by constructing `Asset` without a hash unless the caller computed it, with a test per writer.
+- [ ] T137 [P] [US6] Serve every SVG on `/projects/:id/images/*` in `apps/api/src/routes/projects/assets.ts` with `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'` and `X-Content-Type-Options: nosniff`.
+- [ ] T138 [P] [US6] Add the `StagedAsset` entity (data-model.md `StagedAsset.mimeType`, `StagedAsset.sizeBytes`, `StagedAsset.sha256`, `StagedAsset.storageKey`, `StagedAsset.expiresAt`), the `StagedAssetStore` port with fake, a filesystem adapter in `packages/infrastructure/src/persistence/storage/filesystem-staged-asset-store.ts` rooted outside every project directory, and the 24-hour sweep that also runs when its suggestion or action closes.
+- [ ] T139 [US6] Add `CreateAgentFile`, `AgentUploadAsset` (delegates to `UploadAssetUseCase` after the authorizer and quota; path inside the grant; size checked from `Content-Length` before reading), `StageAgentAsset`, `ReplaceAgentBinary` (`If-Match` required; follows the delete-and-move choice: refused, `BINARY_REPLACE` pending action, or applied), `DeleteAgentFile` and `MoveAgentFile` (source and destination inside the grant; never, pending, or applied at once with audit, activity, change markers and a notice to people who have the file open) in `packages/domain/src/use-cases/agent/`, each through `GitWriteGuard.during` and authorized twice.
+- [ ] T140 [US6] Add the pending action executors for `DELETE`, `MOVE`, `BINARY_REPLACE` and `PUSH` (push enqueues a `PUSH` `GitOperation` through the existing push path with the approver as actor; approval needs `reauthAt` within 5 minutes) to `ApprovePendingAction` in `packages/domain/src/use-cases/agent/approve-pending-action.ts`.
+- [ ] T141 [US6] Add `POST /auth/reauthenticate` in `apps/api/src/routes/auth/reauthenticate.ts` (stamps `reauthAt`; rate-limited like sign-in; failures count toward the sign-in lockout through `AuthAttemptTelemetry`; a lockout ends the session).
+- [ ] T142 [US6] Add the binary suggestion operations (`CREATE_FILE`, `ADD_BINARY`, `REPLACE_BINARY`) to `packages/domain/src/use-cases/agent/create-proposal.ts` and `packages/domain/src/use-cases/review/accept-suggestions.ts` (accepting creates the file or moves the staged asset into the tree), used for suggest-only projects or by the agent's choice.
+- [ ] T143 [US6] Add the agent routes in `apps/api/src/routes/agent/v1/files.ts` and `apps/api/src/routes/agent/v1/uploads.ts`: `POST …/files`, `POST …/uploads` (raw body; `415` for type mismatch or an unsafe SVG naming the reason; `413` for size), `PUT …/files/{f}/content`, `POST …/staged-assets`, `DELETE …/files/{f}`, `POST …/files/{f}/move`.
+- [ ] T144 [US6] Add `ReadAgentGitStatus`, `ReadAgentGitLog`, `ReadAgentGitDiff`, `CommitForAgent` (the "git commits" switch must be on; existing commit use case) and `RequestPushForAgent` (always a `PUSH` pending action) in `packages/domain/src/use-cases/agent/`, and the routes in `apps/api/src/routes/agent/v1/git.ts`.
+- [ ] T145 [US6] Extend the pending action card with the old and new image side by side for binary replacements, and a re-authentication dialog `apps/web/src/components/agents/reauthenticate-dialog.tsx` for push approval.
+- [ ] T146 [US6] Show a notice in the editor when an agent deletes or moves the open file without approval, naming the agent, in `apps/web/src/components/editor/editor-banners.tsx`.
+- [ ] T147 [US6] Extend the Guided Tour chapter `07-ai-agents.adoc` with pending actions, the project's choice for deletes and moves, pushes needing approval and re-authentication, binary files, and why AsciiDoCollab has no revert and git is the history.
+- [ ] T148 [US6] Add the e2e spec `apps/web/e2e/agent-files.spec.ts`: create applies, delete waits and applies on approval, without-approval delete applies at once and shows in activity, push needs re-authentication, an HTML file named `.png` and an SVG with a script are refused.
+
+**Checkpoint**: Delivery phase 4 (US6) ships on its own
+
+---
+
+## Phase 13: User Story 7 - Use AsciiDoCollab from any MCP-capable assistant (Priority: P3)
+
+**Goal**: A thin `apps/mcp` exposes the agent interface as MCP tools and resources, with the same consent and nothing
+the agent interface does not grant.
+
+**Independent Test**: Connect a standard MCP client; complete consent; call each tool; confirm results and refusals are
+identical to the direct interface for the same grant, and that change notices arrive with tool results (quickstart 16).
+
+- [ ] T149 [US7] Add `ExchangeMcpToken` in `packages/domain/src/use-cases/agent/exchange-mcp-token.ts` and the `urn:ietf:params:oauth:grant-type:token-exchange` grant in `apps/api/src/routes/oauth/token.ts`: the subject is an `MCP`-audience token with its `subject_dpop` proof (`htu` = the MCP URL, at most 60 s old); the issued `AGENT_API` token has the same grant, user and permissions, is bound to the caller's DPoP key, lives at most 5 minutes, has no refresh token, is revoked with the subject token, and its audit records carry `via: mcp`; plus the RFC 9728 document for `/mcp`.
+- [ ] T150 [US7] Scaffold `apps/mcp` (`package.json` with `@modelcontextprotocol/sdk` pinned, `tsconfig.json`, `tsconfig.eslint.json`, `jest.config`, `apps/mcp/AGENTS.md`), add the `mcp` layer to `onion.config.json` allowed to import `shared` only, and add the package to the root `AGENTS.md` map and test table.
+- [ ] T151 [US7] Add the agent API client `apps/mcp/src/agent-api-client.ts`: its own DPoP key, token exchange per MCP session (token held in memory only), nonce retry, Problem Details mapped to tool errors with `isError: true` and `refusal.reason` kept.
+- [ ] T152 [US7] Add the MCP server `apps/mcp/src/server.ts` over Streamable HTTP at `/mcp`: unauthenticated → 401 with `WWW-Authenticate` naming the protected resource metadata; the tools of contracts/mcp.md mapped one-to-one to agent routes with `readOnlyHint` and `destructiveHint`; every tool result starting with the `changes` notice when the agent API returned one; streams closed after 2 hours.
+- [ ] T153 [US7] Add the MCP resources `apps/mcp/src/resources.ts`: `asciidocollab://projects/{p}/files/{f}` as text (`text/asciidoc`) or `blob` (base64 with the stored type) within the instance upload limit, templates per granted project, subscriptions mapped to the agent event stream, and the `upload_file` tool within the same limit.
+- [ ] T154 [US7] Add the `mcp` service to `docker/docker-compose.*.yml` and `docker/Dockerfile`, the `/mcp*` route in `docker/Caddyfile`, and the `apps/mcp` CI job, with `docker/README.md` updated.
+- [ ] T155 [US7] Add the integration test `apps/mcp/tests/parity.test.ts` with the MCP SDK client: discovery from the server address alone, each tool's result and refusal identical to the agent API for the same grant, change notices on tool results, binary read and upload, a destructive tool marked as such.
+- [ ] T156 [US7] Extend the Guided Tour chapter `07-ai-agents.adoc` with the MCP server address and connecting an MCP assistant.
+
+**Checkpoint**: All user stories are independently functional
+
+---
+
+## Phase 14: Polish & Cross-Cutting Concerns
+
+**Purpose**: Tour completion, architecture model, performance, documentation and the end-of-feature gate.
+
+- [ ] T157 Complete `apps/api/data/demo-project/chapters/07-ai-agents.adoc` against FR-089's list (including the Connected agents page and the safety model), and verify the reseed on an existing install and a warning-free render and PDF export of the tour.
+- [ ] T158 Apply the `llmAgentApi` diff (`docs/architecture/diff-050-llm-agent-api.c4`) with `likec4 diff apply`, move the views from `specs/050-llm-agent-api/architecture/views-agents.c4` into `docs/architecture/views.c4`, add the mcp deployment node and CI job, sync and re-arrange every saved view the new elements reach per `docs/architecture/README.md`, run `make -C docs/architecture architecture-validate`, and look at every view in light and dark.
+- [ ] T159 [P] Add the performance tool `apps/api/tools/agent-perf.tool.ts` with a `tool:agent-perf` script measuring the read of a 1 MiB file (p95 < 300 ms), a 100-change anchored batch (p95 < 500 ms) and presence visibility (< 5 s).
+- [ ] T160 [P] Record the accepted limitations in `docker/README.md`: revocation reaches streams on other API replicas within 30 s; the revision journal and claims live in collab memory and are lost on restart; the residual window of one internal call before a write.
+- [ ] T161 Run every quickstart.md scenario on the dev stack and fix what fails.
+- [ ] T162 Run `/speckit-security-review-branch` over the branch and resolve its findings.
+- [ ] T163 Run the full gate with e2e (`pnpm gate`, through the `quality-gate` skill, Job 4 security scan included), then `/code-review` in a loop until zero findings.
+
+---
+
+## Dependencies & Execution Order
+
+### Phase Dependencies
+
+- **Setup (Phase 1)**: no dependencies.
+- **Foundational (Phase 2)**: depends on Setup; blocks every story. T008 (schema) blocks every Prisma adapter; T027
+  (quota) needs T017 and T023.
+- **US1 (Phase 3)**: after Foundational. The MVP.
+- **Live event streams (Phase 4)**: after US1. US2's "disabled closes the stream" scenario, the review and request
+  events of US3 and US10, and US7's subscriptions need it.
+- **US2 (Phase 5)**: after US1 and Phase 4.
+- **US9 (Phase 6)**: after US1; the review count shows zero until US3 and US4 create items.
+- **US3 (Phase 7)**: after US1 and Phase 4.
+- **US10 (Phase 8)**: after US3 (suggestions that answer threads).
+- **US8 (Phase 9)**: after US3 (decline-all needs suggestions).
+- **US4 (Phase 10)**: after US1; can run in parallel with US3.
+- **US5 (Phase 11)**: after US4 (anchored edits check claims).
+- **US6 (Phase 12)**: after US4 (the pending action use cases).
+- **US7 (Phase 13)**: after the agent routes it wraps (US1, US3, US4, US5, US6).
+- **Polish (Phase 14)**: after the stories being shipped.
+
+### User Story Dependencies
+
+- **US1 (P1)**: Foundational only.
+- **US2 (P1)**: US1, live event streams.
+- **US9 (P1)**: US1.
+- **US3 (P2)**: US1, live event streams.
+- **US10 (P2)**: US3.
+- **US8 (P2)**: US3.
+- **US4 (P2)**: US1.
+- **US5 (P2)**: US4.
+- **US6 (P3)**: US4.
+- **US7 (P3)**: US1, US3, US4, US5, US6.
+
+### Within Each User Story
+
+- Each task is executed via `/tdd`: test first (red), implementation (green), refactor.
+- Entities and value objects before ports, ports before adapters, use cases before routes, routes before UI.
+- Collab live use cases before their internal endpoints, endpoints before `HttpCollaborativeDocumentService` methods.
+- Story complete, with its e2e spec green, before moving to the next priority.
+
+### Parallel Opportunities
+
+- Setup: T002, T003, T005, T006, T007 in parallel after T001.
+- Foundational: T009–T014 in parallel; then T015 → T016; T017, T018, T020, T021, T023–T026 in parallel; T019 after
+  T012–T015 and T018; T022 independent.
+- US1: T028–T030 in parallel; T045–T047 in parallel with the OAuth use cases; T055, T058, T059 in parallel with the
+  routes.
+- US3 and US4 can proceed in parallel after US1 (different use cases, collab endpoints and UI).
+- US6's T133, T134, T137 and T138 in parallel.
+
+---
+
+## Parallel Example: User Story 1
+
+```bash
+# Ports and adapters for credentials:
+Task: "DPoP ports, fakes and replay-cache contract suite in packages/domain/src/ports/agent/"
+Task: "Credential repositories and Prisma adapters in packages/infrastructure/src/persistence/agent/"
+Task: "ContentVersion and Revision value objects in packages/domain/src/value-objects/live/"
+Task: "Live ports and contract suites in packages/domain/src/ports/live/"
+
+# Web pages once the routes exist:
+Task: "Account section navigation in apps/web/src/app/(dashboard)/dashboard/account/"
+Task: "Device-code entry page in apps/web/src/app/device/page.tsx"
+Task: "Edge routes in docker/Caddyfile"
+```
+
+---
+
+## Implementation Strategy
+
+### MVP First (User Story 1 Only)
+
+1. Complete Phase 1: Setup.
+2. Complete Phase 2: Foundational.
+3. Complete Phase 3: User Story 1, then Phase 4 (streams).
+4. **STOP and VALIDATE**: quickstart scenarios 2–4.
+
+### Incremental Delivery (the plan's six delivery phases)
+
+1. Foundation: US1 + streams + US2 + US9 → read-only agents, policy, kill switches, visibility. Ship.
+2. Suggestions: US3 + US10 (+ US8) → the default write path through review. Ship.
+3. Direct edits and awareness: US4 + US5. Ship.
+4. Files, binaries and git: US6. Ship.
+5. MCP: US7. Ship.
+6. Tour and polish: Phase 14.
+
+Each delivery phase updates the Guided Tour chapter for what it ships (T074, T107, T131, T147, T156, T157).
+
+### Parallel Team Strategy
+
+1. Team completes Setup and Foundational together.
+2. Then: developer A on US1 → US2 → US9; developer B on the live side (T045–T050, then US4 T114–T116); developer C on
+   the review UI for US3 once US1's routes exist.
+
+---
+
+## Notes
+
+- [P] tasks = different files, no dependencies.
+- [Story] label maps a task to its user story for traceability.
+- Each task = one `/tdd` invocation; never split test and implementation into separate tasks.
+- Commit after each task or logical group (only after green phase).
+- Stop at any checkpoint to validate the story independently.
+- After ALL tasks complete: run the full quality-gate sweep (lint, typecheck, unit, integration, security scan and e2e,
+  i.e. `pnpm gate`) and run `/code-review` in a loop until zero findings (Constitution §End-of-Feature Verification).
+- Avoid: vague tasks, same-file conflicts, cross-story dependencies that break independence.
