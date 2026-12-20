@@ -1,22 +1,17 @@
 {
   "name": "@asciidocollab/site-video",
   "version": "1.0.0",
-  "description": "Edits the website's demo recordings into finished clips with Remotion.",
+  "description": "Edits the website's demo recordings into finished clips with HyperFrames.",
   "license": "UNLICENSED",
   "private": true,
-  "dependencies": {
-    "@remotion/cli": "4.0.550",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
-    "remotion": "4.0.550",
-    "@remotion/media": "4.0.550"
-  },
+  "type": "module",
   "devDependencies": {
-    "@types/react": "^19.2.18"
+    "hyperframes": "0.10.52"
   },
   "scripts": {
-    "studio": "remotion studio",
-    "render": "node render.mjs",
-    "typecheck": "tsc -p tsconfig.json"
+    "build": "node build.mjs",
+    "preview": "HYPERFRAMES_NO_TELEMETRY=1 DO_NOT_TRACK=1 HYPERFRAMES_NO_UPDATE_CHECK=1 HYPERFRAMES_SKIP_SKILLS=1 HYPERFRAMES_CACHE_DIR=${HYPERFRAMES_CACHE_DIR:-$HOME/.hyperframes-cache} hyperframes preview",
+    "check": "HYPERFRAMES_NO_TELEMETRY=1 DO_NOT_TRACK=1 HYPERFRAMES_NO_UPDATE_CHECK=1 HYPERFRAMES_SKIP_SKILLS=1 HYPERFRAMES_CACHE_DIR=${HYPERFRAMES_CACHE_DIR:-$HOME/.hyperframes-cache} hyperframes check",
+    "render": "node render.mjs"
   }
 }

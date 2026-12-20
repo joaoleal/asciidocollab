@@ -1,41 +1,45 @@
 #!/usr/bin/env node
-// Renders finished clips from the recordings in ../build/public/<clip>/.
+// Builds each clip's HyperFrames project (build.mjs) and renders it.
 //
 //   pnpm --filter @asciidocollab/site-video render            every clip that has a timeline
 //   pnpm --filter @asciidocollab/site-video render writing    one clip
 //
-// Before rendering it stages the narration (../build/audio) and the music (MUSIC_FILE, default
-// ../build/music.mp3) into the public folder. Each clip comes out as ../build/out/<clip>.mp4 plus a
-// poster, <clip>.jpg, taken from the middle of its second step.
+// Each clip comes out as ../build/out/<clip>.mp4 plus a poster, <clip>.jpg, taken from the middle of
+// its second step. HyperFrames telemetry and update checks are off for every command run from here.
+// HyperFrames refuses a cache directory that another account could write to, so it gets its own
+// (HYPERFRAMES_CACHE_DIR, default ~/.hyperframes-cache), created private.
 
-import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const BUILD = path.resolve(HERE, "../build");
-const PUBLIC = path.join(BUILD, "public");
-const OUT = path.join(BUILD, "out");
-const CLIPS = ["hero", "writing", "collaboration", "review", "pdf", "git"];
+const BUILD = path.resolve(HERE, '../build');
+const OUT = path.join(BUILD, 'out');
+const CACHE = process.env.HYPERFRAMES_CACHE_DIR ?? path.join(os.homedir(), '.hyperframes-cache');
+mkdirSync(CACHE, { recursive: true, mode: 0o700 });
+const env = { ...process.env, HYPERFRAMES_CACHE_DIR: CACHE, HYPERFRAMES_NO_TELEMETRY: '1', DO_NOT_TRACK: '1', HYPERFRAMES_NO_UPDATE_CHECK: '1', HYPERFRAMES_SKIP_SKILLS: '1' };
 
-const music = process.env.MUSIC_FILE ?? path.join(BUILD, "music.mp3");
-if (!existsSync(music)) throw new Error(`No music at ${music}; set MUSIC_FILE.`);
-mkdirSync(PUBLIC, { recursive: true });
+execFileSync('node', [path.join(HERE, 'build.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', env });
 mkdirSync(OUT, { recursive: true });
-cpSync(music, path.join(PUBLIC, "music.mp3"));
-if (existsSync(path.join(BUILD, "audio"))) cpSync(path.join(BUILD, "audio"), path.join(PUBLIC, "audio"), { recursive: true });
 
 const wanted = process.argv.slice(2);
-const clips = (wanted.length > 0 ? wanted : CLIPS).filter((clip) => existsSync(path.join(PUBLIC, clip, "timeline.json")));
-if (clips.length === 0) throw new Error("Nothing to render: no timeline.json under build/public/<clip>/.");
-
-const remotion = (...args) => execFileSync("npx", ["remotion", ...args], { cwd: HERE, stdio: "inherit" });
+const clips = (wanted.length > 0 ? wanted : ['hero', 'writing', 'collaboration', 'review', 'pdf', 'git']).filter((clip) =>
+  existsSync(path.join(BUILD, 'hf', clip, 'index.html')),
+);
 for (const clip of clips) {
-  const timeline = JSON.parse(readFileSync(path.join(PUBLIC, clip, "timeline.json"), "utf8"));
-  remotion("render", clip, path.join(OUT, `${clip}.mp4`), "--codec=h264", "--crf=20");
+  const project = path.join(BUILD, 'hf', clip);
+  const video = path.join(OUT, `${clip}.mp4`);
+  execFileSync('pnpm', ['exec', 'hyperframes', 'render', project, '--output', video, '--fps', '30', '--quality', 'delivery', '--video-frame-format', 'png', '--strict'], {
+    cwd: HERE,
+    stdio: 'inherit',
+    env,
+  });
+  const timeline = JSON.parse(readFileSync(path.join(BUILD, 'public', clip, 'timeline.json'), 'utf8'));
   const posterStep = timeline.steps[1] ?? timeline.steps[0];
-  const posterFrame = posterStep ? Math.round(((posterStep.startMs + posterStep.endMs) / 2 / 1000) * 30) : 30;
-  remotion("still", clip, path.join(OUT, `${clip}.jpg`), `--frame=${posterFrame}`, "--image-format=jpeg");
-  console.log(`${clip}: ${path.join(OUT, `${clip}.mp4`)}`);
+  const at = posterStep ? (posterStep.startMs + posterStep.endMs) / 2000 : 1;
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-ss', String(at), '-i', video, '-frames:v', '1', '-q:v', '3', path.join(OUT, `${clip}.jpg`)], { stdio: 'inherit' });
+  console.log(`${clip}: ${video}`);
 }
