@@ -79,16 +79,23 @@ export function endsLine(input: PeekInput, offset: number): boolean {
   return next === NEWLINE || next === -1;
 }
 
+/** A char that may open a block attribute list after its `[`, as Asciidoctor's `BlockAttributeListRx` allows. */
+function opensAttributeList(code: number): boolean {
+  return code === RBRACK || code === DOT || code === HASH || code === 37 || code === 123 || code === COMMA ||
+    code === 34 || code === APOSTROPHE || (code >= 0 && /[\p{L}\p{N}_]/u.test(String.fromCodePoint(code)));
+}
+
 /**
  * Reports whether the current line is a generic block-attribute line `[..]` whose last
  * non-whitespace character is a closing bracket (for example `[source,ruby]`,
- * `[cols="1,1"]`, `[.lead]`). Excludes block anchors `[[id]]` (start `[[`).
+ * `[cols="1,1"]`, `[.lead]`). Excludes block anchors `[[id]]` (start `[[`). As in Asciidoctor, the
+ * list opens with a word char, one of `.#%{,"'`, or is empty: `[ x]` is text.
  *
  * @param input - The look-ahead view over the input.
  * @returns `true` when the line is a generic block-attribute line.
  */
 export function isBlockAttributeLine(input: PeekInput): boolean {
-  if (input.peek(1) === LBRACK) return false; // `[[` block anchor, not an attribute line
+  if (!opensAttributeList(input.peek(1))) return false; // `[[` is a block anchor, `[ x]` is text
   let offset = 1;
   let lastClose = -1;
   while (offset < 2000) {

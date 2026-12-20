@@ -219,6 +219,9 @@ function startsConditionalDirective(input: InputStream): boolean {
   return CONDITIONAL_DIRECTIVES.some((directive) => peekString(input, directive));
 }
 
+/** The styles under which Asciidoctor reads a list's lines as the verbatim text of a paragraph. */
+const LIST_VERBATIM_STYLES = new Set(['source', 'listing', 'literal']);
+
 /**
  * Accept a BLOCK-START token, but only where the parser is actually positioned to shift it.
  *
@@ -327,8 +330,22 @@ function isOpenFenceLine(input: InputStream, offset: number): boolean {
 }
 
 /**
- * The length of the paragraph starting at `offset`: its lines up to a blank line, a delimiter line or
- * the end, as Asciidoctor reads a paragraph.
+ * Whether the line at `offset` is a block attribute line or a block anchor: metadata for the block below,
+ * which ends a paragraph above it with no blank line between, as Asciidoctor reads a paragraph.
+ *
+ * @param input - The token position.
+ * @param offset - The first char of the line.
+ * @returns `true` when the line holds the next block's attributes.
+ */
+function startsBlockAttributesAt(input: InputStream, offset: number): boolean {
+  if (input.peek(offset) !== LBRACK) return false;
+  const line = { peek: (at: number): number => input.peek(offset + at) };
+  return isBlockAnchorLine(line) || isBlockAttributeLine(line);
+}
+
+/**
+ * The length of the paragraph starting at `offset`: its lines up to a blank line, a delimiter line, a
+ * block attribute line or the end, as Asciidoctor reads a paragraph.
  *
  * @param input - The token position.
  * @param offset - The first char of the paragraph's first line.
@@ -336,7 +353,8 @@ function isOpenFenceLine(input: InputStream, offset: number): boolean {
  */
 function paragraphLength(input: InputStream, offset: number): number {
   let at = nextLineOffset(input, offset);
-  while (input.peek(at) !== -1 && !isBlankLine(input, at) && !startsDelimitedBlock(input, at)) at = nextLineOffset(input, at);
+  while (input.peek(at) !== -1 && !isBlankLine(input, at) && !startsDelimitedBlock(input, at) &&
+      !startsBlockAttributesAt(input, at)) at = nextLineOffset(input, at);
   return at - offset;
 }
 
@@ -353,20 +371,55 @@ function openBlockLength(input: InputStream, offset: number): number {
   return (input.peek(at) === -1 ? at : nextLineOffset(input, at)) - offset;
 }
 
+/** Whether the line at the cursor is a section title: one to six `=`, a space or tab, then text. */
+function startsSectionTitle(input: InputStream): boolean {
+  let count = 0;
+  while (input.peek(count) === EQUALS) count++;
+  if (count === 0 || count > 6 || (input.peek(count) !== SPACE && input.peek(count) !== TAB)) return false;
+  return !endsLine(input, count);
+}
+
+/** Whether a callout list marker (`<1> `, `<.> `) starts the line at the cursor. */
+function startsCalloutMarker(input: InputStream): boolean {
+  if (input.peek(0) !== LANGLE) return false;
+  let close = 1;
+  while (input.peek(close) >= 48 && input.peek(close) <= 57) close++;
+  if (close === 1 && input.peek(1) === DOT) close = 2;
+  return close > 1 && input.peek(close) === 62 && (input.peek(close + 1) === SPACE || input.peek(close + 1) === TAB);
+}
+
 /**
- * Whether the line at the cursor is the body a pending verbatim style applies to: a paragraph line or an
- * open block's fence, not more metadata (an attribute line, an anchor, a title, a comment) or another
- * delimited block, which takes the style its own way.
+ * Whether the line at the cursor starts a list of any kind (bulleted, numbered, lettered, a description
+ * list or callouts), its marker maybe indented.
  *
  * @param input - The token position, at a line start.
+ * @returns `true` when a list starts here.
+ */
+function startsList(input: InputStream): boolean {
+  let indent = 0;
+  while (input.peek(indent) === SPACE || input.peek(indent) === TAB) indent++;
+  return startsListMarker(input, indent) || startsCalloutMarker(input) || findDescriptionTerm(input) !== null;
+}
+
+/**
+ * Whether the line at the cursor is the body a pending style applies to: a paragraph line or an open
+ * block's fence, not more metadata (an attribute line, an anchor, a title, a comment), another delimited
+ * block, which takes the style its own way, or a section title. As in Asciidoctor, only a verbatim style
+ * (`source`, `listing`, `literal`) turns a list into its text; under any other a list stays a list.
+ *
+ * @param input - The token position, at a line start.
+ * @param verbatim - Whether the pending style is one that reads a list as verbatim text.
+ * @param sectionsAllowed - Whether a section title may stand here (outside every delimited block).
  * @returns `true` when the style turns this line's block verbatim.
  */
-function startsStyledBody(input: InputStream): boolean {
+function startsStyledBody(input: InputStream, verbatim: boolean, sectionsAllowed: boolean): boolean {
   const first = input.peek(0);
   if (first === NEWLINE || first === -1 || first === LBRACK) return false;
   if (first === SLASH && input.peek(1) === SLASH) return false;
   if (first === DOT && input.peek(1) !== SPACE && input.peek(1) !== DOT && input.peek(1) !== NEWLINE) return false;
   if (first === COLON) return false;
+  if (sectionsAllowed && startsSectionTitle(input)) return false;
+  if (!verbatim && startsList(input)) return false;
   return isOpenFenceLine(input, 0) || !startsDelimitedBlock(input);
 }
 
@@ -521,8 +574,10 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
   function readBlockStart(input: InputStream, stack: Stack): boolean {
     // A verbatim style above (`[source,bash]`, `[literal]`, `[comment]`) makes the paragraph or the
     // `--` open block below verbatim. Checked before any marker, which such a body does not have.
-    const styled = styledBodyTokens.get(pendingStyle(stack.context) ?? '');
-    if (styled !== undefined && stack.canShift(styled) && startsStyledBody(input)) {
+    const style = pendingStyle(stack.context) ?? '';
+    const styled = styledBodyTokens.get(style);
+    if (styled !== undefined && stack.canShift(styled) &&
+        startsStyledBody(input, LIST_VERBATIM_STYLES.has(style), openFences(stack.context).length === 0)) {
       input.advance(isOpenFenceLine(input, 0) ? openBlockLength(input, 0) : paragraphLength(input, 0));
       input.acceptToken(styled);
       return true;
@@ -1089,7 +1144,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // match its pattern, and a fence or a directive never does.
     const startsBlockFence = (): boolean => startsDelimitedBlock(input) || startsConditionalDirective(input);
     if (headerState(stack.context) === HEADER_AFTER_TITLE && stack.canShift(authorLineToken) &&
-        !startsConditionalDirective(input) && isAuthorLine(input)) {
+        !startsConditionalDirective(input) && !peekString(input, 'include::') && isAuthorLine(input)) {
       consumeToEOL(input);
       acceptBlockToken(input, stack, authorLineToken);
       return;
@@ -1112,8 +1167,8 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // otherwise `endif::[]` right under a paragraph goes unhighlighted (see startsConditionalDirective).
     // The token is a ZERO-WIDTH marker: the line's text is parsed as inline content after it, so the
     // markup on a continuation line is recognised exactly as on the paragraph's first line.
-    if (input.next !== NEWLINE && stack.canShift(paragraphLineToken) &&
-        !startsDelimitedBlock(input) && !startsConditionalDirective(input)) {
+    if (input.next !== NEWLINE && stack.canShift(paragraphLineToken) && !startsDelimitedBlock(input) &&
+        !startsConditionalDirective(input) && !startsBlockAttributesAt(input, 0)) {
       input.acceptToken(paragraphLineToken);
       return;
     }

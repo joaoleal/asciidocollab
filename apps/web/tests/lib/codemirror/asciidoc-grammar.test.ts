@@ -414,6 +414,27 @@ describe('AsciiDoc Lezer Grammar', () => {
     }
   });
 
+  // A block attribute line or a block anchor ends a paragraph too, as Asciidoctor reads one: the
+  // attributes belong to the block below. A title or an attribute entry is still paragraph text.
+  describe('a block attribute line terminates a preceding paragraph (no blank line)', () => {
+    test.each([
+      ['Para\n[NOTE]\nText\n'], ['Para\n[[anchor]]\nText\n'], ['Para\n[x]  \nText\n'],
+      ['Para\n[]\nText\n'], ['Para\n[#id.role]\nText\n'], ['NOTE: Para\n[TIP]\nText\n'],
+    ])('%j is two blocks', (source) => {
+      const tree = parseDocument(source);
+      expect(hasNode(tree, 'ParagraphContinuation')).toBe(false);
+      expect(hasNode(tree, 'BlockAttributeLine') || hasNode(tree, 'BlockAnchor')).toBe(true);
+    });
+
+    test.each([
+      ['Para\n[ x]\nText\n'], ['Para\n[[a b]]\nText\n'], ['Para\n[see below] more\nText\n'],
+      ['Para\n.Title\nText\n'], ['Para\n:attr: x\nText\n'],
+    ])('%j stays one paragraph', (source) => {
+      const tree = parseDocument(source);
+      expect(collectNodes(tree, 'ParagraphContinuation')).toHaveLength(2);
+    });
+  });
+
   // A line containing ONLY whitespace (spaces/tabs) is a blank line in AsciiDoc — it separates
   // blocks exactly like a truly empty line. Reported bug: trailing whitespace on the separating line
   // was absorbed as paragraph text, so the following block (admonition, stem, list, delimited block…)
@@ -1228,10 +1249,10 @@ describe('AsciiDoc Lezer Grammar', () => {
       expect(hasNode(parseDocument('[[1abc]]\n'), 'BlockAnchor')).toBe(false);
     });
 
-    test('a block-anchor-shaped line inside a paragraph stays paragraph text', () => {
-      const tree = parseDocument('Some text.\n[[not-an-anchor]]\n');
-      expect(hasNode(tree, 'BlockAnchor')).toBe(false);
-      expect(collectNodes(tree, 'ParagraphContinuation')).toHaveLength(1);
+    test('a block anchor under a paragraph ends the paragraph, as Asciidoctor reads it', () => {
+      const tree = parseDocument('Some text.\n[[an-anchor]]\n');
+      expect(hasNode(tree, 'BlockAnchor')).toBe(true);
+      expect(hasNode(tree, 'ParagraphContinuation')).toBe(false);
     });
 
     test('a block anchor inside a listing block is verbatim', () => {
@@ -1578,6 +1599,40 @@ example block
       expect(hasNode(tree, 'Paragraph')).toBe(true);
     });
 
+    test.each([
+      ['[source]'], ['[literal]'], ['[comment]'], ['[pass]'],
+    ])('%s over a section title leaves the section title', (line) => {
+      const tree = parseDocument(`${line}\n== Usage\n\nProse.\n`);
+      expect(hasNode(tree, 'Heading1')).toBe(true);
+      expect(hasNode(tree, 'VerbatimParagraph')).toBe(false);
+      expect(hasNode(tree, 'CommentParagraph')).toBe(false);
+    });
+
+    test.each([
+      ['* item'], ['. item'], ['1. item'], ['Term:: definition'], ['<1> callout'],
+    ])('a verbatim style over %s keeps the lines verbatim', (body) => {
+      const tree = parseDocument(`[source]\n${body}\n\nProse.\n`);
+      expect(collectNodes(tree, 'VerbatimParagraph')).toHaveLength(1);
+    });
+
+    test.each([
+      ['[comment]', '* item', 'UnorderedListItem'], ['[pass]', '. item', 'OrderedListItem'],
+      ['[stem]', '* item', 'UnorderedListItem'], ['[comment]', 'Term:: definition', 'DescriptionList'],
+      ['[pass]', '<1> callout', 'CalloutListItem'],
+    ])('%s over a list (%s) leaves the list, which takes the style as a role', (line, body, node) => {
+      const tree = parseDocument(`${line}\n${body}\n\nProse.\n`);
+      expect(hasNode(tree, node)).toBe(true);
+      expect(hasNode(tree, 'VerbatimParagraph')).toBe(false);
+      expect(hasNode(tree, 'CommentParagraph')).toBe(false);
+    });
+
+    test('a styled paragraph ends at a block attribute line', () => {
+      const source = '[source]\ncode here\n[NOTE]\nA real note.\n';
+      const tree = parseDocument(source);
+      expect(collectNodes(tree, 'VerbatimParagraph')).toEqual([{ from: 9, to: source.indexOf('[NOTE]') }]);
+      expect(hasNode(tree, 'BlockAttributeLine')).toBe(true);
+    });
+
     test('a [source] listing fence keeps its listing block', () => {
       const tree = parseDocument('[source,ruby]\n----\nputs 1\n----\n');
       expect(hasNode(tree, 'ListingBlock')).toBe(true);
@@ -1595,6 +1650,15 @@ example block
 
     test('after a list item and a blank line', () => {
       expect(hasNode(parseDocument('* item\n\n  $ cd dir\n'), 'VerbatimParagraph')).toBe(true);
+    });
+
+    test('a literal paragraph ends at a block attribute line or a block anchor', () => {
+      const source = '  $ cd dir\n[NOTE]\nA real note.\n\n  $ ls\n[[next]]\nText.\n';
+      const tree = parseDocument(source);
+      expect(collectNodes(tree, 'VerbatimParagraph')).toEqual([
+        { from: 0, to: source.indexOf('[NOTE]') },
+        { from: source.indexOf('  $ ls'), to: source.indexOf('[[next]]') },
+      ]);
     });
 
     test('an indented line inside a paragraph or list item continues it', () => {
@@ -1843,6 +1907,12 @@ example block
       const tree = parseDocument('= Title\nJane Doe <jane@example.com>; John Roe <john@example.com>\nv2.0\n');
       expect(collectNodes(tree, 'AuthorLine').length).toBe(1);
       expect(collectNodes(tree, 'RevisionLine').length).toBe(1);
+    });
+
+    test('an include directive under the title is resolved first, never the author line', () => {
+      const tree = parseDocument('= Title\ninclude::authors.adoc[]\n\nText.\n');
+      expect(hasNode(tree, 'AuthorLine')).toBe(false);
+      expect(collectNodes(tree, 'Paragraph').length).toBe(1);
     });
 
     // ── The header context is what makes this safe ────────────────────────────
