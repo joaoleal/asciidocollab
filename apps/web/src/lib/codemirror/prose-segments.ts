@@ -37,6 +37,8 @@ export const SPELLCHECK_SKIP_NODES = new Set([
   // BlockAttributeLine), and the `|===` fences and `|` cell separators are pure punctuation — all of
   // it is markup, so none of it may be checked. Cell CONTENT stays prose: only the marks are skipped.
   'TableCols', 'TableFence', 'TableCellMark',
+  // Literal (`l`) and monospace (`m`) table cells are verbatim and code, like a listing and a code span.
+  'LiteralTableCell', 'MonospaceTableCell',
   // CSV/DSV tables are delimited DATA, not prose, so the whole block is skipped (like a listing).
   'CsvTableBlock', 'DsvTableBlock',
   // `[graphviz, mygraph, svg]` — a diagram declaration line is markup (its body is a ListingBlock).
@@ -61,8 +63,11 @@ export const SPELLCHECK_SKIP_NODES = new Set([
 // Handled out-of-band rather than added to SPELLCHECK_SKIP_NODES, which would suppress the body too.
 const ROLE_SPAN_NODE = 'RoleSpan';
 
-/** The table block whose `|` cell separators are markup even where the grammar leaves them untokenized. */
-const TABLE_BLOCK_NODE = 'TableBlock';
+/** A backslash escape (`\|`, `\*`): it renders as the escaped character alone. */
+const ESCAPE_NODE = 'Escape';
+
+/** A table cell's mark (`|`, `a|`, `2+|`): it starts a cell, so it starts a piece of prose of its own. */
+const TABLE_CELL_MARK_NODE = 'TableCellMark';
 
 /** The name an attribute entry line sets or unsets (`:name: value`, `:name!:`, `:!name:`). */
 const ATTRIBUTE_ENTRY_NAME_RE = /^:!?([A-Za-z0-9][\w-]*)!?:/gm;
@@ -325,20 +330,14 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       for (let index = bodyTo; index < node.to; index++) cls[index] = DROP; // `##` suffix
       return; // body chars stay KEEP so they join the surrounding prose
     }
-    if (node.name === TABLE_BLOCK_NODE) {
-      // The grammar models only the ROW-LEADING `|` as a TableCellMark; every further separator on the
-      // line falls into inline content (a deliberate highlighting simplification). For prose they are
-      // all markup, so skip every `|` inside the table rather than leaking separators into a segment.
-      // Each cell is its own piece of text, so a separator also starts a new segment: joined, the cells
-      // of a row (`Name Default Meaning`) read as one ungrammatical sentence.
-      for (let index = node.from; index < node.to; index++) {
-        if (text[index] !== '|') continue;
-        cls[index] = BOUNDARY;
-        // A `|===` fence is no cell: a fragment started there would carry over to the block after it.
-        const fence = (index === 0 || text[index - 1] === '\n') && text.startsWith('|===', index);
-        if (!fence) startSegment(index, true);
-      }
-      return; // keep descending: the fences and cell marks mark themselves below
+    if (node.name === ESCAPE_NODE) {
+      cls[node.from] = DROP; // the backslash; the character it escapes is text
+      return;
+    }
+    if (node.name === TABLE_CELL_MARK_NODE) {
+      // Each cell is its own piece of text: joined, the cells of a row (`Name Default Meaning`) read
+      // as one ungrammatical sentence. The mark itself is skipped below with the other table markup.
+      startSegment(node.from, true);
     }
     if (SPELLCHECK_SKIP_NODES.has(node.name)) {
       for (let index = node.from; index < node.to; index++) cls[index] = BOUNDARY;

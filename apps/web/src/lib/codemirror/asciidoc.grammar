@@ -24,7 +24,9 @@
   blockMacroToken,
   descListToken,
   listingDelim, literalDelim, exampleDelim, sidebarDelim, quoteDelim, passthroughDelim, openDelim, tableDelim,
-  exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim,
+  exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim,
+  cellMark, literalCellMark, monoCellMark, strongCellMark, emphasisCellMark, headerCellMark, asciidocCellMark,
+  literalCellText,
   csvTableDelim, dsvTableDelim,
   stemAttrToken, admonAttrToken,
   diagramDeclToken,
@@ -163,7 +165,7 @@ StemBlock        { StemAnnotation   PassthroughFence blockBody PassthroughFence 
 // Legacy fallback: `admonAttrToken` is never emitted (per-severity tokens handle all [NOTE]/[TIP]/…).
 AdmonitionBlock  { AdmonAnnotation  ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
 
-TableBlock       { TableFence tableBody TableFence }
+TableBlock       { TableFence<tableDelim> tableBody TableFence<tableEndDelim> }
 CsvTableBlock    { CsvTableFence blockBody CsvTableFence }
 DsvTableBlock    { DsvTableFence blockBody DsvTableFence }
 
@@ -184,7 +186,7 @@ LiteralFence     { literalDelim }
 PassthroughFence { passthroughDelim }
 CsvTableFence    { csvTableDelim }
 DsvTableFence    { dsvTableDelim }
-TableFence       { tableDelim }
+TableFence<delim> { delim }
 
 // Block-attribute annotation lines ([stem], [NOTE], etc.)
 StemAnnotation    { stemAttrToken }
@@ -226,11 +228,29 @@ RevisionLine { revisionLineToken }
 blockBody   { bodyLine* }
 bodyLine    { rawBodyLine | blankLine }
 
-tableBody   { (tableRow | blankLine)* }
-tableRow    { TableCellMark inlineContent? lineEnd }
-// Named wrapper so the leading `|` cell separator carries the muted markup colour (FR-046). Only the
-// row-leading pipe is modelled here; any further `|` on the line falls into inlineContent.
-TableCellMark { tableCellMark }
+// A table is a run of cells, as Asciidoctor reads it: each starts at an unescaped separator, mid-line
+// too, and runs to the next one, across lines. The tokenizer names the cell's style in its mark (from
+// the cell's specifier, else its column in `cols`; none in the header row), and the style decides how
+// the text parses: a literal cell is verbatim, an AsciiDoc cell holds blocks, the rest are inline text.
+tableBody   { blankLine* LeadingTableCell? tableCell* }
+tableCell {
+  TableCell | LiteralTableCell | MonospaceTableCell | StrongTableCell | EmphasisTableCell | HeaderTableCell |
+  AsciidocTableCell
+}
+TableCell          { TableCellMark<cellMark>          cellText? }
+// Text before a table's first separator is a cell too: Asciidoctor recovers that way.
+LeadingTableCell[@name=TableCell] { inline cellText? }
+LiteralTableCell   { TableCellMark<literalCellMark>   literalCellBody }
+MonospaceTableCell { TableCellMark<monoCellMark>      cellText? }
+StrongTableCell    { TableCellMark<strongCellMark>    cellText? }
+EmphasisTableCell  { TableCellMark<emphasisCellMark>  cellText? }
+HeaderTableCell    { TableCellMark<headerCellMark>    cellText? }
+AsciidocTableCell  { TableCellMark<asciidocCellMark>  block* }
+cellText        { (inline | nl | blankLineToken)+ }
+literalCellBody { (LiteralCellText | nl | blankLineToken)* }
+LiteralCellText { literalCellText }
+// The separator with the specifier written before it (`|`, `a|`, `2+|`): markup, so it recedes.
+TableCellMark<mark> { mark }
 
 // A blank line is a bare newline OR a whitespace-only line (the external tokenizer emits
 // `blankLineToken` for spaces/tabs followed by a newline) — both separate blocks in AsciiDoc.
@@ -269,7 +289,7 @@ inline {
   InlineSet | AttributeReference | CrossReference | Footnote | InlineMacro |
   Passthrough | BiblioAnchor | InlineAnchor | Replacement | Entity | Callout |
   UiMacro | InlineStem | Link | SmartQuote | HardBreak |
-  inlineWord | spaceTok | punctFallback | ltFallback | quoteFallback | markFallback | sentencePunct
+  inlineWord | spaceTok | punctFallback | ltFallback | quoteFallback | markFallback | sentencePunct | Escape
 }
 
 // Bold/Italic/Monospace are emitted as a SINGLE boundary-checked external token spanning the whole
@@ -291,11 +311,13 @@ Superscript { caretMark       innerContent caretMark }
 // DISTINCT emphasis for KNOWN roles via a decoration (asciidoc-highlight-tags maps the generic tag).
 RoleSpan   { roleSpanMark }
 
-innerContent { (inlineWord | spaceTok | punctFallback | ltFallback | quoteFallback | markFallback | sentencePunct)+ }
+innerContent { (inlineWord | spaceTok | punctFallback | ltFallback | quoteFallback | markFallback | sentencePunct | Escape)+ }
 
 // Inline attribute assignment `{set:name:value}` / `{set:name!}` (FR-040/FR-042). Highlighted as an
 // attribute construct (same tag as a `{name}` reference). Distinct token so it wins over a `{`-started
 // reference; the `set:` literal makes the discrimination unambiguous.
+// A backslash and the markup character it escapes; Asciidoctor renders the character alone.
+Escape             { escapeMark }
 InlineSet          { inlineSet }
 AttributeReference { attrRef }
 // A cross-reference `<<target>>` or `<<target,label>>`. The target id and the optional display
@@ -342,9 +364,6 @@ HardBreak     { hardBreakToken }
 
   // Raw body line — any non-empty line inside delimited blocks
   rawBodyLine { ![\n]+ "\n" }
-
-  // Table cell start (inline in table rows)
-  tableCellMark { "|" }
 
   // Inline markup delimiters
   // A lone emphasis-mark char (`*`, `_`, backtick) that the external tokenizer did NOT consume as a
@@ -417,7 +436,10 @@ HardBreak     { hardBreakToken }
 
   // Lone narrowed-out starter chars that began no construct — kept as plain text so prose
   // tokenizes without parser errors (`1 + 2`, `f(x)`, `Q&A`, `a < b`, `[note]`, `don't`, `"x"`).
-  punctFallback { $[+\[(&] }
+  punctFallback { $[+\[(&\\] }
+  // A backslash escapes the markup character after it (`\*not bold*`, a table's `\|`): the pair is
+  // plain text, so the character opens nothing. A lone backslash (`C:\Users`) is plain text too.
+  escapeMark { "\\" $[*_`#^~+{\[<|'"\\] }
   ltFallback    { "<" }
   quoteFallback { $["'] }
 

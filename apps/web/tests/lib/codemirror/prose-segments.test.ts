@@ -705,6 +705,18 @@ describe('extractProseSegments', () => {
   });
 });
 
+describe('the prose of a table', () => {
+  test('skips literal and monospace cells and reads every other cell on its own', () => {
+    const text = '[cols="1,l,m,1"]\n|===\n|First cell |teh literal |teh code |Last cell\n|===\n';
+    expect(segmentTexts(text)).toEqual(['First cell', 'Last cell']);
+  });
+
+  test('reads an escaped separator as cell text, not a new cell', () => {
+    const text = '|===\n|this \\| that\n|===\n';
+    expect(segmentTexts(text)).toEqual(['this | that']);
+  });
+});
+
 describe('the prose of a compound block', () => {
   test.each([
     ['an example block', '====\nThe *bold* `make` teh cat.\n====\n'],

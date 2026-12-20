@@ -3,7 +3,7 @@ import type { InputStream, Stack } from '@lezer/lr';
 import {
   NEWLINE, SPACE, TAB, EQUALS, DASH, STAR, UNDERSCORE, BACKTICK,
   PLUS, SLASH, COLON, PIPE, DOT, LBRACK, RBRACK, SEMICOLON, COMMA,
-  APOSTROPHE, LANGLE, BANG,
+  APOSTROPHE, LANGLE, BANG, BACKSLASH,
   isBreakLine,
   endsLine,
   isBlockAttributeLine,
@@ -23,7 +23,9 @@ import {
   scanInlineMark,
 } from './asciidoc-block-token-helpers';
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
-import { HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFence, openFences } from './asciidoc-block-context-logic';
+import {
+  HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFences, openTable, headerState, parseCellSpec, cellStyle,
+} from './asciidoc-block-context-logic';
 
 /**
  * When the cursor sits on the opening `[` of a line, reports the diagram notation it declares — but
@@ -58,6 +60,70 @@ function diagramDeclNotation(input: InputStream): DiagramNotation | null {
     lineEnd++;
   }
   return startsDelimitedBlock(input, lineEnd + 1) ? notation : null;
+}
+
+/** The characters a cell specifier is written with: digits, `.`, `*`, `+`, alignment marks and a style letter. */
+function isCellSpecChar(code: number): boolean {
+  return (code >= 48 && code <= 57) || code === DOT || code === STAR || code === PLUS || code === LANGLE ||
+    code === 94 /* ^ */ || code === 62 /* > */ || (code >= 97 && code <= 122);
+}
+
+/**
+ * The length of the cell mark at the cursor: an unescaped separator, or a specifier (at a line start or
+ * after whitespace, as Asciidoctor requires) directly followed by one.
+ *
+ * @param input - The token position.
+ * @param separator - The table's cell separator.
+ * @returns The mark's length including the separator, or `0` when no cell starts here.
+ */
+function cellMarkLength(input: InputStream, separator: number): number {
+  if (input.next === separator) return input.peek(-1) === BACKSLASH ? 0 : 1;
+  const before = input.peek(-1);
+  if (!(before === -1 || before === NEWLINE || before === SPACE || before === TAB)) return 0;
+  let length = 0;
+  while (length < 16 && isCellSpecChar(input.peek(length))) length++;
+  if (length === 0 || input.peek(length) !== separator) return 0;
+  return parseCellSpec(readText(input, length)) === null ? 0 : length + 1;
+}
+
+/**
+ * The length of a literal cell's text from the cursor: up to the next cell mark on the line, or the
+ * line's end.
+ *
+ * @param input - The token position, inside a literal cell.
+ * @param separator - The table's cell separator.
+ * @returns The number of characters of literal text.
+ */
+function literalRunLength(input: InputStream, separator: number): number {
+  let offset = 0;
+  for (;;) {
+    const code = input.peek(offset);
+    if (code === NEWLINE || code === -1) return offset;
+    if (code === separator && input.peek(offset - 1) !== BACKSLASH) {
+      let start = offset;
+      while (start > 0 && isCellSpecChar(input.peek(start - 1))) start--;
+      const lead = input.peek(start - 1);
+      const specStarts = start > 0 && start < offset && (lead === SPACE || lead === TAB) &&
+        parseCellSpec(readText(input, offset, start)) !== null;
+      return specStarts ? start : offset;
+    }
+    offset++;
+  }
+}
+
+/** The text of `length` characters from the cursor (from `from`), for short runs like a cell specifier. */
+function readText(input: InputStream, length: number, from = 0): string {
+  let text = '';
+  for (let offset = from; offset < length; offset++) text += String.fromCodePoint(input.peek(offset));
+  return text;
+}
+
+/** True when the line at the cursor is a table delimiter: `|===` (three or more `=`) alone on the line. */
+function isTableFenceLine(input: InputStream): boolean {
+  if (input.next !== PIPE) return false;
+  let equals = 0;
+  while (input.peek(1 + equals) === EQUALS) equals++;
+  return equals >= 3 && endsLine(input, 1 + equals);
 }
 
 /** How far past an admonition style line its fence is looked for: metadata lines rarely run this long. */
@@ -189,17 +255,16 @@ function acceptBlockToken(input: InputStream, stack: Stack, token: number): bool
  *
  * @param input - The token position, at the start of the fence line.
  * @param stack - The parser stack, whose context names the open fences.
- * @param length - The number of fence characters on the line.
+ * @param fence - The fence line, without trailing whitespace.
  * @param open - The term id of the opening fence.
  * @param close - The term id of the closing fence.
  * @param closeInnermost - The closing term that ends the innermost construct here, or `null`.
  * @returns Whether a fence token was accepted.
  */
 function acceptCompoundFence(
-  input: InputStream, stack: Stack, length: number, open: number, close: number,
+  input: InputStream, stack: Stack, fence: string, open: number, close: number,
   closeInnermost: (stack: Stack) => number | null,
 ): boolean {
-  const fence = String.fromCodePoint(input.next).repeat(length);
   const fences = openFences(stack.context);
   const depth = fences.indexOf(fence);
   if (depth !== -1) {
@@ -229,7 +294,9 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     attrEntryToken: attributeEntryToken,
     commentBlockDelim, commentLineToken, blockMacroToken, descListToken,
     listingDelim, literalDelim, exampleDelim, sidebarDelim, quoteDelim, passthroughDelim,
-    openDelim, tableDelim, csvTableDelim, dsvTableDelim,
+    openDelim, tableDelim, csvTableDelim, dsvTableDelim, tableEndDelim,
+    cellMark, literalCellMark, monoCellMark, strongCellMark, emphasisCellMark, headerCellMark, asciidocCellMark,
+    literalCellText,
     exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim,
     stemAttrToken: stemAttributeToken,
     diagramDeclToken,
@@ -253,9 +320,13 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     ['[IMPORTANT]', admonImportantAttrToken], ['[CAUTION]', admonCautionAttrToken],
   ];
   const compoundCloser = new Map<string, number>([
-    ['=', exampleEndDelim], ['*', sidebarEndDelim], ['_', quoteEndDelim], ['-', openEndDelim],
+    ['=', exampleEndDelim], ['*', sidebarEndDelim], ['_', quoteEndDelim], ['-', openEndDelim], ['|', tableEndDelim],
   ]);
-  const verbatimClosers = [listingDelim, literalDelim, passthroughDelim, commentBlockDelim, tableDelim, csvTableDelim, dsvTableDelim];
+  const verbatimClosers = [listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim];
+  const cellMarks = new Map<string, number>([
+    ['l', literalCellMark], ['m', monoCellMark], ['s', strongCellMark], ['e', emphasisCellMark],
+    ['h', headerCellMark], ['a', asciidocCellMark],
+  ]);
 
   /**
    * The closing term that ends the innermost construct at the stack: the innermost compound block's
@@ -264,9 +335,12 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
    * is still open inside that block.
    */
   function closeInnermost(stack: Stack): number | null {
-    const innermost = openFence(stack.context);
-    const closer = innermost === null ? undefined : compoundCloser.get(innermost[0]);
+    const innermost = openFences(stack.context).at(-1);
+    const closer = innermost === undefined ? undefined : compoundCloser.get(innermost[0]);
     if (closer !== undefined && stack.canShift(closer)) return closer;
+    // A verbatim fence closes only from inside its body, where no block can open; anywhere else the
+    // same token would OPEN a block, and a zero-length opening fence repeats without end.
+    if (stack.canShift(exampleDelim)) return null;
     return verbatimClosers.find((term) => stack.canShift(term)) ?? null;
   }
 
@@ -303,7 +377,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       const afterEquals = input.peek(count);
 
       // Asciidoctor allows no section inside a delimited block: `== Inside` there is a paragraph.
-      if ((afterEquals === SPACE || afterEquals === TAB) && openFence(stack.context) === null) {
+      if ((afterEquals === SPACE || afterEquals === TAB) && openFences(stack.context).length === 0) {
         const afterSpace = input.peek(count + 1);
         // The marker is separated from the title by a space OR a tab (Asciidoctor `[ \t]+`). A section
         // title must have actual title text: skip the run of spaces/tabs after the marker and require a
@@ -323,7 +397,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         // through to a paragraph), matching Asciidoctor: `=======  Not a Section` is plain text.
         if (hasTitle && count === 6) { consumeToEOL(input); return acceptBlockToken(input, stack, heading5Token); }
       }
-      if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, exampleDelim, exampleEndDelim, closeInnermost);
+      if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, String.fromCodePoint(ch).repeat(count), exampleDelim, exampleEndDelim, closeInnermost);
       return false;
     }
 
@@ -333,7 +407,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       while (input.peek(count) === DASH) count++;
       const afterDash = input.peek(count);
       if (count >= 4 && endsLine(input, count)) { consumeToEOL(input); return acceptBlockToken(input, stack, listingDelim); }
-      if (count === 2 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, openDelim, openEndDelim, closeInnermost);
+      if (count === 2 && endsLine(input, count)) return acceptCompoundFence(input, stack, String.fromCodePoint(ch).repeat(count), openDelim, openEndDelim, closeInnermost);
       if (count === 1 && afterDash === SPACE) {
         // Dash checklist `- [ ] ` — checked before the plain dash bullet (Asciidoctor allows
         // checkboxes on `-` as well as `*`); produces the existing ChecklistItem node.
@@ -357,7 +431,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       let count = 0;
       while (input.peek(count) === STAR) count++;
       const afterStar = input.peek(count);
-      if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, sidebarDelim, sidebarEndDelim, closeInnermost);
+      if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, String.fromCodePoint(ch).repeat(count), sidebarDelim, sidebarEndDelim, closeInnermost);
       if (afterStar === SPACE && input.peek(count + 1) === LBRACK) {
         const boxChar = input.peek(count + 2);
         if ((boxChar === SPACE || boxChar === 120 || boxChar === 88 || boxChar === STAR) &&
@@ -378,7 +452,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     if (ch === UNDERSCORE) {
       let count = 0;
       while (input.peek(count) === UNDERSCORE) count++;
-      if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, quoteDelim, quoteEndDelim, closeInnermost);
+      if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, String.fromCodePoint(ch).repeat(count), quoteDelim, quoteEndDelim, closeInnermost);
       return false;
     }
 
@@ -442,8 +516,10 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
 
     // ── '|' : tableDelim ──────────────────────────────────────────────────────
     if (ch === PIPE) {
-      if (input.peek(1) === EQUALS && input.peek(2) === EQUALS && input.peek(3) === EQUALS) {
-        consumeToEOL(input); return acceptBlockToken(input, stack, tableDelim);
+      let equals = 0;
+      while (input.peek(1 + equals) === EQUALS) equals++;
+      if (equals >= 3 && endsLine(input, 1 + equals)) {
+        return acceptCompoundFence(input, stack, `|${'='.repeat(equals)}`, tableDelim, tableEndDelim, closeInnermost);
       }
       return false;
     }
@@ -620,6 +696,50 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       return;
     }
 
+    // ── Table cells ────────────────────────────────────────────────────────────────────────────
+    // Asciidoctor reads a table's text cell by cell before it parses any of them: every unescaped
+    // separator starts a cell, mid-line too, with the specifier written just before it (`2+|`, `a|`).
+    // The cell's style, from that specifier or else from its column in `cols`, decides how its text
+    // parses, so the mark token names the style. Inside an AsciiDoc cell a separator also ends what
+    // is open there: an unclosed block inside the cell closes first, and a paragraph line ends.
+    const tableAt = openTable(stack.context);
+    if (tableAt !== null && !(isLineStart(input) && isTableFenceLine(input))) {
+      const { table, innermost } = tableAt;
+      const separator = table.separator.codePointAt(0) ?? PIPE;
+      const markLength = cellMarkLength(input, separator);
+      if (markLength > 0 && innermost) {
+        const spec = parseCellSpec(readText(input, markLength - 1)) ?? { factor: 1, colspan: 1, rowspan: 1, style: null };
+        const term = cellMarks.get(cellStyle(table, spec)) ?? cellMark;
+        if (stack.canShift(term)) {
+          // An AsciiDoc cell's text is a document of its own, stripped like any cell's, so the
+          // whitespace after its mark belongs to the mark and its first line starts a block there.
+          let length = markLength;
+          if (term === asciidocCellMark) while (input.peek(length) === SPACE || input.peek(length) === TAB) length++;
+          advanceBy(input, length);
+          input.acceptToken(term);
+          return;
+        }
+        if (stack.canShift(endOfInputToken)) {
+          input.acceptToken(endOfInputToken);
+          return;
+        }
+      } else if (markLength > 0) {
+        const inner = closeInnermost(stack);
+        if (inner !== null) {
+          input.acceptToken(inner);
+          return;
+        }
+      }
+      if (markLength === 0 && stack.canShift(literalCellText)) {
+        const length = literalRunLength(input, separator);
+        if (length > 0) {
+          advanceBy(input, length);
+          input.acceptToken(literalCellText);
+          return;
+        }
+      }
+    }
+
     // Hard line break: a `+` preceded by whitespace and immediately followed by a line end.
     // Checked before the line-start gate so it is recognised mid-document; consumes only the
     // `+` (the newline stays a separate token). `peek(-1)` sees the already-consumed space.
@@ -658,7 +778,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         !(isLineStart(input) && (stack.canShift(paragraphLineToken) || stack.canShift(continuationLineToken)))) {
       const token = input.next === STAR ? boldMarkToken : (input.next === UNDERSCORE ? italicMarkToken : monoMarkToken);
       if (stack.canShift(token)) {
-        const span = scanInlineMark(input, input.next, input.peek(-1));
+        const span = scanInlineMark(input, input.next, input.peek(-1), tableAt?.innermost ? tableAt.table.separator.codePointAt(0) : undefined);
         if (span !== null) {
           for (let index = 0; index < span.length; index++) input.advance();
           input.acceptToken(token);
@@ -667,7 +787,11 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       }
     }
 
-    if (!isLineStart(input)) return;
+    // The start of an AsciiDoc cell's text is a line start for its first block (`a|* item` is a list).
+    const startsAsciidocCell = tableAt?.innermost === true && stack.canShift(unorderedMarker) &&
+      !stack.canShift(paragraphLineToken) && (input.peek(-1) === tableAt.table.separator.codePointAt(0) ||
+        input.peek(-1) === SPACE || input.peek(-1) === TAB);
+    if (!isLineStart(input) && !startsAsciidocCell) return;
     if (input.next === -1) return;
 
     // A WHITESPACE-ONLY line (spaces/tabs then a newline or EOF) is a BLANK line in AsciiDoc — it
@@ -705,7 +829,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // Deliberately scoped to `HEADER_START`: that state exists only until the first real block, and it
     // is absorbing thereafter, so this fires at most on the leading blank lines of a file and every
     // other empty line in the document keeps the `nl` path untouched.
-    if (input.next === NEWLINE && stack.context === HEADER_START && stack.canShift(blankLineToken)) {
+    if (input.next === NEWLINE && headerState(stack.context) === HEADER_START && stack.canShift(blankLineToken)) {
       input.advance();
       input.acceptToken(blankLineToken);
       return;
@@ -742,13 +866,13 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // same exclusion the paragraph-absorption branch below makes, and for the same reason: consuming
     // an opening fence as metadata would leave its block unclosed and swallow the rest of the document.
     const startsBlockFence = (): boolean => startsDelimitedBlock(input) || startsConditionalDirective(input);
-    if (stack.context === HEADER_AFTER_TITLE && stack.canShift(authorLineToken) &&
+    if (headerState(stack.context) === HEADER_AFTER_TITLE && stack.canShift(authorLineToken) &&
         !startsBlockFence() && isAuthorLine(input)) {
       consumeToEOL(input);
       acceptBlockToken(input, stack, authorLineToken);
       return;
     }
-    if (stack.context === HEADER_AFTER_AUTHOR && stack.canShift(revisionLineToken) &&
+    if (headerState(stack.context) === HEADER_AFTER_AUTHOR && stack.canShift(revisionLineToken) &&
         !startsBlockFence() && isRevisionLine(input)) {
       consumeToEOL(input);
       acceptBlockToken(input, stack, revisionLineToken);

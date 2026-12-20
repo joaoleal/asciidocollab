@@ -34,47 +34,319 @@ export const HEADER_AFTER_AUTHOR = 2;
 export const BODY = 3;
 
 /**
- * The fence stacks of the compound blocks open at a position, interned so the context stays a number.
+ * A table open at a position: its fence, cell separator and column styles, and where its next cell
+ * goes. Asciidoctor styles a cell by its column (`[cols="1,l"]` makes the second column literal) unless
+ * the cell's own specifier names a style (`a|`), and the header row takes no column style, so the
+ * tokenizer must know where the next cell lands. Asciidoctor picks the column style by how many cells
+ * its row already holds, spans aside, while column and row spans (`2+|`, `.2+|`) decide where a row is
+ * full; both are kept here as it keeps them.
+ */
+export interface TableFrame {
+  /** The delimiter line that opened the table (`|===`); only the same line closes it. */
+  readonly fence: string;
+  /** The cell separator: `|`, or the table's `separator` attribute. */
+  readonly separator: string;
+  /** One style letter per column (`a`, `l`, `m`…), `d` for the default. */
+  readonly styles: readonly string[];
+  /** Whether the first row is the header row. */
+  readonly header: boolean;
+  /** The row the last cell went into; `-1` before the first cell. */
+  readonly row: number;
+  /** The column after the last cell. */
+  readonly column: number;
+  /** How many cells the current row holds: the index of the column style the next cell takes. */
+  readonly cells: number;
+  /** Per column, whether a row span from above covers it in the current row. */
+  readonly covered: readonly boolean[];
+  /** Per column, how many rows below the current one a row span still covers. */
+  readonly below: readonly number[];
+}
+
+/** An open block: a compound block's fence line, or a table. */
+type Frame = string | TableFrame;
+
+/** What an attribute line above a table says about it. */
+interface TableAttributes {
+  readonly cols: string | null;
+  readonly header: boolean | null;
+  readonly separator: string | null;
+}
+
+/** Everything the context holds: the header state, the open blocks (innermost last), pending table attributes. */
+interface BlockState {
+  readonly header: number;
+  readonly frames: readonly Frame[];
+  readonly pending: TableAttributes | null;
+}
+
+/**
+ * The block states, interned so the context stays a number. Contexts `0`–`3` are the header states
+ * with no block open and nothing pending; every other id names a state past or inside them.
  *
  * Example, sidebar, quote and open blocks hold ordinary blocks, and Asciidoctor closes one only at a
  * line that repeats its opening fence exactly: `======` inside a `====` block opens a nested example
- * block, it does not close the outer one. The tokenizer therefore needs to know the innermost open
- * fence. Contexts `0`–`3` are the header states with no block open; every other id names a stack of
- * open fences (always past the header, since a fence ends it), innermost last.
+ * block, it does not close the outer one. The tokenizer therefore needs the open fences.
  */
-const fenceStacks: (readonly string[])[] = [[], [], [], []];
-const fenceStackIds = new Map<string, number>();
+const states: BlockState[] = [0, 1, 2, 3].map((header) => ({ header, frames: [], pending: null }));
+const stateIds = new Map<string, number>(states.map((state, id) => [JSON.stringify(state), id]));
 
-/** The context id for a non-empty stack of open fences. */
-function internFences(fences: readonly string[]): number {
-  const key = fences.join('\n');
-  let id = fenceStackIds.get(key);
+/** The context id for a state. */
+function intern(state: BlockState): number {
+  const key = JSON.stringify(state);
+  let id = stateIds.get(key);
   if (id === undefined) {
-    id = fenceStacks.length;
-    fenceStacks.push(fences);
-    fenceStackIds.set(key, id);
+    id = states.length;
+    states.push(state);
+    stateIds.set(key, id);
   }
   return id;
+}
+
+/** The state a context names; an unknown id reads as the body. */
+function stateOf(context: number): BlockState {
+  return states[context] ?? states[BODY];
+}
+
+/**
+ * The document-header state at a context, whatever blocks are open or attributes pending.
+ *
+ * @param context - The parse context.
+ * @returns One of {@link HEADER_START}, {@link HEADER_AFTER_TITLE}, {@link HEADER_AFTER_AUTHOR}, {@link BODY}.
+ */
+export function headerState(context: number): number {
+  return stateOf(context).header;
 }
 
 /**
  * The fence of the innermost compound block open at a context.
  *
  * @param context - The parse context.
- * @returns The fence line (`====`, `****`, `--`…), or `null` when no compound block is open.
+ * @returns The fence line (`====`, `****`, `--`…), or `null` when the innermost open block is a table
+ *   or nothing is open.
  */
 export function openFence(context: number): string | null {
-  return fenceStacks[context]?.at(-1) ?? null;
+  const innermost = stateOf(context).frames.at(-1);
+  return typeof innermost === 'string' ? innermost : null;
 }
 
 /**
- * The fences of every compound block open at a context, outermost first.
+ * The fence lines of every block open at a context, outermost first; a table's is its `|===` line.
  *
  * @param context - The parse context.
- * @returns The open fence lines; empty when no compound block is open.
+ * @returns The open fence lines; empty when nothing is open.
  */
 export function openFences(context: number): readonly string[] {
-  return fenceStacks[context] ?? [];
+  return stateOf(context).frames.map((frame) => (typeof frame === 'string' ? frame : frame.fence));
+}
+
+/**
+ * The table open at a context and whether it is the innermost open block.
+ *
+ * @param context - The parse context.
+ * @returns The innermost open table, or `null` when no table is open.
+ */
+export function openTable(context: number): { table: TableFrame; innermost: boolean } | null {
+  const { frames } = stateOf(context);
+  for (let index = frames.length - 1; index >= 0; index--) {
+    const frame = frames[index];
+    if (typeof frame !== 'string') return { table: frame, innermost: index === frames.length - 1 };
+  }
+  return null;
+}
+
+/** A cell specifier: how many copies of the cell, the columns and rows it spans, and its style. */
+export interface CellSpec {
+  /** How many copies of the cell the specifier makes (`3*`). */
+  readonly factor: number;
+  /** How many columns the cell spans (`2+`). */
+  readonly colspan: number;
+  /** How many rows the cell spans (`.2+`). */
+  readonly rowspan: number;
+  /** The cell's own style letter (`a`, `l`…), or `null` to take its column's. */
+  readonly style: string | null;
+}
+
+const CELL_SPEC_RE = /^(?:(\d+(?:\.\d*)?|(?:\d*\.)?\d+)([*+]))?(?:[<^>](?:\.[<^>]?)?|(?:[<^>]?\.)?[<^>])?([a-z])?$/;
+
+/**
+ * Parse the specifier written before a cell separator (`2+`, `.2+`, `3*`, `^.>a`…).
+ *
+ * @param text - The text between the start of the specifier and the separator; empty for none.
+ * @returns The specifier, or `null` when the text is not one.
+ */
+export function parseCellSpec(text: string): CellSpec | null {
+  const match = CELL_SPEC_RE.exec(text);
+  if (match === null) return null;
+  const [, numbers, operator, style] = match;
+  let factor = 1;
+  let colspan = 1;
+  let rowspan = 1;
+  if (operator === '*') factor = Number.parseInt(numbers, 10) || 1;
+  if (operator === '+') {
+    const [columns, rows] = numbers.split('.');
+    colspan = Number.parseInt(columns, 10) || 1;
+    rowspan = rows === undefined ? 1 : Number.parseInt(rows, 10) || 1;
+  }
+  return { factor, colspan, rowspan, style: style ?? null };
+}
+
+/**
+ * Move a table to where its next cell goes: past the columns a row span covers, and onto the next row
+ * when the current one is full.
+ *
+ * @param table - The table before the cell.
+ * @returns The table with `row` and `column` naming the next cell's place.
+ */
+export function placeNextCell(table: TableFrame): TableFrame {
+  let { row, column, cells, covered, below } = table;
+  const columns = table.styles.length;
+  for (let guard = 0; guard <= 3 * columns + 3; guard++) {
+    if (row >= 0 && column < columns && !covered[column]) return { ...table, row, column, cells, covered, below };
+    if (row >= 0 && column < columns) { column++; continue; }
+    row++;
+    column = 0;
+    cells = 0;
+    covered = below.map((rows) => rows > 0);
+    below = below.map((rows) => Math.max(0, rows - 1));
+  }
+  return { ...table, row, column: 0, cells: 0, covered: covered.map(() => false), below };
+}
+
+/** The table after a cell with `spec` has been placed at its next position. */
+function placeCell(table: TableFrame, spec: CellSpec): TableFrame {
+  let next = table;
+  for (let copy = 0; copy < spec.factor; copy++) {
+    next = placeNextCell(next);
+    const end = Math.min(next.styles.length, next.column + spec.colspan);
+    const below = next.below.map((rows, column) =>
+      column >= next.column && column < end ? Math.max(rows, spec.rowspan - 1) : rows);
+    next = { ...next, column: end, cells: next.cells + 1, below };
+  }
+  return next;
+}
+
+/**
+ * The style a cell at the table's next position takes: its own specifier's style, else none in the
+ * header row, else its column's.
+ *
+ * @param table - The table before the cell.
+ * @param spec - The cell's specifier.
+ * @returns The style letter (`d` for the default, `h` for a header cell).
+ */
+export function cellStyle(table: TableFrame, spec: CellSpec): string {
+  const place = placeNextCell(table);
+  if (table.header && place.row === 0) return 'h';
+  return spec.style ?? table.styles[place.cells] ?? 'd';
+}
+
+const STYLE_LETTERS = new Set(['a', 'd', 'e', 'h', 'l', 'm', 's', 'v']);
+
+/** The column styles a `cols` value declares (`1,l`, `3*`, `2*>m,1`, `3`). */
+function columnStyles(cols: string): string[] {
+  const trimmed = cols.trim();
+  if (/^\d+$/.test(trimmed)) return Array.from({ length: Number.parseInt(trimmed, 10) }, () => 'd');
+  const styles: string[] = [];
+  for (const entry of trimmed.split(/[,;]/)) {
+    const spec = entry.trim();
+    if (spec.length === 0) continue;
+    const multiplier = /^(\d+)\*/.exec(spec);
+    const copies = multiplier === null ? 1 : Number.parseInt(multiplier[1], 10);
+    const last = spec.at(-1) ?? '';
+    const style = STYLE_LETTERS.has(last) ? last : 'd';
+    for (let copy = 0; copy < copies; copy++) styles.push(style);
+  }
+  return styles;
+}
+
+/** What an attribute line (`[cols="1,l", options="header"]`) says about a table below it, or `null`. */
+function readTableAttributes(line: string, pending: TableAttributes | null): TableAttributes | null {
+  const cols = /(?:^|[\s,[])cols\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\]]*))/.exec(line);
+  const separator = /(?:^|[\s,[])separator\s*=\s*(?:"(.)"|'(.)'|([^\s,\]"']))/u.exec(line);
+  const optionsMatch = /(?:^|[\s,[])opt(?:ion)?s\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\]]*))/.exec(line);
+  const options = new Set((optionsMatch?.[1] ?? optionsMatch?.[2] ?? optionsMatch?.[3] ?? '').split(',').map((option) => option.trim()));
+  const noHeader = line.includes('%noheader') || options.has('noheader');
+  const header = /%header(?![\w-])/.test(line) || options.has('header');
+  if (cols === null && separator === null && !noHeader && !header) return pending;
+  return {
+    cols: cols === null ? (pending?.cols ?? null) : (cols[1] ?? cols[2] ?? cols[3] ?? '').trim(),
+    header: noHeader ? false : (header ? true : (pending?.header ?? null)),
+    separator: separator === null ? (pending?.separator ?? null) : (separator[1] ?? separator[2] ?? separator[3]),
+  };
+}
+
+/** The line the input stands at the start of, without its newline. */
+function readLine(input: InputStream, from = 0): { text: string; end: number } {
+  let text = '';
+  let offset = from;
+  for (; offset - from < 4000; offset++) {
+    const code = input.peek(offset);
+    if (code === -1 || code === 10) break;
+    text += String.fromCodePoint(code);
+  }
+  return { text, end: offset };
+}
+
+/** True when a table line starts a cell: its separator, or a specifier then the separator, at its start. */
+function startsCell(line: string, separator: string): boolean {
+  const at = line.indexOf(separator);
+  return at !== -1 && parseCellSpec(line.slice(0, at).trim()) !== null;
+}
+
+/** How many columns a line's cells fill: each separator a cell, with its specifier's span and copies. */
+function countCells(line: string, separator: string): number {
+  let count = 0;
+  let previous = 0;
+  for (let at = line.indexOf(separator); at !== -1; at = line.indexOf(separator, at + 1)) {
+    if (at > 0 && line[at - 1] === '\\') continue;
+    const before = line.slice(previous, at);
+    const run = /(?:^|[ \t])(\S*)$/.exec(before)?.[1] ?? '';
+    const spec = parseCellSpec(run) ?? parseCellSpec('');
+    count += spec === null ? 1 : spec.factor * spec.colspan;
+    previous = at + 1;
+  }
+  return count;
+}
+
+/**
+ * Open a table at its `|===` line: its columns come from the pending `cols` attribute, else from the
+ * cells on its first line, and its header row from `%header`/`%noheader`, else from Asciidoctor's
+ * implicit rule: a first line followed by a blank line and then a new cell.
+ */
+function openTableFrame(input: InputStream, fence: string, attributes: TableAttributes | null): TableFrame {
+  const separator = attributes?.separator ?? '|';
+  let { end } = readLine(input);
+  let first: string | null = null;
+  let afterFirst: string | null = null;
+  let blankAfterFirst = false;
+  for (let lines = 0; lines < 200 && input.peek(end) !== -1; lines++) {
+    const line = readLine(input, end + 1);
+    end = line.end;
+    if (first === null) {
+      if (line.text.trim() !== '') first = line.text;
+      continue;
+    }
+    if (line.text.trim() === '') { blankAfterFirst ||= afterFirst === null; continue; }
+    afterFirst = line.text;
+    break;
+  }
+  const cols = attributes?.cols ?? null;
+  const declared = cols === null ? [] : columnStyles(cols);
+  const columns = declared.length > 0 ? declared.length : Math.max(1, first === null ? 1 : countCells(first, separator));
+  const styles = declared.length > 0 ? declared : Array.from({ length: columns }, () => 'd');
+  const implicit = first !== null && blankAfterFirst && afterFirst !== null && startsCell(afterFirst, separator) &&
+    afterFirst.trim() !== fence;
+  return {
+    fence, separator, styles,
+    header: attributes?.header ?? implicit,
+    row: -1, column: columns, cells: 0, covered: styles.map(() => false), below: styles.map(() => 0),
+  };
+}
+
+/** The fence line an opening table token spans: the `|===` line at the input's start, or the canonical one. */
+function readTableFence(input: InputStream): string {
+  if (input.peek(0) !== 124) return '|===';
+  const { text } = readLine(input);
+  return text.trimEnd();
 }
 
 /**
@@ -101,12 +373,17 @@ function readFence(input: InputStream, canonical: string): string {
 export function createBlockContextLogic(T: Record<string, number>): ContextTracker<number> {
   const {
     docTitleToken, attrEntryToken, commentLineToken, blankLineToken, blockAttrToken, blockAnchorToken,
-    authorLineToken, revisionLineToken,
-    exampleDelim, sidebarDelim, quoteDelim, openDelim,
-    exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim,
+    authorLineToken, revisionLineToken, blockTitleToken, blockColsToken,
+    exampleDelim, sidebarDelim, quoteDelim, openDelim, tableDelim,
+    exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim,
   } = T;
   const opensBlock = new Map([[exampleDelim, '===='], [sidebarDelim, '****'], [quoteDelim, '____'], [openDelim, '--']]);
-  const closesBlock = new Set([exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim]);
+  const closesBlock = new Set([exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim]);
+  const cellMarks = new Set(['cellMark', 'literalCellMark', 'monoCellMark', 'strongCellMark', 'emphasisCellMark',
+    'headerCellMark', 'asciidocCellMark', 'verseCellMark'].map((name) => T[name]).filter((term) => term !== undefined));
+  // Lines that leave pending table attributes in force: Asciidoctor collects every metadata line, and
+  // blank lines between them, before the block they describe.
+  const keepsPending = new Set([blankLineToken, commentLineToken, blockAnchorToken, blockTitleToken]);
 
   /** The header state after a token, from the header state before it. */
   function headerAfter(context: number, term: number): number {
@@ -151,22 +428,55 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     }
   }
 
+  /** The pending table attributes after a token: set by an attribute line, kept by metadata, else dropped. */
+  function pendingAfter(state: BlockState, term: number, input: InputStream | null): TableAttributes | null {
+    if (input === null) return term === blockAttrToken || keepsPending.has(term) ? state.pending : null;
+    if (term === blockAttrToken || term === blockColsToken) return readTableAttributes(readLine(input).text, state.pending);
+    if (keepsPending.has(term)) return state.pending;
+    // A token inside a line (a block title's inline markup) leaves them; a line starting anything
+    // else, or an empty line's newline, is the block they describe or a blank line between.
+    const atLineStart = input.pos === 0 || input.peek(-1) === 10;
+    if (!atLineStart || input.peek(0) === 10) return state.pending;
+    return null;
+  }
+
   return new ContextTracker<number>({
     start: HEADER_START,
     shift(context, term, _stack, input) {
-      const header = headerAfter(Math.min(context, BODY), term);
-      const fences = fenceStacks[context] ?? [];
+      const state = stateOf(context);
+      const { frames } = state;
+      const header = frames.length === 0 ? headerAfter(state.header, term) : state.header;
+      const stream = input ?? null;
       const canonical = opensBlock.get(term);
-      if (canonical !== undefined) return internFences([...fences, readFence(input, canonical)]);
-      if (closesBlock.has(term)) {
-        const outer = fences.slice(0, -1);
-        return outer.length === 0 ? BODY : internFences(outer);
+      if (canonical !== undefined) {
+        return intern({ header: BODY, frames: [...frames, readFence(input, canonical)], pending: null });
       }
-      return fences.length === 0 ? header : context;
+      if (term === tableDelim) {
+        const table = openTableFrame(input, readTableFence(input), state.pending);
+        return intern({ header: BODY, frames: [...frames, table], pending: null });
+      }
+      if (closesBlock.has(term)) {
+        return intern({ header: BODY, frames: frames.slice(0, -1), pending: null });
+      }
+      const innermost = frames.at(-1);
+      if (cellMarks.has(term) && innermost !== undefined && typeof innermost !== 'string') {
+        const spec = parseCellSpec(readCellSpecText(input, innermost.separator)) ?? { factor: 1, colspan: 1, rowspan: 1, style: null };
+        return intern({ header: BODY, frames: [...frames.slice(0, -1), placeCell(innermost, spec)], pending: null });
+      }
+      const pending = pendingAfter(state, term, stream);
+      if (frames.length === 0 && pending === null) return header;
+      return intern({ header, frames, pending });
     },
-    // The context IS a small number (an interned fence stack past the header), so it is its own hash.
-    // Kept strict (the default) so a cached tree node from a different header position or block depth
-    // is never reused during an incremental reparse.
+    // The context IS a small number (an interned state), so it is its own hash. Kept strict (the
+    // default) so a cached tree node from a different header position, block depth, table column or
+    // pending table attributes is never reused during an incremental reparse.
     hash: (context) => context,
   });
+}
+
+/** The specifier text a cell-mark token spans: everything before its separator. */
+function readCellSpecText(input: InputStream, separator: string): string {
+  const { text } = readLine(input);
+  const at = text.indexOf(separator);
+  return at === -1 ? '' : text.slice(0, at);
 }

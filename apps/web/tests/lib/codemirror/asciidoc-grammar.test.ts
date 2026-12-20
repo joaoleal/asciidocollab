@@ -734,6 +734,89 @@ describe('AsciiDoc Lezer Grammar', () => {
     });
   });
 
+  // Asciidoctor reads a table cell by cell, each from an unescaped separator to the next, and parses a
+  // cell by its style: its specifier's (`a|`), else its column's in `cols`, and none in the header row.
+  describe('a table cell', () => {
+    test('in a literal column is verbatim, in the header row it is not', () => {
+      const text = '[cols="1,l"]\n|===\n|h1 |*h2*\n\n|a |*b*\n|===\n';
+      const tree = parseDocument(text);
+      expect(hasNode(tree, '⚠')).toBe(false);
+      expect(nodeAt(tree, 'Bold', text.indexOf('*h2*'))).toBe(true);
+      expect(nodeAt(tree, 'LiteralTableCell', text.indexOf('*b*'))).toBe(true);
+      expect(nodeAt(tree, 'Bold', text.indexOf('*b*'))).toBe(false);
+    });
+
+    test('takes the column styles of an attribute line above a title and a blank line', () => {
+      const text = '[cols="1,l"]\n.The *title*\n\n|===\n|a |*b*\n|===\n';
+      const tree = parseDocument(text);
+      expect(nodeAt(tree, 'LiteralTableCell', text.indexOf('*b*'))).toBe(true);
+    });
+
+    test('with an AsciiDoc specifier holds blocks', () => {
+      const text = '|===\n|one a|* first\n* second\n|two\n|===\n';
+      const tree = parseDocument(text);
+      expect(hasNode(tree, '⚠')).toBe(false);
+      expect(collectNodes(tree, 'UnorderedListItem')).toHaveLength(2);
+      expect(nodeAt(tree, 'TableCell', text.indexOf('one'))).toBe(true);
+      expect(nodeAt(tree, 'TableCell', text.indexOf('two'))).toBe(true);
+    });
+
+    test('with a literal specifier is verbatim', () => {
+      const text = '|===\n|a l|*b*\n|===\n';
+      expect(nodeAt(parseDocument(text), 'Bold', text.indexOf('*b*'))).toBe(false);
+    });
+
+    test('ends at a separator mid-line, so no markup crosses it', () => {
+      const text = '|===\n|*a | b* |c\n|===\n';
+      const tree = parseDocument(text);
+      expect(hasNode(tree, 'Bold')).toBe(false);
+      expect(collectNodes(tree, 'TableCell')).toHaveLength(3);
+    });
+
+    test('does not end at an escaped separator', () => {
+      const text = '|===\n|a \\| b |c\n|===\n';
+      const tree = parseDocument(text);
+      expect(hasNode(tree, '⚠')).toBe(false);
+      expect(collectNodes(tree, 'TableCell')).toHaveLength(2);
+    });
+
+    test('starts at the separator the table names', () => {
+      const text = '[separator=!]\n|===\n!a ! *b*\n|===\n';
+      const tree = parseDocument(text);
+      expect(collectNodes(tree, 'TableCell')).toHaveLength(2);
+      expect(nodeAt(tree, 'Bold', text.indexOf('*b*'))).toBe(true);
+    });
+
+    test('holds text written before the first separator, as Asciidoctor recovers it', () => {
+      // Error recovery once closed the table here with a zero-length listing fence, which opened a
+      // listing instead and repeated without end.
+      const text = '|===\nlead text\n|a |b\n|===\n';
+      const tree = parseDocument(text);
+      expect(hasNode(tree, '⚠')).toBe(false);
+      expect(collectNodes(tree, 'TableCell')).toHaveLength(3);
+      expect(hasNode(parseDocument('|===\nm\n|==='), 'TableBlock')).toBe(true);
+    });
+
+    test('continues over a following line, which never starts a block', () => {
+      const text = '|===\n|a\n* not a list\n|b\n|===\n';
+      const tree = parseDocument(text);
+      expect(hasNode(tree, '⚠')).toBe(false);
+      expect(hasNode(tree, 'UnorderedListItem')).toBe(false);
+      expect(collectNodes(tree, 'TableCell')).toHaveLength(2);
+    });
+  });
+
+  describe('a backslash', () => {
+    test.each([
+      ['in a path', 'C:\\Users\\me\n'],
+      ['before a mark', 'a \\*not bold* b\n'],
+    ])('%s parses without an error', (_name, text) => {
+      const tree = parseDocument(text);
+      expect(hasNode(tree, '⚠')).toBe(false);
+      expect(hasNode(tree, 'Bold')).toBe(false);
+    });
+  });
+
   describe('a block title', () => {
     test('carries inline markup, as Asciidoctor substitutes it', () => {
       const text = '.The *bold* and `code` title\n----\ncode\n----\n';

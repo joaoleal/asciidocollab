@@ -136,7 +136,9 @@ export const asciidocEditorTheme = EditorView.theme({
   // Table cell separators (`|`) recede; header-row cells go bold (table structure). The sep
   // colour overrides the table body's content-fill inner span via the child selector + `!important`.
   ".cm-ad-table-sep, .cm-ad-table-sep span": { color: `${c("--markup")} !important` },
-  ".cm-ad-table-header-cell": { fontWeight: "700" },
+  ".cm-ad-table-header-cell, .cm-ad-table-strong-cell": { fontWeight: "700" },
+  ".cm-ad-table-emphasis-cell": { fontStyle: "italic" },
+  ".cm-ad-table-mono-cell": { color: c("--syntax-code-fg"), backgroundColor: c("--syntax-code-bg"), borderRadius: "3px", padding: "0 2px" },
   // Inline stem: bold the `stem:` prefix, scope the violet math chip to the `[…]` formula (proposal §10).
   ".cm-ad-stem-prefix": { fontWeight: "700" },
   ".cm-ad-stem-body": { backgroundColor: c("--syntax-keyword", 0.12), borderRadius: "3px", padding: "0 2px" },

@@ -469,16 +469,19 @@ export interface InlineMarkSpan {
  * @param input - The look-ahead view over the input (cursor on the first mark char).
  * @param mark - The delimiter char code.
  * @param before - The char code immediately before the cursor (`-1` at line start).
+ * @param stop - A table's cell separator, when the mark sits in a table cell: an unescaped one ends the
+ *   cell, so no span crosses it.
  * @returns The {@link InlineMarkSpan} to consume, or `null` when no valid span forms here.
  */
-export function scanInlineMark(input: PeekInput, mark: number, before: number): InlineMarkSpan | null {
+export function scanInlineMark(input: PeekInput, mark: number, before: number, stop?: number): InlineMarkSpan | null {
+  const endsCell = (offset: number): boolean => input.peek(offset) === stop && input.peek(offset - 1) !== BACKSLASH;
   // ── Unconstrained `XX…XX` (doubled mark) — matches anywhere, including mid-word. ──
   if (input.peek(1) === mark) {
     let offset = 2;
     let bodyChars = 0;
     while (true) {
       const code = input.peek(offset);
-      if (code === NEWLINE || code === -1) return null; // no closing pair on this line
+      if (code === NEWLINE || code === -1 || endsCell(offset)) return null; // no closing pair on this line or in this cell
       if (code === mark && input.peek(offset + 1) === mark) {
         return bodyChars > 0 ? { length: offset + 2, unconstrained: true } : null;
       }
@@ -495,7 +498,7 @@ export function scanInlineMark(input: PeekInput, mark: number, before: number): 
   let offset = 1;
   while (true) {
     const code = input.peek(offset);
-    if (code === NEWLINE || code === -1) return null; // unterminated ⇒ not a span
+    if (code === NEWLINE || code === -1 || endsCell(offset)) return null; // unterminated ⇒ not a span
     if (code === mark) {
       const beforeClose = input.peek(offset - 1);
       const afterClose = input.peek(offset + 1);
