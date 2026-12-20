@@ -10,8 +10,10 @@ It handles ArrowLeft/ArrowRight/Home/End with **one keydown listener on the cont
 across every focusable item inside it in DOM order and keeping `tabIndex` 0 on the current item and -1 on the rest.
 Delegation matters because `Button` drops `onKeyDown` while `disabledReason` or `busy` is set (`button.tsx:167-175`), so
 per-item handlers would stop at an unavailable tool. The listener ignores events whose target is outside the
-container's DOM, because React bubbles keydown out of portaled menus and selects. ArrowLeft/ArrowRight always rove, including from the Font size
-field (a short number field, where ArrowUp/ArrowDown change the value), so no control in a row can trap focus. Both
+container's DOM, because React bubbles keydown out of portaled menus and selects. ArrowLeft/ArrowRight rove from every
+item except a text field (the Font size field), which keeps them and Home/End for its caret, as the WAI-ARIA toolbar
+pattern advises; Tab still leaves it, so no control traps focus. (Originally the arrows roved from the field too; changed
+after the end-of-feature code review, decided with the user.) Both
 ribbon rows use it. The container owns the Tab order: it re-applies `tabIndex` (0 on the current item, -1 on the rest)
 whenever its contents change (a `MutationObserver` on its subtree) and when focus enters it, so items mounted later (a
 tool back from More, a tab switch, the Table tab, a Radix `Select` trigger or native input) never add a Tab stop.

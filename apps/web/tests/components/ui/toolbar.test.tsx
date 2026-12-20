@@ -44,8 +44,8 @@ describe('Toolbar', () => {
     expect(screen.getByRole('button', { name: 'Italic' })).toHaveFocus();
     press('ArrowRight');
     expect(screen.getByRole('spinbutton', { name: 'Font size' })).toHaveFocus();
-    press('ArrowRight');
-    expect(screen.getByRole('button', { name: 'Link' })).toHaveFocus();
+    // The field keeps the arrows for its own text; Link is reached from it by Tab order or the mouse.
+    act(() => screen.getByRole('button', { name: 'Link' }).focus());
     press('ArrowRight');
     expect(screen.getByRole('button', { name: 'Bold' })).toHaveFocus();
     press('ArrowLeft');
@@ -65,6 +65,18 @@ describe('Toolbar', () => {
     field.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
     expect(field).toHaveFocus();
+  });
+
+  test('leaves the left and right arrows, Home and End to a text field, so its caret moves', () => {
+    render(<Row />);
+    const field = screen.getByRole('spinbutton', { name: 'Font size' });
+    act(() => field.focus());
+    for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'End']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      field.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(field).toHaveFocus();
+    }
   });
 
   test('gives an item mounted later no Tab stop of its own', async () => {

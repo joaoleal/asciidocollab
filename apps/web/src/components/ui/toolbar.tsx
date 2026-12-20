@@ -4,6 +4,9 @@ import * as React from "react";
 import { cn } from "@/lib/utilities";
 
 /** The controls a toolbar roves between. */
+/** Controls that take typed text, where the arrows, Home and End move the caret rather than the toolbar's focus. */
+const TEXT_ENTRY = "textarea, input:not([type='button'], [type='checkbox'], [type='radio'], [type='submit'], [type='reset'])";
+
 const ITEM_SELECTOR = "button, input, select, textarea, a[href], [role='combobox']";
 
 /** Settings of a row of controls that is one Tab stop. */
@@ -80,6 +83,8 @@ export const Toolbar = React.forwardRef<HTMLDivElement, ToolbarProperties>(
     const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
       const element = container.current;
       if (element === null || !(event.target instanceof Node) || !element.contains(event.target)) return;
+      // A field that takes text keeps these keys for its caret; Tab still leaves it, so nothing traps focus.
+      if (event.target instanceof Element && event.target.matches(TEXT_ENTRY)) return;
       const items = itemsOf(element);
       if (items.length === 0) return;
       const at = items.findIndex((item) => item.contains(event.target instanceof Node ? event.target : null));

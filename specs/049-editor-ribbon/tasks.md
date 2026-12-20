@@ -301,6 +301,13 @@ Implementation review pass 4 (security clean; architecture two P2 and one adviso
 `toggleInlineFormat` (one path, with its read-only guard) instead of repeating it; `useElementWidth` and `useWidthOf`
 share one measuring function.
 
+End-of-feature code review (`/code-review`, after the full gate passed):
+
+- Fixed: the heading and list tools left a cursor at the start of the line in front of the marker they inserted, so the
+  title typed next landed before it (the list tools carried this from the old toolbar). Tests added.
+- Changed, decided with the user: inside the Font size field, ArrowLeft/ArrowRight, Home and End move the caret instead
+  of roving the toolbar (research R1 and `contracts/ribbon-ui.md` updated).
+
 Polish results:
 
 - T029: the fill-plus-underline indicator checked in a real browser, light and dark, on the editor (ribbon tabs, a
