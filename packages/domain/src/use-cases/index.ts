@@ -244,3 +244,10 @@ export {
 export { GetIgnoredLintsUseCase } from './grammar/get-ignored-lints';
 export { ReplaceIgnoredLintsUseCase } from './grammar/replace-ignored-lints';
 export { requireDocumentMember, IGNORED_LINT_RESOURCE_TYPE } from './grammar/ignored-lint-authorization';
+export {
+  NotifyUsersUseCase,
+  notificationText,
+  type AgentRevokedCause,
+  type NotificationContent,
+  type NotifyUsersCommand,
+} from './notifications/notify-users';

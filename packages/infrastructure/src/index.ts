@@ -71,6 +71,9 @@ export { PrismaProjectAgentPolicyRepository } from './persistence/agent/prisma-p
 export { PrismaPendingActionRepository } from './persistence/agent/prisma-pending-action.repository';
 export { PrismaAgentUsageRepository } from './persistence/agent/prisma-agent-usage.repository';
 
+// persistence/notification/
+export { PrismaNotificationRepository } from './persistence/notification/prisma-notification.repository';
+
 // storage/
 export { FilesystemProjectFileStore } from './persistence/storage/filesystem-project-file-store';
 export { FilesystemYjsStateStore } from './persistence/storage/filesystem-yjs-state-store';

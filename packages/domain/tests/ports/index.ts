@@ -59,3 +59,4 @@ export { InMemoryAgentUsageRepository } from './agent/in-memory-agent-usage.repo
 export { InMemoryProjectEventPublisher } from './events/in-memory-project-event-publisher';
 export { InMemoryStreamRegistry } from './events/in-memory-stream-registry';
 export { InMemoryProjectContentWrites } from './git/in-memory-project-content-writes';
+export { InMemoryNotificationRepository } from './notification/in-memory-notification.repository';
