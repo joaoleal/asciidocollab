@@ -2,7 +2,7 @@ import { syntaxTree } from '@codemirror/language';
 import type { EditorView } from '@codemirror/view';
 import type { Diagnostic } from '@codemirror/lint';
 import { extractProseSegments, type ProseSegment } from '../prose-segments';
-import { lintToDiagnostic, type GrammarDiagnostic } from './lint-to-diagnostic';
+import { isReportableLint, lintToDiagnostic, type GrammarDiagnostic } from './lint-to-diagnostic';
 import type { HarperWorkerClient, SegmentLints } from './harper-worker-client';
 
 /**
@@ -68,7 +68,7 @@ export function buildGrammarDiagnostics(
     const segment = segments[Number(result.id)];
     if (!segment) continue; // a stale/unknown id (the document changed) — skip rather than mis-map
     for (const lint of result.lints) {
-      diagnostics.push(lintToDiagnostic(lint, segment));
+      if (isReportableLint(lint, segment)) diagnostics.push(lintToDiagnostic(lint, segment));
     }
   }
   return diagnostics;

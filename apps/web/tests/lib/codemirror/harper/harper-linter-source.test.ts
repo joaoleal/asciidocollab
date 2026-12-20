@@ -70,6 +70,22 @@ describe('buildGrammarDiagnostics', () => {
     expect(diagnostics[0]).toMatchObject({ from: 14, to: 19, category: 'spelling' });
   });
 
+  test('drops only the opening-capitalisation lint of a fragment', () => {
+    const capitalisation = { span: { start: 0, end: 6 }, kind: 'Capitalization', rule: 'SentenceCapitalization', message: 'x', suggestions: [] };
+    const laterCapitalisation = { ...capitalisation, span: { start: 14, end: 18 } };
+    const segments: ProseSegment[] = [
+      { text: 'checks a thing. then more', map: [...'checks a thing. then more'].map((_c, index) => index), fragment: true },
+      { text: 'checks a thing.', map: [...'checks a thing.'].map((_c, index) => 100 + index) },
+    ];
+    const results: SegmentLints[] = [
+      { id: '0', lints: [capitalisation, { ...laterCapitalisation, span: { start: 16, end: 20 } }] },
+      { id: '1', lints: [capitalisation] },
+    ];
+    const diagnostics = buildGrammarDiagnostics(segments, results);
+    // The fragment keeps the capitalisation lint of its SECOND sentence; the paragraph keeps its own.
+    expect(diagnostics.map((diagnostic) => diagnostic.from)).toEqual([16, 100]);
+  });
+
   test('skips results whose id no longer matches a segment (document changed under us)', () => {
     const segments: ProseSegment[] = [{ text: 'x', map: [0] }];
     const results: SegmentLints[] = [

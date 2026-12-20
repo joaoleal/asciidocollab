@@ -77,3 +77,17 @@ export function lintToDiagnostic(lint: EngineLint, segment: ProseSegment): Gramm
     actions: grammarSuggestionActions(lint.suggestions),
   };
 }
+
+/**
+ * Whether a lint should be reported for the segment it was found in. A list item, a table cell or a
+ * description is a fragment that may properly begin in lowercase (`* administering Linux servers;`),
+ * so the capitalisation lint on its OPENING word is the checker misreading the fragment as a sentence.
+ * A capitalisation lint later in the fragment (after a full stop) still stands.
+ *
+ * @param lint - The lint the engine reported.
+ * @param segment - The segment it was found in.
+ * @returns `false` only for the opening-capitalisation lint of a fragment.
+ */
+export function isReportableLint(lint: Pick<EngineLint, 'kind' | 'span'>, segment: ProseSegment): boolean {
+  return !(segment.fragment === true && lint.kind === 'Capitalization' && lint.span.start === 0);
+}

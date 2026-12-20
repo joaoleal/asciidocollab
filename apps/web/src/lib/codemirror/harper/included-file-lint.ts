@@ -1,6 +1,7 @@
 import type { Tree } from '@lezer/common';
 import { extractProseSegments, spanToDocumentRange, type ProseSegment } from '../prose-segments';
 import { categoryForLintKind, type GrammarCategory } from './category-colors';
+import { isReportableLint } from './lint-to-diagnostic';
 import type { HarperWorkerClient } from './harper-worker-client';
 
 /**
@@ -194,6 +195,7 @@ export function createIncludedFileLinter(options: IncludedFileLinterOptions): In
           const segment = segments[Number(result.id)];
           if (!segment) continue; // a stale/unknown id — skip rather than mis-locate
           for (const lint of result.lints) {
+            if (!isReportableLint(lint, segment)) continue;
             issues.push({
               fileId: file.fileId,
               path: file.path,

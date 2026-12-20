@@ -80,6 +80,28 @@ const OWN_SEGMENT_NODES = new Set([
 ]);
 
 /**
+ * Inline constructs that stand for a WORD of the sentence: a code span, an attribute value, a
+ * cross-reference, a formula, a passthrough, a URL or macro, a key. Removed outright they left broken
+ * sentences — `` `tidewaterd` reads its settings.`` reached the grammar checker as `reads its
+ * settings.`, a sentence with no subject — so each is replaced by a neutral capitalised noun that
+ * Harper accepts at a sentence start, mid-sentence and repeated. The noun follows the article the
+ * author wrote (`an` → {@link PLACEHOLDER_AFTER_AN}), so it never provokes an a/an lint either.
+ */
+const PLACEHOLDER_NODES = new Set([
+  'Monospace', 'AttributeReference', 'CrossReference', 'InlineStem', 'Passthrough', 'Link', 'InlineMacro',
+  'UiMacro',
+]);
+
+/** Inline macros that render nothing, so they stand for no word and are removed like an anchor. */
+const INVISIBLE_MACROS = new Set(['indexterm', 'anchor']);
+
+/** The noun standing in for an inline construct. */
+const PLACEHOLDER = 'Code';
+
+/** The noun standing in for an inline construct the author put after `an`. */
+const PLACEHOLDER_AFTER_AN = 'Item';
+
+/**
  * Punctuation that must not be preceded by a space. Used to clean up after removed markup: an inline
  * skip can leave the author's space stranded before it (`In section <<install-guide>>.` → `In section .`).
  */
@@ -87,32 +109,59 @@ const CLOSING_PUNCTUATION = new Set(['.', ',', ';', ':', '!', '?', ')', ']', '}'
 
 /** A contiguous run of prose with a per-character map back to document offsets. */
 export interface ProseSegment {
-  /** Visible prose text of one contiguous prose block (markup/code/macros removed). */
+  /** Visible prose text of one contiguous prose block (markup/code/macros removed or replaced). */
   text: string;
-  /** `map[i]` = document offset of `text[i]`. Strictly increasing; `length === text.length`. */
+  /**
+   * `map[i]` = document offset of `text[i]`; `length === text.length`. Non-decreasing: a placeholder
+   * noun can be longer than the construct it stands for (`` `a` ``), so its last characters may share
+   * an offset. Its first character maps to the construct's start and its last to the construct's
+   * last character, so a lint covering the placeholder covers the whole construct.
+   */
   map: number[];
+  /**
+   * True for a list item, a description term or definition, or a table cell: a fragment that may
+   * properly begin in lowercase, unlike a sentence of a paragraph.
+   */
+  fragment?: boolean;
 }
 
 const KEEP = 0;
 const DROP = 1;
 const BOUNDARY = 2;
+const PLACEHOLDER_CLASS = 3;
 
 /** How each document character is treated, and where a new segment must begin. */
 interface Classification {
-  /** Per document character: KEEP (prose), DROP (removed markup) or BOUNDARY (skipped). */
+  /** Per document character: KEEP (prose), DROP (removed markup), BOUNDARY (skipped) or placeholder. */
   cls: Uint8Array;
-  /** Document offsets at which a new segment starts even without a blank line before them. */
-  segmentStarts: Set<number>;
+  /**
+   * Document offsets at which a new segment starts even without a blank line before them, each with
+   * whether the segment starting there is a fragment.
+   */
+  segmentStarts: Map<number, boolean>;
+  /** The end offset of each construct replaced by a placeholder, keyed by its start offset. */
+  placeholderEnds: Map<number, number>;
 }
 
 /** Classify every document character as KEEP (prose), DROP (removed markup), or BOUNDARY (skipped). */
 function classify(tree: Tree | SyntaxNode, text: string): Classification {
   const cls = new Uint8Array(text.length); // 0 = KEEP by default
-  const segmentStarts = new Set<number>();
+  const segmentStarts = new Map<number, boolean>();
+  const placeholderEnds = new Map<number, number>();
+  const startSegment = (offset: number, fragment: boolean): void => {
+    segmentStarts.set(offset, (segmentStarts.get(offset) ?? false) || fragment);
+  };
   tree.cursor().iterate((node) => {
+    if (PLACEHOLDER_NODES.has(node.name)) {
+      const macroName = /^([A-Za-z][\w-]*):/.exec(text.slice(node.from, node.to))?.[1];
+      const invisible = node.name === 'InlineMacro' && macroName !== undefined && INVISIBLE_MACROS.has(macroName);
+      for (let index = node.from; index < node.to; index++) cls[index] = invisible ? BOUNDARY : PLACEHOLDER_CLASS;
+      if (!invisible) placeholderEnds.set(node.from, node.to);
+      return false;
+    }
     if (OWN_SEGMENT_NODES.has(node.name)) {
-      segmentStarts.add(node.from);
-      segmentStarts.add(node.to);
+      startSegment(node.from, true);
+      startSegment(node.to, false);
     }
     if (node.name === DESCRIPTION_TERM_NODE) {
       // The term names what the entry describes; it is not the first words of the definition.
@@ -121,14 +170,14 @@ function classify(tree: Tree | SyntaxNode, text: string): Classification {
         separatorFrom--;
       }
       for (let index = separatorFrom; index < node.to; index++) cls[index] = DROP;
-      segmentStarts.add(node.to);
+      startSegment(node.to, true); // the definition
       return;
     }
     if (node.name === BLOCK_TITLE_NODE) {
       // A title is a heading, not the first words of the block under it.
       cls[node.from] = DROP; // the leading `.`
-      segmentStarts.add(node.from);
-      segmentStarts.add(node.to);
+      startSegment(node.from, false);
+      startSegment(node.to, false);
       return;
     }
     if (node.name === ROLE_SPAN_NODE) {
@@ -160,7 +209,7 @@ function classify(tree: Tree | SyntaxNode, text: string): Classification {
       for (let index = node.from; index < node.to; index++) {
         if (text[index] === '|') {
           cls[index] = BOUNDARY;
-          segmentStarts.add(index);
+          startSegment(index, true);
         }
       }
       return; // keep descending: the fences and cell marks mark themselves below
@@ -201,7 +250,7 @@ function classify(tree: Tree | SyntaxNode, text: string): Classification {
     if (from >= headerEnd) break; // ranges are ascending — past the header, nothing else qualifies
     for (let index = from; index < Math.min(to, text.length); index++) cls[index] = BOUNDARY;
   }
-  return { cls, segmentStarts };
+  return { cls, segmentStarts, placeholderEnds };
 }
 
 /**
@@ -299,7 +348,7 @@ function isSpace(char: string): boolean {
  * contiguous prose block (separated by a skipped block or a blank line) becomes its own segment.
  */
 export function extractProseSegments(tree: Tree | SyntaxNode, text: string): ProseSegment[] {
-  const { cls, segmentStarts } = classify(tree, text);
+  const { cls, segmentStarts, placeholderEnds } = classify(tree, text);
 
   // Materialise the visible prose + a per-char document-offset map. DROP chars vanish (so a role-span
   // body rejoins the prose around it); a BOUNDARY run collapses to a single space (a word separator
@@ -313,8 +362,22 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
   // segment splitter below relies on them to find blank lines (block boundaries).
   const chars: string[] = [];
   const map: number[] = [];
-  // Indices into `chars` at which a segment must end (a forced segment start was crossed there).
-  const forcedBreaks = new Set<number>();
+  // Indices into `chars` at which a segment must end (a forced segment start was crossed there), each
+  // with whether the segment beginning there is a fragment.
+  const forcedBreaks = new Map<number, boolean>();
+  const forceBreak = (offset: number): void => {
+    const fragment = segmentStarts.get(offset);
+    if (fragment === undefined) return;
+    forcedBreaks.set(chars.length, (forcedBreaks.get(chars.length) ?? false) || fragment);
+  };
+  /** True when the last word emitted is the article `an`. */
+  const followsAn = (): boolean => {
+    let end = chars.length;
+    while (end > 0 && isSpace(chars[end - 1])) end--;
+    let start = end;
+    while (start > 0 && /\p{L}/u.test(chars[start - 1])) start--;
+    return chars.slice(start, end).join('').toLowerCase() === 'an';
+  };
   const lastIsHorizontalSpace = (): boolean => {
     const last = chars.at(-1);
     return last === ' ' || last === '\t';
@@ -328,9 +391,23 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
   // the author's spacing. A real `Hello .` typo keeps its space (and its lint); `See <<x>>.` does not.
   let trailingSpaceFollowsRemovedMarkup = false;
   for (let index = 0; index < text.length; ) {
-    if (segmentStarts.has(index)) forcedBreaks.add(chars.length);
+    forceBreak(index);
     const kind = cls[index];
-    if (kind === KEEP) {
+    const placeholderEnd = kind === PLACEHOLDER_CLASS ? placeholderEnds.get(index) : undefined;
+    if (placeholderEnd !== undefined) {
+      const last = chars.at(-1);
+      if (last !== undefined && /[\p{L}\p{N}]/u.test(last)) {
+        chars.push(' ');
+        map.push(index);
+      }
+      const word = followsAn() ? PLACEHOLDER_AFTER_AN : PLACEHOLDER;
+      for (let offset = 0; offset < word.length; offset++) {
+        chars.push(word[offset]);
+        map.push(offset === word.length - 1 ? placeholderEnd - 1 : Math.min(index + offset, placeholderEnd - 1));
+      }
+      trailingSpaceFollowsRemovedMarkup = false;
+      index = placeholderEnd;
+    } else if (kind === KEEP) {
       const char = text[index];
       const isHorizontalSpace = char === ' ' || char === '\t';
       // A real space is dropped only when it would merely extend an existing run of spaces.
@@ -360,8 +437,11 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
         trailingSpaceFollowsRemovedMarkup = true;
       }
       index++;
-      while (index < text.length && cls[index] === BOUNDARY) {
-        if (segmentStarts.has(index)) forcedBreaks.add(chars.length);
+      // A placeholder character that is not a construct's start (part of it was masked by a later
+      // rule) is skipped like any boundary.
+      while (index < text.length && (cls[index] === BOUNDARY ||
+          (cls[index] === PLACEHOLDER_CLASS && !placeholderEnds.has(index)))) {
+        forceBreak(index);
         index++;
       }
     }
@@ -374,8 +454,12 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
   const n = chars.length;
   let index = 0;
   while (index < n) {
-    // Skip whitespace between segments.
-    while (index < n && isSpace(chars[index])) index++;
+    // Skip whitespace between segments, noting whether a fragment's forced start lies in it.
+    let fragment = forcedBreaks.get(index) ?? false;
+    while (index < n && isSpace(chars[index])) {
+      index++;
+      fragment ||= forcedBreaks.get(index) ?? false;
+    }
     if (index >= n) break;
     const start = index;
     let lastProse = index; // index of the last non-whitespace char seen in this segment
@@ -400,6 +484,7 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
     segments.push({
       text: chars.slice(start, lastProse + 1).join(''),
       map: map.slice(start, lastProse + 1),
+      ...(fragment ? { fragment: true } : {}),
     });
     index = index_;
   }

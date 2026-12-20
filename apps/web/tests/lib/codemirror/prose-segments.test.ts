@@ -66,7 +66,7 @@ describe('extractProseSegments', () => {
     const segments = segmentTexts('Visit https://exampledomain.test now\n');
     expect(segments).toHaveLength(1);
     expect(segments[0]).not.toContain('exampledomain');
-    expect(segments[0]).toMatch(/^Visit\s+now$/);
+    expect(segments[0]).toBe('Visit Code now');
   });
 
   test('reconstructs a role-span body so a word split by markup rejoins as one prose word', () => {
@@ -403,6 +403,70 @@ describe('extractProseSegments', () => {
     });
   });
 
+  // A code span, an attribute value, a cross-reference or a formula stands for a word of the sentence.
+  // Deleted, it left `reads its settings.` — a sentence with no subject that the grammar checker
+  // flagged. A neutral noun keeps the sentence whole, and every character of it maps back into the
+  // construct, so a lint that touches the placeholder underlines the construct itself.
+  describe('an inline construct that stands for a word is replaced by a neutral noun', () => {
+    test.each([
+      ['a code span', '`tidewaterd` reads its settings.\n', 'Code reads its settings.'],
+      ['an attribute reference', '{product} moves event data.\n', 'Code moves event data.'],
+      ['a cross-reference', '<<vasquez2020>> describes a method.\n', 'Code describes a method.'],
+      ['an inline formula', 'where stem:[\\lambda] is the rate.\n', 'where Code is the rate.'],
+      ['a passthrough', 'The +{date}+ value is kept.\n', 'The Code value is kept.'],
+      ['a keyboard macro', 'Press kbd:[Ctrl+C] to stop.\n', 'Press Code to stop.'],
+      ['an inline macro', 'Read link:https://zzqx.test[the guide] first.\n', 'Read Code first.'],
+    ])('%s', (_label, text, expected) => {
+      expect(segmentTexts(text)).toEqual([expected]);
+    });
+
+    test('the placeholder agrees with the article the author wrote', () => {
+      expect(segmentTexts('Start an `ingest` worker and a `sink` worker.\n')).toEqual([
+        'Start an Item worker and a Code worker.',
+      ]);
+    });
+
+    test('a lint on the placeholder covers the whole construct', () => {
+      const text = 'Run `a` and `tidewaterd` now.\n';
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.text).toBe('Run Code and Code now.');
+      expect(segment.map).toHaveLength(segment.text.length);
+      for (let index = 1; index < segment.map.length; index++) {
+        expect(segment.map[index]).toBeGreaterThanOrEqual(segment.map[index - 1]);
+      }
+      const first = segment.text.indexOf('Code');
+      expect(spanToDocumentRange(segment, first, first + 4)).toEqual({ from: 4, to: 7 });
+      const second = segment.text.lastIndexOf('Code');
+      expect(spanToDocumentRange(segment, second, second + 4)).toEqual({
+        from: text.indexOf('`tidewaterd`'),
+        to: text.indexOf('`tidewaterd`') + '`tidewaterd`'.length,
+      });
+    });
+
+    test('an invisible index term leaves no placeholder', () => {
+      expect(segmentTexts('The journal indexterm:[journal] keeps events.\n')).toEqual(['The journal keeps events.']);
+    });
+  });
+
+  test('a footnote glued to a full stop is not prose', () => {
+    expect(segmentTexts('It costs disk space.footnote:[The zzqx metric reports it.]\n')).toEqual(['It costs disk space.']);
+  });
+
+  describe('a fragment may start in lowercase', () => {
+    test('list items, table cells and definitions are fragments; paragraphs and titles are not', () => {
+      const text = 'A paragraph.\n\n* an item\n\nTerm:: a definition\n\n.A title\n|===\n|a cell\n|===\n';
+      const fragments = extractProseSegments(parse(text), text).map((segment) => [segment.text, segment.fragment === true]);
+      expect(fragments).toEqual([
+        ['A paragraph.', false],
+        ['an item', true],
+        ['Term', true],
+        ['a definition', true],
+        ['A title', false],
+        ['a cell', true],
+      ]);
+    });
+  });
+
   describe('units of prose that are not paragraphs', () => {
     test('each list item is its own segment, so a list of fragments is not one long sentence', () => {
       const text = 'The gateway:\n\n. checks the token;\n. parses the body\nas JSON;\n. answers the producer.\n';
@@ -470,23 +534,21 @@ describe('extractProseSegments', () => {
       // `In section <<install-guide>>.` used to extract as `In section  .` — the author's space plus
       // the separator space standing in for the cross-reference — which the checker reported as
       // "there are 2 spaces where there should be only one" against markup the author cannot fix.
-      const [segment] = extractProseSegments(
-        parse('In section <<install-guide>>.\n'),
-        'In section <<install-guide>>.\n',
-      );
+      const text = 'See the note footnote:[A remark.].\n';
+      const [segment] = extractProseSegments(parse(text), text);
       expect(segment.text).not.toMatch(/ {2}/);
-      expect(segment.text).toBe('In section.');
+      expect(segment.text).toBe('See the note.');
     });
 
     test('a mid-sentence skip still separates the words around it', () => {
-      const text = 'See <<install-guide>> for details.\n';
+      const text = 'See [[install-guide]] for details.\n';
       const [segment] = extractProseSegments(parse(text), text);
       expect(segment.text).toBe('See for details.');
       expect(segment.text).not.toMatch(/ {2}/);
     });
 
     test('a skip never fuses the words on either side of it', () => {
-      const text = 'Prose `zzqxmono` here.\n';
+      const text = 'Prose footnote:[zzqx]here.\n';
       const [segment] = extractProseSegments(parse(text), text);
       expect(segment.text).toBe('Prose here.');
     });

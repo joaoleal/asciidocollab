@@ -92,6 +92,25 @@ describe('createIncludedFileLinter', () => {
     expect(result.issues).toEqual([]);
   });
 
+  test('a list item may begin in lowercase; a paragraph may not', async () => {
+    const linter = createIncludedFileLinter({ parse });
+    const client = fakeClient({
+      async lint(segments: SegmentInput[]): Promise<SegmentLints[] | null> {
+        return segments.map((segment) => ({
+          id: segment.id,
+          lints: [{ span: { start: 0, end: 3 }, kind: 'Capitalization', rule: 'SentenceCapitalization', message: 'x', suggestions: [] }],
+        }));
+      },
+    });
+
+    const result = await linter.lint(
+      [file('a.adoc', 'the paragraph.\n\n* the item\n')],
+      { client, yieldToUi: noYield },
+    );
+
+    expect(result.issues.map((issue) => issue.line)).toEqual([1]);
+  });
+
   test('reports the pass as incomplete when the shared client supersedes it mid-tree', async () => {
     const linter = createIncludedFileLinter({ parse });
     let call = 0;
