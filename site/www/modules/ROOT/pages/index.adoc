@@ -12,20 +12,48 @@ A self-hosted editor for teams that write documentation, books and specification
 [.actions]
 xref:self-host.adoc[Run it with Docker,role=button primary] {repo-url}[Source on GitHub,role=button]
 
-video::{media}/hero.mp4[opts="autoplay,loop,muted,nocontrols",poster={media}/hero.jpg,width=1280,height=800]
+++++
+<figure class="pair" aria-label="The same passage as AsciiDoc source and as the rendered page">
+  <div class="pair-source" aria-hidden="true">
+<pre><code><span class="m">== </span>Capacity planning
+
+Plan for a utilisation of 0.7 at<span class="caret peter"><span class="flag">Peter</span></span>
+the peak rate.
+Workers read from the journal and
+<mark>never write to it</mark>.
+
+<span class="m">NOTE: </span>Measure the real cluster<span class="caret ana"><span class="flag">Ana Rita</span></span>
+once it runs.</code></pre>
+    <p class="remark"><b>Wendy</b> Is this still true when replication is on?</p>
+  </div>
+  <div class="pair-result" aria-hidden="true">
+    <p class="r-h">Capacity planning</p>
+    <p>Plan for a utilisation of 0.7 at the peak rate. Workers read from the journal and <mark>never write to it</mark>.</p>
+    <p class="r-note"><b>Note</b> Measure the real cluster once it runs.</p>
+  </div>
+  <figcaption>Two people edit the source while a reviewer comments on a phrase. The page beside it follows as they type.</figcaption>
+</figure>
+++++
 --
 
-[.cards]
-* *xref:writing.adoc[Writing]* +
-An AsciiDoc editor with a live preview beside it, including diagrams and math.
-* *xref:collaboration.adoc[Working together]* +
-Several people in one document at once, each with their own cursor.
-* *xref:review.adoc[Review]* +
-Comment on a passage, reply, and turn comments into tasks.
-* *xref:pdf.adoc[PDF]* +
-Export to PDF in the browser, styled by your own theme.
-* *xref:git.adoc[Git]* +
-Pull, commit and push to GitHub, GitLab or Bitbucket from the editor.
+[.film]
+video::{media}/hero.mp4[opts="autoplay,loop,muted,nocontrols",poster={media}/hero.jpg,width=1280,height=800]
+
+[.contents]
+== Contents
+
+* xref:writing.adoc[Writing] +
+The editor, its live preview, diagrams and math
+* xref:collaboration.adoc[Working together] +
+Several people in one document at the same time
+* xref:review.adoc[Review] +
+Comments on passages, replies and tasks
+* xref:pdf.adoc[PDF] +
+Export in the browser, styled by your own theme
+* xref:git.adoc[Git] +
+Pull, commit and push without leaving the editor
+* xref:self-host.adoc[Running it] +
+Docker Compose on a server you control
 
 [.status-line]
 AsciiDoCollab has not reached 1.0 yet. The xref:status.adoc[status page] says what you can use today and what to expect.
