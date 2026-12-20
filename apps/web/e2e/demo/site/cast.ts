@@ -210,6 +210,8 @@ export async function stageProject(page: Page, members: readonly { person: Perso
     const main = findNode(await tree.json(), 'guide.adoc');
     if (main) await page.request.put(`${API_URL}/projects/${projectId}/main-file`, { data: { mainFileNodeId: main } });
   }
+  const renamed = await page.request.patch(`${API_URL}/api/projects/${projectId}`, { data: { name: PROJECT_NAME } });
+  if (!renamed.ok()) throw new Error(`Renaming the project failed: ${renamed.status()} ${await renamed.text()}`);
   for (const { person, role } of members) {
     const added = await page.request.post(`${API_URL}/api/projects/${projectId}/members`, { data: { email: person.email, role } });
     if (!added.ok()) throw new Error(`Adding ${person.name} failed: ${added.status()} ${await added.text()}`);
