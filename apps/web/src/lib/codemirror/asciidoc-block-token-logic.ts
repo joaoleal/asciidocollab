@@ -23,6 +23,7 @@ import {
   scanInlineMark,
   opensCrossReference,
   findDescriptionTerm,
+  lettersMarkerLength,
   scanScriptMark,
   SpanScanMemo,
 } from './asciidoc-block-token-helpers';
@@ -703,6 +704,13 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
 
     // ── Letters ───────────────────────────────────────────────────────────────
     if ((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122)) {
+      // A letter or roman-numeral list marker (`a. `, `B. `, `iv) `).
+      const marker = lettersMarkerLength(input, 0);
+      if (marker !== null) {
+        input.advance(marker);
+        return acceptBlockToken(input, stack, orderedMarker);
+      }
+
       // Conditional preprocessor directives — distinct from generic block macros.
       for (const directive of CONDITIONAL_DIRECTIVES) {
         if (peekString(input, directive)) { consumeToEOL(input); return acceptBlockToken(input, stack, conditionalToken); }

@@ -169,7 +169,32 @@ export function startsListMarker(input: PeekInput, offset: number): boolean {
     while (input.peek(offset + n) >= 48 && input.peek(offset + n) <= 57) n++;
     return input.peek(offset + n) === DOT && input.peek(offset + n + 1) === SPACE; // `1. `
   }
-  return false;
+  return lettersMarkerLength(input, offset) !== null;
+}
+
+/** Whether a char is a space or a tab. */
+function isSpaceOrTab(code: number): boolean {
+  return code === SPACE || code === TAB;
+}
+
+/** The roman numeral letters Asciidoctor's `i)` list marker takes. */
+const ROMAN_LETTERS = new Set([...'ivxIVX'].map((letter) => letter.codePointAt(0)));
+
+/**
+ * The length of a letter or roman-numeral list marker at `offset` (`a. `, `B. `, `iv) `), its space
+ * included: Asciidoctor numbers a list with them as with `1. `.
+ *
+ * @param input - The look-ahead view over the input.
+ * @param offset - Where the marker would start.
+ * @returns The marker's length, or `null` when none starts there.
+ */
+export function lettersMarkerLength(input: PeekInput, offset: number): number | null {
+  const first = input.peek(offset);
+  if (!((first >= 65 && first <= 90) || (first >= 97 && first <= 122))) return null;
+  if (input.peek(offset + 1) === DOT && isSpaceOrTab(input.peek(offset + 2))) return 3;
+  let length = 0;
+  while (ROMAN_LETTERS.has(input.peek(offset + length))) length++;
+  return length > 0 && input.peek(offset + length) === 41 && isSpaceOrTab(input.peek(offset + length + 1)) ? length + 2 : null;
 }
 
 /**

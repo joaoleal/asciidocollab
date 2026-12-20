@@ -1046,6 +1046,20 @@ describe('AsciiDoc Lezer Grammar', () => {
       expect(hasNode(tree, 'OrderedListItem')).toBe(true);
     });
 
+    test.each([
+      ['a. alpha\nb. beta\n', 2],
+      ['A. Smith wrote this.\n', 1],
+      ['i) one\nii) two\niv) four\n', 3],
+      ['  b. indented\n', 1],
+    ])('%j: letter and roman markers number a list, as in Asciidoctor', (source, items) => {
+      expect(collectNodes(parseDocument(source), 'OrderedListItem')).toHaveLength(items);
+    });
+
+    test.each(['ab. two letters\n', 'Para\na. inside a paragraph\n', 'q) not roman\n', 'a.b no space\n'])(
+      '%j is not a list item', (source) => {
+        expect(hasNode(parseDocument(source), 'OrderedListItem')).toBe(false);
+      });
+
     test('`....` line-only remains a LiteralBlock, not ordered', () => {
       const tree = parseDocument('....\nx\n....\n');
       expect(hasNode(tree, 'LiteralBlock')).toBe(true);
