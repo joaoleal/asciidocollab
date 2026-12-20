@@ -410,7 +410,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     admonNoteLineToken, admonTipLineToken, admonWarningLineToken, admonImportantLineToken, admonCautionLineToken,
     conditionalToken,
     blockAttrToken: blockAttributeToken, blockAnchorToken,
-    checkDoneMarker, checkTodoMarker, unorderedMarker, orderedMarker,
+    checkDoneMarker, checkTodoMarker, unorderedMarker, orderedMarker, calloutListMarker,
     inlineMacroToken, footnoteToken,
     blockTitleToken,
     thematicBreakToken, pageBreakToken, hardBreakToken,
@@ -594,6 +594,14 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // ── '<' : pageBreak (`<<<`) ────────────────────────────────────────────────
     if (ch === LANGLE) {
       if (isBreakLine(input, LANGLE, 3)) { consumeToEOL(input); return acceptBlockToken(input, stack, pageBreakToken); }
+      // A callout list item `<1> ` / `<.> `.
+      let close = 1;
+      while (input.peek(close) >= 48 && input.peek(close) <= 57) close++;
+      if (close === 1 && input.peek(1) === DOT) close = 2;
+      if (close > 1 && input.peek(close) === 62 && (input.peek(close + 1) === SPACE || input.peek(close + 1) === TAB)) {
+        input.advance(close + 2);
+        return acceptBlockToken(input, stack, calloutListMarker);
+      }
       return false;
     }
 

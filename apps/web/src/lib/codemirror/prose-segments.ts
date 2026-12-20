@@ -57,7 +57,7 @@ export const SPELLCHECK_SKIP_NODES = new Set([
   'AdmonImportantAnnotation', 'AdmonCautionAnnotation',
   'AdmonNotePfx', 'AdmonTipPfx', 'AdmonWarningPfx', 'AdmonImportantPfx', 'AdmonCautionPfx',
   // List item markers (`* `, `. `, and the `[x]`/`[ ]` checkboxes) — markup; the item text is prose.
-  'UnorderedMark', 'OrderedMark', 'CheckDoneMark', 'CheckTodoMark',
+  'UnorderedMark', 'OrderedMark', 'CalloutListMark', 'CheckDoneMark', 'CheckTodoMark',
 ]);
 
 // `[.role]##body##` is a single token, but only the role NAME is markup — the body is ordinary prose.
@@ -98,7 +98,7 @@ const DESCRIPTION_TERM_NODE = 'DescTerm';
  * as one sentence dozens of words long.
  */
 const OWN_SEGMENT_NODES = new Set([
-  'UnorderedListItem', 'OrderedListItem', 'CheckDoneItem', 'CheckTodoItem', 'DescriptionList',
+  'UnorderedListItem', 'OrderedListItem', 'CalloutListItem', 'CheckDoneItem', 'CheckTodoItem', 'DescriptionList',
 ]);
 
 /**

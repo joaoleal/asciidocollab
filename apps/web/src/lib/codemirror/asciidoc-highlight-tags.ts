@@ -124,6 +124,7 @@ export const asciidocHighlightTags = styleTags({
   // Named marker wrappers carry the chip/muted color independently.
   UnorderedMark:      ad.markup,
   OrderedMark:        ad.markup,
+  CalloutListMark:    ad.markup,
   CheckDoneMark:      ad.checkDone,
   CheckTodoMark:      ad.checkTodo,
   // Parent list-item nodes → body inherits foreground

@@ -32,7 +32,7 @@
   stemAttrToken, admonAttrToken,
   diagramDeclToken,
   conditionalToken, blockAttrToken, blockAnchorToken,
-  checkDoneMarker, checkTodoMarker, unorderedMarker, orderedMarker,
+  checkDoneMarker, checkTodoMarker, unorderedMarker, orderedMarker, calloutListMarker,
   inlineMacroToken, footnoteToken,
   blockTitleToken,
   thematicBreakToken, pageBreakToken,
@@ -82,6 +82,7 @@ block {
   CheckDoneItem | CheckTodoItem |
   UnorderedListItem |
   OrderedListItem |
+  CalloutListItem |
   DescriptionList |
   AdmonitionNoteParagraph | AdmonitionTipParagraph | AdmonitionWarningParagraph | AdmonitionImportantParagraph | AdmonitionCautionParagraph |
   AdmonitionParagraph |
@@ -154,6 +155,8 @@ PageBreak         { pageBreakToken }
 // the list (it would otherwise error-recover and drop the rest of the list to a paragraph).
 UnorderedListItem { UnorderedMark inlineContent? lineEnd Continuation* }
 OrderedListItem   { OrderedMark   inlineContent? lineEnd Continuation* }
+// A callout list item `<1> text` / `<.> text`, explaining the numbered callout in the code above it.
+CalloutListItem   { CalloutListMark inlineContent? lineEnd Continuation* }
 Continuation            { continuationLineToken continuationText }
 DescriptionContinuation { continuationLineToken continuationText }
 
@@ -220,6 +223,7 @@ AdmonCautionPfx      { admonCautionLineToken }
 // List item markers
 UnorderedMark { unorderedMarker }
 OrderedMark   { orderedMarker }
+CalloutListMark { calloutListMarker }
 CheckDoneMark { checkDoneMarker }
 CheckTodoMark { checkTodoMarker }
 

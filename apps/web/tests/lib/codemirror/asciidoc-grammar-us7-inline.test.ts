@@ -301,3 +301,14 @@ describe('inline — highlight, subscript and superscript need their closing mar
     expect(hasToken('takes ~5 minutes\n', '⚠')).toBe(false);
   });
 });
+
+describe('block — callout lists', () => {
+  test('each <1> or <.> line is an item of its own', () => {
+    const source = '----\nputs 1 <1>\n----\n<1> loads the library\n<.> prints a number\n';
+    expect(textsOf(source, 'CalloutListItem')).toEqual(['<1> loads the library\n', '<.> prints a number\n']);
+  });
+
+  test('a callout with no space after it is not a list item', () => {
+    expect(hasToken('<1>: x\n', 'CalloutListItem')).toBe(false);
+  });
+});

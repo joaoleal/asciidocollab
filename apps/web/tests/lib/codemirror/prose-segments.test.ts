@@ -843,3 +843,9 @@ describe('extractProseSegments — markup inside a description-list term', () =>
     ]);
   });
 });
+
+describe('extractProseSegments — callout lists', () => {
+  test('each callout item is a fragment of its own, without its marker', () => {
+    expect(segmentTexts('<1> loads the library\n<.> prints a number\n')).toEqual(['loads the library', 'prints a number']);
+  });
+});
