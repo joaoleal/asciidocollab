@@ -118,9 +118,8 @@ reader can check them.
   `yjsStateId`. A document's journal is kept while its room is loaded or an agent is using the file (a live edit
   session on it, or an agent request about it in the last 5 minutes, which the API reports to collab with
   `agent-presence`); after that it is dropped, and it is lost on restart. The version is a time-based number that only
-  increases: the first revision after a change takes `max(previous + 1, now in ms)`. The current version is written
-  with the Yjs state on the existing writeback (no extra write), so an unchanged file keeps its version across room
-  unloads and restarts, and every new version is higher than any issued before. A version older than the journal's
+  increases: a revision takes `max(previous + 1, now in ms)`, and a document whose journal starts empty (room loaded,
+  or collab restarted) takes the current time, so every version is higher than any issued before. A version older than the journal's
   oldest revision is "too old": change reports say "re-read", conditional reads answer 200 with the content, and edits
   are refused with `412` and the current version.
 - **Where it is exposed**: new internal endpoints `read-versioned`, `changes-since`, `apply-anchored-edits` (see

@@ -5,7 +5,7 @@ mTLS as the existing endpoints; called only by `apps/api` through new methods on
 behind new domain ports. Body caps as today (4 MiB). The API checks the git write lock (`writeProjectFiles`) before
 every write call, as for existing callers.
 
-Versions are time-based numbers that only increase, stored with the Yjs state (research D6).
+Versions are time-based numbers that only increase (research D6).
 
 ## `POST /internal/collab/read-versioned`
 

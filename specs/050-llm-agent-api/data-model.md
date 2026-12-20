@@ -246,6 +246,5 @@ measures slow; the existing `(timestamp, userId, action)` index is the first try
 | State | Owner | Notes |
 |---|---|---|
 | Revision journal | collab memory | per `yjsStateId`, kept while the room is loaded or an agent is using the file; lost on restart (research D6) |
-| Current version | beside the Yjs state | time-based, only increases; written on the existing writeback (research D6) |
 | Agent awareness entries | collab memory | one synthetic awareness client per live edit session (research D11) |
 | Agent stream registry | API memory | open SSE responses indexed by grant, user, project, client (research D14) |
