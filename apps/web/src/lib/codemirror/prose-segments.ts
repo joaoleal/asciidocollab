@@ -148,6 +148,11 @@ export interface PlaceholderSpan {
   start: number;
   /** Index just past the noun's last character. */
   end: number;
+  /**
+   * True when the noun stands for a display formula, whose last document character is on the closing
+   * fence: text inserted after it would land on the fence line.
+   */
+  block?: boolean;
 }
 
 const KEEP = 0;
@@ -166,6 +171,8 @@ interface Classification {
   segmentStarts: Map<number, boolean>;
   /** The end offset of each construct replaced by a placeholder, keyed by its start offset. */
   placeholderEnds: Map<number, number>;
+  /** The start offsets of the placeholders that stand for a display formula. */
+  blockPlaceholders: Set<number>;
 }
 
 /** Classify every document character as KEEP (prose), DROP (removed markup), or BOUNDARY (skipped). */
@@ -173,6 +180,7 @@ function classify(tree: Tree | SyntaxNode, text: string): Classification {
   const cls = new Uint8Array(text.length); // 0 = KEEP by default
   const segmentStarts = new Map<number, boolean>();
   const placeholderEnds = new Map<number, number>();
+  const blockPlaceholders = new Set<number>();
   const startSegment = (offset: number, fragment: boolean): void => {
     segmentStarts.set(offset, (segmentStarts.get(offset) ?? false) || fragment);
   };
@@ -209,6 +217,7 @@ function classify(tree: Tree | SyntaxNode, text: string): Classification {
       if (continuesSentence) {
         for (let index = previous; index < next - 1; index++) cls[index] = PLACEHOLDER_CLASS;
         placeholderEnds.set(previous, next - 1); // the newline before the resumed line stays
+        blockPlaceholders.add(previous);
       }
       return false;
     }
@@ -313,7 +322,7 @@ function classify(tree: Tree | SyntaxNode, text: string): Classification {
     if (from >= headerEnd) break; // ranges are ascending — past the header, nothing else qualifies
     for (let index = from; index < Math.min(to, text.length); index++) cls[index] = BOUNDARY;
   }
-  return { cls, segmentStarts, placeholderEnds };
+  return { cls, segmentStarts, placeholderEnds, blockPlaceholders };
 }
 
 /**
@@ -456,7 +465,7 @@ function isSpace(char: string): boolean {
  * contiguous prose block (separated by a skipped block or a blank line) becomes its own segment.
  */
 export function extractProseSegments(tree: Tree | SyntaxNode, text: string): ProseSegment[] {
-  const { cls, segmentStarts, placeholderEnds } = classify(tree, text);
+  const { cls, segmentStarts, placeholderEnds, blockPlaceholders } = classify(tree, text);
 
   // Materialise the visible prose + a per-char document-offset map. DROP chars vanish (so a role-span
   // body rejoins the prose around it); a BOUNDARY run collapses to a single space (a word separator
@@ -511,7 +520,9 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
       // whitespace, so the words around it stay words.
       let from = index;
       const gluedBefore = !isSpace(text[index]);
-      while (gluedBefore && map.at(-1) === from - 1 && isWordChar(chars.at(-1)) && !forcedBreaks.has(chars.length)) {
+      const fence = placeholderSpans.at(-1)?.end ?? 0; // never take letters from the previous noun
+      while (gluedBefore && chars.length > fence && map.at(-1) === from - 1 && isWordChar(chars.at(-1)) &&
+          !forcedBreaks.has(chars.length)) {
         chars.pop();
         from = map.pop() ?? from;
       }
@@ -523,7 +534,11 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
         map.push(from);
       }
       const word = followsAn() ? PLACEHOLDER_AFTER_AN : PLACEHOLDER;
-      placeholderSpans.push({ start: chars.length, end: chars.length + word.length });
+      placeholderSpans.push({
+        start: chars.length,
+        end: chars.length + word.length,
+        ...(blockPlaceholders.has(index) ? { block: true } : {}),
+      });
       for (let offset = 0; offset < word.length; offset++) {
         chars.push(word[offset]);
         map.push(offset === word.length - 1 ? to - 1 : Math.min(from + offset, to - 1));
@@ -606,7 +621,7 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
     }
     const placeholders = placeholderSpans
       .filter((span) => span.start >= start && span.end <= lastProse + 1)
-      .map((span) => ({ start: span.start - start, end: span.end - start }));
+      .map((span) => ({ ...span, start: span.start - start, end: span.end - start }));
     segments.push({
       text: chars.slice(start, lastProse + 1).join(''),
       map: map.slice(start, lastProse + 1),

@@ -103,3 +103,31 @@ describe('lints that touch a placeholder', () => {
     expect(diagnostic.grammarSuggestions).toEqual([{ text: 'then', kind: 'replace' }]);
   });
 });
+
+describe('isReportableLint on fragments', () => {
+  const fragment: ProseSegment = { ...segmentAt('javascript is required', 0), fragment: true };
+
+  test('a lowercase opening word of a fragment is not a sentence-capitalisation error', () => {
+    expect(isReportableLint(lint({ span: { start: 0, end: 10 }, kind: 'Capitalization', rule: 'SentenceCapitalization' }), fragment)).toBe(false);
+  });
+
+  test('another capitalisation rule on the opening word of a fragment is still reported', () => {
+    expect(isReportableLint(lint({ span: { start: 0, end: 10 }, kind: 'Capitalization', rule: 'OrthographicConsistency' }), fragment)).toBe(true);
+  });
+});
+
+// A display formula's placeholder ends on the formula's closing fence, so text inserted after it would
+// land on the fence line and leave the block unclosed.
+describe('lints that touch a display formula placeholder', () => {
+  const formulaSegment: ProseSegment = { ...segmentAt('It takes Code seconds.', 0), placeholders: [{ start: 9, end: 13, block: true }] };
+
+  test('offer no fix at all', () => {
+    const diagnostic = lintToDiagnostic(lint({ span: { start: 3, end: 13 }, suggestions: [{ text: ',', kind: 'insert-after' }] }), formulaSegment);
+    expect(diagnostic.grammarSuggestions).toEqual([]);
+    expect(diagnostic.actions).toEqual([]);
+  });
+
+  test('are not reported when they are about the formula alone, even with an insert fix', () => {
+    expect(isReportableLint(lint({ span: { start: 9, end: 13 }, suggestions: [{ text: ',', kind: 'insert-after' }] }), formulaSegment)).toBe(false);
+  });
+});

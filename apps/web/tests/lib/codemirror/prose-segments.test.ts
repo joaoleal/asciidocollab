@@ -484,6 +484,22 @@ describe('extractProseSegments', () => {
       expect(second.placeholders).toEqual([{ start: 4, end: 8 }, { start: 13, end: 17 }]);
     });
 
+    test.each([
+      ['two attribute references', 'Run {a}{b} now.\n'],
+      ['a code span and a cross-reference', 'Run `ab`<<ref>> now.\n'],
+      ['a code span and an attribute reference', 'Run `x`{abc} now.\n'],
+    ])('%s side by side are two whole placeholders', (_label, text) => {
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.text).toBe('Run Code Code now.');
+      expect(segment.placeholders).toEqual([{ start: 4, end: 8 }, { start: 9, end: 13 }]);
+    });
+
+    test('a display formula inside a sentence is a placeholder marked as a block', () => {
+      const text = 'Clearing takes\n\n[stem]\n++++\nt = Q\n++++\n\nseconds.\n';
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.placeholders).toEqual([{ start: 15, end: 19, block: true }]);
+    });
+
     test('an invisible index term leaves no placeholder', () => {
       expect(segmentTexts('The journal indexterm:[journal] keeps events.\n')).toEqual(['The journal keeps events.']);
     });

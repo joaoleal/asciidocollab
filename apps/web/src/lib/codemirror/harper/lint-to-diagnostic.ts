@@ -1,5 +1,5 @@
 import type { Diagnostic } from '@codemirror/lint';
-import { spanToDocumentRange, type ProseSegment } from '../prose-segments';
+import { spanToDocumentRange, type PlaceholderSpan, type ProseSegment } from '../prose-segments';
 import { categoryForLintKind, GRAMMAR_CATEGORY_MARK_CLASS, type GrammarCategory } from './category-colors';
 import { grammarSuggestionActions } from './apply-suggestion';
 import { lintRuleLabel } from './lint-rule-label';
@@ -58,10 +58,12 @@ export const GRAMMAR_DIAGNOSTIC_SOURCE = 'harper';
 export function lintToDiagnostic(lint: EngineLint, segment: ProseSegment): GrammarDiagnostic {
   const { from, to } = spanToDocumentRange(segment, lint.span.start, lint.span.end);
   const category = categoryForLintKind(lint.kind);
-  // A fix that replaces or removes the span would overwrite the construct a placeholder stands for.
-  const suggestions = overlapsPlaceholder(lint.span, segment)
-    ? lint.suggestions.filter((suggestion) => suggestion.kind === 'insert-after')
-    : lint.suggestions;
+  // A fix that replaces or removes the span would overwrite the construct a placeholder stands for, and
+  // one that inserts after a display formula would write onto its closing fence.
+  const touched = touchedPlaceholders(lint.span, segment);
+  const suggestions = touched.some((placeholder) => placeholder.block === true)
+    ? []
+    : (touched.length > 0 ? lint.suggestions.filter((suggestion) => suggestion.kind === 'insert-after') : lint.suggestions);
   return {
     from,
     to,
@@ -82,6 +84,9 @@ export function lintToDiagnostic(lint: EngineLint, segment: ProseSegment): Gramm
   };
 }
 
+/** The engine's rule that wants every sentence to start with a capital letter. */
+const SENTENCE_CAPITALIZATION_RULE = 'SentenceCapitalization';
+
 /**
  * Whether a lint should be reported for the segment it was found in.
  *
@@ -95,11 +100,14 @@ export function lintToDiagnostic(lint: EngineLint, segment: ProseSegment): Gramm
  * @param segment - The segment it was found in.
  * @returns `false` for a fragment's opening-capitalisation lint and for a lint about placeholders alone.
  */
-export function isReportableLint(lint: Pick<EngineLint, 'kind' | 'span' | 'suggestions'>, segment: ProseSegment): boolean {
-  if (segment.fragment === true && lint.kind === 'Capitalization' && lint.span.start === 0) return false;
-  const onlyInserts = lint.suggestions.length > 0 && lint.suggestions.every((suggestion) => suggestion.kind === 'insert-after');
-  return onlyInserts || !onlyPlaceholders(lint.span, segment);
+export function isReportableLint(lint: Pick<EngineLint, 'rule' | 'span' | 'suggestions'>, segment: ProseSegment): boolean {
+  if (segment.fragment === true && lint.rule === SENTENCE_CAPITALIZATION_RULE && lint.span.start === 0) return false;
+  if (!onlyPlaceholders(lint.span, segment)) return true;
+  // About placeholders alone: only a fix inserting after an inline construct is still the author's to take.
+  const insertsOnly = lint.suggestions.length > 0 && lint.suggestions.every((suggestion) => suggestion.kind === 'insert-after');
+  return insertsOnly && !touchedPlaceholders(lint.span, segment).some((placeholder) => placeholder.block === true);
 }
+
 
 /** True when every non-space character of `span` belongs to a placeholder noun. */
 function onlyPlaceholders(span: EngineLint['span'], segment: ProseSegment): boolean {
@@ -112,7 +120,7 @@ function onlyPlaceholders(span: EngineLint['span'], segment: ProseSegment): bool
   return true;
 }
 
-/** True when `span` shares at least one character with a placeholder noun. */
-function overlapsPlaceholder(span: EngineLint['span'], segment: ProseSegment): boolean {
-  return (segment.placeholders ?? []).some((placeholder) => span.start < placeholder.end && placeholder.start < span.end);
+/** The placeholder nouns `span` shares at least one character with. */
+function touchedPlaceholders(span: EngineLint['span'], segment: ProseSegment): PlaceholderSpan[] {
+  return (segment.placeholders ?? []).filter((placeholder) => span.start < placeholder.end && placeholder.start < span.end);
 }
