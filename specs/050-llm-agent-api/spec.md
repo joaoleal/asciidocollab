@@ -74,6 +74,10 @@ unanswered.
 - Q: How do the agent screens cope with many projects and agents? → A: Every list of projects or agents (consent,
   account, project options, administration) can be searched, filtered by policy or state and paged; the consent page
   shows only projects whose owners allow agents unless the user asks for all (FR-028a, FR-084–FR-086).
+- Q: How are suggestions that change a lot of text shown? → A: In the editor, the replaced lines are marked in place
+  and the new text appears as one block below them, with word-level highlights, its size, and a side-by-side view;
+  the rail shows it collapsed to its size and first lines. Changes to separate regions are split into one suggestion
+  per region, so each can be accepted alone (FR-038a, FR-038b).
 - Q: Who sees the project options' AI agents section? → A: Owners. Project settings are owner-only, so other members
   see the policy and every connected agent through the project header's agent list (FR-028a, FR-079).
 
@@ -406,6 +410,10 @@ the task, and that every comment it reads carries its author and is marked untru
 - Search across a project with path globs returns only files inside them.
 - An agent proposes a change to a file that is later deleted: the suggestion becomes outdated.
 - A proposal mixes edits and a new file: each suggestion is accepted or rejected on its own merits.
+- Someone types inside the range of a large suggestion: it becomes outdated as a whole (never partly applied); the
+  agent is told and can re-propose against the current text (FR-041, FR-046).
+- A suggestion rewrites a whole long section: it is shown collapsed in the rail and as one block in the editor
+  (FR-038a); size limits per batch still apply (FR-071).
 - Bulk accept includes a destructive action: the list shown before the click names everything it removes.
 - Accepting a suggestion while the project is disabled for agents: allowed (accepting is a human act).
 - The author's grant was revoked after proposing: the suggestions remain and can still be accepted or rejected.
@@ -515,6 +523,14 @@ the task, and that every comment it reads carries its author and is marked untru
   matches, nothing is stored and the agent is told which and what the text is now.
 - **FR-038**: Suggestions MUST appear in real time to everyone with the document open: in the comment rail, and inline
   in the editor with deleted text struck through and new text highlighted, each with accept and reject controls.
+- **FR-038a**: A suggestion that replaces more than 3 lines MUST show in the editor as the replaced lines marked in
+  place and the new text as one block below them, with word-level highlighting of what changed, its size (lines removed
+  and added, words changed), accept and reject, a side-by-side view and a collapse control. In the comment rail and
+  the project review list it MUST show collapsed to its size and first lines, expandable on request; no suggestion,
+  however large, makes the rail render its whole diff by default.
+- **FR-038b**: When an agent's change touches separate regions of a file, the system MUST store one suggestion per
+  region, grouped in the proposal, so that each can be accepted or rejected on its own while "accept all" stays one
+  click; a single contiguous rewrite stays one suggestion.
 - **FR-039**: An editor MUST be able to accept or reject with one click, without a confirmation dialog: one suggestion;
   all open suggestions of a proposal; all open suggestions matching the comment rail's or the project review list's
   current filter.
