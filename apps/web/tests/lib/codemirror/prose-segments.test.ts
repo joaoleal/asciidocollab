@@ -598,6 +598,13 @@ describe('extractProseSegments', () => {
     });
   });
 
+  test('the paragraph after a table is not a fragment', () => {
+    const text = '|===\n|a |b\n|===\n\nthe results were good.\n';
+    const segments = extractProseSegments(parse(text), text);
+    expect(segments.at(-1)).toEqual(expect.objectContaining({ text: 'the results were good.' }));
+    expect(segments.at(-1)?.fragment).toBeUndefined();
+  });
+
   describe('units of prose that are not paragraphs', () => {
     test('a heading is its own segment, without its marker', () => {
       expect(segmentTexts('== Results\nThe rate rose.\n')).toEqual(['Results', 'The rate rose.']);

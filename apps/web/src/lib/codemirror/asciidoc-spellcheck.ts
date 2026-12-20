@@ -138,10 +138,11 @@ export function asciidocSpellcheckSource(
     const ignore = getIgnore();
     for (const segment of extractProseSegments(tree, text)) {
       // A placeholder noun stands for a construct, not a word the author wrote, and need not be in the
-      // dictionary of the language being checked.
+      // dictionary of the language being checked. A word that merely holds a built-in character
+      // (`teh{apos}s`) is still the author's, so only a token lying wholly inside one is skipped.
       const placeholders = segment.placeholders ?? [];
       const words = tokenizeWords(segment.text).filter(
-        (token) => !placeholders.some((placeholder) => token.from < placeholder.end && placeholder.start < token.to),
+        (token) => !placeholders.some((placeholder) => placeholder.start <= token.from && token.to <= placeholder.end),
       );
       for (const token of selectMisspelled(words, checker.correct, ignore)) {
         const { from, to } = spanToDocumentRange(segment, token.from, token.to);

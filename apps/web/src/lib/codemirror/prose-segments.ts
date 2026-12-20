@@ -323,10 +323,11 @@ function classify(tree: Tree | SyntaxNode, text: string): Classification {
       // Each cell is its own piece of text, so a separator also starts a new segment: joined, the cells
       // of a row (`Name Default Meaning`) read as one ungrammatical sentence.
       for (let index = node.from; index < node.to; index++) {
-        if (text[index] === '|') {
-          cls[index] = BOUNDARY;
-          startSegment(index, true);
-        }
+        if (text[index] !== '|') continue;
+        cls[index] = BOUNDARY;
+        // A `|===` fence is no cell: a fragment started there would carry over to the block after it.
+        const fence = (index === 0 || text[index - 1] === '\n') && text.startsWith('|===', index);
+        if (!fence) startSegment(index, true);
       }
       return; // keep descending: the fences and cell marks mark themselves below
     }

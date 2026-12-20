@@ -160,6 +160,18 @@ describe('SPELLCHECK_SKIP_NODES', () => {
     });
   });
 
+  test('a word holding a built-in character is still spell-checked', async () => {
+    globalThis.fetch = (async (input: RequestInfo | URL) =>
+      okResponse(String(input).endsWith('.aff') ? FAKE_AFF : FAKE_DIC)) as unknown as typeof fetch;
+    await withFreshModule(async ({ asciidocSpellcheckSource }) => {
+      const view = makeView('Hello teh{apos}s world.\n');
+      const diagnostics = await asciidocSpellcheckSource(() => [], 'en', true)(view);
+      const words = diagnostics.map((diagnostic: Diagnostic) => view.state.sliceDoc(diagnostic.from, diagnostic.to));
+      expect(words).toEqual(['teh{apos}s']);
+      view.destroy();
+    });
+  });
+
   test('an attribute reference {name} is not flagged as misspelled prose', async () => {
     globalThis.fetch = (async (input: RequestInfo | URL) =>
       okResponse(String(input).endsWith('.aff') ? FAKE_AFF : FAKE_DIC)) as unknown as typeof fetch;
