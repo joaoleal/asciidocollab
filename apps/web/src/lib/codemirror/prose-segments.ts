@@ -64,6 +64,9 @@ const ROLE_SPAN_NODE = 'RoleSpan';
 /** The table block whose `|` cell separators are markup even where the grammar leaves them untokenized. */
 const TABLE_BLOCK_NODE = 'TableBlock';
 
+/** Inline formatting whose delimiters are markup and whose text is prose. */
+const INLINE_FORMAT_NODES = new Set(['Bold', 'Italic', 'Highlight', 'Subscript', 'Superscript']);
+
 /** Section headings: the text is prose, the leading `=` marker is markup. */
 const HEADING_NODES = new Set(['Heading1', 'Heading2', 'Heading3', 'Heading4', 'Heading5']);
 
@@ -234,6 +237,15 @@ function classify(tree: Tree | SyntaxNode, text: string): Classification {
       for (let index = separatorFrom; index < node.to; index++) cls[index] = DROP;
       startSegment(node.to, true); // the definition
       return;
+    }
+    if (INLINE_FORMAT_NODES.has(node.name)) {
+      // `*bold*`, `__italic__`, `H~2~O`, `mc^2^`, `#marked#`: the marks go, so the text inside joins
+      // the words around it (`**str**ong` → `strong`).
+      const mark = text[node.from];
+      const width = text[node.from + 1] === mark ? 2 : 1; // a constrained span never opens with a doubled mark
+      for (let index = node.from; index < node.from + width; index++) cls[index] = DROP;
+      for (let index = node.to - width; index < node.to; index++) cls[index] = DROP;
+      return; // keep descending: a construct inside is classified below
     }
     if (HEADING_NODES.has(node.name)) {
       // A heading is a unit of its own, and its `==` marker is markup.

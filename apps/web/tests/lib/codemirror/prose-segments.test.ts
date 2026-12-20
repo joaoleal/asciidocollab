@@ -494,6 +494,14 @@ describe('extractProseSegments', () => {
       expect(segment.placeholders).toEqual([{ start: 4, end: 8 }, { start: 9, end: 13 }]);
     });
 
+    test('the space inserted before a placeholder maps onto the construct, like the noun', () => {
+      const text = '_word_{attr} rest.\n';
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.text).toBe('word Code rest.');
+      expect(segment.map[4]).toBe(text.indexOf('{'));
+      expect(segment.map[5]).toBe(text.indexOf('{'));
+    });
+
     test('a display formula inside a sentence is a placeholder marked as a block', () => {
       const text = 'Clearing takes\n\n[stem]\n++++\nt = Q\n++++\n\nseconds.\n';
       const [segment] = extractProseSegments(parse(text), text);
@@ -549,6 +557,17 @@ describe('extractProseSegments', () => {
         ['A title', false],
         ['a cell', true],
       ]);
+    });
+  });
+
+  describe('inline formatting marks are markup, the text inside is prose', () => {
+    test.each([
+      ['bold and italic', 'A *bold* word and an _italic_ one.\n', 'A bold word and an italic one.'],
+      ['unconstrained marks inside a word', 'A **str**ong and __we__ak mark.\n', 'A strong and weak mark.'],
+      ['subscript and superscript', 'Water is H~2~O and E is mc^2^.\n', 'Water is H2O and E is mc2.'],
+      ['a highlight', 'A #marked# word.\n', 'A marked word.'],
+    ])('%s', (_label, text, expected) => {
+      expect(segmentTexts(text)).toEqual([expected]);
     });
   });
 
