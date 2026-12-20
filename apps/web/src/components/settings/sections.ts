@@ -12,7 +12,7 @@
  */
 
 /** The identifier of a project-options section, as it appears in the `?section=` query parameter. */
-export type SettingsSectionId = 'general' | 'rendering' | 'pdf' | 'extensions' | 'html' | 'repository' | 'danger';
+export type SettingsSectionId = 'general' | 'rendering' | 'pdf' | 'extensions' | 'html' | 'repository' | 'agents' | 'danger';
 
 /** One navigable section of the project options page. */
 export interface SettingsSection {
@@ -80,6 +80,14 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = Object.freeze([
     // server (data-model.md's git authorization matrix), with no read-only affordance a non-owner
     // could use. Hidden from the nav entirely, same treatment as Danger Zone below, rather than shown
     // with every control disabled.
+    ownerOnly: true,
+  },
+  {
+    id: 'agents',
+    label: 'AI Agents',
+    description: 'What AI agents may do in this project, which agents may connect, and the agents connected now.',
+    // Every change here is owner-only on the server, and the policy itself is shown to every member in
+    // the project header, so a non-owner loses nothing by not seeing the section.
     ownerOnly: true,
   },
   {

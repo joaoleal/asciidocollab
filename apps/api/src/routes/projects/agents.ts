@@ -24,6 +24,7 @@ function agentRow(row: ProjectAgentRow): ProjectAgentDto {
   return {
     id: grant.id.value,
     agentName: row.agentName,
+    agentClientId: grant.agentClientId.value,
     userName: row.userName,
     own: row.own,
     state: grant.state,
@@ -100,7 +101,7 @@ export async function projectAgentsRoutes(app: FastifyInstance): Promise<void> {
         }
         return sendPolicyFailure(reply, result.error);
       }
-      return reply.status(204).send();
+      return reply.send({ ok: true });
     },
   );
 }

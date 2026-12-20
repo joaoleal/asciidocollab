@@ -64,6 +64,8 @@ export interface ProjectAgentDto {
   id: string;
   /** The agent client's name. */
   agentName: string;
+  /** The agent client's id, which the policy's allowed-clients list names. */
+  agentClientId: string;
   /** The member who connected it. */
   userName: string;
   /** Whether the viewer connected it. */

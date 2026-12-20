@@ -122,6 +122,25 @@ describe('useFileTreeEvents', () => {
     expect(onFileTreeEvent).not.toHaveBeenCalled();
   });
 
+  it('routes an agent-policy-changed event to onAgentPolicyChanged only', () => {
+    const onAgentPolicyChanged = jest.fn();
+    const onAgentWorkChanged = jest.fn();
+    renderHook(() => useFileTreeEvents(projectId, { ...handlers, onAgentPolicyChanged, onAgentWorkChanged }));
+    act(() => triggerMessage({ type: 'project-event', event: { type: 'agent-policy-changed' } }));
+    expect(onAgentPolicyChanged).toHaveBeenCalledTimes(1);
+    expect(onAgentWorkChanged).not.toHaveBeenCalled();
+    expect(onFileTreeEvent).not.toHaveBeenCalled();
+  });
+
+  it.each(['proposal-changed', 'pending-action-changed', 'agent-request'])('routes a %s event to onAgentWorkChanged', (type) => {
+    const onAgentPolicyChanged = jest.fn();
+    const onAgentWorkChanged = jest.fn();
+    renderHook(() => useFileTreeEvents(projectId, { ...handlers, onAgentPolicyChanged, onAgentWorkChanged }));
+    act(() => triggerMessage({ type: 'project-event', event: { type } }));
+    expect(onAgentWorkChanged).toHaveBeenCalledTimes(1);
+    expect(onAgentPolicyChanged).not.toHaveBeenCalled();
+  });
+
   it('ignores an event type it does not know instead of treating it as a file-tree change', () => {
     renderHook(() => useFileTreeEvents(projectId, handlers));
     act(() => triggerMessage({ type: 'project-event', event: { type: 'added-by-a-newer-server' } }));

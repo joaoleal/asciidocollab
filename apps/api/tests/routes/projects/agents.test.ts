@@ -57,6 +57,7 @@ describe('GET /projects/:projectId/agents', () => {
         {
           id: GRANT_ID,
           agentName: 'Writer',
+          agentClientId: grant.agentClientId.value,
           userName: 'Eddie',
           own: false,
           state: 'ACTIVE',
@@ -102,7 +103,8 @@ describe('DELETE /projects/:projectId/agents/:grantId', () => {
     disconnectProjectAgent.mockResolvedValue({ success: true, value: grant });
     const app = await buildTestServer();
     const response = await app.inject({ method: 'DELETE', url: DISCONNECT_URL });
-    expect(response.statusCode).toBe(204);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ ok: true });
     const [command] = disconnectProjectAgent.mock.calls[0] ?? [];
     expect([command.actorId.value, command.projectId.value, command.grantId.value]).toEqual([ACTOR_ID, PROJECT_ID, GRANT_ID]);
     await app.close();
@@ -132,7 +134,7 @@ describe('DELETE /projects/:projectId/agents/:grantId', () => {
     const app = await buildTestServer({ rateLimitMax: 1, rateLimitWindow: 60_000 });
     const first = await app.inject({ method: 'DELETE', url: DISCONNECT_URL });
     const second = await app.inject({ method: 'DELETE', url: DISCONNECT_URL });
-    expect([first.statusCode, second.statusCode]).toEqual([204, 429]);
+    expect([first.statusCode, second.statusCode]).toEqual([200, 429]);
     await app.close();
   });
 });

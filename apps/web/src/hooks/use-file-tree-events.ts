@@ -88,6 +88,13 @@ export interface ProjectEventHandlers {
    * @param event - The git-state-changed event.
    */
   onGitStateChanged?: (event: GitStateChangedEventDto) => void;
+  /** A project owner changed the agent policy; the consumer re-reads it. */
+  onAgentPolicyChanged?: () => void;
+  /**
+   * An agent's proposal or pending action changed state, or a member asked an agent something; the
+   * consumer re-reads what it shows of agent work, such as the notification centre.
+   */
+  onAgentWorkChanged?: () => void;
   /** The SSE connection dropped (fires on error and on each failed retry); the consumer should resync. */
   onReconnect?: () => void;
   /** The SSE connection was (re)established; content is live again. */
@@ -143,6 +150,16 @@ export function useFileTreeEvents(projectId: string, handlers: ProjectEventHandl
         }
         case 'git-state-changed': {
           current.onGitStateChanged?.(event);
+          break;
+        }
+        case 'agent-policy-changed': {
+          current.onAgentPolicyChanged?.();
+          break;
+        }
+        case 'proposal-changed':
+        case 'pending-action-changed':
+        case 'agent-request': {
+          current.onAgentWorkChanged?.();
           break;
         }
         case 'created':

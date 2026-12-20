@@ -6,6 +6,7 @@ import { resolveRenderAttributes, type CreateAnchorInput, type ReviewItemDto } f
 import { PanelGroup, Panel, PanelResizeHandle } from 'react-resizable-panels';
 import { Button, IconButton } from '@/components/ui/button';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import { AgentPolicyChip } from '@/components/agents/agent-policy-chip';
 import { BackButton } from '@/components/back-button';
 import { LogoMark } from '@/components/logo';
 import { FileTree } from '@/components/file-tree/file-tree';
@@ -510,6 +511,7 @@ export function ProjectEditorLayout({
           )}
         </div>
         <div className="flex min-w-0 items-center gap-2">
+          <AgentPolicyChip projectId={projectId} />
           <NonLiveIndicator active={nonLive} />
           <GitToolbar git={git} canEdit={canEdit} />
           <div className="flex items-center gap-1 shrink-0 border-l pl-2">
