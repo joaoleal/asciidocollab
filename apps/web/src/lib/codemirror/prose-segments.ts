@@ -64,8 +64,14 @@ const ROLE_SPAN_NODE = 'RoleSpan';
 /** The table block whose `|` cell separators are markup even where the grammar leaves them untokenized. */
 const TABLE_BLOCK_NODE = 'TableBlock';
 
+/** The name an attribute entry line sets or unsets (`:name: value`, `:name!:`, `:!name:`). */
+const ATTRIBUTE_ENTRY_NAME_RE = /^:!?([A-Za-z0-9][\w-]*)!?:/gm;
+
 /** Inline formatting whose delimiters are markup and whose text is prose. */
-const INLINE_FORMAT_NODES = new Set(['Bold', 'Italic', 'Highlight', 'Subscript', 'Superscript']);
+const INLINE_FORMAT_MARKS: Readonly<Record<string, string>> = {
+  Bold: '*', Italic: '_', Highlight: '#', Subscript: '~', Superscript: '^',
+};
+const INLINE_FORMAT_NODES = new Set(Object.keys(INLINE_FORMAT_MARKS));
 
 /** Section headings: the text is prose, the leading `=` marker is markup. */
 const HEADING_NODES = new Set(['Heading1', 'Heading2', 'Heading3', 'Heading4', 'Heading5']);
@@ -188,14 +194,17 @@ function classify(tree: Tree | SyntaxNode, text: string): Classification {
   const placeholderEnds = new Map<number, number>();
   const blockPlaceholders = new Set<number>();
   const substitutions = new Map<number, { end: number; text: string }>();
+  const redefined = new Set(Array.from(text.matchAll(ATTRIBUTE_ENTRY_NAME_RE), (match) => match[1].toLowerCase()));
   const startSegment = (offset: number, fragment: boolean): void => {
     segmentStarts.set(offset, (segmentStarts.get(offset) ?? false) || fragment);
   };
   tree.cursor().iterate((node) => {
     if (node.name === 'AttributeReference') {
       // A built-in character attribute reads as what it renders: `{nbsp}` a space, `{empty}` nothing,
-      // `{apos}` an apostrophe. Any other value is unknown here, so it stays a placeholder below.
-      const value = builtInCharacterAttribute(text.slice(node.from + 1, node.to - 1));
+      // `{apos}` an apostrophe. One the document redefines, or any other value, is unknown here, so it
+      // stays a placeholder below.
+      const name = text.slice(node.from + 1, node.to - 1).toLowerCase();
+      const value = redefined.has(name) ? undefined : builtInCharacterAttribute(name);
       if (value !== undefined) {
         const kind = /^\s+$/u.test(value) ? BOUNDARY : (/^[\u200B\u2060]?$/u.test(value) ? DROP : SUBSTITUTE);
         for (let index = node.from; index < node.to; index++) cls[index] = kind;
@@ -256,10 +265,18 @@ function classify(tree: Tree | SyntaxNode, text: string): Classification {
     if (INLINE_FORMAT_NODES.has(node.name)) {
       // `*bold*`, `__italic__`, `H~2~O`, `mc^2^`, `#marked#`: the marks go, so the text inside joins
       // the words around it (`**str**ong` → `strong`).
-      const mark = text[node.from];
-      const width = text[node.from + 1] === mark ? 2 : 1; // a constrained span never opens with a doubled mark
-      for (let index = node.from; index < node.from + width; index++) cls[index] = DROP;
-      for (let index = node.to - width; index < node.to; index++) cls[index] = DROP;
+      const mark = INLINE_FORMAT_MARKS[node.name];
+      if (node.name === 'Bold' || node.name === 'Italic') {
+        // One token, constrained or unconstrained: a constrained span never opens with a doubled mark.
+        const width = text[node.from + 1] === mark ? 2 : 1;
+        for (let index = node.from; index < node.from + width; index++) cls[index] = DROP;
+        for (let index = node.to - width; index < node.to; index++) cls[index] = DROP;
+      } else {
+        // `##x##` has no rule of its own and error-recovers into one-mark pieces, so each end is dropped
+        // only where it really is the mark.
+        if (text[node.from] === mark) cls[node.from] = DROP;
+        if (node.to - 1 > node.from && text[node.to - 1] === mark) cls[node.to - 1] = DROP;
+      }
       return; // keep descending: a construct inside is classified below
     }
     if (HEADING_NODES.has(node.name)) {
@@ -575,6 +592,9 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
       index = to;
     } else if (substitution !== undefined) {
       const { end, text: value } = substitution;
+      // Its last character maps to the closing brace, so an insertion after it lands after the reference;
+      // it is protected like a placeholder, so no fix rewrites part of the reference.
+      placeholderSpans.push({ start: chars.length, end: chars.length + value.length });
       for (let offset = 0; offset < value.length; offset++) {
         chars.push(value[offset]);
         map.push(offset === value.length - 1 ? end - 1 : Math.min(index + offset, end - 1));

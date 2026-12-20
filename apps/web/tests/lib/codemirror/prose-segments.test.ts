@@ -517,8 +517,20 @@ describe('extractProseSegments', () => {
     ])('%s reads as the character it renders', (_label, text, expected) => {
       const [segment] = extractProseSegments(parse(text), text);
       expect(segment.text).toBe(expected);
-      expect(segment.placeholders).toBeUndefined();
       expect(segment.map).toHaveLength(segment.text.length);
+    });
+
+    // A fix must never rewrite part of the reference: the character stands for the whole construct.
+    test('a built-in character is protected like a placeholder, and ends on its closing brace', () => {
+      const text = 'Tom {amp} Jerry.\n';
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.text).toBe('Tom & Jerry.');
+      expect(segment.placeholders).toEqual([{ start: 4, end: 5 }]);
+      expect(spanToDocumentRange(segment, 4, 5).to).toBe(text.indexOf('}') + 1);
+    });
+
+    test('a built-in the document redefines is a placeholder, not the built-in character', () => {
+      expect(segmentTexts(':cpp: Cpp\n\nUse {cpp} daily.\n')).toEqual(['Use Code daily.']);
     });
 
     test('an invisible index term leaves no placeholder', () => {
@@ -579,6 +591,8 @@ describe('extractProseSegments', () => {
       ['unconstrained marks inside a word', 'A **str**ong and __we__ak mark.\n', 'A strong and weak mark.'],
       ['subscript and superscript', 'Water is H~2~O and E is mc^2^.\n', 'Water is H2O and E is mc2.'],
       ['a highlight', 'A #marked# word.\n', 'A marked word.'],
+      ['an unconstrained highlight', 'A ##marked## word.\n', 'A marked word.'],
+      ['an unconstrained highlight inside a word', 'In a word##s## here.\n', 'In a words here.'],
     ])('%s', (_label, text, expected) => {
       expect(segmentTexts(text)).toEqual([expected]);
     });
