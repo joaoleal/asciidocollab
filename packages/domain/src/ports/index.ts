@@ -212,6 +212,7 @@ export type { AgentGrantRepository } from './agent/agent-grant.repository';
 export type { ProjectAgentPolicyRepository } from './agent/project-agent-policy.repository';
 export type { PendingActionRepository, PendingActionDecision } from './agent/pending-action.repository';
 export type { AgentUsageRepository, AgentUsageConsumption } from './agent/agent-usage.repository';
+export type { AgentTokenRepository } from './agent/agent-token.repository';
 export { utcDay } from './agent/agent-usage.repository';
 
 // notification/

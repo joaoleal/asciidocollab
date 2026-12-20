@@ -174,6 +174,12 @@ describeAgentGrantRepositoryContract(async () => {
       if (change === 'use') await repository.save(grant.recordUse(at));
       if (change === 'narrow') await repository.save(grant.narrow({ projectIds: grant.liveProjectIds().slice(0, 1) }, at));
     },
+    async saveStaleAfterRevocation(id, user, change, at) {
+      const stale = await load(id);
+      await repository.revokeAllForUser(USERS[user], 'PASSWORD_CHANGED', at);
+      const changed = { use: () => stale.recordUse(at), pause: () => stale.pause('USER', at), revoke: () => stale.revoke('USER', at) };
+      await repository.save(changed[change]());
+    },
     find: async (id) => grantSnapshot(await repository.findById(AgentGrantId.create(id))),
     listForUser: async (user) => idsInOrder(await repository.listForUser(USERS[user])),
     findActiveForProject: async (project) => ids(await repository.findActiveForProject(PROJECTS[project])),

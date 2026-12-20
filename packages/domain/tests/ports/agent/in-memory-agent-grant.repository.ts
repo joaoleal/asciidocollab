@@ -10,6 +10,7 @@ export class InMemoryAgentGrantRepository implements AgentGrantRepository {
   private readonly storage = new Map<string, AgentGrant>();
 
   async save(grant: AgentGrant): Promise<void> {
+    if (this.storage.get(grant.id.value)?.state === 'REVOKED') return;
     this.storage.set(grant.id.value, grant);
   }
 

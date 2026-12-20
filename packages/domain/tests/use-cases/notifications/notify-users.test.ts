@@ -55,6 +55,8 @@ describe('notificationText', () => {
       "Writer was paused: it used today's 2000 changes. It resumes when the day ends (UTC).",
     ],
     [{ kind: 'AGENT_REVOKED', agentName: 'Writer', cause: 'RIGHTS_CHANGED' }, 'Writer lost access: your rights changed.'],
+    [{ kind: 'AGENT_REVOKED', agentName: 'Writer', cause: 'PASSWORD_CHANGED' }, 'Writer lost access: your password was changed.'],
+    [{ kind: 'AGENT_REVOKED', agentName: 'Writer', cause: 'PASSWORD_RESET' }, 'Writer lost access: your password was reset.'],
     [
       { kind: 'AGENT_REVOKED', agentName: 'Writer', cause: 'REFRESH_REUSE' },
       'Writer lost access: one of its refresh tokens was used twice, so it may have leaked.',

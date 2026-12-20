@@ -12,7 +12,10 @@ import { UserId } from '../../value-objects/ids/user-id';
  */
 export interface AgentGrantRepository {
   /**
-   * Inserts the grant with its project rows, or replaces the stored one with the same id.
+   * Inserts the grant with its project rows, or replaces the stored one with the same id. Revocation is
+   * final: once a grant is stored `REVOKED`, a later save changes nothing, whether it carries a copy
+   * loaded before the revocation (a request that then recorded a use, or a pause) or a second
+   * revocation, so the first reason is kept.
    *
    * @param grant - The grant as it should now be stored.
    * @returns Resolves once stored.

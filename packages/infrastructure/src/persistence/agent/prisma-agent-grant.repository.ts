@@ -107,11 +107,17 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
     };
     const createdAt = grant.createdAt;
     await this.prisma.$transaction(async (tx) => {
-      await tx.agentGrant.upsert({
-        where: { id: grant.id.value },
-        create: { id: grant.id.value, createdAt, ...data },
-        update: data,
+      // Revocation is final: nothing overwrites a revoked row, so a stale copy cannot revive it and
+      // a second revocation cannot replace the first reason.
+      const updated = await tx.agentGrant.updateMany({
+        where: { id: grant.id.value, state: { not: 'REVOKED' } },
+        data,
       });
+      if (updated.count === 0) {
+        const exists = await tx.agentGrant.findUnique({ where: { id: grant.id.value }, select: { id: true } });
+        if (exists !== null) return;
+        await tx.agentGrant.create({ data: { id: grant.id.value, createdAt, ...data } });
+      }
       for (const [index, row] of grant.projects.entries()) {
         const rowData = { removedAt: row.removedAt, removedReason: row.removedReason };
         await tx.agentGrantProject.upsert({

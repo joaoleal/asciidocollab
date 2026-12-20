@@ -46,6 +46,7 @@ export { ReviewCountConflictError } from './review/review-count-conflict';
 export { AgentStateTransitionError } from './agent/agent-state-transition';
 export { AgentPolicyNeedsGitError } from './agent/agent-policy-needs-git';
 export { AgentRefusedError } from './agent/agent-refused';
+export { AgentGrantNotFoundError } from './agent/agent-grant-not-found';
 export { GitOperationInProgressError } from './git/git-operation-in-progress';
 export { GitCommandFailedError } from './git/git-command-failed';
 export { LandingUnfinishedError } from './git/landing-unfinished';

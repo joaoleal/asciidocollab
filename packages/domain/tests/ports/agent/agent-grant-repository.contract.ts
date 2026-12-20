@@ -59,6 +59,17 @@ export interface AgentGrantContractDriver {
    */
   change(id: string, change: 'pause' | 'narrow' | 'use', at: Date): Promise<void>;
   /**
+   * Loads the grant, then calls `revokeAllForUser` for its user (reason `PASSWORD_CHANGED`), then saves
+   * the copy loaded before the revocation with the named change applied: a request racing a revocation.
+   *
+   * @param id - The grant id.
+   * @param user - The grant's user.
+   * @param change - `use` (record a use), `pause` (reason USER) or `revoke` (reason USER), applied to the stale copy.
+   * @param at - When.
+   * @returns Resolves once the stale copy was saved.
+   */
+  saveStaleAfterRevocation(id: string, user: GrantContractUser, change: 'use' | 'pause' | 'revoke', at: Date): Promise<void>;
+  /**
    * Calls `findById`.
    *
    * @param id - The grant id.
@@ -181,6 +192,18 @@ export function describeAgentGrantRepositoryContract(makeDriver: () => Promise<A
         { project: 'first', removedReason: null },
         { project: 'second', removedReason: 'USER_NARROWED' },
       ]);
+    });
+
+    it.each(['use', 'pause'] as const)('never brings a revoked grant back when a stale copy is saved (%s)', async (change) => {
+      const id = await issue('alice', ['first']);
+      await driver.saveStaleAfterRevocation(id, 'alice', change, at(2 * 60_000));
+      expect(await driver.find(id)).toMatchObject({ state: 'REVOKED', revokedReason: 'PASSWORD_CHANGED', pauseReason: null });
+    });
+
+    it('keeps the first revocation reason when a grant is revoked again', async () => {
+      const id = await issue('alice', ['first']);
+      await driver.saveStaleAfterRevocation(id, 'alice', 'revoke', at(2 * 60_000));
+      expect(await driver.find(id)).toMatchObject({ state: 'REVOKED', revokedReason: 'PASSWORD_CHANGED' });
     });
 
     it('lists a user’s grants, newest first, revoked ones included', async () => {

@@ -10,7 +10,13 @@ import { ProjectId } from '../../value-objects/ids/project-id';
 import { UserId } from '../../value-objects/ids/user-id';
 
 /** Why an agent lost access, as its user is told; the leaked-credential causes say which credential. */
-export type AgentRevokedCause = 'RIGHTS_CHANGED' | 'CODE_REUSE' | 'REFRESH_REUSE' | 'KEY_MISMATCH';
+export type AgentRevokedCause =
+  | 'RIGHTS_CHANGED'
+  | 'PASSWORD_CHANGED'
+  | 'PASSWORD_RESET'
+  | 'CODE_REUSE'
+  | 'REFRESH_REUSE'
+  | 'KEY_MISMATCH';
 
 /**
  * What a notice says, one variant per kind. Strings that came from an agent or a person (names, an
@@ -84,6 +90,8 @@ function plain(value: string, max: number): string {
 
 const REVOKED_CAUSES: Readonly<Record<AgentRevokedCause, string>> = {
   RIGHTS_CHANGED: 'your rights changed',
+  PASSWORD_CHANGED: 'your password was changed',
+  PASSWORD_RESET: 'your password was reset',
   CODE_REUSE: 'one of its sign-in codes was used twice, so it may have leaked',
   REFRESH_REUSE: 'one of its refresh tokens was used twice, so it may have leaked',
   KEY_MISMATCH: 'one of its tokens was presented with the wrong key, so it may have leaked',

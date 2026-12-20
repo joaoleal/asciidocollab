@@ -35,3 +35,8 @@ export {
   type AgentPrincipal,
 } from './agent-authorizer';
 export { GitWriteGuard } from './git-write-guard';
+export {
+  EndAgentGrant,
+  type EndAgentGrantDependencies,
+  type EndAgentGrantOptions,
+} from './end-agent-grant';
