@@ -1121,7 +1121,67 @@ describe('AsciiDoc Lezer Grammar', () => {
     });
   });
 
+  // A bare URL is matched as Asciidoctor matches one: after a boundary, and never ending in
+  // sentence punctuation or a closing parenthesis, which stay prose.
+  describe('A bare URL', () => {
+    test.each([
+      ['Visit https://x.org/a. Then', 'https://x.org/a'],
+      ['Then (https://x.org/b) and', 'https://x.org/b'],
+      ['and https://x.org/c, ok', 'https://x.org/c'],
+      ['so https://x.org/d?! ok', 'https://x.org/d'],
+      ['see <https://x.org/e> ok', 'https://x.org/e'],
+      ['open file:///tmp/x now', 'file:///tmp/x'],
+    ])('in %j is %s', (line, url) => {
+      const source = `${line}\n`;
+      const tree = parseDocument(source);
+      const from = source.indexOf(url);
+      expect(collectNodes(tree, 'Link')).toEqual([{ from, to: from + url.length }]);
+    });
+
+    test('glued to a word or a colon is text', () => {
+      expect(hasNode(parseDocument('xhttps://x.org y\n'), 'Link')).toBe(false);
+      expect(hasNode(parseDocument('a:https://x.org y\n'), 'Link')).toBe(false);
+    });
+
+    test('in a table cell starts after the separator', () => {
+      const tree = parseDocument('|===\n|https://x.org|b\n|===\n');
+      expect(collectNodes(tree, 'Link')).toEqual([{ from: 6, to: 19 }]);
+    });
+  });
+
   describe('DescriptionList', () => {
+    // Asciidoctor finds the term on the raw line, then renders it with the inline markup a
+    // paragraph gets, so the term is inline text up to its separator.
+    test.each([
+      ['*Bold* term:: definition\n', 'Bold'],
+      ['{product} name:: definition\n', 'AttributeReference'],
+      ['<<install>>:: See install.\n', 'CrossReference'],
+      ['<<install,Installing>>:: See install.\n', 'CrossReference'],
+      ['https://example.org[Site]:: definition\n', 'InlineMacro'],
+      ['footnote:[A note.] Term:: definition\n', 'Footnote'],
+      ['link:a.html[A page]:: definition\n', 'InlineMacro'],
+      ['`code`:: definition\n', 'Monospace'],
+    ])('the term of %j holds a %s', (source, inner) => {
+      const tree = parseDocument(source);
+      expect(hasNode(tree, 'DescriptionList')).toBe(true);
+      expect(namesInside(tree, 'DescTerm')).toContain(inner);
+      expect(hasNode(tree, '⚠')).toBe(false);
+    });
+
+    test('a bare URL in a term ends at the separator', () => {
+      const tree = parseDocument('https://example.org:: The site\n');
+      expect(collectNodes(tree, 'Link')).toEqual([{ from: 0, to: 19 }]);
+      expect(collectNodes(tree, 'DescTerm')).toEqual([{ from: 0, to: 21 }]);
+      expect(hasNode(tree, '⚠')).toBe(false);
+    });
+
+    test('the term ends at the first separator, and a longer colon run starts it further in', () => {
+      const source = 'a::b c:: d\nx::::: y\n';
+      const tree = parseDocument(source);
+      expect(collectNodes(tree, 'DescTerm')).toEqual([{ from: 0, to: 8 }, { from: 11, to: 17 }]);
+      expect(hasNode(tree, '⚠')).toBe(false);
+    });
+
     test('recognises term:: definition standard description list', () => {
       const tree = parseDocument('CPU:: The central processing unit\n');
       expect(hasNode(tree, 'DescriptionList')).toBe(true);

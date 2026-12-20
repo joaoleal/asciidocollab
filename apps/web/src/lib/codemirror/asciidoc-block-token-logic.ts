@@ -2,7 +2,7 @@ import type { InputStream, Stack } from '@lezer/lr';
 
 import {
   NEWLINE, SPACE, TAB, EQUALS, DASH, STAR, UNDERSCORE, BACKTICK,
-  PLUS, SLASH, COLON, PIPE, DOT, LBRACK, RBRACK, COMMA,
+  PLUS, SLASH, COLON, SEMICOLON, PIPE, DOT, LBRACK, RBRACK, COMMA,
   APOSTROPHE, LANGLE, BANG, BACKSLASH, HASH, TILDE, CARET,
   isBreakLine,
   endsLine,
@@ -12,7 +12,8 @@ import {
   startsDelimitedBlock,
   isLineStart,
   consumeToEOL,
-  consumeDescTerm,
+  descTermSeparatorLength,
+  bareUrlLength,
   advanceBy,
   consumeAttributeEntry,
   isAuthorLine,
@@ -218,6 +219,9 @@ const CONDITIONAL_DIRECTIVES = ['ifdef::', 'ifndef::', 'ifeval::', 'endif::'];
 function startsConditionalDirective(input: InputStream): boolean {
   return CONDITIONAL_DIRECTIVES.some((directive) => peekString(input, directive));
 }
+
+/** The first letters of the URL schemes Asciidoctor links bare (`http`, `ftp`, `irc`, `file`). */
+const URL_SCHEME_STARTS = new Set([...'hfi'].map((char) => char.codePointAt(0)));
 
 /** The styles under which Asciidoctor reads a list's lines as the verbatim text of a paragraph. */
 const LIST_VERBATIM_STYLES = new Set(['source', 'listing', 'literal']);
@@ -485,7 +489,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     docTitleToken: documentTitleToken,
     heading1Token, heading2Token, heading3Token, heading4Token, heading5Token,
     attrEntryToken: attributeEntryToken,
-    commentBlockDelim, commentLineToken, blockMacroToken, descListToken,
+    commentBlockDelim, commentLineToken, blockMacroToken, descListToken, descTermSeparator, bareUrlToken,
     listingDelim, literalDelim, exampleDelim, sidebarDelim, quoteDelim, passthroughDelim,
     openDelim, tableDelim, csvTableDelim, dsvTableDelim, tableEndDelim,
     cellMark, literalCellMark, monoCellMark, strongCellMark, emphasisCellMark, headerCellMark, headerStyleCellMark,
@@ -519,6 +523,23 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
   ]);
   // By the count of `=`: one is the document title, six the deepest section; seven or more is text.
   const titleTokens = [documentTitleToken, heading1Token, heading2Token, heading3Token, heading4Token, heading5Token];
+  /**
+   * Open a description-list entry when the line at the cursor holds a term: the token is the term's
+   * indent, so the term itself is read as inline text up to its separator.
+   *
+   * @param input - The token position, at a line start.
+   * @param stack - The parser stack the token is gated on.
+   * @returns Whether the entry was opened.
+   */
+  function acceptDescTerm(input: InputStream, stack: Stack): boolean {
+    if (!stack.canShift(descListToken) || findDescriptionTerm(input) === null) return false;
+    let indent = 0;
+    while (input.peek(indent) === SPACE || input.peek(indent) === TAB) indent++;
+    input.advance(indent);
+    input.acceptToken(descListToken);
+    return true;
+  }
+
   /**
    * Whether the line at the cursor is read by the line-start branches before any inline token: it
    * belongs to the open block, starts a description-list term (`` `code`:: ``), or is the author line.
@@ -620,7 +641,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         }
       }
       if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, String.fromCodePoint(ch).repeat(count), exampleDelim, exampleEndDelim, closeInnermost);
-      return false;
+      return acceptDescTerm(input, stack);
     }
 
     // ── '-' : listingDelim, openDelim, unorderedMarker "- " ───────────────────
@@ -645,7 +666,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         }
         input.advance(); input.advance(); return acceptBlockToken(input, stack, unorderedMarker);
       }
-      return false;
+      return acceptDescTerm(input, stack);
     }
 
     // ── '*' : sidebarDelim, checkDoneMarker/checkTodoMarker, unorderedMarker ──
@@ -667,7 +688,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         for (let index = 0; index <= count; index++) input.advance();
         return acceptBlockToken(input, stack, unorderedMarker);
       }
-      return false;
+      return acceptDescTerm(input, stack);
     }
 
     // ── '_' : quoteDelim ───────────────────────────────────────────────────────
@@ -675,7 +696,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       let count = 0;
       while (input.peek(count) === UNDERSCORE) count++;
       if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, String.fromCodePoint(ch).repeat(count), quoteDelim, quoteEndDelim, closeInnermost);
-      return false;
+      return acceptDescTerm(input, stack);
     }
 
     // ── '+' : passthroughDelim ────────────────────────────────────────────────
@@ -683,13 +704,13 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       let count = 0;
       while (input.peek(count) === PLUS) count++;
       if (count >= 4 && endsLine(input, count)) { return acceptVerbatimFence(input, stack, passthroughDelim); }
-      return false;
+      return acceptDescTerm(input, stack);
     }
 
     // ── "'" : thematicBreak (`'''`) ───────────────────────────────────────────
     if (ch === APOSTROPHE) {
       if (isBreakLine(input, APOSTROPHE, 3)) { consumeToEOL(input); return acceptBlockToken(input, stack, thematicBreakToken); }
-      return false;
+      return acceptDescTerm(input, stack);
     }
 
     // ── '<' : pageBreak (`<<<`) ────────────────────────────────────────────────
@@ -703,12 +724,12 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         input.advance(close + 2);
         return acceptBlockToken(input, stack, calloutListMarker);
       }
-      return false;
+      return acceptDescTerm(input, stack);
     }
 
     // ── '/' : commentBlockDelim, commentLineToken ─────────────────────────────
     if (ch === SLASH) {
-      if (input.peek(1) !== SLASH) return false;
+      if (input.peek(1) !== SLASH) return acceptDescTerm(input, stack);
       let count = 0;
       while (input.peek(count) === SLASH) count++;
       if (count >= 4 && endsLine(input, count)) { return acceptVerbatimFence(input, stack, commentBlockDelim); }
@@ -720,7 +741,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       if (input.peek(1) === EQUALS && input.peek(2) === EQUALS && input.peek(3) === EQUALS) {
         return acceptVerbatimFence(input, stack, csvTableDelim);
       }
-      return false;
+      return acceptDescTerm(input, stack);
     }
 
     // ── ':' : dsvTableDelim (`:===`), attrEntryToken ──────────────────────────
@@ -736,12 +757,12 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       // tokenizer and the engine every other layer resolves attributes with.
       if (input.peek(offset) === BANG) offset++;
       const firstChar = input.peek(offset);
-      if (!isAlphaNumber(firstChar)) return false;
+      if (!isAlphaNumber(firstChar)) return acceptDescTerm(input, stack);
       offset++;
       while (offset < 200 && isAlphaNumberOrDash(input.peek(offset))) offset++;
       if (input.peek(offset) === BANG) offset++;
       if (input.peek(offset) === COLON) { consumeAttributeEntry(input); return acceptBlockToken(input, stack, attributeEntryToken); }
-      return false;
+      return acceptDescTerm(input, stack);
     }
 
     // ── '|' : tableDelim ──────────────────────────────────────────────────────
@@ -751,7 +772,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       if (equals >= 3 && endsLine(input, 1 + equals)) {
         return acceptCompoundFence(input, stack, `|${'='.repeat(equals)}`, tableDelim, tableEndDelim, closeInnermost);
       }
-      return false;
+      return acceptDescTerm(input, stack);
     }
 
     // ── '.' : blockTitleToken, orderedMarker ─────────────────────────────────
@@ -777,7 +798,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
           input.advance(); return acceptBlockToken(input, stack, blockTitleToken);
         }
       }
-      return false;
+      return acceptDescTerm(input, stack);
     }
 
     // ── '[' : stemAttributeToken, admonitionAttributeToken, generic block-attr ─
@@ -808,7 +829,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       if (isBlockAnchorLine(input)) { consumeToEOL(input); return acceptBlockToken(input, stack, blockAnchorToken); }
       // Generic block-attribute line `[source,ruby]`, `[.lead]`, and similar.
       if (isBlockAttributeLine(input)) { consumeToEOL(input); return acceptBlockToken(input, stack, blockAttributeToken); }
-      return false;
+      return acceptDescTerm(input, stack);
     }
 
     // ── Letters ───────────────────────────────────────────────────────────────
@@ -824,6 +845,10 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       for (const directive of CONDITIONAL_DIRECTIVES) {
         if (peekString(input, directive)) { consumeToEOL(input); return acceptBlockToken(input, stack, conditionalToken); }
       }
+
+      // A term comes before what else the line might open (`NOTE: x:: y` is a term), as Asciidoctor
+      // matches a description list before an admonition paragraph or a macro.
+      if (acceptDescTerm(input, stack)) return true;
 
       // A footnote or inline macro opening a line is INLINE content, not a block start. On a line the
       // open list item or description entry can absorb, it is that item's text: declining here lets
@@ -906,12 +931,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     }
 
     // A description-list entry: any text, then its separator.
-    const term = findDescriptionTerm(input);
-    if (term !== null && stack.canShift(descListToken)) {
-      consumeDescTerm(input, term.termLength, term.separator);
-      return acceptBlockToken(input, stack, descListToken);
-    }
-    return false;
+    return acceptDescTerm(input, stack);
   }
 
   return (input, stack) => {
@@ -920,6 +940,16 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     if (input.next === -1) {
       if (stack.canShift(endOfInputToken)) input.acceptToken(endOfInputToken);
       return;
+    }
+
+    // The separator that ends a description-list term (the term itself is inline text).
+    if ((input.next === COLON || input.next === SEMICOLON) && stack.canShift(descTermSeparator)) {
+      const length = descTermSeparatorLength(input);
+      if (length > 0) {
+        input.advance(length);
+        input.acceptToken(descTermSeparator);
+        return;
+      }
     }
 
     // ── Table cells ────────────────────────────────────────────────────────────────────────────
@@ -980,6 +1010,20 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       input.advance();
       input.acceptToken(hardBreakToken);
       return;
+    }
+
+    // A bare URL. In a description-list term it ends at the term's separator, as Asciidoctor finds the
+    // term on the raw line before it links anything.
+    // Read after what owns the line, like the marks below.
+    if (URL_SCHEME_STARTS.has(input.next) && stack.canShift(bareUrlToken) && !startsOwnLineAt(input, stack)) {
+      const inTerm = stack.canShift(descTermSeparator);
+      const length = bareUrlLength(input, cellStop,
+        (offset) => inTerm && descTermSeparatorLength({ peek: (at: number): number => input.peek(offset + at) }) > 0);
+      if (length !== null) {
+        input.advance(length);
+        input.acceptToken(bareUrlToken);
+        return;
+      }
     }
 
     // Inline emphasis marks (`*bold*` / `_italic_` / `` `mono` ``) — emitted as a SINGLE

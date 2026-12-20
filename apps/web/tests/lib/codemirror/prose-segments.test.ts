@@ -69,6 +69,10 @@ describe('extractProseSegments', () => {
     expect(segments[0]).toBe('Visit Code now');
   });
 
+  test('the sentence punctuation after a bare URL stays prose', () => {
+    expect(segmentTexts('Visit https://x.org/a. Then (https://x.org/b), done.\n')).toEqual(['Visit Code. Then (Code), done.']);
+  });
+
   test('reconstructs a role-span body so a word split by markup rejoins as one prose word', () => {
     // `[.underline]##O##nce` renders as "Once"; the role name + `##` delimiters are markup.
     const segments = segmentTexts('[.underline]##O##nce upon a loop.\n');
@@ -838,6 +842,14 @@ describe('extractProseSegments — markup inside a description-list term', () =>
     expect(segmentTexts('`tidectl` flag:: def one\n\nTerm with *bold*:: def two\n')).toEqual([
       'Code flag', 'def one', 'Term with bold', 'def two',
     ]);
+  });
+
+  test('attribute references, cross references and macros in a term read as they do in a paragraph', () => {
+    expect(segmentTexts('{product-name} setup:: def one\n\n<<install,Installing it>>:: def two\n')).toEqual([
+      ...segmentTexts('{product-name} setup\n'), 'def one', 'Installing it', 'def two',
+    ]);
+    expect(segmentTexts('<<install>>:: See install.\n')).toEqual([...segmentTexts('<<install>>\n'), 'See install.']);
+    expect(segmentTexts('kbd:[Ctrl+C] key:: def\n')).toEqual([...segmentTexts('kbd:[Ctrl+C] key\n'), 'def']);
   });
 });
 

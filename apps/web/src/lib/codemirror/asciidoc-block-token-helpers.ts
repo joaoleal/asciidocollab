@@ -301,19 +301,60 @@ export function findDescriptionTerm(input: PeekInput): { termLength: number; sep
   return null;
 }
 
+/** The schemes Asciidoctor links bare. */
+const URL_SCHEMES = ['https://', 'http://', 'ftp://', 'irc://', 'file://'];
+
+/** The chars a bare URL may follow, besides a line start and whitespace. */
+const URL_BOUNDARIES = new Set([...'<>()[];"\''].map((char) => char.codePointAt(0)));
+
+/** The chars a bare URL never ends with: sentence punctuation and a closing parenthesis stay prose. */
+const URL_TRAILING = new Set([...',.?!)'].map((char) => char.codePointAt(0)));
+
 /**
- * Advances the cursor over a description-list term and its `::`/`;;` separator run, stopping
- * immediately after the separator (before any definition text, trailing space, or newline). Leaving
- * the rest of the line unconsumed lets the grammar parse the definition as `inlineContent` so it
- * highlights as body text — keeping the first definition line the same colour as a continuation line.
+ * The length of a bare URL at the cursor (`https://example.org/a`), by Asciidoctor's rule: a scheme
+ * after a line start, whitespace or one of `<>()[];"'`, then any run without whitespace, `[`, `]` or
+ * `<`, never ending in `,.?!)`. One followed by `[` is a link macro with a label, read elsewhere.
  *
- * @param input - The consuming view over the input.
- * @param termLength - Number of characters in the term, up to the first separator char.
- * @param separator - The separator char code (`:` or `;`).
+ * @param input - The look-ahead view, at the URL's first char (`peek(-1)` is the char before it).
+ * @param boundary - A char the URL may also follow, and ends at (a table's cell separator), if any.
+ * @param endsAt - Whether the URL must end at an offset (a description-list term's separator).
+ * @returns The URL's length, or `null` when none starts here.
  */
-export function consumeDescTerm(input: ConsumingInput, termLength: number, separator: number): void {
-  advanceBy(input, termLength);
-  while (input.next === separator) input.advance();
+export function bareUrlLength(input: PeekInput, boundary: number | undefined, endsAt: (offset: number) => boolean): number | null {
+  const before = input.peek(-1);
+  if (!(before === -1 || before === NEWLINE || before === SPACE || before === TAB || before === boundary ||
+      URL_BOUNDARIES.has(before))) return null;
+  const scheme = URL_SCHEMES.find((candidate) => [...candidate].every((char, index) => input.peek(index) === char.codePointAt(0)));
+  if (scheme === undefined) return null;
+  let end = scheme.length;
+  for (;;) {
+    const code = input.peek(end);
+    if (code === -1 || code === NEWLINE || code === SPACE || code === TAB || code === LBRACK || code === RBRACK ||
+        code === LANGLE || code === boundary || (before === LANGLE && code === 62) || endsAt(end)) break;
+    end++;
+  }
+  if (input.peek(end) === LBRACK) return null;
+  while (end > scheme.length && URL_TRAILING.has(input.peek(end - 1))) end--;
+  return end > scheme.length ? end : null;
+}
+
+/**
+ * The length of a description-list separator starting at the cursor (`::`, `:::`, `::::` or `;;` that a
+ * space or the line end follows), or `0`. Read from the term's start, the first one is the separator, as
+ * {@link findDescriptionTerm} finds it; a run of five or more colons starts its separator further in.
+ *
+ * @param input - The look-ahead view, on a `:` or `;` inside a term.
+ * @returns The separator's length, or `0` when none starts here.
+ */
+export function descTermSeparatorLength(input: PeekInput): number {
+  const endsAt = (offset: number): boolean => {
+    const code = input.peek(offset);
+    return code === NEWLINE || code === -1 || code === SPACE || code === TAB;
+  };
+  if (input.peek(0) === SEMICOLON) return input.peek(1) === SEMICOLON && endsAt(2) ? 2 : 0;
+  let colons = 0;
+  while (input.peek(colons) === COLON) colons++;
+  return colons >= 2 && colons <= 4 && endsAt(colons) ? colons : 0;
 }
 
 /**

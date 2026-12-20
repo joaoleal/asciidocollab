@@ -22,7 +22,7 @@
   admonNoteLineToken, admonTipLineToken, admonWarningLineToken, admonImportantLineToken, admonCautionLineToken,
   admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken, admonImportantAttrToken, admonCautionAttrToken,
   blockMacroToken,
-  descListToken,
+  descListToken, descTermSeparator, bareUrlToken,
   listingDelim, literalDelim, exampleDelim, sidebarDelim, quoteDelim, passthroughDelim, openDelim, tableDelim,
   exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim,
   cellMark, literalCellMark, monoCellMark, strongCellMark, emphasisCellMark, headerCellMark, headerStyleCellMark,
@@ -115,11 +115,13 @@ AdmonitionWarningParagraph   { AdmonWarningPfx   inlineContent? lineEnd Admoniti
 AdmonitionImportantParagraph { AdmonImportantPfx inlineContent? lineEnd AdmonitionContinuation* }
 AdmonitionCautionParagraph   { AdmonCautionPfx   inlineContent? lineEnd AdmonitionContinuation* }
 BlockMacro        { blockMacroToken }
-// A description-list entry. The external tokenizer emits `descListToken` for ONLY the term plus its
-// `::`/`;;` separator (not the rest of the line), so any definition on the same line is parsed as
-// `inlineContent` and reads as body text — keeping it the same colour as a wrapped continuation line.
+// A description-list entry. Asciidoctor finds the term on the raw line (any text up to the first
+// `::`/`:::`/`::::`/`;;` a space or the line end follows), then renders it with a paragraph's inline
+// markup. So `descListToken` is only the term's indent (often zero-width), the term is inline text, and
+// `descTermSeparator` is the separator; any definition on the same line is `inlineContent`, body text
+// like a wrapped continuation line.
 DescriptionList   { DescTerm inlineContent? lineEnd (DescriptionContinuation | ListContinuation)* }
-DescTerm          { descListToken }
+DescTerm          { descListToken inline* descTermSeparator }
 // A block title `.Title`: the token is the leading `.`, and the title text carries inline markup.
 BlockTitle        { blockTitleToken inlineContent? lineEnd }
 Conditional       { conditionalToken }
@@ -380,7 +382,7 @@ Entity        { entityMark }
 Callout       { calloutMark }
 UiMacro       { uiMacroMark }
 InlineStem    { stemMark }
-Link          { bareUrl }
+Link          { bareUrlToken }
 SmartQuote    { smartDoubleQuote | smartSingleQuote }
 // Trailing " +" before a line end. Emitted by the external tokenizer (it needs the
 // preceding-space + following-newline lookahead that `@tokens` cannot express).
@@ -390,7 +392,7 @@ HardBreak     { hardBreakToken }
   // UI/math macros share a letter prefix with `inlineWord`, so the DFA needs an explicit
   // order. Precedence only applies when the macro token actually matches its full `name:[…]`
   // shape; a plain word that merely starts with the same letters still falls to `inlineWord`.
-  @precedence { inlineSet, counterRef, attrRef, footnoteMark, stemMark, targetlessMacroMark, uiMacroMark, inlineMacroMark, bareUrl, inlineWord }
+  @precedence { inlineSet, counterRef, attrRef, footnoteMark, stemMark, targetlessMacroMark, uiMacroMark, inlineMacroMark, inlineWord }
 
   // Raw body line — any non-empty line inside delimited blocks
   rawBodyLine { ![\n]+ "\n" }
@@ -434,9 +436,8 @@ HardBreak     { hardBreakToken }
   uiMacroMark { ("kbd:" | "btn:") "[" ![\]\n]+ "]" }
   stemMark    { ("stem:" | "latexmath:" | "asciimath:") "[" ![\]\n]* "]" }
 
-  // Bare auto-linked URL. The `://` scheme discriminator makes the `@precedence` over
-  // `inlineWord` safe — a plain word that merely contains a colon never matches.
-  bareUrl { ("https://" | "http://" | "ftp://" | "irc://") ![ \t\n\[\]<>]+ }
+  // A bare URL is the external `bareUrlToken`: Asciidoctor matches one only after a boundary and never
+  // ends it in sentence punctuation, which the DFA cannot express.
 
   // Generic mid-line inline macro `name:target[args]` (link/mailto/menu/xref/image/…). A SINGLE
   // colon after the name (the char after it is not `:`/`[`/space) keeps block macros (`name::`)
@@ -466,10 +467,11 @@ HardBreak     { hardBreakToken }
   // Sentence punctuation, a token of its own so a word ends before it: Asciidoctor matches a footnote
   // or an inline macro with no boundary in front, and `disk space.footnote:[…]` is the usual spelling.
   // Inside a word run the macro was never seen and its text reached the checker as prose.
-  sentencePunct { $[.,;!?)] }
+  // A colon is one too, so a description-list term's separator is never inside a word.
+  sentencePunct { $[.,;:!?)] }
 
   // Generic inline word — excludes markup starters, sentence punctuation, whitespace, newlines
-  inlineWord { ![\n *\t_`#~^{<\\+\[(&"'.,;!?)]+ }
+  inlineWord { ![\n *\t_`#~^{<\\+\[(&"'.,;:!?)]+ }
   spaceTok   { $[ \t]+ }
 
   nl { "\n" }

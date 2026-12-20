@@ -1,6 +1,6 @@
 import type { Tree, SyntaxNode } from '@lezer/common';
 import { attributeEntryLineRanges, builtInCharacterAttribute, verbatimRanges } from '@asciidocollab/asciidoc-core';
-import { isRevisionLineText, scanInlineMark } from './asciidoc-block-token-helpers';
+import { isRevisionLineText } from './asciidoc-block-token-helpers';
 
 /**
  * Prose extraction + offset mapping — the shared "what is prose" model reused by both the nspell
@@ -191,42 +191,6 @@ const BOUNDARY = 2;
 const PLACEHOLDER_CLASS = 3;
 const SUBSTITUTE = 4;
 
-/** The marks of a span a description-list term may hold: bold, italic, highlight and code. */
-const TERM_MARKS = new Set(['*', '_', '#', '`']);
-
-/**
- * Classify the inline markup of a description-list term, which the parse keeps as one token: a code
- * span becomes a placeholder and the marks of bold, italic and highlight are dropped, as on any line.
- *
- * @param text - The document.
- * @param from - Where the term starts.
- * @param to - Where its separator starts.
- * @param cls - The per-character classes, updated in place.
- * @param placeholderEnds - The placeholder ranges, keyed by start, updated in place.
- */
-function classifyTermMarkup(text: string, from: number, to: number, cls: Uint8Array, placeholderEnds: Map<number, number>): void {
-  for (let index = from; index < to; index++) {
-    if (!TERM_MARKS.has(text[index])) continue;
-    const at = index;
-    const view = { peek: (offset: number): number => (at + offset < to ? (text.codePointAt(at + offset) ?? -1) : -1) };
-    const span = scanInlineMark(view, text.codePointAt(at) ?? -1, at > from ? (text.codePointAt(at - 1) ?? -1) : -1);
-    if (span === null) continue;
-    const end = at + span.length;
-    if (text[at] === '`') {
-      for (let inside = at; inside < end; inside++) cls[inside] = PLACEHOLDER_CLASS;
-      placeholderEnds.set(at, end);
-      index = end - 1;
-    } else {
-      const width = span.unconstrained ? 2 : 1;
-      for (let mark = 0; mark < width; mark++) {
-        cls[at + mark] = DROP;
-        cls[end - 1 - mark] = DROP;
-      }
-      index = at + width - 1;
-    }
-  }
-}
-
 /** How each document character is treated, and where a new segment must begin. */
 interface Classification {
   /** Per document character: KEEP (prose), DROP (removed markup), BOUNDARY (skipped) or placeholder. */
@@ -323,9 +287,8 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
         separatorFrom--;
       }
       for (let index = separatorFrom; index < node.to; index++) cls[index] = DROP;
-      classifyTermMarkup(text, node.from, separatorFrom, cls, placeholderEnds);
       startSegment(node.to, true); // the definition
-      return;
+      return; // keep descending: the term's inline markup is classified as on any line
     }
     if (INLINE_FORMAT_NODES.has(node.name)) {
       // `*bold*`, `__italic__`, `H~2~O`, `mc^2^`, `#marked#`: the marks go, so the text inside joins
