@@ -853,6 +853,14 @@ describe('extractProseSegments — markup inside a description-list term', () =>
   });
 });
 
+describe('extractProseSegments — inline attribute lists', () => {
+  test('any attribute list before #text# makes a span whose text is prose', () => {
+    expect(segmentTexts('and [#other]#marked# words, [x y]#zed# and [role=x]##why##not.\n')).toEqual([
+      'and marked words, zed and whynot.',
+    ]);
+  });
+});
+
 describe('extractProseSegments — labels with commas and multi-line passthroughs', () => {
   test('a cross reference label keeps its commas', () => {
     expect(segmentTexts('See <<sec,Installing, configuring>> now.\n')).toEqual(['See Installing, configuring now.']);

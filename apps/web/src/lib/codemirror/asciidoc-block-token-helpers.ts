@@ -580,30 +580,29 @@ export function isSpaceOrEdge(code: number): boolean {
 }
 
 /**
- * Reports whether the char `before` an opening constrained inline mark satisfies AsciiDoc's
- * "constrained" pre-boundary rule: the mark must sit at the start of a line, after whitespace, or
- * after one of a small set of non-word punctuation characters (`,;:"'`-([|` and friends). It must
- * NOT directly follow a word character (a letter, digit, or `_`), so an in-word mark like the `*`
- * in `a*b*c` is rejected. Erring toward NO false highlights, only this conservative pre-set opens a
- * constrained mark.
+ * The chars no constrained mark opens after: `;`, `:`, `}`, and `<`, `>`, `&`, which Asciidoctor
+ * escapes to entities ending in `;` before it reads the marks.
+ */
+const CLOSED_BEFORE = new Set([...';:}<>&'].map((char) => char.codePointAt(0)));
+
+/** The chars a constrained code span neither opens after nor closes before, besides those. */
+const CLOSED_BEFORE_CODE = new Set([...'"\'`'].map((char) => char.codePointAt(0)));
+
+/**
+ * Reports whether the char `before` an opening constrained inline mark satisfies Asciidoctor's
+ * pre-boundary: a line start, or any char but a word char (a letter of any script, a digit, `_`),
+ * `;`, `:`, `}`, `<`, `>`, `&` or the same mark. A code span does not open after `"`, `'` or a
+ * backtick either. So an in-word mark like the `*` in `a*b*c` is rejected, while `x)*b*` opens.
  *
  * @param before - The char code immediately before the opening mark (`-1` at line start).
+ * @param mark - The mark's char code, when known.
  * @returns `true` when the position may open a constrained mark.
  */
-export function isConstrainedOpenBoundary(before: number): boolean {
+export function isConstrainedOpenBoundary(before: number, mark?: number): boolean {
   if (before === -1 || before === NEWLINE) return true;
-  if (isSpaceOrEdge(before)) return true;
-  // Asciidoctor's constrained pre-set: `, ; : " ' ` - ( [ { < ` and the like — any non-word,
-  // non-mark punctuation. A word char (letter/digit/`_`) or another mark char never opens.
-  if (isAlphaNumber(before) || before === UNDERSCORE || before === STAR || before === BACKTICK) return false;
-  return (
-    before === COMMA || before === SEMICOLON || before === COLON || before === 34 /* " */ ||
-    before === APOSTROPHE || before === DASH || before === 40 /* ( */ || before === LBRACK ||
-    before === 123 /* { */ || before === LANGLE || before === 96 /* ` handled above */ ||
-    // A table cell's text begins right after its `|` separator, so a mark there opens a span exactly
-    // as one at the start of a line does (`|`journal.retention_days` |c`).
-    before === PIPE
-  );
+  if (before === mark || CLOSED_BEFORE.has(before)) return false;
+  if (mark === BACKTICK && CLOSED_BEFORE_CODE.has(before)) return false;
+  return !/[\p{L}\p{N}\p{M}_]/u.test(String.fromCodePoint(before));
 }
 
 /**
@@ -825,7 +824,7 @@ export function scanInlineMark(input: PeekInput, mark: number, before: number, s
   }
 
   // ── Constrained single mark — strict boundary rules. ──
-  if (!isConstrainedOpenBoundary(before)) return null;
+  if (!isConstrainedOpenBoundary(before, mark)) return null;
   const afterOpen = input.peek(1);
   if (isSpaceOrEdge(afterOpen) || afterOpen === mark) return null; // no space/empty after opener
   // The closer must not abut whitespace on its inner side and must be followed by a boundary
@@ -840,7 +839,7 @@ export function scanInlineMark(input: PeekInput, mark: number, before: number, s
     const beforeClose = input.peek(offset - 1);
     const afterClose = input.peek(offset + 1);
     return beforeClose !== SPACE && beforeClose !== TAB && beforeClose !== NEWLINE &&
-      (isSpaceOrEdge(afterClose) || isConstrainedCloseBoundary(afterClose));
+      (isSpaceOrEdge(afterClose) || isConstrainedCloseBoundary(afterClose, mark));
   }, endsCell);
   return closer === null ? null : { length: closer + 1, unconstrained: false };
 }
@@ -882,11 +881,15 @@ export function opensCrossReference(input: PeekInput, stop?: number, memo?: { me
 }
 
 /**
- * Reports whether the char AFTER a constrained closing mark is a valid post-boundary — a non-word
- * character that is allowed to follow emphasis (`. , ; : ! ? " ' ) ] } < >` and the like). A word
- * char (letter/digit/`_`) is rejected so a mark embedded in a word (`a*b*c`) never closes a span.
+ * Reports whether the char AFTER a constrained closing mark is a valid post-boundary — any char but a
+ * word char (a letter of any script, a digit, `_`), so a mark embedded in a word (`a*b*c`, `*b*é`) never
+ * closes a span. A code span does not close before `"`, `'` or a backtick either, as in Asciidoctor.
+ *
+ * @param after - The char code after the closing mark.
+ * @param mark - The mark's char code.
+ * @returns `true` when the mark may close there.
  */
-function isConstrainedCloseBoundary(after: number): boolean {
-  if (isAlphaNumber(after) || after === UNDERSCORE) return false;
-  return true;
+function isConstrainedCloseBoundary(after: number, mark: number): boolean {
+  if (mark === BACKTICK && CLOSED_BEFORE_CODE.has(after)) return false;
+  return after < 0 || !/[\p{L}\p{N}\p{M}_]/u.test(String.fromCodePoint(after));
 }

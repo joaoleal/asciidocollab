@@ -17,7 +17,7 @@
   docTitleToken,
   heading1Token, heading2Token, heading3Token, heading4Token, heading5Token,
   setextDocTitleToken, setextHeading1Token, setextHeading2Token, setextHeading3Token, setextHeading4Token,
-  setextUnderlineToken, quoteMarkToken, itemCommentToken,
+  setextUnderlineToken, quoteMarkToken, itemCommentToken, roleSpanToken,
   attrEntryToken,
   commentBlockDelim, commentLineToken,
   admonitionLineToken,
@@ -345,11 +345,11 @@ Highlight  { highlightMarkToken }
 Subscript  { subscriptMarkToken }
 Superscript { superscriptMarkToken }
 
-// Role-based inline span `[.role]#text#` (constrained) or `[.role]##text##` (unconstrained) (US14,
-// FR-021b). One self-contained token so the leading `[` never leaks to `punctFallback`. EVERY role
-// span is tokenised the same way and highlighted generically; the inline-style registry adds a
-// DISTINCT emphasis for KNOWN roles via a decoration (asciidoc-highlight-tags maps the generic tag).
-RoleSpan   { roleSpanMark }
+// A span with an attribute list: `[.role]#text#`, `[#id]#text#`, `[x y]##text##`. One external token,
+// boundary-checked like the other marks, so the leading `[` never leaks to `punctFallback`. EVERY span
+// is highlighted generically; the inline-style registry adds a DISTINCT emphasis for KNOWN roles via a
+// decoration (asciidoc-highlight-tags maps the generic tag).
+RoleSpan   { roleSpanToken }
 
 
 // Inline attribute assignment `{set:name:value}` / `{set:name!}` (FR-040/FR-042). Highlighted as an
@@ -417,16 +417,6 @@ HardBreak     { hardBreakToken }
   // mark (`a*b`, `f(x)_i`, `` a`b ``) still tokenizes without a parser error. The external span token
   // wins whenever a valid span exists (external tokens run before `@tokens`).
   markFallback     { $[*_`#~^] }
-
-  // Role-based inline span `[.role]#text#` / `[.role]##text##` (FR-021b). The role attribute list is
-  // one or more `.name` segments (`[.role1.role2]`); the body is `#…#` (constrained) or `##…##`
-  // (unconstrained), forbidding a newline so an unterminated span never swallows following lines.
-  // Spans its full shape so the leading `[.` never leaks a stray `[` into prose (it wins over the
-  // `[` `punctFallback` by longest match).
-  roleSpanMark {
-    "[" ("." $[a-zA-Z0-9] $[a-zA-Z0-9_-]*)+ "]"
-    ( "##" ![#\n]+ "##" | "#" ![#\n]+ "#" )
-  }
 
   // Inline construct tokens
   attrRef { "{" $[a-zA-Z0-9_] $[a-zA-Z0-9_-]* "}" }

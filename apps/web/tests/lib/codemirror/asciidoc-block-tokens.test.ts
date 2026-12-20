@@ -72,7 +72,7 @@ const TOKEN_NAMES = [
   'authorLineToken', 'revisionLineToken',
   'boldMarkToken', 'italicMarkToken', 'monoMarkToken', 'endOfInputToken',
   'setextDocTitleToken', 'setextHeading1Token', 'setextHeading2Token', 'setextHeading3Token', 'setextHeading4Token',
-  'setextUnderlineToken', 'descTermSeparator', 'bareUrlToken', 'quoteMarkToken', 'itemCommentToken',
+  'setextUnderlineToken', 'descTermSeparator', 'bareUrlToken', 'quoteMarkToken', 'itemCommentToken', 'roleSpanToken',
 ];
 
 const TERMS: Record<string, number> = Object.fromEntries(
@@ -935,24 +935,29 @@ describe('constrained inline emphasis boundaries', () => {
       expect(isConstrainedOpenBoundary(code('a'))).toBe(false);
       expect(isConstrainedOpenBoundary(code('7'))).toBe(false);
       expect(isConstrainedOpenBoundary(code('_'))).toBe(false);
+      expect(isConstrainedOpenBoundary(code('é'))).toBe(false);
     });
 
-    test('never opens directly after another mark character', () => {
-      expect(isConstrainedOpenBoundary(code('*'))).toBe(false);
-      expect(isConstrainedOpenBoundary(code('`'))).toBe(false);
+    test('never opens directly after the same mark', () => {
+      expect(isConstrainedOpenBoundary(code('*'), code('*'))).toBe(false);
+      expect(isConstrainedOpenBoundary(code('`'), code('`'))).toBe(false);
     });
 
-    test('opens after the punctuation Asciidoctor’s pre-set allows', () => {
-      for (const character of [',', ';', ':', '"', "'", '-', '(', '[', '{', '<']) {
-        expect(isConstrainedOpenBoundary(code(character))).toBe(true);
+    test('opens after any other char, as Asciidoctor’s pattern allows', () => {
+      for (const character of [',', '"', "'", '-', '(', '[', '{', ')', ']', '.', '/', '!', '?', '=', '|', '*', '`']) {
+        expect(isConstrainedOpenBoundary(code(character), code('_'))).toBe(true);
       }
     });
 
-    test('does not open after punctuation outside that pre-set', () => {
-      // The set is deliberately conservative: anything not listed errs toward no highlight rather
-      // than toward a false one.
-      for (const character of ['!', '?', '@', ')', ']', '}', '>', '.', '/']) {
+    test('does not open after ; : } or the chars Asciidoctor escapes first (< > &)', () => {
+      for (const character of [';', ':', '}', '<', '>', '&']) {
         expect(isConstrainedOpenBoundary(code(character))).toBe(false);
+      }
+    });
+
+    test('a code span does not open after a quote or a backtick either', () => {
+      for (const character of ['"', "'", '`']) {
+        expect(isConstrainedOpenBoundary(code(character), code('`'))).toBe(false);
       }
     });
   });

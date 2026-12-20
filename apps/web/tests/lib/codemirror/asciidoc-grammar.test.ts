@@ -1156,6 +1156,26 @@ describe('AsciiDoc Lezer Grammar', () => {
 
   // A bare URL is matched as Asciidoctor matches one: after a boundary, and never ending in
   // sentence punctuation or a closing parenthesis, which stay prose.
+  test.each([
+    ['and [#other]#marked# words\n', 4, 20], ['[#a.b]#c# x\n', 0, 9], ['[x y]#z# x\n', 0, 8], ['[role=x]#y# x\n', 0, 11],
+  ])('%j holds a role span', (source, from, to) => {
+    expect(collectNodes(parseDocument(source), 'RoleSpan')).toEqual([{ from, to }]);
+  });
+
+  test.each([
+    ['x)*b* c\n', 'Bold', true], ['x.*b* c\n', 'Bold', true], ['x/_b_ c\n', 'Italic', true], ['x]#b# c\n', 'Highlight', true],
+    ['x;*b* c\n', 'Bold', false], ['x:*b* c\n', 'Bold', false], ['x}*b* c\n', 'Bold', false], ['x<*b* c\n', 'Bold', false],
+    ['a *b*é c\n', 'Bold', false], ['a `b`" c\n', 'Monospace', false], ['x"`b` c\n', 'Monospace', false],
+  ])('%j: %s is %s, by the boundaries Asciidoctor applies', (source, node, present) => {
+    expect(hasNode(parseDocument(source), node)).toBe(present);
+  });
+
+  test('a constrained role span needs a boundary before its attribute list', () => {
+    const tree = parseDocument('a[.r]#b# c\n');
+    expect(hasNode(tree, 'RoleSpan')).toBe(false);
+    expect(hasNode(tree, 'Highlight')).toBe(true);
+  });
+
   test('a cross reference label may hold commas', () => {
     const source = 'See <<sec,Installing, configuring>> now.\n';
     const tree = parseDocument(source);

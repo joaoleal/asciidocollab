@@ -514,7 +514,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     docTitleToken: documentTitleToken,
     heading1Token, heading2Token, heading3Token, heading4Token, heading5Token,
     setextDocTitleToken, setextHeading1Token, setextHeading2Token, setextHeading3Token, setextHeading4Token,
-    setextUnderlineToken, quoteMarkToken, itemCommentToken,
+    setextUnderlineToken, quoteMarkToken, itemCommentToken, roleSpanToken,
     attrEntryToken: attributeEntryToken,
     commentBlockDelim, commentLineToken, blockMacroToken, descListToken, descTermSeparator, bareUrlToken,
     listingDelim, literalDelim, exampleDelim, sidebarDelim, quoteDelim, passthroughDelim,
@@ -1113,7 +1113,8 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     const rolePrefix = input.next === LBRACK && !startsOwnLineAt(input, stack) ? roleAttributeLength(input) : 0;
     if (rolePrefix > 0) {
       const mark = input.peek(rolePrefix);
-      const token = mark === PLUS ? passthroughMarkToken : (mark === HASH ? undefined : emphasisTokens.get(mark));
+      // Before `#…#`, any attribute list (`[.role]`, `[#id]`, `[x y]`) makes a span, not a highlight.
+      const token = mark === PLUS ? passthroughMarkToken : (mark === HASH ? roleSpanToken : emphasisTokens.get(mark));
       const view = { peek: (offset: number): number => input.peek(rolePrefix + offset) };
       const span = token !== undefined && stack.canShift(token)
         ? scanInlineMark(view, mark, input.peek(-1), cellStop, { memo: scanMemo(input).memo, position: input.pos + rolePrefix })

@@ -93,7 +93,7 @@ export function resetCustomInlineStyles(): void {
 export const KNOWN_INLINE_STYLE_CLASS = 'cm-ad-inline-style-known';
 
 // `[` `.role(.role)*` `]` `##body##` | `#body#`. Captures the role list and the body so the decoration
-// can mark the whole construct when ANY of its roles is known. Mirrors the grammar's `roleSpanMark`.
+// can mark the whole construct when ANY of its roles is known. Mirrors the `.role` form of the grammar's `RoleSpan`.
 const ROLE_SPAN_RE = /\[((?:\.[A-Za-z0-9][\w-]*)+)\](##[^#\n]+##|#[^#\n]+#)/g;
 
 /** A role-span range whose role is known to the registry (earns the distinct emphasis). */
