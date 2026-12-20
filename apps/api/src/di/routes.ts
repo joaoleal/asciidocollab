@@ -24,6 +24,7 @@ import { usersAdminStatusRoute } from '../routes/admin/users-admin-status';
 import { usersRemoveRoute } from '../routes/admin/users-remove';
 import { adminAgentsRoute } from '../routes/admin/agents';
 import { oauthRoutes, oauthDecisionRoute, oauthDeviceVerifyRoute } from '../routes/oauth';
+import { agentV1Routes } from '../routes/agent/v1';
 import { verifyEmailRoute } from '../routes/auth/verify-email';
 import { resendVerificationRoute } from '../routes/auth/resend-verification';
 import { openRegistrationStatusRoute } from '../routes/auth/open-registration-status';
@@ -127,6 +128,10 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   // The authorization server's public endpoints: agents and their clients hold no session. Each
   // authenticates its client or carries a DPoP proof; `authorize` sends a person to sign in first.
   await app.register(oauthRoutes);
+
+  // The agent interface: outside the browser routes, so a session never reaches it. Each request
+  // authenticates with a DPoP-bound token under its own guard, limits and problem responses.
+  await app.register(agentV1Routes);
 
   // Protected routes — require authentication
   await app.register(async function protectedRoutes(scopedApp: FastifyInstance) {

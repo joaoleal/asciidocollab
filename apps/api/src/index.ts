@@ -280,6 +280,13 @@ export async function buildServer(overrides?: Partial<AppContainer>) {
         auditLogs: app.repos.auditLog,
         members: app.repos.projectMember,
         systemSettings: app.repos.systemSetting,
+        projects: app.repos.project,
+        fileNodes: app.repos.fileNode,
+        documents: app.repos.document,
+        assets: app.repos.asset,
+        gitRepositories: app.repos.gitRepository,
+        fileStore: app.stores.fileStore,
+        regexEngine: app.stores.regexEngine,
       }),
     );
     await app.register(agentSweepsPlugin);

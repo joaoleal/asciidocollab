@@ -41,8 +41,8 @@ Rate-limit families (config `agent.api.<family>`): `read`, `search`, `write`, `u
 |---|---|---|
 | `GET /agent/v1/projects` | `projects:read` | granted projects visible now: `{ id, name, role, policy, effective: { capabilities[] } }` |
 | `GET /agent/v1/projects/{p}` | `projects:read` | |
-| `GET /agent/v1/projects/{p}/files` | `files:read` | tree filtered by path patterns; `{ id, path, kind: text|binary, mediaType, size, version }` |
-| `GET /agent/v1/projects/{p}/files/{f}` | `files:read` | text: body is the source, `?lines=10-40`; binary: bytes with stored type, `nosniff`, `attachment` for SVG/HTML, and for SVG `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'` (FR-098, FR-099) |
+| `GET /agent/v1/projects/{p}/files` | `files:read` | tree filtered by path patterns; `{ id, path, kind: text|binary, mediaType, size, version }`; a text file's `size` and `version` are `null` (they come with a read, so a listing never reads every document), as is a binary's `version` until its digest is first computed |
+| `GET /agent/v1/projects/{p}/files/{f}` | `files:read` | text: body is the source (`text/plain`), `?lines=10-40`, `Agent-Lines: <from>-<to>/<total>`; binary: bytes with stored type, `nosniff`, `attachment` for SVG/HTML, and for SVG `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'` (FR-098, FR-099) |
 | `GET /agent/v1/projects/{p}/files/{f}/outline` | `files:read` | sections with ids and line ranges |
 | `GET /agent/v1/projects/{p}/files/{f}/changes?since=<version>` | `files:read` | `{ from, to, revisions: [{ by, at, lines, text }] }` or `410 version_too_old` → re-read (FR-062) |
 | `GET /agent/v1/projects/{p}/search?q=` | `files:read` | ≤ 200 results; include resolution and results never cross path patterns (FR-021) |

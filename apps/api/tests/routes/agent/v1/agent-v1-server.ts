@@ -1,0 +1,177 @@
+import Fastify from 'fastify';
+import type { FastifyInstance, RouteOptions } from 'fastify';
+import {
+  AgentClient,
+  AgentClientId,
+  AgentGrant,
+  AgentGrantId,
+  AgentRefusal,
+  AgentRefusedError,
+  ProjectId,
+  Timestamps,
+  InvalidAgentTokenError,
+  UserId,
+} from '@asciidocollab/domain';
+import type { AgentAuthenticationError, AuthenticatedAgent, Result } from '@asciidocollab/domain';
+import type { AgentApiFamily, AgentRateLimit } from '../../../../src/config/schema-agent';
+import { FailedAuthenticationLimiter } from '../../../../src/plugins/agent-rate-limit';
+import { agentV1Routes } from '../../../../src/routes/agent/v1';
+import { decorateApp } from '../../../helpers/decorate-app';
+
+export const ISSUER = 'https://docs.example.test';
+export const PROJECT_ID = '550e8400-e29b-41d4-a716-446655440011';
+export const OTHER_PROJECT_ID = '550e8400-e29b-41d4-a716-446655440012';
+export const FILE_ID = '550e8400-e29b-41d4-a716-446655440051';
+export const GRANT_ID = '550e8400-e29b-41d4-a716-446655440031';
+export const VALID_TOKEN = 'good-token';
+const MINUTE = 60_000;
+
+/** Headers an authenticated agent sends; the stand-in authentication accepts any proof. */
+export const AGENT_HEADERS = { authorization: `DPoP ${VALID_TOKEN}`, dpop: 'proof' };
+
+/** The read use cases a route test scripts. */
+export interface ReadStubs {
+  listProjects: jest.Mock;
+  getProject: jest.Mock;
+  listFiles: jest.Mock;
+  readFile: jest.Mock;
+  outline: jest.Mock;
+  search: jest.Mock;
+}
+
+/** A built server and the stubs behind it. */
+export interface AgentV1Server {
+  app: FastifyInstance;
+  stubs: ReadStubs;
+  /** Every route registered, as Fastify announced it. */
+  routes: RouteOptions[];
+}
+
+/**
+ * Sets every rate-limit family to one allowance.
+ *
+ * @param max - Requests allowed per minute.
+ * @returns The per-family limits.
+ */
+function each(max: number): Record<AgentApiFamily, AgentRateLimit> {
+  const limit = { rateLimitMax: max, rateLimitWindow: MINUTE };
+  return { read: limit, search: limit, write: limit, upload: limit, events: limit };
+}
+
+/**
+ * The grant the stand-in authentication returns: two projects, every read scope, a docs path pattern.
+ *
+ * @returns The authenticated agent.
+ */
+export function authenticatedAgent(): AuthenticatedAgent {
+  const at = new Date('2026-12-01T10:00:00Z');
+  const clientId = AgentClientId.create('550e8400-e29b-41d4-a716-446655440021');
+  const grant = AgentGrant.create(
+    {
+      id: AgentGrantId.create(GRANT_ID),
+      userId: UserId.create('550e8400-e29b-41d4-a716-446655440001'),
+      agentClientId: clientId,
+      scopes: ['projects:read', 'files:read'],
+      pathPatterns: ['docs/**'],
+      allowRequestsFromEditors: false,
+      expiresAt: new Date('2027-01-01T00:00:00Z'),
+      lastUsedAt: at,
+      state: 'ACTIVE',
+      pauseReason: null,
+      revokedReason: null,
+      quotas: { editsPerDay: 50, openSuggestionsPerProject: 20, suggestionsPerProposal: 10 },
+      projects: [
+        { projectId: ProjectId.create(PROJECT_ID), removedAt: null, removedReason: null },
+        { projectId: ProjectId.create(OTHER_PROJECT_ID), removedAt: null, removedReason: null },
+      ],
+    },
+    new Timestamps(at, at),
+  );
+  const client = AgentClient.create(
+    {
+      id: clientId,
+      clientId: 'writer-agent',
+      name: 'Writer',
+      ownerUserId: null,
+      redirectUris: ['https://agent.example.com/cb'],
+      grantTypes: ['authorization_code'],
+      secretHash: null,
+      state: 'APPROVED',
+      createdVia: 'ADMIN',
+    },
+    new Timestamps(at, at),
+  );
+  return { principal: { grantId: grant.id }, grant, client, jkt: 'thumbprint' };
+}
+
+/** The refusal a missing or out-of-grant resource gets. */
+export function notInGrant(): { success: false; error: AgentRefusedError } {
+  return { success: false, error: new AgentRefusedError(AgentRefusal.notInGrant()) };
+}
+
+/** A refusal for the role, the 403 a route answers when the user's role is too low. */
+export function refusedForRole(): { success: false; error: AgentRefusedError } {
+  return { success: false, error: new AgentRefusedError(AgentRefusal.create('role')) };
+}
+
+/**
+ * Builds the agent interface with stand-in authentication and scripted read use cases.
+ *
+ * @returns The ready server and the stubs to script.
+ */
+export async function buildAgentV1Server(): Promise<AgentV1Server> {
+  const app = Fastify({ logger: false });
+  const agent = authenticatedAgent();
+  const stubs: ReadStubs = {
+    listProjects: jest.fn(),
+    getProject: jest.fn(),
+    listFiles: jest.fn(),
+    readFile: jest.fn(),
+    outline: jest.fn(),
+    search: jest.fn(),
+  };
+  decorateApp(app, 'config', {
+    agent: { api: each(1000), apiPerClient: each(1000) },
+    storage: { maxUploadSizeBytes: 10_485_760 },
+  });
+  decorateApp(app, 'agent', {
+    addresses: { issuer: ISSUER, agentApiResource: `${ISSUER}/agent/v1`, mcpResource: `${ISSUER}/mcp`, verificationUri: `${ISSUER}/device` },
+    clock: { now: () => new Date('2026-12-10T10:00:00Z') },
+    failedAuthentication: new FailedAuthenticationLimiter({ rateLimitMax: 1000, rateLimitWindow: MINUTE }),
+    settings: {
+      defaults: async () => ({
+        readMaxBytes: 1_048_576,
+        batchMaxChanges: 100,
+        batchMaxBytes: 262_144,
+        searchMaxResults: 200,
+        editsPerDay: 2000,
+        openSuggestionsPerProject: 500,
+        suggestionsPerProposal: 200,
+        maxGrantLifetimeDays: 90,
+        idleRevokeDays: 30,
+        deletionThresholdPercent: 20,
+        deletionThresholdChars: 2000,
+      }),
+    },
+    usage: { usedOn: async () => 3 },
+    authenticate: {
+      execute: async (command: { accessToken: string }): Promise<Result<AuthenticatedAgent, AgentAuthenticationError>> =>
+        command.accessToken === VALID_TOKEN
+          ? { success: true, value: agent }
+          : { success: false, error: new InvalidAgentTokenError() },
+    },
+    listProjects: { execute: stubs.listProjects },
+    getProject: { execute: stubs.getProject },
+    listFiles: { execute: stubs.listFiles },
+    readFile: { execute: stubs.readFile },
+    outline: { execute: stubs.outline },
+    search: { execute: stubs.search },
+  });
+  const routes: RouteOptions[] = [];
+  app.addHook('onRoute', (route) => {
+    routes.push(route);
+  });
+  await app.register(agentV1Routes);
+  await app.ready();
+  return { app, stubs, routes };
+}

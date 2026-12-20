@@ -4,6 +4,7 @@ import {
   AgentRefusal,
   AgentRefusedError,
   AgentStateTransitionError,
+  CollaborativeDocumentUnavailableError,
   ContentNotFoundError,
   DomainError,
   FileConflictError,
@@ -108,6 +109,9 @@ export function domainErrorProblem(error: DomainError): ProblemDetailsDto {
   }
   if (error instanceof FileConflictError) {
     return problem('file_conflict', 409, 'File conflict', 'A file already exists at that path.');
+  }
+  if (error instanceof CollaborativeDocumentUnavailableError) {
+    return problem('collaboration_unavailable', 503, 'Collaboration unavailable', 'The live document cannot be read right now; retry shortly.');
   }
   if (error instanceof AgentStateTransitionError) {
     return problem('state_conflict', 409, 'State conflict', 'The resource is no longer in a state that allows this.');

@@ -2,22 +2,30 @@ import { randomBytes } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import pino from 'pino';
 import {
+  AgentAuthorizer,
   ApproveAgentClientUseCase,
   AuthenticateAgentRequestUseCase,
   DecideConsentUseCase,
   DpopProofCheck,
   EndAgentGrant,
   ExchangeAuthorizationCodeUseCase,
+  GetFileOutlineUseCase,
+  GetGrantedProjectUseCase,
   InstanceAgentSettings,
   IntrospectAgentTokenUseCase,
   IssueAgentTokensUseCase,
   ListAgentClientsUseCase,
+  ListGrantedFilesUseCase,
+  ListGrantedProjectsUseCase,
   NotifyUsersUseCase,
   PollDeviceTokenUseCase,
+  ReadAgentFileUseCase,
   RefreshAgentTokenUseCase,
   RegisterAgentClientUseCase,
   RemoveAgentClientUseCase,
   RevokeAgentTokenUseCase,
+  SearchGrantedProjectUseCase,
+  SearchProjectContentUseCase,
   StartAuthorizationUseCase,
   StartDeviceAuthorizationUseCase,
   SuspendAgentClientUseCase,
@@ -26,7 +34,15 @@ import {
   VerifyUserCodeUseCase,
 } from '@asciidocollab/domain';
 import type {
+  AgentReadDependencies,
   AgentClientRepository,
+  AssetRepository,
+  DocumentRepository,
+  FileNodeRepository,
+  GitRepositoryRepository,
+  ProjectFileStore,
+  ProjectRepository,
+  RegexEngine,
   AgentCredentialLifetimes,
   AgentGrantRepository,
   AgentServerAddresses,
@@ -40,6 +56,7 @@ import type {
 } from '@asciidocollab/domain';
 import {
   HmacDpopNonceIssuer,
+  HttpCollaborativeContentEditor,
   JoseDpopProofVerifier,
   PrismaAgentAuthorizationCodeRepository,
   PrismaAgentClientRepository,
@@ -55,6 +72,7 @@ import {
   SystemClock,
 } from '@asciidocollab/infrastructure';
 import { FailedAuthenticationLimiter } from '../plugins/agent-rate-limit';
+import { collabClientConfig } from './stores';
 import type { getConfig } from '../config';
 
 const pinoLogger = pino({ name: 'agent-container' });
@@ -123,6 +141,20 @@ export interface AgentContainer {
   readonly sweepCredentials: SweepAgentCredentialsUseCase;
   /** Expires, idles out and resumes grants. */
   readonly sweepGrants: SweepAgentGrantsUseCase;
+  /** Decides every agent action afresh. */
+  readonly authorizer: AgentAuthorizer;
+  /** Lists the projects an agent can read now. */
+  readonly listProjects: ListGrantedProjectsUseCase;
+  /** Shows one granted project. */
+  readonly getProject: GetGrantedProjectUseCase;
+  /** Lists a project's files within the grant's paths. */
+  readonly listFiles: ListGrantedFilesUseCase;
+  /** Reads a file's live text or stored bytes. */
+  readonly readFile: ReadAgentFileUseCase;
+  /** Lists a text file's sections. */
+  readonly outline: GetFileOutlineUseCase;
+  /** Searches a project within the grant's paths. */
+  readonly search: SearchGrantedProjectUseCase;
 }
 
 /** What the agent container is built from. */
@@ -139,6 +171,20 @@ export interface CreateAgentContainerInput {
   readonly members: ProjectMemberRepository;
   /** Instance settings storage. */
   readonly systemSettings: SystemSettingRepository;
+  /** Project names. */
+  readonly projects: ProjectRepository;
+  /** The file tree. */
+  readonly fileNodes: FileNodeRepository;
+  /** Text files' live documents. */
+  readonly documents: DocumentRepository;
+  /** Binary files' metadata. */
+  readonly assets: AssetRepository;
+  /** Git links, which decide some policy switches. */
+  readonly gitRepositories: GitRepositoryRepository;
+  /** Stored project bytes. */
+  readonly fileStore: ProjectFileStore;
+  /** Linear-time engine for agents' search patterns. */
+  readonly regexEngine: RegexEngine;
 }
 
 /**
@@ -217,6 +263,41 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   const issueTokens = new IssueAgentTokensUseCase(tokens, auditLogs, clock, lifetimes, addresses, logger);
   const startAuthorization = new StartAuthorizationUseCase({ clients, settings, clock, addresses, consentRequests });
   const manage = { clients, grants, endAgentGrant, streams, auditLogs, clock, logger };
+  const authorizer = new AgentAuthorizer({
+    grants,
+    clients,
+    members,
+    policies,
+    gitRepositories: input.gitRepositories,
+    settings,
+    auditLog: auditLogs,
+    clock,
+    logger,
+  });
+  const collaboration = new HttpCollaborativeContentEditor(collabClientConfig(config));
+  const reads: AgentReadDependencies = {
+    authorizer,
+    grants,
+    projects: input.projects,
+    fileNodes: input.fileNodes,
+    documents: input.documents,
+    assets: input.assets,
+    fileStore: input.fileStore,
+    collaboration,
+    settings,
+    auditLog: auditLogs,
+    clock,
+    logger,
+  };
+  const search = new SearchProjectContentUseCase(
+    members,
+    input.fileNodes,
+    input.fileStore,
+    input.regexEngine,
+    input.documents,
+    collaboration,
+    logger,
+  );
   return {
     addresses,
     lifetimes,
@@ -261,5 +342,12 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     listClients: new ListAgentClientsUseCase(clients, grants),
     sweepCredentials: new SweepAgentCredentialsUseCase({ codes, devices, attempts, replays, tokens, clock }),
     sweepGrants: new SweepAgentGrantsUseCase({ grants, endAgentGrant, settings, auditLogs, clock, logger }),
+    authorizer,
+    listProjects: new ListGrantedProjectsUseCase(reads),
+    getProject: new GetGrantedProjectUseCase(reads),
+    listFiles: new ListGrantedFilesUseCase(reads),
+    readFile: new ReadAgentFileUseCase(reads),
+    outline: new GetFileOutlineUseCase(reads),
+    search: new SearchGrantedProjectUseCase(reads, search, config.project.search.maxFileBytes),
   };
 }

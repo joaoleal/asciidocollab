@@ -4,6 +4,7 @@ import {
   AgentPolicyNeedsGitError,
   AgentRefusal,
   AgentRefusedError,
+  CollaborativeDocumentUnavailableError,
   FileNodeNotFoundError,
   GitOperationInProgressError,
   PermissionDeniedError,
@@ -113,6 +114,9 @@ describe('agent problem details', () => {
     const invalid = domainErrorProblem(new ValidationError('secret internal path /var/lib'));
     expect(invalid.status).toBe(400);
     expect(JSON.stringify(invalid)).not.toContain('/var/lib');
+    expect(domainErrorProblem(new CollaborativeDocumentUnavailableError())).toMatchObject({
+      status: 503, type: `${AGENT_PROBLEM_TYPE_BASE}/collaboration_unavailable`,
+    });
   });
 
   it('answers a thrown refusal through the scope error handler', async () => {
