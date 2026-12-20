@@ -770,6 +770,24 @@ function rememberedCloser(input: PeekInput, from: number, key: string,
 }
 
 /**
+ * An index term at the cursor, as Asciidoctor matches one: `((term))`, shown as its text, or
+ * `(((primary, secondary)))`, hidden. The closing `))` is the first one no third `)` follows, and may
+ * sit on a later line of the same paragraph.
+ *
+ * @param input - The look-ahead view (cursor on the first `(`).
+ * @param memo - The parse's scan memo and the cursor's absolute position.
+ * @returns The term's length and whether it is hidden, or `null` when none starts here.
+ */
+export function indexTermAt(input: PeekInput, memo?: { memo: SpanScanMemo; position: number }):
+  { length: number; concealed: boolean } | null {
+  if (input.peek(0) !== 40 || input.peek(1) !== 40) return null;
+  const closer = rememberedCloser(input, 2, '((', memo,
+    (offset) => input.peek(offset) === 41 && input.peek(offset + 1) === 41 && input.peek(offset + 2) !== 41, () => false);
+  if (closer === null || closer <= 2) return null;
+  return { length: closer + 2, concealed: input.peek(2) === 40 && input.peek(closer - 1) === 41 };
+}
+
+/**
  * The length of a `+++raw+++` passthrough at the cursor, its marks included: anything up to the next
  * `+++`, which may sit on a later line of the same paragraph, as for the other spans.
  *

@@ -334,6 +334,15 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       startSegment(node.to, false);
       return;
     }
+    if (node.name === 'IndexTerm') {
+      // `((term))` shows its text: the parentheses are markup.
+      for (const index of [node.from, node.from + 1, node.to - 2, node.to - 1]) cls[index] = DROP;
+      return false;
+    }
+    if (node.name === 'ConcealedIndexTerm') {
+      for (let index = node.from; index < node.to; index++) cls[index] = BOUNDARY;
+      return false;
+    }
     if (node.name === QUOTE_MARK_NODE) {
       // A Markdown quote's `> ` is markup.
       for (let index = node.from; index < node.to; index++) cls[index] = DROP;

@@ -178,6 +178,9 @@ export const asciidocHighlightTags = styleTags({
   PageBreak:          t.special(t.contentSeparator),
   Passthrough:        t.special(t.string),
   InlineAnchor:       t.labelName,
+  // An index term: the visible form is an anchor on its words, the concealed form leaves no text.
+  IndexTerm:          t.labelName,
+  ConcealedIndexTerm: t.meta,
   BlockAnchor:        t.labelName,
   BiblioAnchor:       t.special(t.labelName),
   Replacement:        t.character,

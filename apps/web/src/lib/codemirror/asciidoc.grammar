@@ -18,6 +18,7 @@
   heading1Token, heading2Token, heading3Token, heading4Token, heading5Token,
   setextDocTitleToken, setextHeading1Token, setextHeading2Token, setextHeading3Token, setextHeading4Token,
   setextUnderlineToken, quoteMarkToken, itemCommentToken, roleSpanToken,
+  indexTermToken, concealedIndexTermToken,
   attrEntryToken,
   commentBlockDelim, commentLineToken,
   admonitionLineToken,
@@ -325,7 +326,7 @@ inline {
   Bold | Italic | Monospace | Highlight | Subscript | Superscript |
   RoleSpan |
   InlineSet | AttributeReference | CounterReference | CrossReference | Footnote | InlineMacro |
-  Passthrough | BiblioAnchor | InlineAnchor | Replacement | Entity | Callout |
+  Passthrough | BiblioAnchor | InlineAnchor | Replacement | Entity | Callout | IndexTerm | ConcealedIndexTerm |
   UiMacro | InlineStem | Link | SmartQuote | HardBreak |
   inlineWord | spaceTok | punctFallback | ltFallback | quoteFallback | markFallback | sentencePunct | Escape
 }
@@ -350,6 +351,10 @@ Superscript { superscriptMarkToken }
 // is highlighted generically; the inline-style registry adds a DISTINCT emphasis for KNOWN roles via a
 // decoration (asciidoc-highlight-tags maps the generic tag).
 RoleSpan   { roleSpanToken }
+
+// An index term: `((term))` shows its text, `(((primary, secondary)))` is hidden.
+IndexTerm          { indexTermToken }
+ConcealedIndexTerm { concealedIndexTermToken }
 
 
 // Inline attribute assignment `{set:name:value}` / `{set:name!}` (FR-040/FR-042). Highlighted as an

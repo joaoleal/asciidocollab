@@ -1176,6 +1176,13 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(hasNode(tree, 'Highlight')).toBe(true);
   });
 
+  test('an index term shows its text, a concealed one is hidden', () => {
+    const source = 'Index ((Big Cats)) and (((cats,lions))) Lions.\n';
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, 'IndexTerm')).toEqual([{ from: 6, to: 18 }]);
+    expect(collectNodes(tree, 'ConcealedIndexTerm')).toEqual([{ from: 23, to: 39 }]);
+  });
+
   test('a cross reference label may hold commas', () => {
     const source = 'See <<sec,Installing, configuring>> now.\n';
     const tree = parseDocument(source);

@@ -16,6 +16,7 @@ import {
   bareUrlLength,
   setextTitleLevel,
   triplePassthroughLength,
+  indexTermAt,
   isFencedCodeLine,
   isMarkdownBreakLine,
   markdownTitleMarkerLength,
@@ -515,6 +516,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     heading1Token, heading2Token, heading3Token, heading4Token, heading5Token,
     setextDocTitleToken, setextHeading1Token, setextHeading2Token, setextHeading3Token, setextHeading4Token,
     setextUnderlineToken, quoteMarkToken, itemCommentToken, roleSpanToken,
+    indexTermToken, concealedIndexTermToken,
     attrEntryToken: attributeEntryToken,
     commentBlockDelim, commentLineToken, blockMacroToken, descListToken, descTermSeparator, bareUrlToken,
     listingDelim, literalDelim, exampleDelim, sidebarDelim, quoteDelim, passthroughDelim,
@@ -1122,6 +1124,16 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       if (token !== undefined && span !== null) {
         input.advance(rolePrefix + span.length);
         input.acceptToken(token);
+        return;
+      }
+    }
+
+    // An index term, `((term))` or `(((hidden)))`.
+    if (input.next === 40 && input.peek(1) === 40 && !startsOwnLineAt(input, stack) && stack.canShift(indexTermToken)) {
+      const term = indexTermAt(input, scanMemo(input));
+      if (term !== null) {
+        input.advance(term.length);
+        input.acceptToken(term.concealed ? concealedIndexTermToken : indexTermToken);
         return;
       }
     }

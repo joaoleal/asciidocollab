@@ -853,6 +853,12 @@ describe('extractProseSegments — markup inside a description-list term', () =>
   });
 });
 
+describe('extractProseSegments — index terms', () => {
+  test('a flow index term is its text, and a concealed one leaves nothing', () => {
+    expect(segmentTexts('Index ((Big Cats)) and (((cats,lions))) Lions.\n')).toEqual(['Index Big Cats and Lions.']);
+  });
+});
+
 describe('extractProseSegments — inline attribute lists', () => {
   test('any attribute list before #text# makes a span whose text is prose', () => {
     expect(segmentTexts('and [#other]#marked# words, [x y]#zed# and [role=x]##why##not.\n')).toEqual([
