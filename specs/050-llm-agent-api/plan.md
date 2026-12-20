@@ -348,7 +348,7 @@ Each phase ships on its own and updates the Guided Tour chapter for what it deli
 
 | Phase | Delivers | Stories |
 |---|---|---|
-| 1. Foundation | Grants, clients, OAuth (code + device), DPoP, agent scope, `AgentAuthorizer`, policy and instance setting with UI, revocation hooks, stream registry, audit, rate limits and quotas, revision journal in collab, read routes with versions and change reports, account Connected agents section, admin section, consent pages, notification centre, `--agent` token, header agent list, security constitution amendment | US1, US2, US9 (read activity), US8 (visibility) |
+| 1. Foundation | Grants, clients, OAuth (code + device), DPoP, agent scope, `AgentAuthorizer`, policy and instance setting with UI, revocation hooks, stream registry, audit, rate limits and quotas, revision journal in collab, read routes with versions (change reports arrive with edit sessions, phase 3), account Connected agents section, admin section, consent pages, notification centre, `--agent` token, header agent list, security constitution amendment | US1, US2, US9 (read activity), US8 (visibility) |
 | 2. Suggestions | Suggestion kind, proposals, region split, accept and Undo, reject, bulk and decline-all, large-suggestion rendering, invisible-character marks, review queue, mentions and agent requests | US3, US10, US8 (decline-all) |
 | 3. Direct edits and awareness | Anchored edits on the journal, threshold → pending action, edit sessions, claims, synthetic presence, change markers | US4, US5, US9 (editing) |
 | 4. Files, binaries and git | Create, upload with sniffing, binary replace, delete/move with the three-way choice and git gating, pending-action approvals, git read/commit/push request with re-authentication | US6, binary requirements |

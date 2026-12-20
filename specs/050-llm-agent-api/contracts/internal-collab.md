@@ -1,7 +1,7 @@
 # Contract: Internal Collab Endpoints (apps/collab)
 
 **Feature**: `050-llm-agent-api` | Added to `apps/collab/src/internal-edit-server.ts`; same shared secret and optional
-mTLS as the existing endpoints; called only by `apps/api` through `HttpCollaborativeDocumentService`, the adapter of the
+mTLS as the existing endpoints; called only by `apps/api` through the existing `HttpCollaborativeContentEditor`, which also implements the
 `CollaborativeDocumentService` port (research D23). Each endpoint only translates to a domain use case. Body caps as today (4 MiB). Every write call runs inside the domain
 `GitWriteGuard.during`, which holds the git write announcement for the whole call. Every write request carries
 `deadline` (epoch ms); work still queued or not yet applied when it passes is dropped and answered
@@ -54,9 +54,21 @@ has already checked that the document belongs to the project.
 
 ## `POST /internal/collab/agent-presence`
 
-`{ projectId, sessionId, upsert?: { yjsStateId?, fileNodeId?, agentName, onBehalfOf, activity, claims: [{ yjsStateId, from, to }] }, remove?: true }`
+`{ projectId, sessionId?, touch?: { grantId, fileNodeId }, upsert?: { yjsStateId?, fileNodeId?, agentName, onBehalfOf, activity, claims: [{ yjsStateId, from, to }] }, remove?: true }`
 → `{ ok: true, refused: [{ yjsStateId, from, to, heldBy: { agentName, onBehalfOf } }] }`. Publishes or removes the
 synthetic awareness entry in `presence/<projectId>` and in the document room, and takes, refreshes or releases the
 session's region claims, which collab holds in memory (research D11): a claim overlapping another grant's live claim
 is refused and listed in `refused`. `apply-anchored-edits` refuses another grant's edit inside a live claim with
 status `claimed`. Entries also expire in collab 10 minutes after the last upsert, so a lost `remove` cannot leave a ghost.
+A session-less call carries only `touch` (a plain read by a grant): it records the file activity for
+`agent-activity` and publishes nothing. Each shape is a thin call into the `UpdateAgentPresence` live use case.
+
+## `POST /internal/collab/agent-activity`
+
+`{ projectId }` → `{ agents: [{ grantId, agentName, onBehalfOf, fileNodeIds, lastActivityAt }] }`. The agents with a
+request in the last 10 minutes, read from `AgentFileActivityStore`. Read-only; no `deadline`.
+
+## `POST /internal/collab/presence-read`
+
+`{ projectId, fileNodeId }` → `{ entries: [{ agentName, onBehalfOf, activity, claims: [{ from, to }] }] }`. The live
+agent presence on one file, read from `AgentPresencePublisher`. Read-only; no `deadline`.

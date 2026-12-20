@@ -284,7 +284,8 @@ reader can check them.
 - **Decision**: `GET /agent/v1/projects/{projectId}/events` (SSE), fed by the same `fileTreeEventBus` plus new event
   types published through the `ProjectEventPublisher` port, filtered per event by the `AuthorizeStreamEvent` use case
   (grant path patterns, `AgentAuthorizer`). The stream registers through the `StreamRegistry` port, indexed by grant,
-  user and project, with the per-grant cap checked by `countFor`; every revocation trigger of FR-010a calls
+  user and project, opened through the `OpenAgentStream` use case, which
+  holds the per-grant cap through the atomic `tryRegister(entry, cap)`; every revocation trigger of FR-010a calls
   `registry.close(selector, reason)`, which writes `event: access-revoked` and ends the response. Streams are capped
   per grant (default 4) and announce `retry:`.
 - **Multiple API replicas**: the bus is in-process today (an existing limitation); revocation is additionally caught by
@@ -444,7 +445,7 @@ reader can check them.
     and set on `updatedAt`.
   - `DpopReplayCache.seenBefore(jti, jkt, expiresAt)` → boolean, atomic, and **shared by every API process** (stated
     in its JSDoc: an in-memory adapter passes atomicity and is still wrong). `DpopNonceIssuer` is stateless (HMAC).
-  - `StreamRegistry` (`register`, `countFor`, `close(selector, reason)`), the one port for open streams; `ProjectEventPublisher`
+  - `StreamRegistry` (`tryRegister(entry, cap)`, atomic, and `close(selector, reason)`), the one port for open streams; `ProjectEventPublisher`
     for every event a use case emits (`proposal-changed`, `pending-action-changed`, `request`, the git-disconnect
     policy reset), whose adapter is today's in-process `fileTreeEventBus`.
   - `StagedAssetStore`: blob storage for staged binaries, with a root outside every project directory.
