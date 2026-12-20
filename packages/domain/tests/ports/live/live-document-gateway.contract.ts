@@ -2,40 +2,38 @@
  * @file Behaviour every `LiveDocumentGateway` adapter must show, run against the in-memory fake here and
  * against the Yjs adapter in `apps/collab`.
  */
-import type { LiveDocumentGateway } from '../../../src/ports/live/live-document-gateway';
-import type { ChangeAttribution, LiveDocumentKey } from '../../../src/ports/storage/collaborative-document-service';
-import { ProjectId } from '../../../src/value-objects/ids/project-id';
-import { UserId } from '../../../src/value-objects/ids/user-id';
-import { YjsStateId } from '../../../src/value-objects/ids/yjs-state-id';
+import type { LiveTextDocument } from '../../../src/ports/live/live-document-gateway';
+import type { DocumentKeyOf, LiveContractFixtures } from './live-contract-fixtures';
 
-const PROJECT = ProjectId.create('550e8400-e29b-41d4-a716-446655440030');
+/** A change attribution over the caller's id classes. */
+export interface AttributionOf<U, G> {
+  /** The person. */
+  readonly userId: U;
+  /** The agent's grant, or null. */
+  readonly grantId: G | null;
+  /** The agent's name, or null. */
+  readonly agentName: string | null;
+}
 
-/** A document key for the contract; the adapter maps it to its own room. */
-export const GATEWAY_CONTRACT_DOCUMENT: LiveDocumentKey = {
-  projectId: PROJECT,
-  yjsStateId: YjsStateId.create('550e8400-e29b-41d4-a716-446655440031'),
-};
-
-/** A second document key, for the checks that two documents do not wait for each other. */
-export const GATEWAY_CONTRACT_OTHER_DOCUMENT: LiveDocumentKey = {
-  projectId: PROJECT,
-  yjsStateId: YjsStateId.create('550e8400-e29b-41d4-a716-446655440032'),
-};
-
-const PERSON: ChangeAttribution = { userId: UserId.create('550e8400-e29b-41d4-a716-446655440033'), grantId: null, agentName: null };
+/** The gateway's shape over the caller's id classes. */
+export interface GatewayLike<K, A> {
+  exclusive<T>(document: K, work: () => Promise<T>): Promise<T>;
+  transact<T>(document: K, attribution: A | null, work: (live: LiveTextDocument) => T): Promise<T>;
+  isLoaded(document: K): Promise<boolean>;
+}
 
 /** A gateway under test and how to put text in its documents. */
-export interface GatewayUnderTest {
+export interface GatewayUnderTest<K, A> {
   /** The adapter. */
-  readonly gateway: LiveDocumentGateway;
+  readonly gateway: GatewayLike<K, A>;
   /**
    * Gives a document its text before the test, as a stored file would.
    *
-   * @param document - One of the contract's document keys.
+   * @param document - One of the fixtures' document keys.
    * @param text - Its text.
    * @returns Once the document holds the text.
    */
-  seed(document: LiveDocumentKey, text: string): Promise<void>;
+  seed(document: K, text: string): Promise<void>;
   /**
    * Frees what the adapter holds.
    *
@@ -49,11 +47,19 @@ const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5
 /**
  * Registers the contract's tests.
  *
+ * @param fixtures - Keys and the person built from the caller's id classes.
  * @param makeGateway - Builds a gateway with no document loaded; called before every test.
  */
-export function describeLiveDocumentGatewayContract(makeGateway: () => Promise<GatewayUnderTest>): void {
+export function describeLiveDocumentGatewayContract<P, Y, U, G, F>(
+  fixtures: LiveContractFixtures<P, Y, U, G, F>,
+  makeGateway: () => Promise<GatewayUnderTest<DocumentKeyOf<P, Y>, AttributionOf<U, G>>>,
+): void {
+  const GATEWAY_CONTRACT_DOCUMENT = fixtures.document;
+  const GATEWAY_CONTRACT_OTHER_DOCUMENT = fixtures.otherDocument;
+  const PERSON: AttributionOf<U, G> = { userId: fixtures.person, grantId: null, agentName: null };
+
   describe('LiveDocumentGateway contract', () => {
-    let subject: GatewayUnderTest;
+    let subject: GatewayUnderTest<DocumentKeyOf<P, Y>, AttributionOf<U, G>>;
 
     beforeEach(async () => {
       subject = await makeGateway();
@@ -76,6 +82,12 @@ export function describeLiveDocumentGatewayContract(makeGateway: () => Promise<G
         live.replace({ from: 0, to: 5 }, 'A');
       });
       expect(await subject.gateway.transact(GATEWAY_CONTRACT_DOCUMENT, null, (live) => live.text())).toBe('A beta GAMMA');
+    });
+
+    it('refuses a replace in a read', async () => {
+      await subject.seed(GATEWAY_CONTRACT_DOCUMENT, 'text');
+      await expect(subject.gateway.transact(GATEWAY_CONTRACT_DOCUMENT, null, (live) => live.replace({ from: 0, to: 1 }, 'T'))).rejects.toThrow();
+      expect(await subject.gateway.transact(GATEWAY_CONTRACT_DOCUMENT, null, (live) => live.text())).toBe('text');
     });
 
     it('makes anchors that follow their range through later edits, across transactions', async () => {

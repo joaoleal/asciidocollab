@@ -24,7 +24,8 @@ export interface LiveTextDocument {
    * Finds where an anchor made earlier is now.
    *
    * @param anchor - An anchor from `anchorFor`, possibly made in an earlier transaction.
-   * @returns The range, or null when it no longer resolves (its text was removed, or it is malformed).
+   * @returns The range, or null when it cannot be resolved (malformed, or made in another document). A
+   *   range whose text was removed comes back empty or null; callers check the expected text either way.
    */
   resolve(anchor: FollowingRange): LiveRange | null;
 
@@ -41,6 +42,7 @@ export interface LiveTextDocument {
    *
    * @param range - The range in the current text (after earlier replaces of this transaction).
    * @param insert - The text that takes its place.
+   * @throws {Error} In a transaction without an attribution, which is a read.
    */
   replace(range: LiveRange, insert: string): void;
 }
@@ -67,7 +69,7 @@ export interface LiveDocumentGateway {
    * Runs synchronous work on the live text as one change attributed to a person or an agent.
    *
    * @param document - The live document; loaded when nobody has it open.
-   * @param attribution - Who the replaces are attributed to, or null for a read.
+   * @param attribution - Who the replaces are attributed to, or null for a read, which may not replace.
    * @param work - The work on the text. It decides before it replaces: a throw after a replace leaves
    *   the replaces made so far applied, as one change.
    * @returns What the work returns.

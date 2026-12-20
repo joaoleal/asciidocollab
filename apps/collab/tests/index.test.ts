@@ -7,6 +7,7 @@ describe('apps/collab graceful shutdown', () => {
   let mockCollaborationSessionRepo: { closeAll: jest.Mock };
   let mockPrisma: { $disconnect: jest.Mock };
   let mockEditServerClose: jest.Mock;
+  let mockReleaseIdleJournals: jest.Mock;
   let shutdownFns: Array<() => Promise<void>>;
 
   beforeEach(() => {
@@ -22,6 +23,7 @@ describe('apps/collab graceful shutdown', () => {
     mockCollaborationSessionRepo = { closeAll: jest.fn().mockResolvedValue(undefined) };
     mockPrisma = { $disconnect: jest.fn().mockResolvedValue(undefined) };
     mockEditServerClose = jest.fn((callback: () => void) => callback());
+    mockReleaseIdleJournals = jest.fn().mockResolvedValue({ journals: 0, activity: 0 });
 
     jest.unstable_mockModule('../src/composition-root.js', () => ({
       compositionRoot: jest.fn().mockResolvedValue({
@@ -29,7 +31,14 @@ describe('apps/collab graceful shutdown', () => {
         collaborationSessionRepo: mockCollaborationSessionRepo,
         prisma: mockPrisma,
         documentRepository: { findByYjsStateId: jest.fn() },
-        config: { get: jest.fn((key: string) => (key === 'internalEditHost' ? '127.0.0.1' : 0)) },
+        live: { releaseIdleJournals: { execute: mockReleaseIdleJournals } },
+        config: {
+          get: jest.fn((key: string) => {
+            if (key === 'internalEditHost') return '127.0.0.1';
+            if (key === 'journalReleaseIntervalMs') return 10;
+            return 0;
+          }),
+        },
         mtlsFetch: undefined,
       }),
     }));
@@ -76,5 +85,16 @@ describe('apps/collab graceful shutdown', () => {
       expect(destroyOrder).toBeLessThan(closeAllOrder);
       expect(closeAllOrder).toBeLessThan(disconnectOrder);
     }
+  });
+
+  it('releases idle journals on a timer until shutdown', async () => {
+    await import('../src/index.js');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(mockReleaseIdleJournals).toHaveBeenCalled();
+
+    await shutdownFns[0]();
+    const calls = mockReleaseIdleJournals.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mockReleaseIdleJournals.mock.calls.length).toBe(calls);
   });
 });

@@ -39,6 +39,8 @@ export interface CollabConfig {
   contentChangedDebounceMs: number;
   /** Orphaned-room watchdog polling interval in milliseconds. */
   watchdogIntervalMs: number;
+  /** How often, in milliseconds, unused revision journals are released. */
+  journalReleaseIntervalMs: number;
   /** Comma-separated list of allowed WebSocket-handshake Origins, used instead of the site address; empty means that address alone. */
   allowedOrigins: string;
   /** Address people open the app on (shared with apps/api); the allowed Origin unless a list is given. */
@@ -144,6 +146,12 @@ export function createCollabConfig() {
       format: positiveInteger('watchdogIntervalMs'),
       default: 30_000,
       env: 'ASCIIDOCOLLAB_COLLAB_WATCHDOG_INTERVAL_MS',
+    },
+    journalReleaseIntervalMs: {
+      doc: 'How often, in milliseconds, the revision journals of documents no longer loaded or used by an agent are released.',
+      format: positiveInteger('journalReleaseIntervalMs'),
+      default: 60_000,
+      env: 'ASCIIDOCOLLAB_COLLAB_JOURNAL_RELEASE_INTERVAL_MS',
     },
     allowedOrigins: {
       doc: 'Comma-separated list of allowed WebSocket-handshake Origins, used instead of the site address. Empty means the site address alone.',

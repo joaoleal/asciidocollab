@@ -4,7 +4,18 @@ import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Hocuspocus } from '@hocuspocus/server';
 import type { Logger } from 'pino';
-import type { ContentReplacement, YjsStateStore, RegexEngine, ReplaceSelection } from '@asciidocollab/domain';
+import { AgentGrantId, FileNodeId, ProjectId, YjsStateId } from '@asciidocollab/domain';
+import type {
+  CollaborativeDocumentUnavailableError,
+  ContentReplacement,
+  RecordAgentFileActivityUseCase,
+  ReadVersionedDocumentUseCase,
+  RegexEngine,
+  ReplaceSelection,
+  Result,
+  VersionedContent,
+  YjsStateStore,
+} from '@asciidocollab/domain';
 import {
   applyEditsToDocument,
   applyStructuredReplacementToDocument,
@@ -36,6 +47,35 @@ export const READ_CONTENT_PATH = '/internal/collab/read-content';
  * write-backs reach the working tree before it is read.
  */
 export const FLUSH_WRITEBACKS_PATH = '/internal/collab/flush-writebacks';
+
+/** Path of the internal endpoint the API calls to read a live document with the version covering it. */
+export const READ_VERSIONED_PATH = '/internal/collab/read-versioned';
+
+/** Path of the internal endpoint the API calls to report an agent's use of a file (and, later, its presence). */
+export const AGENT_PRESENCE_PATH = '/internal/collab/agent-presence';
+
+/** Every path the internal server answers. */
+const KNOWN_PATHS: ReadonlySet<string> = new Set([
+  APPLY_EDITS_PATH,
+  APPLY_STRUCTURED_REPLACEMENT_PATH,
+  APPLY_FULL_CONTENT_PATH,
+  READ_CONTENT_PATH,
+  FLUSH_WRITEBACKS_PATH,
+  READ_VERSIONED_PATH,
+  AGENT_PRESENCE_PATH,
+]);
+
+/** A plain read by an agent, reported so collab keeps the file's journal and lists the agent as active. */
+export interface AgentTouchRequest {
+  /** Project that owns the file. */
+  projectId: string;
+  /** The grant the agent acts under. */
+  grantId: string;
+  /** The file read. */
+  fileNodeId: string;
+  /** Absolute time (epoch ms) after which the report is dropped unrecorded. */
+  deadline: number;
+}
 
 /** Header carrying the optional shared secret. */
 const SECRET_HEADER = 'x-collab-internal-secret';
@@ -203,6 +243,32 @@ export function parseFlushWritebacksBody(raw: string): FlushWritebacksRequest | 
   return { projectId, ...(forRunningGitAction === true ? { forRunningGitAction } : {}) };
 }
 
+/**
+ * Validates an agent-presence request body. Only the session-less `touch` shape (a plain read by a
+ * grant) is accepted; the edit-session shapes are refused as malformed until edit sessions exist.
+ *
+ * @param raw - The raw JSON request body.
+ * @returns The parsed touch, or null if invalid.
+ */
+export function parseAgentPresenceBody(raw: string): AgentTouchRequest | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(json)) return null;
+  const { projectId, touch, deadline, sessionId, upsert, remove } = json;
+  if (sessionId !== undefined || upsert !== undefined || remove !== undefined) return null;
+  if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
+  if (typeof deadline !== 'number' || !Number.isSafeInteger(deadline)) return null;
+  if (!isRecord(touch)) return null;
+  const { grantId, fileNodeId } = touch;
+  if (typeof grantId !== 'string' || !UUID_REGEX.test(grantId)) return null;
+  if (typeof fileNodeId !== 'string' || !UUID_REGEX.test(fileNodeId)) return null;
+  return { projectId, grantId, fileNodeId, deadline };
+}
+
 function readBody(request: IncomingMessage, maxBytes: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -261,6 +327,22 @@ export interface ApplyEditsHandlerDeps {
    * @returns How many document rooms had store work that was run or awaited.
    */
   flushWritebacks: (request: FlushWritebacksRequest) => Promise<number>;
+  /**
+   * Reads a live document with the version that covers its text.
+   *
+   * @param request - The validated read request.
+   * @returns The text and version, or "unavailable" when the text kept changing under the read.
+   */
+  readVersioned: (request: ReadContentRequest) => Promise<Result<VersionedContent, CollaborativeDocumentUnavailableError>>;
+  /**
+   * Records an agent's plain read of a file.
+   *
+   * @param request - The validated touch.
+   * @returns Once recorded.
+   */
+  recordAgentActivity: (request: AgentTouchRequest) => Promise<void>;
+  /** Current time in epoch ms, for deadlines; tests pass a fixed one. */
+  now?: () => number;
   /** Optional shared secret; when set, requests without a matching header are rejected (401). */
   secret?: string;
   /** Logger for failures. */
@@ -279,15 +361,8 @@ export function createApplyEditsRequestHandler(
   deps: ApplyEditsHandlerDeps,
 ): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
   return async (request, response) => {
-    const path = (request.url ?? '').split('?')[0];
-    if (
-      request.method !== 'POST' ||
-      (path !== APPLY_EDITS_PATH &&
-        path !== APPLY_STRUCTURED_REPLACEMENT_PATH &&
-        path !== APPLY_FULL_CONTENT_PATH &&
-        path !== READ_CONTENT_PATH &&
-        path !== FLUSH_WRITEBACKS_PATH)
-    ) {
+    const path = (request.url ?? '').split('?')[0] ?? '';
+    if (request.method !== 'POST' || !KNOWN_PATHS.has(path)) {
       request.resume(); // drain any body so the keep-alive connection stays healthy
       response.writeHead(404).end();
       return;
@@ -322,6 +397,46 @@ export function createApplyEditsRequestHandler(
       } catch (error) {
         deps.logger.error({ err: error }, 'read-content failed');
         response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'read-content failed' }));
+      }
+      return;
+    }
+
+    if (path === READ_VERSIONED_PATH) {
+      const parsed = parseReadContentBody(raw);
+      if (!parsed) {
+        response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Invalid body' }));
+        return;
+      }
+      try {
+        const read = await deps.readVersioned(parsed);
+        if (read.success) {
+          response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(read.value));
+        } else {
+          response.writeHead(503, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'unavailable' }));
+        }
+      } catch (error) {
+        deps.logger.error({ err: error }, 'read-versioned failed');
+        response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'read-versioned failed' }));
+      }
+      return;
+    }
+
+    if (path === AGENT_PRESENCE_PATH) {
+      const parsed = parseAgentPresenceBody(raw);
+      if (!parsed) {
+        response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Invalid body' }));
+        return;
+      }
+      if (parsed.deadline <= (deps.now ?? Date.now)()) {
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ deadlineExceeded: true }));
+        return;
+      }
+      try {
+        await deps.recordAgentActivity(parsed);
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, refused: [] }));
+      } catch (error) {
+        deps.logger.error({ err: error }, 'agent-presence failed');
+        response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'agent-presence failed' }));
       }
       return;
     }
@@ -405,6 +520,13 @@ export interface InternalEditServerOptions {
   fileTexts: FileTexts;
   /** Linear-time (RE2) engine used by the structured-apply endpoint to re-match a regex query. */
   regexEngine: RegexEngine;
+  /** The live use cases the agent endpoints call into. */
+  live: {
+    /** Reads a document with its version. */
+    readVersioned: Pick<ReadVersionedDocumentUseCase, 'execute'>;
+    /** Records an agent's use of a file. */
+    recordAgentFileActivity: Pick<RecordAgentFileActivityUseCase, 'execute'>;
+  };
   /** Interface to bind to — defaults to loopback for safety. */
   host: string;
   /** Port to listen on. */
@@ -433,6 +555,14 @@ export function startInternalEditServer(options: InternalEditServerOptions): Pro
     applyFullContent: (request) => replaceDocumentContent(options.hocuspocus, request, options.heldWritebacks),
     readContent: (request) => readDocumentContent(options.hocuspocus, options.yjsStateStore, request, options.fileTexts),
     flushWritebacks: (request) => flushProjectWritebacks(options.hocuspocus, request, options.heldWritebacks),
+    readVersioned: (request) =>
+      options.live.readVersioned.execute({ projectId: ProjectId.create(request.projectId), yjsStateId: YjsStateId.create(request.yjsStateId) }),
+    recordAgentActivity: (request) =>
+      options.live.recordAgentFileActivity.execute({
+        projectId: ProjectId.create(request.projectId),
+        grantId: AgentGrantId.create(request.grantId),
+        fileNodeId: FileNodeId.create(request.fileNodeId),
+      }),
     ...(options.secret ? { secret: options.secret } : {}),
     logger: options.logger,
   });

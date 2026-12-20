@@ -38,6 +38,8 @@ export class InMemoryLiveDocumentGateway implements LiveDocumentGateway {
   private nextAnchor = 1;
   /** Every change made, in order. */
   readonly changes: RecordedChange[] = [];
+  /** Runs at the start of every transaction, as a person typing just then would; null for none. */
+  beforeTransact: (() => void) | null = null;
 
   /**
    * Creates or replaces a document's text.
@@ -87,6 +89,7 @@ export class InMemoryLiveDocumentGateway implements LiveDocumentGateway {
   }
 
   async transact<T>(document: LiveDocumentKey, attribution: ChangeAttribution | null, work: (live: LiveTextDocument) => T): Promise<T> {
+    this.beforeTransact?.();
     const live = this.documents.get(keyOf(document)) ?? { text: '', anchors: new Map() };
     this.documents.set(keyOf(document), live);
     let replaces = 0;
@@ -103,6 +106,7 @@ export class InMemoryLiveDocumentGateway implements LiveDocumentGateway {
         return encoder.encode(String(id));
       },
       replace: (range, insert) => {
+        if (attribution === null) throw new Error('a read may not replace');
         this.replaceIn(live, range, insert);
         replaces += 1;
       },

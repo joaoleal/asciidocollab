@@ -13,8 +13,18 @@ import {
   PrismaProjectContentWrites,
   Re2RegexEngine,
   verifyDatabaseCredentials,
+  InMemoryAgentFileActivityStore,
+  InMemoryRevisionJournalStore,
+  SystemClock,
 } from '@asciidocollab/infrastructure';
-import { OpenCollaborationSessionUseCase, CloseCollaborationSessionUseCase } from '@asciidocollab/domain';
+import {
+  OpenCollaborationSessionUseCase,
+  CloseCollaborationSessionUseCase,
+  ReadVersionedDocumentUseCase,
+  RecordAgentFileActivityUseCase,
+  RecordRevisionUseCase,
+  ReleaseIdleJournalsUseCase,
+} from '@asciidocollab/domain';
 import { PersistenceExtension } from './extensions/persistence.js';
 import { resolveAllowedOrigins } from './extensions/allowed-origins.js';
 import { AuthHookExtension } from './extensions/auth-hook.js';
@@ -22,6 +32,8 @@ import { ConnectionLimitExtension } from './extensions/connection-limit.js';
 import { ChangeNotifierExtension } from './extensions/change-notifier.js';
 import { ReviewAnchorHintExtension } from './extensions/review-anchor-hints.js';
 import { createMtlsFetch } from './extensions/mtls-fetch.js';
+import { RevisionRecorderExtension } from './extensions/revision-recorder.js';
+import { YjsLiveDocumentGateway } from './yjs-live-document-gateway.js';
 import { createCollabServer } from './server.js';
 import { createCollabConfig } from './config/collab-config.js';
 import pino from 'pino';
@@ -113,6 +125,13 @@ export async function compositionRoot() {
     ...(mtlsFetch && { fetch: mtlsFetch }),
   });
 
+  // The live side: the revision journal and agent activity in this process's memory, fed by the
+  // recorder from every change of a loaded room, behind the domain's ports.
+  const clock = new SystemClock();
+  const revisionJournal = new InMemoryRevisionJournalStore();
+  const agentFileActivity = new InMemoryAgentFileActivityStore();
+  const revisionRecorder = new RevisionRecorderExtension({ recordRevision: new RecordRevisionUseCase(revisionJournal, clock), logger });
+
   const server = await createCollabServer(
     { port: config.get('port'), maxPayloadBytes: config.get('maxPayloadBytes'), logger },
     [
@@ -121,6 +140,7 @@ export async function compositionRoot() {
       persistenceExtension,
       reviewAnchorHintExtension,
       changeNotifierExtension,
+      revisionRecorder,
     ],
     systemSettingRepo,
     {
@@ -133,8 +153,17 @@ export async function compositionRoot() {
     documentRepository,
   );
 
+  const liveGateway = new YjsLiveDocumentGateway(server.hocuspocus, yjsStateStore);
+  const live = {
+    readVersioned: new ReadVersionedDocumentUseCase({ journal: revisionJournal, gateway: liveGateway, clock }),
+    recordAgentFileActivity: new RecordAgentFileActivityUseCase({ activity: agentFileActivity, documents: documentRepository, clock }),
+    releaseIdleJournals: new ReleaseIdleJournalsUseCase({ journal: revisionJournal, activity: agentFileActivity, gateway: liveGateway, clock }),
+  };
+
   return {
     server,
+    // Exposed so the internal endpoints and the release timer call the live use cases.
+    live,
     prisma,
     collaborationSessionRepo,
     documentRepository,

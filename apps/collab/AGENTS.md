@@ -25,6 +25,15 @@ clobbered on write-back. Default is loopback HTTP; harden with `ASCIIDOCOLLAB_CO
 its Jest specs cannot use `jest.mock`/`require` — use `jest.unstable_mockModule` + dynamic `import` (the `jest` global
 is provided by `apps/collab/tests/jest-setup.ts`); collab unit tests run in Job 2 (`scripts/ci/unit.sh`).
 
+**Agents' live side:** versions and the revision journal are domain rules (`packages/domain/src/use-cases/live/`)
+behind ports; collab only translates. `extensions/revision-recorder.ts` journals every change of a loaded room with
+its author, read off the transaction origin: a WebSocket connection's `userId`, or the attribution a
+`YjsLiveDocumentGateway` write carries in its direct connection's context. A change with no author (a reference
+rewrite, a git landing) drops the document's journal, so agents re-read instead of carrying edits over a change the
+journal does not hold; give a new server-side writer an attribution if agents should keep their versions across it.
+A gateway read of a dormant room decodes its saved state without loading the room. Agent endpoints serve the
+`\n`-only `Y.Text`, never the file's line endings, because versions and edits are in its coordinates.
+
 **Sessions and git:** while git holds the write lock a connection is refused with the shared reason
 `git_operation_in_progress`; the web shows the saved text read-only and asks again by itself. Plain-text write-backs
 wait until git is done, the Yjs state is still saved. Every such write is announced (`ProjectContentWrites`) before

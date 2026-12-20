@@ -1,11 +1,14 @@
-import { AgentGrantId, ProjectId, UserId, YjsStateId } from '@asciidocollab/domain';
+import { AgentGrantId, FileNodeId, ProjectId, UserId, YjsStateId } from '@asciidocollab/domain';
 import { describeAgentFileActivityStoreContract } from '../../../domain/tests/ports/live/agent-file-activity-store.contract';
+import { liveContractFixtures } from '../../../domain/tests/ports/live/live-contract-fixtures';
 import { describeRevisionJournalStoreContract } from '../../../domain/tests/ports/live/revision-journal-store.contract';
 import { InMemoryAgentFileActivityStore } from '../../src/live/in-memory-agent-file-activity-store';
 import { InMemoryRevisionJournalStore } from '../../src/live/in-memory-revision-journal-store';
 
-describeRevisionJournalStoreContract(async () => new InMemoryRevisionJournalStore());
-describeAgentFileActivityStoreContract(async () => new InMemoryAgentFileActivityStore());
+const fixtures = liveContractFixtures({ ProjectId, YjsStateId, UserId, AgentGrantId, FileNodeId });
+
+describeRevisionJournalStoreContract(fixtures, async () => new InMemoryRevisionJournalStore());
+describeAgentFileActivityStoreContract(fixtures, async () => new InMemoryAgentFileActivityStore());
 
 describe('InMemoryRevisionJournalStore revision cap', () => {
   const document = {

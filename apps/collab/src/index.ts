@@ -35,6 +35,12 @@ async function main() {
     watchdogIntervalMs,
   );
 
+  // Releases the revision journals no loaded room or recent agent request keeps.
+  const journalRelease = setInterval(() => {
+    root.live.releaseIdleJournals.execute().catch((error: unknown) => logger.error({ err: error }, 'Releasing idle journals failed'));
+  }, config.get('journalReleaseIntervalMs'));
+  journalRelease.unref();
+
   await server.listen();
 
   const port = config.get('port');
@@ -56,6 +62,7 @@ async function main() {
     heldWritebacks: root.persistenceExtension,
     fileTexts: root.persistenceExtension,
     regexEngine: root.regexEngine,
+    live: root.live,
     host: config.get('internalEditHost'),
     port: config.get('internalEditPort'),
     ...(editSecret ? { secret: editSecret } : {}),
@@ -67,6 +74,7 @@ async function main() {
     logger.info('Shutting down collab server…');
     try {
       clearInterval(watchdogInterval);
+      clearInterval(journalRelease);
       // close() only fires its callback once all sockets end; the API client keeps idle keep-alive
       // sockets pooled, so without closeAllConnections() the await would hang and skip the teardown
       // below. Forcibly terminate live connections so shutdown always proceeds.

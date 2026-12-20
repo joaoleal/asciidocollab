@@ -2,41 +2,62 @@
  * @file Behaviour every `AgentFileActivityStore` adapter must show, run against the in-memory fake here
  * and against every adapter in `packages/infrastructure`.
  */
-import type { AgentFileActivityStore, AgentFileTouch } from '../../../src/ports/live/agent-file-activity-store';
-import type { LiveDocumentKey } from '../../../src/ports/storage/collaborative-document-service';
-import { AgentGrantId } from '../../../src/value-objects/ids/agent-grant-id';
-import { FileNodeId } from '../../../src/value-objects/ids/file-node-id';
-import { ProjectId } from '../../../src/value-objects/ids/project-id';
-import { YjsStateId } from '../../../src/value-objects/ids/yjs-state-id';
+import type { DocumentKeyOf, LiveContractFixtures } from './live-contract-fixtures';
 
 const T0 = new Date('2026-12-20T12:00:00.000Z');
 const at = (ms: number): Date => new Date(T0.getTime() + ms);
 const MINUTE = 60_000;
 
-const PROJECT = ProjectId.create('550e8400-e29b-41d4-a716-446655440020');
-const OTHER_PROJECT = ProjectId.create('550e8400-e29b-41d4-a716-446655440021');
-const GRANT = AgentGrantId.create('550e8400-e29b-41d4-a716-446655440022');
-const OTHER_GRANT = AgentGrantId.create('550e8400-e29b-41d4-a716-446655440023');
-const FILE = FileNodeId.create('550e8400-e29b-41d4-a716-446655440024');
-const IMAGE = FileNodeId.create('550e8400-e29b-41d4-a716-446655440025');
-const DOCUMENT: LiveDocumentKey = { projectId: PROJECT, yjsStateId: YjsStateId.create('550e8400-e29b-41d4-a716-446655440026') };
+/** One request as the contract records it. */
+export interface TouchOf<P, Y, G, F> {
+  /** The project. */
+  readonly projectId: P;
+  /** The grant. */
+  readonly grantId: G;
+  /** The file. */
+  readonly fileNodeId: F;
+  /** Its document, or null. */
+  readonly document: DocumentKeyOf<P, Y> | null;
+}
 
-const read = (overrides: Partial<AgentFileTouch> = {}): AgentFileTouch => ({
-  projectId: PROJECT,
-  grantId: GRANT,
-  fileNodeId: FILE,
-  document: DOCUMENT,
-  ...overrides,
-});
+/** The store's shape over the caller's id classes. */
+export interface ActivityStoreUnderTest<P, Y, G, F> {
+  touch(touch: TouchOf<P, Y, G, F>, now: Date): Promise<void>;
+  lastActivityAt(document: DocumentKeyOf<P, Y>): Promise<Date | null>;
+  isInUse(document: DocumentKeyOf<P, Y>, now: Date): Promise<boolean>;
+  activeAgents(
+    projectId: P,
+    now: Date,
+  ): Promise<readonly { readonly grantId: { readonly value: string }; readonly fileNodeIds: readonly { readonly value: string }[]; readonly lastActivityAt: Date }[]>;
+  expireBefore(cutoff: Date): Promise<number>;
+}
 
 /**
  * Registers the contract's tests.
  *
+ * @param fixtures - Ids built from the caller's id classes.
  * @param makeStore - Builds an empty store; called before every test.
  */
-export function describeAgentFileActivityStoreContract(makeStore: () => Promise<AgentFileActivityStore>): void {
+export function describeAgentFileActivityStoreContract<P extends { readonly value: string }, Y, U, G extends { readonly value: string }, F extends { readonly value: string }>(
+  fixtures: LiveContractFixtures<P, Y, U, G, F>,
+  makeStore: () => Promise<ActivityStoreUnderTest<P, Y, G, F>>,
+): void {
+  const PROJECT = fixtures.project;
+  const OTHER_PROJECT = fixtures.otherProject;
+  const GRANT = fixtures.grant;
+  const OTHER_GRANT = fixtures.otherGrant;
+  const [FILE, IMAGE] = fixtures.files;
+  const DOCUMENT = fixtures.document;
+  const read = (overrides: Partial<TouchOf<P, Y, G, F>> = {}): TouchOf<P, Y, G, F> => ({
+    projectId: PROJECT,
+    grantId: GRANT,
+    fileNodeId: FILE,
+    document: DOCUMENT,
+    ...overrides,
+  });
+
   describe('AgentFileActivityStore contract', () => {
-    let store: AgentFileActivityStore;
+    let store: ActivityStoreUnderTest<P, Y, G, F>;
 
     beforeEach(async () => {
       store = await makeStore();
@@ -81,7 +102,7 @@ export function describeAgentFileActivityStoreContract(makeStore: () => Promise<
     });
 
     it('keeps every one of many requests recorded at once', async () => {
-      const files = Array.from({ length: 30 }, (_, index) => FileNodeId.create(`550e8400-e29b-41d4-a716-4466554401${String(index).padStart(2, '0')}`));
+      const files = fixtures.files.slice(2);
       await Promise.all(files.map((fileNodeId) => store.touch(read({ fileNodeId, document: null }), T0)));
       const [agent] = await store.activeAgents(PROJECT, T0);
       expect(agent.fileNodeIds).toHaveLength(30);

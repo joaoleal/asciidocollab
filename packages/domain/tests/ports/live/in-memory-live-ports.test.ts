@@ -1,13 +1,21 @@
+import { AgentGrantId } from '../../../src/value-objects/ids/agent-grant-id';
+import { FileNodeId } from '../../../src/value-objects/ids/file-node-id';
+import { ProjectId } from '../../../src/value-objects/ids/project-id';
+import { UserId } from '../../../src/value-objects/ids/user-id';
+import { YjsStateId } from '../../../src/value-objects/ids/yjs-state-id';
 import { describeAgentFileActivityStoreContract } from './agent-file-activity-store.contract';
+import { liveContractFixtures } from './live-contract-fixtures';
 import { describeLiveDocumentGatewayContract } from './live-document-gateway.contract';
 import { describeRevisionJournalStoreContract } from './revision-journal-store.contract';
 import { InMemoryAgentFileActivityStore } from './in-memory-agent-file-activity-store';
 import { InMemoryLiveDocumentGateway } from './in-memory-live-document-gateway';
 import { InMemoryRevisionJournalStore } from './in-memory-revision-journal-store';
 
-describeRevisionJournalStoreContract(async () => new InMemoryRevisionJournalStore());
-describeAgentFileActivityStoreContract(async () => new InMemoryAgentFileActivityStore());
-describeLiveDocumentGatewayContract(async () => {
+const fixtures = liveContractFixtures({ ProjectId, YjsStateId, UserId, AgentGrantId, FileNodeId });
+
+describeRevisionJournalStoreContract(fixtures, async () => new InMemoryRevisionJournalStore());
+describeAgentFileActivityStoreContract(fixtures, async () => new InMemoryAgentFileActivityStore());
+describeLiveDocumentGatewayContract(fixtures, async () => {
   const gateway = new InMemoryLiveDocumentGateway();
   return {
     gateway,

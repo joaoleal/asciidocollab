@@ -4,6 +4,7 @@ import { PassThrough } from 'node:stream';
 import * as Y from 'yjs';
 import { Server as CollabServer, type Extension } from '@hocuspocus/server';
 import type { Logger } from 'pino';
+import type { AgentFileActivityReport, LiveDocumentKey } from '@asciidocollab/domain';
 import { Re2RegexEngine } from '@asciidocollab/infrastructure';
 import {
   APPLY_EDITS_PATH,
@@ -11,6 +12,9 @@ import {
   APPLY_FULL_CONTENT_PATH,
   READ_CONTENT_PATH,
   FLUSH_WRITEBACKS_PATH,
+  READ_VERSIONED_PATH,
+  AGENT_PRESENCE_PATH,
+  parseAgentPresenceBody,
   createApplyEditsRequestHandler,
   parseApplyEditsBody,
   parseStructuredApplyBody,
@@ -50,6 +54,9 @@ interface HandlerDoubles {
   applyFullContent: jest.Mock;
   readContent: jest.Mock;
   flushWritebacks: jest.Mock;
+  readVersioned: jest.Mock;
+  recordAgentActivity: jest.Mock;
+  now: () => number;
   logger: { info: jest.Mock; error: jest.Mock };
   secret?: string;
 }
@@ -99,6 +106,9 @@ function handlerDoubles(): HandlerDoubles {
     applyFullContent: jest.fn(async () => {}),
     readContent: jest.fn(async () => 'live-text'),
     flushWritebacks: jest.fn(async () => 2),
+    readVersioned: jest.fn(async () => ({ success: true, value: { content: 'live-text', version: 1_797_768_000_000 } })),
+    recordAgentActivity: jest.fn(async () => undefined),
+    now: () => 1_797_768_000_000,
     logger: fakeLogger(),
   };
 }
@@ -122,6 +132,14 @@ async function handle(
   request.end(body);
   await done;
   return response;
+}
+
+// Live use cases that are never reached by the tests that start the whole server.
+function idleLive() {
+  return {
+    readVersioned: { execute: jest.fn(async (_document: LiveDocumentKey) => ({ success: true as const, value: { content: '', version: 1 } })) },
+    recordAgentFileActivity: { execute: jest.fn(async (_report: AgentFileActivityReport) => undefined) },
+  };
 }
 
 // A YjsStateStore stub — used by the read endpoint for dormant rooms; the apply-edits tests below
@@ -375,6 +393,7 @@ describe('internal edit server (HTTP)', () => {
     server = await startInternalEditServer({
       hocuspocus: fakeHocuspocus(),
       yjsStateStore: fakeStateStore(),
+      live: idleLive(),
       fileTexts: plainTexts,
       regexEngine,
       host: '127.0.0.1',
@@ -528,6 +547,7 @@ describe('internal edit server (HTTP)', () => {
       startInternalEditServer({
         hocuspocus: fakeHocuspocus(),
         yjsStateStore: fakeStateStore(),
+      live: idleLive(),
         fileTexts: plainTexts,
         regexEngine,
         host: '127.0.0.1',
@@ -545,6 +565,7 @@ describe('internal edit server (HTTP)', () => {
     server = await startInternalEditServer({
       hocuspocus: fakeHocuspocus('a', rooms),
       yjsStateStore: fakeStateStore(),
+      live: idleLive(),
       fileTexts: plainTexts,
       regexEngine,
       host: '127.0.0.1',
@@ -570,7 +591,7 @@ describe('internal edit server (HTTP)', () => {
   it('returns 500 when applying the edits throws', async () => {
     // openDirectConnection rejects → applyEditsToDocument throws → 500 (no secret required here).
     const hocuspocus = { openDirectConnection: jest.fn().mockRejectedValue(new Error('room boom')), documents: new Map() } as never;
-    server = await startInternalEditServer({ hocuspocus, yjsStateStore: fakeStateStore(), fileTexts: plainTexts, regexEngine, host: '127.0.0.1', port: 0, logger: silentLogger });
+    server = await startInternalEditServer({ hocuspocus, yjsStateStore: fakeStateStore(), live: idleLive(), fileTexts: plainTexts, regexEngine, host: '127.0.0.1', port: 0, logger: silentLogger });
     await waitListening(server);
     const address = server.address() as AddressInfo;
     const response = await fetch(`http://127.0.0.1:${address.port}${APPLY_EDITS_PATH}`, { method: 'POST', body });
@@ -933,6 +954,7 @@ describe('startInternalEditServer wiring', () => {
     const server = await startInternalEditServer({
       hocuspocus: fakeHocuspocus(),
       yjsStateStore: fakeStateStore(),
+      live: idleLive(),
       fileTexts: plainTexts,
       regexEngine,
       host: '127.0.0.1',
@@ -967,6 +989,7 @@ describe('startInternalEditServer wiring', () => {
       const server = await startInternalEditServer({
         hocuspocus: collab.hocuspocus,
         yjsStateStore: fakeStateStore(),
+      live: idleLive(),
         fileTexts: plainTexts,
         regexEngine,
         host: '127.0.0.1',
@@ -1000,6 +1023,7 @@ describe('startInternalEditServer wiring', () => {
       started = startInternalEditServer({
         hocuspocus: fakeHocuspocus(),
         yjsStateStore: fakeStateStore(),
+      live: idleLive(),
         fileTexts: plainTexts,
         regexEngine,
         host: '127.0.0.1',
@@ -1018,5 +1042,115 @@ describe('startInternalEditServer wiring', () => {
     }
     expect(started).toBeUndefined();
     expect((thrown as NodeJS.ErrnoException | undefined)?.code).toBe('ERR_OSSL_PEM_NO_START_LINE');
+  });
+});
+
+describe('agent endpoints', () => {
+  const GRANT_ID = '550e8400-e29b-41d4-a716-446655440061';
+  const FILE_ID = '550e8400-e29b-41d4-a716-446655440062';
+  const NOW = 1_797_768_000_000;
+  const readBody = JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID });
+  const touchBody = (deadline: number) => JSON.stringify({ projectId: PROJECT_ID, touch: { grantId: GRANT_ID, fileNodeId: FILE_ID }, deadline });
+
+  it('answers read-versioned with the text and its version', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(doubles, fakeRequest('POST', READ_VERSIONED_PATH), recordingResponse(), readBody);
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body ?? '')).toEqual({ content: 'live-text', version: NOW });
+    expect(doubles.readVersioned).toHaveBeenCalledWith({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID });
+  });
+
+  it('answers read-versioned with 503 when the text kept changing under the read', async () => {
+    const doubles = handlerDoubles();
+    doubles.readVersioned = jest.fn(async () => ({ success: false, error: new Error('unavailable') }));
+    const response = await handle(doubles, fakeRequest('POST', READ_VERSIONED_PATH), recordingResponse(), readBody);
+    expect(response.statusCode).toBe(503);
+    expect(response.body).toBe('{"error":"unavailable"}');
+  });
+
+  it('refuses a read-versioned body without valid ids', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(doubles, fakeRequest('POST', READ_VERSIONED_PATH), recordingResponse(), JSON.stringify({ projectId: 'x' }));
+    expect(response.statusCode).toBe(400);
+    expect(doubles.readVersioned).not.toHaveBeenCalled();
+  });
+
+  it('logs and answers 500 when read-versioned throws', async () => {
+    const doubles = handlerDoubles();
+    doubles.readVersioned = jest.fn(async () => {
+      throw new Error('load failed');
+    });
+    const response = await handle(doubles, fakeRequest('POST', READ_VERSIONED_PATH), recordingResponse(), readBody);
+    expect(response.statusCode).toBe(500);
+    expect(doubles.logger.error).toHaveBeenCalled();
+  });
+
+  it("records an agent's plain read", async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(doubles, fakeRequest('POST', AGENT_PRESENCE_PATH), recordingResponse(), touchBody(NOW + 5000));
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body ?? '')).toEqual({ ok: true, refused: [] });
+    expect(doubles.recordAgentActivity).toHaveBeenCalledWith({ projectId: PROJECT_ID, grantId: GRANT_ID, fileNodeId: FILE_ID, deadline: NOW + 5000 });
+  });
+
+  it('drops a report whose deadline passed, recording nothing', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(doubles, fakeRequest('POST', AGENT_PRESENCE_PATH), recordingResponse(), touchBody(NOW));
+    expect(response.body).toBe('{"deadlineExceeded":true}');
+    expect(doubles.recordAgentActivity).not.toHaveBeenCalled();
+  });
+
+  it('logs and answers 500 when recording fails', async () => {
+    const doubles = handlerDoubles();
+    doubles.recordAgentActivity = jest.fn(async () => {
+      throw new Error('store down');
+    });
+    const response = await handle(doubles, fakeRequest('POST', AGENT_PRESENCE_PATH), recordingResponse(), touchBody(NOW + 5000));
+    expect(response.statusCode).toBe(500);
+    expect(doubles.logger.error).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an edit-session shape', { projectId: PROJECT_ID, sessionId: 's', upsert: {}, deadline: NOW + 5000 }],
+    ['a missing deadline', { projectId: PROJECT_ID, touch: { grantId: GRANT_ID, fileNodeId: FILE_ID } }],
+    ['a bad grant id', { projectId: PROJECT_ID, touch: { grantId: 'nope', fileNodeId: FILE_ID }, deadline: NOW + 5000 }],
+    ['a bad file id', { projectId: PROJECT_ID, touch: { grantId: GRANT_ID, fileNodeId: 7 }, deadline: NOW + 5000 }],
+    ['no touch', { projectId: PROJECT_ID, deadline: NOW + 5000 }],
+    ['a bad project id', { projectId: 'p', touch: { grantId: GRANT_ID, fileNodeId: FILE_ID }, deadline: NOW + 5000 }],
+  ])('refuses %s', (_name, body) => {
+    expect(parseAgentPresenceBody(JSON.stringify(body))).toBeNull();
+  });
+
+  it('refuses a body that is not a JSON object', () => {
+    expect(parseAgentPresenceBody('{bad')).toBeNull();
+    expect(parseAgentPresenceBody('3')).toBeNull();
+  });
+
+  it('passes domain ids to the live use cases', async () => {
+    const live = idleLive();
+    const server = await startInternalEditServer({
+      hocuspocus: fakeHocuspocus(),
+      yjsStateStore: fakeStateStore(),
+      live,
+      fileTexts: plainTexts,
+      regexEngine,
+      host: '127.0.0.1',
+      port: 0,
+      logger: silentLogger,
+    });
+    try {
+      const address = server.address() as AddressInfo;
+      const base = `http://127.0.0.1:${address.port}`;
+      const read = await fetch(`${base}${READ_VERSIONED_PATH}`, { method: 'POST', body: readBody });
+      expect(read.status).toBe(200);
+      const touched = await fetch(`${base}${AGENT_PRESENCE_PATH}`, { method: 'POST', body: touchBody(Date.now() + 60_000) });
+      expect(touched.status).toBe(200);
+      const readArgument = live.readVersioned.execute.mock.calls[0]?.[0];
+      expect([readArgument?.projectId.value, readArgument?.yjsStateId.value]).toEqual([PROJECT_ID, YJS_STATE_ID]);
+      const touchArgument = live.recordAgentFileActivity.execute.mock.calls[0]?.[0];
+      expect([touchArgument?.grantId.value, touchArgument?.fileNodeId.value]).toEqual([GRANT_ID, FILE_ID]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
