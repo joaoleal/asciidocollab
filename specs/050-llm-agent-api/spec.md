@@ -660,8 +660,7 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-083**: The dashboard's project card MUST show the project's agent policy and whether agents are active now.
 - **FR-084**: The account page MUST be split into sections with the same section navigation as the project options
   (profile, password, email, connected agents), and MUST have a **Connected agents** section (FR-073) that also lets the
-  user: start a
-  connection by showing the MCP server address and the device-code entry with copy buttons; see each grant's projects,
+  user: start a connection by showing the MCP server address and the device-code entry with copy buttons; see each grant's projects,
   scopes, path patterns, expiry, last use, today's usage against each quota, current activity and recent actions; narrow
   a grant's projects, scopes, paths or expiry (widening goes through consent again); pause, resume, revoke, revoke all;
   allow or refuse requests from other editors (FR-094). The list of agents and each grant's list of projects MUST be
