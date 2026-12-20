@@ -59,7 +59,7 @@ function diagramDeclNotation(input: InputStream): DiagramNotation | null {
   return startsDelimitedBlock(input, lineEnd + 1) ? notation : null;
 }
 
-/** True when the line after the cursor's line is a `++++` passthrough fence. */
+/** True when the line after the cursor's line is a passthrough fence: four or more `+` alone on the line. */
 function nextLineIsPassthroughFence(input: InputStream): boolean {
   let offset = 0;
   while (input.peek(offset) !== NEWLINE) {
@@ -69,7 +69,7 @@ function nextLineIsPassthroughFence(input: InputStream): boolean {
   let pluses = 0;
   while (input.peek(offset + 1 + pluses) === PLUS) pluses++;
   const after = input.peek(offset + 1 + pluses);
-  return pluses === 4 && (after === NEWLINE || after === -1);
+  return pluses >= 4 && (after === NEWLINE || after === -1);
 }
 
 /**

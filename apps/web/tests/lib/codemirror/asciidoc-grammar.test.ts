@@ -588,6 +588,11 @@ describe('AsciiDoc Lezer Grammar', () => {
       const tree = parseDocument('[stem]\n++++\nx^2 + y^2\n++++\n');
       expect(hasNode(tree, 'StemBlock')).toBe(true);
     });
+
+    test('recognises a [stem] block whose fence is longer than four pluses', () => {
+      const tree = parseDocument('[stem]\n+++++\nx^2 + y^2\n+++++\n');
+      expect(hasNode(tree, 'StemBlock')).toBe(true);
+    });
   });
 
   describe('Comment block', () => {
