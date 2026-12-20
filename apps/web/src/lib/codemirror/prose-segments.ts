@@ -1,5 +1,5 @@
 import type { Tree, SyntaxNode } from '@lezer/common';
-import { attributeEntryLineRanges, verbatimRanges } from '@asciidocollab/asciidoc-core';
+import { attributeEntryLineRanges, builtInCharacterAttribute, verbatimRanges } from '@asciidocollab/asciidoc-core';
 import { isRevisionLineText } from './asciidoc-block-token-helpers';
 
 /**
@@ -162,6 +162,7 @@ const KEEP = 0;
 const DROP = 1;
 const BOUNDARY = 2;
 const PLACEHOLDER_CLASS = 3;
+const SUBSTITUTE = 4;
 
 /** How each document character is treated, and where a new segment must begin. */
 interface Classification {
@@ -176,6 +177,8 @@ interface Classification {
   placeholderEnds: Map<number, number>;
   /** The start offsets of the placeholders that stand for a display formula. */
   blockPlaceholders: Set<number>;
+  /** The text a built-in character attribute renders as, with its end offset, keyed by its start. */
+  substitutions: Map<number, { end: number; text: string }>;
 }
 
 /** Classify every document character as KEEP (prose), DROP (removed markup), or BOUNDARY (skipped). */
@@ -184,10 +187,22 @@ function classify(tree: Tree | SyntaxNode, text: string): Classification {
   const segmentStarts = new Map<number, boolean>();
   const placeholderEnds = new Map<number, number>();
   const blockPlaceholders = new Set<number>();
+  const substitutions = new Map<number, { end: number; text: string }>();
   const startSegment = (offset: number, fragment: boolean): void => {
     segmentStarts.set(offset, (segmentStarts.get(offset) ?? false) || fragment);
   };
   tree.cursor().iterate((node) => {
+    if (node.name === 'AttributeReference') {
+      // A built-in character attribute reads as what it renders: `{nbsp}` a space, `{empty}` nothing,
+      // `{apos}` an apostrophe. Any other value is unknown here, so it stays a placeholder below.
+      const value = builtInCharacterAttribute(text.slice(node.from + 1, node.to - 1));
+      if (value !== undefined) {
+        const kind = /^\s+$/u.test(value) ? BOUNDARY : (/^[\u200B\u2060]?$/u.test(value) ? DROP : SUBSTITUTE);
+        for (let index = node.from; index < node.to; index++) cls[index] = kind;
+        if (kind === SUBSTITUTE) substitutions.set(node.from, { end: node.to, text: value });
+        return false;
+      }
+    }
     if (PLACEHOLDER_NODES.has(node.name)) {
       const label = visibleLabel(node.node, text);
       if (label !== null) {
@@ -334,7 +349,7 @@ function classify(tree: Tree | SyntaxNode, text: string): Classification {
     if (from >= headerEnd) break; // ranges are ascending — past the header, nothing else qualifies
     for (let index = from; index < Math.min(to, text.length); index++) cls[index] = BOUNDARY;
   }
-  return { cls, segmentStarts, placeholderEnds, blockPlaceholders };
+  return { cls, segmentStarts, placeholderEnds, blockPlaceholders, substitutions };
 }
 
 /**
@@ -477,7 +492,7 @@ function isSpace(char: string): boolean {
  * contiguous prose block (separated by a skipped block or a blank line) becomes its own segment.
  */
 export function extractProseSegments(tree: Tree | SyntaxNode, text: string): ProseSegment[] {
-  const { cls, segmentStarts, placeholderEnds, blockPlaceholders } = classify(tree, text);
+  const { cls, segmentStarts, placeholderEnds, blockPlaceholders, substitutions } = classify(tree, text);
 
   // Materialise the visible prose + a per-char document-offset map. DROP chars vanish (so a role-span
   // body rejoins the prose around it); a BOUNDARY run collapses to a single space (a word separator
@@ -525,6 +540,7 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
     forceBreak(index);
     const kind = cls[index];
     const placeholderEnd = kind === PLACEHOLDER_CLASS ? placeholderEnds.get(index) : undefined;
+    const substitution = kind === SUBSTITUTE ? substitutions.get(index) : undefined;
     if (placeholderEnd !== undefined) {
       // Letters glued to the construct (`{tool}ctl`, `pre``fix```) belong to the same word, so the
       // placeholder takes them in: kept beside it, they fused with the noun into a misspelling.
@@ -557,6 +573,14 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
       }
       trailingSpaceFollowsRemovedMarkup = false;
       index = to;
+    } else if (substitution !== undefined) {
+      const { end, text: value } = substitution;
+      for (let offset = 0; offset < value.length; offset++) {
+        chars.push(value[offset]);
+        map.push(offset === value.length - 1 ? end - 1 : Math.min(index + offset, end - 1));
+      }
+      trailingSpaceFollowsRemovedMarkup = false;
+      index = end;
     } else if (kind === KEEP) {
       const char = text[index];
       const isHorizontalSpace = char === ' ' || char === '\t';

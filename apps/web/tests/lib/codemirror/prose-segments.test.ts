@@ -508,6 +508,19 @@ describe('extractProseSegments', () => {
       expect(segment.placeholders).toEqual([{ start: 15, end: 19, block: true }]);
     });
 
+    // Asciidoctor's built-in character attributes render as the character, so they read as it.
+    test.each([
+      ['a non-breaking space', 'The rod weighs 5{nbsp}kg and Mr.{nbsp}Smith agrees.\n', 'The rod weighs 5 kg and Mr. Smith agrees.'],
+      ['an empty value', 'It is a C{empty}ase of {blank}taste.\n', 'It is a Case of taste.'],
+      ['an apostrophe', "Don{apos}t stop.\n", "Don't stop."],
+      ['a word value', 'Use {cpp} daily.\n', 'Use C++ daily.'],
+    ])('%s reads as the character it renders', (_label, text, expected) => {
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.text).toBe(expected);
+      expect(segment.placeholders).toBeUndefined();
+      expect(segment.map).toHaveLength(segment.text.length);
+    });
+
     test('an invisible index term leaves no placeholder', () => {
       expect(segmentTexts('The journal indexterm:[journal] keeps events.\n')).toEqual(['The journal keeps events.']);
     });
