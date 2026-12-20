@@ -189,11 +189,11 @@ put chapters/01-introduction.adoc
 commit ana "2026-11-11T09:12:00+00:00" "Introduction: getting help and reporting errors in the guide"
 
 put themes/tidewater-theme.yml
-put fonts/IBMPlexSans-Regular.ttf
-put fonts/IBMPlexSans-Bold.ttf
-put fonts/IBMPlexSans-Italic.ttf
-put fonts/IBMPlexSans-BoldItalic.ttf
-put fonts/OFL.txt
+put themes/IBMPlexSans-Regular.ttf
+put themes/IBMPlexSans-Bold.ttf
+put themes/IBMPlexSans-Italic.ttf
+put themes/IBMPlexSans-BoldItalic.ttf
+put themes/OFL.txt
 commit ana "2026-11-11T15:52:00+00:00" "PDF theme with the brand colours and IBM Plex Sans headings"
 
 put chapters/03-architecture.adoc

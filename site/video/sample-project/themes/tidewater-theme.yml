@@ -7,7 +7,7 @@
 #   coral      D9643A  warnings and the title-page rule
 #   ink        1F2A30  body text
 #
-# Headings use IBM Plex Sans, shipped in fonts/ under the SIL Open Font License (fonts/OFL.txt).
+# Headings use IBM Plex Sans, shipped beside this theme under the SIL Open Font License (OFL.txt).
 # Body text and code keep the default Noto Serif and M+ 1mn.
 extends: default
 
