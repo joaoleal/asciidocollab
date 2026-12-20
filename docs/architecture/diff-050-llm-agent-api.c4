@@ -125,30 +125,37 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
         summary 'Clients, grants, tokens, policy, sessions.'
         description 'Clients, grants, tokens, codes, policy, edit sessions, pending actions, staged assets, change markers, notifications.'
       }
-      usageCounters = port 'AgentUsageRepository' {
+      usageCounters = port 'Quota counters' {
+        technology 'AgentUsageRepository'
         summary 'Daily quota counters per grant.'
         description 'Daily counters of edits, suggestions and uploads per grant. consume(grant, day, kind, limit) checks and increments atomically by contract.'
       }
-      journalStore = port 'RevisionJournalStore' {
+      journalStore = port 'Journal and versions' {
+        technology 'RevisionJournalStore'
         summary 'Change history and version counter per document.'
         description 'Per document: the revisions since it was loaded and the version counter. append(document, revision, now) assigns the next time-based version atomically; since(version) answers the revisions or "too old".'
       }
-      claimStore = port 'RegionClaimStore' {
+      claimStore = port 'Region claims' {
+        technology 'RegionClaimStore'
         summary 'Region claims per document.'
         description 'Live region claims per document. tryClaim is an atomic overlap check and take by contract; refresh, release, liveFor.'
       }
-      activityStore = port 'AgentFileActivityStore' {
+      activityStore = port 'Agent activity' {
+        technology 'AgentFileActivityStore'
         summary 'When an agent last used a file.'
         description 'Last agent request per document and grant; drives how long the journal is kept and who is "active now".'
       }
-      liveDocument = port 'LiveDocumentGateway' {
+      liveDocument = port 'Live document' {
+        technology 'LiveDocumentGateway'
         summary 'Exclusive work and one change per document.'
         description 'exclusive(document, work): no other exclusive work on that document meanwhile. transact(document, work): one change, with opaque anchors.'
       }
-      presencePort = port 'AgentPresencePublisher' {
+      presencePort = port 'Agent presence' {
+        technology 'AgentPresencePublisher'
         description 'Shows an agent session among the participants of a document and project.'
       }
-      collabDocService = port 'CollaborativeDocumentService' {
+      collabDocService = port 'Live documents (API side)' {
+        technology 'CollaborativeDocumentService'
         description 'How API use cases reach the live side. Returns typed outcomes, including "outcome unknown".'
       }
       dpopPorts = port 'DPoP' {
@@ -188,23 +195,27 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       prismaAgentRepos = adapter 'Prisma agent repositories' {
         description 'Implements the agent repositories and DpopReplayCache in PostgreSQL.'
       }
-      memJournal = adapter 'InMemoryRevisionJournalStore' {
+      memJournal = adapter 'In-memory journal' {
+        technology 'InMemoryRevisionJournalStore'
         description 'Kept in collab memory; lost on restart. A database adapter replaces it by passing the same contract suite.'
       }
-      memClaims = adapter 'InMemoryRegionClaimStore' {
+      memClaims = adapter 'In-memory claims' {
+        technology 'InMemoryRegionClaimStore'
         description 'Kept in collab memory; lost on restart. A database adapter replaces it by passing the same contract suite.'
       }
-      memActivity = adapter 'InMemoryAgentFileActivityStore' {
+      memActivity = adapter 'In-memory activity' {
+        technology 'InMemoryAgentFileActivityStore'
         description 'Kept in collab memory. A database adapter replaces it by passing the same contract suite.'
       }
       systemClock = adapter 'SystemClock'
-      dpopVerifier = adapter 'JoseDpopProofVerifier' {
+      dpopVerifier = adapter 'DPoP verifier' {
         technology 'jose'
       }
       contentCheckers = adapter 'Magic bytes and SVG allowlist' {
         description 'MediaTypeSniffer and a strict-XML SvgValidator.'
       }
-      collabDocClient = adapter 'HttpCollaborativeDocumentService' {
+      collabDocClient = adapter 'HTTP live-document client' {
+        technology 'HttpCollaborativeDocumentService'
         description 'The HTTP client of the internal collab endpoints, with a deadline on every write.'
       }
 
