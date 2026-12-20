@@ -1,6 +1,6 @@
 import { ExternalTokenizer, type ContextTracker } from '@lezer/lr';
 import { createBlockTokenLogic } from '@/lib/codemirror/asciidoc-block-token-logic';
-import { createBlockContextLogic } from '@/lib/codemirror/asciidoc-block-context-logic';
+import { createBlockContextLogic, type BlockContext } from '@/lib/codemirror/asciidoc-block-context-logic';
 
 /**
  * Builds the AsciiDoc block-level ExternalTokenizer for the grammar test harness. It binds the
@@ -23,6 +23,6 @@ export function createTestBlockTokenizer(terms: Record<string, number>): Externa
  *
  * @param terms - The term table from buildParser (external token name → id).
  */
-export function createTestBlockContext(terms: Record<string, number>): ContextTracker<number> {
+export function createTestBlockContext(terms: Record<string, number>): ContextTracker<BlockContext> {
   return createBlockContextLogic(terms);
 }

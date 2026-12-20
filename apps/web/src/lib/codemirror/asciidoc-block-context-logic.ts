@@ -50,7 +50,10 @@ export interface TableFrame {
   readonly styles: readonly string[];
   /** Whether the first row is the header row. */
   readonly header: boolean;
-  /** The row the last cell went into; `-1` before the first cell. */
+  /**
+   * The row the last cell went into: `-1` before the first cell, `0` the first row, `1` any later one
+   * (only the first row is special, and an exact count would make every row a distinct context).
+   */
   readonly row: number;
   /** The column after the last cell. */
   readonly column: number;
@@ -72,39 +75,52 @@ interface TableAttributes {
   readonly separator: string | null;
 }
 
-/** Everything the context holds: the header state, the open blocks (innermost last), pending table attributes. */
-interface BlockState {
-  readonly header: number;
-  readonly frames: readonly Frame[];
-  readonly pending: TableAttributes | null;
-}
-
 /**
- * The block states, interned so the context stays a number. Contexts `0`–`3` are the header states
- * with no block open and nothing pending; every other id names a state past or inside them.
+ * The parse context: the header state, the open blocks (innermost last) and pending table attributes,
+ * with a hash computed once from all three.
  *
  * Example, sidebar, quote and open blocks hold ordinary blocks, and Asciidoctor closes one only at a
  * line that repeats its opening fence exactly: `======` inside a `====` block opens a nested example
  * block, it does not close the outer one. The tokenizer therefore needs the open fences.
+ *
+ * A context is an immutable value, never interned: lezer compares contexts only by their hash (to
+ * decide whether a cached node may be reused), so a global table of states would only grow for as long
+ * as the editor stays open.
  */
-const states: BlockState[] = [0, 1, 2, 3].map((header) => ({ header, frames: [], pending: null }));
-const stateIds = new Map<string, number>(states.map((state, id) => [JSON.stringify(state), id]));
-
-/** The context id for a state. */
-function intern(state: BlockState): number {
-  const key = JSON.stringify(state);
-  let id = stateIds.get(key);
-  if (id === undefined) {
-    id = states.length;
-    states.push(state);
-    stateIds.set(key, id);
-  }
-  return id;
+export interface BlockContext {
+  /** The document-header state: {@link HEADER_START} … {@link BODY}. */
+  readonly header: number;
+  /** The open blocks, innermost last. */
+  readonly frames: readonly Frame[];
+  /** The table attributes of the attribute lines above, until the block they describe. */
+  readonly pending: TableAttributes | null;
+  /** The context's hash; the four plain header states hash to their own number. */
+  readonly hash: number;
 }
 
-/** The state a context names; an unknown id reads as the body. */
-function stateOf(context: number): BlockState {
-  return states[context] ?? states[BODY];
+const HEADER_CONTEXTS: readonly BlockContext[] = [0, 1, 2, 3].map((header) => ({ header, frames: [], pending: null, hash: header }));
+
+/**
+ * The context of a document-header state with no block open and nothing pending.
+ *
+ * @param header - One of {@link HEADER_START}, {@link HEADER_AFTER_TITLE}, {@link HEADER_AFTER_AUTHOR}, {@link BODY}.
+ * @returns The shared context for that state.
+ */
+export function headerContext(header: number): BlockContext {
+  return HEADER_CONTEXTS[header] ?? HEADER_CONTEXTS[BODY];
+}
+
+/** A context from its parts, hashed once (FNV-1a over its serialised form, kept clear of `0`–`3`). */
+function contextOf(header: number, frames: readonly Frame[], pending: TableAttributes | null): BlockContext {
+  if (frames.length === 0 && pending === null) return headerContext(header);
+  const key = JSON.stringify([header, frames, pending]);
+  let hash = 0x81_1C_9D_C5;
+  for (let index = 0; index < key.length; index++) {
+    hash ^= key.codePointAt(index) ?? 0;
+    hash = Math.imul(hash, 0x01_00_01_93);
+  }
+  hash >>>= 0;
+  return { header, frames, pending, hash: hash < 4 ? hash + 4 : hash };
 }
 
 /**
@@ -113,8 +129,8 @@ function stateOf(context: number): BlockState {
  * @param context - The parse context.
  * @returns One of {@link HEADER_START}, {@link HEADER_AFTER_TITLE}, {@link HEADER_AFTER_AUTHOR}, {@link BODY}.
  */
-export function headerState(context: number): number {
-  return stateOf(context).header;
+export function headerState(context: BlockContext): number {
+  return context.header;
 }
 
 /**
@@ -124,8 +140,8 @@ export function headerState(context: number): number {
  * @returns The fence line (`====`, `****`, `--`…), or `null` when the innermost open block is a table
  *   or nothing is open.
  */
-export function openFence(context: number): string | null {
-  const innermost = stateOf(context).frames.at(-1);
+export function openFence(context: BlockContext): string | null {
+  const innermost = context.frames.at(-1);
   return typeof innermost === 'string' ? innermost : null;
 }
 
@@ -135,8 +151,8 @@ export function openFence(context: number): string | null {
  * @param context - The parse context.
  * @returns The open fence lines; empty when nothing is open.
  */
-export function openFences(context: number): readonly string[] {
-  return stateOf(context).frames.map((frame) => (typeof frame === 'string' ? frame : frame.fence));
+export function openFences(context: BlockContext): readonly string[] {
+  return context.frames.map((frame) => (typeof frame === 'string' ? frame : frame.fence));
 }
 
 /**
@@ -145,8 +161,8 @@ export function openFences(context: number): readonly string[] {
  * @param context - The parse context.
  * @returns The innermost open table, or `null` when no table is open.
  */
-export function openTable(context: number): { table: TableFrame; innermost: boolean } | null {
-  const { frames } = stateOf(context);
+export function openTable(context: BlockContext): { table: TableFrame; innermost: boolean } | null {
+  const { frames } = context;
   for (let index = frames.length - 1; index >= 0; index--) {
     const frame = frames[index];
     if (typeof frame !== 'string') return { table: frame, innermost: index === frames.length - 1 };
@@ -203,7 +219,7 @@ export function placeNextCell(table: TableFrame): TableFrame {
   for (let guard = 0; guard <= 3 * columns + 3; guard++) {
     if (row >= 0 && column < columns && !covered[column]) return { ...table, row, column, cells, covered, below };
     if (row >= 0 && column < columns) { column++; continue; }
-    row++;
+    row = Math.min(row + 1, 1);
     column = 0;
     cells = 0;
     covered = below.map((rows) => rows > 0);
@@ -370,7 +386,7 @@ function readFence(input: InputStream, canonical: string): string {
  * @param T - The term table (external token name → id).
  * @returns The tracker the grammar's `@context` declaration binds.
  */
-export function createBlockContextLogic(T: Record<string, number>): ContextTracker<number> {
+export function createBlockContextLogic(T: Record<string, number>): ContextTracker<BlockContext> {
   const {
     docTitleToken, attrEntryToken, commentLineToken, blankLineToken, blockAttrToken, blockAnchorToken,
     authorLineToken, revisionLineToken, blockTitleToken, blockColsToken,
@@ -429,7 +445,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
   }
 
   /** The pending table attributes after a token: set by an attribute line, kept by metadata, else dropped. */
-  function pendingAfter(state: BlockState, term: number, input: InputStream | null): TableAttributes | null {
+  function pendingAfter(state: BlockContext, term: number, input: InputStream | null): TableAttributes | null {
     if (input === null) return term === blockAttrToken || keepsPending.has(term) ? state.pending : null;
     if (term === blockAttrToken || term === blockColsToken) return readTableAttributes(readLine(input).text, state.pending);
     if (keepsPending.has(term)) return state.pending;
@@ -440,37 +456,37 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     return null;
   }
 
-  return new ContextTracker<number>({
-    start: HEADER_START,
+  return new ContextTracker<BlockContext>({
+    start: headerContext(HEADER_START),
     shift(context, term, _stack, input) {
-      const state = stateOf(context);
+      const state = context;
       const { frames } = state;
       const header = frames.length === 0 ? headerAfter(state.header, term) : state.header;
       const stream = input ?? null;
       const canonical = opensBlock.get(term);
       if (canonical !== undefined) {
-        return intern({ header: BODY, frames: [...frames, readFence(input, canonical)], pending: null });
+        return contextOf(BODY, [...frames, readFence(input, canonical)], null);
       }
       if (term === tableDelim) {
         const table = openTableFrame(input, readTableFence(input), state.pending);
-        return intern({ header: BODY, frames: [...frames, table], pending: null });
+        return contextOf(BODY, [...frames, table], null);
       }
       if (closesBlock.has(term)) {
-        return intern({ header: BODY, frames: frames.slice(0, -1), pending: null });
+        return contextOf(BODY, frames.slice(0, -1), null);
       }
       const innermost = frames.at(-1);
       if (cellMarks.has(term) && innermost !== undefined && typeof innermost !== 'string') {
         const spec = parseCellSpec(readCellSpecText(input, innermost.separator)) ?? { factor: 1, colspan: 1, rowspan: 1, style: null };
-        return intern({ header: BODY, frames: [...frames.slice(0, -1), placeCell(innermost, spec)], pending: null });
+        return contextOf(BODY, [...frames.slice(0, -1), placeCell(innermost, spec)], null);
       }
       const pending = pendingAfter(state, term, stream);
-      if (frames.length === 0 && pending === null) return header;
-      return intern({ header, frames, pending });
+      // Most tokens change nothing: keep the very same context rather than build and hash a new one.
+      if (header === state.header && pending === state.pending) return state;
+      return contextOf(header, frames, pending);
     },
-    // The context IS a small number (an interned state), so it is its own hash. Kept strict (the
-    // default) so a cached tree node from a different header position, block depth, table column or
-    // pending table attributes is never reused during an incremental reparse.
-    hash: (context) => context,
+    // Kept strict (the default) so a cached tree node from a different header position, block depth,
+    // table column or pending table attributes is never reused during an incremental reparse.
+    hash: (context) => context.hash,
   });
 }
 

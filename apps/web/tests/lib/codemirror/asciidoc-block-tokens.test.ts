@@ -8,7 +8,9 @@ import {
   isConstrainedOpenBoundary,
   scanInlineMark,
 } from '@/lib/codemirror/asciidoc-block-token-helpers';
-import { BODY, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, createBlockContextLogic } from '@/lib/codemirror/asciidoc-block-context-logic';
+import {
+  BODY, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, createBlockContextLogic, headerContext, type BlockContext,
+} from '@/lib/codemirror/asciidoc-block-context-logic';
 
 /**
  * Wiring test for `asciidoc-block-tokens.ts`. The jest transform loads the generated
@@ -106,10 +108,10 @@ interface MockResult {
  */
 function runLogic(
   documentContent: string,
-  options: { startPos?: number; canShift?: (term: number) => boolean; context?: number } = {},
+  options: { startPos?: number; canShift?: (term: number) => boolean; context?: BlockContext } = {},
 ): MockResult {
   const startPos = options.startPos ?? 0;
-  const context = options.context ?? BODY;
+  const context = options.context ?? headerContext(BODY);
   const canShift =
     options.canShift ??
     ((term) =>
@@ -152,7 +154,7 @@ function runLogic(
     canShift(term: number): boolean {
       return canShift(term);
     },
-    get context(): number {
+    get context(): BlockContext {
       return context;
     },
   } as unknown as Stack;
@@ -170,10 +172,10 @@ describe('createBlockTokenLogic block detection', () => {
   // ── Compound-block fences ────────────────────────────────────────────────────
   describe('a compound-block fence', () => {
     const tracker = createBlockContextLogic(TERMS) as unknown as {
-      shift: (context: number, term: number, stack: Stack, input: InputStream) => number;
+      shift: (context: BlockContext, term: number, stack: Stack, input: InputStream) => BlockContext;
     };
     /** The context with one block open under `fence`, opened by the `term` fence token. */
-    const openUnder = (term: string, fence: string): number => tracker.shift(BODY, TERMS[term], null as unknown as Stack, {
+    const openUnder = (term: string, fence: string): BlockContext => tracker.shift(headerContext(BODY), TERMS[term], null as unknown as Stack, {
       peek: (offset: number) => (offset < fence.length ? fence.codePointAt(offset) ?? -1 : 10),
     } as unknown as InputStream);
 
@@ -827,9 +829,9 @@ describe('createBlockTokenLogic block detection', () => {
   // `asciidoc-grammar.test.ts`.
   describe('author / revision lines', () => {
     /** The header position where an author line may be recognised. */
-    const underTitle = { context: HEADER_AFTER_TITLE };
+    const underTitle = { context: headerContext(HEADER_AFTER_TITLE) };
     /** The header position where a revision line may be recognised. */
-    const underAuthor = { context: HEADER_AFTER_AUTHOR };
+    const underAuthor = { context: headerContext(HEADER_AFTER_AUTHOR) };
 
     const expectAuthor = (line: string, expected: string | null) =>
       expect(runLogic(line, underTitle).token).toBe(expected);
