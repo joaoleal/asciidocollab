@@ -1,0 +1,286 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { AgentApiFamily, AgentConfig, AgentRateLimit } from '../config/schema-agent';
+
+declare module 'fastify' {
+  interface FastifyContextConfig {
+    /** The rate-limit family of an agent route; a route that declares none counts as a read. */
+    agentFamily?: AgentApiFamily;
+  }
+}
+
+/** The state of one bucket after a hit or a look. */
+export interface BucketState {
+  /** True when the hit fitted in the window. */
+  allowed: boolean;
+  /** Hits left in the current window. */
+  remaining: number;
+  /** Whole seconds until the window ends. */
+  resetSeconds: number;
+}
+
+interface Window {
+  startedAt: number;
+  count: number;
+  length: number;
+}
+
+/** Hits between two sweeps of ended windows, so idle keys do not accumulate. */
+const SWEEP_EVERY_HITS = 1000;
+
+/**
+ * Counts requests per key in fixed windows, in this process. Kept separate from `@fastify/rate-limit`,
+ * whose buckets are keyed by address, so agent traffic never spends a browser's allowance.
+ */
+export class FixedWindowLimiter {
+  private readonly windows = new Map<string, Window>();
+  private hitsSinceSweep = 0;
+
+  /**
+   * Counts one request against a key.
+   *
+   * @param key - Bucket key, such as `grant:read:<grant id>`.
+   * @param limit - Requests allowed per window and the window length.
+   * @param now - Current time in milliseconds.
+   * @returns Whether the request fits, with what is left and when the window ends.
+   */
+  hit(key: string, limit: AgentRateLimit, now: number): BucketState {
+    this.sweep(now);
+    const window = this.current(key, limit, now) ?? { startedAt: now, count: 0, length: limit.rateLimitWindow };
+    const allowed = window.count < limit.rateLimitMax;
+    if (allowed) window.count += 1;
+    this.windows.set(key, window);
+    return this.state(window, limit, now, allowed);
+  }
+
+  /**
+   * Reads a key's bucket without counting.
+   *
+   * @param key - Bucket key.
+   * @param limit - Requests allowed per window and the window length.
+   * @param now - Current time in milliseconds.
+   * @returns The bucket's state; `allowed` is false when the next hit would be refused.
+   */
+  peek(key: string, limit: AgentRateLimit, now: number): BucketState {
+    const window = this.current(key, limit, now);
+    if (window === null) return { allowed: true, remaining: limit.rateLimitMax, resetSeconds: Math.ceil(limit.rateLimitWindow / 1000) };
+    return this.state(window, limit, now, window.count < limit.rateLimitMax);
+  }
+
+  private current(key: string, limit: AgentRateLimit, now: number): Window | null {
+    const window = this.windows.get(key);
+    if (window === undefined || now >= window.startedAt + limit.rateLimitWindow) return null;
+    return window;
+  }
+
+  private state(window: Window, limit: AgentRateLimit, now: number, allowed: boolean): BucketState {
+    return {
+      allowed,
+      remaining: Math.max(0, limit.rateLimitMax - window.count),
+      resetSeconds: Math.max(1, Math.ceil((window.startedAt + limit.rateLimitWindow - now) / 1000)),
+    };
+  }
+
+  private sweep(now: number): void {
+    this.hitsSinceSweep += 1;
+    if (this.hitsSinceSweep < SWEEP_EVERY_HITS) return;
+    this.hitsSinceSweep = 0;
+    for (const [key, window] of this.windows) {
+      if (now >= window.startedAt + window.length) this.windows.delete(key);
+    }
+  }
+}
+
+/**
+ * Counts requests that failed authentication per address and refuses an address that has failed too
+ * often, before any credential of its next request is looked up. One instance serves both the agent
+ * interface and the token endpoint, so guessing on one does not reset the other.
+ */
+export class FailedAuthenticationLimiter {
+  private readonly limiter = new FixedWindowLimiter();
+
+  /**
+   * @param limit - Failures allowed per address per window.
+   * @param now - Clock in milliseconds; tests pass a controllable one.
+   */
+  constructor(
+    private readonly limit: AgentRateLimit,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /**
+   * Records one failed authentication from an address.
+   *
+   * @param address - The client address as Fastify resolved it.
+   */
+  recordFailure(address: string): void {
+    this.limiter.hit(address, this.limit, this.now());
+  }
+
+  /**
+   * Says whether an address must wait before authenticating again.
+   *
+   * @param address - The client address as Fastify resolved it.
+   * @returns Seconds to wait, or null when the address may try.
+   */
+  retryAfterSeconds(address: string): number | null {
+    const state = this.limiter.peek(address, this.limit, this.now());
+    return state.allowed ? null : state.resetSeconds;
+  }
+}
+
+/** Who an authenticated agent request acts for, as the agent authentication hook resolved it. */
+export interface AgentRequestIdentity {
+  /** The grant the credential was issued under. */
+  grantId: string;
+  /** The client the grant belongs to. */
+  clientId: string;
+}
+
+/** What the agent may still do today, announced in `Agent-Quota`. */
+export interface AgentAllowance {
+  /** Applied writes left today (UTC). */
+  editsLeft: number;
+  /** Open suggestions the agent may still add in the request's project, or null outside a project. */
+  openSuggestionsLeft: number | null;
+}
+
+/** The size limits announced in `Agent-Limits`. */
+export interface AgentSizeLimits {
+  /** Largest text a single read returns, in bytes. */
+  readMaxBytes: number;
+  /** Most changes one edit batch may carry. */
+  batchMaxChanges: number;
+  /** Largest edit batch body, in bytes. */
+  batchMaxBytes: number;
+  /** Largest upload, in bytes. */
+  uploadMaxBytes: number;
+}
+
+/** What the agent scope's limiter needs from configuration and from the authentication hook. */
+export interface AgentRateLimitOptions {
+  /** Per-family limits per grant. */
+  api: AgentConfig['api'];
+  /** Per-family limits shared by every grant of one client. */
+  apiPerClient: AgentConfig['apiPerClient'];
+  /** Failed-authentication counter shared with the token endpoint. */
+  failedAuthentication: FailedAuthenticationLimiter;
+  /**
+   * Reads the identity the authentication hook (an `onRequest` hook) attached.
+   *
+   * @param request - The agent request being counted.
+   * @returns The grant and client, or null when the request is not authenticated.
+   */
+  identify(request: FastifyRequest): AgentRequestIdentity | null;
+  /**
+   * Reads the size limits in force, which an administrator may change.
+   *
+   * @param request - The agent request being answered.
+   * @returns The limits announced in `Agent-Limits`.
+   */
+  limits(request: FastifyRequest): Promise<AgentSizeLimits>;
+  /**
+   * Reads today's allowance of the request's grant.
+   *
+   * @param request - The agent request being answered.
+   * @returns The allowance, or null when the request carries no grant.
+   */
+  quota(request: FastifyRequest): Promise<AgentAllowance | null>;
+  /** Clock in milliseconds; tests pass a controllable one. */
+  now?: () => number;
+}
+
+/** Builds the error the scope's error handler turns into a 429 with `Retry-After`. */
+function tooManyRequests(reply: FastifyReply, retryAfterSeconds: number): Error {
+  reply.header('retry-after', String(retryAfterSeconds));
+  return Object.assign(new Error('Rate limit exceeded'), { statusCode: 429 });
+}
+
+/**
+ * Refuses, before anything else in the scope runs, a request from an address that failed
+ * authentication too often. The token endpoint installs it too and reports its failures itself.
+ *
+ * @param scope - The encapsulated Fastify instance to guard.
+ * @param limiter - The failure counter shared across the agent interface and the token endpoint.
+ */
+export function installFailedAuthenticationGuard(scope: FastifyInstance, limiter: FailedAuthenticationLimiter): void {
+  scope.addHook('onRequest', async (request, reply) => {
+    const wait = limiter.retryAfterSeconds(request.ip);
+    if (wait !== null) throw tooManyRequests(reply, wait);
+  });
+}
+
+/** One bucket a request was counted in, with the limit that applied. */
+interface CountedBucket {
+  name: string;
+  limit: AgentRateLimit;
+  state: BucketState;
+}
+
+/** Formats the `RateLimit-Policy` and `RateLimit` header values (draft-ietf-httpapi-ratelimit-headers). */
+function rateLimitHeaders(buckets: CountedBucket[]): { policy: string; current: string } {
+  return {
+    policy: buckets
+      .map(({ name, limit }) => `"${name}";q=${limit.rateLimitMax};w=${Math.ceil(limit.rateLimitWindow / 1000)}`)
+      .join(', '),
+    current: buckets.map(({ name, state }) => `"${name}";r=${state.remaining};t=${state.resetSeconds}`).join(', '),
+  };
+}
+
+/**
+ * Installs the agent interface's limits on the encapsulated `/agent/v1` scope: the failed-authentication
+ * guard first, then per grant and per client a bucket for the route's family (counted before the body
+ * is read), the `RateLimit-Policy` and `RateLimit` headers, and on every response `Agent-Limits` and,
+ * for an authenticated agent, `Agent-Quota`. A refusal is a 429 with `Retry-After`. Requests that end
+ * in 401 count as failed authentication for their address.
+ *
+ * @param scope - The encapsulated Fastify instance registered under the agent prefix.
+ * @param options - Limits, the shared failure counter and the providers of identity, sizes and quota.
+ */
+export function installAgentRateLimit(scope: FastifyInstance, options: AgentRateLimitOptions): void {
+  const now = options.now ?? Date.now;
+  const limiter = new FixedWindowLimiter();
+  installFailedAuthenticationGuard(scope, options.failedAuthentication);
+
+  scope.addHook('preParsing', async (request, reply, payload) => {
+    const identity = options.identify(request);
+    if (identity === null) return payload;
+    const family = request.routeOptions.config.agentFamily ?? 'read';
+    const at = now();
+    const grantLimit = options.api[family];
+    const clientLimit = options.apiPerClient[family];
+    const grant: CountedBucket = {
+      name: `grant-${family}`,
+      limit: grantLimit,
+      state: limiter.hit(`grant:${family}:${identity.grantId}`, grantLimit, at),
+    };
+    const clientKey = `client:${family}:${identity.clientId}`;
+    const client: CountedBucket = {
+      name: `client-${family}`,
+      limit: clientLimit,
+      state: grant.state.allowed ? limiter.hit(clientKey, clientLimit, at) : limiter.peek(clientKey, clientLimit, at),
+    };
+    const headers = rateLimitHeaders([grant, client]);
+    reply.header('ratelimit-policy', headers.policy).header('ratelimit', headers.current);
+    const refused = [grant, client].find(({ state }) => !state.allowed);
+    if (refused !== undefined) throw tooManyRequests(reply, refused.state.resetSeconds);
+    return payload;
+  });
+
+  scope.addHook('onSend', async (request, reply, payload) => {
+    const sizes = await options.limits(request);
+    reply.header(
+      'agent-limits',
+      `read=${sizes.readMaxBytes}; batch=${sizes.batchMaxChanges},${sizes.batchMaxBytes}; upload=${sizes.uploadMaxBytes}`,
+    );
+    const allowance = await options.quota(request);
+    if (allowance !== null) {
+      const suggestions = allowance.openSuggestionsLeft === null ? '' : `; open-suggestions=${allowance.openSuggestionsLeft}`;
+      reply.header('agent-quota', `edits=${allowance.editsLeft}${suggestions}`);
+    }
+    return payload;
+  });
+
+  scope.addHook('onResponse', async (request, reply) => {
+    if (reply.statusCode === 401) options.failedAuthentication.recordFailure(request.ip);
+  });
+}

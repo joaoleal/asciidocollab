@@ -16,6 +16,7 @@ describe('agent config', () => {
     'ASCIIDOCOLLAB_AGENT_NONCE_SECRET',
     'ASCIIDOCOLLAB_AGENT_OAUTH_DEVICE_AUTHORIZATION_RATE_LIMIT_MAX',
     'ASCIIDOCOLLAB_AGENT_API_UPLOAD_RATE_LIMIT_WINDOW',
+    'ASCIIDOCOLLAB_AGENT_API_CLIENT_WRITE_RATE_LIMIT_MAX',
     'ASCIIDOCOLLAB_AGENT_BROWSER_POLICY_UPDATE_RATE_LIMIT_MAX',
     'ASCIIDOCOLLAB_AGENT_DEFAULT_EDITS_PER_DAY',
     'ASCIIDOCOLLAB_AGENT_DEFAULT_DELETION_THRESHOLD_PERCENT',
@@ -51,6 +52,7 @@ describe('agent config', () => {
     }
     expect(Object.keys(agent.oauth).toSorted()).toEqual([...AGENT_OAUTH_ENDPOINTS].toSorted());
     expect(Object.keys(agent.api).toSorted()).toEqual([...AGENT_API_FAMILIES].toSorted());
+    expect(Object.keys(agent.apiPerClient).toSorted()).toEqual([...AGENT_API_FAMILIES].toSorted());
     expect(Object.keys(agent.browser).toSorted()).toEqual([...AGENT_BROWSER_ROUTES].toSorted());
   });
 
@@ -87,6 +89,7 @@ describe('agent config', () => {
     process.env.ASCIIDOCOLLAB_AGENT_BROWSER_POLICY_UPDATE_RATE_LIMIT_MAX = '9';
     process.env.ASCIIDOCOLLAB_AGENT_DEFAULT_EDITS_PER_DAY = '50';
     process.env.ASCIIDOCOLLAB_AGENT_FAILED_AUTHENTICATION_RATE_LIMIT_MAX = '3';
+    process.env.ASCIIDOCOLLAB_AGENT_API_CLIENT_WRITE_RATE_LIMIT_MAX = '11';
 
     const agent = createConfig().get('agent');
 
@@ -95,6 +98,14 @@ describe('agent config', () => {
     expect(agent.browser.policyUpdate.rateLimitMax).toBe(9);
     expect(agent.defaults.editsPerDay).toBe(50);
     expect(agent.failedAuthentication.rateLimitMax).toBe(3);
+    expect(agent.apiPerClient.write.rateLimitMax).toBe(11);
+  });
+
+  it('allows every client at least what one of its grants may do', () => {
+    const agent = createConfig().get('agent');
+    for (const family of AGENT_API_FAMILIES) {
+      expect(agent.apiPerClient[family].rateLimitMax).toBeGreaterThanOrEqual(agent.api[family].rateLimitMax);
+    }
   });
 
   it('refuses a deletion threshold outside 1–100 percent', () => {

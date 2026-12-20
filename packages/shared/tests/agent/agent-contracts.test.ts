@@ -86,7 +86,8 @@ describe('project agent policy', () => {
 
   it('bounds the deletion threshold percentage', () => {
     expect(updateProjectAgentPolicySchema.safeParse({ deletionThresholdPercent: 101 }).success).toBe(false);
-    expect(updateProjectAgentPolicySchema.safeParse({ deletionThresholdPercent: 0 }).success).toBe(true);
+    expect(updateProjectAgentPolicySchema.safeParse({ deletionThresholdPercent: 0 }).success).toBe(false);
+    expect(updateProjectAgentPolicySchema.safeParse({ deletionThresholdPercent: 1 }).success).toBe(true);
   });
 });
 

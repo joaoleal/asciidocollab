@@ -110,6 +110,8 @@ export interface AgentConfig {
   oauth: Record<AgentOAuthEndpoint, AgentRateLimit>;
   /** Per-family limits of `/agent/v1`, keyed by grant. */
   api: Record<AgentApiFamily, AgentRateLimit>;
+  /** Per-family limits of `/agent/v1` shared by every grant of one client, so a widely installed agent cannot flood the instance. */
+  apiPerClient: Record<AgentApiFamily, AgentRateLimit>;
   /** Per-route limits of the browser routes the agent feature adds. */
   browser: Record<AgentBrowserRoute, AgentRateLimit>;
   /** Per-address limit on agent and token requests that fail authentication, applied before any token lookup. */
@@ -188,6 +190,15 @@ const API_DEFAULTS: Record<AgentApiFamily, AgentRateLimit> = {
   events: { rateLimitMax: 30, rateLimitWindow: MINUTE_MS },
 };
 
+/** Every grant of one client together: ten times what a single grant may do. */
+const API_PER_CLIENT_DEFAULTS: Record<AgentApiFamily, AgentRateLimit> = {
+  read: { rateLimitMax: 6000, rateLimitWindow: MINUTE_MS },
+  search: { rateLimitMax: 600, rateLimitWindow: MINUTE_MS },
+  write: { rateLimitMax: 1200, rateLimitWindow: MINUTE_MS },
+  upload: { rateLimitMax: 300, rateLimitWindow: MINUTE_MS },
+  events: { rateLimitMax: 300, rateLimitWindow: MINUTE_MS },
+};
+
 const BROWSER_DEFAULT: AgentRateLimit = { rateLimitMax: 60, rateLimitWindow: MINUTE_MS };
 const BROWSER_OVERRIDES = {
   grantRevokeAll: { rateLimitMax: 10, rateLimitWindow: MINUTE_MS },
@@ -226,6 +237,13 @@ export const agentSchema: convict.Schema<AgentConfig> = {
     write: rateLimitSchema('API', 'write', API_DEFAULTS.write),
     upload: rateLimitSchema('API', 'upload', API_DEFAULTS.upload),
     events: rateLimitSchema('API', 'events', API_DEFAULTS.events),
+  },
+  apiPerClient: {
+    read: rateLimitSchema('API_CLIENT', 'read', API_PER_CLIENT_DEFAULTS.read),
+    search: rateLimitSchema('API_CLIENT', 'search', API_PER_CLIENT_DEFAULTS.search),
+    write: rateLimitSchema('API_CLIENT', 'write', API_PER_CLIENT_DEFAULTS.write),
+    upload: rateLimitSchema('API_CLIENT', 'upload', API_PER_CLIENT_DEFAULTS.upload),
+    events: rateLimitSchema('API_CLIENT', 'events', API_PER_CLIENT_DEFAULTS.events),
   },
   browser: {
     policyUpdate: rateLimitSchema('BROWSER', 'policyUpdate', BROWSER_DEFAULT),

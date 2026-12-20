@@ -42,7 +42,7 @@ export const updateProjectAgentPolicySchema = z
     allowGitCommits: z.boolean().optional(),
     allowPushRequests: z.boolean().optional(),
     deleteMove: z.enum(PROJECT_AGENT_DELETE_MOVE_CHOICES).optional(),
-    deletionThresholdPercent: z.number().int().min(0).max(100).optional(),
+    deletionThresholdPercent: z.number().int().min(1).max(100).optional(),
     deletionThresholdChars: z.number().int().min(0).optional(),
     allowedClientIds: z.array(z.string().min(1).max(128)).max(100).nullable().optional(),
   })
