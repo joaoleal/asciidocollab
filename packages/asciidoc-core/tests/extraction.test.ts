@@ -1247,6 +1247,11 @@ describe('extractReferences over verbatim and empty targets', () => {
     expect(targets).toEqual(['product', 'daemon']);
   });
 
+  test('a plus pair whose closing plus follows a space is not a passthrough', () => {
+    const targets = extractReferences('f1', 'Sum +{a} + b.\n').map((r) => r.target);
+    expect(targets).toEqual(['a']);
+  });
+
   test('a pass macro with substitutions still substitutes attributes', () => {
     const targets = extractReferences('f1', 'Write pass:a[{date}] here.\n').map((r) => r.target);
     expect(targets).toEqual(['date']);

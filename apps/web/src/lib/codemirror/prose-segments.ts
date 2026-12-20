@@ -72,8 +72,8 @@ const DESCRIPTION_TERM_NODE = 'DescTerm';
 
 /**
  * Nodes each of which is a unit of prose of its own: a list item, a description entry. Joined into one
- * segment, a list of fragments (`. checks the token;` / `. parses the body;`) reads to the grammar
- * checker as one sentence dozens of words long.
+ * segment, an ordered list of fragments, each item ending in a semicolon, reads to the grammar checker
+ * as one sentence dozens of words long.
  */
 const OWN_SEGMENT_NODES = new Set([
   'UnorderedListItem', 'OrderedListItem', 'CheckDoneItem', 'CheckTodoItem', 'DescriptionList',

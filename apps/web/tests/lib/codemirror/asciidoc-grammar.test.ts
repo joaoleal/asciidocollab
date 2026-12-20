@@ -371,7 +371,7 @@ describe('AsciiDoc Lezer Grammar', () => {
     ];
     const constructs: Array<[string, string]> = [
       ['CrossReference', '<<haldane2019>>'],
-      ['InlineStem', 'stem:[W \\cdot T]'],
+      ['InlineStem', String.raw`stem:[W \cdot T]`],
       ['Monospace', '`journal.retention_days`'],
       ['Bold', '*strong*'],
       ['Italic', '_emphasis_'],

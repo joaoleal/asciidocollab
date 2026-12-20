@@ -70,5 +70,12 @@ export function verbatimRanges(content: string): TextSpan[] {
  * @returns The literal spans, ascending and non-overlapping.
  */
 export function literalInlineRanges(content: string): TextSpan[] {
-  return [...content.matchAll(LITERAL_INLINE_RE)].map(rangeOf);
+  return [...content.matchAll(LITERAL_INLINE_RE)]
+    .filter((match) => !isConstrainedPlus(match[0]) || !/\s/.test(match[0].at(-2) ?? ''))
+    .map(rangeOf);
+}
+
+/** Whether a literal span is the single-plus constrained passthrough (`+…+`, not `++…++`). */
+function isConstrainedPlus(span: string): boolean {
+  return span.startsWith('+') && !span.startsWith('++');
 }

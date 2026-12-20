@@ -458,7 +458,7 @@ describe('extractProseSegments', () => {
       expect(segment.text).toBe('Clearing the backlog takes Code\nseconds.\nNothing is lost.');
       const at = segment.text.indexOf('Code');
       const { from, to } = spanToDocumentRange(segment, at, at + 4);
-      expect(text.slice(from, to)).toContain('\\frac{Q}{C}');
+      expect(text.slice(from, to)).toContain(String.raw`\frac{Q}{C}`);
     });
 
     test('stands apart when the text after it starts a new sentence', () => {
