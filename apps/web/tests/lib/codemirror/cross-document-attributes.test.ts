@@ -32,6 +32,16 @@ describe('computeKnownAttributeMarks', () => {
     expect(source.slice(marks[0].from, marks[0].to)).toBe('{productName}');
   });
 
+  // The extraction engine is the authority on what is a reference: a formula, a passthrough and an
+  // escaped `\{name}` render the braces literally.
+  test.each([
+    ['an inline formula', 'The mean stem:[\\bar{t}] holds.\n'],
+    ['a literal monospace passthrough', 'Write `+{t}+` here.\n'],
+    ['an escaped reference', 'Write \\{t} here.\n'],
+  ])('does not mark a brace group in %s', (_label, source) => {
+    expect(computeKnownAttributeMarks(source, new Set(['t']))).toEqual([]);
+  });
+
   test('does not mark a {name} reference that is absent from the resolved scope (unknown)', () => {
     const source = 'See {mystery} here.\n';
     expect(computeKnownAttributeMarks(source, new Set(['productname']))).toHaveLength(0);
