@@ -10,7 +10,7 @@
 
 export const NEWLINE = 10, SPACE = 32, TAB = 9, EQUALS = 61, DASH = 45, STAR = 42, UNDERSCORE = 95;
 export const PLUS = 43, SLASH = 47, COLON = 58, PIPE = 124, DOT = 46, LBRACK = 91, RBRACK = 93, SEMICOLON = 59, COMMA = 44;
-export const APOSTROPHE = 39, LANGLE = 60, BACKSLASH = 92, BACKTICK = 96, BANG = 33;
+export const APOSTROPHE = 39, LANGLE = 60, BACKSLASH = 92, BACKTICK = 96, BANG = 33, HASH = 35, TILDE = 126, CARET = 94;
 
 /**
  * A look-ahead view over the input being tokenized, exposing the char code `offset`
@@ -650,6 +650,23 @@ export function scanInlineMark(input: PeekInput, mark: number, before: number, s
       (isSpaceOrEdge(afterClose) || isConstrainedCloseBoundary(afterClose));
   }, endsCell);
   return closer === null ? null : { length: closer + 1, unconstrained: false };
+}
+
+/**
+ * Scan a subscript `~text~` or superscript `^text^` at the cursor: Asciidoctor's `\S+?` between the
+ * marks, so the run may sit inside a word (`H~2~O`) but holds no space and stays on its line.
+ *
+ * @param input - The look-ahead view (cursor on the opening mark).
+ * @param mark - The mark's char code.
+ * @param stop - A table's cell separator, when the cursor sits in a table cell.
+ * @returns The span's length, marks included, or `null` when no closing mark follows.
+ */
+export function scanScriptMark(input: PeekInput, mark: number, stop?: number): number | null {
+  for (let offset = 1; ; offset++) {
+    const code = input.peek(offset);
+    if (code === mark) return offset > 1 ? offset + 1 : null;
+    if (code === -1 || code === NEWLINE || code === SPACE || code === TAB || (code === stop && input.peek(offset - 1) !== BACKSLASH)) return null;
+  }
 }
 
 /**

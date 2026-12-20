@@ -3,7 +3,7 @@ import type { InputStream, Stack } from '@lezer/lr';
 import {
   NEWLINE, SPACE, TAB, EQUALS, DASH, STAR, UNDERSCORE, BACKTICK,
   PLUS, SLASH, COLON, PIPE, DOT, LBRACK, RBRACK, SEMICOLON, COMMA,
-  APOSTROPHE, LANGLE, BANG, BACKSLASH,
+  APOSTROPHE, LANGLE, BANG, BACKSLASH, HASH, TILDE, CARET,
   isBreakLine,
   endsLine,
   isBlockAttributeLine,
@@ -22,6 +22,7 @@ import {
   isAlphaNumberOrDash,
   scanInlineMark,
   opensCrossReference,
+  scanScriptMark,
   SpanScanMemo,
 } from './asciidoc-block-token-helpers';
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
@@ -350,7 +351,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     thematicBreakToken, pageBreakToken, hardBreakToken,
     continuationLineToken, paragraphLineToken,
     authorLineToken, revisionLineToken,
-    boldMarkToken, italicMarkToken, monoMarkToken, xrefOpen,
+    boldMarkToken, italicMarkToken, monoMarkToken, highlightMarkToken, subscriptMarkToken, superscriptMarkToken, xrefOpen,
     blockColsToken,
     blankLineToken, endOfInputToken,
   } = T;
@@ -362,6 +363,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
   const compoundCloser = new Map<string, number>([
     ['=', exampleEndDelim], ['*', sidebarEndDelim], ['_', quoteEndDelim], ['-', openEndDelim], ['|', tableEndDelim],
   ]);
+  const emphasisTokens = new Map([[STAR, boldMarkToken], [UNDERSCORE, italicMarkToken], [BACKTICK, monoMarkToken], [HASH, highlightMarkToken]]);
   const verbatimClosers = [listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim];
   const cellMarks = new Map<string, number>([
     ['l', literalCellMark], ['m', monoCellMark], ['s', strongCellMark], ['e', emphasisCellMark],
@@ -815,9 +817,10 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // emphasis read as the line's first inline. Taken here instead, the parser could shift the span
     // only by closing the block and opening a new paragraph, which then absorbed every following line
     // (a list item's `_Title_.` line swallowed the rest of the list).
-    if ((input.next === STAR || input.next === UNDERSCORE || input.next === BACKTICK) &&
-        !(isLineStart(input) && (stack.canShift(paragraphLineToken) || stack.canShift(continuationLineToken)))) {
-      const token = input.next === STAR ? boldMarkToken : (input.next === UNDERSCORE ? italicMarkToken : monoMarkToken);
+    const emphasis = emphasisTokens.get(input.next);
+    const startsOwnLine = isLineStart(input) && (stack.canShift(paragraphLineToken) || stack.canShift(continuationLineToken));
+    if (emphasis !== undefined && !startsOwnLine) {
+      const token = emphasis;
       if (stack.canShift(token)) {
         const span = scanInlineMark(input, input.next, input.peek(-1), cellStop, scanMemo(input));
         if (span !== null) {
@@ -828,10 +831,20 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       }
     }
 
+    // A sub- or superscript: a spaceless run between two of its marks.
+    const script = input.next === TILDE ? subscriptMarkToken : (input.next === CARET ? superscriptMarkToken : undefined);
+    if (script !== undefined && !startsOwnLine && stack.canShift(script)) {
+      const length = scanScriptMark(input, input.next, cellStop);
+      if (length !== null) {
+        input.advance(length);
+        input.acceptToken(script);
+        return;
+      }
+    }
+
     // A cross-reference, once its `>>` is known to follow in the same paragraph.
     if (input.next === LANGLE && stack.canShift(xrefOpen) &&
-        !(isLineStart(input) && (stack.canShift(paragraphLineToken) || stack.canShift(continuationLineToken))) &&
-        opensCrossReference(input, cellStop, scanMemo(input))) {
+        !startsOwnLine && opensCrossReference(input, cellStop, scanMemo(input))) {
       input.advance(3);
       input.acceptToken(xrefOpen);
       return;

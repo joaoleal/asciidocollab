@@ -280,17 +280,12 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       // `*bold*`, `__italic__`, `H~2~O`, `mc^2^`, `#marked#`: the marks go, so the text inside joins
       // the words around it (`**str**ong` → `strong`).
       const mark = INLINE_FORMAT_MARKS[node.name];
-      if (node.name === 'Bold' || node.name === 'Italic') {
-        // One token, constrained or unconstrained: a constrained span never opens with a doubled mark.
-        const width = text[node.from + 1] === mark ? 2 : 1;
-        for (let index = node.from; index < node.from + width; index++) cls[index] = DROP;
-        for (let index = node.to - width; index < node.to; index++) cls[index] = DROP;
-      } else {
-        // `##x##` has no rule of its own and error-recovers into one-mark pieces, so each end is dropped
-        // only where it really is the mark.
-        if (text[node.from] === mark) cls[node.from] = DROP;
-        if (node.to - 1 > node.from && text[node.to - 1] === mark) cls[node.to - 1] = DROP;
-      }
+      // One token each. Bold, italic and highlight are constrained or unconstrained, and a constrained
+      // span never opens with a doubled mark; a sub- or superscript has single marks.
+      const doubles = node.name !== 'Subscript' && node.name !== 'Superscript';
+      const width = doubles && text[node.from + 1] === mark ? 2 : 1;
+      for (let index = node.from; index < node.from + width; index++) cls[index] = DROP;
+      for (let index = node.to - width; index < node.to; index++) cls[index] = DROP;
       return; // keep descending: a construct inside is classified below
     }
     if (HEADING_NODES.has(node.name)) {

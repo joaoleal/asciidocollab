@@ -276,3 +276,28 @@ describe('inline — a cross-reference needs its closing >> in the same paragrap
     expect(hasToken('a <<b c\n\nd>> e\n', 'CrossReference')).toBe(false);
   });
 });
+
+describe('inline — highlight, subscript and superscript need their closing mark', () => {
+  test('a highlight follows the bold rules, a closer on a later line included', () => {
+    expect(textsOf('a #mark# and a##b##c\n', 'Highlight')).toEqual(['#mark#', '##b##']);
+    expect(textsOf('a #b\nc# d\n', 'Highlight')).toEqual(['#b\nc#']);
+  });
+
+  test.each(['Issue #42 is open.\n', 'C# or F# code\n'])('%j has no highlight', (source) => {
+    expect(hasToken(source, 'Highlight')).toBe(false);
+    expect(hasToken(source, '⚠')).toBe(false);
+  });
+
+  test('sub- and superscripts take no spaces, and may sit inside a word', () => {
+    const source = 'H~2~O and x^2^ but ~5 min~ and a^b c^ and 2^10 for\n';
+    expect(textsOf(source, 'Subscript')).toEqual(['~2~']);
+    expect(textsOf(source, 'Superscript')).toEqual(['^2^']);
+    expect(hasToken(source, '⚠')).toBe(false);
+  });
+
+  test('a lone ~ or ^ leaves the rest of the line plain text', () => {
+    expect(hasToken('takes ~5 minutes\n', 'Subscript')).toBe(false);
+    expect(hasToken('2^10 for sixteen\n', 'Superscript')).toBe(false);
+    expect(hasToken('takes ~5 minutes\n', '⚠')).toBe(false);
+  });
+});

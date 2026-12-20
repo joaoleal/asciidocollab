@@ -39,7 +39,7 @@
   hardBreakToken,
   continuationLineToken,
   paragraphLineToken,
-  boldMarkToken, italicMarkToken, monoMarkToken,
+  boldMarkToken, italicMarkToken, monoMarkToken, highlightMarkToken, subscriptMarkToken, superscriptMarkToken,
   xrefOpen,
   blockColsToken,
   authorLineToken, revisionLineToken,
@@ -305,9 +305,11 @@ inline {
 Bold       { boldMarkToken }
 Italic     { italicMarkToken }
 Monospace  { monoMarkToken }
-Highlight  { hashMark         innerContent hashMark }
-Subscript  { tildeMark        innerContent tildeMark }
-Superscript { caretMark       innerContent caretMark }
+// Highlight follows the bold rules; a sub- or superscript is a run with no space between its marks,
+// anywhere in a word (`H~2~O`, `x^2^`). An unpaired mark (`Issue #42`, `~5 min`) is plain text.
+Highlight  { highlightMarkToken }
+Subscript  { subscriptMarkToken }
+Superscript { superscriptMarkToken }
 
 // Role-based inline span `[.role]#text#` (constrained) or `[.role]##text##` (unconstrained) (US14,
 // FR-021b). One self-contained token so the leading `[` never leaks to `punctFallback`. EVERY role
@@ -315,7 +317,6 @@ Superscript { caretMark       innerContent caretMark }
 // DISTINCT emphasis for KNOWN roles via a decoration (asciidoc-highlight-tags maps the generic tag).
 RoleSpan   { roleSpanMark }
 
-innerContent { (inlineWord | spaceTok | punctFallback | ltFallback | quoteFallback | markFallback | sentencePunct | Escape)+ }
 
 // Inline attribute assignment `{set:name:value}` / `{set:name!}` (FR-040/FR-042). Highlighted as an
 // attribute construct (same tag as a `{name}` reference). Distinct token so it wins over a `{`-started
@@ -377,10 +378,7 @@ HardBreak     { hardBreakToken }
   // constrained/unconstrained span (FR-044). Kept as plain text so prose with an unpaired/in-word
   // mark (`a*b`, `f(x)_i`, `` a`b ``) still tokenizes without a parser error. The external span token
   // wins whenever a valid span exists (external tokens run before `@tokens`).
-  markFallback     { $[*_`] }
-  hashMark         { "#" }
-  tildeMark        { "~" }
-  caretMark        { "^" }
+  markFallback     { $[*_`#~^] }
 
   // Role-based inline span `[.role]#text#` / `[.role]##text##` (FR-021b). The role attribute list is
   // one or more `.name` segments (`[.role1.role2]`); the body is `#…#` (constrained) or `##…##`

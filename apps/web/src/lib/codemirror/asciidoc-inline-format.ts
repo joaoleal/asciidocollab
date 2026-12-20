@@ -29,7 +29,7 @@ const FORMATS: Readonly<Record<InlineFormat, FormatSpec>> = {
   bold: { mark: '*', placeholder: 'bold', doubledNode: true },
   italic: { mark: '_', placeholder: 'italic', doubledNode: true },
   monospace: { mark: '`', placeholder: 'code', doubledNode: true },
-  highlight: { mark: '#', placeholder: 'highlight', doubledNode: false },
+  highlight: { mark: '#', placeholder: 'highlight', doubledNode: true },
   subscript: { mark: '~', placeholder: 'sub', doubledNode: false },
   superscript: { mark: '^', placeholder: 'sup', doubledNode: false },
 };
