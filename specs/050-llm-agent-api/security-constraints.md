@@ -8,7 +8,7 @@ the specification itself live in `spec.md` and are not repeated here.
 
 | Finding | Constraint |
 |---|---|
-| SEC-007 | Every OAuth endpoint (authorization, token, device authorization, device-code entry, registration, revocation, introspection) has its own configurable `rateLimitMax`/`rateLimitWindow` pair in `apps/api/src/config/schema.ts`, bound to environment variables, with the limit and its `429` response in the route contract. The agent interface is limited per grant and per client, and live streams are capped per grant. |
+| SEC-007 | Every OAuth endpoint (authorization, token, device authorization, device-code entry, registration, revocation, introspection) has its own configurable `rateLimitMax`/`rateLimitWindow` pair in the `apps/api/src/config/schema-agent.ts` fragment (composed into `schema.ts` like the other fragments), bound to environment variables, with the limit and its `429` response in the route contract. The agent interface is limited per grant and per client, and live streams are capped per grant. |
 | SEC-008 | Withdrawn: agent writes carry no request keys and the server stores no replies (FR-055, research D8), so no record can be replayed across grants. |
 | SEC-011 | Exact redirect URI matching; authorization-response issuer identification (RFC 9207); PKCE (S256) for every client, confidential ones included; DPoP proof replay protection with server-issued nonces; the consent approval is a browser route under the existing origin check (`apps/api/src/plugins/origin-check.ts`). |
 | SEC-012 | The edge CSP (`docker/Caddyfile`) stays unchanged app-wide. After "Allow", the consent page navigates to the client's redirect from script; only if that is impossible may `form-action` be relaxed, and then on the consent route alone. |

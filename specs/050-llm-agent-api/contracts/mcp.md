@@ -8,8 +8,9 @@
   `/.well-known/oauth-protected-resource/mcp`, whose metadata points to the API's authorization server. Tokens carry
   audience `MCP` and are DPoP-bound (FR-007).
 - On session start the server exchanges the MCP token for an `AGENT_API` token (RFC 8693) and calls `/agent/v1` with
-  its own DPoP key. Only `apps/mcp` may exchange (internal mTLS); the exchanged token lives at most 5 minutes, has no
-  refresh token, is held only in memory for the session, and dies with the MCP token ([oauth.md](./oauth.md)). It has no database access and imports no domain use case: everything goes through the agent API,
+  its own DPoP key. It forwards the agent's DPoP proof from the MCP request as `subject_dpop`; the exchanged token has
+  the same rights, lives at most 5 minutes, has no refresh token, is held only in memory for the session, and dies with
+  the MCP token ([oauth.md](./oauth.md)). It has no database access and imports no domain use case: everything goes through the agent API,
   so outcomes and audit records are identical (US7 scenario 2).
 - Each tool result starts with the `changes` notice when the agent API returned one (US7 scenario 3).
 - Errors: the agent API's Problem Details become tool errors with `isError: true`, keeping `refusal.reason`.

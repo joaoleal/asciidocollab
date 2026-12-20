@@ -105,7 +105,7 @@ SEC-014.
     in memory for the MCP session, and is revoked when the subject token is.
   - Audit records carry `via: mcp`.
   - Correct `contracts/oauth.md` to match.
-- **Status**: Decided: fix as proposed (restricted exchange). Applied to research D16, `contracts/oauth.md`, `contracts/mcp.md`.
+- **Status**: Decided, then simplified after the architecture review: the exchange stays open to any caller because the result can never be broader than the subject token; it requires the agent's forwarded DPoP proof, is bound to the caller's key, lasts at most 5 minutes, has no refresh, is memory-only in `apps/mcp`, and dies with the subject token (research D16, `contracts/oauth.md`, `contracts/mcp.md`).
 
 #### PSEC-002 — "Streams close at once" holds only on the replica that processed the revocation (Medium)
 
@@ -162,7 +162,7 @@ SEC-014.
     `#fragment`.
   - Also serve the inline image route with `Content-Security-Policy: sandbox; default-src 'none'; style-src
     'unsafe-inline'` and `nosniff`, so a missed vector is inert.
-- **Status**: Decided: allowlist rebuild on upload, sandbox CSP and `nosniff` when served, preview through `<img>`, one-off rebuild of existing SVGs. Applied to FR-099, research D15, plan, `contracts/agent-api.md`.
+- **Status**: Decided: an uploaded SVG is checked against an allowlist and refused if it fails, never modified; every SVG, including ones from git, is served with CSP `sandbox` and `nosniff`; the preview shows SVGs through `<img>` (FR-099, research D15).
 
 #### PSEC-006 — A move's destination is not required to be inside the grant's paths (Medium)
 

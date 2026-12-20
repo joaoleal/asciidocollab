@@ -9,7 +9,8 @@ others named below) gets an in-memory fake in `packages/domain/tests/ports/<area
 
 Secrets: every token, code and refresh value is stored as `sha256` only. No table stores a usable credential.
 
-Closed value sets that also cross the wire (suggestion operations and outcomes, agent activity, pending action kinds
+Closed value sets that also cross the wire (review item kinds, statuses and anchor states, suggestion operations and
+outcomes, agent activity, pending action kinds
 and states, scopes, policy modes, notification kinds) are defined once in `packages/primitives`; the domain and
 `packages/shared` both import them, so there is no mirrored copy to keep in step.
 
@@ -137,6 +138,7 @@ members with agents (FR-028a). Clone copies the row (FR-026). A missing row read
 | grantId | UUID? | originating grant; null for a human suggestion |
 | answersThreadId | UUID? | the comment or task the suggestion answers (FR-096) |
 | requestedById | UUID? | the member who asked (FR-094) |
+| assigneeGrantId | UUID? | agent assignee of a task (see AgentRequest) |
 
 Entity invariants (extended): a suggestion is a root item; it has no status, assignee or due date; `REPLACE`, `INSERT`
 and `DELETE` have a located anchor whose quote `exact` is the replaced text (`INSERT` has an empty exact and a
@@ -145,7 +147,7 @@ zero-width anchor); `CREATE_FILE` and `ADD_BINARY` have no anchor and a target p
 ```text
 OPEN ─accept→ ACCEPTING ─applied→ deleted
   │               ├─mismatch→ OUTDATED ─replace→ deleted (new suggestion OPEN)
-  │               └─collab call failed→ OPEN
+  │               └─collab call failed or timed out / left after a crash→ OUTDATED
   ├─reject→ deleted
   ├─withdraw (agent)→ deleted
   └─30 days untouched / file deleted→ OUTDATED
@@ -201,7 +203,8 @@ when its suggestion or action closes or after 24 h.
 
 ### Asset (existing)
 
-Gains `sha256 String?`, filled on upload and, for older files, computed and saved on first read (research D15).
+Gains `sha256 String?`, filled on upload; cleared by every other writer of the bytes (git reconciler, import, clone,
+file create) and computed and saved on the next read when empty (research D15).
 
 ---
 
@@ -213,6 +216,7 @@ Gains `sha256 String?`, filled on upload and, for older files, computed and save
 |---|---|
 | AgentEditSession | id, grantId, projectId, fileNodeIds[], lastSeen Json (fileNodeId → version), activity enum (`READING`, `EDITING`, `PROPOSING`, `WAITING_APPROVAL`), expiresAt, closedAt? |
 | AgentRegionClaim | id, sessionId, fileNodeId, kind (`LINES`, `SECTION`), from/to or sectionId, atVersion, expiresAt |
+| AgentClaimFile | fileNodeId (PK), version int: serializes claim-taking per file by conditional update (research D11) |
 
 Expiry = last request + 5 min (FR-064). A claim conflicts with another grant's live claim on the same file when their
 carried-over ranges overlap.
@@ -223,7 +227,7 @@ carried-over ranges overlap.
 
 ### AgentUsageDay
 
-`(grantId, day, edits, suggestions, uploads, bytesRead)`, unique `(grantId, day)`; day in UTC.
+`(grantId, day, edits, suggestions, uploads)`, unique `(grantId, day)`; day in UTC.
 
 ### Notification
 

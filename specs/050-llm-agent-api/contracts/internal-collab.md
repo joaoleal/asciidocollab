@@ -45,8 +45,9 @@ relative-position pair resolved in the live document; the expected-text check is
 `packages/domain` (D7). Matching items are applied in one transaction attributed to the accepting user; a suggestion is
 never partly applied. Response: `{ version, outcomes: [{ id, status: "applied" | "changed", current?, range?,
 replaced? }] }`, where `range` (relative positions) and `replaced` (the old text) let the accept notice offer Undo.
-Undo calls `apply-suggestions` again with `range` as anchor, the accepted text as `expected` and `replaced` as
-`replacement`.
+Undo uses the `undo` item shape, which has no suggestion id (the suggestions are deleted):
+`{ "undo": { "anchor": { "relPos": […] }, "expected": "<accepted text>", "replacement": "<replaced>" } }`. The API
+has already checked that the document belongs to the project.
 
 ## `POST /internal/collab/agent-presence`
 

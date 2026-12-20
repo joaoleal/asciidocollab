@@ -60,21 +60,22 @@ Rate-limit families (config `agent.api.<family>`): `read`, `search`, `write`, `u
 connected.
 
 ```json
-{ "baseVersion": "k3v9.412", "mode": "atomic",
+{ "baseVersion": 1797800000412, "mode": "atomic",
   "edits": [{ "anchor": { "lines": [12, 18] } | { "section": "_installation" } | { "occurrence": { "text": "…", "n": 2 } },
               "expected": "…", "replacement": "…" }] }
 ```
 
 - `200 { version, applied: [i…] }`; `409 { conflicts: [{ index, reason: "changed" | "claimed", current }] }` (FR-053);
   `202 { pendingActionId }` when over the deletion threshold or the instance requires approval (FR-056, FR-028);
-  `409 git_operation_in_progress` while git holds the project, as the existing routes answer (FR-057).
+  `409 git_operation_in_progress` while git holds the project, as the existing routes answer (FR-057). The grant check
+  runs first, so an agent outside the grant gets `404` and never learns of git activity.
 
 ## Files: create, upload, delete, move
 
 | Method & path | Scope | Notes |
 |---|---|---|
 | `POST /agent/v1/projects/{p}/files` | `files:create` | text file `{ path, content }`, `path` inside the grant's paths; `201` or `202` (approval-required instance) |
-| `POST /agent/v1/projects/{p}/uploads` | `files:create` | raw body, `Content-Type`, `?path=` inside the grant's paths; through `UploadAsset` with content sniffing and SVG rebuild (FR-099); limit = instance upload size, checked from `Content-Length` before reading; `415` mismatch, `413` size |
+| `POST /agent/v1/projects/{p}/uploads` | `files:create` | raw body, `Content-Type`, `?path=` inside the grant's paths; through `UploadAsset` with content sniffing; an SVG outside the safe subset → `415` with the reason, never modified (FR-099); limit = instance upload size, checked from `Content-Length` before reading; `415` mismatch, `413` size |
 | `PUT /agent/v1/projects/{p}/files/{f}/content` | `files:write` + `files:delete` | binary replace, `If-Match` required; `200` / `202` / `403 project_switch` per delete-and-move choice (FR-100) |
 | `POST /agent/v1/projects/{p}/staged-assets` | `review:write` | stage a binary for a suggestion (FR-101) |
 | `DELETE /agent/v1/projects/{p}/files/{f}` | `files:delete` | `204` / `202 { pendingActionId }` / `403` per choice (FR-059, FR-059a) |

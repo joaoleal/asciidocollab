@@ -28,7 +28,8 @@ The public base URL is the existing `ASCIIDOCOLLAB_API_FRONTEND_URL` setting. It
 [{ "type": "asciidocollab_project", "projects": ["<uuid>"], "paths": ["chapters/**"], "expires_in": 2592000 }]
 ```
 
-- Not signed in → redirect to sign-in, then back.
+- Not signed in → redirect to sign-in, then back. Signed in → redirect to the web consent page `/agent-consent` (outside
+  `/oauth`, which the edge routes to the API).
 - Unknown client, unapproved client, or `redirect_uri` mismatch → an error page, **never** a redirect.
 - Otherwise renders the consent page (FR-003, FR-085).
 
@@ -42,7 +43,7 @@ Rate limit: `decision`.
 | Route | Notes |
 |---|---|
 | `POST /oauth/device_authorization` | `client_id`, `scope`, `resource`, optional `authorization_details`. `200 { device_code, user_code, verification_uri, verification_uri_complete, expires_in: 600, interval: 5 }`. Rate limit: `deviceAuthorization`. |
-| `GET /device` | browser page for entering the code (FR-085). |
+| `GET /device` | web page (`apps/web`), not an API route: where the user enters the code (FR-085). |
 | `POST /oauth/device/verify` | browser session + origin check. `{ userCode }` → `200 { requestId }` leading to the consent form, or `400 invalid_code`; attempt-limited per session and per address with lockout (FR-004). Rate limit: `deviceVerify`. |
 
 ## Token endpoint
@@ -54,7 +55,7 @@ Rate limit: `decision`.
 | `authorization_code` | `code`, `redirect_uri`, `code_verifier`, `client_id` (+ secret for confidential) | access + refresh, both bound to the proof's `jkt` |
 | `urn:ietf:params:oauth:grant-type:device_code` | `device_code`, `client_id` | `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, or tokens |
 | `refresh_token` | `refresh_token` | new access + new refresh (same family); a spent refresh token revokes the grant and answers `invalid_grant` |
-| `urn:ietf:params:oauth:grant-type:token-exchange` | `subject_token` (an `MCP`-audience access token), `subject_token_type=…:access_token`, `resource=…/agent/v1` | only for `apps/mcp`, authenticated as a registered confidential actor over the internal mTLS connection; anyone else gets `unauthorized_client`. Issues an `AGENT_API` access token for the same grant, never broader, bound to the MCP server's DPoP key, with `act` naming `apps/mcp`, lifetime ≤ 5 minutes, no refresh token, revoked with the subject token; audit records carry `via: mcp` (research D16) |
+| `urn:ietf:params:oauth:grant-type:token-exchange` | `subject_token` (an `MCP`-audience access token), `subject_token_type=…:access_token`, `resource=…/agent/v1`, `subject_dpop` (the DPoP proof the agent sent with its MCP request: `htu` = the MCP URL, at most 60 s old) | any caller: the result can never be broader. An `AGENT_API` access token for the same grant, user and permissions, bound to the key of the caller's own `DPoP` proof, lifetime ≤ 5 minutes, no refresh token, revoked with the subject token; audit records carry `via: mcp` (research D16) |
 
 Success: `{ access_token, token_type: "DPoP", expires_in: 600, refresh_token, scope, authorization_details }`.
 `DPoP` nonce: a missing or stale nonce answers `400 use_dpop_nonce` with a `DPoP-Nonce` header.

@@ -24,7 +24,7 @@ unanswered.
 | Integrity | A whole-file write erases what humans or other agents typed meanwhile. |
 | Integrity | An edit computed on an old read lands in the wrong place. |
 | Integrity | Two agents, or one agent's parallel calls, overwrite each other. |
-| Integrity | A retried request applies its change twice. |
+| Integrity | A retried request applies its change twice; agents re-read before retrying (FR-055). |
 | Integrity | A looping or runaway agent churns or guts a project. |
 | Integrity | Git actions taken by an agent reach a remote and are hard to undo. |
 | Integrity | An agent's change lands where nobody reviewed it and cannot be told apart from people's work. |
@@ -116,6 +116,10 @@ unanswered.
   FR-045, FR-096).
 - Q: How does an agent avoid applying a write twice after a lost answer? → A: There are no request keys; it re-reads the
   file, whose version shows whether the change landed (FR-055).
+- Q: How are SVG files made safe? → A: An uploaded SVG is never modified: it is refused unless it uses only a safe
+  subset. Every SVG, including ones that arrive through git, is served so it cannot run code (FR-099).
+- Q: What if the server cannot tell whether an accept was applied (a timeout)? → A: The suggestion becomes outdated and
+  shows the current text, so the person sees whether it landed; it never goes back to open (FR-041).
 - Q: How fast does revocation reach streams on other API servers? → A: Within 30 seconds; at once on the server that
   handled the change (FR-010a).
 
@@ -222,7 +226,7 @@ reported; take the bulk accept back with the notice's Undo button.
    whose text is still untouched is taken back, and nothing else; the suggestions do not come back.
 5. **Given** an agent, **When** it tries to accept or reject any suggestion, **Then** it cannot.
 6. **Given** a viewer, **When** they look at suggestions, **Then** they see them but cannot accept them.
-8. **Given** a human editor, **When** they create a suggestion instead of editing, **Then** it behaves like an agent's.
+7. **Given** a human editor, **When** they create a suggestion instead of editing, **Then** it behaves like an agent's.
 
 ---
 
@@ -591,8 +595,8 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-099**: Agents with `files:create` MUST be able to upload a new binary file to a path inside the grant. The upload
   MUST go through the same validation as people's uploads (media type checked against the content, the instance's
   upload size limit, the same treatment of active formats such as SVG); no separate or relaxed upload path may exist.
-  An SVG MUST be stored only as rebuilt from a safe subset of SVG, and every SVG MUST be served so that it cannot run
-  code, for people's uploads as much as for agents'.
+  An uploaded SVG MUST never be modified: it is refused unless it uses only a safe subset of SVG. Every SVG, however it
+  arrived, MUST be served so that it cannot run code, for people's uploads as much as for agents'.
 - **FR-100**: Replacing an existing binary file MUST name the version being replaced (refused when it changed or was
   not stated) and, because the old content is lost, MUST follow the project's delete-and-move choice: refused when
   never, a pending action when with approval (showing the old and new file, with a preview for images), applied at

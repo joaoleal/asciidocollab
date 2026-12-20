@@ -108,7 +108,7 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
   - "Allow requests from editors" is per grant, so it belongs to the user.
 - **VIII Editor pipeline integrity**: PASS.
   - Suggestion decorations are a new CodeMirror extension beside the review decorations.
-  - Accept is an ordinary local Yjs transaction.
+  - Accept is applied by collab to the live document; the browser sends ids and shows Undo on the accept notice.
   - Agent edits arrive through collab like any remote edit.
   - The sanitizer and scroll-sync seams are untouched, with a regression test on the accept path.
 - **IX Untrusted input (NON-NEGOTIABLE)**: PASS.
@@ -117,10 +117,13 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
   - Include resolution and search never cross the grant (FR-021).
   - Agent text renders as plain text (React escaping, no `dangerouslySetInnerHTML`; FR-088b).
   - Invisible and bidi characters are made visible in diffs.
-  - Binaries go through the single upload path, now with content sniffing and SVG refusal of active content
-    (research D15).
+  - Binaries go through the single upload path, now with content sniffing; an SVG outside the safe subset is refused,
+    never modified, and every SVG is served sandboxed (research D15).
   - Document and comment text is returned to agents marked untrusted. Its residual risk (SEC-014) is accepted.
-- **X No source egress without consent (NON-NEGOTIABLE)**: PASS, at feature scope; Principle X text unchanged.
+- **X No source egress without consent (NON-NEGOTIABLE)**: PASS, at feature scope; Principle X text unchanged, as
+  feature 048 did for git publishing (security constitution amendment note). Mapping: the "explicit consent" is the
+  owner's opt-in plus the member's grant; the "allowlisted path" is an approved agent client, limited by the project's
+  `allowedClientIds`, reaching only the grant's projects and paths.
   - Sending content to an agent's provider is egress, but not rendering. The explicit consent is two-sided: a project
     owner opts the project in (default disabled, FR-025), and the member's grant names the client, the projects and
     the paths (FR-002, FR-085). The consent page warns that content leaves for the provider.
@@ -138,7 +141,11 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
     cases.
   - Prisma adapters and the DPoP verifier live in `packages/infrastructure`.
   - `apps/api`, `apps/collab`, `apps/web` and `apps/mcp` are delivery apps.
-  - `apps/mcp` imports no domain or infrastructure package; it is an HTTP client of `/agent/v1`.
+  - `apps/mcp` imports no domain or infrastructure package; it is an HTTP client of `/agent/v1`. `onion.config.json`
+    gains an `mcp` layer (`./apps/mcp/src`) allowed to import `shared` only, so the architecture guard enforces it.
+  - New closed value sets live in `packages/primitives`; the review sets that are mirrored today
+    (`REVIEW_ITEM_KINDS`, statuses, anchor states) move there too and leave `layer-mirror-parity.test.ts`.
+    `onion.config.json` lets `infrastructure` and `collab` import `primitives` (an inward dependency).
   - `packages/shared` gains browser-safe DTOs only.
 - **Business logic placement**: PASS. Route handlers only parse, call a use case and map the result. Effective
   permission lives in the domain `AgentAuthorizer`.
@@ -150,8 +157,10 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
   standing pre-version-1 instruction to run `prisma migrate dev` and fold the SQL into `0_init` without asking. Tasks
   follow that instruction and state it.
 - **P0 list**: PASS by design. No `any` or `as`, tests under `tests/`, no package importing an app.
-- **Architecture model**: `apps/mcp` and its deployment and CI job are added to `docs/architecture` in the same change
-  (AGENTS.md rule).
+- **Architecture model**: the `docs/architecture` change (AGENTS.md rule) adds the `apps/mcp` container, its deployment
+  node and CI job; the new domain ports (`DpopProofVerifier`, `SvgValidator`, `MediaTypeSniffer`, the `ports/agent/*`
+  repositories, `NotificationRepository`, the collab ports) and their infrastructure adapters; the new api→collab
+  internal endpoints; and the mcp→api and mcp→oauth calls.
 
 **Security constitution (v1.3.0)**
 
@@ -209,6 +218,7 @@ specs/050-llm-agent-api/
 ├── spec.md                      # feature specification
 ├── security-review-spec.md      # specification-stage security review
 ├── security-constraints.md      # constraints the plan and tasks must satisfy
+├── security-review-plan.md      # plan-stage security review and decisions
 ├── plan.md                      # this file
 ├── research.md                  # Phase 0 decisions D1–D22
 ├── data-model.md                # entities, Prisma changes, transitions
@@ -244,7 +254,7 @@ packages/
 │   │                                #   DpopProofVerifier; AgentStreamCloser
 │   ├── ports/storage/               # + VersionedContentReader, AnchoredEditApplier, AgentPresencePublisher
 │   ├── ports/content/media-type-sniffer.ts
-│   ├── ports/content/svg-sanitizer.ts
+│   ├── ports/content/svg-validator.ts
 │   ├── ports/notification/          # NotificationRepository
 │   ├── use-cases/agent/             # consent, device, token, refresh, revoke, narrow, pause, read, search,
 │   │                                #   propose, edit, create, upload, delete/move, git, sessions, decline-all
@@ -256,7 +266,7 @@ packages/
     ├── persistence/agent/           # Prisma adapters
     ├── services/dpop-proof-verifier.ts        # jose
     ├── services/media-type-sniffer.ts         # magic bytes
-    ├── services/svg-sanitizer.ts              # strict XML parse, rebuild from an allowlist
+    ├── services/svg-validator.ts              # strict XML parse, allowlist check; refuses, never modifies
     └── services/http-collaborative-content-editor.ts  # + read-versioned, changes-since, apply-anchored-edits,
                                                        #   apply-suggestions, agent-presence
 apps/
@@ -273,7 +283,6 @@ apps/
 │       ├── routes/agent/v1/         # contracts/agent-api.md, + openapi.json
 │       ├── routes/projects/         # + agent-policy, agents, suggestions, pending-actions, review-queue
 │       ├── routes/projects/assets.ts  # SVG responses: CSP sandbox + nosniff
-│       ├── bootstrap/rebuild-svgs.ts  # one-off rebuild of SVGs stored before this feature
 │       ├── routes/me/               # + agents, notifications
 │       └── routes/admin/agents.ts
 ├── collab/src/
@@ -284,7 +293,7 @@ apps/
 ├── mcp/                             # NEW delivery app: MCP SDK server, token exchange, agent API client
 └── web/src/
     ├── app/(dashboard)/dashboard/account/       # sectioned page + Connected agents section
-    ├── app/oauth/consent/, app/device/          # consent and device-code pages
+    ├── app/agent-consent/, app/device/          # consent and device-code pages (web routes, outside /oauth)
     ├── app/(dashboard)/dashboard/admin/agents/  # instance AI agents section
     ├── components/settings/sections.ts          # + 'agents' (ownerOnly)
     ├── components/agents/                       # header list, badges, policy chip, consent picker, connected list
@@ -293,8 +302,10 @@ apps/
     ├── lib/codemirror/                          # + suggestion-decorations, agent-change-markers, agent-claims
     ├── hooks/use-suggestion-accept.ts           # accept by ids; Undo on the accept notice
     └── (styles)                                 # --agent token, light and dark
-docker/                              # + mcp service in compose files, Caddy route /mcp, nonce secret
-docs/architecture/                   # + mcp container, deployment node, CI job
+docker/                              # + mcp service in compose files, nonce secret; Caddy: /mcp* → mcp,
+                                     #   /oauth*, /agent/v1*, /.well-known/oauth-* → api (pages stay on web)
+docs/architecture/                   # + mcp container, deployment node, CI job, new ports/adapters and calls
+onion.config.json                    # + mcp layer; primitives for infrastructure and collab
 ```
 
 **Structure Decision**:
