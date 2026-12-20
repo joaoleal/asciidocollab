@@ -860,6 +860,21 @@ describe('extractProseSegments — macros across lines', () => {
   });
 });
 
+describe('extractProseSegments — character entities', () => {
+  test('an entity reads as the character it renders, so a word holding one stays whole', () => {
+    expect(segmentTexts('A Caf&eacute; in Z&uuml;rich &amp; na&#239;ve &#x2014; done.\n'))
+      .toEqual(['A Café in Zürich & naïve — done.']);
+  });
+
+  test('a space entity is a word break, and a soft hyphen leaves the word whole', () => {
+    expect(segmentTexts('A&nbsp;B co&shy;operate\n')).toEqual(['A B cooperate']);
+  });
+
+  test('an entity it cannot read stays a word break', () => {
+    expect(segmentTexts('A &unknownthing; B\n')).toEqual(['A B']);
+  });
+});
+
 describe('extractProseSegments — paragraphs with no blank line between', () => {
   test('a paragraph glued to a delimited block is its own text, as Asciidoctor renders it', () => {
     expect(segmentTexts('Para one\n====\ninside the example\n====\nAfter it\n')).toEqual(['Para one', 'inside the example', 'After it']);

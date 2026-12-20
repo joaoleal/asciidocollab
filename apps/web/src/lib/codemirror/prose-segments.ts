@@ -30,7 +30,8 @@ export const SPELLCHECK_SKIP_NODES = new Set([
   // the same text lower in the document stays an ordinary, checked paragraph.
   'AuthorLine', 'RevisionLine',
   // Inline non-prose constructs: URLs, UI/math macros, inline passthrough,
-  // anchors, callouts, and entities are verbatim/identifier content, not prose.
+  // anchors, callouts and entities are verbatim/identifier content, not prose (`classify` reads an
+  // entity it can decode as its character first).
   'Link', 'InlineStem', 'UiMacro', 'Passthrough', 'InlineAnchor', 'BiblioAnchor',
   'Callout', 'Entity',
   // `{set:name:value}` — the attribute name and value are identifiers, not prose.
@@ -248,6 +249,14 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
         if (kind === SUBSTITUTE) substitutions.set(node.from, { end: node.to, text: value });
         return false;
       }
+    }
+    if (node.name === ENTITY_NODE) {
+      // `&eacute;` inside `Caf&eacute;` is a letter of the word; one it cannot read stays a word break.
+      const value = decodeEntity(text.slice(node.from, node.to));
+      const kind = value === undefined || /^\s+$/u.test(value) ? BOUNDARY : (value === '\u00AD' ? DROP : SUBSTITUTE);
+      for (let index = node.from; index < node.to; index++) cls[index] = kind;
+      if (kind === SUBSTITUTE && value !== undefined) substitutions.set(node.from, { end: node.to, text: value });
+      return false;
     }
     if (PLACEHOLDER_NODES.has(node.name)) {
       const label = visibleLabel(node.node, text);
@@ -569,6 +578,48 @@ function trimmedRange(text: string, from: number, to: number): { from: number; t
 /** True for a letter or digit, which glues onto an adjacent placeholder as part of one word. */
 function isWordChar(char: string | undefined): boolean {
   return char !== undefined && /[\p{L}\p{N}]/u.test(char);
+}
+
+/** A character entity, `&name;` or `&#code;`: the character it renders reads in its place. */
+const ENTITY_NODE = 'Entity';
+
+/** The named entities prose uses beyond the accented letters {@link decodeEntity} composes. */
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00A0', ensp: '\u2002', emsp: '\u2003',
+  thinsp: '\u2009', shy: '\u00AD', copy: '\u00A9', reg: '\u00AE', trade: '\u2122', hellip: '\u2026',
+  mdash: '\u2014', ndash: '\u2013', lsquo: '\u2018', rsquo: '\u2019', ldquo: '\u201C', rdquo: '\u201D',
+  laquo: '\u00AB', raquo: '\u00BB', deg: '\u00B0', plusmn: '\u00B1', times: '\u00D7', divide: '\u00F7',
+  middot: '\u00B7', bull: '\u2022', sect: '\u00A7', para: '\u00B6', euro: '\u20AC', pound: '\u00A3',
+  yen: '\u00A5', cent: '\u00A2', aelig: '\u00E6', AElig: '\u00C6', oslash: '\u00F8', Oslash: '\u00D8',
+  szlig: '\u00DF', eth: '\u00F0', ETH: '\u00D0', thorn: '\u00FE', THORN: '\u00DE', oelig: '\u0153',
+  OElig: '\u0152', iexcl: '\u00A1', iquest: '\u00BF', rarr: '\u2192', larr: '\u2190',
+};
+
+/** The combining mark each accent name of an HTML letter entity (`&eacute;`, `&ccedil;`) stands for. */
+const ENTITY_ACCENTS: Readonly<Record<string, string>> = {
+  grave: '\u0300', acute: '\u0301', circ: '\u0302', tilde: '\u0303', uml: '\u0308', ring: '\u030A', cedil: '\u0327',
+};
+
+/**
+ * The character an entity renders: a numeric one by its code, a named one from the common set, an
+ * accented letter (`&eacute;`) composed from its letter and accent.
+ *
+ * @param entity - The entity's source, `&` and `;` included.
+ * @returns The character, or `undefined` for one not known here.
+ */
+function decodeEntity(entity: string): string | undefined {
+  const name = entity.slice(1, -1);
+  const numeric = /^#(?:x([\da-f]+)|(\d+))$/iu.exec(name);
+  if (numeric !== null) {
+    const code = numeric[1] === undefined ? Number.parseInt(numeric[2], 10) : Number.parseInt(numeric[1], 16);
+    return code > 0 && code <= 0x10_FF_FF ? String.fromCodePoint(code) : undefined;
+  }
+  if (Object.hasOwn(NAMED_ENTITIES, name)) return NAMED_ENTITIES[name];
+  const accented = /^([a-z])([a-z]+)$/iu.exec(name);
+  const accent = accented === null || !Object.hasOwn(ENTITY_ACCENTS, accented[2]) ? undefined : ENTITY_ACCENTS[accented[2]];
+  if (accented === null || accent === undefined) return undefined;
+  const letter = `${accented[1]}${accent}`.normalize('NFC');
+  return letter.length === 1 ? letter : undefined;
 }
 
 /** True when a document character is horizontal/vertical whitespace. */
