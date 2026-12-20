@@ -644,6 +644,27 @@ describe('AsciiDoc Lezer Grammar', () => {
     });
   });
 
+  // Asciidoctor matches a footnote or an inline macro with no word boundary before it, so the usual
+  // `…at the cost of disk space.footnote:[…]` puts the macro right after the full stop.
+  describe('a macro glued to the punctuation before it', () => {
+    test.each([
+      ['Footnote', 'disk space.footnote:[The journal reports it.]'],
+      ['Footnote', 'one,footnote:[A remark.] two'],
+      ['Footnote', 'really?footnote:[A remark.]'],
+      ['InlineMacro', 'see the guide.link:https://example.com[here]'],
+    ])('%s after punctuation is recognised', (node, line) => {
+      const tree = parseDocument(`${line}\n`);
+      expect(nodeAt(tree, node, line.search(/footnote|link/))).toBe(true);
+    });
+  });
+
+  describe('macros with an empty target', () => {
+    test.each(['indexterm:[journal]', 'indexterm2:[journal]', 'pass:[<u>x</u>]'])('%s is an InlineMacro', (macro) => {
+      const tree = parseDocument(`The ${macro} keeps events.\n`);
+      expect(nodeAt(tree, 'InlineMacro', 'The '.length)).toBe(true);
+    });
+  });
+
   describe('InlineMacro', () => {
     test('recognises link: inline macro', () => {
       const tree = parseDocument('Visit link:https://example.com[the site]\n');

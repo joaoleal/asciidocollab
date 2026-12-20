@@ -254,7 +254,7 @@ inline {
   InlineSet | AttributeReference | CrossReference | Footnote | InlineMacro |
   Passthrough | BiblioAnchor | InlineAnchor | Replacement | Entity | Callout |
   UiMacro | InlineStem | Link | SmartQuote | HardBreak |
-  inlineWord | spaceTok | punctFallback | ltFallback | quoteFallback | markFallback
+  inlineWord | spaceTok | punctFallback | ltFallback | quoteFallback | markFallback | sentencePunct
 }
 
 // Bold/Italic/Monospace are emitted as a SINGLE boundary-checked external token spanning the whole
@@ -276,7 +276,7 @@ Superscript { caretMark       innerContent caretMark }
 // DISTINCT emphasis for KNOWN roles via a decoration (asciidoc-highlight-tags maps the generic tag).
 RoleSpan   { roleSpanMark }
 
-innerContent { (inlineWord | spaceTok | punctFallback | ltFallback | quoteFallback | markFallback)+ }
+innerContent { (inlineWord | spaceTok | punctFallback | ltFallback | quoteFallback | markFallback | sentencePunct)+ }
 
 // Inline attribute assignment `{set:name:value}` / `{set:name!}` (FR-040/FR-042). Highlighted as an
 // attribute construct (same tag as a `{name}` reference). Distinct token so it wins over a `{`-started
@@ -299,7 +299,7 @@ XrefLabel          { xrefChunkChars }
 // external token wins (it runs first); mid-line it declines and the `@token` matches — both
 // produce the same node, so highlighting is identical wherever the construct appears.
 Footnote           { footnoteToken | footnoteMark }
-InlineMacro        { inlineMacroToken | inlineMacroMark }
+InlineMacro        { inlineMacroToken | inlineMacroMark | targetlessMacroMark }
 
 // Inline constructs gated by dedicated higher-priority tokens (T019 / grammar-tokens.md).
 // Each only matches its full shape; an unmatched lone starter char falls through to
@@ -323,7 +323,7 @@ HardBreak     { hardBreakToken }
   // UI/math macros share a letter prefix with `inlineWord`, so the DFA needs an explicit
   // order. Precedence only applies when the macro token actually matches its full `name:[…]`
   // shape; a plain word that merely starts with the same letters still falls to `inlineWord`.
-  @precedence { inlineSet, attrRef, footnoteMark, stemMark, uiMacroMark, inlineMacroMark, bareUrl, inlineWord }
+  @precedence { inlineSet, attrRef, footnoteMark, stemMark, targetlessMacroMark, uiMacroMark, inlineMacroMark, bareUrl, inlineWord }
 
   // Raw body line — any non-empty line inside delimited blocks
   rawBodyLine { ![\n]+ "\n" }
@@ -388,6 +388,9 @@ HardBreak     { hardBreakToken }
   // colon after the name (the char after it is not `:`/`[`/space) keeps block macros (`name::`)
   // and the immediate-`[` UI/math macros out; it requires `[args]` so a plain `note:foo` stays text.
   inlineMacroMark { $[a-zA-Z] $[a-zA-Z0-9-]* ":" ![:\[ \t\n] ![\[\n]* "[" ![\]\n]* "]" }
+  // The inline macros whose target is empty, so `inlineMacroMark` (which needs one) misses them:
+  // index terms and the inline passthrough. Unparsed, an `indexterm:[…]` reached the checker as text.
+  targetlessMacroMark { ("indexterm:" | "indexterm2:" | "pass:") "[" ![\]\n]* "]" }
   // Mid-line footnote `footnote:[…]`.
   footnoteMark { "footnote:[" ![\]\n]* "]" }
 
@@ -403,8 +406,13 @@ HardBreak     { hardBreakToken }
   ltFallback    { "<" }
   quoteFallback { $["'] }
 
-  // Generic inline word — excludes markup starters, whitespace, newlines
-  inlineWord { ![\n *\t_`#~^{<\\+\[(&"']+ }
+  // Sentence punctuation, a token of its own so a word ends before it: Asciidoctor matches a footnote
+  // or an inline macro with no boundary in front, and `disk space.footnote:[…]` is the usual spelling.
+  // Inside a word run the macro was never seen and its text reached the checker as prose.
+  sentencePunct { $[.,;!?)] }
+
+  // Generic inline word — excludes markup starters, sentence punctuation, whitespace, newlines
+  inlineWord { ![\n *\t_`#~^{<\\+\[(&"'.,;!?)]+ }
   spaceTok   { $[ \t]+ }
 
   nl { "\n" }
