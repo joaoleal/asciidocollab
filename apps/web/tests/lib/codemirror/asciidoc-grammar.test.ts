@@ -573,6 +573,17 @@ describe('AsciiDoc Lezer Grammar', () => {
       expect(hasNode(tree, 'BlockAttributeLine')).toBe(false);
     });
 
+    test.each([
+      ['[asciimath] over a paragraph', '[asciimath]\nA plain paragraph.\n'],
+      ['[latexmath] over a literal block', '[latexmath]\n....\nx\n....\n'],
+      ['[stem] over a paragraph', '[stem]\nA plain paragraph.\n'],
+    ])('reads %s as a block attribute line, not a broken formula', (_label, source) => {
+      const tree = parseDocument(source);
+      expect(hasNode(tree, 'StemBlock')).toBe(false);
+      expect(hasNode(tree, 'BlockAttributeLine')).toBe(true);
+      expect(hasNode(tree, '⚠')).toBe(false);
+    });
+
     test('recognises [stem] annotated ++++ block', () => {
       const tree = parseDocument('[stem]\n++++\nx^2 + y^2\n++++\n');
       expect(hasNode(tree, 'StemBlock')).toBe(true);

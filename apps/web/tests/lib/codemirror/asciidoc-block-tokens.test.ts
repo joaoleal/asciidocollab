@@ -598,8 +598,12 @@ describe('createBlockTokenLogic block detection', () => {
   });
 
   // ── '[' stem / admonition attr / block attr ──────────────────────────────────
-  test('stem attribute `[stem]`', () => {
-    expect(runLogic('[stem]\n').token).toBe('stemAttrToken');
+  test('stem attribute `[stem]` over a `++++` fence', () => {
+    expect(runLogic('[stem]\n++++\n').token).toBe('stemAttrToken');
+  });
+
+  test('`[stem]` over anything but a `++++` fence is a block attribute line', () => {
+    expect(runLogic('[stem]\nText\n').token).toBe('blockAttrToken');
   });
 
   test('admonition attribute `[NOTE]`', () => {

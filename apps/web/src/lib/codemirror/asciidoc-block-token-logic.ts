@@ -59,6 +59,19 @@ function diagramDeclNotation(input: InputStream): DiagramNotation | null {
   return startsDelimitedBlock(input, lineEnd + 1) ? notation : null;
 }
 
+/** True when the line after the cursor's line is a `++++` passthrough fence. */
+function nextLineIsPassthroughFence(input: InputStream): boolean {
+  let offset = 0;
+  while (input.peek(offset) !== NEWLINE) {
+    if (input.peek(offset) === -1) return false;
+    offset++;
+  }
+  let pluses = 0;
+  while (input.peek(offset + 1 + pluses) === PLUS) pluses++;
+  const after = input.peek(offset + 1 + pluses);
+  return pluses === 4 && (after === NEWLINE || after === -1);
+}
+
 /**
  * AsciiDoc block-level external-tokenizer logic — the SINGLE source of truth shared by the
  * production tokenizer (`asciidoc-block-tokens.ts`, which injects the generated term ids) and
@@ -362,8 +375,10 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
 
     // ── '[' : stemAttributeToken, admonitionAttributeToken, generic block-attr ─
     if (ch === LBRACK) {
-      // A display formula: `[stem]`, or a notation named outright (`[latexmath]`, `[asciimath]`).
-      if (peekString(input, '[stem]') || peekString(input, '[latexmath]') || peekString(input, '[asciimath]')) {
+      // A display formula: `[stem]`, or a notation named outright (`[latexmath]`, `[asciimath]`), over a
+      // `++++` fence. Over anything else the line is an ordinary block attribute line.
+      if ((peekString(input, '[stem]') || peekString(input, '[latexmath]') || peekString(input, '[asciimath]')) &&
+          nextLineIsPassthroughFence(input)) {
         consumeToEOL(input); return acceptBlockToken(input, stack, stemAttributeToken);
       }
       if (peekString(input, '[NOTE]'))      { consumeToEOL(input); return acceptBlockToken(input, stack, admonNoteAttrToken); }
