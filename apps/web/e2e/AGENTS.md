@@ -36,3 +36,6 @@ measurements. A spec that needs a layout answers the preferences itself: `page.r
 `toolbarRows` overridden, and the PUT with what was sent (`stubPreferences` in `editor-ribbon.spec.ts`). That spec
 therefore stays out of `PREFERENCE_SPECS`.
 
+**The instance agent setting is shared state too.** A spec that changes `/admin/agents/settings` (turning agents on,
+off, or back to what it found) belongs in `AGENT_SETTING_SPECS` (`playwright.config.ts`), whose project runs its
+members one at a time: one spec turning agents off refuses the agent another spec is driving.

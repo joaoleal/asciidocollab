@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import type { JsonWebKey, KeyObject } from 'node:crypto';
-import type { APIRequestContext } from '@playwright/test';
+import type { APIRequestContext, Page } from '@playwright/test';
 
 /**
  * An agent as the specs drive it: an ES256 key, the issuer every DPoP `htu` is built on, and the API
@@ -79,6 +79,8 @@ export interface AgentAnswer {
   readonly status: number;
   /** The parsed JSON body, or null when it was not JSON. */
   readonly body: unknown;
+  /** The body as sent, for one that is not JSON such as an event stream. */
+  readonly text: string;
   /** The response headers, lower-cased. */
   readonly headers: Record<string, string>;
 }
@@ -112,7 +114,99 @@ export async function agentRequest(
     const text = await response.text();
     const challenged = (answerHeaders['www-authenticate'] ?? '').includes('use_dpop_nonce') || text.includes('use_dpop_nonce');
     if (!challenged || attempt > 0) {
-      return { status: response.status(), body: parsedJson(text), headers: answerHeaders };
+      return { status: response.status(), body: parsedJson(text), text, headers: answerHeaders };
     }
+  }
+}
+
+/** The device authorization grant type. */
+export const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+
+/** The API address the specs reach. */
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+
+/**
+ * Fails with the answer's body when a setup call does not succeed.
+ *
+ * @param what - What the call was for.
+ * @param response - The answer.
+ * @param response.ok - Whether it succeeded.
+ * @param response.status - Its status.
+ * @param response.text - Reads its body.
+ * @returns The parsed JSON body.
+ */
+export async function required(
+  what: string,
+  response: { ok: () => boolean; status: () => number; text: () => Promise<string> },
+): Promise<unknown> {
+  const text = await response.text();
+  if (!response.ok()) throw new Error(`${what} failed: ${response.status()} ${text}`);
+  return text === '' ? null : JSON.parse(text);
+}
+
+/**
+ * Reads a string member of a parsed JSON body.
+ *
+ * @param body - The parsed body.
+ * @param path - Member names, outermost first.
+ * @returns The string found.
+ */
+export function stringAt(body: unknown, ...path: string[]): string {
+  let current: unknown = body;
+  for (const name of path) current = current !== null && typeof current === 'object' ? Reflect.get(current, name) : undefined;
+  if (typeof current !== 'string') throw new Error(`expected a string at ${path.join('.')}`);
+  return current;
+}
+
+/**
+ * Polls the token endpoint for the device code until tokens come, at the interval the server asks for.
+ *
+ * @param agentContext - A request context without cookies.
+ * @param agent - The agent polling.
+ * @param clientId - Its client id.
+ * @param deviceCode - The device code.
+ * @returns The token endpoint's successful body.
+ */
+export async function pollForTokens(
+  agentContext: APIRequestContext,
+  agent: DemoAgent,
+  clientId: string,
+  deviceCode: string,
+): Promise<{ access_token: string; token_type: string; expires_in: number }> {
+  let interval = 1;
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const answer = await agentRequest(agentContext, agent, 'POST', '/oauth/token', {
+      form: { grant_type: DEVICE_GRANT, device_code: deviceCode, client_id: clientId },
+    });
+    const body = answer.body;
+    if (answer.status === 200 && body !== null && typeof body === 'object') {
+      return {
+        access_token: stringAt(body, 'access_token'),
+        token_type: stringAt(body, 'token_type'),
+        expires_in: Number(Reflect.get(body, 'expires_in')),
+      };
+    }
+    const error = body !== null && typeof body === 'object' ? Reflect.get(body, 'error') : undefined;
+    if (error === 'slow_down') interval += 5;
+    else if (error !== 'authorization_pending') throw new Error(`device flow ended: ${answer.status} ${JSON.stringify(body)}`);
+    await new Promise((resolve) => setTimeout(resolve, interval * 1000));
+  }
+  throw new Error('device flow: no tokens after 30 polls');
+}
+
+/**
+ * Removes the spec's client, sending the state the administrator would be shown.
+ *
+ * @param page - Holds the administrator session.
+ * @param clientName - The client's unique name.
+ */
+export async function removeClient(page: Page, clientName: string): Promise<void> {
+  const listed = await page.request.get(`${API_URL}/admin/agents/clients?q=${encodeURIComponent(clientName)}`);
+  if (!listed.ok()) return;
+  const { items }: { items: { id: string; name: string; updatedAt: string; grantCount: number }[] } = await listed.json();
+  for (const client of items.filter((item) => item.name === clientName)) {
+    await page.request.post(`${API_URL}/admin/agents/clients/${client.id}/remove`, {
+      data: { updatedAt: client.updatedAt, grantCount: client.grantCount },
+    });
   }
 }

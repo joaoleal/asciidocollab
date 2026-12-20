@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { NotificationCentre, notificationHref } from '@/components/notifications/notification-centre';
+import type { NotificationDto } from '@asciidocollab/shared';
 import type { ProjectEventHandlers } from '@/hooks/use-file-tree-events';
 
 let eventHandlers: ProjectEventHandlers = {};
@@ -14,7 +15,7 @@ jest.mock('@/hooks/use-file-tree-events', () => ({
 let pathname = '/dashboard';
 jest.mock('next/navigation', () => ({ usePathname: () => pathname }));
 
-const POLICY_NOTICE = {
+const POLICY_NOTICE: NotificationDto = {
   id: 'n1',
   kind: 'PROJECT_AGENT_POLICY_CHANGED',
   text: 'Olga changed the agent policy of Book: agents may only suggest.',
@@ -24,7 +25,7 @@ const POLICY_NOTICE = {
   createdAt: '2027-01-02T10:00:00.000Z',
   readAt: null,
 };
-const REVOKED_NOTICE = {
+const REVOKED_NOTICE: NotificationDto = {
   ...POLICY_NOTICE,
   id: 'n2',
   kind: 'AGENT_REVOKED',

@@ -84,6 +84,11 @@ const PREFERENCE_SPECS = [
   '**/git-gitignore.spec.ts',
 ];
 
+// The specs that change the instance's agent setting. It is one value for the whole stack, so a spec
+// turning agents off (or back to what it found) while another is mid-flow refuses the other's agent and
+// fails it. Same remedy as the preferences: one worker over the group, alongside `chromium`.
+const AGENT_SETTING_SPECS = ['**/agent-connect.spec.ts', '**/agent-policy.spec.ts'];
+
 // The preview TIMING specs, for the same reason and in their own project below: they measure how
 // long a refresh takes, so sharing the box with two other browser workers measures contention and
 // reports it as the preview being slow.
@@ -181,6 +186,7 @@ export default defineConfig({
         ...PDF_ENGINE_SPECS,
         ...PREVIEW_TIMING_SPECS,
         ...PREFERENCE_SPECS,
+        ...AGENT_SETTING_SPECS,
       ],
       dependencies: ['setup'],
     },
@@ -196,6 +202,17 @@ export default defineConfig({
       name: 'chromium-prefs',
       use: { ...devices['Desktop Chrome'] },
       testMatch: PREFERENCE_SPECS,
+      workers: 1,
+      fullyParallel: false,
+      dependencies: ['setup'],
+    },
+
+    // Phase 2c-ter: the specs that change the instance's agent setting, one at a time (see
+    // AGENT_SETTING_SPECS above). No other spec reads that setting, so the group runs alongside `chromium`.
+    {
+      name: 'chromium-agents',
+      use: { ...devices['Desktop Chrome'] },
+      testMatch: AGENT_SETTING_SPECS,
       workers: 1,
       fullyParallel: false,
       dependencies: ['setup'],

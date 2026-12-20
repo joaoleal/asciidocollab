@@ -1,85 +1,14 @@
-import { test, expect, request as playwrightRequest, type APIRequestContext, type Page } from '@playwright/test';
-import { agentRequest, newDemoAgent, type DemoAgent } from './helpers/agent';
+import { test, expect, request as playwrightRequest } from '@playwright/test';
+import { DEVICE_GRANT, agentRequest, newDemoAgent, pollForTokens, removeClient, required, stringAt } from './helpers/agent';
 import { ensureTestUser, loginAdminViaApi } from './helpers/test-user';
 import { cleanupProject, createProject, createTestFile } from './helpers/test-project';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
-const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
-
 /** Paths a personal or non-expiring token would be issued from, if the API had such a route. */
 const PERSONAL_TOKEN_PATHS = ['/auth/me/tokens', '/auth/me/api-tokens', '/auth/me/personal-access-tokens', '/auth/tokens', '/api/tokens'];
 
 test.describe.configure({ mode: 'serial' });
-
-/**
- * Fails with the answer's body when a setup call does not succeed.
- *
- * @param what - What the call was for.
- * @param response - The answer.
- * @param response.ok - Whether it succeeded.
- * @param response.status - Its status.
- * @param response.text - Reads its body.
- * @returns The parsed JSON body.
- */
-async function required(
-  what: string,
-  response: { ok: () => boolean; status: () => number; text: () => Promise<string> },
-): Promise<unknown> {
-  const text = await response.text();
-  if (!response.ok()) throw new Error(`${what} failed: ${response.status()} ${text}`);
-  return text === '' ? null : JSON.parse(text);
-}
-
-/**
- * Reads a string member of a parsed JSON body.
- *
- * @param body - The parsed body.
- * @param path - Member names, outermost first.
- * @returns The string found.
- */
-function stringAt(body: unknown, ...path: string[]): string {
-  let current: unknown = body;
-  for (const name of path) current = current !== null && typeof current === 'object' ? Reflect.get(current, name) : undefined;
-  if (typeof current !== 'string') throw new Error(`expected a string at ${path.join('.')}`);
-  return current;
-}
-
-/**
- * Polls the token endpoint for the device code until tokens come, at the interval the server asks for.
- *
- * @param agentContext - A request context without cookies.
- * @param agent - The agent polling.
- * @param clientId - Its client id.
- * @param deviceCode - The device code.
- * @returns The token endpoint's successful body.
- */
-async function pollForTokens(
-  agentContext: APIRequestContext,
-  agent: DemoAgent,
-  clientId: string,
-  deviceCode: string,
-): Promise<{ access_token: string; token_type: string; expires_in: number }> {
-  let interval = 1;
-  for (let attempt = 0; attempt < 30; attempt += 1) {
-    const answer = await agentRequest(agentContext, agent, 'POST', '/oauth/token', {
-      form: { grant_type: DEVICE_GRANT, device_code: deviceCode, client_id: clientId },
-    });
-    const body = answer.body;
-    if (answer.status === 200 && body !== null && typeof body === 'object') {
-      return {
-        access_token: stringAt(body, 'access_token'),
-        token_type: stringAt(body, 'token_type'),
-        expires_in: Number(Reflect.get(body, 'expires_in')),
-      };
-    }
-    const error = body !== null && typeof body === 'object' ? Reflect.get(body, 'error') : undefined;
-    if (error === 'slow_down') interval += 5;
-    else if (error !== 'authorization_pending') throw new Error(`device flow ended: ${answer.status} ${JSON.stringify(body)}`);
-    await new Promise((resolve) => setTimeout(resolve, interval * 1000));
-  }
-  throw new Error('device flow: no tokens after 30 polls');
-}
 
 /**
  * The ids of the projects an agent API page lists.
@@ -91,23 +20,6 @@ function listedIds(body: unknown): string[] {
   const data: unknown = body !== null && typeof body === 'object' ? Reflect.get(body, 'data') : undefined;
   if (!Array.isArray(data)) throw new Error('expected a data array');
   return data.map((item: unknown) => stringAt(item, 'id'));
-}
-
-/**
- * Removes the spec's client, sending the state the administrator would be shown.
- *
- * @param page - Holds the administrator session.
- * @param clientName - The client's unique name.
- */
-async function removeClient(page: Page, clientName: string): Promise<void> {
-  const listed = await page.request.get(`${API_URL}/admin/agents/clients?q=${encodeURIComponent(clientName)}`);
-  if (!listed.ok()) return;
-  const { items }: { items: { id: string; name: string; updatedAt: string; grantCount: number }[] } = await listed.json();
-  for (const client of items.filter((item) => item.name === clientName)) {
-    await page.request.post(`${API_URL}/admin/agents/clients/${client.id}/remove`, {
-      data: { updatedAt: client.updatedAt, grantCount: client.grantCount },
-    });
-  }
 }
 
 test('an agent connects by device code for one project, reads only it, and loses access when revoked', async ({ page }) => {
