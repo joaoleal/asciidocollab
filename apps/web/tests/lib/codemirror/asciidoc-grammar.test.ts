@@ -595,6 +595,35 @@ describe('AsciiDoc Lezer Grammar', () => {
     });
   });
 
+  // Asciidoctor strips trailing whitespace from every line before it reads it, so a fence followed
+  // by spaces or tabs still opens and closes its block.
+  describe('a fence with trailing whitespace', () => {
+    test.each([
+      ['ListingBlock', '----'],
+      ['LiteralBlock', '....'],
+      ['PassthroughBlock', '++++'],
+      ['CommentBlock', '////'],
+      ['ExampleBlock', '===='],
+      ['SidebarBlock', '****'],
+      ['QuoteBlock', '____'],
+      ['OpenBlock', '--'],
+    ])('opens and closes a %s', (nodeName, fence) => {
+      const text = `${fence}  \nbody\n${fence}\t\n\nAfter the block.\n`;
+      const tree = parseDocument(text);
+      const cursor = tree.cursor();
+      let blockTo = -1;
+      do {
+        if (cursor.name === nodeName) blockTo = cursor.to;
+      } while (cursor.next());
+      expect(blockTo).toBeGreaterThan(0);
+      expect(blockTo).toBeLessThanOrEqual(text.indexOf('After'));
+    });
+
+    test('still marks a [stem] line over a fence with trailing whitespace', () => {
+      expect(hasNode(parseDocument('[stem]\n++++ \nx^2\n++++\n'), 'StemBlock')).toBe(true);
+    });
+  });
+
   describe('Comment block', () => {
     test('recognises //// delimited comment block', () => {
       const tree = parseDocument('////\ncommented out\n////\n');

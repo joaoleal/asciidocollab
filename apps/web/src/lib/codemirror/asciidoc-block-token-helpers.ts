@@ -62,13 +62,20 @@ interface ConsumingInput {
 export function isBreakLine(input: PeekInput, code: number, min: number): boolean {
   let count = 0;
   while (input.peek(count) === code) count++;
-  if (count < min) return false;
-  let offset = count;
+  return count >= min && endsLine(input, count);
+}
+
+/**
+ * Whether only spaces and tabs stand between `offset` and the end of its line. Asciidoctor strips
+ * trailing whitespace from every line before it reads it, so a fence followed by them is still a fence.
+ *
+ * @param input - The look-ahead view over the input.
+ * @param offset - Where the rest of the line starts, relative to the cursor.
+ * @returns `true` when the line ends at `offset` but for trailing whitespace.
+ */
+export function endsLine(input: PeekInput, offset: number): boolean {
   let next = input.peek(offset);
-  while (next === SPACE || next === TAB) {
-    offset++;
-    next = input.peek(offset);
-  }
+  while (next === SPACE || next === TAB) next = input.peek(++offset);
   return next === NEWLINE || next === -1;
 }
 
@@ -197,8 +204,7 @@ export function startsDelimitedBlock(input: PeekInput, base = 0): boolean {
       ch === SLASH || ch === DOT || ch === DASH) {
     let count = 0;
     while (input.peek(base + count) === ch) count++;
-    const after = input.peek(base + count);
-    if (after !== NEWLINE && after !== -1) return false; // text after the run ⇒ not a bare delimiter
+    if (!endsLine(input, base + count)) return false; // text after the run ⇒ not a bare delimiter
     if (count >= 4) return true;                          // ==== ---- **** ____ ++++ .... ////
     return ch === DASH && count === 2;                    // -- open block
   }

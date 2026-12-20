@@ -5,6 +5,7 @@ import {
   PLUS, SLASH, COLON, PIPE, DOT, LBRACK, RBRACK, SEMICOLON, COMMA,
   APOSTROPHE, LANGLE, BANG,
   isBreakLine,
+  endsLine,
   isBlockAttributeLine,
   isBlockAnchorLine,
   startsListMarker,
@@ -68,8 +69,7 @@ function nextLineIsPassthroughFence(input: InputStream): boolean {
   }
   let pluses = 0;
   while (input.peek(offset + 1 + pluses) === PLUS) pluses++;
-  const after = input.peek(offset + 1 + pluses);
-  return pluses >= 4 && (after === NEWLINE || after === -1);
+  return pluses >= 4 && endsLine(input, offset + 1 + pluses);
 }
 
 /**
@@ -218,7 +218,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         // through to a paragraph), matching Asciidoctor: `=======  Not a Section` is plain text.
         if (hasTitle && count === 6) { consumeToEOL(input); return acceptBlockToken(input, stack, heading5Token); }
       }
-      if (count >= 4 && (afterEquals === NEWLINE || afterEquals === -1)) {
+      if (count >= 4 && endsLine(input, count)) {
         consumeToEOL(input); return acceptBlockToken(input, stack, exampleDelim);
       }
       return false;
@@ -229,8 +229,8 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       let count = 0;
       while (input.peek(count) === DASH) count++;
       const afterDash = input.peek(count);
-      if (count >= 4 && (afterDash === NEWLINE || afterDash === -1)) { consumeToEOL(input); return acceptBlockToken(input, stack, listingDelim); }
-      if (count === 2 && (afterDash === NEWLINE || afterDash === -1)) { consumeToEOL(input); return acceptBlockToken(input, stack, openDelim); }
+      if (count >= 4 && endsLine(input, count)) { consumeToEOL(input); return acceptBlockToken(input, stack, listingDelim); }
+      if (count === 2 && endsLine(input, count)) { consumeToEOL(input); return acceptBlockToken(input, stack, openDelim); }
       if (count === 1 && afterDash === SPACE) {
         // Dash checklist `- [ ] ` — checked before the plain dash bullet (Asciidoctor allows
         // checkboxes on `-` as well as `*`); produces the existing ChecklistItem node.
@@ -254,7 +254,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       let count = 0;
       while (input.peek(count) === STAR) count++;
       const afterStar = input.peek(count);
-      if (count >= 4 && (afterStar === NEWLINE || afterStar === -1)) { consumeToEOL(input); return acceptBlockToken(input, stack, sidebarDelim); }
+      if (count >= 4 && endsLine(input, count)) { consumeToEOL(input); return acceptBlockToken(input, stack, sidebarDelim); }
       if (afterStar === SPACE && input.peek(count + 1) === LBRACK) {
         const boxChar = input.peek(count + 2);
         if ((boxChar === SPACE || boxChar === 120 || boxChar === 88 || boxChar === STAR) &&
@@ -275,8 +275,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     if (ch === UNDERSCORE) {
       let count = 0;
       while (input.peek(count) === UNDERSCORE) count++;
-      const afterU = input.peek(count);
-      if (count >= 4 && (afterU === NEWLINE || afterU === -1)) { consumeToEOL(input); return acceptBlockToken(input, stack, quoteDelim); }
+      if (count >= 4 && endsLine(input, count)) { consumeToEOL(input); return acceptBlockToken(input, stack, quoteDelim); }
       return false;
     }
 
@@ -284,8 +283,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     if (ch === PLUS) {
       let count = 0;
       while (input.peek(count) === PLUS) count++;
-      const afterPlus = input.peek(count);
-      if (count >= 4 && (afterPlus === NEWLINE || afterPlus === -1)) { consumeToEOL(input); return acceptBlockToken(input, stack, passthroughDelim); }
+      if (count >= 4 && endsLine(input, count)) { consumeToEOL(input); return acceptBlockToken(input, stack, passthroughDelim); }
       return false;
     }
 
@@ -306,8 +304,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       if (input.peek(1) !== SLASH) return false;
       let count = 0;
       while (input.peek(count) === SLASH) count++;
-      const afterSlash = input.peek(count);
-      if (count >= 4 && (afterSlash === NEWLINE || afterSlash === -1)) { consumeToEOL(input); return acceptBlockToken(input, stack, commentBlockDelim); }
+      if (count >= 4 && endsLine(input, count)) { consumeToEOL(input); return acceptBlockToken(input, stack, commentBlockDelim); }
       consumeToEOL(input); return acceptBlockToken(input, stack, commentLineToken);
     }
 
@@ -355,7 +352,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       const afterDots = input.peek(count);
       // Literal block delimiter: 4+ dots alone on a line (`....`). Checked before the ordered
       // marker so `.... ` (4 dots + space) still tokenizes as an ordered depth-4 item.
-      if (count >= 4 && (afterDots === NEWLINE || afterDots === -1)) {
+      if (count >= 4 && endsLine(input, count)) {
         consumeToEOL(input); return acceptBlockToken(input, stack, literalDelim);
       }
       if (afterDots === SPACE) {
