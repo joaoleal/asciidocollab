@@ -28,7 +28,7 @@ import { Logger } from '../../ports/observability/logger';
 import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_FILE_UPLOADED } from '../../audit-actions';
 import { SETTING_MAX_UPLOAD_SIZE_BYTES } from '../../constants';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 
 /**
  * Saves an uploaded file and records what it is: editable text becomes a co-editable document, anything
@@ -129,7 +129,14 @@ export class UploadAssetUseCase {
         await this.documentRepo.save(document);
       } else {
         // Asset.id == FileNode.id (1:1 FK relationship)
-        const asset = new Asset(fileNodeId, mimeType, BigInt(bytes.length));
+        const asset = new Asset(
+          fileNodeId,
+          mimeType,
+          BigInt(bytes.length),
+          undefined,
+          null,
+          createHash('sha256').update(bytes).digest('hex'),
+        );
         await this.assetRepo.save(asset);
       }
 

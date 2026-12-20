@@ -40,6 +40,17 @@ export interface AssetRepository {
   save(asset: Asset): Promise<void>;
 
   /**
+   * Stores the digest a reader computed for an asset whose writer left it empty. Changes nothing else, so
+   * it cannot undo a concurrent writer's metadata.
+   *
+   * @param id - The asset's file node.
+   * @param sha256 - Lowercase hex digest of the bytes read.
+   * @returns Resolves when stored; does nothing when the asset no longer exists.
+   * @throws {Error} Only on a storage failure.
+   */
+  recordSha256(id: FileNodeId, sha256: string): Promise<void>;
+
+  /**
    * Removes an asset by its FileNode id.
    *
    * @param id - The FileNode id of the asset to delete.

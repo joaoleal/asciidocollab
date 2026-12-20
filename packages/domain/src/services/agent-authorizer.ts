@@ -26,19 +26,23 @@ export interface AgentPrincipal {
   readonly grantId: AgentGrantId;
 }
 
+/** An allowed decision, with what was read to reach it. */
+export interface AgentAuthorizationAllowed {
+  /** Marks the decision as allowed. */
+  readonly allowed: true;
+  /** True when the action must become a pending action a person approves. */
+  readonly needsApproval: boolean;
+  /** The grant as read for this decision. */
+  readonly grant: AgentGrant;
+  /** The user's current project role. */
+  readonly role: string;
+  /** The project's policy as read for this decision (the default when none is stored). */
+  readonly policy: ProjectAgentPolicy;
+}
+
 /** What `evaluate` decided. */
 export type AgentAuthorization =
-  | {
-      readonly allowed: true;
-      /** True when the action must become a pending action a person approves. */
-      readonly needsApproval: boolean;
-      /** The grant as read for this decision. */
-      readonly grant: AgentGrant;
-      /** The user's current project role. */
-      readonly role: string;
-      /** The project's policy as read for this decision (the default when none is stored). */
-      readonly policy: ProjectAgentPolicy;
-    }
+  | AgentAuthorizationAllowed
   | {
       readonly allowed: false;
       /** Why, in a form the agent can show its user; `not_in_grant` is answered as a missing resource. */
@@ -184,6 +188,33 @@ export class AgentAuthorizer {
     const needsApproval =
       verdict.needsApproval || (mode === 'approval_required' && APPROVAL_REQUIRED_CAPABILITIES.has(capability));
     return { allowed: true, needsApproval, grant, role, policy };
+  }
+
+  /**
+   * Lists what an allowed grant can do in the project right now: its scopes' capabilities that the
+   * user's role reaches and the project policy permits. Records nothing, so listings stay quiet.
+   *
+   * @param allowed - The grant, role and policy an allowed evaluation returned.
+   * @param projectId - The project the evaluation was for.
+   * @returns The capabilities, in the order the scopes grant them, each once.
+   * @throws {Error} Only on a storage failure.
+   */
+  async effectiveCapabilities(
+    allowed: { readonly grant: AgentGrant; readonly role: string; readonly policy: ProjectAgentPolicy },
+    projectId: ProjectId,
+  ): Promise<AgentCapability[]> {
+    if ((await this.dependencies.settings.mode()) === 'off') return [];
+    const gitConnected = (await this.dependencies.gitRepositories.findByProjectId(projectId)) !== null;
+    const capabilities: AgentCapability[] = [];
+    for (const scope of allowed.grant.scopes) {
+      for (const capability of SCOPE_CAPABILITIES[scope]) {
+        if (capabilities.includes(capability)) continue;
+        if (!roleMeets(allowed.role, Capability.create(capability).minimumRole)) continue;
+        if ('refused' in policyVerdict(allowed.policy, capability, gitConnected)) continue;
+        capabilities.push(capability);
+      }
+    }
+    return capabilities;
   }
 
   private async refuse(

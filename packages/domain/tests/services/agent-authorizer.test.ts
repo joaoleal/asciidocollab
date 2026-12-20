@@ -201,6 +201,12 @@ async function allowed(setup: Setup, capability: AgentCapability, paths: readonl
   return decision.allowed;
 }
 
+async function effective(setup: Setup): Promise<string[]> {
+  const { decision, world: w } = await evaluate(setup, 'read');
+  if (!decision.allowed) throw new Error('expected an allowed read');
+  return w.authorizer.effectiveCapabilities(decision, PROJECT);
+}
+
 describe('AgentAuthorizer', () => {
   it('allows what every layer allows, without approval', async () => {
     const { decision } = await evaluate({}, 'edit', ['docs/a.adoc']);
@@ -387,5 +393,49 @@ describe('AgentAuthorizer', () => {
     await w.members.removeMember(PROJECT, USER);
     await w.members.addMember(new ProjectMember(PROJECT, USER, Role.create('viewer')));
     expect(refusalOf(await w.authorizer.evaluate({ grantId: GRANT }, PROJECT, 'edit', []))).toBe('role');
+  });
+
+  describe('effective capabilities', () => {
+    it('lists every capability the scopes, the role and the policy all allow', async () => {
+      expect(await effective({})).toEqual([
+        'read',
+        'review.write',
+        'edit',
+        'create',
+        'delete_move',
+        'git.read',
+        'git.commit',
+        'git.push_request',
+      ]);
+    });
+
+    it('leaves out what the role does not reach', async () => {
+      expect(await effective({ role: 'viewer' })).toEqual(['read']);
+    });
+
+    it('leaves out what the project policy refuses', async () => {
+      const suggestOnly: ProjectAgentPolicyChange = { ...ALLOW_EVERYTHING, mode: 'SUGGEST_ONLY' };
+      expect(await effective({ policy: suggestOnly })).toEqual(['read', 'review.write', 'git.read']);
+    });
+
+    it('leaves out what the grant has no scope for', async () => {
+      expect(await effective({ grant: { scopes: ['projects:read', 'files:read'] } })).toEqual(['read']);
+    });
+
+    it('records nothing', async () => {
+      const { decision, world: w } = await evaluate({}, 'read');
+      if (!decision.allowed) throw new Error('expected an allowed read');
+      const recorded = await w.audit.findAll();
+      const before = recorded.length;
+      await w.authorizer.effectiveCapabilities(decision, PROJECT);
+      expect(await w.audit.findAll()).toHaveLength(before);
+    });
+
+    it('is empty once the instance turns agents off', async () => {
+      const { decision, world: w } = await evaluate({}, 'read');
+      if (!decision.allowed) throw new Error('expected an allowed read');
+      await w.settings.setMode('off');
+      expect(await w.authorizer.effectiveCapabilities(decision, PROJECT)).toEqual([]);
+    });
   });
 });

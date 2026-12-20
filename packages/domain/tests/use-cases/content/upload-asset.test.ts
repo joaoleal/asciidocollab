@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { UploadAssetUseCase } from '../../../src/use-cases/content/upload-asset';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryFileNodeRepository } from '../../ports/file-tree/in-memory-file-node.repository';
@@ -69,6 +70,13 @@ describe('UploadAssetUseCase', () => {
   it('creates FileNode + Image for any MIME type (image)', async () => {
     const result = await useCase.execute(actorId, projectId, rootFolderId, 'photo.png', MimeType.create('image/png'), smallBytes);
     expect(result.success).toBe(true);
+  });
+
+  it('stores the digest of the uploaded bytes with the asset', async () => {
+    const result = await useCase.execute(actorId, projectId, rootFolderId, 'photo.png', MimeType.create('image/png'), smallBytes);
+    if (!result.success) throw result.error;
+    const asset = await assetRepo.findById(result.value.fileNodeId);
+    expect(asset?.sha256).toBe(createHash('sha256').update(smallBytes).digest('hex'));
   });
 
   it('creates FileNode + Image for CSV', async () => {

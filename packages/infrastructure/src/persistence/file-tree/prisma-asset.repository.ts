@@ -35,6 +35,25 @@ export class PrismaAssetRepository implements AssetRepository {
   }
 
   /** Removes an asset by its FileNode id. */
+  /**
+   * Stores a reader's digest; `updateMany` so a deleted asset is a no-op rather than an error.
+   *
+   * @param id - The asset's file node.
+   * @param sha256 - Lowercase hex digest of the bytes read.
+   * @returns Resolves when stored.
+   * @throws {Error} Only on a database failure.
+   */
+  async recordSha256(id: FileNodeId, sha256: string): Promise<void> {
+    await this.prisma.asset.updateMany({ where: { id: id.value }, data: { sha256 } });
+  }
+
+  /**
+   * Removes an asset row; `deleteMany` so an already-missing row is a no-op.
+   *
+   * @param id - The asset's file node.
+   * @returns Resolves when removed.
+   * @throws {Error} Only on a database failure.
+   */
   async delete(id: FileNodeId): Promise<void> {
     await this.prisma.asset.deleteMany({ where: { id: id.value } });
   }
@@ -46,6 +65,7 @@ type AssetRecord = {
   sizeBytes: bigint;
   uploadedAt: Date;
   updatedAt: Date | null;
+  sha256: string | null;
 };
 
 function toDomainAsset(record: AssetRecord): Asset {
@@ -55,6 +75,7 @@ function toDomainAsset(record: AssetRecord): Asset {
     record.sizeBytes,
     record.uploadedAt,
     record.updatedAt,
+    record.sha256,
   );
 }
 
@@ -65,5 +86,6 @@ function toPersistenceAsset(asset: Asset): AssetRecord {
     sizeBytes: asset.sizeBytes,
     uploadedAt: asset.uploadedAt,
     updatedAt: asset.updatedAt,
+    sha256: asset.sha256,
   };
 }

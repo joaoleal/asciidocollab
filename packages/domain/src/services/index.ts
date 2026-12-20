@@ -30,6 +30,7 @@ export {
 export {
   AgentAuthorizer,
   type AgentAuthorization,
+  type AgentAuthorizationAllowed,
   type AgentAuthorizationOptions,
   type AgentAuthorizerDependencies,
   type AgentPrincipal,

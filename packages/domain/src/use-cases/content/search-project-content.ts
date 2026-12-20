@@ -87,6 +87,11 @@ export interface SearchProjectContentInput {
   readonly query: SearchQuery;
   /** The budgets that bound this search. */
   readonly limits: SearchLimits;
+  /**
+   * Keeps only the files whose project path (with its leading `/`) it accepts; every file when omitted.
+   * Files it refuses are never read, so a narrowed caller cannot learn anything about them.
+   */
+  readonly includePath?: (path: string) => boolean;
 }
 
 /** Bytes of a file sampled for the binary/text sniff. */
@@ -200,6 +205,7 @@ export class SearchProjectContentUseCase {
     const nodes = await this.fileNodeRepo.findByProjectId(projectId);
     const files = nodes
       .filter((node) => node.type.value === 'file')
+      .filter((node) => input.includePath === undefined || input.includePath(node.path.value))
       .toSorted((a, b) => a.path.value.localeCompare(b.path.value));
 
     const groups: FileMatchGroup[] = [];

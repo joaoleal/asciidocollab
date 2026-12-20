@@ -44,6 +44,32 @@ describe('PrismaAssetRepository', () => {
     expect(found!.id.value).toBe(asset.id.value);
   });
 
+  it('keeps the digest of the bytes, and a save without one clears it', async () => {
+    const project = await setupProject();
+    const { fileNodeId } = await setupFileNode(project.id.value);
+    const asset = createTestAsset(fileNodeId);
+    await repo.save(asset.withSha256('b'.repeat(64)));
+    const digested = await repo.findById(asset.id);
+    expect(digested?.sha256).toBe('b'.repeat(64));
+
+    await repo.save(asset);
+    const cleared = await repo.findById(asset.id);
+    expect(cleared?.sha256).toBeNull();
+  });
+
+  it('stores a reader-computed digest without touching the rest, and ignores a missing asset', async () => {
+    const project = await setupProject();
+    const { fileNodeId } = await setupFileNode(project.id.value);
+    const asset = createTestAsset(fileNodeId);
+    await repo.save(asset);
+    await repo.recordSha256(asset.id, 'd'.repeat(64));
+    const found = await repo.findById(asset.id);
+    expect(found?.sha256).toBe('d'.repeat(64));
+    expect(found?.mimeType.value).toBe(asset.mimeType.value);
+
+    await expect(repo.recordSha256(FileNodeId.create('00000000-0000-4000-8000-000000000002'), 'd'.repeat(64))).resolves.toBeUndefined();
+  });
+
   it('should return null when finding by non-existent id', async () => {
     const result = await repo.findById(FileNodeId.create('00000000-0000-4000-8000-000000000001'));
     expect(result).toBeNull();
