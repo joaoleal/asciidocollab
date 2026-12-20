@@ -27,7 +27,7 @@ unanswered.
 | Integrity | A retried request applies its change twice. |
 | Integrity | A looping or runaway agent churns or guts a project. |
 | Integrity | Git actions taken by an agent reach a remote and are hard to undo. |
-| Integrity | An agent's change interleaves with human typing and cannot be undone on its own. |
+| Integrity | An agent's change lands where nobody reviewed it and cannot be told apart from people's work. |
 | Credentials | Users hand passwords or session cookies to agents. |
 | Credentials | A leaked agent credential is replayed, for a long time, or against another service. |
 | Credentials | Browser and agent authentication mixed on the same routes reopen cross-site attacks. |
@@ -62,8 +62,8 @@ unanswered.
   gets) documents the feature in a new chapter and updates the chapters it affects (FR-089–FR-091).
 - Q: Can agents delete and move files without anyone approving? → A: Yes, when the project's owner chooses so. Deleting
   and moving files is set per project to never, with approval (default) or without approval. Without approval, the
-  change applies at once, is audited, shows in the agent's activity, and can be restored in one click for 30 days. The
-  instance's approval-required setting and the deletion threshold for large text removals still apply (FR-028a,
+  change applies at once, is audited and shows in the agent's activity; like any applied change it can be recovered
+  only from git (see the next answers). The instance's approval-required setting and the deletion threshold for large text removals still apply (FR-028a,
   FR-059, FR-059a).
 - Q: Can agents read review comments and act on them? → A: Yes. Agents already read comments, replies and tasks; people
   can also address work to an agent by mentioning it in a comment or assigning it a task. The agent is told through
@@ -82,6 +82,16 @@ unanswered.
   per region, so each can be accepted alone (FR-038a, FR-038b).
 - Q: Who sees the project options' AI agents section? → A: Owners. Project settings are owner-only, so other members
   see the policy and every connected agent through the project header's agent list (FR-028a, FR-079).
+- Q: How are people notified about agent events? → A: In the app only, through a new notification centre in the
+  header; no email. A pending action nobody decides in 24 hours expires as before (FR-060, FR-087).
+- Q: Can comments mention people as well as agents? → A: Yes. The mention picker lists the project's members and its
+  connected agents; a mentioned person gets a notification in the notification centre (FR-093, FR-093a, FR-087).
+- Q: How far back can someone revert an agent's changes? → A: Not at all. AsciiDoCollab keeps no change history for
+  reverting; git is the history. The safety net is review: a person declines what an agent proposes, one suggestion,
+  a whole proposal or everything open at once. Changes that apply without review (direct edits, and deletes and moves
+  without approval) are recoverable only from git, and the settings that allow them say so (FR-028a, FR-058, FR-059a).
+- Q: Do agents get their own colour? → A: Yes: one new agent design token (violet), with light and dark values that
+  pass contrast checks, used only for agents and the same for every agent (FR-088a).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -147,10 +157,11 @@ it promises, on the next request.
 5. **Given** a disabled project, **When** an owner clones it, **Then** the clone is disabled too.
 6. **Given** a policy change, **Then** it appears in the audit log and members with agents on the project are notified.
 7. **Given** an owner on the AI agents section of the project options, **When** the project is set to allowed, **Then**
-   they can also choose which kinds of change agents may make there (direct edits, new files, deletes and moves, git
-   commits, push requests) and the deletion threshold; an agent is refused anything switched off, whatever its grant.
-8. **Given** an editor or viewer opening the same section, **Then** they see the policy and the connected agents but
-   cannot change anything except disconnecting their own agents.
+   they can also choose which kinds of change agents may make there (direct edits, new files, git commits, push
+   requests), whether deletes and moves are never allowed, need approval or need none, and the deletion threshold; an
+   agent is refused anything switched off, whatever its grant.
+8. **Given** an editor or viewer, **Then** they cannot open the project options, but see the policy and every
+   connected agent in the project header's agent list, and can disconnect only their own agents.
 9. **Given** an owner who disconnects another member's agent from the project, **Then** that agent's next request about
    the project is refused, the member is notified, and the agent's access to the member's other projects is unchanged.
 
@@ -214,8 +225,7 @@ once).
    answer equals the first; **given** the same key with a different body, **Then** it is refused.
 5. **Given** an edit that would remove more than the deletion threshold, **When** it is submitted, **Then** it is not
    applied and waits as a pending action for the user's approval.
-6. **Given** an applied agent change, **When** the user clicks "revert" on it, **Then** that change alone is undone.
-7. **Given** a role downgrade that happens while an edit is in flight, **When** the edit reaches the document, **Then**
+6. **Given** a role downgrade that happens while an edit is in flight, **When** the edit reaches the document, **Then**
    it is refused.
 
 ---
@@ -257,8 +267,8 @@ The assistant reorganises a folder: it moves three files, deletes one, commits, 
 delete arrive in the writer's review list as pending actions next to the suggestions, each listing exactly what it
 removes; the writer approves them with the same one-click buttons. The commit lands. The push waits for the writer's
 approval and re-authentication, and can never be forced. In another project, whose owner lets agents delete and move
-files without approval, the same reorganisation applies at once; the writer sees it in the agent's activity and
-restores a file the agent should not have deleted with one click.
+files without approval, the same reorganisation applies at once; the writer sees it in the agent's activity, and a
+file the agent should not have deleted comes back only from git.
 
 **Why this priority**: Needed for agents to do structural work, but riskier than editing, so it follows the edit
 stories.
@@ -273,8 +283,8 @@ push only after approval and re-authentication, and that nothing applies when th
    deletes or moves a file, **Then** nothing changes until the user approves, and the agent can follow the request's
    status.
 2. **Given** a project whose owner allows deletes and moves without approval, **When** the agent deletes or moves a
-   file, **Then** it applies at once, is listed in the agent's activity, and the user or an owner can restore the
-   deleted file or undo the move in one click for 30 days.
+   file, **Then** it applies at once and is listed in the agent's activity; AsciiDoCollab offers no undo for it, and the
+   setting said so when the owner chose it.
 3. **Given** a project where agents may never delete or move files, **When** the agent tries, **Then** it is refused,
    naming the project setting.
 4. **Given** a pending action, **When** it is not decided in 24 hours, **Then** it expires and nothing happens.
@@ -308,25 +318,28 @@ identical to the direct interface for the same grant, and that change notices ar
 
 ---
 
-### User Story 8 - Oversee and recover from what agents did (Priority: P2)
+### User Story 8 - Oversee what agents do and turn down what they propose (Priority: P2)
 
 The writer opens the agents page: each agent's projects, scopes, expiry, last use, today's usage against its quota, and
-its recent actions. An agent that looped hit its daily cap and was paused; the writer reviews what it did, reverts
-everything it changed today in one action, and resumes or revokes it. A project owner sees in the audit log which
-changes came from which agent acting for whom.
+its recent actions. An agent that looped hit its daily cap and was paused, leaving sixty open suggestions; the writer
+declines all of them in one click from the project review list, and resumes or revokes the agent. A project owner sees
+in the audit log which changes came from which agent acting for whom. Nothing an agent applied is reverted by
+AsciiDoCollab; the project's git history is where earlier text is recovered.
 
-**Why this priority**: Without visibility and a bulk undo, an agent mistake on shared content costs hours to repair.
+**Why this priority**: Without visibility and a one-click decline, an agent mistake on shared content costs hours to
+clean up.
 
 **Independent Test**: Drive an agent past its daily edit cap; confirm it is paused, the user is notified, the activity
-list is complete, "revert all from today" restores the earlier text while keeping human edits made since, and resume
-works.
+list is complete, "decline all" on its open suggestions and pending actions closes every one of them and changes no
+document, and resume works.
 
 **Acceptance Scenarios**:
 
 1. **Given** an agent past a daily cap, **Then** its further requests are refused until the user resumes it or the day
    ends, and the user is notified.
-2. **Given** an agent's changes interleaved with human typing, **When** the user reverts everything that agent did in a
-   period, **Then** the agent's changes are undone and the humans' remain.
+2. **Given** an agent with open suggestions and pending actions across several files, **When** the user declines all
+   of them in one click (from the project review list filtered to that agent, or from the agent's entry on the account
+   page), **Then** every one is closed as rejected, no document changes, and the agent is told.
 3. **Given** any agent action, **Then** the audit log shows the user, the agent, and the action.
 4. **Given** a connected agent, **When** the user clicks "revoke all", **Then** every agent of theirs stops at once.
 
@@ -358,7 +371,7 @@ minutes after its last request.
 2. **Given** an agent editing a file a person has open, **Then** the person sees the agent among the participants with
    an agent badge (not by colour alone), its claimed region highlighted and labelled, and its edits arriving live.
 3. **Given** text an agent changed, **When** a person points at the change marker, **Then** they see which agent, for
-   whom, when, and a "revert" action if they may edit.
+   whom and when.
 4. **Given** open suggestions or pending actions, **Then** the review panel and the project header show their count,
    and each pending action is reachable in one click.
 5. **Given** an agent connected to the project, **When** an owner or the agent's own user opens the connected-agent
@@ -422,6 +435,8 @@ the task, and that every comment it reads carries its author and is marked untru
 - Two agents of the same user: separate grants, separate claims, separate quotas.
 - An agent sends a huge read, batch or search: refused with the limit stated, before doing the work.
 - The agent and the user share an IP address: the agent's rate limits never consume the user's browser limits.
+- A pending action waits while its user is not signed in: nothing reaches them outside the app; after 24 hours it
+  expires, nothing happens, and the agent is told.
 - The instance is set to approval-required: every direct write and creation becomes a pending action.
 - A git operation holds the project (pull, branch switch): agent writes wait or are refused like human writes, never
   bypass the lock.
@@ -429,10 +444,11 @@ the task, and that every comment it reads carries its author and is marked untru
 - A comment by someone the user does not allow tells the agent to do something: the agent may read it, but no request
   event is sent, and it is marked untrusted with its author.
 - Two agents mention each other in replies: no request events are sent, so they cannot loop.
-- A file deleted without approval is restored after someone created a file at its path: it comes back beside it under
-  a stated name.
-- An agent deletes, without approval, a file someone has open: they are told it was deleted, by which agent, and how to
-  restore it.
+- A mentioned person later leaves the project: the mention stays as text and they get no further notifications.
+- An agent deletes, without approval, a file someone has open: they are told it was deleted and by which agent; the
+  last committed version is in git.
+- A project with no git repository allows changes without review: nothing can bring the earlier text back, and the
+  AI agents section says so next to every choice that allows it.
 
 ## Requirements *(mandatory)*
 
@@ -495,7 +511,8 @@ the task, and that every comment it reads carries its author and is marked untru
   connected agents through the project header's agent list, FR-079) MUST have an **AI agents** section containing: the
   policy with a plain explanation of each choice and of the default; when allowed, a toggle per kind of change agents
   may make (direct edits, new files, git commits, push requests), a three-way choice for deleting and moving files
-  (never, with approval (default), without approval), and the deletion threshold; an optional list of the agent clients
+  (never, with approval (default), without approval), and the deletion threshold; every choice that lets changes apply
+  without review MUST state that AsciiDoCollab cannot undo them and that git is the only way back; an optional list of the agent clients
   allowed in the project (default: every client the instance approved); and the list of connected agents (FR-078),
   searchable by agent or member, filterable by state and paged.
 - **FR-028b**: The section's per-project switches and client list MUST be part of the effective-permission
@@ -541,8 +558,12 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-041**: On accept, each suggestion MUST be checked against the current text: those that still match are applied
   together; those that do not MUST NOT be applied, become outdated with the current text shown, and notify the agent.
   A suggestion MUST never be partly applied.
-- **FR-042**: Each accept click MUST be one undoable step per document, covering every change of that click and nothing
-  else; undoing it MUST reopen the suggestions.
+- **FR-042**: Each accept click MUST be one step of the editor's own undo, per document, covering every change of that
+  click and nothing else; undoing it MUST reopen the suggestions. This is the in-editor undo while the document is
+  open; nothing is stored to undo it later.
+- **FR-042a**: An editor MUST be able to decline, in one click, every open suggestion and pending action of one agent
+  (from the project review list filtered to that agent, or from that agent's entry on the account page for the
+  projects where the user is an editor); the list declined is the one shown (FR-040).
 - **FR-043**: Accepting MUST require the clicking user to be an editor or owner and MUST be recorded as that user's
   action, with the proposal and the originating agent in the audit record.
 - **FR-044**: Agents MUST NOT be able to accept or reject any suggestion.
@@ -561,7 +582,11 @@ the task, and that every comment it reads carries its author and is marked untru
   tasks, suggestions) with anchor, quoted text, state, and author shown as a display name and whether it is a person or
   an agent; comment text MUST be marked as untrusted data, like document content (FR-032).
 - **FR-093**: People MUST be able to address an agent connected to the project by mentioning it in a comment or reply,
-  or by assigning it a task; the mention and assignment pickers MUST list connected agents as "<agent> for <user>".
+  or by assigning it a task; the mention and assignment pickers MUST list connected agents as "<agent> for <user>",
+  set apart from people.
+- **FR-093a**: The same mention picker MUST list the project's members; mentioning a member MUST notify them in the
+  notification centre (FR-087) with a link to the thread, and only members who can see the project can be mentioned.
+  Agents MUST be able to mention people in their replies; such a mention notifies the person like any other.
 - **FR-094**: A mention or assignment MUST send the agent a request event (FR-067) naming the thread only when its
   author is the agent's own user, or an editor or owner of the project and the user allows requests from other
   editors in the grant (default: only the user); otherwise the thread MUST state that the agent was not asked, and why.
@@ -588,8 +613,9 @@ the task, and that every comment it reads carries its author and is marked untru
   become a pending action.
 - **FR-057**: Agent edits MUST respect every lock and rule that applies to the user's own edits (for example, a project
   held by a git operation).
-- **FR-058**: Each applied agent change MUST be revertible on its own, and all changes by one agent in a chosen period
-  MUST be revertible together, keeping human edits made in between.
+- **FR-058**: AsciiDoCollab MUST NOT keep a history of applied changes for reverting them, for agents as for people;
+  applied agent changes are recovered through git. Every applied agent change MUST stay attributed (audit record and
+  change markers, FR-080) so people can tell what to recover.
 
 **Destructive actions and git**
 
@@ -598,9 +624,7 @@ the task, and that every comment it reads carries its author and is marked untru
   with the same accept/reject controls as suggestions, each listing exactly what it removes or sends.
 - **FR-059a**: When a project allows deletes and moves without approval, an agent's delete or move MUST apply at once,
   be audited, appear in the agent's activity and the project's change markers, and notify members who have the file
-  open. For 30 days the user or an owner MUST be able to undo it in one click: a deleted file comes back with its
-  content and its review items at its old path (or, if that path is taken, beside it under a stated name); a move goes
-  back. The instance's approval-required setting still turns these into pending actions, and a file a git operation
+  open. It cannot be undone in AsciiDoCollab; the file's last committed version is in git. The instance's approval-required setting still turns these into pending actions, and a file a git operation
   holds is refused like any other write.
 - **FR-060**: Pending actions MUST expire after 24 hours; on approval, all permission and policy checks MUST run again
   before the action executes; pushes MUST also require the user to re-authenticate and MUST never rewrite remote
@@ -652,7 +676,7 @@ the task, and that every comment it reads carries its author and is marked untru
   and actions allowed to the viewer (FR-028c, FR-073).
 - **FR-080**: The editor MUST show active agents among the participants with an agent badge and "<agent> for <user>",
   their claimed regions as labelled highlights, their edits live with their own cursor, and markers on text they
-  changed that show agent, user and time and offer revert to editors.
+  changed that show agent, user and time.
 - **FR-081**: The file tree MUST mark files an active agent is reading or editing, with the agent named on hover and in
   the accessible name.
 - **FR-082**: The review panel and the project header MUST show the count of open suggestions and pending actions;
@@ -674,12 +698,18 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-086**: The instance administration MUST have an **AI agents** section: the instance setting (FR-028), the list of
   agent clients (searchable and paged) with approve, suspend and remove, the self-registration switch (FR-011), and the default limits,
   quotas, expiries and threshold.
-- **FR-087**: Users MUST be notified in the app when: an agent of theirs is paused by a quota, disconnected by an owner,
-  or revoked by a rights change; a proposal or pending action awaits them; a project's agent policy changes for a
-  project where they have an agent.
+- **FR-087**: Users MUST be notified when: an agent of theirs is paused by a quota, disconnected by an owner, or revoked
+  by a rights change; a proposal or pending action awaits them; a project's agent policy changes for a project where
+  they have an agent; someone mentions them in a comment (FR-093a). Notifications MUST be delivered in the app only, through a notification centre in the header
+  (the app has none today) that shows an unread count and links each notification to where it can be acted on; no
+  email is sent.
 - **FR-088**: Every agent indicator MUST identify the agent and its user in text (not by colour or icon alone), be
   reachable and operable by keyboard, and agents connecting or disconnecting MUST be announced to assistive technology
   without stealing focus; all new controls MUST be built from the shared UI components and design tokens.
+- **FR-088a**: Agent indicators (badges, presence, claimed regions, cursors, suggestion and proposal accents, change
+  markers) MUST use one new agent colour, a design token with light and dark theme values that meet WCAG AA contrast
+  for text and 3:1 for non-text marks; it MUST be used for nothing else, MUST be the same for every agent (agents are
+  told apart by name), and MUST never be the only signal (FR-088).
 
 **Documentation in the Guided Tour**
 
@@ -689,7 +719,8 @@ the task, and that every comment it reads carries its author and is marked untru
   AI agents section of the project options; suggestions, proposals and one-click accept, reject and bulk actions;
   direct edits and why they never overwrite anyone's work; asking an agent for work in a comment; pending actions and
   the project's choice for deletes and moves; how agents appear in the editor, file tree,
-  project header and review panel; the Connected agents page (pause, revoke, revert); and the safety model (live role
+  project header and review panel; the Connected agents page (pause, revoke, decline everything an agent proposed); why
+  AsciiDoCollab has no revert and git is the history; and the safety model (live role
   cap, owner and instance switches, quotas, audit). It MUST note that in the read-only tour the controls are visible but
   disabled, as the Git chapter does for git.
 - **FR-090**: Existing tour chapters MUST be updated where the feature changes what they describe: the roles section
@@ -734,7 +765,7 @@ the task, and that every comment it reads carries its author and is marked untru
   agent and why not, the replies and suggestions answering it).
 - **Pending action**: a destructive request awaiting approval (kind, exact effects, requester, expiry, state).
 - **Edit session**: an agent's working context (files, last-seen versions, claimed regions, expiry).
-- **Agent change**: an applied agent edit or accepted batch, revertible as a unit.
+- **Agent change**: an applied agent edit or accepted batch, attributed to its agent and user; not stored for revert.
 - **Audit record** (existing): extended with the originating grant.
 
 ## Success Criteria *(mandatory)*
@@ -785,10 +816,11 @@ the task, and that every comment it reads carries its author and is marked untru
 - **Client approval**: instance administrators pre-approve agent clients; self-registration is an instance setting,
   off by default (FR-011).
 - **Review module** (comments, tasks, anchoring, rail, detached tray, project review list) is reused, not duplicated.
-- **Mentions are new**: comments have no mention feature today; tasks already have an assignee. Addressing an agent
-  adds a mention picker to comments and replies and lets a task's assignee be a connected agent (FR-093).
-- **Restorable deletes**: files have no trash today; restoring an agent's delete or move (FR-059a) needs the deleted
-  file's content and review items kept for 30 days.
+- **Mentions are new**: comments have no mention feature today; tasks already have an assignee. This feature adds a
+  mention picker for people and agents to comments and replies, and lets a task's assignee be a connected agent
+  (FR-093, FR-093a).
+- **No change history in AsciiDoCollab**: it keeps no history for reverting, and files have no trash; git is the
+  history. FR-054's short window serves only carrying edits over and change reports, not reverting.
 - **Agent edits land through the collaboration service**, as other server-side edits already do, so open editors see
   them live.
 - **Pending actions** are approved by the user whose agent asked, or by a project owner.
@@ -796,8 +828,6 @@ the task, and that every comment it reads carries its author and is marked untru
 - **Account suspension** does not exist today; account deletion and password change/reset are the revocation triggers.
 - **Phasing within the feature**: read-only (grants, credentials, read scopes, audit, policy, kill switches) →
   suggestions → direct edits → create/delete/git behind approvals → MCP; each phase updates the Guided Tour chapter for what it ships.
-- **Branch base**: this branch starts from the editor-ribbon branch (PR #21) and will be rebased onto `main` when that
-  merges.
 
 ### Out of Scope
 
