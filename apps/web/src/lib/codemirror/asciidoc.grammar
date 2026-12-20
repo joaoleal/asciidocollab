@@ -17,7 +17,7 @@
   docTitleToken,
   heading1Token, heading2Token, heading3Token, heading4Token, heading5Token,
   setextDocTitleToken, setextHeading1Token, setextHeading2Token, setextHeading3Token, setextHeading4Token,
-  setextUnderlineToken, quoteMarkToken,
+  setextUnderlineToken, quoteMarkToken, itemCommentToken,
   attrEntryToken,
   commentBlockDelim, commentLineToken,
   admonitionLineToken,
@@ -126,7 +126,7 @@ BlockMacro        { blockMacroToken }
 // markup. So `descListToken` is only the term's indent (often zero-width), the term is inline text, and
 // `descTermSeparator` is the separator; any definition on the same line is `inlineContent`, body text
 // like a wrapped continuation line.
-DescriptionList   { DescTerm inlineContent? lineEnd (DescriptionContinuation | ListContinuation)* }
+DescriptionList   { DescTerm inlineContent? lineEnd (DescriptionContinuation | ListContinuation | ItemComment)* }
 DescTerm          { descListToken inline* descTermSeparator }
 // A block title `.Title`: the token is the leading `.`, and the title text carries inline markup.
 BlockTitle        { blockTitleToken inlineContent? lineEnd }
@@ -169,7 +169,9 @@ CalloutListItem   { CalloutListMark inlineContent? lineEnd itemContinuation* }
 Continuation            { continuationLineToken continuationText }
 // A `+` line joining the next block to the list item or entry above (a list continuation).
 ListContinuation        { listContinuationToken }
-itemContinuation        { Continuation | ListContinuation }
+itemContinuation        { Continuation | ListContinuation | ItemComment }
+// A comment line inside a list item's or a description's text: Asciidoctor drops it and the text goes on.
+ItemComment[@name=CommentLine] { itemCommentToken }
 DescriptionContinuation { continuationLineToken continuationText }
 
 // ── Delimited blocks ──────────────────────────────────────────────────────────

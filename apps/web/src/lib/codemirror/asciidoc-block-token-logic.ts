@@ -227,6 +227,29 @@ function startsConditionalDirective(input: InputStream): boolean {
 /** The first letters of the URL schemes Asciidoctor links bare (`http`, `ftp`, `irc`, `file`). */
 const URL_SCHEME_STARTS = new Set([...'hfi'].map((char) => char.codePointAt(0)));
 
+/** A block macro line (`image::a.png[]`, `toc::[]`), which ends a list item's text. */
+const BLOCK_MACRO_START_RE = /^[\p{L}\p{N}_-]+::[^\s[]*\[/u;
+
+/**
+ * Whether the line at the cursor ends the text of the list item or description above it rather than
+ * continuing it: a list marker of any kind, a block attribute line or anchor, a delimiter, a block
+ * macro, a `+` alone or a preprocessor directive, as Asciidoctor reads list text.
+ *
+ * @param input - The token position, at a non-blank line start.
+ * @returns `true` when the line starts something of its own.
+ */
+function endsItemText(input: InputStream): boolean {
+  let indent = 0;
+  while (input.peek(indent) === SPACE || input.peek(indent) === TAB) indent++;
+  if (startsListMarker(input, indent) || startsCalloutMarker(input) || findDescriptionTerm(input) !== null) return true;
+  if (startsBlockAttributesAt(input, 0) || startsDelimitedBlock(input) || isPlusLine(input, 0)) return true;
+  if (startsConditionalDirective(input) || peekString(input, 'include::')) return true;
+  let length = 0;
+  while (input.peek(length) !== NEWLINE && input.peek(length) !== -1 && length < 2000) length++;
+  const line = readText(input, length).trimEnd();
+  return BLOCK_MACRO_START_RE.test(line) && line.endsWith(']');
+}
+
 /** The styles under which Asciidoctor reads a list's lines as the verbatim text of a paragraph. */
 const LIST_VERBATIM_STYLES = new Set(['source', 'listing', 'literal']);
 
@@ -493,7 +516,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     docTitleToken: documentTitleToken,
     heading1Token, heading2Token, heading3Token, heading4Token, heading5Token,
     setextDocTitleToken, setextHeading1Token, setextHeading2Token, setextHeading3Token, setextHeading4Token,
-    setextUnderlineToken, quoteMarkToken,
+    setextUnderlineToken, quoteMarkToken, itemCommentToken,
     attrEntryToken: attributeEntryToken,
     commentBlockDelim, commentLineToken, blockMacroToken, descListToken, descTermSeparator, bareUrlToken,
     listingDelim, literalDelim, exampleDelim, sidebarDelim, quoteDelim, passthroughDelim,
@@ -1278,6 +1301,20 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // as the principal-text continuation. `Stack.canShift` keeps ordinary paragraphs — where no
     // continuation is expected — untouched. The marker is ZERO-WIDTH, ending where the line starts
     // even if a declined branch above advanced: the line's text is parsed as inline content after it.
+    // A list item's or a description's text runs on over a line that would open a block elsewhere
+    // (a title, an admonition, an attribute entry…), as Asciidoctor reads the text; a comment line in it
+    // is dropped.
+    if (firstChar !== NEWLINE && firstChar !== -1 && stack.canShift(continuationLineToken)) {
+      if (firstChar === SLASH && input.peek(1) === SLASH && input.peek(2) !== SLASH && stack.canShift(itemCommentToken)) {
+        consumeToEOL(input);
+        input.acceptToken(itemCommentToken);
+        return;
+      }
+      if (!endsItemText(input)) {
+        input.acceptToken(continuationLineToken);
+        return;
+      }
+    }
     if (readBlockStart(input, stack)) return;
     // A `+` alone on its line joins the next block to the list item or entry above.
     if (firstChar === PLUS && isPlusLine(input, lineStart - input.pos) && stack.canShift(listContinuationToken)) {

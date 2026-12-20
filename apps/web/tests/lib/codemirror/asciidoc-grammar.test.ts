@@ -441,6 +441,39 @@ describe('AsciiDoc Lezer Grammar', () => {
   // did not start a new block.
   // An empty list item (`. ` / `* ` with no text on the marker line) must not break the list: the
   // glued following line is the item's principal-text continuation, not a new paragraph.
+  // A list item's or a description's text runs on over lines that would open a block elsewhere, as
+  // Asciidoctor reads it: only a blank line, a list marker of any kind, a block attribute line, a
+  // delimiter, a block macro, a `+` or a preprocessor directive ends it.
+  describe('a list item or description text absorbs its glued lines', () => {
+    test.each([
+      ['* item\n== Head\n', 'Heading1'], ['* item\n.Title\n', 'BlockTitle'],
+      ['* item\nNOTE: x\n', 'AdmonitionNoteParagraph'], ['* item\n:attr: v\n', 'AttributeEntry'],
+      ['Term:: def\n== Head\n', 'Heading1'], ['* item\n# h\n', 'DocumentTitle'], ['* item\n> q\n', 'QuoteParagraph'],
+      ['* item\n---\n', 'ThematicBreak'], ["* item\n'''\n", 'ThematicBreak'], ['* item\n<<<\n', 'PageBreak'],
+    ])('%j is item text, not a %s', (source, node) => {
+      const tree = parseDocument(source);
+      expect(hasNode(tree, node)).toBe(false);
+      expect(hasNode(tree, 'Continuation') || hasNode(tree, 'DescriptionContinuation')).toBe(true);
+      expect(hasNode(tree, 'Paragraph')).toBe(false);
+    });
+
+    test('a comment line inside the text is a comment, and the text goes on after it', () => {
+      const tree = parseDocument('* item\n// c\nmore\n');
+      expect(hasNode(tree, 'CommentLine')).toBe(true);
+      expect(hasNode(tree, 'Continuation')).toBe(true);
+      expect(hasNode(tree, 'Paragraph')).toBe(false);
+    });
+
+    test.each([
+      ['* item\n[NOTE]\nx\n', 'BlockAttributeLine'], ['* item\n----\ncode\n----\n', 'ListingBlock'],
+      ['* item\n<1> x\n', 'CalloutListItem'], ['* item\nTerm:: d\n', 'DescriptionList'],
+      ['* item\n. ord\n', 'OrderedListItem'], ['* item\nimage::a.png[]\n', 'BlockMacro'],
+      ['* item\nifdef::x[]\nmore\nendif::[]\n', 'Conditional'],
+    ])('%j ends the text at a %s', (source, node) => {
+      expect(hasNode(parseDocument(source), node)).toBe(true);
+    });
+  });
+
   describe('empty list item keeps the list (continuation, not a paragraph)', () => {
     test('an ordered list survives an empty `. ` item and continues', () => {
       const tree = parseDocument('. part of list\n. \nstill part of list\n');
