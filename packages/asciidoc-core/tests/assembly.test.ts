@@ -342,6 +342,25 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.content).toContain('[placeholder ch1.adoc]');
   });
 
+  it('emits nothing but attribute entries for an include nested under a header include', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\ninclude::attrs.adoc[]\n:toc:\n\nBody.',
+      'attrs.adoc': ':a: 1\ninclude::missing.adoc[]\ninclude::more.adoc[]',
+      'more.adoc': ':b: 2\nSome prose.',
+    }), hide);
+    expect(result.content).toBe('= Guide\n:a: 1\n:b: 2\n:toc:\n\nBody.');
+  });
+
+  it('continues the header past a wrapped attribute entry', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\nAna Rita\nv1.0\n:description: a long \\\n  value\ninclude::attrs.adoc[]\n:toc:\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': ':product: Tidewater',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
   it('places a placeholder for an include that opens a document without a header', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'Some prose.\ninclude::ch1.adoc[]',

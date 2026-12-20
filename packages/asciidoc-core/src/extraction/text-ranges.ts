@@ -153,7 +153,8 @@ function scanBlock(content: string, from: number, to: number, ranges: TextSpan[]
     const escaped = content[index - 1] === '\\';
     const opener = escaped ? undefined : LITERAL_MACRO_OPENERS.find((name) => content.startsWith(name, index));
     if (opener !== undefined) {
-      const close = closerAfter(nextBracket, index + opener.length + 1); // at least one character of content
+      // A formula needs at least one character; Asciidoctor closes an empty `pass:[]` at once.
+      const close = closerAfter(nextBracket, index + opener.length + (opener === 'pass:[' ? 0 : 1));
       if (close !== -1) {
         ranges.push({ from: index, to: close + 1 });
         index = close + 1;

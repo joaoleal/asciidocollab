@@ -1251,6 +1251,12 @@ describe('extractReferences over verbatim and empty targets', () => {
     expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef')).toEqual([]);
   });
 
+  // Asciidoctor closes an empty `pass:[]` at once; an inline formula needs at least one character.
+  test('an empty pass macro hides nothing after it', () => {
+    const references = extractReferences('f1', 'pass:[] Use {product} and <<install>>, then link:x[y].\n');
+    expect(references.filter((r) => r.kind !== 'include').map((r) => r.target)).toEqual(['install', 'product']);
+  });
+
   test('a plus inside a listing does not pair with a plus after it', () => {
     const references = extractReferences('f1', '----\ni++;\n----\nSee <<setup>> in C++.\n');
     expect(references.filter((r) => r.kind === 'xref').map((r) => r.target)).toEqual(['setup']);
