@@ -56,8 +56,9 @@ reader can check them.
 
 - **Decision**: Access and refresh tokens are 256-bit random opaque strings. Only their sha256 is stored, together with
   the grant, the DPoP key thumbprint (`jkt`, RFC 7638), the audience (resource indicator) and the expiry. Access tokens
-  live 10 minutes; refresh tokens rotate on every use and belong to a family; reuse of a spent refresh token revokes the
-  grant (FR-005). Every agent request carries `Authorization: DPoP <token>` and a `DPoP` proof JWT; the server checks
+  live 10 minutes. A refresh token is used only to renew an expired access token (about once every 10 minutes, never
+  per request); each renewal replaces it with a new one of the same family, and presenting a replaced refresh token
+  again revokes the grant (FR-005). An ordinary request never touches the refresh token. Every agent request carries `Authorization: DPoP <token>` and a `DPoP` proof JWT; the server checks
   the proof's signature against its embedded JWK, `htm`, `htu`, `iat` (±60 s), `ath`, a server-issued nonce, the `jti`
   replay cache, and that the key's thumbprint equals the token's `jkt`.
 - **Expected `htu`**: the existing public URL setting `ASCIIDOCOLLAB_API_FRONTEND_URL` (`config.server.frontendUrl`,
@@ -370,7 +371,7 @@ reader can check them.
 
 - **Decision**: Draft an amendment (security constitution 1.3.0 → 1.4.0) adding a section "Delegated Agent
   Credentials" beside "Session-based authentication": OAuth 2.1 with PKCE and the device grant only; DPoP-bound opaque
-  tokens stored hashed; 10-minute access tokens; rotating refresh tokens with reuse detection; agent credentials
+  tokens stored hashed; 10-minute access tokens; a refresh token replaced at each renewal (not each request), with reuse detection; agent credentials
   accepted only on the agent interface and never on browser routes; effective permission recomputed per request; no
   long-lived personal tokens. The draft text is in [plan.md](./plan.md) › Constitution Check; ratification follows the
   constitution's amendment procedure and is a task before any token is issued.

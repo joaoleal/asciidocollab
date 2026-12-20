@@ -181,9 +181,10 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
     > **Delegated agent credentials.** External agents authenticate only with OAuth 2.1 credentials a user granted in
     > a signed-in browser session: authorization code with PKCE (S256) or the device authorization grant; no implicit,
     > password or long-lived personal tokens. Access tokens are opaque, sender-constrained with DPoP, live at most 10
-    > minutes and are stored only as hashes; refresh tokens rotate on every use and reuse revokes the grant. Agent
-    > credentials are accepted only on the agent interface and its MCP adapter, never on browser routes, and browser
-    > session cookies are refused on the agent interface. An agent's effective permission is recomputed on every
+    > minutes and are stored only as hashes. An agent renews its access token with its refresh token, about once every
+    > 10 minutes and never per request; each renewal replaces the refresh token, and presenting a replaced refresh
+    > token again revokes the grant. Agent credentials are accepted only on the agent interface and its MCP adapter,
+    > never on browser routes, and browser session cookies are refused on the agent interface. An agent's effective permission is recomputed on every
     > request and before every write from the grant, the user's current project role, the project agent policy and
     > the instance setting; global administrator rights never apply. Password change or reset and account deletion
     > revoke every grant.
