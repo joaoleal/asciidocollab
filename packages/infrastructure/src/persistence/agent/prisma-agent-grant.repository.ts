@@ -73,6 +73,9 @@ function toDomain(row: GrantRow): AgentGrant {
   );
 }
 
+/** Rolls back a listed revocation whose list is no longer the truth; never leaves the adapter. */
+class ListedGrantsChanged extends Error {}
+
 /**
  * Stores grants in `agent_grants` and their project rows in `agent_grant_projects`. The bulk changes
  * are conditional updates (`state <> REVOKED`, `removedAt IS NULL`), so a grant two processes race to
@@ -238,6 +241,46 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
    */
   async revokeAllForUser(userId: UserId, reason: AgentGrantRevokedReason, at: Date): Promise<AgentGrant[]> {
     return this.revokeWhere({ userId: userId.value }, reason, at);
+  }
+
+  /**
+   * Revokes the listed grants in one transaction, each with an update conditional on its user, its
+   * state and the `updatedAt` shown, in id order so two of these never deadlock; then counts the
+   * user's grants still live. A missed condition or a grant left over rolls everything back. Under
+   * read committed a row changed by a transaction that committed first fails its condition, and a
+   * change waiting on a row lock re-reads the row and finds it revoked.
+   *
+   * @param userId - The user whose grants were listed.
+   * @param listed - Every grant as shown.
+   * @param reason - Why.
+   * @param at - When.
+   * @returns The grants revoked, or null when the list was not the current one.
+   * @throws {Error} Only on a storage failure.
+   */
+  async revokeListedForUser(
+    userId: UserId,
+    listed: ReadonlyArray<{ readonly id: AgentGrantId; readonly updatedAt: Date }>,
+    reason: AgentGrantRevokedReason,
+    at: Date,
+  ): Promise<AgentGrant[] | null> {
+    const ordered = listed.toSorted((a, b) => a.id.value.localeCompare(b.id.value));
+    if (new Set(ordered.map((item) => item.id.value)).size !== ordered.length) return null;
+    const revoked = await this.prisma.$transaction(async (tx) => {
+      for (const item of ordered) {
+        const result = await tx.agentGrant.updateMany({
+          where: { id: item.id.value, userId: userId.value, state: { not: 'REVOKED' }, updatedAt: item.updatedAt },
+          data: { state: 'REVOKED', pauseReason: null, revokedReason: reason, updatedAt: at },
+        });
+        if (result.count !== 1) throw new ListedGrantsChanged();
+      }
+      const remaining = await tx.agentGrant.count({ where: { userId: userId.value, state: { not: 'REVOKED' } } });
+      if (remaining !== 0) throw new ListedGrantsChanged();
+      return ordered.map((item) => item.id.value);
+    }).catch((error: unknown) => {
+      if (error instanceof ListedGrantsChanged) return null;
+      throw error;
+    });
+    return revoked === null ? null : this.loadAll(revoked);
   }
 
   /**

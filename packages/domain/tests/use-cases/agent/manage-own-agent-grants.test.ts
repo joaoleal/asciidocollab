@@ -5,6 +5,8 @@ import {
   AgentStateTransitionError,
   AUDIT_AGENT_GRANT_RESUMED,
   ChangeOwnAgentGrantUseCase,
+  EndAgentGrant,
+  NotifyUsersUseCase,
   FileNodeId,
   ListOwnAgentGrantsUseCase,
   ListOwnGrantProjectsUseCase,
@@ -13,9 +15,17 @@ import {
   utcDay,
 } from '../../../src';
 import type { ListOwnAgentGrantsInput, OwnAgentGrantsDependencies } from '../../../src';
+import { InMemoryAgentGrantRepository } from '../../ports/agent/in-memory-agent-grant.repository';
 import { InMemoryAgentUsageRepository } from '../../ports/agent/in-memory-agent-usage.repository';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
 import { NOW, OTHER_USER, PROJECT, SECOND_PROJECT, USER, connectedAgent, oauthWorld, type OAuthWorld } from './oauth-world';
+
+/** A grant store whose listed revocation always finds the list stale, as after a racing change. */
+class StaleListGrantRepository extends InMemoryAgentGrantRepository {
+  override async revokeListedForUser(): Promise<null> {
+    return null;
+  }
+}
 
 /**
  * Wires the own-grant use cases over the world, with named projects and some usage today.
@@ -167,5 +177,28 @@ describe('the user’s own agent grants', () => {
     const done = await change.revokeAll(USER, [{ id: grant.id.value, updatedAt: grant.updatedAt }]);
     if (!done.success) throw done.error;
     expect(done.value.map((item) => item.state)).toEqual(['REVOKED']);
+  });
+
+  it('refuses revoke-all, revoking nothing, when the grants change at the moment of revocation', async () => {
+    const world = await oauthWorld();
+    const { grant } = await connectedAgent(world);
+    const { deps } = await ownDependencies(world);
+    // The store finds the list stale when it revokes, as when a pause commits just before: an earlier
+    // read that still matched must not stand in for that check.
+    const grants = new StaleListGrantRepository();
+    await grants.save(grant);
+    const endAgentGrant = new EndAgentGrant({
+      grants,
+      clients: world.clients,
+      tokens: world.tokens,
+      streams: world.streams,
+      notifyUsers: new NotifyUsersUseCase(world.notifications, world.clock),
+      auditLogs: world.auditLogs,
+      clock: world.clock,
+    });
+    const change = new ChangeOwnAgentGrantUseCase({ ...deps, grants, endAgentGrant });
+    const refused = await change.revokeAll(USER, [{ id: grant.id.value, updatedAt: grant.updatedAt }]);
+    expect(refused.success ? null : refused.error).toBeInstanceOf(AgentGrantsChangedError);
+    expect(await grants.findById(grant.id)).toMatchObject({ state: 'ACTIVE' });
   });
 });

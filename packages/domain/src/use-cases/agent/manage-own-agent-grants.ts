@@ -17,7 +17,7 @@ import type { EndAgentGrant } from '../../services/end-agent-grant';
 import type { InstanceAgentSettings } from '../../services/instance-agent-settings';
 import type { RequestContext } from '../../types/request-context';
 import type { Result } from '../../types/result';
-import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
+import { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess } from '../audit-recording';
@@ -38,7 +38,7 @@ export interface OwnAgentGrantsDependencies {
   /** Today's edits per grant. */
   readonly usage: Pick<AgentUsageRepository, 'usedOn'>;
   /** Pauses and revokes with their side effects: streams closed, tokens revoked, audit. */
-  readonly endAgentGrant: Pick<EndAgentGrant, 'pause' | 'revoke' | 'revokeAllForUser'>;
+  readonly endAgentGrant: Pick<EndAgentGrant, 'pause' | 'revoke' | 'revokeListed'>;
   /** Where resumes are recorded. */
   readonly auditLogs: AuditLogRepository;
   /** Time for today's usage and transitions. */
@@ -102,6 +102,9 @@ export interface ShownGrant {
   /** Its last change, as shown. */
   readonly updatedAt: Date;
 }
+
+/** The shape of a grant id. */
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
  * Pages a list by id.
@@ -313,7 +316,8 @@ export class ChangeOwnAgentGrantUseCase {
 
   /**
    * Revokes every grant the user holds, but only when the list they were shown is the current one: the
-   * same live grants, none changed since. Otherwise nothing is revoked.
+   * same live grants, none changed since. The comparison and the revocation are one atomic step of the
+   * grant store, so a change landing between them cannot slip through; otherwise nothing is revoked.
    *
    * @param userId - The signed-in user.
    * @param shown - Every live grant as the user was shown it.
@@ -326,16 +330,14 @@ export class ChangeOwnAgentGrantUseCase {
     shown: readonly ShownGrant[],
     context?: RequestContext,
   ): Promise<Result<AgentGrant[], AgentGrantsChangedError>> {
-    const held = await this.dependencies.grants.listForUser(userId);
-    const live = held.filter((grant) => grant.state !== 'REVOKED');
-    const matches =
-      live.length === shown.length &&
-      new Set(shown.map((grant) => grant.id)).size === shown.length &&
-      live.every((grant) =>
-        shown.some((item) => item.id === grant.id.value && item.updatedAt.getTime() === grant.updatedAt.getTime()),
-      );
-    if (!matches) return { success: false, error: new AgentGrantsChangedError() };
-    const revoked = await this.dependencies.endAgentGrant.revokeAllForUser(userId, 'REVOKE_ALL', { actorId: userId, context });
+    const listed: Array<{ id: AgentGrantId; updatedAt: Date }> = [];
+    for (const item of shown) {
+      // An id that is not a grant id cannot name one of the user's grants: the list is not current.
+      if (!UUID_V4.test(item.id)) return { success: false, error: new AgentGrantsChangedError() };
+      listed.push({ id: AgentGrantId.create(item.id), updatedAt: item.updatedAt });
+    }
+    const revoked = await this.dependencies.endAgentGrant.revokeListed(userId, listed, 'REVOKE_ALL', { actorId: userId, context });
+    if (revoked === null) return { success: false, error: new AgentGrantsChangedError() };
     return { success: true, value: revoked };
   }
 }

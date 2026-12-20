@@ -117,6 +117,30 @@ export class EndAgentGrant {
   }
 
   /**
+   * Revokes exactly the grants a user was shown, in one atomic step of the store that refuses when the
+   * list is no longer the truth (a grant changed, added or revoked since), then runs the side effects
+   * for each grant revoked.
+   *
+   * @param userId - The user whose grants were listed.
+   * @param listed - Every live grant as shown: its id and `updatedAt`.
+   * @param reason - Why, normally `REVOKE_ALL`.
+   * @param options - Who acts and from where.
+   * @returns The grants revoked, or null when the list was not the current one and nothing changed.
+   * @throws {Error} Only on a storage failure while changing the grants.
+   */
+  async revokeListed(
+    userId: UserId,
+    listed: ReadonlyArray<{ readonly id: AgentGrantId; readonly updatedAt: Date }>,
+    reason: AgentGrantRevokedReason,
+    options: EndAgentGrantOptions,
+  ): Promise<AgentGrant[] | null> {
+    const revoked = await this.deps.grants.revokeListedForUser(userId, listed, reason, this.deps.clock.now());
+    if (revoked === null) return null;
+    await this.settleRevoked(revoked, options);
+    return revoked;
+  }
+
+  /**
    * Finishes grants already stored as revoked by a bulk repository operation (a sweep, a member's
    * removal): revokes their credentials, closes their streams, notifies and audits.
    *

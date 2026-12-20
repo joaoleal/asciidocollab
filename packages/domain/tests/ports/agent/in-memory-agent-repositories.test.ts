@@ -196,6 +196,19 @@ describeAgentGrantRepositoryContract(async () => {
     listForUser: async (user) => idsInOrder(await repository.listForUser(USERS[user])),
     findActiveForProject: async (project) => ids(await repository.findActiveForProject(PROJECTS[project])),
     revokeAllForUser: async (user, at) => ids(await repository.revokeAllForUser(USERS[user], 'PASSWORD_CHANGED', at)),
+    async listLive(user) {
+      const listed = await repository.listForUser(USERS[user]);
+      return listed.filter((grant) => grant.state !== 'REVOKED').map((grant) => ({ id: grant.id.value, updatedAt: grant.updatedAt }));
+    },
+    async revokeListedForUser(user, listed, at) {
+      const revoked = await repository.revokeListedForUser(
+        USERS[user],
+        listed.map((item) => ({ id: AgentGrantId.create(item.id), updatedAt: item.updatedAt })),
+        'REVOKE_ALL',
+        at,
+      );
+      return revoked === null ? null : ids(revoked);
+    },
     markProjectRemoved: async (user, project, at) =>
       ids(await repository.markProjectRemoved(USERS[user], PROJECTS[project], 'MEMBER_REMOVED', at)),
     expireBefore: async (at) => ids(await repository.expireBefore(at)),

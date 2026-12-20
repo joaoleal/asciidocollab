@@ -95,6 +95,27 @@ export interface AgentGrantRepository {
   revokeAllForUser(userId: UserId, reason: AgentGrantRevokedReason, at: Date): Promise<AgentGrant[]>;
 
   /**
+   * Revokes the grants a user was shown, as one atomic step, only when the list is still the truth:
+   * it names every grant of the user that is not revoked, each once, each unchanged since the
+   * `updatedAt` shown. A grant changed, added or revoked by someone else before the step commits makes
+   * the whole call refuse and revoke nothing; a change that lands after it finds the grants revoked.
+   *
+   * @param userId - The user whose grants were listed.
+   * @param listed - Every grant as shown: its id and its `updatedAt`.
+   * @param reason - Why, normally `REVOKE_ALL`.
+   * @param at - When.
+   * @returns The grants revoked (empty when the user had none live and the list was empty), or null
+   *   when the list was not the current one.
+   * @throws {Error} Only on a storage failure.
+   */
+  revokeListedForUser(
+    userId: UserId,
+    listed: ReadonlyArray<{ readonly id: AgentGrantId; readonly updatedAt: Date }>,
+    reason: AgentGrantRevokedReason,
+    at: Date,
+  ): Promise<AgentGrant[] | null>;
+
+  /**
    * Removes a project from every grant of a user that still covers it, keeping the rows; a grant left
    * with no live project is revoked with `NO_PROJECTS`.
    *

@@ -77,6 +77,26 @@ export class InMemoryAgentGrantRepository implements AgentGrantRepository {
     );
   }
 
+  async revokeListedForUser(
+    userId: UserId,
+    listed: ReadonlyArray<{ readonly id: AgentGrantId; readonly updatedAt: Date }>,
+    reason: AgentGrantRevokedReason,
+    at: Date,
+  ): Promise<AgentGrant[] | null> {
+    const live = [...this.storage.values()].filter((grant) => grant.userId.equals(userId) && grant.state !== 'REVOKED');
+    const current =
+      live.length === listed.length &&
+      new Set(listed.map((item) => item.id.value)).size === listed.length &&
+      listed.every((item) =>
+        live.some((grant) => grant.id.equals(item.id) && grant.updatedAt.getTime() === item.updatedAt.getTime()),
+      );
+    if (!current) return null;
+    return this.changeEach(
+      (grant) => listed.some((item) => item.id.equals(grant.id)),
+      (grant) => grant.revoke(reason, at),
+    );
+  }
+
   async markProjectRemoved(
     userId: UserId,
     projectId: ProjectId,

@@ -147,6 +147,22 @@ export interface AgentGrantContractDriver {
    */
   revokeAllForUser(user: GrantContractUser, at: Date): Promise<string[]>;
   /**
+   * Calls `listForUser` and keeps the grants that are not revoked, as a page shows them.
+   *
+   * @param user - The user.
+   * @returns Each live grant's id and `updatedAt`, in the order returned.
+   */
+  listLive(user: GrantContractUser): Promise<Array<{ id: string; updatedAt: Date }>>;
+  /**
+   * Calls `revokeListedForUser` with reason `REVOKE_ALL`.
+   *
+   * @param user - The user.
+   * @param listed - The grants as shown, ids and `updatedAt`.
+   * @param at - When.
+   * @returns The revoked grant ids, sorted, or null when the store refused because the list was not current.
+   */
+  revokeListedForUser(user: GrantContractUser, listed: ReadonlyArray<{ id: string; updatedAt: Date }>, at: Date): Promise<string[] | null>;
+  /**
    * Calls `markProjectRemoved` with reason `MEMBER_REMOVED`.
    *
    * @param user - The user.
@@ -330,6 +346,76 @@ export function describeAgentGrantRepositoryContract(makeDriver: () => Promise<A
       expect(await driver.find(first)).toMatchObject({ revokedReason: 'PASSWORD_CHANGED' });
       expect(await driver.find(other)).toMatchObject({ state: 'ACTIVE' });
       expect(await driver.revokeAllForUser('alice', at(2000))).toEqual([]);
+    });
+
+    it('revokes exactly the listed grants when they are every live grant of the user, unchanged', async () => {
+      const first = await issue('alice', ['first']);
+      const second = await issue('alice', ['second']);
+      const other = await issue('bob', ['first']);
+      const listed = await driver.listLive('alice');
+      expect(await driver.revokeListedForUser('alice', listed, at(1000))).toEqual(sorted([first, second]));
+      expect(await driver.find(first)).toMatchObject({ state: 'REVOKED', revokedReason: 'REVOKE_ALL' });
+      expect(await driver.find(second)).toMatchObject({ state: 'REVOKED', revokedReason: 'REVOKE_ALL' });
+      expect(await driver.find(other)).toMatchObject({ state: 'ACTIVE' });
+      expect(await driver.revokeListedForUser('alice', [], at(2000))).toEqual([]);
+    });
+
+    it('refuses and revokes nothing when a listed grant changed after it was listed', async () => {
+      const first = await issue('alice', ['first']);
+      const second = await issue('alice', ['second']);
+      const listed = await driver.listLive('alice');
+      await driver.change(second, 'pause', at(1000));
+      expect(await driver.revokeListedForUser('alice', listed, at(2000))).toBeNull();
+      expect(await driver.find(first)).toMatchObject({ state: 'ACTIVE' });
+      expect(await driver.find(second)).toMatchObject({ state: 'PAUSED' });
+    });
+
+    it('refuses and revokes nothing when a live grant is missing from the list', async () => {
+      const first = await issue('alice', ['first']);
+      const listed = await driver.listLive('alice');
+      const later = await issue('alice', ['second'], { createdAt: at(1000) });
+      expect(await driver.revokeListedForUser('alice', listed, at(2000))).toBeNull();
+      expect(await driver.find(first)).toMatchObject({ state: 'ACTIVE' });
+      expect(await driver.find(later)).toMatchObject({ state: 'ACTIVE' });
+    });
+
+    it('refuses a list naming another user’s grant, a revoked grant or one grant twice', async () => {
+      const mine = await issue('alice', ['first']);
+      const theirs = await issue('bob', ['first']);
+      const [shown] = await driver.listLive('alice');
+      const [bobs] = await driver.listLive('bob');
+      if (shown === undefined || bobs === undefined) throw new Error('expected listed grants');
+      expect(await driver.revokeListedForUser('alice', [shown, bobs], at(1000))).toBeNull();
+      expect(await driver.revokeListedForUser('alice', [shown, shown], at(1000))).toBeNull();
+      expect(await driver.find(mine)).toMatchObject({ state: 'ACTIVE' });
+      expect(await driver.find(theirs)).toMatchObject({ state: 'ACTIVE' });
+      await driver.revokeAllForUser('bob', at(1000));
+      expect(await driver.revokeListedForUser('alice', [shown, { id: theirs, updatedAt: at(1000) }], at(2000))).toBeNull();
+      expect(await driver.find(mine)).toMatchObject({ state: 'ACTIVE' });
+    });
+
+    it('revokes all of the list or none of it when a listed grant changes at the same moment', async () => {
+      for (let round = 0; round < 5; round += 1) {
+        const grants = [await issue('alice', ['first']), await issue('alice', ['second']), await issue('alice', ['third'])];
+        const listed = await driver.listLive('alice');
+        const racing = grants[round % grants.length] ?? grants[0];
+        if (racing === undefined) throw new Error('expected a grant');
+        const [outcome] = await Promise.all([
+          driver.revokeListedForUser('alice', listed, at(1000 + round)),
+          // A pause that loads the grant after the revocation is refused by the entity: also a valid order.
+          driver.change(racing, 'pause', at(1000 + round)).catch(() => undefined),
+        ]);
+        const snapshots = await Promise.all(grants.map((id) => driver.find(id)));
+        const states = snapshots.map((snapshot) => snapshot?.state);
+        if (outcome === null) {
+          expect(states).not.toContain('REVOKED');
+          expect(await driver.find(racing)).toMatchObject({ state: 'PAUSED' });
+        } else {
+          expect(outcome).toEqual(sorted(grants));
+          expect(states).toEqual(['REVOKED', 'REVOKED', 'REVOKED']);
+        }
+        await driver.revokeAllForUser('alice', at(5000 + round));
+      }
     });
 
     it('removes a project from a user’s grants and revokes a grant left without one', async () => {
