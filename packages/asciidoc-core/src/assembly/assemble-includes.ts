@@ -638,7 +638,7 @@ export function assembleIncludes(
       if (header !== null && conditionals.isActive()) {
         const wasAboveTitle = header.isAboveTitle();
         // A single-line conditional (`ifdef::flag[text]`) is the text it holds when active, else nothing.
-        const held = SINGLE_LINE_CONDITIONAL_RE.exec(line);
+        const held = SINGLE_LINE_CONDITIONAL_RE.exec(line.trimEnd());
         if (held === null) header.advance(lines, lineIndex);
         else {
           const condition = parseConditional(`${held[1]}[]`);

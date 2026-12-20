@@ -387,6 +387,13 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.content).toBe(':flag:\nifdef::flag[Intro.]\n[placeholder missing.adoc]\n\nBody');
   });
 
+  it('reads a single-line conditional with trailing whitespace as the text it holds', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':flag:\nifdef::flag[Intro.] \ninclude::missing.adoc[]\n\nBody',
+    }), hide);
+    expect(result.content).toBe(':flag:\nifdef::flag[Intro.] \n[placeholder missing.adoc]\n\nBody');
+  });
+
   it('reads an inactive single-line conditional as nothing, so the untitled entry run goes on', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': ':other:\nifdef::flag[Intro.]\ninclude::missing.adoc[]\n\nBody',
