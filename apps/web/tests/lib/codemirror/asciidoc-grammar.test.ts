@@ -1101,6 +1101,31 @@ describe('AsciiDoc Lezer Grammar', () => {
       const tree = parseDocument('Term;; Detail\n');
       expect(hasNode(tree, 'DescriptionList')).toBe(true);
     });
+
+    // Asciidoctor's term is any text before the first separator that a space or the line end follows.
+    test.each([
+      ['Term one::', 'Term one::'],
+      ['What is it?:: answer', 'What is it?::'],
+      ['`code`:: def', '`code`::'],
+      ['Term with *bold*:: def', 'Term with *bold*::'],
+      ['  Indented term:: def', '  Indented term::'],
+      ['a::b c:: d', 'a::b c::'],
+      ['Term:::: four', 'Term::::'],
+      ['Term::::: five', 'Term:::::'],
+      ['x ;; y', 'x ;;'],
+    ])('%j is a description-list entry whose term is %j', (line, term) => {
+      const source = `${line}\n`;
+      const terms = collectNodes(parseDocument(source), 'DescTerm');
+      expect(terms.map((node) => source.slice(node.from, node.to))).toEqual([term]);
+    });
+
+    test.each(['CPU::not a term', 'See image::a.png[] here', 'Para line'])('%j is not a description-list entry', (line) => {
+      expect(hasNode(parseDocument(`${line}\n`), 'DescriptionList')).toBe(false);
+    });
+
+    test('a term-shaped line inside a paragraph is paragraph text', () => {
+      expect(hasNode(parseDocument('Para\nTerm:: def\n'), 'DescriptionList')).toBe(false);
+    });
   });
 
   // ── Tables ───────────────────────────────────────────────────────────────────

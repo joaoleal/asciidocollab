@@ -868,8 +868,8 @@ describe('createBlockTokenLogic block detection', () => {
       expectAuthor(':toc: left\n', 'attrEntryToken'));
     test('a comment line is a comment, not an author line', () =>
       expectAuthor('// a note\n', 'commentLineToken'));
-    test('an empty `;` segment disqualifies the line', () =>
-      expectAuthor('Jane;;Doe\n', 'descListToken')); // `;;` is a description-list separator
+    // Nor is it a description-list term: a `;;` separator needs a space or the line end after it.
+    test('an empty `;` segment disqualifies the line', () => expectAuthor('Jane;;Doe\n', null));
     test('a blank line is not an author line', () => expectAuthor('\n', null));
     test('an over-long line is not an author line', () =>
       expectAuthor(`${'w'.repeat(600)}\n`, null));

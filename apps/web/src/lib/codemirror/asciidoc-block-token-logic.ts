@@ -2,7 +2,7 @@ import type { InputStream, Stack } from '@lezer/lr';
 
 import {
   NEWLINE, SPACE, TAB, EQUALS, DASH, STAR, UNDERSCORE, BACKTICK,
-  PLUS, SLASH, COLON, PIPE, DOT, LBRACK, RBRACK, SEMICOLON, COMMA,
+  PLUS, SLASH, COLON, PIPE, DOT, LBRACK, RBRACK, COMMA,
   APOSTROPHE, LANGLE, BANG, BACKSLASH, HASH, TILDE, CARET,
   isBreakLine,
   endsLine,
@@ -22,6 +22,7 @@ import {
   isAlphaNumberOrDash,
   scanInlineMark,
   opensCrossReference,
+  findDescriptionTerm,
   scanScriptMark,
   SpanScanMemo,
 } from './asciidoc-block-token-helpers';
@@ -772,12 +773,6 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         if (lastClosePosition === offset - 1) {
           consumeToEOL(input); return acceptBlockToken(input, stack, blockMacroToken);
         }
-        consumeDescTerm(input, nameLength, COLON); return acceptBlockToken(input, stack, descListToken);
-      }
-
-      // `;;` description-list term separator (research D3).
-      if (nameLength > 0 && input.peek(nameLength) === SEMICOLON && input.peek(nameLength + 1) === SEMICOLON) {
-        consumeDescTerm(input, nameLength, SEMICOLON); return acceptBlockToken(input, stack, descListToken);
       }
     }
 
@@ -791,18 +786,13 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         for (let index = 0; index <= digits + 1; index++) input.advance();
         return acceptBlockToken(input, stack, orderedMarker);
       }
-      let offset = 1;
-      while (offset < 200) {
-        const code = input.peek(offset);
-        if (code === COLON && input.peek(offset + 1) === COLON) {
-          consumeDescTerm(input, offset, COLON); return acceptBlockToken(input, stack, descListToken);
-        }
-        if (code === SEMICOLON && input.peek(offset + 1) === SEMICOLON) {
-          consumeDescTerm(input, offset, SEMICOLON); return acceptBlockToken(input, stack, descListToken);
-        }
-        if (code === NEWLINE || code === -1 || code === SPACE) break;
-        offset++;
-      }
+    }
+
+    // A description-list entry: any text, then its separator.
+    const term = findDescriptionTerm(input);
+    if (term !== null && stack.canShift(descListToken)) {
+      consumeDescTerm(input, term.termLength, term.separator);
+      return acceptBlockToken(input, stack, descListToken);
     }
     return false;
   }
@@ -895,7 +885,10 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // only by closing the block and opening a new paragraph, which then absorbed every following line
     // (a list item's `_Title_.` line swallowed the rest of the list).
     const emphasis = emphasisTokens.get(input.next);
-    const startsOwnLine = isLineStart(input) && (stack.canShift(paragraphLineToken) || stack.canShift(continuationLineToken));
+    // A line that belongs to the open block, or that starts a description-list term (`` `code`:: ``),
+    // is read by the line-start branches first.
+    const startsOwnLine = isLineStart(input) && (stack.canShift(paragraphLineToken) || stack.canShift(continuationLineToken) ||
+      (stack.canShift(descListToken) && findDescriptionTerm(input) !== null));
     if (emphasis !== undefined && !startsOwnLine) {
       const token = emphasis;
       if (stack.canShift(token)) {

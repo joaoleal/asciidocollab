@@ -236,6 +236,40 @@ export function advanceBy(input: ConsumingInput, count: number): void {
 }
 
 /**
+ * Find a description-list term at the start of the line, by Asciidoctor's rule: any text (after optional
+ * indent) up to the first `::`, `:::`, `::::` or `;;` that the line end or a space follows. `CPU::not`
+ * is no term, and `a::b c:: d` has the term `a::b c`.
+ *
+ * @param input - The look-ahead view, at the start of the line.
+ * @returns Where the separator starts and its char, or `null` when the line holds no term.
+ */
+export function findDescriptionTerm(input: PeekInput): { termLength: number; separator: number } | null {
+  let start = 0;
+  while (input.peek(start) === SPACE || input.peek(start) === TAB) start++;
+  const first = input.peek(start);
+  if (first === NEWLINE || first === -1 || (first === SLASH && input.peek(start + 1) === SLASH)) return null;
+  const endsAt = (offset: number): boolean => {
+    const code = input.peek(offset);
+    return code === NEWLINE || code === -1 || code === SPACE || code === TAB;
+  };
+  for (let offset = start + 1; offset - start < 500; offset++) {
+    const code = input.peek(offset);
+    if (code === NEWLINE || code === -1) return null;
+    if (code === SEMICOLON && input.peek(offset + 1) === SEMICOLON && endsAt(offset + 2)) {
+      return { termLength: offset, separator: SEMICOLON };
+    }
+    if (code === COLON) {
+      let colons = 0;
+      while (input.peek(offset + colons) === COLON) colons++;
+      // The shortest term wins: from this colon, the separator is the rest of the run when that is two
+      // to four colons; a longer run starts its separator further in.
+      if (colons >= 2 && colons <= 4 && endsAt(offset + colons)) return { termLength: offset, separator: COLON };
+    }
+  }
+  return null;
+}
+
+/**
  * Advances the cursor over a description-list term and its `::`/`;;` separator run, stopping
  * immediately after the separator (before any definition text, trailing space, or newline). Leaving
  * the rest of the line unconsumed lets the grammar parse the definition as `inlineContent` so it

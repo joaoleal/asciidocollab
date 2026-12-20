@@ -835,3 +835,11 @@ describe('extractProseSegments — verbatim paragraphs are not prose', () => {
     expect(segmentTexts(text)).toEqual(['Prose here.']);
   });
 });
+
+describe('extractProseSegments — markup inside a description-list term', () => {
+  test('a code span in a term is a placeholder, and bold marks are dropped', () => {
+    expect(segmentTexts('`tidectl` flag:: def one\n\nTerm with *bold*:: def two\n')).toEqual([
+      'Code flag', 'def one', 'Term with bold', 'def two',
+    ]);
+  });
+});
