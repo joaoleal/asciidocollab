@@ -236,7 +236,8 @@ class HeaderWalk {
    * @param index - The line being read; called once per line of an active region, in order.
    */
   advance(lines: readonly string[], index: number): void {
-    const line = lines[index];
+    // Asciidoctor strips trailing whitespace from every line before it reads one.
+    const line = lines[index].trimEnd();
     if (this.phase === 'body') return;
     if (this.commentFence !== null) {
       if (line === this.commentFence) this.commentFence = null;

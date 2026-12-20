@@ -394,6 +394,13 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.content).not.toContain('[placeholder missing.adoc]');
   });
 
+  it('closes a header comment block at a fence with trailing whitespace, as Asciidoctor does', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\n////\nnote\n////\t\nAna Rita\n\ninclude::missing.adoc[]',
+    }), hide);
+    expect(result.content).toContain('[placeholder missing.adoc]');
+  });
+
   it('releases a held placeholder above the block attribute line of the block after it', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'include::missing.adoc[]\n[source,ruby]\n----\nputs 1\n----',
