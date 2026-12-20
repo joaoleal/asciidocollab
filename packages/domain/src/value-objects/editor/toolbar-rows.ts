@@ -49,4 +49,14 @@ export class ToolbarRows {
     const parsed = ToolbarRows.parse(raw);
     return parsed.success ? parsed.value : ToolbarRows.default();
   }
+
+  /**
+   * Whether `other` is a ToolbarRows holding the same row count.
+   *
+   * @param other - Any value; only a ToolbarRows can be equal.
+   * @returns `true` for a ToolbarRows with the same count, `false` otherwise.
+   */
+  equals(other: unknown): boolean {
+    return other instanceof ToolbarRows && this.value === other.value;
+  }
 }

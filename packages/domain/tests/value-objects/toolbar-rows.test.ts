@@ -29,4 +29,12 @@ describe('ToolbarRows', () => {
     expect(ToolbarRows.parseOrDefault(1).value).toBe(1);
     expect(ToolbarRows.parseOrDefault(2).value).toBe(2);
   });
+
+  test('equals another ToolbarRows with the same count and nothing else', () => {
+    expect(ToolbarRows.parseOrDefault(1).equals(ToolbarRows.parseOrDefault(1))).toBe(true);
+    expect(ToolbarRows.default().equals(ToolbarRows.parseOrDefault(2))).toBe(true);
+    expect(ToolbarRows.parseOrDefault(1).equals(ToolbarRows.default())).toBe(false);
+    expect(ToolbarRows.default().equals(2)).toBe(false);
+    expect(ToolbarRows.default().equals({ value: 2 })).toBe(false);
+  });
 });

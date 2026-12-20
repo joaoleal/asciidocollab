@@ -342,6 +342,7 @@ End-of-feature code review (`/code-review`, after the full gate passed):
   list and contrast floors), and embedded source blocks no longer leak fixed dark colours.
 - Gate 2 follow-up, asked by the user: the viewer's settings gear sets `aria-controls` only while its region is open
   (mounted), so it never points at a missing element. Test added.
+- Gate 3 follow-up, asked by the user: `ToolbarRows` has `equals()`, as the value-object convention asks. Test added.
 
 Polish results:
 
