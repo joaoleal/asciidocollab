@@ -716,6 +716,17 @@ describe('parseTableContext: edge cases', () => {
 // ── tableContextField: StateField create() and update() ───────────────────────
 
 describe('tableContextField', () => {
+  test.each([
+    ['an example block', '====\n', '====\n'],
+    ['a sidebar', '****\n', '****\n'],
+    ['a note block', '[NOTE]\n====\n', '====\n'],
+  ])('finds a table inside %s', (_name, open, close) => {
+    const documentContent = `${open}|===\n| a | b\n|===\n${close}`;
+    const context = fieldContextAt(documentContent, documentContent.indexOf('| a') + 2);
+    expect(context).not.toBeNull();
+    expect(context?.tableFrom).toBe(documentContent.indexOf('|==='));
+  });
+
   test('create() returns null for a fresh state', () => {
     const state = EditorState.create({
       doc: DOC_HEADER_BODY,

@@ -641,12 +641,20 @@ describe('createBlockTokenLogic block detection', () => {
     expect(runLogic('[stem]\nText\n').token).toBe('blockAttrToken');
   });
 
-  test('admonition attribute `[NOTE]`', () => {
-    expect(runLogic('[NOTE]\n').token).toBe('admonNoteAttrToken');
+  test('admonition attribute `[NOTE]` over an example fence', () => {
+    expect(runLogic('[NOTE]\n====\n').token).toBe('admonNoteAttrToken');
   });
 
-  test('admonition attribute `[WARNING]`', () => {
-    expect(runLogic('[WARNING]\n').token).toBe('admonWarningAttrToken');
+  test('admonition attribute `[WARNING]` over its metadata and an example fence', () => {
+    expect(runLogic('[WARNING]\n\n// note\n[#id]\n.Title\n======\n').token).toBe('admonWarningAttrToken');
+  });
+
+  test.each([
+    ['nothing', '[NOTE]\n'],
+    ['a paragraph', '[NOTE]\nSome text.\n'],
+    ['a sidebar fence', '[TIP]\n****\n'],
+  ])('an admonition style over %s is a plain block attribute line', (_name, text) => {
+    expect(runLogic(text).token).toBe('blockAttrToken');
   });
 
   test('generic block attribute `[source,ruby]`', () => {

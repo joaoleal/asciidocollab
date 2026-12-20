@@ -67,12 +67,27 @@ export function openFence(context: number): string | null {
   return fenceStacks[context]?.at(-1) ?? null;
 }
 
-/** The fence line a fence token at the input's start spans: its run of one repeated character. */
-function readFence(input: InputStream): string {
-  const first = input.peek(0);
+/**
+ * The fences of every compound block open at a context, outermost first.
+ *
+ * @param context - The parse context.
+ * @returns The open fence lines; empty when no compound block is open.
+ */
+export function openFences(context: number): readonly string[] {
+  return fenceStacks[context] ?? [];
+}
+
+/**
+ * The fence line an opening fence token spans: the run of its fence character at the input's start.
+ * Error recovery shifts a zero-length fence where the text holds none (even at the end of input, where
+ * every peek is -1), so a token that does not start on its own fence character is the canonical fence.
+ */
+function readFence(input: InputStream, canonical: string): string {
+  const fenceChar = canonical.codePointAt(0);
+  if (input.peek(0) !== fenceChar) return canonical;
   let length = 0;
-  while (input.peek(length) === first) length++;
-  return String.fromCodePoint(first).repeat(length);
+  while (input.peek(length) === fenceChar) length++;
+  return canonical[0].repeat(length);
 }
 
 /**
@@ -90,7 +105,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     exampleDelim, sidebarDelim, quoteDelim, openDelim,
     exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim,
   } = T;
-  const opensBlock = new Set([exampleDelim, sidebarDelim, quoteDelim, openDelim]);
+  const opensBlock = new Map([[exampleDelim, '===='], [sidebarDelim, '****'], [quoteDelim, '____'], [openDelim, '--']]);
   const closesBlock = new Set([exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim]);
 
   /** The header state after a token, from the header state before it. */
@@ -141,7 +156,8 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     shift(context, term, _stack, input) {
       const header = headerAfter(Math.min(context, BODY), term);
       const fences = fenceStacks[context] ?? [];
-      if (opensBlock.has(term)) return internFences([...fences, readFence(input)]);
+      const canonical = opensBlock.get(term);
+      if (canonical !== undefined) return internFences([...fences, readFence(input, canonical)]);
       if (closesBlock.has(term)) {
         const outer = fences.slice(0, -1);
         return outer.length === 0 ? BODY : internFences(outer);

@@ -97,18 +97,19 @@ CommentLine       { commentLineToken }
 // label prefixes). This rule is unreachable at runtime but kept so the token declaration compiles.
 AdmonitionParagraph { admonitionLineToken AdmonitionContinuation* }
 AdmonitionContinuation { paragraphLineToken continuationText }
-AdmonitionNoteParagraph      { AdmonNotePfx      inlineContent? nl AdmonitionContinuation* }
-AdmonitionTipParagraph       { AdmonTipPfx       inlineContent? nl AdmonitionContinuation* }
-AdmonitionWarningParagraph   { AdmonWarningPfx   inlineContent? nl AdmonitionContinuation* }
-AdmonitionImportantParagraph { AdmonImportantPfx inlineContent? nl AdmonitionContinuation* }
-AdmonitionCautionParagraph   { AdmonCautionPfx   inlineContent? nl AdmonitionContinuation* }
+AdmonitionNoteParagraph      { AdmonNotePfx      inlineContent? lineEnd AdmonitionContinuation* }
+AdmonitionTipParagraph       { AdmonTipPfx       inlineContent? lineEnd AdmonitionContinuation* }
+AdmonitionWarningParagraph   { AdmonWarningPfx   inlineContent? lineEnd AdmonitionContinuation* }
+AdmonitionImportantParagraph { AdmonImportantPfx inlineContent? lineEnd AdmonitionContinuation* }
+AdmonitionCautionParagraph   { AdmonCautionPfx   inlineContent? lineEnd AdmonitionContinuation* }
 BlockMacro        { blockMacroToken }
 // A description-list entry. The external tokenizer emits `descListToken` for ONLY the term plus its
 // `::`/`;;` separator (not the rest of the line), so any definition on the same line is parsed as
 // `inlineContent` and reads as body text — keeping it the same colour as a wrapped continuation line.
-DescriptionList   { DescTerm inlineContent? nl DescriptionContinuation* }
+DescriptionList   { DescTerm inlineContent? lineEnd DescriptionContinuation* }
 DescTerm          { descListToken }
-BlockTitle        { blockTitleToken }
+// A block title `.Title`: the token is the leading `.`, and the title text carries inline markup.
+BlockTitle        { blockTitleToken inlineContent? lineEnd }
 Conditional       { conditionalToken }
 // A table column-format specifier line `[cols="1,>2"]` (FR-046). The external tokenizer recognises a
 // `[cols=…]` block-attribute line specifically and emits `blockColsToken` (whole line) so the cols
@@ -136,8 +137,8 @@ PageBreak         { pageBreakToken }
 // Principal text is OPTIONAL: an empty marker line (`. ` / `* ` with nothing after) is still a list
 // item, and a glued following line is its principal-text continuation — so an empty item never breaks
 // the list (it would otherwise error-recover and drop the rest of the list to a paragraph).
-UnorderedListItem { UnorderedMark inlineContent? nl Continuation* }
-OrderedListItem   { OrderedMark   inlineContent? nl Continuation* }
+UnorderedListItem { UnorderedMark inlineContent? lineEnd Continuation* }
+OrderedListItem   { OrderedMark   inlineContent? lineEnd Continuation* }
 Continuation            { continuationLineToken continuationText }
 DescriptionContinuation { continuationLineToken continuationText }
 
@@ -207,14 +208,17 @@ OrderedMark   { orderedMarker }
 CheckDoneMark { checkDoneMarker }
 CheckTodoMark { checkTodoMarker }
 
-AdmonitionNoteBlock      { AdmonNoteAnnotation      ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
-AdmonitionTipBlock       { AdmonTipAnnotation       ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
-AdmonitionWarningBlock   { AdmonWarningAnnotation   ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
-AdmonitionImportantBlock { AdmonImportantAnnotation ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
-AdmonitionCautionBlock   { AdmonCautionAnnotation   ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
+// The metadata Asciidoctor collects between a style line and the block it styles: the tokenizer emits
+// the style token only when an opening example fence follows these lines.
+admonitionMeta { BlockTitle | BlockAttributeLine | BlockAnchor | CommentLine | blankLine }
+AdmonitionNoteBlock      { AdmonNoteAnnotation      admonitionMeta* ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
+AdmonitionTipBlock       { AdmonTipAnnotation       admonitionMeta* ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
+AdmonitionWarningBlock   { AdmonWarningAnnotation   admonitionMeta* ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
+AdmonitionImportantBlock { AdmonImportantAnnotation admonitionMeta* ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
+AdmonitionCautionBlock   { AdmonCautionAnnotation   admonitionMeta* ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
 
-CheckDoneItem  { CheckDoneMark inlineContent? nl Continuation* }
-CheckTodoItem  { CheckTodoMark inlineContent? nl Continuation* }
+CheckDoneItem  { CheckDoneMark inlineContent? lineEnd Continuation* }
+CheckTodoItem  { CheckTodoMark inlineContent? lineEnd Continuation* }
 
 AuthorLine   { authorLineToken }
 RevisionLine { revisionLineToken }
@@ -223,7 +227,7 @@ blockBody   { bodyLine* }
 bodyLine    { rawBodyLine | blankLine }
 
 tableBody   { (tableRow | blankLine)* }
-tableRow    { TableCellMark inlineContent? nl }
+tableRow    { TableCellMark inlineContent? lineEnd }
 // Named wrapper so the leading `|` cell separator carries the muted markup colour (FR-046). Only the
 // row-leading pipe is modelled here; any further `|` on the line falls into inlineContent.
 TableCellMark { tableCellMark }
@@ -237,17 +241,19 @@ blankLine   { nl | blankLineToken }
 // continuation, even if it looks like a heading or list marker (Asciidoctor only recognises
 // block constructs at a block boundary). The external tokenizer emits paragraphLineToken for
 // those lines, so the markers never start a new block mid-paragraph.
-Paragraph             { inlineContent nl ParagraphContinuation* }
+Paragraph             { inlineContent lineEnd ParagraphContinuation* }
 ParagraphContinuation { paragraphLineToken continuationText }
 // The text of an absorbed line. `paragraphLineToken` / `continuationLineToken` are ZERO-WIDTH markers
 // the external tokenizer emits at the start of a line it has decided belongs to the open block; the
 // line itself is ordinary inline content, because Asciidoctor substitutes a paragraph's (or a list
 // item's) later lines exactly as it does its first. When the marker spanned the whole line, nothing
 // on it was parsed: an xref key, a stem expression or a code span on line two was plain text to the
-// highlighter and to the spell and grammar checkers. The last line of a file may lack its newline, so
-// the zero-width `endOfInputToken` stands in for it there (an optional `nl` would be ambiguous: a line
-// may begin with the same inline tokens a new paragraph does).
-continuationText { inlineContent (nl | endOfInputToken) }
+// highlighter and to the spell and grammar checkers.
+continuationText { inlineContent lineEnd }
+// The last line of a file may lack its newline, so the zero-width `endOfInputToken` stands in for it
+// there (an optional `nl` would be ambiguous: a line may begin with the same inline tokens a new
+// paragraph does).
+lineEnd { nl | endOfInputToken }
 inlineContent { inline+ }
 
 // CONSTRAINED-FORMATTING NOTE: Bold / Italic / Monospace are now boundary-aware (US12/FR-044) —

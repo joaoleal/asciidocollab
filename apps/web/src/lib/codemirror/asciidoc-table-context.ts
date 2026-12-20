@@ -164,11 +164,10 @@ export const tableContextField = StateField.define<TableContext | null>({
     let found: TableContext | null = null;
 
     tree.cursor().iterate((node) => {
-      // Skip every non-table block's subtree — TableBlock is always a direct child of
-      // Document in this grammar, so we never need to descend into paragraphs etc.
-      if (node.name !== 'TableBlock' && node.name !== 'Document') return false;
-      if (node.name !== 'TableBlock') return; // descend into Document
-      if (cursorPos < node.from || cursorPos > node.to) return false; // wrong table
+      // Descend only into the nodes around the cursor: a table may sit inside an example block, a
+      // sidebar or another compound block, not only directly under the document.
+      if (cursorPos < node.from || cursorPos > node.to) return false;
+      if (node.name !== 'TableBlock') return;
 
       const tableText = tr.state.doc.sliceString(node.from, node.to);
       const cursorOffset = cursorPos - node.from;

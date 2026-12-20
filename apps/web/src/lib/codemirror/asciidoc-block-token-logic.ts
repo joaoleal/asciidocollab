@@ -23,7 +23,7 @@ import {
   scanInlineMark,
 } from './asciidoc-block-token-helpers';
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
-import { HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFence } from './asciidoc-block-context-logic';
+import { HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFence, openFences } from './asciidoc-block-context-logic';
 
 /**
  * When the cursor sits on the opening `[` of a line, reports the diagram notation it declares — but
@@ -58,6 +58,46 @@ function diagramDeclNotation(input: InputStream): DiagramNotation | null {
     lineEnd++;
   }
   return startsDelimitedBlock(input, lineEnd + 1) ? notation : null;
+}
+
+/** How far past an admonition style line its fence is looked for: metadata lines rarely run this long. */
+const MAX_ADMONITION_METADATA_LINES = 32;
+
+/**
+ * True when an admonition style line at the cursor (`[NOTE]`, `[TIP]`…) styles an example block: past
+ * the metadata Asciidoctor collects in between (blank lines, comment lines, attribute lines and a block
+ * title), the next line is an example fence (`====` or longer) that opens a block. A fence that repeats
+ * a block already open closes that block instead, so the style line styles nothing below it. Over any
+ * other line, the style line is an ordinary block attribute line (`[NOTE]` over a paragraph).
+ *
+ * @param input - The token position, at the start of the style line.
+ * @param fences - The fences of the compound blocks open here, outermost first.
+ * @returns Whether an opening example fence follows the style line's metadata.
+ */
+function admonitionFenceFollows(input: InputStream, fences: readonly string[]): boolean {
+  let offset = 0;
+  for (let lines = 0; lines < MAX_ADMONITION_METADATA_LINES; lines++) {
+    while (input.peek(offset) !== NEWLINE) {
+      if (input.peek(offset) === -1) return false;
+      offset++;
+    }
+    offset++; // the start of the next line
+    const first = input.peek(offset);
+    let end = offset;
+    while (input.peek(end) !== NEWLINE && input.peek(end) !== -1) end++;
+    let last = end - 1;
+    while (last >= offset && (input.peek(last) === SPACE || input.peek(last) === TAB)) last--;
+    if (last < offset) continue; // blank
+    const second = input.peek(offset + 1);
+    const isComment = first === SLASH && second === SLASH && !(input.peek(offset + 2) === SLASH && input.peek(offset + 3) === SLASH);
+    const isAttributeLine = first === LBRACK && input.peek(last) === RBRACK;
+    const isTitle = first === DOT && second !== DOT && second !== SPACE && second !== TAB;
+    if (isComment || isAttributeLine || isTitle) continue;
+    let equals = 0;
+    while (input.peek(offset + equals) === EQUALS) equals++;
+    return equals >= 4 && endsLine(input, offset + equals) && !fences.includes('='.repeat(equals));
+  }
+  return false;
 }
 
 /** True when the line after the cursor's line is a passthrough fence: four or more `+` alone on the line. */
@@ -138,25 +178,43 @@ function acceptBlockToken(input: InputStream, stack: Stack, token: number): bool
 }
 
 /**
- * Accept the fence line of a compound block (example, sidebar, quote, open) at the cursor: the closing
- * fence of the innermost open block when the line repeats its opening fence exactly, else the opening
- * fence of a new block, which nests when one is already open. Asciidoctor matches fences the same way,
- * so `======` inside a `====` block opens a nested example block instead of closing the outer one.
+ * Accept the fence line of a compound block (example, sidebar, quote, open) at the cursor.
+ *
+ * Asciidoctor reads a delimited block's lines up to the first line that repeats its own fence, whatever
+ * was opened inside it, so the OUTERMOST open block whose fence the line repeats closes there. When that
+ * is the innermost block, the line is its closing fence. When blocks inside it are still open (an
+ * unclosed open block, a listing that never closed), each is closed first by a zero-length closing token
+ * at the start of the line, one per call, until the matching block is innermost. A line that repeats no
+ * open fence opens a new block, which nests: `======` inside a `====` block does not close it.
  *
  * @param input - The token position, at the start of the fence line.
- * @param stack - The parser stack, whose context names the innermost open fence.
+ * @param stack - The parser stack, whose context names the open fences.
  * @param length - The number of fence characters on the line.
  * @param open - The term id of the opening fence.
  * @param close - The term id of the closing fence.
+ * @param closeInnermost - The closing term that ends the innermost construct here, or `null`.
  * @returns Whether a fence token was accepted.
  */
-function acceptCompoundFence(input: InputStream, stack: Stack, length: number, open: number, close: number): boolean {
+function acceptCompoundFence(
+  input: InputStream, stack: Stack, length: number, open: number, close: number,
+  closeInnermost: (stack: Stack) => number | null,
+): boolean {
   const fence = String.fromCodePoint(input.next).repeat(length);
-  consumeToEOL(input);
-  if (openFence(stack.context) === fence && stack.canShift(close)) {
-    input.acceptToken(close);
-    return true;
+  const fences = openFences(stack.context);
+  const depth = fences.indexOf(fence);
+  if (depth !== -1) {
+    if (depth === fences.length - 1 && stack.canShift(close)) {
+      consumeToEOL(input);
+      input.acceptToken(close);
+      return true;
+    }
+    const inner = closeInnermost(stack);
+    if (inner !== null) {
+      input.acceptToken(inner);
+      return true;
+    }
   }
+  consumeToEOL(input);
   return acceptBlockToken(input, stack, open);
 }
 
@@ -189,6 +247,28 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     blockColsToken,
     blankLineToken, endOfInputToken,
   } = T;
+
+  const admonitionStyles: [string, number][] = [
+    ['[NOTE]', admonNoteAttrToken], ['[TIP]', admonTipAttrToken], ['[WARNING]', admonWarningAttrToken],
+    ['[IMPORTANT]', admonImportantAttrToken], ['[CAUTION]', admonCautionAttrToken],
+  ];
+  const compoundCloser = new Map<string, number>([
+    ['=', exampleEndDelim], ['*', sidebarEndDelim], ['_', quoteEndDelim], ['-', openEndDelim],
+  ]);
+  const verbatimClosers = [listingDelim, literalDelim, passthroughDelim, commentBlockDelim, tableDelim, csvTableDelim, dsvTableDelim];
+
+  /**
+   * The closing term that ends the innermost construct at the stack: the innermost compound block's
+   * closing fence when the parser can take it, else the fence of the verbatim block (listing, table…)
+   * the position sits in. Only consulted at a line that repeats an outer block's fence, to close what
+   * is still open inside that block.
+   */
+  function closeInnermost(stack: Stack): number | null {
+    const innermost = openFence(stack.context);
+    const closer = innermost === null ? undefined : compoundCloser.get(innermost[0]);
+    if (closer !== undefined && stack.canShift(closer)) return closer;
+    return verbatimClosers.find((term) => stack.canShift(term)) ?? null;
+  }
 
   /**
    * Recognise a block construct that starts the line at the cursor (a heading, a delimiter, a list
@@ -243,7 +323,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         // through to a paragraph), matching Asciidoctor: `=======  Not a Section` is plain text.
         if (hasTitle && count === 6) { consumeToEOL(input); return acceptBlockToken(input, stack, heading5Token); }
       }
-      if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, exampleDelim, exampleEndDelim);
+      if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, exampleDelim, exampleEndDelim, closeInnermost);
       return false;
     }
 
@@ -253,7 +333,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       while (input.peek(count) === DASH) count++;
       const afterDash = input.peek(count);
       if (count >= 4 && endsLine(input, count)) { consumeToEOL(input); return acceptBlockToken(input, stack, listingDelim); }
-      if (count === 2 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, openDelim, openEndDelim);
+      if (count === 2 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, openDelim, openEndDelim, closeInnermost);
       if (count === 1 && afterDash === SPACE) {
         // Dash checklist `- [ ] ` — checked before the plain dash bullet (Asciidoctor allows
         // checkboxes on `-` as well as `*`); produces the existing ChecklistItem node.
@@ -277,7 +357,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       let count = 0;
       while (input.peek(count) === STAR) count++;
       const afterStar = input.peek(count);
-      if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, sidebarDelim, sidebarEndDelim);
+      if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, sidebarDelim, sidebarEndDelim, closeInnermost);
       if (afterStar === SPACE && input.peek(count + 1) === LBRACK) {
         const boxChar = input.peek(count + 2);
         if ((boxChar === SPACE || boxChar === 120 || boxChar === 88 || boxChar === STAR) &&
@@ -298,7 +378,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     if (ch === UNDERSCORE) {
       let count = 0;
       while (input.peek(count) === UNDERSCORE) count++;
-      if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, quoteDelim, quoteEndDelim);
+      if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, quoteDelim, quoteEndDelim, closeInnermost);
       return false;
     }
 
@@ -387,7 +467,8 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         const afterDot = input.peek(1);
         if (afterDot !== SPACE && afterDot !== 9 /* TAB */ && afterDot !== DOT &&
             afterDot !== LBRACK && afterDot !== NEWLINE && afterDot !== -1) {
-          consumeToEOL(input); return acceptBlockToken(input, stack, blockTitleToken);
+          // Only the `.`: Asciidoctor substitutes a title's inline markup, so the grammar parses the rest.
+          input.advance(); return acceptBlockToken(input, stack, blockTitleToken);
         }
       }
       return false;
@@ -401,11 +482,12 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
           nextLineIsPassthroughFence(input)) {
         consumeToEOL(input); return acceptBlockToken(input, stack, stemAttributeToken);
       }
-      if (peekString(input, '[NOTE]'))      { consumeToEOL(input); return acceptBlockToken(input, stack, admonNoteAttrToken); }
-      if (peekString(input, '[TIP]'))       { consumeToEOL(input); return acceptBlockToken(input, stack, admonTipAttrToken); }
-      if (peekString(input, '[WARNING]'))   { consumeToEOL(input); return acceptBlockToken(input, stack, admonWarningAttrToken); }
-      if (peekString(input, '[IMPORTANT]')) { consumeToEOL(input); return acceptBlockToken(input, stack, admonImportantAttrToken); }
-      if (peekString(input, '[CAUTION]'))   { consumeToEOL(input); return acceptBlockToken(input, stack, admonCautionAttrToken); }
+      const style = admonitionStyles.find(([label]) => peekString(input, label))?.[1];
+      if (style !== undefined) {
+        const styled = admonitionFenceFollows(input, openFences(stack.context));
+        consumeToEOL(input);
+        return acceptBlockToken(input, stack, styled ? style : blockAttributeToken);
+      }
       // Table column-format specifier line `[cols="1,>2"]` / `[cols=2*]` — emitted as a
       // distinct token (before the generic block-attribute branch) so the cols spec highlights
       // distinctly. Matched only when it is a well-formed block-attribute line beginning `[cols`.
@@ -531,7 +613,8 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
   }
 
   return (input, stack) => {
-    // The end of a continuation line that is the last line of the file, which has no newline to end it.
+    // The end of a paragraph, continuation or title line that is the last line of the file, which has no
+    // newline to end it.
     if (input.next === -1) {
       if (stack.canShift(endOfInputToken)) input.acceptToken(endOfInputToken);
       return;

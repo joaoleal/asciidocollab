@@ -264,6 +264,35 @@ describe('AsciiDoc Lezer Grammar', () => {
   // paragraphs and lists carry inline markup, a heading inside is a plain paragraph, and a fence closes
   // only the block whose opening fence it repeats exactly.
   describe('a compound block body', () => {
+    // Asciidoctor reads a delimited block's lines up to the first line that repeats its own fence,
+    // whatever was opened inside it, so the outermost open block whose fence a line repeats closes there.
+    test('an unclosed block inside closes with the block around it, and a heading after it is a heading', () => {
+      const text = '====\n--\ntext\n====\n\n== After\n\nafter\n';
+      const tree = parseDocument(text);
+      expect(hasNode(tree, '⚠')).toBe(false);
+      const [example] = collectNodes(tree, 'ExampleBlock');
+      expect(example.to).toBe(text.indexOf('\n\n== After') + 1);
+      expect(nodeAt(tree, 'OpenBlock', text.indexOf('text'))).toBe(true);
+      expect(nodeAt(tree, 'Heading1', text.indexOf('After'))).toBe(true);
+    });
+
+    test('an unclosed listing inside closes with the example block around it', () => {
+      const text = '====\n----\ncode\n====\nAfter.\n';
+      const tree = parseDocument(text);
+      expect(hasNode(tree, '⚠')).toBe(false);
+      expect(collectNodes(tree, 'ExampleBlock')[0].to).toBe(text.indexOf('After.'));
+      expect(nodeAt(tree, 'Paragraph', text.indexOf('After.'))).toBe(true);
+    });
+
+    test('a `[NOTE]` over the fence of the block it sits in leaves that fence closing the block', () => {
+      const text = '====\n[NOTE]\n====\nx\n====\n====\n';
+      const tree = parseDocument(text);
+      expect(hasNode(tree, '⚠')).toBe(false);
+      expect(hasNode(tree, 'AdmonitionNoteBlock')).toBe(false);
+      expect(collectNodes(tree, 'ExampleBlock')).toHaveLength(2);
+      expect(nodeAt(tree, 'ExampleBlock', text.indexOf('x\n'))).toBe(false);
+    });
+
     test.each([
       ['ExampleBlock', '====\nThe *bold* and `code` here.\n====\n'],
       ['SidebarBlock', '****\nThe *bold* and `code` here.\n****\n'],
@@ -671,6 +700,51 @@ describe('AsciiDoc Lezer Grammar', () => {
 
   // Asciidoctor strips trailing whitespace from every line before it reads it, so a fence followed
   // by spaces or tabs still opens and closes its block.
+  describe('an admonition style line', () => {
+    test.each([
+      ['at the end of the document', '[NOTE]'],
+      ['on the last line', '[NOTE]\n'],
+      ['over a last unterminated line', '[NOTE]\nx'],
+      ['after a paragraph', 'Some text.\n\n[CAUTION]\n'],
+      ['over a paragraph', '[NOTE]\nSome text.\n'],
+    ])('parses without an error %s', (_name, text) => {
+      expect(hasNode(parseDocument(text), '⚠')).toBe(false);
+    });
+
+    test('keeps its block when a title, attribute lines, comments and blank lines come before the fence', () => {
+      const text = '[NOTE]\n// a comment\n[#id]\n.The *title*\n\n====\nx\n====\n';
+      const tree = parseDocument(text);
+      expect(hasNode(tree, '⚠')).toBe(false);
+      const [block] = collectNodes(tree, 'AdmonitionNoteBlock');
+      expect(block).toEqual({ from: 0, to: text.length });
+      expect(nodeAt(tree, 'BlockTitle', text.indexOf('The'))).toBe(true);
+    });
+  });
+
+  describe('a last line without a newline', () => {
+    test.each([
+      ['a paragraph', 'Some *text*'],
+      ['a block title', '.Title'],
+      ['a list item', '* item'],
+      ['a checklist item', '* [ ] item'],
+      ['a description entry', 'Term:: definition'],
+      ['an admonition paragraph', 'NOTE: careful'],
+    ])('ends %s without an error', (_name, text) => {
+      expect(hasNode(parseDocument(text), '⚠')).toBe(false);
+    });
+  });
+
+  describe('a block title', () => {
+    test('carries inline markup, as Asciidoctor substitutes it', () => {
+      const text = '.The *bold* and `code` title\n----\ncode\n----\n';
+      const tree = parseDocument(text);
+      expect(hasNode(tree, '⚠')).toBe(false);
+      expect(nodeAt(tree, 'BlockTitle', text.indexOf('title'))).toBe(true);
+      expect(nodeAt(tree, 'Bold', text.indexOf('bold'))).toBe(true);
+      expect(nodeAt(tree, 'Monospace', text.indexOf('code'))).toBe(true);
+    });
+  });
+
   describe('a fence with trailing whitespace', () => {
     test.each([
       ['ListingBlock', '----'],

@@ -115,6 +115,15 @@ function shiftFence(context: number, term: number, fence: string): number {
 }
 
 describe('the open compound-block fences', () => {
+  test('a fence the parser inserts while recovering at the end of input is the canonical fence', () => {
+    // Error recovery shifts a zero-length fence token where the text holds no fence, even at the end of
+    // the document, where every peek is -1; reading a run of that would never end.
+    const atEnd = tracker.shift(BODY, TERMS.exampleDelim, null as unknown as Stack, { peek: () => -1 } as unknown as InputStream);
+    expect(openFence(atEnd)).toBe('====');
+    const overText = shiftFence(BODY, TERMS.sidebarDelim, 'text');
+    expect(openFence(overText)).toBe('****');
+  });
+
   test('no block is open in the header states', () => {
     for (const context of [HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, BODY]) expect(openFence(context)).toBeNull();
   });
