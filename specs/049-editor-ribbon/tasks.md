@@ -243,7 +243,7 @@ contrast are built and checked in T002 and T003).
   (non-functional).
 - [x] T031 Walk through `specs/049-editor-ribbon/quickstart.md` on the dev stack in a real browser and record the result
   (non-functional).
-- [ ] T032 End-of-feature verification: `RUN_WASM=1 RUN_DOCKER=1 pnpm gate` with e2e (security scan included), then the
+- [x] T032 End-of-feature verification: `RUN_WASM=1 RUN_DOCKER=1 pnpm gate` with e2e (security scan included), then the
   `/code-review` loop until it returns no findings (Constitution §End-of-Feature Verification; non-functional).
 
 ---
@@ -333,6 +333,9 @@ End-of-feature code review (`/code-review`, after the full gate passed):
 - Sixth pass (after the full gate passed): the Table tab's reasons follow an edit that keeps the table's length, such as
   a changed cell span (fixed, test added). The More menu's "an entry ran" flag became a ref, as in the other menus;
   the reported focus loss did not reproduce (Radix runs the entry in `flushSync`), so this is hardening only.
+- Seventh pass: no findings. The full gate (`RUN_WASM=1 RUN_DOCKER=1 pnpm gate`, all ten jobs, e2e 331/331) passed on
+  the commit before the sixth pass's two small fixes; after them the web suite (9421), lint, typecheck and the ribbon
+  e2e spec passed.
 
 Polish results:
 
