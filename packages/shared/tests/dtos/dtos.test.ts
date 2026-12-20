@@ -177,7 +177,7 @@ describe('ProjectEvent DTOs', () => {
     expect(cleared.mainFileNodeId).toBeNull();
   });
 
-  test('ProjectEventDto unifies file-tree, content-changed, main-file-changed, review-items-changed, tree-changed and git-state-changed and discriminates on type', () => {
+  test('ProjectEventDto unifies the file-tree, content, main-file, review, tree, git and agent events and discriminates on type', () => {
     const fileTree: FileTreeEventDto = {
       type: 'created',
       fileNodeId: '550e8400-e29b-41d4-a716-446655440003',
@@ -193,6 +193,10 @@ describe('ProjectEvent DTOs', () => {
       { type: 'review-items-changed', documentId: null },
       { type: 'tree-changed' },
       { type: 'git-state-changed' },
+      { type: 'proposal-changed', proposalId: '550e8400-e29b-41d4-a716-446655440005' },
+      { type: 'pending-action-changed', pendingActionId: '550e8400-e29b-41d4-a716-446655440006', state: 'PENDING' },
+      { type: 'agent-request', requestId: '550e8400-e29b-41d4-a716-446655440007', grantId: '550e8400-e29b-41d4-a716-446655440008' },
+      { type: 'agent-policy-changed' },
     ];
 
     const types = events.map((event) => event.type);
@@ -203,6 +207,10 @@ describe('ProjectEvent DTOs', () => {
       'review-items-changed',
       'tree-changed',
       'git-state-changed',
+      'proposal-changed',
+      'pending-action-changed',
+      'agent-request',
+      'agent-policy-changed',
     ]);
 
     for (const event of events) {
@@ -220,8 +228,21 @@ describe('ProjectEvent DTOs', () => {
           break;
         }
         case 'tree-changed':
-        case 'git-state-changed': {
+        case 'git-state-changed':
+        case 'agent-policy-changed': {
           expect(Object.keys(event)).toEqual(['type']);
+          break;
+        }
+        case 'proposal-changed': {
+          expect(event.proposalId).toBeDefined();
+          break;
+        }
+        case 'pending-action-changed': {
+          expect(event.state).toBe('PENDING');
+          break;
+        }
+        case 'agent-request': {
+          expect(event.grantId).toBeDefined();
           break;
         }
         default: {
