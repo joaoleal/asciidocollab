@@ -420,10 +420,13 @@ export function useEditorMount({
   const crossDocumentNamesReference = useRef<ReadonlySet<string>>(knownAttributeNames());
   // The spell and grammar checkers read these names too (a redefined built-in is not its built-in
   // value), but lint only on an edit, so a change of names re-runs them.
+  // `namesVersion` lets the whole-document pass over the other files re-run too.
+  const [namesVersion, setNamesVersion] = useState(0);
   useEffect(() => {
     const names = knownAttributeNames();
     if (sameNames(names, crossDocumentNamesReference.current)) return;
     crossDocumentNamesReference.current = names;
+    setNamesVersion((version) => version + 1);
     if (viewReference.current) refreshGrammarLints(viewReference.current);
   }, [resolvedScope]);
   // The full resolved cross-document scope (name → value), read by the section outline to resolve
@@ -961,8 +964,8 @@ export function useEditorMount({
   // "Whole document" scope: check the other files of the open file's `include::` tree and publish the
   // result to the Writing panel. It deliberately does NOT run on the local user's keystrokes — those
   // change only the open file, whose issues come from the live editor lint — so the trigger set is
-  // entering the scope, the engine becoming ready, the tree's file list changing, and a collaborator
-  // touching a project file. Combined with the linter's per-file parse cache and the worker's
+  // entering the scope, the engine becoming ready, the tree's file list changing, a collaborator
+  // touching a project file, and the attribute names the tree defines changing. Combined with the linter's per-file parse cache and the worker's
   // per-segment result cache, a repeat pass over an unchanged tree costs a few map lookups.
   useEffect(() => {
     if (!documentScopeWanted) {
@@ -1046,7 +1049,7 @@ export function useEditorMount({
     return () => {
       cancelled = true;
     };
-  }, [documentScopeWanted, includeTreeSignature, renameRefreshNonce]);
+  }, [documentScopeWanted, includeTreeSignature, renameRefreshNonce, namesVersion]);
 
   // Leave nothing behind for the next editor: the panel's cross-file list belongs to this mount.
   useEffect(() => resetDocumentScope, []);

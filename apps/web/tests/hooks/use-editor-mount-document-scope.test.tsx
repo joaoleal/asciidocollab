@@ -77,14 +77,19 @@ const CONTENT: Readonly<Record<string, string>> = {
 };
 
 /** Build a symbol index over a fixed two-file project, rooted wherever the caller says. */
-function fakeIndex(nodes: string[], activePath: string): ProjectSymbolIndex {
+function fakeIndex(
+  nodes: string[],
+  activePath: string,
+  content: Readonly<Record<string, string>> = CONTENT,
+  attributes: ReadonlyMap<string, string> = new Map(),
+): ProjectSymbolIndex {
   const empty: ReadonlyMap<string, string> = new Map();
   return {
     tree: { rootFileId: nodes[0], nodes, edges: [], unresolved: [] },
     activeFileId: activePath,
     symbols: [],
     references: [],
-    attributes: empty,
+    attributes,
     inheritedAttributes: () => empty,
     effectiveAttributes: () => empty,
     attributeScopesAt: (_fileId: string, positions: readonly number[]) => positions.map(() => empty),
@@ -93,7 +98,7 @@ function fakeIndex(nodes: string[], activePath: string): ProjectSymbolIndex {
     inheritedOffset: () => 0,
     pathOf: (fileId: string) => fileId,
     lineOf: () => 1,
-    getContent: (fileId: string) => CONTENT[fileId] ?? null,
+    getContent: (fileId: string) => content[fileId] ?? null,
     resolveInclude: () => null,
   };
 }
@@ -190,6 +195,35 @@ describe('useEditorMount check-scope wiring', () => {
       },
     ]);
     expect(openFileDiagnostics.at(-1)).toHaveLength(1);
+
+    act(() => {
+      utilities.unmount();
+    });
+  });
+
+  test('re-checks the other files when the attribute names the tree defines change', async () => {
+    const content = { ...CONTENT, [CHAPTER]: 'The wr{zwsp}old turns.\n' };
+    let index = fakeIndex([OPEN_FILE, CHAPTER], OPEN_FILE, content);
+    const options = (): MountOptions => grammarOptions({
+      lintScope: 'whole-document',
+      getProjectIndex: () => index,
+      resolvedScope: new Map(),
+    });
+    let utilities!: ReturnType<typeof render>;
+    act(() => {
+      utilities = render(<Harness options={options()} />);
+    });
+    await settle();
+    // The built-in `{zwsp}` renders as nothing, so the word reads `wrold`, which the fake client flags.
+    expect(getDocumentScopeSnapshot().issues.map((issue) => issue.message)).toEqual(['“wrold” may be misspelled']);
+
+    // Redefined in the tree, its value is unknown, so it stands as a placeholder that splits no word.
+    index = fakeIndex([OPEN_FILE, CHAPTER], OPEN_FILE, content, new Map([['zwsp', '-']]));
+    act(() => {
+      utilities.rerender(<Harness options={options()} />);
+    });
+    await settle();
+    expect(getDocumentScopeSnapshot().issues).toEqual([]);
 
     act(() => {
       utilities.unmount();
