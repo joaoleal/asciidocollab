@@ -92,6 +92,9 @@ const PLACEHOLDER_NODES = new Set([
   'UiMacro',
 ]);
 
+/** A display formula block (`[stem]` / `[latexmath]` / `[asciimath]` over a `++++` fence). */
+const DISPLAY_FORMULA_NODE = 'StemBlock';
+
 /** Inline macros that render nothing, so they stand for no word and are removed like an anchor. */
 const INVISIBLE_MACROS = new Set(['indexterm', 'anchor']);
 
@@ -157,6 +160,21 @@ function classify(tree: Tree | SyntaxNode, text: string): Classification {
       const invisible = node.name === 'InlineMacro' && macroName !== undefined && INVISIBLE_MACROS.has(macroName);
       for (let index = node.from; index < node.to; index++) cls[index] = invisible ? BOUNDARY : PLACEHOLDER_CLASS;
       if (!invisible) placeholderEnds.set(node.from, node.to);
+      return false;
+    }
+    if (node.name === DISPLAY_FORMULA_NODE) {
+      for (let index = node.from; index < node.to; index++) cls[index] = BOUNDARY;
+      // Authors set a formula inside a sentence (`…which takes` / formula / `seconds.`); the text after
+      // it then begins in lowercase. There, the formula is a word of that sentence: everything from the
+      // end of the text before it up to the line the sentence resumes on becomes one placeholder.
+      let next = node.to;
+      while (next < text.length && isSpace(text[next])) next++;
+      let previous = node.from;
+      while (previous > 0 && isSpace(text[previous - 1])) previous--;
+      if (previous > 0 && next < text.length && /\p{Ll}/u.test(text[next])) {
+        for (let index = previous; index < next - 1; index++) cls[index] = PLACEHOLDER_CLASS;
+        placeholderEnds.set(previous, next - 1); // the newline before the resumed line stays
+      }
       return false;
     }
     if (OWN_SEGMENT_NODES.has(node.name)) {

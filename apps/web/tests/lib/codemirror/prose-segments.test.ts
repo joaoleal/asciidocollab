@@ -448,6 +448,25 @@ describe('extractProseSegments', () => {
     });
   });
 
+  // A display formula is often part of a sentence: `…which takes` / formula / `seconds.` The text after
+  // it then starts in lowercase, and checked on its own it was flagged for capitalisation.
+  describe('a display formula inside a sentence', () => {
+    test('joins the text around it when the text after it continues the sentence', () => {
+      const text = 'Clearing the backlog takes\n\n[latexmath]\n++++\nt = \\frac{Q}{C}\n++++\n\nseconds.\nNothing is lost.\n';
+      const [segment, ...rest] = extractProseSegments(parse(text), text);
+      expect(rest).toEqual([]);
+      expect(segment.text).toBe('Clearing the backlog takes Code\nseconds.\nNothing is lost.');
+      const at = segment.text.indexOf('Code');
+      const { from, to } = spanToDocumentRange(segment, at, at + 4);
+      expect(text.slice(from, to)).toContain('\\frac{Q}{C}');
+    });
+
+    test('stands apart when the text after it starts a new sentence', () => {
+      const text = 'The capacity is:\n\n[stem]\n++++\nC = W/T\n++++\n\nThe workload uses part of it.\n';
+      expect(segmentTexts(text)).toEqual(['The capacity is:', 'The workload uses part of it.']);
+    });
+  });
+
   test('a footnote glued to a full stop is not prose', () => {
     expect(segmentTexts('It costs disk space.footnote:[The zzqx metric reports it.]\n')).toEqual(['It costs disk space.']);
   });

@@ -362,7 +362,10 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
 
     // ── '[' : stemAttributeToken, admonitionAttributeToken, generic block-attr ─
     if (ch === LBRACK) {
-      if (peekString(input, '[stem]')) { consumeToEOL(input); return acceptBlockToken(input, stack, stemAttributeToken); }
+      // A display formula: `[stem]`, or a notation named outright (`[latexmath]`, `[asciimath]`).
+      if (peekString(input, '[stem]') || peekString(input, '[latexmath]') || peekString(input, '[asciimath]')) {
+        consumeToEOL(input); return acceptBlockToken(input, stack, stemAttributeToken);
+      }
       if (peekString(input, '[NOTE]'))      { consumeToEOL(input); return acceptBlockToken(input, stack, admonNoteAttrToken); }
       if (peekString(input, '[TIP]'))       { consumeToEOL(input); return acceptBlockToken(input, stack, admonTipAttrToken); }
       if (peekString(input, '[WARNING]'))   { consumeToEOL(input); return acceptBlockToken(input, stack, admonWarningAttrToken); }

@@ -567,6 +567,12 @@ describe('AsciiDoc Lezer Grammar', () => {
   });
 
   describe('STEM block', () => {
+    test.each(['latexmath', 'asciimath'])('recognises a [%s] annotated ++++ block', (notation) => {
+      const tree = parseDocument(`[${notation}]\n++++\n\\rho = \\frac{\\lambda}{C}\n++++\n`);
+      expect(hasNode(tree, 'StemBlock')).toBe(true);
+      expect(hasNode(tree, 'BlockAttributeLine')).toBe(false);
+    });
+
     test('recognises [stem] annotated ++++ block', () => {
       const tree = parseDocument('[stem]\n++++\nx^2 + y^2\n++++\n');
       expect(hasNode(tree, 'StemBlock')).toBe(true);
