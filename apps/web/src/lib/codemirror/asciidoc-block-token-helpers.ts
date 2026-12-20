@@ -242,8 +242,8 @@ export function startsDelimitedBlock(input: PeekInput, base = 0): boolean {
     if (count >= 4) return true;                          // ==== ---- **** ____ ++++ .... ////
     return ch === DASH && count === 2;                    // -- open block
   }
-  // Table fences `|=== , === :===` (the column-0 forms the tokenizer recognises).
-  if (ch === PIPE || ch === COMMA || ch === COLON) {
+  // Table fences `|=== ,=== :=== !===` (the column-0 forms the tokenizer recognises).
+  if (ch === PIPE || ch === COMMA || ch === COLON || ch === BANG) {
     return input.peek(base + 1) === EQUALS && input.peek(base + 2) === EQUALS && input.peek(base + 3) === EQUALS;
   }
   return false;

@@ -376,10 +376,12 @@ function countCells(line: string, separator: string): number {
 /**
  * Open a table at its `|===` line: its columns come from the pending `cols` attribute, else from the
  * cells on its first line, and its header row from `%header`/`%noheader`, else from Asciidoctor's
- * implicit rule: a first line followed by a blank line and then a new cell.
+ * implicit rule: a first line followed by a blank line and then a new cell. A `!===` table nested in a
+ * cell (`nested`) separates its cells with `!`.
  */
-function openTableFrame(input: InputStream, fence: string, attributes: PendingAttributes | null): TableFrame {
-  const separator = attributes?.separator ?? '|';
+function openTableFrame(input: InputStream, fence: string, attributes: PendingAttributes | null, nested: boolean): TableFrame {
+  // A `!===` table in a cell is a nested table, whose cells `!` separates.
+  const separator = attributes?.separator ?? (nested && fence.startsWith('!') ? '!' : '|');
   let { end } = readLine(input);
   let first: string | null = null;
   let afterFirst: string | null = null;
@@ -410,7 +412,7 @@ function openTableFrame(input: InputStream, fence: string, attributes: PendingAt
 
 /** The fence line an opening table token spans: the `|===` line at the input's start, or the canonical one. */
 function readTableFence(input: InputStream): string {
-  if (input.peek(0) !== 124) return '|===';
+  if (input.peek(0) !== 124 && input.peek(0) !== 33) return '|===';
   const { text } = readLine(input);
   return text.trimEnd();
 }
@@ -537,7 +539,8 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
         return contextOf(BODY, [...frames, readFence(input, canonical)], null, null);
       }
       if (term === tableDelim) {
-        const table = openTableFrame(input, readTableFence(input), state.pending);
+        const table = openTableFrame(input, readTableFence(input), state.pending,
+          frames.some((frame) => typeof frame !== 'string'));
         return contextOf(BODY, [...frames, table], null, null);
       }
       if (closesBlock.has(term)) {

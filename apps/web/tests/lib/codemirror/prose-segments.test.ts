@@ -866,6 +866,12 @@ describe('extractProseSegments — data tables', () => {
   });
 });
 
+describe('extractProseSegments — nested tables', () => {
+  test('the cells of a `!===` table in an AsciiDoc cell are text, its fences and marks are not', () => {
+    expect(segmentTexts('|===\na|\n!===\n!*Bold* word !other\n!===\n|===\n')).toEqual(['Bold word', 'other']);
+  });
+});
+
 describe('extractProseSegments — character entities', () => {
   test('an entity reads as the character it renders, so a word holding one stays whole', () => {
     expect(segmentTexts('A Caf&eacute; in Z&uuml;rich &amp; na&#239;ve &#x2014; done.\n'))

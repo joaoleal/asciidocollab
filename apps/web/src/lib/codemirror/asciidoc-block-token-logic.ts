@@ -134,9 +134,9 @@ function readText(input: InputStream, length: number, from = 0): string {
   return text;
 }
 
-/** True when the line at the cursor is a table delimiter: `|===` (three or more `=`) alone on the line. */
+/** True when the line at the cursor is a table delimiter: `|===` or `!===` (three or more `=`) alone on the line. */
 function isTableFenceLine(input: InputStream): boolean {
-  if (input.next !== PIPE) return false;
+  if (input.next !== PIPE && input.next !== BANG) return false;
   let equals = 0;
   while (input.peek(1 + equals) === EQUALS) equals++;
   return equals >= 3 && endsLine(input, 1 + equals);
@@ -636,7 +636,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     ['[IMPORTANT]', admonImportantAttrToken], ['[CAUTION]', admonCautionAttrToken],
   ];
   const compoundCloser = new Map<string, number>([
-    ['=', exampleEndDelim], ['*', sidebarEndDelim], ['_', quoteEndDelim], ['-', openEndDelim], ['|', tableEndDelim],
+    ['=', exampleEndDelim], ['*', sidebarEndDelim], ['_', quoteEndDelim], ['-', openEndDelim], ['|', tableEndDelim], ['!', tableEndDelim],
   ]);
   // By the count of `=`: one is the document title, six the deepest section; seven or more is text.
   const titleTokens = [documentTitleToken, heading1Token, heading2Token, heading3Token, heading4Token, heading5Token];
@@ -920,14 +920,14 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       return acceptDescTerm(input, stack);
     }
 
-    // ── '|' : tableDelim ──────────────────────────────────────────────────────
-    if (ch === PIPE) {
+    // ── '|', '!' : tableDelim (`!===` nests a table in a cell) ──────────────────
+    if (ch === PIPE || ch === BANG) {
       let equals = 0;
       while (input.peek(1 + equals) === EQUALS) equals++;
       if (equals >= 3 && endsLine(input, 1 + equals)) {
         // A table whose format is comma-, tab- or delimiter-separated holds data rows, as `,===` does:
         // the same fence closes it from inside its body.
-        const fence = `|${'='.repeat(equals)}`;
+        const fence = `${String.fromCodePoint(ch)}${'='.repeat(equals)}`;
         const data = openVerbatimFence(stack.context) === fence
           ? [csvTableDelim, dsvTableDelim].find((term) => stack.canShift(term))
           : dataTableDelims.get(pendingTableFormat(stack.context) ?? '');

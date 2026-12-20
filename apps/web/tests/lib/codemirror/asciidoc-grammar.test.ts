@@ -1200,6 +1200,15 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(hasNode(tree, '⚠')).toBe(false);
   });
 
+  test('a `!===` table in an AsciiDoc cell is a nested table whose cells `!` separates', () => {
+    const source = '|===\na|\n!===\n!*x* !y\n!===\n|===\n';
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, 'TableBlock')).toEqual([{ from: 0, to: source.length }, { from: 8, to: 26 }]);
+    expect(collectNodes(tree, 'TableCell')).toEqual([{ from: 13, to: 18 }, { from: 18, to: 21 }]);
+    expect(collectNodes(tree, 'Bold')).toEqual([{ from: 14, to: 17 }]);
+    expect(hasNode(tree, '⚠')).toBe(false);
+  });
+
   test('a table after a data-format table is read by its own separator again', () => {
     const tree = parseDocument('[format=csv]\n|===\na,b\n|===\n\n|===\n|x |y\n|===\n');
     expect(collectNodes(tree, 'TableCell')).toHaveLength(2);
