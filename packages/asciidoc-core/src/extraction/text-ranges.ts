@@ -124,13 +124,13 @@ function scanBlock(content: string, from: number, to: number, ranges: TextSpan[]
   const closerAfter = (table: Int32Array, position: number): number =>
     position >= to ? -1 : table[position - from];
   /**
-   * The end of the plus passthrough with delimiter `mark` opening at `index`, or -1. A failed search
-   * means no later occurrence of `mark` exists in the block, so there is no later opener to search
-   * again: the scan stays linear.
+   * The end of the plus passthrough with delimiter `mark` opening at `index`, or -1. Like Asciidoctor,
+   * it closes at the first later `mark`, even one followed by another `+`, which is left over as text.
+   * A failed search means no later occurrence of `mark` exists in the block, so there is no later
+   * opener to search again: the scan stays linear.
    */
   const plusCloser = (mark: string, index: number): number => {
-    let close = content.indexOf(mark, index + mark.length);
-    while (close !== -1 && close < to && content[close + mark.length] === '+') close = content.indexOf(mark, close + 1);
+    const close = content.indexOf(mark, index + mark.length);
     return close === -1 || close >= to ? -1 : close + mark.length;
   };
 

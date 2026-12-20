@@ -1241,6 +1241,16 @@ describe('extractReferences over verbatim and empty targets', () => {
     expect(extractReferences('f1', content).filter((reference) => reference.kind === 'attributeRef')).toEqual([]);
   });
 
+  // Asciidoctor closes a `++` or `+++` passthrough at the first matching mark, even one followed by
+  // another `+`, and the `+` left over opens a constrained passthrough: `x ++a+++b {v}+ y` renders
+  // `x ab {v} y`.
+  test.each([
+    ['a double-plus passthrough', 'x ++a+++b {date}+ y\n'],
+    ['a triple-plus passthrough', 'x +++a++++b {date}+ y\n'],
+  ])('the plus left over after %s opens another passthrough', (_label, content) => {
+    expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef')).toEqual([]);
+  });
+
   test('a reference beside a passthrough or formula is still a reference', () => {
     const content = 'The {product} mean stem:[\\bar{t}] and `+{date}+` for {daemon}.\n';
     const targets = extractReferences('f1', content).filter((r) => r.kind === 'attributeRef').map((r) => r.target);
