@@ -179,7 +179,7 @@ downgrade, remove and revoke in turn and confirm each takes effect on the agent'
 - [X] T062 [P] [US1] Add the device-code entry page `apps/web/src/app/device/page.tsx` (code entry, lockout message, then the consent form for that request).
 - [X] T063 [P] [US1] Add edge routes in `docker/Caddyfile` for `/oauth*`, `/agent/v1*` and `/.well-known/oauth-*` to the API (the consent and device pages stay on web), with the compose files updated; the edge CSP and `form-action` stay unchanged app-wide (SEC-012), checked in review.
 - [X] T064 [US1] Add the test agent `apps/api/tools/agent-demo.tool.ts` with an `agent:demo` script: ES256 key, device and code flows, DPoP proofs with nonce retry, read calls; usable for quickstart scenarios 2–4; it reuses the access token until less than 60 s of its life remain (or a `401` says it expired) and never refreshes per request; it signs ES256 DPoP proofs with `node:crypto` (WebCrypto), no new dependency.
-- [ ] T065 [US1] Add the e2e spec `apps/web/e2e/agent-connect.spec.ts`: device-code consent for one project, read allowed, other project 404, copied token without proof refused, browser cookie on `/agent/v1` refused, revoke takes effect on the next request; and the route table has no route issuing a personal or non-expiring token.
+- [X] T065 [US1] Add the e2e spec `apps/web/e2e/agent-connect.spec.ts`: device-code consent for one project, read allowed, other project 404, copied token without proof refused, browser cookie on `/agent/v1` refused, revoke takes effect on the next request; and the route table has no route issuing a personal or non-expiring token.
 
 **Checkpoint**: User Story 1 is fully functional and testable independently
 
