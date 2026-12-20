@@ -204,7 +204,7 @@ reader can check them.
      (after a crash) to `OUTDATED` the same way. The audit records the user as the actor, with the proposal and the originating agent;
      the agent is notified. The accepted text is the user's edit: no agent change marker (D12).
   The answer carries, per applied change, its new range (relative positions) and the replaced text. The browser keeps
-  them only in the accept notice; **Undo** sends them back to `…/suggestions/undo-accept`. Undo is a new edit by the
+  them only in the accept notice, shown for 20 seconds; **Undo** sends them back to `…/suggestions/undo-accept`. Undo is a new edit by the
   person, checked like any edit: the use case requires every `fileId` to be a file of the project in the route
   (otherwise 404) and the user to be an editor or owner, and collab applies it through the `undo` item shape
   of `apply-suggestions` with the accepted text as expected text, so a change someone has since touched is left alone

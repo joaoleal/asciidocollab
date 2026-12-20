@@ -29,7 +29,7 @@ Each write route has a configurable rate limit under `agent.browser.<route>` unl
 | Route | Notes |
 |---|---|
 | `POST /projects/:projectId/suggestions` | a human suggestion (FR-047) |
-| `POST /projects/:projectId/suggestions/accept` | `{ items: [{ id, updatedAt }] }` → collab applies them to the live document whether or not it is open (research D9); a failed or timed-out collab call marks them outdated; `{ accepted: [{ id, range, replaced }], outdated: [{ id, current }], skipped: [...] }`. Accepted suggestions are deleted; `range`/`replaced` stay in the browser for Undo only |
+| `POST /projects/:projectId/suggestions/accept` | `{ items: [{ id, updatedAt }] }` → collab applies them to the live document whether or not it is open (research D9); a failed or timed-out collab call marks them outdated; `{ accepted: [{ id, range, replaced }], outdated: [{ id, current }], skipped: [...] }`. Accepted suggestions are deleted; `range`/`replaced` stay in the browser for Undo only, for the 20 seconds the notice offers it |
 | `POST /projects/:projectId/suggestions/undo-accept` | `{ changes: [{ fileId, range, expected, replacement }] }` from the accept notice; every `fileId` must be a file of `:projectId`, else `404`. A change whose text was touched since is left alone and reported. Editor or owner only; audited |
 | `POST /projects/:projectId/suggestions/reject` | `{ items, reason? }`; rejected suggestions are deleted, the reason reaches the agent |
 | `GET /projects/:projectId/review-queue?agent=&file=&cursor=` | suggestions and pending actions together (FR-082) |

@@ -640,7 +640,7 @@ the task, and that every comment it reads carries its author and is marked untru
   together; those that do not MUST NOT be applied, become outdated with the current text shown, and notify the agent.
   A suggestion MUST never be partly applied. The server MUST apply an accept to the live document whether or not
   anyone has the file open.
-- **FR-042**: After an accept click, the accept notice MUST offer Undo while it is shown; Undo takes back every change
+- **FR-042**: After an accept click, the accept notice MUST offer Undo for 20 seconds; Undo takes back every change
   of that click whose text is still untouched, and nothing else. The suggestions do not come back. Nothing is stored
   to undo it later.
 - **FR-042a**: An editor MUST be able to decline, in one click, every open suggestion and pending action of one agent
