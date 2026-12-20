@@ -92,6 +92,15 @@ unanswered.
   without approval) are recoverable only from git, and the settings that allow them say so (FR-028a, FR-058, FR-059a).
 - Q: Do agents get their own colour? → A: Yes: one new agent design token (violet), with light and dark values that
   pass contrast checks, used only for agents and the same for every agent (FR-088a).
+- Q: Which security-review fixes go into the spec? → A: Choices that apply changes without review need a git
+  repository; the member who asked an agent for work is recorded and shown; events, change reports and presence
+  never cross the grant; agent and app text renders as untrusted plain text; suggestion diffs show invisible and
+  bidirectional characters; device codes expire and are attempt-limited; every member is told when agents are
+  enabled; grants have a maximum lifetime and idle expiry (FR-004, FR-002a, FR-021, FR-027, FR-028a, FR-038c,
+  FR-088b, FR-094). The remaining proposals were declined and are recorded as accepted risks in the security review.
+- Q: Can agents handle binary files? → A: Yes, through the agent interface and MCP: download any file, upload new
+  binary files such as images, and replace existing ones. Uploads go through the same validation as people's uploads;
+  replacing a binary destroys the old one, so it follows the project's delete-and-move choice (FR-098–FR-102).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -282,7 +291,7 @@ push only after approval and re-authentication, and that nothing applies when th
 1. **Given** an agent with the delete scope in a project where deletes and moves need approval (the default), **When** it
    deletes or moves a file, **Then** nothing changes until the user approves, and the agent can follow the request's
    status.
-2. **Given** a project whose owner allows deletes and moves without approval, **When** the agent deletes or moves a
+2. **Given** a project with a git repository whose owner allows deletes and moves without approval, **When** the agent deletes or moves a
    file, **Then** it applies at once and is listed in the agent's activity; AsciiDoCollab offers no undo for it, and the
    setting said so when the owner chose it.
 3. **Given** a project where agents may never delete or move files, **When** the agent tries, **Then** it is refused,
@@ -297,7 +306,8 @@ push only after approval and re-authentication, and that nothing applies when th
 ### User Story 7 - Use AsciiDoCollab from any MCP-capable assistant (Priority: P3)
 
 The writer adds AsciiDoCollab to their assistant as an MCP server. The assistant discovers how to authenticate, sends
-the writer through the same consent page, and gets tools for reading, proposing, editing and following changes. Tools
+the writer through the same consent page, and gets tools for reading, proposing, editing and following changes, and
+for downloading and uploading binary files such as images. Tools
 that destroy are marked as such, so the assistant asks before using them. The MCP route grants nothing the direct
 interface does not.
 
@@ -315,6 +325,11 @@ identical to the direct interface for the same grant, and that change notices ar
    record are the same.
 3. **Given** a file changed by someone else, **When** the assistant makes any tool call, **Then** the result begins with
    a short notice of the change.
+4. **Given** an image in the project, **When** the assistant reads it, **Then** it receives the image with its media type;
+   **when** it uploads a new screenshot within the size limit, **Then** the file appears in the project like a person's
+   upload; **given** a file whose content does not match its declared type, **Then** the upload is refused.
+5. **Given** the assistant replaces an existing image in a project where deletes need approval, **Then** nothing changes
+   until a person approves, seeing the old and new image side by side.
 
 ---
 
@@ -434,6 +449,9 @@ the task, and that every comment it reads carries its author and is marked untru
 - The author's grant was revoked after proposing: the suggestions remain and can still be accepted or rejected.
 - Two agents of the same user: separate grants, separate claims, separate quotas.
 - An agent sends a huge read, batch or search: refused with the limit stated, before doing the work.
+- An agent uploads a binary larger than the instance limit, or whose content does not match its type: refused before
+  anything is stored.
+- An agent replaces an image someone else replaced meanwhile: refused, naming the current version (FR-100).
 - The agent and the user share an IP address: the agent's rate limits never consume the user's browser limits.
 - A pending action waits while its user is not signed in: nothing reaches them outside the app; after 24 hours it
   expires, nothing happens, and the agent is told.
@@ -447,8 +465,10 @@ the task, and that every comment it reads carries its author and is marked untru
 - A mentioned person later leaves the project: the mention stays as text and they get no further notifications.
 - An agent deletes, without approval, a file someone has open: they are told it was deleted and by which agent; the
   last committed version is in git.
-- A project with no git repository allows changes without review: nothing can bring the earlier text back, and the
-  AI agents section says so next to every choice that allows it.
+- A project with no git repository: direct edits and deletes and moves without approval cannot be chosen; agents
+  propose changes and wait for approval (FR-028a).
+- A project's git repository is disconnected while agents may edit directly: they fall back to suggestions and
+  approvals at once, and members with agents are told.
 
 ## Requirements *(mandatory)*
 
@@ -460,9 +480,14 @@ the task, and that every comment it reads carries its author and is marked untru
   signed-in browser; an agent MUST never receive the user's password or session.
 - **FR-002**: A grant MUST record the user, the agent (client), the scopes, the projects (at least one, never "all
   projects" implicitly), optional folder/path patterns, an expiry, and daily quotas.
+- **FR-002a**: A grant's expiry MUST NOT exceed an instance maximum (default 90 days); a grant unused for 30 days
+  (instance-configurable) MUST be revoked automatically with a notification; renewal credentials MUST NOT extend a
+  grant past its expiry.
 - **FR-003**: The consent page MUST name the agent, show each requested permission in plain words, pre-select only the
   read and suggest permissions, and let the user narrow projects, paths and expiry before approving.
-- **FR-004**: Headless agents MUST be able to obtain a grant by showing a short code the user enters in the app.
+- **FR-004**: Headless agents MUST be able to obtain a grant by showing a short code the user enters in the app; the
+  code MUST expire 10 minutes after it is issued, work once, and its entry MUST be attempt-limited per session and per
+  network address, with a temporary lockout.
 - **FR-005**: Agent access credentials MUST expire within 10 minutes; renewal credentials MUST change on every use, and
   reuse of a spent one MUST revoke the grant.
 - **FR-006**: Agent credentials MUST be bound to a key held by the agent, so a copied credential alone is useless.
@@ -491,7 +516,8 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-019**: Removing the user from a project MUST revoke their grants' access to that project permanently; deleting
   the account, changing or resetting the password MUST revoke all their grants.
 - **FR-020**: Resources outside the grant MUST be reported as not found, indistinguishably from missing ones.
-- **FR-021**: Include resolution, search and listing for an agent MUST never cross the grant's projects and paths.
+- **FR-021**: Include resolution, search, listing, live events, change reports (FR-062, FR-063), presence ("who is in
+  a file", FR-066) and pending-action lists for an agent MUST never cross the grant's projects and paths.
 
 **Project and instance policy**
 
@@ -504,7 +530,8 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-025**: New projects, and existing projects when this feature ships, MUST start with the policy **disabled**;
   agents work in a project only after an owner opts it in to suggest-only or allowed.
 - **FR-026**: A cloned project MUST keep its source's policy.
-- **FR-027**: Policy changes MUST be audited and MUST notify members who have agents on the project.
+- **FR-027**: Policy changes MUST be audited and MUST notify every member of the project (not only those with agents),
+  since their content may start to leave; the project header MUST always show the current agent policy.
 - **FR-028**: The instance MUST have an agent setting: off (every agent request refused), approval-required (every
   direct write and creation becomes a pending action), on.
 - **FR-028a**: The project options page (owner-only, like every project setting; other members see the policy and the
@@ -512,7 +539,10 @@ the task, and that every comment it reads carries its author and is marked untru
   policy with a plain explanation of each choice and of the default; when allowed, a toggle per kind of change agents
   may make (direct edits, new files, git commits, push requests), a three-way choice for deleting and moving files
   (never, with approval (default), without approval), and the deletion threshold; every choice that lets changes apply
-  without review MUST state that AsciiDoCollab cannot undo them and that git is the only way back; an optional list of the agent clients
+  without review (direct edits, deletes and moves without approval) MUST state that AsciiDoCollab cannot undo them and
+  that git is the only way back, and MUST be unavailable, with that reason shown, while the project has no git
+  repository connected; if the repository is disconnected, those choices fall back to their reviewed equivalents
+  (direct edits off, deletes and moves with approval) and members with agents are notified; an optional list of the agent clients
   allowed in the project (default: every client the instance approved); and the list of connected agents (FR-078),
   searchable by agent or member, filterable by state and paged.
 - **FR-028b**: The section's per-project switches and client list MUST be part of the effective-permission
@@ -530,11 +560,29 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-033**: Information about other people returned to agents MUST be limited to display names; email addresses and
   other personal data MUST NOT be returned.
 
+**Binary files**
+
+- **FR-098**: Agents with `files:read` MUST be able to download any file in the grant, binary ones included (images,
+  fonts, PDFs, other assets), with its media type, size and version identifier (FR-030).
+- **FR-099**: Agents with `files:create` MUST be able to upload a new binary file to a path inside the grant. The upload
+  MUST go through the same validation as people's uploads (media type checked against the content, the instance's
+  upload size limit, the same treatment of active formats such as SVG); no separate or relaxed upload path may exist.
+- **FR-100**: Replacing an existing binary file MUST name the version being replaced (refused when it changed or was
+  not stated) and, because the old content is lost, MUST follow the project's delete-and-move choice: refused when
+  never, a pending action when with approval (showing the old and new file, with a preview for images), applied at
+  once when without approval (FR-028a, FR-059, FR-059a).
+- **FR-101**: In a suggest-only project, or when the agent chooses, adding or replacing a binary file MUST be possible
+  as a suggestion that shows a preview of images (old beside new when replacing) and is accepted or rejected like any
+  other.
+- **FR-102**: Through MCP, binary files MUST be readable as resources carrying their media type and content, and
+  uploadable through a tool within the same size limit; MCP adds no binary capability the agent interface lacks.
+
 **Suggestions and proposals (integrated with review comments)**
 
 - **FR-034**: A suggestion MUST be a kind of review item, alongside comments and tasks, sharing their anchoring (which
   follows the text as people type), threads, replies, reactions, comment rail, detached tray and project review list.
-- **FR-035**: A suggestion MUST hold one change: replace, insert, or delete text at its anchor, or create a new file;
+- **FR-035**: A suggestion MUST hold one change: replace, insert, or delete text at its anchor, create a new file, or
+  add or replace a binary file (FR-101);
   the text it replaces MUST be its anchor's quoted text.
 - **FR-036**: Agents MUST be able to send a proposal: a titled group of suggestions across one or more files, with a
   rationale; each suggestion MAY carry its own rationale.
@@ -550,6 +598,9 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-038b**: When an agent's change touches separate regions of a file, the system MUST store one suggestion per
   region, grouped in the proposal, so that each can be accepted or rejected on its own while "accept all" stays one
   click; a single contiguous rewrite stays one suggestion.
+- **FR-038c**: Every suggestion diff (inline, block, side by side and in the rail) MUST show invisible characters
+  (zero-width, non-breaking and other format characters) and bidirectional control characters as visible marks, so a
+  change cannot hide in text that looks unchanged.
 - **FR-039**: An editor MUST be able to accept or reject with one click, without a confirmation dialog: one suggestion;
   all open suggestions of a proposal; all open suggestions matching the comment rail's or the project review list's
   current filter.
@@ -590,6 +641,8 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-094**: A mention or assignment MUST send the agent a request event (FR-067) naming the thread only when its
   author is the agent's own user, or an editor or owner of the project and the user allows requests from other
   editors in the grant (default: only the user); otherwise the thread MUST state that the agent was not asked, and why.
+  The member who asked MUST be recorded on the request and carried onto every suggestion, proposal, pending action and
+  audit record that answers it, and shown as "asked by <member>" wherever the result is reviewed or approved.
 - **FR-095**: A mention or assignment written by an agent MUST never send a request event to any agent.
 - **FR-096**: An agent's replies, suggestions and proposals MUST be able to name the thread they answer; they then
   appear in that thread, and accepting every suggestion that answers a task MUST close the task.
@@ -657,13 +710,14 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-070**: Each grant MUST have daily quotas (defaults: 2,000 edits, 500 open suggestions per project, 200
   suggestions per proposal); reaching one MUST pause the grant until the user resumes it or the day ends, and notify the
   user.
-- **FR-071**: Size limits MUST be enforced before work is done (defaults: 1 MiB per read, 100 changes or 256 KiB per
-  batch, 200 search results); limits and remaining allowance MUST be announced in responses.
+- **FR-071**: Size limits MUST be enforced before work is done (defaults: 1 MiB per text read, 100 changes or 256 KiB
+  per batch, 200 search results; binary downloads and uploads up to the instance's upload size limit); limits and remaining allowance MUST be announced in responses.
 
 **Oversight and audit**
 
-- **FR-072**: Every agent action MUST be audited with the user, the grant and the agent; every refusal MUST be audited
-  with the reason, as authorization denials are today.
+- **FR-072**: Every agent action MUST be audited with the user, the grant, the agent and, when it answers another
+  member's request, that member (FR-094); every refusal MUST be audited with the reason, as authorization denials are
+  today.
 - **FR-073**: Users MUST have a page listing their grants with projects, scopes, expiry, last use, quota usage and
   recent activity, with revoke, revoke-all, pause and resume.
 
@@ -706,6 +760,10 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-088**: Every agent indicator MUST identify the agent and its user in text (not by colour or icon alone), be
   reachable and operable by keyboard, and agents connecting or disconnecting MUST be announced to assistive technology
   without stealing focus; all new controls MUST be built from the shared UI components and design tokens.
+- **FR-088b**: Everything an agent or an agent client supplies that people see (proposal titles and rationales,
+  replies, comment text, reject reasons, client names, notification text) MUST be shown as untrusted plain text through
+  the existing sanitizer, with length limits; none of it is ever interpreted as markup or as a link target without the
+  same checks people's input gets.
 - **FR-088a**: Agent indicators (badges, presence, claimed regions, cursors, suggestion and proposal accents, change
   markers) MUST use one new agent colour, a design token with light and dark theme values that meet WCAG AA contrast
   for text and 3:1 for non-text marks; it MUST be used for nothing else, MUST be the same for every agent (agents are
@@ -744,8 +802,8 @@ the task, and that every comment it reads carries its author and is marked untru
   use `Link` headers (RFC 8288).
 - **FR-077**: An MCP server MUST expose the agent interface as tools and file resources, authorize per the MCP
   authorization specification, exchange its credential for an agent-interface credential (RFC 8693) so the user, grant
-  and agent stay visible, mark tools read-only, destructive or idempotent, and grant nothing the agent interface does
-  not.
+  and agent stay visible, mark tools read-only, destructive or idempotent, carry binary files (FR-102), and grant
+  nothing the agent interface does not.
 
 ### Key Entities
 
@@ -761,9 +819,12 @@ the task, and that every comment it reads carries its author and is marked untru
 - **Suggestion** (a review item kind): one proposed change with anchor, expected text, new text, rationale, outcome
   (open, accepted, rejected, outdated, superseded, withdrawn), author user and originating grant.
 - **Proposal**: a titled group of suggestions from one agent request.
+- **Binary file** (existing asset): downloaded, uploaded and replaced by agents under the same validation as people's
+  uploads; a replacement follows the delete-and-move choice.
 - **Agent request**: a mention or task assignment addressed to an agent (thread, author, whether it was sent to the
   agent and why not, the replies and suggestions answering it).
-- **Pending action**: a destructive request awaiting approval (kind, exact effects, requester, expiry, state).
+- **Pending action**: a destructive request awaiting approval (kind, exact effects, requesting agent and, when it
+  answers another member's request, that member, expiry, state).
 - **Edit session**: an agent's working context (files, last-seen versions, claimed regions, expiry).
 - **Agent change**: an applied agent edit or accepted batch, attributed to its agent and user; not stored for revert.
 - **Audit record** (existing): extended with the originating grant.
