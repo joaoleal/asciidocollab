@@ -380,6 +380,20 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.content).toBe(':toc:\n\n[placeholder missing.adoc]\n[placeholder attrs.adoc]\nBody');
   });
 
+  it('reads an active single-line conditional as the text it holds, which ends an untitled entry run', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':flag:\nifdef::flag[Intro.]\ninclude::missing.adoc[]\n\nBody',
+    }), hide);
+    expect(result.content).toBe(':flag:\nifdef::flag[Intro.]\n[placeholder missing.adoc]\n\nBody');
+  });
+
+  it('reads an inactive single-line conditional as nothing, so the untitled entry run goes on', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':other:\nifdef::flag[Intro.]\ninclude::missing.adoc[]\n\nBody',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder missing.adoc]');
+  });
+
   it('releases a held placeholder above the block attribute line of the block after it', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'include::missing.adoc[]\n[source,ruby]\n----\nputs 1\n----',

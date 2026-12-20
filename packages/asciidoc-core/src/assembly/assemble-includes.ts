@@ -166,6 +166,10 @@ const ATTR_ENTRY_RE =
 // The document title line (`= Title`, or the Markdown-style `# Title`) that opens a header.
 const DOCUMENT_TITLE_RE = /^[=#][ \t]+\S/;
 
+// The single-line form of a conditional, which holds its content in the brackets (`ifdef::flag[text]`):
+// group 1 is the directive head, group 2 the content.
+const SINGLE_LINE_CONDITIONAL_RE = /^(ifn?def::[^[\]]*)\[(.+)\]$/;
+
 // A block-attribute or block-anchor line (`[[top]]`, `[.role]`), which the header parser skips above
 // the title.
 const BLOCK_ATTRIBUTE_LINE_RE = /^\[[^\n]*\][ \t]*$/;
@@ -632,7 +636,13 @@ export function assembleIncludes(
       // Asciidoctor never sees the lines of an inactive conditional region, so they do not move the walk.
       if (header !== null && conditionals.isActive()) {
         const wasAboveTitle = header.isAboveTitle();
-        header.advance(lines, lineIndex);
+        // A single-line conditional (`ifdef::flag[text]`) is the text it holds when active, else nothing.
+        const held = SINGLE_LINE_CONDITIONAL_RE.exec(line);
+        if (held === null) header.advance(lines, lineIndex);
+        else {
+          const condition = parseConditional(`${held[1]}[]`);
+          if (condition !== null && evaluateConditional(condition, attributes)) header.advance([held[2]], 0);
+        }
         if (wasAboveTitle && !header.isAboveTitle()) {
           if (header.isInHeader()) pending.length = 0;
           else releasePending();
