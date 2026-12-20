@@ -177,11 +177,12 @@ git providers, over a network of its own.
 Everything is served from one origin, so session cookies stay first-party and
 CORS never enters the picture:
 
-| Path                                       | Service            |
-|--------------------------------------------|--------------------|
-| `/collab*`                                 | collab (WebSocket) |
-| `/api*`, `/auth*`, `/admin*`, `/projects*` | api                |
-| everything else                            | web                |
+| Path                                                         | Service            |
+|--------------------------------------------------------------|--------------------|
+| `/collab*`                                                   | collab (WebSocket) |
+| `/api*`, `/auth*`, `/admin*`, `/projects*`                   | api                |
+| `/oauth*`, `/.well-known/oauth-*`, `/agent/v1*` (agents)     | api                |
+| everything else, including `/agent-consent` and `/device`    | web                |
 
 If you add a top-level Next.js route, check it against the API prefixes above —
 an overlap would be shadowed by the api.

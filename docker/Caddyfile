@@ -112,6 +112,22 @@
 		reverse_proxy api:4000
 	}
 
+	# ─── Agents ───────────────────────────────────────────────────────────────
+	# The authorization server, its metadata and the agent interface live on the
+	# api. The consent page (/agent-consent) and the device-code page (/device)
+	# are web pages and fall through to web below. The CSP above is unchanged:
+	# the consent page leaves by script navigation, never by a form post to a
+	# third-party redirect URI, so form-action 'self' still holds.
+	handle /oauth* {
+		reverse_proxy api:4000
+	}
+	handle /.well-known/oauth-* {
+		reverse_proxy api:4000
+	}
+	handle /agent/v1* {
+		reverse_proxy api:4000
+	}
+
 	# ─── Web application ──────────────────────────────────────────────────────
 	handle {
 		reverse_proxy web:3000
