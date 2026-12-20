@@ -214,7 +214,7 @@ blockBody   { bodyLine* }
 bodyLine    { rawBodyLine | blankLine }
 
 tableBody   { (tableRow | blankLine)* }
-tableRow    { TableCellMark inlineContent nl }
+tableRow    { TableCellMark inlineContent? nl }
 // Named wrapper so the leading `|` cell separator carries the muted markup colour (FR-046). Only the
 // row-leading pipe is modelled here; any further `|` on the line falls into inlineContent.
 TableCellMark { tableCellMark }

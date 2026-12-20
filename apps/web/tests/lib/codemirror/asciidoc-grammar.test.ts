@@ -847,6 +847,12 @@ describe('AsciiDoc Lezer Grammar', () => {
       expect(nodeAt(tree, 'TableBlock', 15)).toBe(true);
     });
 
+    test('an empty cell is a row, not a parse error', () => {
+      const tree = parseDocument('|===\n|Memory\n|2 GiB\n|\n\n|Disk\n|===\n');
+      expect(hasNode(tree, '⚠')).toBe(false);
+      expect(collectNodes(tree, 'TableBlock')).toHaveLength(1);
+    });
+
     // A cell's text starts right after its `|` separator, so Asciidoctor reads a mark there as the
     // start of a constrained span exactly as at the start of a line.
     test.each([
