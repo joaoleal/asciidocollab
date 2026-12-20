@@ -89,12 +89,15 @@ block {
 }
 
 // ── Single-line block constructs ──────────────────────────────────────────────
-DocumentTitle     { docTitleToken }
-Heading1          { heading1Token }
-Heading2          { heading2Token }
-Heading3          { heading3Token }
-Heading4          { heading4Token }
-Heading5          { heading5Token }
+// A title token is its `=` marker and the space after it; the title is inline text, as Asciidoctor
+// substitutes it (`== Configuring `app.conf``, `= The {product} Guide`).
+DocumentTitle     { docTitleToken titleText }
+Heading1          { heading1Token titleText }
+Heading2          { heading2Token titleText }
+Heading3          { heading3Token titleText }
+Heading4          { heading4Token titleText }
+Heading5          { heading5Token titleText }
+titleText         { inlineContent lineEnd }
 AttributeEntry    { attrEntryToken }
 CommentLine       { commentLineToken }
 // Legacy fallback: `admonitionLineToken` is never emitted (per-severity tokens handle all valid

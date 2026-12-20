@@ -363,6 +363,8 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
   const compoundCloser = new Map<string, number>([
     ['=', exampleEndDelim], ['*', sidebarEndDelim], ['_', quoteEndDelim], ['-', openEndDelim], ['|', tableEndDelim],
   ]);
+  // By the count of `=`: one is the document title, six the deepest section; seven or more is text.
+  const titleTokens = [documentTitleToken, heading1Token, heading2Token, heading3Token, heading4Token, heading5Token];
   const emphasisTokens = new Map([[STAR, boldMarkToken], [UNDERSCORE, italicMarkToken], [BACKTICK, monoMarkToken], [HASH, highlightMarkToken]]);
   const verbatimClosers = [listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim];
   const cellMarks = new Map<string, number>([
@@ -430,14 +432,12 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         while (input.peek(titlePos) === SPACE || input.peek(titlePos) === TAB) titlePos++;
         const titleChar = input.peek(titlePos);
         const hasTitle = titleChar !== NEWLINE && titleChar !== -1;
-        if (hasTitle && count === 1 && afterSpace !== EQUALS) { consumeToEOL(input); return acceptBlockToken(input, stack, documentTitleToken); }
-        if (hasTitle && count === 2 && afterSpace !== EQUALS) { consumeToEOL(input); return acceptBlockToken(input, stack, heading1Token); }
-        if (hasTitle && count === 3 && afterSpace !== EQUALS) { consumeToEOL(input); return acceptBlockToken(input, stack, heading2Token); }
-        if (hasTitle && count === 4 && afterSpace !== EQUALS) { consumeToEOL(input); return acceptBlockToken(input, stack, heading3Token); }
-        if (hasTitle && count === 5 && afterSpace !== EQUALS) { consumeToEOL(input); return acceptBlockToken(input, stack, heading4Token); }
-        // Exactly 6 `=` is level 5 — the deepest heading. A run of 7+ `=` is NOT a heading (it falls
-        // through to a paragraph), matching Asciidoctor: `=======  Not a Section` is plain text.
-        if (hasTitle && count === 6) { consumeToEOL(input); return acceptBlockToken(input, stack, heading5Token); }
+        // The token is the marker and the whitespace after it; the title is read as inline text.
+        const titleToken = hasTitle && (count === 6 || afterSpace !== EQUALS) ? titleTokens[count - 1] : undefined;
+        if (titleToken !== undefined) {
+          input.advance(titlePos);
+          return acceptBlockToken(input, stack, titleToken);
+        }
       }
       if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, String.fromCodePoint(ch).repeat(count), exampleDelim, exampleEndDelim, closeInnermost);
       return false;

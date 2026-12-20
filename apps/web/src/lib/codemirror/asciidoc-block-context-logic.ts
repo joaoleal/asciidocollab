@@ -476,8 +476,11 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     shift(context, term, _stack, input) {
       const state = context;
       const { frames } = state;
-      const header = frames.length === 0 ? headerAfter(state.header, term) : state.header;
       const stream = input ?? null;
+      // Only a line's first token moves the header: the document title's inline text and its newline
+      // belong to the title line.
+      const midLine = stream !== null && stream.pos > 0 && stream.peek(-1) !== 10;
+      const header = frames.length === 0 && !midLine ? headerAfter(state.header, term) : state.header;
       // A verbatim fence opens its block, or closes the open one (a zero-width closer reads no line).
       if (verbatimFences.has(term)) {
         // Without the input (a tracker driven by term alone) the fence is unknown: any fence closes.

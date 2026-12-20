@@ -1504,6 +1504,27 @@ example block
   // — so every line after the block was swallowed as body text of a block that never closes and was
   // silently never spell/grammar checked. `acceptBlockToken` now gates each branch on
   // `Stack.canShift`, so these lines fall through to the grammar's `rawBodyLine` instead.
+  describe('Section and document titles take inline markup', () => {
+    test('a section title holds code, attribute references and bold', () => {
+      const tree = parseDocument('== Configuring `tidewaterd.conf` from {product} *now*\n\nText.\n');
+      expect(namesInside(tree, 'Heading1')).toEqual(expect.arrayContaining(['Monospace', 'AttributeReference', 'Bold']));
+      expect(collectNodes(tree, 'Heading1')).toEqual([{ from: 0, to: 54 }]);
+    });
+
+    test('the document title holds markup and the byline still follows it', () => {
+      const tree = parseDocument('= The *Bold* Guide\nJane Doe <jane@example.com>\nv1.0\n\nText.\n');
+      expect(namesInside(tree, 'DocumentTitle')).toContain('Bold');
+      expect(hasNode(tree, 'AuthorLine')).toBe(true);
+      expect(hasNode(tree, 'RevisionLine')).toBe(true);
+    });
+
+    test('a section title on the last line, without a newline, parses cleanly', () => {
+      const tree = parseDocument('Text.\n\n=== Last *one*');
+      expect(namesInside(tree, 'Heading2')).toContain('Bold');
+      expect(hasNode(tree, '⚠')).toBe(false);
+    });
+  });
+
   describe('A verbatim block closes only on a fence of its own length', () => {
     test.each([
       ['ListingBlock', '-'],
