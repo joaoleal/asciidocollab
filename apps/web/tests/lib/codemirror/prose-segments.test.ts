@@ -355,7 +355,7 @@ describe('extractProseSegments', () => {
     const TABLE = '[cols="2,1",options="header"]\n|===\n| Name | Notes\n| a | b\n|===\n';
 
     test('keeps cell content but excludes the cols spec, fences, and every cell separator', () => {
-      const joined = segmentTexts(TABLE).join(' | ');
+      const joined = segmentTexts(TABLE).join(' ');
       // Cell prose is still checked…
       expect(joined).toContain('Name');
       expect(joined).toContain('Notes');
@@ -364,6 +364,17 @@ describe('extractProseSegments', () => {
       expect(joined).not.toContain('cols=');
       expect(joined).not.toContain('|===');
       expect(joined).not.toContain('|');
+    });
+
+    test('an anchored, titled table keeps its anchor and cols line out and its title apart', () => {
+      const text = '[[settings-table]]\n.Common settings\n[cols="3,1,4",options="header"]\n|===\n|Name |Meaning\n|===\n';
+      const segments = segmentTexts(text);
+      const joined = segments.join(' | ');
+      expect(joined).not.toContain('settings-table');
+      expect(joined).not.toContain('cols');
+      expect(joined).not.toContain('.Common');
+      // The title is a heading of its own, not the start of the table's first sentence.
+      expect(segments).toContain('Common settings');
     });
 
     test('a code span opening a cell is skipped like any other code span', () => {
@@ -384,11 +395,39 @@ describe('extractProseSegments', () => {
       ['open-block fences', '--\nInside open.\n--\n', ['Inside open.']],
       ['admonition block label', '[NOTE]\n====\nInside note.\n====\n', ['Inside note.']],
       ['admonition paragraph prefix', 'NOTE: inline admonition text.\n', ['inline admonition text.']],
-      ['unordered list markers', '* item one\n* item two\n', ['item one\nitem two']],
-      ['ordered list markers', '. first\n. second\n', ['first\nsecond']],
-      ['checklist markers', '* [x] done thing\n* [ ] todo thing\n', ['done thing\ntodo thing']],
+      ['unordered list markers', '* item one\n* item two\n', ['item one', 'item two']],
+      ['ordered list markers', '. first\n. second\n', ['first', 'second']],
+      ['checklist markers', '* [x] done thing\n* [ ] todo thing\n', ['done thing', 'todo thing']],
     ])('strips %s but keeps the prose', (_label, snippet, expected) => {
       expect(segmentTexts(snippet)).toEqual(expected);
+    });
+  });
+
+  describe('units of prose that are not paragraphs', () => {
+    test('each list item is its own segment, so a list of fragments is not one long sentence', () => {
+      const text = 'The gateway:\n\n. checks the token;\n. parses the body\nas JSON;\n. answers the producer.\n';
+      expect(segmentTexts(text)).toEqual([
+        'The gateway:', 'checks the token;', 'parses the body\nas JSON;', 'answers the producer.',
+      ]);
+    });
+
+    test('each description entry is its own segment, its term apart and without the separator', () => {
+      expect(segmentTexts('Broker:: stores events\nWorker:: reads them\n')).toEqual([
+        'Broker', 'stores events', 'Worker', 'reads them',
+      ]);
+      expect(segmentTexts('Broker;;\nstores events\n')).toEqual(['Broker', 'stores events']);
+    });
+
+    test('each table cell is its own segment', () => {
+      expect(segmentTexts('|===\n|Name |Meaning of it\n|other |more text\n|===\n')).toEqual([
+        'Name', 'Meaning of it', 'other', 'more text',
+      ]);
+    });
+
+    test('a block title loses its dot and stands apart from the block under it', () => {
+      expect(segmentTexts('.Startup order\nThe broker starts first.\n')).toEqual([
+        'Startup order', 'The broker starts first.',
+      ]);
     });
   });
 

@@ -20,7 +20,7 @@ import { isRevisionLineText } from './asciidoc-block-token-helpers';
 export const SPELLCHECK_SKIP_NODES = new Set([
   'ListingBlock', 'LiteralBlock', 'PassthroughBlock', 'CommentBlock', 'CommentLine',
   'StemBlock', 'Monospace', 'AttributeEntry', 'AttributeReference', 'BlockMacro',
-  'InlineMacro', 'CrossReference', 'Footnote', 'Conditional', 'BlockAttributeLine',
+  'InlineMacro', 'CrossReference', 'Footnote', 'Conditional', 'BlockAttributeLine', 'BlockAnchor',
   'DocumentTitle',
   // The document-header byline: names, emails, brand words, a version and a date are metadata, not
   // prose. The tokenizer emits these nodes only in header position — the `@context` tracker in
@@ -64,6 +64,21 @@ const ROLE_SPAN_NODE = 'RoleSpan';
 /** The table block whose `|` cell separators are markup even where the grammar leaves them untokenized. */
 const TABLE_BLOCK_NODE = 'TableBlock';
 
+/** A `.Title` line: its text is prose, its leading `.` is markup. */
+const BLOCK_TITLE_NODE = 'BlockTitle';
+
+/** A description-list term: its text is prose, its trailing `::` / `;;` separator is markup. */
+const DESCRIPTION_TERM_NODE = 'DescTerm';
+
+/**
+ * Nodes each of which is a unit of prose of its own: a list item, a description entry. Joined into one
+ * segment, a list of fragments (`. checks the token;` / `. parses the body;`) reads to the grammar
+ * checker as one sentence dozens of words long.
+ */
+const OWN_SEGMENT_NODES = new Set([
+  'UnorderedListItem', 'OrderedListItem', 'CheckDoneItem', 'CheckTodoItem', 'DescriptionList',
+]);
+
 /**
  * Punctuation that must not be preceded by a space. Used to clean up after removed markup: an inline
  * skip can leave the author's space stranded before it (`In section <<install-guide>>.` → `In section .`).
@@ -82,10 +97,40 @@ const KEEP = 0;
 const DROP = 1;
 const BOUNDARY = 2;
 
+/** How each document character is treated, and where a new segment must begin. */
+interface Classification {
+  /** Per document character: KEEP (prose), DROP (removed markup) or BOUNDARY (skipped). */
+  cls: Uint8Array;
+  /** Document offsets at which a new segment starts even without a blank line before them. */
+  segmentStarts: Set<number>;
+}
+
 /** Classify every document character as KEEP (prose), DROP (removed markup), or BOUNDARY (skipped). */
-function classify(tree: Tree | SyntaxNode, text: string): Uint8Array {
+function classify(tree: Tree | SyntaxNode, text: string): Classification {
   const cls = new Uint8Array(text.length); // 0 = KEEP by default
+  const segmentStarts = new Set<number>();
   tree.cursor().iterate((node) => {
+    if (OWN_SEGMENT_NODES.has(node.name)) {
+      segmentStarts.add(node.from);
+      segmentStarts.add(node.to);
+    }
+    if (node.name === DESCRIPTION_TERM_NODE) {
+      // The term names what the entry describes; it is not the first words of the definition.
+      let separatorFrom = node.to;
+      while (separatorFrom > node.from && (text[separatorFrom - 1] === ':' || text[separatorFrom - 1] === ';')) {
+        separatorFrom--;
+      }
+      for (let index = separatorFrom; index < node.to; index++) cls[index] = DROP;
+      segmentStarts.add(node.to);
+      return;
+    }
+    if (node.name === BLOCK_TITLE_NODE) {
+      // A title is a heading, not the first words of the block under it.
+      cls[node.from] = DROP; // the leading `.`
+      segmentStarts.add(node.from);
+      segmentStarts.add(node.to);
+      return;
+    }
     if (node.name === ROLE_SPAN_NODE) {
       const spanText = text.slice(node.from, node.to);
       const bracketEnd = spanText.indexOf(']'); // end of the `[.role]` name
@@ -110,8 +155,13 @@ function classify(tree: Tree | SyntaxNode, text: string): Uint8Array {
       // The grammar models only the ROW-LEADING `|` as a TableCellMark; every further separator on the
       // line falls into inline content (a deliberate highlighting simplification). For prose they are
       // all markup, so skip every `|` inside the table rather than leaking separators into a segment.
+      // Each cell is its own piece of text, so a separator also starts a new segment: joined, the cells
+      // of a row (`Name Default Meaning`) read as one ungrammatical sentence.
       for (let index = node.from; index < node.to; index++) {
-        if (text[index] === '|') cls[index] = BOUNDARY;
+        if (text[index] === '|') {
+          cls[index] = BOUNDARY;
+          segmentStarts.add(index);
+        }
       }
       return; // keep descending: the fences and cell marks mark themselves below
     }
@@ -151,7 +201,7 @@ function classify(tree: Tree | SyntaxNode, text: string): Uint8Array {
     if (from >= headerEnd) break; // ranges are ascending — past the header, nothing else qualifies
     for (let index = from; index < Math.min(to, text.length); index++) cls[index] = BOUNDARY;
   }
-  return cls;
+  return { cls, segmentStarts };
 }
 
 /**
@@ -249,7 +299,7 @@ function isSpace(char: string): boolean {
  * contiguous prose block (separated by a skipped block or a blank line) becomes its own segment.
  */
 export function extractProseSegments(tree: Tree | SyntaxNode, text: string): ProseSegment[] {
-  const cls = classify(tree, text);
+  const { cls, segmentStarts } = classify(tree, text);
 
   // Materialise the visible prose + a per-char document-offset map. DROP chars vanish (so a role-span
   // body rejoins the prose around it); a BOUNDARY run collapses to a single space (a word separator
@@ -263,6 +313,8 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
   // segment splitter below relies on them to find blank lines (block boundaries).
   const chars: string[] = [];
   const map: number[] = [];
+  // Indices into `chars` at which a segment must end (a forced segment start was crossed there).
+  const forcedBreaks = new Set<number>();
   const lastIsHorizontalSpace = (): boolean => {
     const last = chars.at(-1);
     return last === ' ' || last === '\t';
@@ -276,6 +328,7 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
   // the author's spacing. A real `Hello .` typo keeps its space (and its lint); `See <<x>>.` does not.
   let trailingSpaceFollowsRemovedMarkup = false;
   for (let index = 0; index < text.length; ) {
+    if (segmentStarts.has(index)) forcedBreaks.add(chars.length);
     const kind = cls[index];
     if (kind === KEEP) {
       const char = text[index];
@@ -307,7 +360,10 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
         trailingSpaceFollowsRemovedMarkup = true;
       }
       index++;
-      while (index < text.length && cls[index] === BOUNDARY) index++;
+      while (index < text.length && cls[index] === BOUNDARY) {
+        if (segmentStarts.has(index)) forcedBreaks.add(chars.length);
+        index++;
+      }
     }
   }
 
@@ -325,6 +381,7 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
     let lastProse = index; // index of the last non-whitespace char seen in this segment
     let index_ = index;
     while (index_ < n) {
+      if (index_ > start && forcedBreaks.has(index_)) break; // a list item, title or cell ends here
       if (chars[index_] === '\n') {
         // Peek across the whitespace run following this newline; ≥2 newlines ⇒ blank line ⇒ block break.
         let k = index_;
