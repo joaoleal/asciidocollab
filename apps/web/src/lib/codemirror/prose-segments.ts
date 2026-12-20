@@ -114,6 +114,8 @@ const OWN_SEGMENT_NODES = new Set([
  */
 const PLACEHOLDER_NODES = new Set([
   'Monospace', 'AttributeReference', 'CounterReference', 'CrossReference', 'InlineStem', 'Passthrough', 'Link', 'InlineMacro',
+  // A callout number in prose (`such as <1>,`) is shown as written, a noun in the sentence.
+  'Callout',
   'UiMacro',
 ]);
 

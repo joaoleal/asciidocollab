@@ -864,3 +864,9 @@ describe('extractProseSegments — list continuation and inline leaks', () => {
     expect(segmentTexts('Step {counter:item} here.\n')).toEqual(['Step Code here.']);
   });
 });
+
+describe('extractProseSegments — a callout number in prose', () => {
+  test('stands as a placeholder noun, since Asciidoctor shows it as written', () => {
+    expect(segmentTexts('Numbered markers, such as <1>, point to notes.\n')).toEqual(['Numbered markers, such as Code, point to notes.']);
+  });
+});
