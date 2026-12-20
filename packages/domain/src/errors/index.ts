@@ -53,6 +53,7 @@ export { AgentOAuthError, type AgentOAuthErrorCode } from './agent/agent-oauth-e
 export { InvalidAgentTokenError } from './agent/invalid-agent-token';
 export { DeviceCodeLockedError } from './agent/device-code-locked';
 export { AgentClientChangedError } from './agent/agent-client-changed';
+export { AgentGrantsChangedError } from './agent/agent-grants-changed';
 export { AgentClientNotFoundError } from './agent/agent-client-not-found';
 export { GitOperationInProgressError } from './git/git-operation-in-progress';
 export { GitCommandFailedError } from './git/git-command-failed';

@@ -25,3 +25,4 @@ export * from './read-agent-file';
 export * from './get-file-outline';
 export * from './search-granted-project';
 export * from './list-consentable-projects';
+export * from './manage-own-agent-grants';

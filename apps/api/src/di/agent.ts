@@ -5,6 +5,7 @@ import {
   AgentAuthorizer,
   ApproveAgentClientUseCase,
   AuthenticateAgentRequestUseCase,
+  ChangeOwnAgentGrantUseCase,
   DecideConsentUseCase,
   DpopProofCheck,
   EndAgentGrant,
@@ -16,6 +17,8 @@ import {
   IssueAgentTokensUseCase,
   ListAgentClientsUseCase,
   ListConsentableProjectsUseCase,
+  ListOwnAgentGrantsUseCase,
+  ListOwnGrantProjectsUseCase,
   ListGrantedFilesUseCase,
   ListGrantedProjectsUseCase,
   NotifyUsersUseCase,
@@ -36,6 +39,7 @@ import {
 } from '@asciidocollab/domain';
 import type {
   AgentReadDependencies,
+  OwnAgentGrantsDependencies,
   AgentClientRepository,
   AssetRepository,
   DocumentRepository,
@@ -158,6 +162,12 @@ export interface AgentContainer {
   readonly search: SearchGrantedProjectUseCase;
   /** Lists the projects the consent page may offer. */
   readonly listConsentableProjects: ListConsentableProjectsUseCase;
+  /** Lists the signed-in user's grants. */
+  readonly listOwnGrants: ListOwnAgentGrantsUseCase;
+  /** Lists one of the user's grants' projects. */
+  readonly listOwnGrantProjects: ListOwnGrantProjectsUseCase;
+  /** Pauses, resumes and revokes the user's grants. */
+  readonly changeOwnGrant: ChangeOwnAgentGrantUseCase;
 }
 
 /** What the agent container is built from. */
@@ -309,6 +319,19 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     clock,
     logger,
   };
+  const usage = new PrismaAgentUsageRepository(prisma);
+  const own: OwnAgentGrantsDependencies = {
+    grants,
+    clients,
+    projects: input.projects,
+    policies,
+    settings,
+    usage,
+    endAgentGrant,
+    auditLogs,
+    clock,
+    logger,
+  };
   const search = new SearchProjectContentUseCase(
     members,
     input.fileNodes,
@@ -324,7 +347,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     clock,
     clients,
     grants,
-    usage: new PrismaAgentUsageRepository(prisma),
+    usage,
     settings,
     dpop,
     endAgentGrant,
@@ -353,6 +376,9 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     readFile: new ReadAgentFileUseCase(reads),
     outline: new GetFileOutlineUseCase(reads),
     search: new SearchGrantedProjectUseCase(reads, search, config.project.search.maxFileBytes),
+    listOwnGrants: new ListOwnAgentGrantsUseCase(own),
+    listOwnGrantProjects: new ListOwnGrantProjectsUseCase(own),
+    changeOwnGrant: new ChangeOwnAgentGrantUseCase(own),
     listConsentableProjects: new ListConsentableProjectsUseCase({
       consent: decideConsent,
       members,

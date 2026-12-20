@@ -1,0 +1,155 @@
+import {
+  AgentGrantId,
+  AgentGrantNotFoundError,
+  AgentGrantsChangedError,
+  AgentStateTransitionError,
+  AUDIT_AGENT_GRANT_RESUMED,
+  ChangeOwnAgentGrantUseCase,
+  FileNodeId,
+  ListOwnAgentGrantsUseCase,
+  ListOwnGrantProjectsUseCase,
+  Project,
+  ProjectName,
+  utcDay,
+} from '../../../src';
+import type { ListOwnAgentGrantsInput, OwnAgentGrantsDependencies } from '../../../src';
+import { InMemoryAgentUsageRepository } from '../../ports/agent/in-memory-agent-usage.repository';
+import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
+import { NOW, OTHER_USER, PROJECT, SECOND_PROJECT, USER, connectedAgent, oauthWorld, type OAuthWorld } from './oauth-world';
+
+/**
+ * Wires the own-grant use cases over the world, with named projects and some usage today.
+ *
+ * @param world - The server.
+ * @returns The dependencies and the usage store.
+ */
+async function ownDependencies(world: OAuthWorld): Promise<{ deps: OwnAgentGrantsDependencies; usage: InMemoryAgentUsageRepository }> {
+  const projects = new InMemoryProjectRepository();
+  await projects.save(new Project(PROJECT, ProjectName.create('Book'), null, [], FileNodeId.create('550e8400-e29b-41d4-a716-446655440111')));
+  await projects.save(
+    new Project(SECOND_PROJECT, ProjectName.create('Articles'), null, [], FileNodeId.create('550e8400-e29b-41d4-a716-446655440112')),
+  );
+  const usage = new InMemoryAgentUsageRepository();
+  return {
+    usage,
+    deps: {
+      grants: world.grants,
+      clients: world.clients,
+      projects,
+      policies: world.policies,
+      settings: world.settings,
+      usage,
+      endAgentGrant: world.endAgentGrant,
+      auditLogs: world.auditLogs,
+      clock: world.clock,
+    },
+  };
+}
+
+/**
+ * The list input with defaults.
+ *
+ * @param overrides - Changes to the defaults.
+ * @returns The input.
+ */
+function listInput(overrides: Partial<ListOwnAgentGrantsInput> = {}): ListOwnAgentGrantsInput {
+  return { userId: USER, query: '', state: null, policy: null, after: null, limit: 50, ...overrides };
+}
+
+describe('the user’s own agent grants', () => {
+  it('lists each grant with its agent, projects and today’s edits', async () => {
+    const world = await oauthWorld();
+    const { grant } = await connectedAgent(world);
+    const { deps, usage } = await ownDependencies(world);
+    await usage.consume(grant.id, utcDay(NOW), 100);
+    const page = await new ListOwnAgentGrantsUseCase(deps).execute(listInput());
+    expect(page.total).toBe(1);
+    expect(page.items[0]).toMatchObject({ agentName: 'Agent public-agent', projectCount: 2, editsToday: 1 });
+  });
+
+  it('filters by agent name, state and project policy', async () => {
+    const world = await oauthWorld();
+    await connectedAgent(world);
+    const { deps } = await ownDependencies(world);
+    const list = new ListOwnAgentGrantsUseCase(deps);
+    const totals = await Promise.all(
+      [{ query: 'nobody' }, { state: 'PAUSED' as const }, { policy: 'ALLOWED' }, { policy: 'DISABLED' }].map(async (filter) => {
+        const page = await list.execute(listInput(filter));
+        return page.total;
+      }),
+    );
+    expect(totals).toEqual([0, 0, 1, 0]);
+  });
+
+  it('pages a grant’s projects by name and searches them', async () => {
+    const world = await oauthWorld();
+    const { grant } = await connectedAgent(world);
+    const { deps } = await ownDependencies(world);
+    const projects = new ListOwnGrantProjectsUseCase(deps);
+    const first = await projects.execute({ userId: USER, grantId: grant.id, query: '', after: null, limit: 1 });
+    if (!first.success) throw first.error;
+    expect(first.value.items.map((item) => item.name)).toEqual(['Articles']);
+    const second = await projects.execute({ userId: USER, grantId: grant.id, query: '', after: first.value.next, limit: 1 });
+    if (!second.success) throw second.error;
+    expect(second.value.items.map((item) => item.name)).toEqual(['Book']);
+    const searched = await projects.execute({ userId: USER, grantId: grant.id, query: 'boo', after: null, limit: 10 });
+    if (!searched.success) throw searched.error;
+    expect(searched.value.total).toBe(1);
+  });
+
+  it('answers another user’s grant as missing', async () => {
+    const world = await oauthWorld();
+    const { grant } = await connectedAgent(world);
+    const { deps } = await ownDependencies(world);
+    const projects = await new ListOwnGrantProjectsUseCase(deps).execute({ userId: OTHER_USER, grantId: grant.id, query: '', after: null, limit: 10 });
+    const paused = await new ChangeOwnAgentGrantUseCase(deps).pause(OTHER_USER, grant.id);
+    const revoked = await new ChangeOwnAgentGrantUseCase(deps).revoke(OTHER_USER, AgentGrantId.create('550e8400-e29b-41d4-a716-446655440099'));
+    expect(projects.success ? null : projects.error).toBeInstanceOf(AgentGrantNotFoundError);
+    expect(paused.success ? null : paused.error).toBeInstanceOf(AgentGrantNotFoundError);
+    expect(revoked.success ? null : revoked.error).toBeInstanceOf(AgentGrantNotFoundError);
+  });
+
+  it('pauses and resumes, recording the resume, and refuses resuming an active grant', async () => {
+    const world = await oauthWorld();
+    const { grant } = await connectedAgent(world);
+    const { deps } = await ownDependencies(world);
+    const change = new ChangeOwnAgentGrantUseCase(deps);
+    const early = await change.resume(USER, grant.id);
+    expect(early.success ? null : early.error).toBeInstanceOf(AgentStateTransitionError);
+    const paused = await change.pause(USER, grant.id);
+    if (!paused.success) throw paused.error;
+    expect(paused.value.state).toBe('PAUSED');
+    const resumed = await change.resume(USER, grant.id);
+    if (!resumed.success) throw resumed.error;
+    expect(resumed.value.state).toBe('ACTIVE');
+    const recorded = await world.auditLogs.findAll();
+    expect(recorded.map((entry) => entry.action)).toContain(AUDIT_AGENT_GRANT_RESUMED);
+  });
+
+  it('revokes one grant and its tokens', async () => {
+    const world = await oauthWorld();
+    const { grant } = await connectedAgent(world);
+    const { deps } = await ownDependencies(world);
+    const revoked = await new ChangeOwnAgentGrantUseCase(deps).revoke(USER, grant.id);
+    if (!revoked.success) throw revoked.error;
+    expect(revoked.value.state).toBe('REVOKED');
+    expect(revoked.value.revokedReason).toBe('USER');
+  });
+
+  it('revokes every grant only when the list shown is the current one', async () => {
+    const world = await oauthWorld();
+    const { grant } = await connectedAgent(world);
+    const { deps } = await ownDependencies(world);
+    const change = new ChangeOwnAgentGrantUseCase(deps);
+    const stale = await change.revokeAll(USER, [{ id: grant.id.value, updatedAt: new Date(0) }]);
+    expect(stale.success ? null : stale.error).toBeInstanceOf(AgentGrantsChangedError);
+    const missing = await change.revokeAll(USER, []);
+    expect(missing.success).toBe(false);
+    const stored = await world.grants.findById(grant.id);
+    expect(stored?.state).toBe('ACTIVE');
+
+    const done = await change.revokeAll(USER, [{ id: grant.id.value, updatedAt: grant.updatedAt }]);
+    if (!done.success) throw done.error;
+    expect(done.value.map((item) => item.state)).toEqual(['REVOKED']);
+  });
+});
