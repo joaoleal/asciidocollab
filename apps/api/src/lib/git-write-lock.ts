@@ -1,8 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
-  CONTENT_CHANGING_GIT_OPERATION_KINDS,
+  GitWriteGuard,
   requireGitRole,
-  type GitOperationRepository,
   type ProjectId,
   type UserId,
   type InsufficientRoleError,
@@ -12,28 +11,10 @@ import { requestContextFrom } from './request-context';
 import { requestLogger } from './request-logger';
 
 /**
- * The write-lock check behind {@link writeProjectFiles}, the same as the collab edit-session gate's: while
- * a content-changing git operation (import/pull/checkout — see `CONTENT_CHANGING_GIT_OPERATION_KINDS`)
- * is active for a project, neither may proceed. Read-only operations, and every other operation kind,
- * never trip this.
- *
- * @param gitOperationRepo - The repository to query for the project's active operation.
- * @param projectId - The project to check.
- * @returns True when a content-changing operation is currently active for the project.
- */
-async function isGitWriteLocked(
-  gitOperationRepo: GitOperationRepository,
-  projectId: ProjectId,
-): Promise<boolean> {
-  const active = await gitOperationRepo.findActiveOperation(projectId);
-  return active !== null && CONTENT_CHANGING_GIT_OPERATION_KINDS.includes(active.kind);
-}
-
-/**
  * Runs a request's writes to a project's files, unless a content-changing git operation is active, which
  * is answered with a `409`. Every route that creates, changes, moves or removes project files writes
- * through here. The write is announced before the lock is looked up, and git waits for announced writes
- * before it touches the files, so git can not begin between the look and the write either.
+ * through here; the domain `GitWriteGuard` announces the write before it looks git up, so git can not
+ * begin between the look and the write either.
  *
  * Callers refuse non-members first (see {@link requireProjectMembership}).
  *
@@ -50,14 +31,13 @@ export async function writeProjectFiles(
   write: () => Promise<FastifyReply>,
 ): Promise<FastifyReply> {
   const { contentWrites, gitOperation } = request.server.repos;
-  return contentWrites.during(projectId, async () =>
-    (await isGitWriteLocked(gitOperation, projectId)) ? sendGitOperationInProgressError(reply) : write(),
-  );
+  const written = await new GitWriteGuard(contentWrites, gitOperation).during(projectId, write);
+  return written.success ? written.value : sendGitOperationInProgressError(reply);
 }
 
 /**
  * Rejects a caller who is not a project member at all — the pre-check every file-tree mutation
- * route runs BEFORE {@link isGitWriteLocked}. Ordering matters for information disclosure: without
+ * route runs BEFORE {@link writeProjectFiles} looks git up. Ordering matters for information disclosure: without
  * it, a non-member hitting a mutation route on someone else's project during an active
  * content-changing operation would see the write-lock's `409`, leaking that the project exists and
  * has git activity, instead of the `403` a non-member gets on every other path.

@@ -58,7 +58,7 @@ type DefaultKey = (typeof DEFAULT_KEYS)[number];
 /**
  * Tells whether a value is acceptable for one default.
  *
- * @param key - The default.
+ * @param key - Which of the limits the value is for; the two thresholds have their own ranges.
  * @param value - The candidate.
  * @returns True for a whole number in the key's range.
  */

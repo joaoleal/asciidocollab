@@ -34,3 +34,4 @@ export {
   type AgentAuthorizerDependencies,
   type AgentPrincipal,
 } from './agent-authorizer';
+export { GitWriteGuard } from './git-write-guard';
