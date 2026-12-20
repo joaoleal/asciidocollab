@@ -433,7 +433,8 @@ the task, and that every comment it reads carries its author and is marked untru
 ### Edge Cases
 
 - The user's account is deleted, or their password is changed or reset: every grant of theirs is revoked.
-- A grant expires mid-session: the next request is refused; open streams close.
+- A grant expires mid-session: the next request is refused; open streams close at once (FR-010a).
+- A user is removed from a project while their agent holds a live stream on it: the stream closes at once (FR-010a).
 - The agent's refresh credential is used twice (theft or bug): the whole grant is revoked.
 - A path glob in a grant matches files later moved out of it: the moved files fall outside the grant.
 - A document includes a file from outside the grant's paths: the agent sees the include line, not the included text.
@@ -496,6 +497,10 @@ the task, and that every comment it reads carries its author and is marked untru
   routes MUST refuse agent credentials.
 - **FR-009**: Credentials MUST be stored only in hashed form and MUST never appear in logs.
 - **FR-010**: Revoking a grant MUST take effect on the agent's next request.
+- **FR-010a**: A live event stream counts as one long request, so it MUST be closed at once, with an "access revoked"
+  event, when its grant is revoked, paused or expires, when the user is removed from the project or the agent is
+  disconnected from it, when the account is deleted or its password changed or reset, when the project is set to
+  disabled, and when the instance setting is turned off or the client suspended.
 - **FR-011**: Agents (clients) MUST be approved by an instance administrator before users can grant them access;
   self-registration of clients MUST be an instance setting, off by default.
 - **FR-012**: Long-lived personal tokens MUST NOT be offered.

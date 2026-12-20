@@ -276,7 +276,7 @@ The project owner reviewed the proposed fixes.
 |---|---|---|
 | SEC-001 | Partly accepted: changes without review need a git repository; the cumulative threshold and daily delete cap were declined | `spec.md` FR-028a; residual risk in `security-constraints.md` |
 | SEC-002 | Partly accepted: the requesting member is recorded and shown; the permission cap and push rule were declined | `spec.md` FR-094, FR-072 |
-| SEC-003 | Partly accepted: events, change reports and presence never cross the grant; per-event re-authorization was declined | `spec.md` FR-021 |
+| SEC-003 | Partly accepted: events, change reports and presence never cross the grant; streams close at once when access is revoked; per-event re-authorization was declined | `spec.md` FR-021, FR-010a |
 | SEC-004 | Partly accepted: agent and client text renders as untrusted plain text; client-name validation was declined | `spec.md` FR-088b |
 | SEC-005 | Partly accepted: invisible and bidirectional characters are shown; flagging structural changes was declined | `spec.md` FR-038c |
 | SEC-006 | Partly accepted: codes expire in 10 minutes, work once, and are attempt-limited; the anti-phishing page text was declined | `spec.md` FR-004 |
