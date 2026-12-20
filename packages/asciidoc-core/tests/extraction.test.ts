@@ -1397,3 +1397,16 @@ describe('anchor ids beyond ASCII letters', () => {
     expect(extractSymbols('f1', content).filter((s) => s.kind === 'anchor').map((s) => s.name)).toEqual([id]);
   });
 });
+
+test('an anchor whose reference text holds brackets is defined, as in Asciidoctor', () => {
+  const symbols = extractSymbols('f1', '[[fig,Figure [1]]] A chart.\n\n[[tbl,Table [2]]]\n== Results\n');
+  expect(symbols.filter((s) => s.kind === 'anchor' || s.kind === 'section').map((s) => s.name)).toEqual(expect.arrayContaining(['fig', 'tbl']));
+});
+
+test('scanning many unclosed anchors with reference text stays fast', () => {
+  const content = '[[a,x ['.repeat(20_000) + '[[tail]]\n';
+  const started = performance.now();
+  const names = extractSymbols('f1', content).filter((s) => s.kind === 'anchor').map((s) => s.name);
+  expect(performance.now() - started).toBeLessThan(2000);
+  expect(names).toEqual(['tail']);
+});

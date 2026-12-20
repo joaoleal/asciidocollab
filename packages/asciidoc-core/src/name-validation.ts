@@ -11,7 +11,7 @@ export type RenamableSymbolKind = 'anchor' | 'attribute';
 
 /** New-name validity per kind: anchors allow a leading `_` and `:.-`; attributes are word-only. */
 const NEW_NAME_PATTERN: Record<RenamableSymbolKind, RegExp> = {
-  anchor: /^[A-Za-z_][\w:.-]*$/,
+  anchor: /^[\p{L}_:][\p{L}\p{N}_:.-]*$/u,
   attribute: /^[A-Za-z0-9][\w-]*$/,
 };
 
