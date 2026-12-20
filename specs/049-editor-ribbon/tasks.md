@@ -336,6 +336,10 @@ End-of-feature code review (`/code-review`, after the full gate passed):
 - Seventh pass: no findings. The full gate (`RUN_WASM=1 RUN_DOCKER=1 pnpm gate`, all ten jobs, e2e 331/331) passed on
   the commit before the sixth pass's two small fixes; after them the web suite (9421), lint, typecheck and the ribbon
   e2e spec passed.
+- Found while checking the indicator in a real browser: the Dracula, Tomorrow, Espresso and High Contrast editor themes
+  set variables nothing read since the highlighting rework, so their text took the app's light or dark palette on the
+  theme's own background. Each theme now sets every colour token the editor and its find panel read (a test checks the
+  list and contrast floors), and embedded source blocks no longer leak fixed dark colours.
 - Gate 2 follow-up, asked by the user: the viewer's settings gear sets `aria-controls` only while its region is open
   (mounted), so it never points at a missing element. Test added.
 
