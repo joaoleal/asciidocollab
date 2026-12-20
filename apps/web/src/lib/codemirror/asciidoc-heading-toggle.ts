@@ -43,13 +43,14 @@ export function headingLevelAt(state: EditorState): number {
 export function setHeadingLevel(state: EditorState, level: number): TransactionSpec {
   const line = state.doc.lineAt(state.selection.main.head);
   const marker = '='.repeat(level);
-  // Markers with no title yet are no heading to the grammar, but they are what this command writes, so they count as
-  // that level. A space must follow: `====` alone is an example block delimiter. Verbatim text is never a heading.
-  const bare = isVerbatimAt(state, line.from) ? null : /^(={1,6})[ \t]+$/.exec(line.text);
-  const current = bare === null ? headingLevelAt(state) : bare[1].length;
+  // The markers written on the line decide, not the grammar: markers with no title yet, or on a line a paragraph
+  // absorbs, are no heading to it, but choosing a level must still replace or remove them rather than add more. A space
+  // must follow: `====` alone is an example block delimiter. Verbatim text is never a heading.
+  const written = isVerbatimAt(state, line.from) ? null : /^(={1,6})[ \t]+/.exec(line.text);
+  const current = written === null ? 0 : written[1].length;
   let change: ChangeSpec = { from: line.from, to: line.from + current, insert: marker };
-  if (current === 0) change = { from: line.from, insert: `${marker} ` };
-  else if (current === level) change = { from: line.from, to: line.from + (/^=+[ \t]+/.exec(line.text)?.[0].length ?? current) };
+  if (written === null) change = { from: line.from, insert: `${marker} ` };
+  else if (current === level) change = { from: line.from, to: line.from + written[0].length };
   const changes = state.changes(change);
   // A cursor at the start of the line moves past an inserted marker, so what is typed next is the title.
   const { anchor, head } = state.selection.main;

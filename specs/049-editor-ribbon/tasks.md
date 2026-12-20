@@ -327,6 +327,9 @@ End-of-feature code review (`/code-review`, after the full gate passed):
   the background parse reaches the cursor it shows no heading or style, and the late tree updates it), so typing in a
   long document does not lag; the measuring row measures again when a control widens without a render, as when the web
   font arrives after the first measurement.
+- Fifth pass, fixed with tests: choosing a heading level reads the markers written on the line, so markers a paragraph
+  absorbs are replaced or removed instead of stacked; the line right after a closed listing block is no longer taken
+  as inside it (the closing fence holds its line break), for the heading tool and for the style tools' on-state.
 
 Polish results:
 

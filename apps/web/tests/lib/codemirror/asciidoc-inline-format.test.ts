@@ -106,4 +106,9 @@ describe('a selection of a styled text with its marks', () => {
     expect(active('a ‸*bold*‸ b')).toContain('bold');
     expect(toggle('a ‸*bold*‸ b', 'bold').doc).toBe('a bold b');
   });
+
+  it('counts at the start of the line after a closed listing block, which is no longer verbatim', () => {
+    expect(active('----\ncode\n----\n‸*bold*‸ text')).toContain('bold');
+    expect(toggle('----\ncode\n----\n‸*bold*‸ text', 'bold').doc).toBe('----\ncode\n----\nbold text');
+  });
 });

@@ -44,6 +44,16 @@ describe('setHeadingLevel', () => {
     expect(choose('=== Sec‸tion\n\nBody', 3)).toBe('Section\n\nBody');
   });
 
+  test('replaces or removes markers the grammar reads as paragraph text, rather than adding more', () => {
+    expect(choose('Intro\n== Plain‸', 2)).toBe('Intro\nPlain');
+    expect(choose('Intro\n== Plain‸', 3)).toBe('Intro\n=== Plain');
+  });
+
+  test('treats markers on the line after a closed listing block as markers', () => {
+    expect(choose('----\ncode\n----\n== ‸', 2)).toBe('----\ncode\n----\n');
+    expect(choose('----\ncode\n----\n== Title‸', 3)).toBe('----\ncode\n----\n=== Title');
+  });
+
   test('prefixes a line that is not a heading, as the toolbar always has', () => {
     expect(choose('Plain‸ text', 2)).toBe('== Plain text');
   });

@@ -18,7 +18,11 @@ const VERBATIM_BLOCKS: ReadonlySet<string> = new Set(['ListingBlock', 'LiteralBl
  */
 export function enclosingBlock(state: EditorState, pos: number, kinds: ReadonlySet<string>): boolean {
   const tree = ensureSyntaxTree(state, pos) ?? syntaxTree(state);
-  let node: SyntaxNode | null = tree.resolveInner(pos, -1);
+  // A block's closing fence takes its line break, so the block ends at the start of the next line; looking left from
+  // there would enter it. At a line start look right instead, except at the end of the text, where an unclosed block
+  // is only found to the left.
+  const side = pos < state.doc.length && state.doc.lineAt(pos).from === pos ? 1 : -1;
+  let node: SyntaxNode | null = tree.resolveInner(pos, side);
   while (node) {
     if (kinds.has(node.name)) return true;
     node = node.parent;
