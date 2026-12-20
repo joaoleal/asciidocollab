@@ -94,11 +94,13 @@ export interface BlockContext {
   readonly frames: readonly Frame[];
   /** The table attributes of the attribute lines above, until the block they describe. */
   readonly pending: TableAttributes | null;
+  /** The fence line of the open verbatim block (`------`), which only the same line closes; `null` outside one. */
+  readonly verbatim: string | null;
   /** The context's hash; the four plain header states hash to their own number. */
   readonly hash: number;
 }
 
-const HEADER_CONTEXTS: readonly BlockContext[] = [0, 1, 2, 3].map((header) => ({ header, frames: [], pending: null, hash: header }));
+const HEADER_CONTEXTS: readonly BlockContext[] = [0, 1, 2, 3].map((header) => ({ header, frames: [], pending: null, verbatim: null, hash: header }));
 
 /**
  * The context of a document-header state with no block open and nothing pending.
@@ -111,16 +113,27 @@ export function headerContext(header: number): BlockContext {
 }
 
 /** A context from its parts, hashed once (FNV-1a over its serialised form, kept clear of `0`–`3`). */
-function contextOf(header: number, frames: readonly Frame[], pending: TableAttributes | null): BlockContext {
-  if (frames.length === 0 && pending === null) return headerContext(header);
-  const key = JSON.stringify([header, frames, pending]);
+function contextOf(header: number, frames: readonly Frame[], pending: TableAttributes | null,
+  verbatim: string | null): BlockContext {
+  if (frames.length === 0 && pending === null && verbatim === null) return headerContext(header);
+  const key = JSON.stringify([header, frames, pending, verbatim]);
   let hash = 0x81_1C_9D_C5;
   for (let index = 0; index < key.length; index++) {
     hash ^= key.codePointAt(index) ?? 0;
     hash = Math.imul(hash, 0x01_00_01_93);
   }
   hash >>>= 0;
-  return { header, frames, pending, hash: hash < 4 ? hash + 4 : hash };
+  return { header, frames, pending, verbatim, hash: hash < 4 ? hash + 4 : hash };
+}
+
+/**
+ * The fence line of the verbatim block open at a context.
+ *
+ * @param context - The parse context.
+ * @returns The fence line, or `null` when no verbatim block is open.
+ */
+export function openVerbatimFence(context: BlockContext): string | null {
+  return context.verbatim;
 }
 
 /**
@@ -392,7 +405,9 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     authorLineToken, revisionLineToken, blockTitleToken, blockColsToken,
     exampleDelim, sidebarDelim, quoteDelim, openDelim, tableDelim,
     exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim,
+    listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim,
   } = T;
+  const verbatimFences = new Set([listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim]);
   const opensBlock = new Map([[exampleDelim, '===='], [sidebarDelim, '****'], [quoteDelim, '____'], [openDelim, '--']]);
   const closesBlock = new Set([exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim]);
   const cellMarks = new Set(['cellMark', 'literalCellMark', 'monoCellMark', 'strongCellMark', 'emphasisCellMark',
@@ -463,26 +478,32 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
       const { frames } = state;
       const header = frames.length === 0 ? headerAfter(state.header, term) : state.header;
       const stream = input ?? null;
+      // A verbatim fence opens its block, or closes the open one (a zero-width closer reads no line).
+      if (verbatimFences.has(term)) {
+        // Without the input (a tracker driven by term alone) the fence is unknown: any fence closes.
+        const fence = state.verbatim === null ? (stream === null ? '' : readLine(stream).text.trimEnd()) : null;
+        return contextOf(frames.length === 0 ? BODY : state.header, frames, null, fence);
+      }
       const canonical = opensBlock.get(term);
       if (canonical !== undefined) {
-        return contextOf(BODY, [...frames, readFence(input, canonical)], null);
+        return contextOf(BODY, [...frames, readFence(input, canonical)], null, null);
       }
       if (term === tableDelim) {
         const table = openTableFrame(input, readTableFence(input), state.pending);
-        return contextOf(BODY, [...frames, table], null);
+        return contextOf(BODY, [...frames, table], null, null);
       }
       if (closesBlock.has(term)) {
-        return contextOf(BODY, frames.slice(0, -1), null);
+        return contextOf(BODY, frames.slice(0, -1), null, null);
       }
       const innermost = frames.at(-1);
       if (cellMarks.has(term) && innermost !== undefined && typeof innermost !== 'string') {
         const spec = parseCellSpec(readCellSpecText(input, innermost.separator)) ?? { factor: 1, colspan: 1, rowspan: 1, style: null };
-        return contextOf(BODY, [...frames.slice(0, -1), placeCell(innermost, spec)], null);
+        return contextOf(BODY, [...frames.slice(0, -1), placeCell(innermost, spec)], null, null);
       }
       const pending = pendingAfter(state, term, stream);
       // Most tokens change nothing: keep the very same context rather than build and hash a new one.
       if (header === state.header && pending === state.pending) return state;
-      return contextOf(header, frames, pending);
+      return contextOf(header, frames, pending, state.verbatim);
     },
     // Kept strict (the default) so a cached tree node from a different header position, block depth,
     // table column or pending table attributes is never reused during an incremental reparse.

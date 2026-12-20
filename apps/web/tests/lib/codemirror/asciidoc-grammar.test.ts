@@ -1504,6 +1504,30 @@ example block
   // — so every line after the block was swallowed as body text of a block that never closes and was
   // silently never spell/grammar checked. `acceptBlockToken` now gates each branch on
   // `Stack.canShift`, so these lines fall through to the grammar's `rawBodyLine` instead.
+  describe('A verbatim block closes only on a fence of its own length', () => {
+    test.each([
+      ['ListingBlock', '-'],
+      ['LiteralBlock', '.'],
+      ['PassthroughBlock', '+'],
+      ['CommentBlock', '/'],
+    ])('a %s opened with six closes on six, not four', (blockName, fenceChar) => {
+      const long = fenceChar.repeat(6);
+      const short = fenceChar.repeat(4);
+      const source = `${long}\ncode\n${short}\nx\n${long}\n\nProse below.\n`;
+      const tree = parseDocument(source);
+      const blocks = collectNodes(tree, blockName);
+      expect(blocks).toEqual([{ from: 0, to: source.indexOf('\n\nProse') + 1 }]);
+      expect(collectNodes(tree, 'Paragraph')).toHaveLength(1);
+      expect(hasNode(tree, '⚠')).toBe(false);
+    });
+
+    test('a four-dash listing still closes on four', () => {
+      const tree = parseDocument('----\ncode\n----\n\nProse.\n');
+      expect(collectNodes(tree, 'ListingFence')).toHaveLength(2);
+      expect(collectNodes(tree, 'Paragraph')).toHaveLength(1);
+    });
+  });
+
   describe('Delimited-block bodies do not break on construct-shaped lines', () => {
     // Each body line is a construct that previously split the block in two. The trailing paragraph is
     // the regression witness: it only exists when the block closed at its own fence.

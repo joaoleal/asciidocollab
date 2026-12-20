@@ -2,7 +2,7 @@ import type { InputStream, Stack } from '@lezer/lr';
 import { blockContext } from '@/lib/codemirror/asciidoc-block-context';
 import {
   createBlockContextLogic,
-  HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, BODY, openFence, headerContext, type BlockContext,
+  HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, BODY, openFence, headerContext, headerState, openVerbatimFence, type BlockContext,
   placeNextCell, type TableFrame,
 } from '@/lib/codemirror/asciidoc-block-context-logic';
 
@@ -92,7 +92,11 @@ describe('createBlockContextLogic', () => {
   });
 
   test('anything else at the author position ends the header', () => {
-    expect(walk(TERMS.docTitleToken, TERMS.listingDelim)).toBe(headerContext(BODY));
+    // The listing fence also opens a block, so the context records it besides leaving the header.
+    const afterFence = walk(TERMS.docTitleToken, TERMS.listingDelim);
+    expect(headerState(afterFence)).toBe(BODY);
+    expect(openVerbatimFence(afterFence)).not.toBeNull();
+    expect(walk(TERMS.docTitleToken, TERMS.listingDelim, TERMS.listingDelim)).toBe(headerContext(BODY));
     expect(walk(TERMS.docTitleToken, TERMS.authorLineToken, TERMS.paragraphLineToken)).toBe(headerContext(BODY));
   });
 

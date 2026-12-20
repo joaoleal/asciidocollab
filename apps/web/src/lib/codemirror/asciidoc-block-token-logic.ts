@@ -27,6 +27,7 @@ import {
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
 import {
   HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFences, openTable, headerState, parseCellSpec, cellStyle,
+  openVerbatimFence,
 } from './asciidoc-block-context-logic';
 
 /**
@@ -285,6 +286,24 @@ function acceptCompoundFence(
   return acceptBlockToken(input, stack, open);
 }
 
+/**
+ * Accept a verbatim block's fence line. Inside an open verbatim block only its own fence line closes
+ * it, as in Asciidoctor: a `----` inside a `------` block is a line of the listing.
+ *
+ * @param input - The token position, at the fence line's start.
+ * @param stack - The parser stack the token is gated on.
+ * @param token - The fence's token.
+ * @returns Whether the fence was accepted.
+ */
+function acceptVerbatimFence(input: InputStream, stack: Stack, token: number): boolean {
+  const open = openVerbatimFence(stack.context);
+  let length = 0;
+  while (input.peek(length) !== NEWLINE && input.peek(length) !== -1) length++;
+  if (open !== null && open !== '' && readText(input, length).trimEnd() !== open) return false;
+  consumeToEOL(input);
+  return acceptBlockToken(input, stack, token);
+}
+
 /** One scan memo per parse: each parse reads its own input, so positions never mean other text. */
 const scanMemos = new WeakMap<InputStream, SpanScanMemo>();
 
@@ -427,7 +446,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       let count = 0;
       while (input.peek(count) === DASH) count++;
       const afterDash = input.peek(count);
-      if (count >= 4 && endsLine(input, count)) { consumeToEOL(input); return acceptBlockToken(input, stack, listingDelim); }
+      if (count >= 4 && endsLine(input, count)) { return acceptVerbatimFence(input, stack, listingDelim); }
       if (count === 2 && endsLine(input, count)) return acceptCompoundFence(input, stack, String.fromCodePoint(ch).repeat(count), openDelim, openEndDelim, closeInnermost);
       if (count === 1 && afterDash === SPACE) {
         // Dash checklist `- [ ] ` — checked before the plain dash bullet (Asciidoctor allows
@@ -481,7 +500,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     if (ch === PLUS) {
       let count = 0;
       while (input.peek(count) === PLUS) count++;
-      if (count >= 4 && endsLine(input, count)) { consumeToEOL(input); return acceptBlockToken(input, stack, passthroughDelim); }
+      if (count >= 4 && endsLine(input, count)) { return acceptVerbatimFence(input, stack, passthroughDelim); }
       return false;
     }
 
@@ -502,14 +521,14 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       if (input.peek(1) !== SLASH) return false;
       let count = 0;
       while (input.peek(count) === SLASH) count++;
-      if (count >= 4 && endsLine(input, count)) { consumeToEOL(input); return acceptBlockToken(input, stack, commentBlockDelim); }
+      if (count >= 4 && endsLine(input, count)) { return acceptVerbatimFence(input, stack, commentBlockDelim); }
       consumeToEOL(input); return acceptBlockToken(input, stack, commentLineToken);
     }
 
     // ── ',' : csvTableDelim (`,===`) ──────────────────────────────────────────
     if (ch === COMMA) {
       if (input.peek(1) === EQUALS && input.peek(2) === EQUALS && input.peek(3) === EQUALS) {
-        consumeToEOL(input); return acceptBlockToken(input, stack, csvTableDelim);
+        return acceptVerbatimFence(input, stack, csvTableDelim);
       }
       return false;
     }
@@ -517,7 +536,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // ── ':' : dsvTableDelim (`:===`), attrEntryToken ──────────────────────────
     if (ch === COLON) {
       if (input.peek(1) === EQUALS && input.peek(2) === EQUALS && input.peek(3) === EQUALS) {
-        consumeToEOL(input); return acceptBlockToken(input, stack, dsvTableDelim);
+        return acceptVerbatimFence(input, stack, dsvTableDelim);
       }
       let offset = 1;
       // UNSET entries count too, in both of Asciidoctor's spellings — `:!name:` (bang before the name)
@@ -553,7 +572,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       // Literal block delimiter: 4+ dots alone on a line (`....`). Checked before the ordered
       // marker so `.... ` (4 dots + space) still tokenizes as an ordered depth-4 item.
       if (count >= 4 && endsLine(input, count)) {
-        consumeToEOL(input); return acceptBlockToken(input, stack, literalDelim);
+        return acceptVerbatimFence(input, stack, literalDelim);
       }
       if (afterDots === SPACE) {
         for (let index = 0; index <= count; index++) input.advance();
