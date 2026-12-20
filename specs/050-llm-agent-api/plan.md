@@ -34,8 +34,8 @@ agents by mention or task assignment. An MCP server exposes the same surface.
   accept to the live document, open in a browser or not, by the same path as agent edits; the accept notice offers
   Undo. Decided suggestions are deleted; the audit record remains.
 - **Retries** (D8): no request keys; an agent whose answer was lost re-reads the file.
-- **Approvals, sessions, presence** (D10–D12): `PendingAction` rows hold approvals. `AgentEditSession` and
-  `AgentRegionClaim` rows track claims. Collab publishes synthetic awareness entries, so agents appear in the existing
+- **Approvals, sessions, presence** (D10–D12): `PendingAction` rows hold approvals. `AgentEditSession` rows
+  track sessions; region claims live in collab memory beside the journal. Collab publishes synthetic awareness entries, so agents appear in the existing
   presence UI. `AgentChangeMarker` rows record attribution; no history is kept (git is the history).
 - **People-facing features** (D13–D15): mentions, agent requests and a notification centre; an SSE stream per grant
   that revocation closes; binary upload through `UploadAsset`, which gains content sniffing for everyone.
@@ -249,7 +249,7 @@ packages/
 │   ├── text/carry-over.ts           # MOVED from apps/collab: edit algebra + "expected text still at anchor" rule
 │   ├── value-objects/agent/         # Scope, Capability, PathPattern, ContentVersion, AgentRefusal
 │   ├── services/agent-authorizer.ts # effective-permission intersection
-│   ├── ports/agent/                 # grant, client, token, code, device, policy, session, claim, usage,
+│   ├── ports/agent/                 # grant, client, token, code, device, policy, session, usage,
 │   │                                #   pending-action, staged-asset, change-marker repos;
 │   │                                #   DpopProofVerifier; AgentStreamCloser
 │   ├── ports/storage/               # + VersionedContentReader, AnchoredEditApplier, AgentPresencePublisher

@@ -28,7 +28,7 @@ or `{ tooOld: true, version }`.
 
 Inside one `connection.transact`: resolve anchors at `baseVersion`, carry them over later revisions, compare
 `expected`, apply right to left (research D7). Response:
-`{ version, outcomes: [{ index, status: "applied" | "changed", current?, range? }], removedChars, documentChars }`.
+`{ version, outcomes: [{ index, status: "applied" | "changed" | "claimed", current?, heldBy?, range? }], removedChars, documentChars }`.
 `baseVersion` too old → `{ tooOld: true, version }`, nothing applied. `dryRun` applies nothing (used for the deletion threshold). The
 applied revision is journaled with the attribution, and the applied ranges are returned as relative position pairs
 for change markers (research D12).
@@ -52,5 +52,8 @@ has already checked that the document belongs to the project.
 ## `POST /internal/collab/agent-presence`
 
 `{ projectId, sessionId, upsert?: { yjsStateId?, fileNodeId?, agentName, onBehalfOf, activity, claims: [{ yjsStateId, from, to }] }, remove?: true }`
-→ `{ ok: true }`. Publishes or removes the synthetic awareness entry in `presence/<projectId>` and in the document room
-(research D11). Entries also expire in collab 10 minutes after the last upsert, so a lost `remove` cannot leave a ghost.
+→ `{ ok: true, refused: [{ yjsStateId, from, to, heldBy: { agentName, onBehalfOf } }] }`. Publishes or removes the
+synthetic awareness entry in `presence/<projectId>` and in the document room, and takes, refreshes or releases the
+session's region claims, which collab holds in memory (research D11): a claim overlapping another grant's live claim
+is refused and listed in `refused`. `apply-anchored-edits` refuses another grant's edit inside a live claim with
+status `claimed`. Entries also expire in collab 10 minutes after the last upsert, so a lost `remove` cannot leave a ghost.

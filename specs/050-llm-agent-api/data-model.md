@@ -210,16 +210,13 @@ file create) and computed and saved on the next read when empty (research D15).
 
 ## Activity, presence, attribution
 
-### AgentEditSession / AgentRegionClaim
+### AgentEditSession
 
 | Model | Fields |
 |---|---|
 | AgentEditSession | id, grantId, projectId, fileNodeIds[], lastSeen Json (fileNodeId → version), activity enum (`READING`, `EDITING`, `PROPOSING`, `WAITING_APPROVAL`), expiresAt, closedAt? |
-| AgentRegionClaim | id, sessionId, fileNodeId, kind (`LINES`, `SECTION`), from/to or sectionId, atVersion, expiresAt |
-| AgentClaimFile | fileNodeId (PK), version int: serializes claim-taking per file by conditional update (research D11) |
 
-Expiry = last request + 5 min (FR-064). A claim conflicts with another grant's live claim on the same file when their
-carried-over ranges overlap.
+Region claims are not stored in Postgres: they live in collab memory (see Live state below, research D11).
 
 ### AgentChangeMarker
 
@@ -251,4 +248,5 @@ measures slow; the existing `(timestamp, userId, action)` index is the first try
 |---|---|---|
 | Revision journal | collab memory | per `yjsStateId`, kept while the room is loaded or an agent is using the file; lost on restart (research D6) |
 | Agent awareness entries | collab memory | one synthetic awareness client per live edit session (research D11) |
+| Region claims | collab memory | per document: holder grant, range as relative positions, expiry = last request + 5 min (FR-064); a claim overlapping another grant's live claim is refused; lost on restart (research D11) |
 | Agent stream registry | API memory | open SSE responses indexed by grant, user, project, client (research D14) |

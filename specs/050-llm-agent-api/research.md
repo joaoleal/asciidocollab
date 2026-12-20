@@ -228,13 +228,16 @@ reader can check them.
 
 ## D11. Edit sessions, region claims and agent presence
 
-- **Decision**: `AgentEditSession` and `AgentRegionClaim` rows in Postgres (claims must hold across API replicas).
-  A claim is a line range or section id plus the revision it was taken at; it is carried over the journal like an
-  anchor on every check. Claims expire 5 minutes after the agent's last request (`expiresAt` bumped by the agent auth
-  hook). Taking a claim is serialized per file: an `AgentClaimFile(fileNodeId, version)` row is read, the overlap is
-  checked, and the claim is inserted in one transaction that ends with a conditional update of that row
-  (`where version = read version`); a lost race retries, so two agents never hold overlapping claims (FR-065). Another agent's edit inside a live claim is refused in the API before dispatch (FR-065); humans are never
-  checked.
+- **Decision**: `AgentEditSession` rows in Postgres (files, last-seen versions, activity). **Region claims live in
+  collab memory**, per document, beside the revision journal (D6). A claim is a line range or section id, held as a
+  relative-position pair so it follows the text as it changes. Collab handles one request at a time per document, so
+  checking for an overlapping claim and taking it cannot interleave: of two agents asking for the same section at once,
+  one gets it and the other is refused with the holder (FR-065). Collab also refuses, inside `apply-anchored-edits`,
+  another agent's edit inside a live claim; humans are never checked. Claims expire 5 minutes after the agent's last
+  request (the API refreshes them through `agent-presence`), are released when the session closes, and are lost on a
+  collab restart, after which agents claim again.
+- **Alternatives considered**: Claim rows in Postgres (check-then-insert races between requests and needs an extra
+  per-file row to serialize them).
 - **Change reports** (FR-063): the agent hook loads the agent's open sessions after the handler runs and asks collab
   `changes-since` for each file at the session's last-seen version, excluding the agent's own revisions; the summary
   goes into an `Agent-Changes` response header (counts) and a `changes` member of JSON bodies; MCP prefixes tool
