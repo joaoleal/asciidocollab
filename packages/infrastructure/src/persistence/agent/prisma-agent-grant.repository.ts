@@ -233,6 +233,20 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
   }
 
   /**
+   * @param projectId - The project whose agents are listed.
+   * @returns The active and paused grants with a live row for it, newest first.
+   * @throws {Error} Only on a storage failure.
+   */
+  async listLiveForProject(projectId: ProjectId): Promise<AgentGrant[]> {
+    const rows = await this.prisma.agentGrant.findMany({
+      where: { state: { not: 'REVOKED' }, projects: { some: { projectId: projectId.value, removedAt: null } } },
+      include: WITH_PROJECTS,
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+    });
+    return rows.map((row) => toDomain(row));
+  }
+
+  /**
    * @param userId - The user whose agents all lose access.
    * @param reason - Why.
    * @param at - When.

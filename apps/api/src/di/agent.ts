@@ -3,16 +3,20 @@ import type { PrismaClient } from '@prisma/client';
 import pino from 'pino';
 import {
   AgentAuthorizer,
+  AgentPolicyGitFallback,
   ApproveAgentClientUseCase,
   AuthenticateAgentRequestUseCase,
   AuthorizeStreamEventUseCase,
   ChangeOwnAgentGrantUseCase,
   DecideConsentUseCase,
+  DisconnectAgentFromProjectUseCase,
   DpopProofCheck,
   EndAgentGrant,
   ExchangeAuthorizationCodeUseCase,
+  GetAgentPolicyUseCase,
   GetFileOutlineUseCase,
   GetGrantedProjectUseCase,
+  GetInstanceAgentSettingsUseCase,
   InstanceAgentSettings,
   IntrospectAgentTokenUseCase,
   IssueAgentTokensUseCase,
@@ -20,6 +24,7 @@ import {
   ListConsentableProjectsUseCase,
   ListOwnAgentGrantsUseCase,
   ListOwnGrantProjectsUseCase,
+  ListProjectAgentsUseCase,
   ListGrantedFilesUseCase,
   ListGrantedProjectsUseCase,
   NotifyUsersUseCase,
@@ -38,6 +43,8 @@ import {
   SuspendAgentClientUseCase,
   SweepAgentCredentialsUseCase,
   SweepAgentGrantsUseCase,
+  UpdateAgentPolicyUseCase,
+  UpdateInstanceAgentSettingsUseCase,
   VerifyUserCodeUseCase,
 } from '@asciidocollab/domain';
 import type {
@@ -58,9 +65,12 @@ import type {
   AuditLogRepository,
   Clock,
   Logger,
+  ProjectAgentPolicyRepository,
+  ProjectEventPublisher,
   ProjectMemberRepository,
   StreamRegistry,
   SystemSettingRepository,
+  UserRepository,
 } from '@asciidocollab/domain';
 import {
   HmacDpopNonceIssuer,
@@ -75,6 +85,7 @@ import {
   PrismaDeviceCodeAttemptRepository,
   PrismaDpopReplayCache,
   PrismaNotificationRepository,
+  PrismaPendingActionRepository,
   PrismaProjectAgentPolicyRepository,
   SignedAgentConsentRequests,
   SystemClock,
@@ -179,6 +190,22 @@ export interface AgentContainer {
   readonly recheckStream: RecheckStreamUseCase;
   /** Decides which project events an agent stream carries. */
   readonly authorizeStreamEvent: AuthorizeStreamEventUseCase;
+  /** The projects' agent policies, which a project copy carries over. */
+  readonly policies: ProjectAgentPolicyRepository;
+  /** Reads a project's agent policy for any member. */
+  readonly getAgentPolicy: GetAgentPolicyUseCase;
+  /** Changes a project's agent policy for an owner. */
+  readonly updateAgentPolicy: UpdateAgentPolicyUseCase;
+  /** Lists the agents connected to a project. */
+  readonly listProjectAgents: ListProjectAgentsUseCase;
+  /** Takes one project out of an agent's grant. */
+  readonly disconnectProjectAgent: DisconnectAgentFromProjectUseCase;
+  /** Reads the instance agent settings for an administrator. */
+  readonly getInstanceSettings: GetInstanceAgentSettingsUseCase;
+  /** Changes the instance agent settings for an administrator. */
+  readonly updateInstanceSettings: UpdateInstanceAgentSettingsUseCase;
+  /** Turns review-free policy choices back to review when a project loses its git repository. */
+  readonly policyGitFallback: AgentPolicyGitFallback;
 }
 
 /** What the agent container is built from. */
@@ -209,6 +236,10 @@ export interface CreateAgentContainerInput {
   readonly fileStore: ProjectFileStore;
   /** Linear-time engine for agents' search patterns. */
   readonly regexEngine: RegexEngine;
+  /** Tells the project's browsers and agents what changed. */
+  readonly events: ProjectEventPublisher;
+  /** Accounts: names in notices, the administrator flag. */
+  readonly users: UserRepository;
 }
 
 /**
@@ -268,12 +299,13 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   const policies = new PrismaProjectAgentPolicyRepository(prisma);
   const consentRequests = new SignedAgentConsentRequests(secret);
   const settings = new InstanceAgentSettings(input.systemSettings, config.agent.defaults);
+  const notifyUsers = new NotifyUsersUseCase(new PrismaNotificationRepository(prisma), clock);
   const endAgentGrant = new EndAgentGrant({
     grants,
     clients,
     tokens,
     streams,
-    notifyUsers: new NotifyUsersUseCase(new PrismaNotificationRepository(prisma), clock),
+    notifyUsers,
     auditLogs,
     clock,
     logger,
@@ -352,6 +384,23 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     collaboration,
     logger,
   );
+  const policyDependencies = {
+    projects: input.projects,
+    members,
+    policies,
+    gitRepositories: input.gitRepositories,
+    settings,
+    pendingActions: new PrismaPendingActionRepository(prisma),
+    streams,
+    events: input.events,
+    notifyUsers,
+    users: input.users,
+    auditLogs,
+    clock,
+    logger,
+  };
+  const projectAgents = { projects: input.projects, members, grants, clients, users: input.users, streams, endAgentGrant, notifyUsers, auditLogs, clock, logger };
+  const instanceSettings = { settings, users: input.users, streams, auditLogs, logger };
   return {
     addresses,
     lifetimes,
@@ -399,6 +448,14 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     listOwnGrants: new ListOwnAgentGrantsUseCase(own),
     listOwnGrantProjects: new ListOwnGrantProjectsUseCase(own),
     changeOwnGrant: new ChangeOwnAgentGrantUseCase(own),
+    policies,
+    getAgentPolicy: new GetAgentPolicyUseCase(policyDependencies),
+    updateAgentPolicy: new UpdateAgentPolicyUseCase(policyDependencies),
+    listProjectAgents: new ListProjectAgentsUseCase(projectAgents),
+    disconnectProjectAgent: new DisconnectAgentFromProjectUseCase(projectAgents),
+    getInstanceSettings: new GetInstanceAgentSettingsUseCase(instanceSettings),
+    updateInstanceSettings: new UpdateInstanceAgentSettingsUseCase(instanceSettings),
+    policyGitFallback: new AgentPolicyGitFallback({ policies, grants, projects: input.projects, events: input.events, notifyUsers, clock, logger }),
     listConsentableProjects: new ListConsentableProjectsUseCase({
       consent: decideConsent,
       members,

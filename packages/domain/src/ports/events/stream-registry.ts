@@ -30,6 +30,7 @@ export type AgentStreamSelector =
   | { readonly kind: 'user'; readonly userId: UserId }
   | { readonly kind: 'project'; readonly projectId: ProjectId }
   | { readonly kind: 'member'; readonly userId: UserId; readonly projectId: ProjectId }
+  | { readonly kind: 'grantInProject'; readonly grantId: AgentGrantId; readonly projectId: ProjectId }
   | { readonly kind: 'client'; readonly agentClientId: AgentClientId }
   | { readonly kind: 'all' };
 
@@ -87,6 +88,9 @@ export function streamMatches(entry: AgentStreamEntry, selector: AgentStreamSele
     }
     case 'member': {
       return entry.userId.equals(selector.userId) && entry.projectId.equals(selector.projectId);
+    }
+    case 'grantInProject': {
+      return entry.grantId.equals(selector.grantId) && entry.projectId.equals(selector.projectId);
     }
     case 'client': {
       return entry.agentClientId.equals(selector.agentClientId);

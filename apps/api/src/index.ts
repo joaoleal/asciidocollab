@@ -34,6 +34,7 @@ import type {
   CollaborationSessionRepository,
   ProjectRenderConfigRepository,
   ProjectDictionaryRepository,
+  ProjectAgentPolicyRepository,
   IgnoredLintRepository,
   ReviewCommentRepository,
   ReviewReactionRepository,
@@ -123,6 +124,8 @@ export interface AppContainer {
     projectRenderConfig: ProjectRenderConfigRepository;
     /** Repository for the project's shared grammar dictionary. */
     projectDictionary: ProjectDictionaryRepository;
+    /** Repository for the project's agent policy. */
+    projectAgentPolicy: ProjectAgentPolicyRepository;
     /** Repository for per-user, per-document ignored grammar lints. */
     ignoredLint: IgnoredLintRepository;
     /** Repository for review comments/tasks persistence. */
@@ -287,6 +290,8 @@ export async function buildServer(overrides?: Partial<AppContainer>) {
         gitRepositories: app.repos.gitRepository,
         fileStore: app.stores.fileStore,
         regexEngine: app.stores.regexEngine,
+        events: app.projectEvents,
+        users: app.repos.user,
       }),
     );
     await app.register(agentSweepsPlugin);
@@ -401,6 +406,7 @@ declare module 'fastify' {
       reviewReaction: ReviewReactionRepository;
       projectRenderConfig: ProjectRenderConfigRepository;
       projectDictionary: ProjectDictionaryRepository;
+      projectAgentPolicy: ProjectAgentPolicyRepository;
       ignoredLint: IgnoredLintRepository;
     };
     stores: {

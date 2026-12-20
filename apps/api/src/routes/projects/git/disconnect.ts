@@ -70,6 +70,8 @@ export async function gitDisconnectRoutes(app: FastifyInstance): Promise<void> {
         // provider) while the credential it needs still exists. Best-effort: a failure is logged and
         // the disconnect proceeds.
         new GitWorkerRepositoryWebhookDeregistrar(request.server.stores.gitWorkerClient),
+        // Turns the agent policy's review-free choices back to review: they need the repository.
+        request.server.agent.policyGitFallback,
       );
 
       const result = await useCase.execute({

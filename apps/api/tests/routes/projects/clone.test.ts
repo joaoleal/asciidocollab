@@ -242,6 +242,10 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
       listByProject: jest.fn(async () => []),
       add: jest.fn(async () => undefined),
     },
+    projectAgentPolicy: {
+      findByProject: jest.fn(async () => null),
+      save: jest.fn(async () => undefined),
+    },
     user: {
       findById: jest.fn(async (userId: UserId) =>
         userId.value === ACTOR_ID

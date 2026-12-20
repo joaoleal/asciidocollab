@@ -139,6 +139,13 @@ export interface AgentGrantContractDriver {
    */
   findActiveForProject(project: GrantContractProject): Promise<string[]>;
   /**
+   * Calls `listLiveForProject`.
+   *
+   * @param project - The project.
+   * @returns The grant ids in the order returned.
+   */
+  listLiveForProject(project: GrantContractProject): Promise<string[]>;
+  /**
    * Calls `revokeAllForUser` with reason `PASSWORD_CHANGED`.
    *
    * @param user - The user.
@@ -336,6 +343,22 @@ export function describeAgentGrantRepositoryContract(makeDriver: () => Promise<A
       await driver.markProjectRemoved('bob', 'first', at(1000));
       expect(await driver.findActiveForProject('first')).toEqual([covering]);
       expect(await driver.findActiveForProject('third')).toEqual(sorted([removed, third]));
+    });
+
+    it('lists the active and paused grants still covering a project, newest first', async () => {
+      await issue('alice', ['first', 'second'], { createdAt: T0 });
+      const paused = await issue('bob', ['first'], { createdAt: at(1000) });
+      const removed = await issue('bob', ['first', 'third'], { createdAt: at(2000) });
+      const revoked = await issue('alice', ['first'], { createdAt: at(3000) });
+      await driver.change(paused, 'pause', at(4000));
+      await driver.markProjectRemoved('bob', 'first', at(4000));
+      await driver.saveStaleAfterRevocation(revoked, 'alice', 'use', at(5000));
+      expect(await driver.listLiveForProject('first')).toEqual([]);
+      const fresh = await issue('alice', ['first'], { createdAt: at(6000) });
+      const keptPaused = await issue('bob', ['first'], { createdAt: at(7000) });
+      await driver.change(keptPaused, 'pause', at(8000));
+      expect(await driver.listLiveForProject('first')).toEqual([keptPaused, fresh]);
+      expect(await driver.listLiveForProject('third')).toEqual([removed]);
     });
 
     it('revokes every live grant of a user once', async () => {

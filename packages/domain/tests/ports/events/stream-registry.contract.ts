@@ -16,6 +16,7 @@ export type StreamContractSelector =
   | { readonly kind: 'user'; readonly grant: StreamContractGrant }
   | { readonly kind: 'project'; readonly project: StreamContractProject }
   | { readonly kind: 'member'; readonly grant: StreamContractGrant; readonly project: StreamContractProject }
+  | { readonly kind: 'grantInProject'; readonly grant: StreamContractGrant; readonly project: StreamContractProject }
   | { readonly kind: 'client'; readonly grant: StreamContractGrant }
   | { readonly kind: 'all' };
 
@@ -95,6 +96,7 @@ export function describeStreamRegistryContract(makeDriver: () => StreamRegistryC
       ['a user', { kind: 'user', grant: 'second' }, ['c']],
       ['a project', { kind: 'project', project: 'one' }, ['a', 'c']],
       ['a member in a project', { kind: 'member', grant: 'first', project: 'two' }, ['b']],
+      ['a grant in a project', { kind: 'grantInProject', grant: 'first', project: 'one' }, ['a']],
       ['a client', { kind: 'client', grant: 'second' }, ['c']],
       ['everything', { kind: 'all' }, ['a', 'b', 'c']],
     ])('closes the streams of %s once, with the reason, and frees their places', (_case, selector, closed) => {

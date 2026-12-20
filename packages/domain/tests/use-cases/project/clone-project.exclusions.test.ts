@@ -23,6 +23,7 @@ import { InMemoryProjectFileStore } from '../../ports/storage/in-memory-project-
 import { InMemoryCollaborationSessionRepository } from '../../ports/project/in-memory-collaboration-session-repository';
 import { InMemoryProjectRenderConfigRepository } from '../../ports/project/in-memory-project-render-config.repository';
 import { InMemoryProjectDictionaryRepository } from '../../ports/grammar/in-memory-project-dictionary.repository';
+import { InMemoryProjectAgentPolicyRepository } from '../../ports/agent/in-memory-project-agent-policy.repository';
 import { InMemoryReviewCommentRepository } from '../../ports/review/in-memory-review-comment.repository';
 import { InMemoryReviewReactionRepository } from '../../ports/review/in-memory-review-reaction.repository';
 import { InMemoryIgnoredLintRepository } from '../../ports/grammar/in-memory-ignored-lint.repository';
@@ -285,6 +286,7 @@ describe('what a clone does not carry over from its source', () => {
   let collaborativeContentReader: CollaborativeContentReader;
   let renderConfigRepo: InMemoryProjectRenderConfigRepository;
   let dictionaryRepo: InMemoryProjectDictionaryRepository;
+  let agentPolicyRepo: InMemoryProjectAgentPolicyRepository;
   let reviewCommentRepo: InMemoryReviewCommentRepository;
   let reviewReactionRepo: InMemoryReviewReactionRepository;
   let ignoredLintRepo: InMemoryIgnoredLintRepository;
@@ -307,6 +309,7 @@ describe('what a clone does not carry over from its source', () => {
     collaborativeContentReader = { readContent: jest.fn().mockResolvedValue({ success: true, value: null }) };
     renderConfigRepo = new InMemoryProjectRenderConfigRepository();
     dictionaryRepo = new InMemoryProjectDictionaryRepository();
+    agentPolicyRepo = new InMemoryProjectAgentPolicyRepository();
     reviewCommentRepo = new InMemoryReviewCommentRepository();
     reviewReactionRepo = new InMemoryReviewReactionRepository();
     ignoredLintRepo = new InMemoryIgnoredLintRepository();
@@ -326,6 +329,7 @@ describe('what a clone does not carry over from its source', () => {
       collaborativeContentReader,
       renderConfigRepo,
       dictionaryRepo,
+      agentPolicyRepo,
       logger,
     ];
     useCase = new CloneProjectUseCase(...dependencies);
@@ -565,6 +569,6 @@ describe('what a clone does not carry over from its source', () => {
     for (const store of excludedStores) {
       expect(dependencies).not.toContain(store);
     }
-    expect(dependencies).toHaveLength(13);
+    expect(dependencies).toHaveLength(14);
   });
 });

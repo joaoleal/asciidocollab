@@ -70,6 +70,12 @@ export class InMemoryAgentGrantRepository implements AgentGrantRepository {
     return [...this.storage.values()].filter((grant) => grant.state === 'ACTIVE' && grant.coversProject(projectId));
   }
 
+  async listLiveForProject(projectId: ProjectId): Promise<AgentGrant[]> {
+    return [...this.storage.values()]
+      .filter((grant) => grant.state !== 'REVOKED' && grant.coversProject(projectId))
+      .toSorted((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+
   async revokeAllForUser(userId: UserId, reason: AgentGrantRevokedReason, at: Date): Promise<AgentGrant[]> {
     return this.changeEach(
       (grant) => grant.userId.equals(userId) && grant.state !== 'REVOKED',

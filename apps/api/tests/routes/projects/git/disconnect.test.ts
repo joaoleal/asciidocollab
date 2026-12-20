@@ -51,6 +51,11 @@ function buildHarness(options: HarnessOptions = {}) {
   const deletedGitRepositoryIds: string[] = [];
   const deletedCredentialProjectIds: string[] = [];
   const auditSave = jest.fn();
+  const afterDisconnect = jest.fn(async () => {
+    // The fallback reads the project as having no repository, so the link must already be gone.
+    if (deletedGitRepositoryIds.length === 0) throw new Error('the repository link still exists');
+    return true;
+  });
 
   const gitRepositoryDelete = jest.fn(async (id: { value: string }) => {
     deletedGitRepositoryIds.push(id.value);
@@ -91,6 +96,7 @@ function buildHarness(options: HarnessOptions = {}) {
         : { save: jest.fn(), load: jest.fn(async () => null), delete: credentialDelete },
     } as never);
     decorateApp(app, 'stores', { gitWorkerClient: { deregisterWebhook } });
+    decorateApp(app, 'agent', { policyGitFallback: { afterDisconnect } });
     await app.register(gitDisconnectRoutes);
     await app.ready();
     return app;
@@ -104,6 +110,7 @@ function buildHarness(options: HarnessOptions = {}) {
     deletedGitRepositoryIds,
     deletedCredentialProjectIds,
     deregisterWebhook,
+    afterDisconnect,
   };
 }
 
@@ -124,6 +131,29 @@ describe('POST /projects/:projectId/git/disconnect', () => {
     expect(deletedGitRepositoryIds).toEqual([repository.id.value]);
     expect(deletedCredentialProjectIds).toEqual([PROJECT_ID]);
 
+    await app.close();
+  });
+
+  it('turns the agent policy back to review once the repository link is gone', async () => {
+    const { build, afterDisconnect } = buildHarness();
+    const app = await build();
+
+    const response = await disconnect(app, PROJECT_ID);
+
+    expect(response.statusCode).toBe(200);
+    expect(afterDisconnect).toHaveBeenCalledTimes(1);
+    expect(afterDisconnect).toHaveBeenCalledWith(expect.objectContaining({ value: PROJECT_ID }));
+    await app.close();
+  });
+
+  it('leaves the agent policy alone when the disconnect is refused', async () => {
+    const { build, afterDisconnect } = buildHarness({ role: 'editor' });
+    const app = await build();
+
+    const response = await disconnect(app, PROJECT_ID);
+
+    expect(response.statusCode).toBe(403);
+    expect(afterDisconnect).not.toHaveBeenCalled();
     await app.close();
   });
 
@@ -243,6 +273,7 @@ describe('POST /projects/:projectId/git/disconnect', () => {
     decorateApp(app, 'stores', {
       gitWorkerClient: { deregisterWebhook: jest.fn(async () => ({ ok: true, data: { deregistered: true } })) },
     });
+    decorateApp(app, 'agent', { policyGitFallback: { afterDisconnect: jest.fn(async () => false) } });
     await app.register(gitDisconnectRoutes);
     await app.ready();
 

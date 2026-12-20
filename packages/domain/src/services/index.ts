@@ -36,6 +36,7 @@ export {
   type AgentPrincipal,
 } from './agent-authorizer';
 export { GitWriteGuard } from './git-write-guard';
+export { AgentPolicyGitFallback, type AgentPolicyGitFallbackDependencies } from './agent-policy-git-fallback';
 export {
   EndAgentGrant,
   type EndAgentGrantDependencies,

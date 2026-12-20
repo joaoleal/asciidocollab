@@ -98,6 +98,9 @@ describeStreamRegistryContract(() => {
       case 'member': {
         return { kind: 'member', userId: grants[selector.grant].userId, projectId: projects[selector.project] };
       }
+      case 'grantInProject': {
+        return { kind: 'grantInProject', grantId: grants[selector.grant].grantId, projectId: projects[selector.project] };
+      }
       case 'client': {
         return { kind: 'client', agentClientId: grants[selector.grant].agentClientId };
       }

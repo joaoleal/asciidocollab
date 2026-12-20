@@ -279,6 +279,7 @@ export async function cloneRoutes(app: FastifyInstance): Promise<void> {
         request.server.stores.collaborativeContentEditor,
         request.server.repos.projectRenderConfig,
         request.server.repos.projectDictionary,
+        request.server.repos.projectAgentPolicy,
         requestLogger(request),
       );
 

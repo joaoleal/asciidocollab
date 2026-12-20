@@ -29,3 +29,6 @@ export * from './manage-own-agent-grants';
 export * from './recheck-stream';
 export * from './open-agent-stream';
 export * from './authorize-stream-event';
+export * from './project-agent-policy';
+export * from './project-agents';
+export * from './instance-agent-settings';

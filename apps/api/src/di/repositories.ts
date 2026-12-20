@@ -26,6 +26,7 @@ import {
   PrismaReviewReactionRepository,
   PrismaProjectRenderConfigRepository,
   PrismaProjectDictionaryRepository,
+  PrismaProjectAgentPolicyRepository,
   PrismaIgnoredLintRepository,
 } from '@asciidocollab/infrastructure';
 import type { AppContainer } from '..';
@@ -65,6 +66,7 @@ export function createRepositories(prisma: PrismaClient): AppContainer['repos'] 
     reviewReaction: new PrismaReviewReactionRepository(prisma),
     projectRenderConfig: new PrismaProjectRenderConfigRepository(prisma),
     projectDictionary: new PrismaProjectDictionaryRepository(prisma),
+    projectAgentPolicy: new PrismaProjectAgentPolicyRepository(prisma),
     ignoredLint: new PrismaIgnoredLintRepository(prisma),
   };
 }

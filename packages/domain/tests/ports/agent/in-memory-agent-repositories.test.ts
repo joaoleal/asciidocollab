@@ -195,6 +195,7 @@ describeAgentGrantRepositoryContract(async () => {
     find: async (id) => grantSnapshot(await repository.findById(AgentGrantId.create(id))),
     listForUser: async (user) => idsInOrder(await repository.listForUser(USERS[user])),
     findActiveForProject: async (project) => ids(await repository.findActiveForProject(PROJECTS[project])),
+    listLiveForProject: async (project) => idsInOrder(await repository.listLiveForProject(PROJECTS[project])),
     revokeAllForUser: async (user, at) => ids(await repository.revokeAllForUser(USERS[user], 'PASSWORD_CHANGED', at)),
     async listLive(user) {
       const listed = await repository.listForUser(USERS[user]);

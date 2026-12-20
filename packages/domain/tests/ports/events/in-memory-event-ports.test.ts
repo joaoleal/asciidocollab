@@ -40,6 +40,8 @@ describe('streamMatches', () => {
     ['another project', { kind: 'project', projectId: P2 }, false],
     ['its user in its project', { kind: 'member', userId: ALICE, projectId: P1 }, true],
     ['its user in another project', { kind: 'member', userId: ALICE, projectId: P2 }, false],
+    ['its grant in its project', { kind: 'grantInProject', grantId: GRANT_A, projectId: P1 }, true],
+    ['its grant in another project', { kind: 'grantInProject', grantId: GRANT_A, projectId: P2 }, false],
     ['its client', { kind: 'client', agentClientId: CLIENT_A }, true],
     ['another client', { kind: 'client', agentClientId: CLIENT_B }, false],
     ['every stream', { kind: 'all' }, true],
@@ -103,6 +105,9 @@ describeStreamRegistryContract(() => {
       }
       case 'member': {
         return { kind: 'member', userId: grants[selector.grant].userId, projectId: projects[selector.project] };
+      }
+      case 'grantInProject': {
+        return { kind: 'grantInProject', grantId: grants[selector.grant].grantId, projectId: projects[selector.project] };
       }
       case 'client': {
         return { kind: 'client', agentClientId: grants[selector.grant].agentClientId };

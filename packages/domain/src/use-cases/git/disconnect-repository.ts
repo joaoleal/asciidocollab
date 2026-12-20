@@ -15,6 +15,7 @@ import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
 import { recordAuditSuccess } from '../audit-recording';
 import { AUDIT_GIT_REPOSITORY_DISCONNECTED } from '../../audit-actions';
+import type { AgentPolicyGitFallback } from '../../services/agent-policy-git-fallback';
 
 /** Everything `DisconnectRepositoryUseCase.execute` needs to unlink a project's remote. */
 export interface DisconnectRepositoryInput {
@@ -51,6 +52,10 @@ export class DisconnectRepositoryUseCase {
    * @param webhookDeregistrar - Optional: deletes the repository's push webhook from its provider
    *   before the credential that authorizes the deletion is removed. Best-effort — a failure is
    *   logged and never blocks the disconnect.
+   * @param agentPolicyFallback - Optional: stores the reviewed equivalents of the project's
+   *   review-free agent choices, announces the change and tells the members whose agents work there.
+   *   Best-effort after the link is gone — a failure is logged and never fails the disconnect,
+   *   since readers already treat those choices as off without a repository.
    */
   constructor(
     private readonly projectMemberRepo: ProjectMemberRepository,
@@ -60,6 +65,7 @@ export class DisconnectRepositoryUseCase {
     private readonly gitOperationRepo: GitOperationRepository,
     private readonly logger?: Logger,
     private readonly webhookDeregistrar?: RepositoryWebhookDeregistrar,
+    private readonly agentPolicyFallback?: Pick<AgentPolicyGitFallback, 'afterDisconnect'>,
   ) {}
 
   /**
@@ -123,6 +129,15 @@ export class DisconnectRepositoryUseCase {
     }
   }
 
+  private async resetAgentPolicy(projectId: ProjectId): Promise<void> {
+    if (this.agentPolicyFallback === undefined) return;
+    try {
+      await this.agentPolicyFallback.afterDisconnect(projectId);
+    } catch {
+      this.logger?.warn('Resetting the agent policy after a git disconnect failed', { projectId: projectId.value });
+    }
+  }
+
   private async disconnectWhileGuarded(
     input: DisconnectRepositoryInput,
     repositoryId: GitRepositoryId,
@@ -130,6 +145,7 @@ export class DisconnectRepositoryUseCase {
     await this.deregisterWebhook(input.projectId);
     await this.gitCredentialStore.delete(input.projectId);
     await this.gitRepositoryRepo.delete(repositoryId);
+    await this.resetAgentPolicy(input.projectId);
 
     await recordAuditSuccess(
       this.auditLogRepo,

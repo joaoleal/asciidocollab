@@ -84,6 +84,16 @@ export interface AgentGrantRepository {
   findActiveForProject(projectId: ProjectId): Promise<AgentGrant[]>;
 
   /**
+   * Lists the grants that are not revoked (active or paused) and still cover a project, for the
+   * project's connected agents list.
+   *
+   * @param projectId - The project whose agents are listed.
+   * @returns Every such grant, newest first.
+   * @throws {Error} Only on a storage failure.
+   */
+  listLiveForProject(projectId: ProjectId): Promise<AgentGrant[]>;
+
+  /**
    * Revokes every grant of a user that is not revoked yet.
    *
    * @param userId - The user whose agents all lose access.
