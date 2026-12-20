@@ -21,6 +21,8 @@ import {
   isAlphaNumber,
   isAlphaNumberOrDash,
   scanInlineMark,
+  opensCrossReference,
+  SpanScanMemo,
 } from './asciidoc-block-token-helpers';
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
 import {
@@ -283,6 +285,24 @@ function acceptCompoundFence(
   return acceptBlockToken(input, stack, open);
 }
 
+/** One scan memo per parse: each parse reads its own input, so positions never mean other text. */
+const scanMemos = new WeakMap<InputStream, SpanScanMemo>();
+
+/**
+ * The scan memo of the parse reading `input`, and the cursor's absolute position in it.
+ *
+ * @param input - The parse's input stream.
+ * @returns The memo and the position {@link scanInlineMark} keys it by.
+ */
+function scanMemo(input: InputStream): { memo: SpanScanMemo; position: number } {
+  let memo = scanMemos.get(input);
+  if (memo === undefined) {
+    memo = new SpanScanMemo();
+    scanMemos.set(input, memo);
+  }
+  return { memo, position: input.pos };
+}
+
 /**
  * Build the block-tokenizer read function bound to a term-id map. Term ids are destructured
  * once here; the returned closure (called per token position) reads only free locals.
@@ -311,7 +331,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     thematicBreakToken, pageBreakToken, hardBreakToken,
     continuationLineToken, paragraphLineToken,
     authorLineToken, revisionLineToken,
-    boldMarkToken, italicMarkToken, monoMarkToken,
+    boldMarkToken, italicMarkToken, monoMarkToken, xrefOpen,
     blockColsToken,
     blankLineToken, endOfInputToken,
   } = T;
@@ -704,6 +724,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // parses, so the mark token names the style. Inside an AsciiDoc cell a separator also ends what
     // is open there: an unclosed block inside the cell closes first, and a paragraph line ends.
     const tableAt = openTable(stack.context);
+    const cellStop = tableAt?.innermost ? tableAt.table.separator.codePointAt(0) : undefined;
     if (tableAt !== null && !(isLineStart(input) && isTableFenceLine(input))) {
       const { table, innermost } = tableAt;
       const separator = table.separator.codePointAt(0) ?? PIPE;
@@ -779,13 +800,22 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         !(isLineStart(input) && (stack.canShift(paragraphLineToken) || stack.canShift(continuationLineToken)))) {
       const token = input.next === STAR ? boldMarkToken : (input.next === UNDERSCORE ? italicMarkToken : monoMarkToken);
       if (stack.canShift(token)) {
-        const span = scanInlineMark(input, input.next, input.peek(-1), tableAt?.innermost ? tableAt.table.separator.codePointAt(0) : undefined);
+        const span = scanInlineMark(input, input.next, input.peek(-1), cellStop, scanMemo(input));
         if (span !== null) {
           for (let index = 0; index < span.length; index++) input.advance();
           input.acceptToken(token);
           return;
         }
       }
+    }
+
+    // A cross-reference, once its `>>` is known to follow in the same paragraph.
+    if (input.next === LANGLE && stack.canShift(xrefOpen) &&
+        !(isLineStart(input) && (stack.canShift(paragraphLineToken) || stack.canShift(continuationLineToken))) &&
+        opensCrossReference(input, cellStop, scanMemo(input))) {
+      input.advance(3);
+      input.acceptToken(xrefOpen);
+      return;
     }
 
     // The start of an AsciiDoc cell's text is a line start for its first block (`a|* item` is a list).

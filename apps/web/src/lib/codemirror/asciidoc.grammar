@@ -40,6 +40,7 @@
   continuationLineToken,
   paragraphLineToken,
   boldMarkToken, italicMarkToken, monoMarkToken,
+  xrefOpen,
   blockColsToken,
   authorLineToken, revisionLineToken,
   blankLineToken,
@@ -331,6 +332,9 @@ AttributeReference { attrRef }
 // guard (see `xrefOpen`): a single-character target like `<<x>>` therefore leaves nothing for the
 // target chunk to match. Requiring it made that xref fail to parse, so the node stopped at `<<x` and
 // the trailing `>>` leaked out as ordinary prose (reaching the spell/grammar checker as markup).
+// The external tokenizer emits `xrefOpen` (`<<` and the target's first character) only when the `>>`
+// follows in the same paragraph, so a stray `<<` (`1<<4`) is plain text via `ltFallback` instead of
+// an xref whose interior ran on through every following block.
 CrossReference     { xrefOpen XrefTarget? (xrefSep XrefLabel)? xrefClose }
 XrefTarget         { xrefChunkChars }
 XrefLabel          { xrefChunkChars }
@@ -394,12 +398,6 @@ HardBreak     { hardBreakToken }
   // and the `!`/`:`-gated tail keep it from colliding with a plain `{name}` reference (which forbids
   // `:`). Wins over `attrRef` by the explicit precedence (both begin with `{`).
   inlineSet { "{set:" $[a-zA-Z0-9_] $[a-zA-Z0-9_-]* ("!" | ":" ![}\n]*) "}" }
-  // Cross-reference opening delimiter (FR-045). The interior (target id, optional `,`-separated
-  // label) and the closing `>>` are matched by a SCOPED `@local tokens` group below so the
-  // comma/target/label tokens never leak into ordinary prose tokenization. The `<<` must be followed
-  // by a non-space, non-`<`/`>` char so a bare `a << b` (space after) or a `<<<` page break stays
-  // plain text via `ltFallback` rather than opening an xref that never closes (a parse error).
-  xrefOpen        { "<<" ![ \t<>\n] }
 
   // Inline constructs (T019). Each is a single token spanning its full shape so a partial
   // match (e.g. a lone starter char) never leaks a stray sub-token into surrounding prose.

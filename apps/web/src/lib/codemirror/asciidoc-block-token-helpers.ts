@@ -451,68 +451,224 @@ export interface InlineMarkSpan {
 }
 
 /**
+ * Where earlier scans of the same parse found (or failed to find) a closer, so a line of unclosed marks
+ * is scanned once rather than once per mark. A closer's validity depends only on the text around it,
+ * never on which opener the scan began at, so a later opener inside a scanned range has the same answer.
+ */
+export class SpanScanMemo {
+  private readonly ranges = new Map<string, { from: number; end: number; found: boolean }>();
+
+  /**
+   * The remembered outcome of scanning for `key` from absolute position `from`.
+   *
+   * @param key - The kind of closer scanned for.
+   * @param from - The absolute position the scan starts at.
+   * @returns The closer's absolute position, `null` for none, or `undefined` when not yet known.
+   */
+  lookup(key: string, from: number): number | null | undefined {
+    const range = this.ranges.get(key);
+    if (range === undefined || from < range.from || from > range.end) return undefined;
+    return range.found ? range.end : null;
+  }
+
+  /**
+   * Remembers a scan's outcome.
+   *
+   * @param key - The kind of closer scanned for.
+   * @param from - The absolute position the scan started at.
+   * @param end - The closer's absolute position, or where the scan stopped without one.
+   * @param found - Whether a closer was found at `end`.
+   */
+  remember(key: string, from: number, end: number, found: boolean): void {
+    this.ranges.set(key, { from, end, found });
+  }
+}
+
+/** The labels that open an admonition paragraph. */
+const ADMONITION_LABELS = ['NOTE: ', 'TIP: ', 'WARNING: ', 'IMPORTANT: ', 'CAUTION: '];
+
+/** Read the line starting at `offset`, without its newline. */
+function lineAt(input: PeekInput, offset: number): string {
+  let text = '';
+  for (let at = offset; input.peek(at) !== NEWLINE && input.peek(at) !== -1; at++) text += String.fromCodePoint(input.peek(at));
+  return text;
+}
+
+/** Whether a line holds a description-list separator (`::`, `:::`, `::::` or `;;` before a space or its end). */
+function holdsDescriptionSeparator(line: string): boolean {
+  for (const separator of ['::', ';;']) {
+    let at = line.indexOf(separator);
+    while (at > 0) {
+      let after = at + separator.length;
+      while (separator === '::' && line[after] === ':') after++;
+      if (after === line.length || line[after] === ' ' || line[after] === '\t') return true;
+      at = line.indexOf(separator, after);
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether inline markup may continue from the end of one line onto the line at `offset`.
+ *
+ * Asciidoctor substitutes a paragraph's lines as one text, so a span opened on one line closes on a
+ * later one, until a blank line or a line that ends the paragraph (a delimiter, a block attribute line,
+ * the next list item). Lines that might start a block in some context are refused too: a span that
+ * wrongly stops renders as plain text, one that wrongly continues swallows a block.
+ *
+ * @param input - The look-ahead view over the input.
+ * @param offset - The first char of the next line.
+ * @returns `true` when the next line continues the same text.
+ */
+export function continuesInline(input: PeekInput, offset: number): boolean {
+  const first = input.peek(offset);
+  if (first === NEWLINE || first === -1 || first === SPACE || first === TAB) return false;
+  if (startsDelimitedBlock(input, offset) || startsListMarker(input, offset)) return false;
+  // Block attributes, comments, attribute entries, sections, titles, continuations, table rows, callouts.
+  if ([LBRACK, SLASH, COLON, EQUALS, DOT, PLUS, PIPE, LANGLE].includes(first)) return false;
+  const line = lineAt(input, offset);
+  if (ADMONITION_LABELS.some((label) => line.startsWith(label))) return false;
+  if (/^[a-z]+::\S*\[/.test(line)) return false; // a block macro or a preprocessor directive
+  return !holdsDescriptionSeparator(line);
+}
+
+/**
+ * Whether the line holding the cursor may continue onto the next one: a section, a block title and an
+ * attribute entry are a line each, so a span on them ends with the line.
+ *
+ * @param input - The look-ahead view over the input.
+ * @returns `true` when the cursor's line belongs to wrappable text.
+ */
+function lineWraps(input: PeekInput): boolean {
+  let back = 0;
+  while (input.peek(back - 1) !== NEWLINE && input.peek(back - 1) !== -1) back--;
+  const first = input.peek(back);
+  if (first === EQUALS || first === COLON || first === LBRACK) return false;
+  return !(first === DOT && input.peek(back + 1) !== SPACE && input.peek(back + 1) !== DOT);
+}
+
+/**
+ * Scan forward for a closer, crossing line ends only into the same paragraph's next line.
+ *
+ * @param input - The look-ahead view (cursor on the opener).
+ * @param from - The offset the closer may start at.
+ * @param closesAt - Whether a closer starts at an offset.
+ * @param ends - Whether the text ends at an offset (a cell separator), with no closer.
+ * @returns The closer's offset, or `null` when the text ends first.
+ */
+function findCloser(input: PeekInput, from: number, closesAt: (offset: number) => boolean,
+  ends: (offset: number) => boolean): { closer: number | null; end: number } {
+  let wraps: boolean | undefined;
+  for (let offset = from; ; offset++) {
+    const code = input.peek(offset);
+    if (code === -1 || ends(offset)) return { closer: null, end: offset };
+    if (code === NEWLINE) {
+      wraps ??= lineWraps(input);
+      if (!wraps || !continuesInline(input, offset + 1)) return { closer: null, end: offset };
+      continue;
+    }
+    if (closesAt(offset)) return { closer: offset, end: offset };
+  }
+}
+
+/**
+ * {@link findCloser}, remembered in `memo` (when given) by absolute position.
+ *
+ * @param input - The look-ahead view (cursor on the opener).
+ * @param from - The offset the closer may start at.
+ * @param key - What is scanned for, naming the memo entry.
+ * @param memo - The parse's memo and the cursor's absolute position, or `undefined` to scan afresh.
+ * @param closesAt - Whether a closer starts at an offset.
+ * @param ends - Whether the text ends at an offset.
+ * @returns The closer's offset, or `null`.
+ */
+function rememberedCloser(input: PeekInput, from: number, key: string,
+  memo: { memo: SpanScanMemo; position: number } | undefined,
+  closesAt: (offset: number) => boolean, ends: (offset: number) => boolean): number | null {
+  if (memo !== undefined) {
+    const known = memo.memo.lookup(key, memo.position + from);
+    if (known !== undefined) return known === null ? null : known - memo.position;
+  }
+  const { closer, end } = findCloser(input, from, closesAt, ends);
+  memo?.memo.remember(key, memo.position + from, memo.position + end, closer !== null);
+  return closer;
+}
+
+/**
  * Scan an inline emphasis span (`*bold*`/`_italic_`/`` `mono` ``) starting at the current cursor,
  * applying AsciiDoc's constrained/unconstrained boundary rules so an in-word mark (`a*b*c`,
  * `2*3*4`) never forms a span. `mark` is the delimiter char code (`*`, `_`, or backtick). The
  * cursor is assumed to sit ON the first mark char; `before` is the char immediately preceding it.
  *
  * Unconstrained form: a doubled mark (`**…**`) — matches even mid-word; the body is any non-empty
- * run that does not contain a newline and ends at the next doubled mark.
+ * run that ends at the next doubled mark.
  *
  * Constrained form: a single mark — only forms when (a) the opener abuts a pre-boundary
  * (start/whitespace/punctuation, see {@link isConstrainedOpenBoundary}), (b) the char after the
- * opener is not whitespace/newline, (c) a closing single mark exists on the same line whose
- * preceding char is not whitespace, and (d) the char after the closer is a boundary
- * (whitespace/line-end or non-word punctuation). Erring toward NO false highlights, anything that
- * does not satisfy every clause returns `null` so the lone mark falls through to plain text.
+ * opener is not whitespace/newline, (c) a closing single mark follows whose preceding char is not
+ * whitespace, and (d) the char after the closer is a boundary (whitespace/line-end or non-word
+ * punctuation). Erring toward NO false highlights, anything that does not satisfy every clause
+ * returns `null` so the lone mark falls through to plain text.
+ *
+ * Either closer may sit on a later line of the same paragraph (see {@link continuesInline}).
  *
  * @param input - The look-ahead view over the input (cursor on the first mark char).
  * @param mark - The delimiter char code.
  * @param before - The char code immediately before the cursor (`-1` at line start).
  * @param stop - A table's cell separator, when the mark sits in a table cell: an unescaped one ends the
  *   cell, so no span crosses it.
+ * @param memo - The parse's scan memo and the cursor's absolute position, so a run of unclosed marks
+ *   costs one scan, not one per mark.
  * @returns The {@link InlineMarkSpan} to consume, or `null` when no valid span forms here.
  */
-export function scanInlineMark(input: PeekInput, mark: number, before: number, stop?: number): InlineMarkSpan | null {
+export function scanInlineMark(input: PeekInput, mark: number, before: number, stop?: number,
+  memo?: { memo: SpanScanMemo; position: number }): InlineMarkSpan | null {
   const endsCell = (offset: number): boolean => input.peek(offset) === stop && input.peek(offset - 1) !== BACKSLASH;
   // ── Unconstrained `XX…XX` (doubled mark) — matches anywhere, including mid-word. ──
   if (input.peek(1) === mark) {
-    let offset = 2;
-    let bodyChars = 0;
-    while (true) {
-      const code = input.peek(offset);
-      if (code === NEWLINE || code === -1 || endsCell(offset)) return null; // no closing pair on this line or in this cell
-      if (code === mark && input.peek(offset + 1) === mark) {
-        return bodyChars > 0 ? { length: offset + 2, unconstrained: true } : null;
-      }
-      bodyChars += 1;
-      offset += 1;
-    }
+    const closer = rememberedCloser(input, 2, `${mark}:2`, memo,
+      (offset) => input.peek(offset) === mark && input.peek(offset + 1) === mark, endsCell);
+    return closer !== null && closer > 2 ? { length: closer + 2, unconstrained: true } : null;
   }
 
   // ── Constrained single mark — strict boundary rules. ──
   if (!isConstrainedOpenBoundary(before)) return null;
   const afterOpen = input.peek(1);
   if (isSpaceOrEdge(afterOpen) || afterOpen === mark) return null; // no space/empty after opener
+  // The closer must not abut whitespace on its inner side and must be followed by a boundary
+  // (whitespace, line-end, or non-word punctuation — never a word char, which would make it an
+  // in-word mark). A run of marks is read in pairs, which are no closer: only the last mark of an
+  // odd-length run can close.
+  const closer = rememberedCloser(input, 1, `${mark}:1`, memo, (offset) => {
+    if (input.peek(offset) !== mark || input.peek(offset + 1) === mark) return false;
+    let run = 1;
+    while (input.peek(offset - run) === mark) run++;
+    if (run % 2 === 0) return false;
+    const beforeClose = input.peek(offset - 1);
+    const afterClose = input.peek(offset + 1);
+    return beforeClose !== SPACE && beforeClose !== TAB && beforeClose !== NEWLINE &&
+      (isSpaceOrEdge(afterClose) || isConstrainedCloseBoundary(afterClose));
+  }, endsCell);
+  return closer === null ? null : { length: closer + 1, unconstrained: false };
+}
 
-  let offset = 1;
-  while (true) {
-    const code = input.peek(offset);
-    if (code === NEWLINE || code === -1 || endsCell(offset)) return null; // unterminated ⇒ not a span
-    if (code === mark) {
-      const beforeClose = input.peek(offset - 1);
-      const afterClose = input.peek(offset + 1);
-      // The closer must not abut whitespace on its inner side and must be followed by a boundary
-      // (whitespace, line-end, or non-word punctuation — never a word char, which would make it
-      // an in-word mark). A doubled mark here is not a constrained closer.
-      if (input.peek(offset + 1) === mark) { offset += 1; continue; }
-      if (beforeClose !== SPACE && beforeClose !== TAB &&
-          (isSpaceOrEdge(afterClose) || isConstrainedCloseBoundary(afterClose))) {
-        return { length: offset + 1, unconstrained: false };
-      }
-    }
-    offset += 1;
-  }
+/**
+ * Scan a cross-reference `<<target>>` / `<<target,label>>` at the cursor: it forms only when its `>>`
+ * follows within the same paragraph, so a stray `<<` (a shift, `1<<4`) is plain text instead of an xref
+ * running on through the following blocks.
+ *
+ * @param input - The look-ahead view (cursor on the first `<`).
+ * @param stop - A table's cell separator, when the cursor sits in a table cell.
+ * @param memo - The parse's scan memo and the cursor's absolute position.
+ * @returns Whether a cross-reference opens here.
+ */
+export function opensCrossReference(input: PeekInput, stop?: number, memo?: { memo: SpanScanMemo; position: number }): boolean {
+  if (input.peek(0) !== LANGLE || input.peek(1) !== LANGLE) return false;
+  const first = input.peek(2);
+  if (first === SPACE || first === TAB || first === NEWLINE || first === -1 || first === LANGLE || first === 62) return false;
+  const endsCell = (offset: number): boolean => input.peek(offset) === stop && input.peek(offset - 1) !== BACKSLASH;
+  return rememberedCloser(input, 3, 'xref', memo,
+    (offset) => input.peek(offset) === 62 && input.peek(offset + 1) === 62, endsCell) !== null;
 }
 
 /**

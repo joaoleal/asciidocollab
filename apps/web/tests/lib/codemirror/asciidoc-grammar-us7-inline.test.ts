@@ -1,4 +1,4 @@
-import { hasToken, tokenAt, tokensOfType } from './helpers/tokenize';
+import { hasToken, tokenAt, tokenize, tokensOfType } from './helpers/tokenize';
 
 // Deferred inline-construct rework (grammar-tokens.md):
 // narrow `inlineWord` and add dedicated tokens for inline passthrough, inline/biblio
@@ -220,5 +220,59 @@ describe('inline rework — existing tokenization not regressed', () => {
   ])('tricky prose %j stays a single Paragraph (no parser error)', (source) => {
     expect(tokensOfType(source, 'Paragraph')).toHaveLength(1);
     expect(tokensOfType(source, '⚠')).toHaveLength(0); // Lezer's error-node name
+  });
+});
+
+/** The source text of every node of a type, in document order. */
+function textsOf(source: string, nodeName: string): string[] {
+  return tokensOfType(source, nodeName).map((token) => source.slice(token.from, token.to));
+}
+
+describe('inline — spans reach across the lines of one paragraph, as Asciidoctor reads them', () => {
+  test('bold, italic and code spans continue on the next line of the paragraph', () => {
+    const source = 'Run `tidectl flow\nlist --sort lag` to see the *worst\nflows* first and _the\nrest_ later.\n';
+    expect(textsOf(source, 'Monospace')).toEqual(['`tidectl flow\nlist --sort lag`']);
+    expect(textsOf(source, 'Bold')).toEqual(['*worst\nflows*']);
+    expect(textsOf(source, 'Italic')).toEqual(['_the\nrest_']);
+  });
+
+  test('a list item\'s span continues on the item\'s next line', () => {
+    expect(textsOf('* a *b\nc* d\n', 'Bold')).toEqual(['*b\nc*']);
+  });
+
+  test.each([
+    ['a blank line', 'a *b\n\nc* d\n'],
+    ['a delimited block', 'a *b\n****\nc*\n****\n'],
+    ['the next list item', '* a *b\n* c* d\n'],
+    ['a block attribute line', 'a *b\n[source]\nc* d\n'],
+  ])('no span reaches past %s', (_label, source) => {
+    expect(hasToken(source, 'Bold')).toBe(false);
+  });
+
+  test('a block title is one line: its span ends with it', () => {
+    expect(hasToken('.A *title\nnext* line\n', 'Bold')).toBe(false);
+  });
+
+  test('a long line of unclosed marks scans in linear time', () => {
+    const source = `${'*x '.repeat(20_000)}\n`;
+    const started = performance.now();
+    tokenize(source);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe('inline — a cross-reference needs its closing >> in the same paragraph', () => {
+  test('a stray << leaves the following blocks alone', () => {
+    const source = 'Shift with 1<<4 for sixteen.\n\n== Next\n\nA paragraph.\n\nSee <<next>>.\n';
+    expect(textsOf(source, 'CrossReference')).toEqual(['<<next>>']);
+    expect(hasToken(source, 'Heading1')).toBe(true);
+  });
+
+  test('a label wrapped onto the paragraph\'s next line still closes', () => {
+    expect(textsOf('See <<a,the label\nmore>> here.\n', 'CrossReference')).toEqual(['<<a,the label\nmore>>']);
+  });
+
+  test('<< with no >> before the blank line is plain text', () => {
+    expect(hasToken('a <<b c\n\nd>> e\n', 'CrossReference')).toBe(false);
   });
 });
