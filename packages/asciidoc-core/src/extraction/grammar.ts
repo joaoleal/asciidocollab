@@ -57,16 +57,6 @@ export const HEADING_RE = /^(={1,6})\s+(\S.*)$/gm;
 // An explicit block id (`[#id]` or `[[id]]`) on its own line. When it sits
 // immediately above a heading it overrides the auto-generated section id.
 export const SECTION_ID_ATTR_RE = /^[ \t]*\[(?:#([A-Za-z][\w:.-]*)|\[([A-Za-z][\w:.-]*)(?:,[^[\]\n]*)?\])\][ \t]*$/;
-// Inline spans Asciidoctor passes through without attribute (or any other) substitution, so a brace
-// group or `<<…>>` inside them is literal text: an inline formula (`stem:[…]`, `latexmath:[…]`,
-// `asciimath:[…]`), the passthrough macro without a substitution list (`pass:[…]`), and the plus
-// passthroughs `+++…+++`, `++…++` and constrained `+…+` (which covers the literal monospace idiom
-// `` `+{date}+` ``). Longest form first, so `+++x+++` is not read as `+` spans. Single-line, like the
-// editor grammar's tokens for the same constructs. No body may contain its own opening character, so a
-// scan from one opener stops at the next and matching stays linear; a passthrough or formula that
-// itself contains `+` or `[` is not recognised, which errs towards reporting a reference. A
-// constrained `+…+` whose closing `+` follows whitespace is not a passthrough; the caller drops it.
-export const LITERAL_INLINE_RE = /(?:stem|latexmath|asciimath|pass):\[[^[\]\n]*\]|\+\+\+[^+\n]*\+\+\+|\+\+[^+\n]*\+\+|(?<![\w;:+])\+[^\s+][^+\n]*\+(?![\w+])/g;
 // A `==`-line is only a section title at a block boundary. Plain prose opens a paragraph that
 // absorbs every following non-blank line until a blank line, so `prose\n== Foo` is paragraph text,
 // not a heading. A blank line, a closing delimited block, or a single-line block construct keeps the

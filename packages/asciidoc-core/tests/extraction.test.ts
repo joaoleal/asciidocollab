@@ -1247,6 +1247,34 @@ describe('extractReferences over verbatim and empty targets', () => {
     expect(targets).toEqual(['product', 'daemon']);
   });
 
+  test.each([
+    ['a formula containing brackets', String.raw`The range stem:[\bar{x} \in [0,1]] holds.` + '\n'],
+    ['a formula spanning two lines', 'The mean stem:[\\bar{x} +\n\\bar{y}] holds.\n'],
+    ['a triple-plus passthrough containing a plus', 'Write +++a+{date}+++ here.\n'],
+    ['a double-plus passthrough containing a plus', 'Write ++a+{date}++ here.\n'],
+    ['a constrained passthrough spanning two lines', 'Write +{date}\nand {time}+ here.\n'],
+  ])('a brace group in %s is not an attribute reference', (_label, content) => {
+    expect(extractReferences('f1', content).filter((reference) => reference.kind === 'attributeRef')).toEqual([]);
+  });
+
+  test('a formula ends at its first unescaped closing bracket, as in Asciidoctor', () => {
+    const targets = extractReferences('f1', String.raw`stem:[a \] b] then {after}.` + '\n').map((r) => r.target);
+    expect(targets).toEqual(['after']);
+  });
+
+  test('a passthrough does not reach across a blank line', () => {
+    const targets = extractReferences('f1', 'A +{one}\n\n{two}+ b.\n').map((r) => r.target);
+    expect(targets).toEqual(['one', 'two']);
+  });
+
+  test('scanning many unclosed openers stays fast', () => {
+    const content = 'stem:['.repeat(20_000) + '+++'.repeat(20_000) + ' +x'.repeat(20_000) + '{tail}\n';
+    const started = performance.now();
+    const targets = extractReferences('f1', content).map((r) => r.target);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(targets).toEqual(['tail']); // no opener closes, so the trailing reference stands
+  });
+
   test('a plus pair whose closing plus follows a space is not a passthrough', () => {
     const targets = extractReferences('f1', 'Sum +{a} + b.\n').map((r) => r.target);
     expect(targets).toEqual(['a']);
