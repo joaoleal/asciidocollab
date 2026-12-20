@@ -18,3 +18,5 @@ export * from './print-appearance';
 export * from './grammar';
 export * from './pdf-extensions';
 export * from './export-naming';
+export * from './agent';
+export * from './notifications';
