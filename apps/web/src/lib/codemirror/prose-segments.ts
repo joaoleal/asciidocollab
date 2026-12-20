@@ -149,6 +149,12 @@ export interface ProseSegment {
    * are none. A lint about a placeholder alone is about the stand-in, not the author's writing.
    */
   placeholders?: PlaceholderSpan[];
+  /**
+   * The indices `i` of `text` where the document holds markup between `text[i - 1]` and `text[i]`
+   * that the text does not show, ascending; absent when there is none. Collapsed spacing is not
+   * markup, so a fix may rewrite across it, but rewriting across hidden markup would delete it.
+   */
+  hidden?: number[];
 }
 
 /** One placeholder noun's position in its segment's text. */
@@ -679,15 +685,32 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
     const placeholders = placeholderSpans
       .filter((span) => span.start >= start && span.end <= lastProse + 1)
       .map((span) => ({ ...span, start: span.start - start, end: span.end - start }));
+    const segmentMap = map.slice(start, lastProse + 1);
+    const hidden = hiddenMarkupIndices(segmentMap, text);
     segments.push({
       text: chars.slice(start, lastProse + 1).join(''),
-      map: map.slice(start, lastProse + 1),
+      map: segmentMap,
       ...(fragment ? { fragment: true } : {}),
       ...(placeholders.length > 0 ? { placeholders } : {}),
+      ...(hidden.length > 0 ? { hidden } : {}),
     });
     index = index_;
   }
   return segments;
+}
+
+/** The indices of a segment's map whose gap from the previous offset skips a non-space document character. */
+function hiddenMarkupIndices(segmentMap: number[], text: string): number[] {
+  const hidden: number[] = [];
+  for (let index = 1; index < segmentMap.length; index++) {
+    for (let offset = segmentMap[index - 1] + 1; offset < segmentMap[index]; offset++) {
+      if (!isSpace(text[offset])) {
+        hidden.push(index);
+        break;
+      }
+    }
+  }
+  return hidden;
 }
 
 /** Map a lint span (offsets into a segment's `text`) to an absolute document range. */

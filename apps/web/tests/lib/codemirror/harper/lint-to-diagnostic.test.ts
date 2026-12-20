@@ -156,7 +156,7 @@ describe('a lint ending on the space inserted before a placeholder', () => {
 // `*The* the cat.` reads `The the cat.`: the bold marks are dropped, so a span over `The the` maps to a
 // document range holding the closing `*`. A fix rewriting that range would delete the mark.
 describe('a lint over markup the checker did not see', () => {
-  const segment: ProseSegment = { text: 'The the cat.', map: [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13] };
+  const segment: ProseSegment = { text: 'The the cat.', map: [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13], hidden: [3] };
 
   test('offers only fixes that insert after it', () => {
     const diagnostic = lintToDiagnostic(lint({
@@ -169,5 +169,15 @@ describe('a lint over markup the checker did not see', () => {
   test('keeps every fix for a span of plain text', () => {
     const diagnostic = lintToDiagnostic(lint({ span: { start: 4, end: 11 }, suggestions: [{ text: 'the dog', kind: 'replace' }] }), segment);
     expect(diagnostic.grammarSuggestions).toEqual([{ text: 'the dog', kind: 'replace' }]);
+  });
+});
+
+// `The  the cat.`: extraction collapses the double space, so the map skips a space, which hides nothing.
+describe('a lint over spacing the checker collapsed', () => {
+  const segment: ProseSegment = { text: 'The the cat.', map: [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12] };
+
+  test('keeps every fix', () => {
+    const diagnostic = lintToDiagnostic(lint({ span: { start: 0, end: 7 }, suggestions: [{ text: 'The', kind: 'replace' }] }), segment);
+    expect(diagnostic.grammarSuggestions).toEqual([{ text: 'The', kind: 'replace' }]);
   });
 });

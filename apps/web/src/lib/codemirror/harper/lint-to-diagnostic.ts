@@ -123,12 +123,9 @@ function onlyPlaceholders(span: EngineLint['span'], segment: ProseSegment): bool
   return true;
 }
 
-/** True when the document range `span` maps to holds a character that no character of the span maps to. */
+/** True when the document range `span` maps to holds markup that no character of the span shows. */
 function coversHiddenText(span: EngineLint['span'], segment: ProseSegment): boolean {
-  for (let index = span.start + 1; index < span.end; index++) {
-    if (segment.map[index] > segment.map[index - 1] + 1) return true;
-  }
-  return false;
+  return (segment.hidden ?? []).some((index) => index > span.start && index < span.end);
 }
 
 /**

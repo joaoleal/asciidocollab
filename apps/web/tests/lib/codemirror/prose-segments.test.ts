@@ -705,6 +705,29 @@ describe('extractProseSegments', () => {
   });
 });
 
+describe('the markup a segment hides', () => {
+  test('is marked where removed markup sits between two characters', () => {
+    const text = '*The* the cat.\n';
+    const [segment] = extractProseSegments(parse(text), text);
+    expect(segment.text).toBe('The the cat.');
+    expect(segment.hidden).toEqual([3]);
+  });
+
+  test('is marked where a skipped construct was removed', () => {
+    const text = 'Prose footnote:[zzqx]here.\n';
+    const [segment] = extractProseSegments(parse(text), text);
+    expect(segment.text).toBe('Prose here.');
+    expect(segment.hidden).toEqual([6]);
+  });
+
+  test('is not marked where only collapsed spacing was skipped', () => {
+    const text = 'We saw the  the result.\n';
+    const [segment] = extractProseSegments(parse(text), text);
+    expect(segment.text).toBe('We saw the the result.');
+    expect(segment.hidden).toBeUndefined();
+  });
+});
+
 describe('spanToDocumentRange', () => {
   test('maps a lint span in segment coords to an absolute document range', () => {
     const text = 'hello world\n';
