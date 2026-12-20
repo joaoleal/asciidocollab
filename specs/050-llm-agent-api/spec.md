@@ -380,12 +380,12 @@ risks this feature exists to answer, and every other story assumes people can te
 **Independent Test**: Connect two agents to one project for two different members; have one open an edit session with
 a claimed section and edit, the other only read; confirm every surface (project header, avatars, editor band and
 cursor, file tree marks, review badge, project card, project options list, account agents page) shows each agent,
-for whom, and its current activity within 5 seconds, and clears it within 5 seconds after its session closes or 5
+for whom, and its current activity within 5 seconds, and clears it within 5 seconds after its session closes or 10
 minutes after its last request.
 
 **Acceptance Scenarios**:
 
-1. **Given** an agent that made a request in the last 5 minutes or holds a live stream on the project, **Then** it is
+1. **Given** an agent that made a request in the last 10 minutes or holds a live stream on the project, **Then** it is
    shown as connected in the project header, with the member it acts for and its current activity (reading, editing a
    named section or file, proposing, waiting for approval).
 2. **Given** an agent editing a file a person has open, **Then** the person sees the agent among the participants with
@@ -671,7 +671,7 @@ the task, and that every comment it reads carries its author and is marked untru
   text. An agent MAY ask for the non-conflicting changes to be applied and the others reported.
 - **FR-054**: Edits made against an older version MUST be carried over the changes made since, as long as their
   anchors are untouched. A file's changes MUST be kept, in memory only, while the file is open or an agent is using it
-  (an edit session on it, or a request about it in the last 5 minutes); they are dropped after that and lost on
+  (an edit session on it, or a request about it in the last 10 minutes); they are dropped after that and lost on
   restart. An edit based on a version older than the kept changes MUST be refused with the current version, so the
   agent re-reads.
 - **FR-055**: A request carrying a request key MUST have its effect at most once for 24 hours; the same key with a
@@ -738,7 +738,7 @@ the task, and that every comment it reads carries its author and is marked untru
 **User interface**
 
 - **FR-078**: An agent MUST count as **connected** to a project while it has an active grant on it, and as **active
-  now** while it has made a request in the last 5 minutes or holds a live stream on the project.
+  now** while it has made a request in the last 10 minutes or holds a live stream on the project.
 - **FR-079**: The project header MUST show the number of agents active now and open a list of them: agent name, the
   member it acts for, current activity (reading, editing a named file or section, proposing, waiting for approval),
   and actions allowed to the viewer (FR-028c, FR-073).

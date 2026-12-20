@@ -37,4 +37,4 @@ for change markers (research D12).
 
 `{ projectId, sessionId, upsert?: { yjsStateId?, fileNodeId?, agentName, onBehalfOf, activity, claims: [{ yjsStateId, from, to }] }, remove?: true }`
 → `{ ok: true }`. Publishes or removes the synthetic awareness entry in `presence/<projectId>` and in the document room
-(research D11). Entries also expire in collab 5 minutes after the last upsert, so a lost `remove` cannot leave a ghost.
+(research D11). Entries also expire in collab 10 minutes after the last upsert, so a lost `remove` cannot leave a ghost.
