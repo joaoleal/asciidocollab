@@ -57,6 +57,8 @@ unanswered.
   agent visible to people. Added an AI agents section in project options (FR-028a–FR-028c), the connected-agent
   surfaces in the project header, editor, file tree, review panel and dashboard (FR-078–FR-083, FR-088), the account,
   consent and administration pages (FR-084–FR-086), notifications (FR-087), and User Story 9.
+- Q: Must the bundled example project change? → A: Yes. The Guided Tour (the read-only example project every user
+  gets) documents the feature in a new chapter and updates the chapters it affects (FR-089–FR-091).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -567,6 +569,22 @@ minutes after its last request.
   reachable and operable by keyboard, and agents connecting or disconnecting MUST be announced to assistive technology
   without stealing focus; all new controls MUST be built from the shared UI components and design tokens.
 
+**Documentation in the Guided Tour**
+
+- **FR-089**: The bundled Guided Tour project MUST document this feature in a new chapter, included from the tour's
+  main file after the Git chapter, covering: what an agent grant is and what it can never do; connecting an agent (the
+  browser consent and the device code, the MCP server address); the project agent policy, its disabled default and the
+  AI agents section of the project options; suggestions, proposals and one-click accept, reject and bulk actions;
+  direct edits and why they never overwrite anyone's work; pending actions; how agents appear in the editor, file tree,
+  project header and review panel; the Connected agents page (pause, revoke, revert); and the safety model (live role
+  cap, owner and instance switches, quotas, audit). It MUST note that in the read-only tour the controls are visible but
+  disabled, as the Git chapter does for git.
+- **FR-090**: Existing tour chapters MUST be updated where the feature changes what they describe: the roles section
+  (agents never exceed their user's role), the collaborating chapter's review comments section (suggestions as a review
+  item kind, usable by people too) and the tour's "what you will learn" list.
+- **FR-091**: The updated tour MUST reach existing installations through the tour's existing change detection, as any
+  edit to its content does today, and MUST render and export to PDF without warnings.
+
 **Interoperability standards** (the request explicitly asks for a standards-compliant interface)
 
 - **FR-074**: Delegation MUST follow OAuth 2.1 and the OAuth 2.0 Security Best Current Practice (RFC 9700):
@@ -631,6 +649,8 @@ minutes after its last request.
   at most two clicks from the project options page.
 - **SC-014**: In usability checks, 9 of 10 participants correctly tell which edits in a document came from an agent and
   for whom, without help.
+- **SC-015**: A new user who reads only the Guided Tour's agents chapter can connect an agent and accept its first
+  proposal without other help.
 
 ## Assumptions
 
@@ -654,7 +674,7 @@ minutes after its last request.
 - **Defaults** (limits, quotas, expiries, thresholds) are instance-configurable; the values stated are defaults.
 - **Account suspension** does not exist today; account deletion and password change/reset are the revocation triggers.
 - **Phasing within the feature**: read-only (grants, credentials, read scopes, audit, policy, kill switches) →
-  suggestions → direct edits → create/delete/git behind approvals → MCP.
+  suggestions → direct edits → create/delete/git behind approvals → MCP; each phase updates the Guided Tour chapter for what it ships.
 - **Branch base**: this branch starts from the editor-ribbon branch (PR #21) and will be rebased onto `main` when that
   merges.
 
