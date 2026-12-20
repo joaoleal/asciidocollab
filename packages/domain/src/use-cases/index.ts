@@ -251,6 +251,14 @@ export {
   type NotificationContent,
   type NotifyUsersCommand,
 } from './notifications/notify-users';
+export {
+  ListNotificationsUseCase,
+  MarkNotificationsReadUseCase,
+  type ListNotificationsInput,
+  type MarkNotificationsReadInput,
+  type MarkNotificationsReadOutcome,
+  type NotificationPage,
+} from './notifications/notification-centre';
 export * from './agent';
 export * from './sweeps';
 export * from './live';

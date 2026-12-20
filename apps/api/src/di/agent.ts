@@ -27,6 +27,8 @@ import {
   ListProjectAgentsUseCase,
   ListGrantedFilesUseCase,
   ListGrantedProjectsUseCase,
+  ListNotificationsUseCase,
+  MarkNotificationsReadUseCase,
   NotifyUsersUseCase,
   OpenAgentStreamUseCase,
   PollDeviceTokenUseCase,
@@ -206,6 +208,10 @@ export interface AgentContainer {
   readonly updateInstanceSettings: UpdateInstanceAgentSettingsUseCase;
   /** Turns review-free policy choices back to review when a project loses its git repository. */
   readonly policyGitFallback: AgentPolicyGitFallback;
+  /** Pages the signed-in person's notification centre. */
+  readonly listNotifications: ListNotificationsUseCase;
+  /** Marks the signed-in person's notices read. */
+  readonly markNotificationsRead: MarkNotificationsReadUseCase;
 }
 
 /** What the agent container is built from. */
@@ -299,7 +305,8 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   const policies = new PrismaProjectAgentPolicyRepository(prisma);
   const consentRequests = new SignedAgentConsentRequests(secret);
   const settings = new InstanceAgentSettings(input.systemSettings, config.agent.defaults);
-  const notifyUsers = new NotifyUsersUseCase(new PrismaNotificationRepository(prisma), clock);
+  const notifications = new PrismaNotificationRepository(prisma);
+  const notifyUsers = new NotifyUsersUseCase(notifications, clock);
   const endAgentGrant = new EndAgentGrant({
     grants,
     clients,
@@ -456,6 +463,8 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     getInstanceSettings: new GetInstanceAgentSettingsUseCase(instanceSettings),
     updateInstanceSettings: new UpdateInstanceAgentSettingsUseCase(instanceSettings),
     policyGitFallback: new AgentPolicyGitFallback({ policies, grants, projects: input.projects, events: input.events, notifyUsers, clock, logger }),
+    listNotifications: new ListNotificationsUseCase(notifications),
+    markNotificationsRead: new MarkNotificationsReadUseCase(notifications, clock),
     listConsentableProjects: new ListConsentableProjectsUseCase({
       consent: decideConsent,
       members,
