@@ -860,6 +860,12 @@ describe('extractProseSegments — macros across lines', () => {
   });
 });
 
+describe('extractProseSegments — data tables', () => {
+  test('a table whose format is csv is data, not one comma-joined sentence', () => {
+    expect(segmentTexts('[format=csv]\n|===\nName,Role\nAlice,Engineer\n|===\n')).toEqual([]);
+  });
+});
+
 describe('extractProseSegments — character entities', () => {
   test('an entity reads as the character it renders, so a word holding one stays whole', () => {
     expect(segmentTexts('A Caf&eacute; in Z&uuml;rich &amp; na&#239;ve &#x2014; done.\n'))

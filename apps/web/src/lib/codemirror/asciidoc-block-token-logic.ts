@@ -40,7 +40,7 @@ import {
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
 import {
   HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFences, openTable, headerState, parseCellSpec, cellStyle,
-  openVerbatimFence, pendingStyle,
+  openVerbatimFence, pendingStyle, pendingTableFormat,
 } from './asciidoc-block-context-logic';
 
 /**
@@ -675,6 +675,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
   ]);
   const macroTokens: Record<InlineMacroKind, number> = { footnote: footnoteToken, stem: inlineStemToken, macro: inlineMacroToken };
   const emphasisTokens = new Map([[STAR, boldMarkToken], [UNDERSCORE, italicMarkToken], [BACKTICK, monoMarkToken], [HASH, highlightMarkToken]]);
+  const dataTableDelims = new Map([['csv', csvTableDelim], ['tsv', csvTableDelim], ['dsv', dsvTableDelim]]);
   const verbatimClosers = [listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim];
   const cellMarks = new Map<string, number>([
     ['l', literalCellMark], ['m', monoCellMark], ['s', strongCellMark], ['e', emphasisCellMark],
@@ -924,7 +925,14 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       let equals = 0;
       while (input.peek(1 + equals) === EQUALS) equals++;
       if (equals >= 3 && endsLine(input, 1 + equals)) {
-        return acceptCompoundFence(input, stack, `|${'='.repeat(equals)}`, tableDelim, tableEndDelim, closeInnermost);
+        // A table whose format is comma-, tab- or delimiter-separated holds data rows, as `,===` does:
+        // the same fence closes it from inside its body.
+        const fence = `|${'='.repeat(equals)}`;
+        const data = openVerbatimFence(stack.context) === fence
+          ? [csvTableDelim, dsvTableDelim].find((term) => stack.canShift(term))
+          : dataTableDelims.get(pendingTableFormat(stack.context) ?? '');
+        if (data !== undefined) return acceptVerbatimFence(input, stack, data);
+        return acceptCompoundFence(input, stack, fence, tableDelim, tableEndDelim, closeInnermost);
       }
       return acceptDescTerm(input, stack);
     }

@@ -1188,6 +1188,23 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(hasNode(tree, '⚠')).toBe(false);
   });
 
+  test.each([
+    ['[format=csv]\n|===\nName,*Role*\nA,B\n|===\n', 'CsvTableBlock'],
+    ['[%header,format="csv"]\n|===\nName,Role\n|===\n', 'CsvTableBlock'],
+    ['[format=tsv]\n|===\nName\tRole\n|===\n', 'CsvTableBlock'],
+    ['[format=dsv]\n|===\nName:Role\n|===\n', 'DsvTableBlock'],
+  ])('%j holds its data in a %s, as the format names it', (source, node) => {
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, node)).toEqual([{ from: source.indexOf('|==='), to: source.length }]);
+    expect(collectNodes(tree, 'TableCell')).toEqual([]);
+    expect(hasNode(tree, '⚠')).toBe(false);
+  });
+
+  test('a table after a data-format table is read by its own separator again', () => {
+    const tree = parseDocument('[format=csv]\n|===\na,b\n|===\n\n|===\n|x |y\n|===\n');
+    expect(collectNodes(tree, 'TableCell')).toHaveLength(2);
+  });
+
   test('a lone `+` line ends a paragraph and opens the next one, as Asciidoctor reads it', () => {
     const tree = parseDocument('Para *b\n+\nmore* x\n');
     expect(collectNodes(tree, 'Paragraph')).toEqual([{ from: 0, to: 8 }, { from: 8, to: 18 }]);

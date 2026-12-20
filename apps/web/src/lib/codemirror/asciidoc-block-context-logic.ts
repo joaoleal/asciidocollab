@@ -80,6 +80,8 @@ interface PendingAttributes {
   readonly header: boolean | null;
   /** The table's cell separator, when one is named. */
   readonly separator: string | null;
+  /** The table's data format (`psv`, `csv`, `tsv`, `dsv`), when one is named. */
+  readonly format: string | null;
 }
 
 /**
@@ -142,6 +144,16 @@ function contextOf(header: number, frames: readonly Frame[], pending: PendingAtt
  */
 export function pendingStyle(context: BlockContext): string | null {
   return context.pending?.style ?? null;
+}
+
+/**
+ * The data format the attribute lines above the next table give it.
+ *
+ * @param context - The parse context.
+ * @returns The format (`csv`, `tsv`, `dsv`, `psv`), lower-cased, or `null` when none is pending.
+ */
+export function pendingTableFormat(context: BlockContext): string | null {
+  return context.pending?.format ?? null;
 }
 
 /**
@@ -317,12 +329,14 @@ function readBlockAttributes(line: string, pending: PendingAttributes | null): P
   const options = new Set((optionsMatch?.[1] ?? optionsMatch?.[2] ?? optionsMatch?.[3] ?? '').split(',').map((option) => option.trim()));
   const noHeader = line.includes('%noheader') || options.has('noheader');
   const header = /%header(?![\w-])/.test(line) || options.has('header');
-  if (style === null && cols === null && separator === null && !noHeader && !header) return pending;
+  const format = /(?:^|[\s,[])format\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,\]"']*))/u.exec(line);
+  if (style === null && cols === null && separator === null && format === null && !noHeader && !header) return pending;
   return {
     style: style ?? pending?.style ?? null,
     cols: cols === null ? (pending?.cols ?? null) : (cols[1] ?? cols[2] ?? cols[3] ?? '').trim(),
     header: noHeader ? false : (header ? true : (pending?.header ?? null)),
     separator: separator === null ? (pending?.separator ?? null) : (separator[1] ?? separator[2] ?? separator[3]),
+    format: format === null ? (pending?.format ?? null) : (format[1] ?? format[2] ?? format[3]).trim().toLowerCase(),
   };
 }
 
@@ -491,7 +505,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
   function pendingAfter(state: BlockContext, term: number, input: InputStream | null): PendingAttributes | null {
     if (input === null) return term === blockAttrToken || term === stemAttrToken || keepsPending.has(term) ? state.pending : null;
     if (term === blockAttrToken || term === blockColsToken) return readBlockAttributes(readLine(input).text, state.pending);
-    if (term === stemAttrToken) return { style: 'stem', cols: null, header: null, separator: null };
+    if (term === stemAttrToken) return { style: 'stem', cols: null, header: null, separator: null, format: null };
     if (keepsPending.has(term)) return state.pending;
     // A token inside a line (a block title's inline markup) leaves them; a line starting anything
     // else, or an empty line's newline, is the block they describe or a blank line between.
