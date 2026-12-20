@@ -566,7 +566,9 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
             <SymbolActions onGoToSymbol={onGoToSymbol} onRefactor={onRefactor && refactorAtCursor} />
             {!canEdit && (
               <IconButton
-                size="toolbar" label="Editor settings" icon={<Settings />} aria-expanded={settingsOpen} aria-controls={regionId}
+                size="toolbar" label="Editor settings" icon={<Settings />} aria-expanded={settingsOpen}
+                // Points only at a region that exists: the settings row is mounted while it is open.
+                aria-controls={settingsOpen ? regionId : undefined}
                 onClick={() => setSettingsOpen((open) => !open)}
               />
             )}

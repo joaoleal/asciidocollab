@@ -336,6 +336,8 @@ End-of-feature code review (`/code-review`, after the full gate passed):
 - Seventh pass: no findings. The full gate (`RUN_WASM=1 RUN_DOCKER=1 pnpm gate`, all ten jobs, e2e 331/331) passed on
   the commit before the sixth pass's two small fixes; after them the web suite (9421), lint, typecheck and the ribbon
   e2e spec passed.
+- Gate 2 follow-up, asked by the user: the viewer's settings gear sets `aria-controls` only while its region is open
+  (mounted), so it never points at a missing element. Test added.
 
 Polish results:
 

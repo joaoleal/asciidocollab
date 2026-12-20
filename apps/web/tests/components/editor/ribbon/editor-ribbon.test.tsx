@@ -358,6 +358,7 @@ describe('EditorRibbon for read-only users', () => {
     const gear = screen.getByRole('button', { name: 'Editor settings' });
     expect(gear).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByRole('region', { name: 'Editor settings' })).not.toBeInTheDocument();
+    expect(gear).not.toHaveAttribute('aria-controls');
     fireEvent.click(gear);
     expect(gear).toHaveAttribute('aria-expanded', 'true');
     const region = screen.getByRole('region', { name: 'Editor settings' });
@@ -367,6 +368,7 @@ describe('EditorRibbon for read-only users', () => {
     expect(within(region).queryByRole('radiogroup', { name: 'Toolbar rows' })).not.toBeInTheDocument();
     fireEvent.click(gear);
     expect(screen.queryByRole('region', { name: 'Editor settings' })).not.toBeInTheDocument();
+    expect(gear).not.toHaveAttribute('aria-controls');
   });
 });
 
