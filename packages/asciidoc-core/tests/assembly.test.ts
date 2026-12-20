@@ -363,12 +363,21 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
 
   // An untitled document's header is its leading run of attribute entries, blank lines included. A
   // placeholder block in it would end the header, so the header-only entries after it would not apply.
-  it('keeps an include out of the placeholders when attribute entries follow it in an untitled header', () => {
+  it('holds a placeholder above the title back until the header material below it has passed', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': ':toc:\n\ninclude::notes.adoc[]\n\n:doctype: book\n\nText',
       'notes.adoc': 'Some prose.',
     }), hide);
-    expect(result.content).not.toContain('[placeholder notes.adoc]');
+    expect(result.content).toBe(':toc:\n\n\n:doctype: book\n\n[placeholder notes.adoc]\nText');
+    expect(result.sourceMap!.lineToSource).toHaveLength(result.content.split('\n').length);
+  });
+
+  it('holds placeholders back past a later hidden include that defines header attributes', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::missing.adoc[]\ninclude::attrs.adoc[]\n\nBody',
+      'attrs.adoc': ':toc:',
+    }), hide);
+    expect(result.content).toBe(':toc:\n\n[placeholder missing.adoc]\n[placeholder attrs.adoc]\nBody');
   });
 
   it('puts the attribute entries of a hidden include before its placeholder, so they stay in the header', () => {
@@ -376,7 +385,7 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
       'main.adoc': 'include::attrs.adoc[]\n\nText',
       'attrs.adoc': ':doctype: book',
     }), hide);
-    expect(result.content).toBe(':doctype: book\n[placeholder attrs.adoc]\n\nText');
+    expect(result.content).toBe(':doctype: book\n\n[placeholder attrs.adoc]\nText');
   });
 
   it('places a placeholder after a title that a block style turns into a section', () => {
@@ -410,13 +419,13 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.content).toBe('Some prose.\n[placeholder vars.adoc]\n:product: Foo');
   });
 
-  it('decides each placeholder above the title against the attributes in scope at it', () => {
+  it('keeps placeholders when the title below them sits in a region the hidden includes turn off', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'include::a.adoc[]\ninclude::b.adoc[]\nifdef::draft[]\n= Title\nendif::[]\nBody',
       'a.adoc': ':draft:',
       'b.adoc': ':draft!:',
     }), hide);
-    expect(result.content).not.toContain('[placeholder a.adoc]');
+    expect(result.content).toContain('[placeholder a.adoc]');
     expect(result.content).toContain('[placeholder b.adoc]');
   });
 
