@@ -475,7 +475,8 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
       ...(setBlameEnabled === undefined ? [] : [toggle('blame', 'Blame', <UserRoundSearch />, blameEnabled, setBlameEnabled, 3, 96)]),
     ];
     const rowsValue = toolbarRows === 1 ? '1' : '2';
-    const rowsItem: RowItem[] = setToolbarRows === undefined ? [] : [{
+    // A viewer's row is always one line, so the row choice would change nothing they see.
+    const rowsItem: RowItem[] = setToolbarRows === undefined || !canEdit ? [] : [{
       id: 'toolbar-rows', keepRank: 95,
       render: () => (
         <SegmentedControl

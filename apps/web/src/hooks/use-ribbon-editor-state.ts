@@ -2,6 +2,7 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 import { EditorView } from '@codemirror/view';
 import { StateEffect, type EditorState } from '@codemirror/state';
+import { syntaxTree } from '@codemirror/language';
 import { tableContextField, type TableContext } from '@/lib/codemirror/asciidoc-table-context';
 import { headingLevelAt } from '@/lib/codemirror/asciidoc-heading-toggle';
 import { activeInlineFormats, type InlineFormat } from '@/lib/codemirror/asciidoc-inline-format';
@@ -67,7 +68,8 @@ function subscribeTo(view: EditorView, onChange: () => void): () => void {
     view.dispatch({
       effects: StateEffect.appendConfig.of(
         EditorView.updateListener.of((update) => {
-          if (!update.selectionSet && !update.docChanged) return;
+          // The tree counts too: a parse that finishes after its time budget changes what the cursor is in.
+          if (!update.selectionSet && !update.docChanged && syntaxTree(update.startState) === syntaxTree(update.state)) return;
           for (const subscriber of created) subscriber();
         }),
       ),

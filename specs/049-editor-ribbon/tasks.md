@@ -320,6 +320,9 @@ End-of-feature code review (`/code-review`, after the full gate passed):
   one look across the app the same `Stepper` now draws the font size on the Settings page (was a drop-down of six
   sizes) and in the gear panel, and the zoom of the HTML and PDF previews (a joined `Select` between the steps). The
   ribbon's Theme and row choice moved to the row's 32 px height. Checked in a real browser, light and dark. Tests added.
+- Third pass, fixed with tests: a viewer's settings row no longer offers the row choice (their row is always one line,
+  and choosing would have saved a layout for projects they edit); the ribbon's heading level, pressed styles and table
+  context also follow a syntax tree that finishes parsing after its time budget, not only cursor and text changes.
 
 Polish results:
 

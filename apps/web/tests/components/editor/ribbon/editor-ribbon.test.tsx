@@ -351,6 +351,8 @@ describe('EditorRibbon for read-only users', () => {
     const region = screen.getByRole('region', { name: 'Editor settings' });
     expect(gear).toHaveAttribute('aria-controls', region.id);
     expect(within(region).getByRole('button', { name: 'Soft Wrap' })).toBeInTheDocument();
+    // Their row is always one line, so the row choice is not offered.
+    expect(within(region).queryByRole('radiogroup', { name: 'Toolbar rows' })).not.toBeInTheDocument();
     fireEvent.click(gear);
     expect(screen.queryByRole('region', { name: 'Editor settings' })).not.toBeInTheDocument();
   });

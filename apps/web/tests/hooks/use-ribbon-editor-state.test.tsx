@@ -71,6 +71,18 @@ describe('useRibbonEditorState', () => {
     expect(result.current.headingLevel).toBe(3);
   });
 
+  test('follows a syntax tree that arrives without a selection or document change', () => {
+    const view = new EditorView({
+      state: EditorState.create({ doc: '== Title', selection: EditorSelection.cursor(4), extensions: [tableContextField] }),
+      parent: document.body,
+    });
+    views.push(view);
+    const { result } = renderHook(() => useRibbonEditorState(view));
+    expect(result.current.headingLevel).toBe(0);
+    act(() => view.dispatch({ effects: StateEffect.appendConfig.of(asciidocTestLanguage) }));
+    expect(result.current.headingLevel).toBe(2);
+  });
+
   test('serves every reader of the same view, however many mount', () => {
     const view = editor(TABLE, 0);
     const first = renderHook(() => useRibbonEditorState(view));
