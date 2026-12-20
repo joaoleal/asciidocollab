@@ -270,37 +270,58 @@ class HeaderWalk {
    *
    * @param lines - Every line of the root file.
    * @param index - The include's line.
+   * @param attributes - The attributes in scope, which decide the conditional regions below the include.
    * @returns `true` when the placeholder may be emitted.
    */
-  allowsPlaceholder(lines: readonly string[], index: number): boolean {
+  allowsPlaceholder(lines: readonly string[], index: number, attributes: ReadonlyMap<string, string>): boolean {
     if (this.phase === 'body') return true;
     if (this.phase !== 'pre' || this.commentFence !== null || this.entryRun) return false;
-    if (this.headerFollows(lines, index)) return false;
+    if (this.headerFollows(lines, index, attributes)) return false;
     this.phase = 'body';
     return true;
   }
+
+  /** Where the last look-ahead stopped and what it found; one look-ahead serves every include before it. */
+  private scanEnd = -1;
+  private scanResult = false;
 
   /**
    * True when, past the skippable lines and comment blocks below `index`, the header goes on: an
    * attribute entry comes up, or a document title that no block style turns into a section.
    */
-  private headerFollows(lines: readonly string[], index: number): boolean {
+  private headerFollows(lines: readonly string[], index: number, attributes: ReadonlyMap<string, string>): boolean {
+    if (index < this.scanEnd) return this.scanResult;
     let styled = this.styled;
+    // Asciidoctor never sees the lines of an inactive region, so neither does this look-ahead.
+    const regions = new ConditionalRegionStack();
     let next = index + 1;
+    let result = false;
     while (next < lines.length) {
       const line = lines[next];
+      if (regions.applyLine(line, attributes) !== null || !regions.isActive()) {
+        next += 1;
+        continue;
+      }
       if (COMMENT_FENCE_RE.test(line)) {
         const close = lines.indexOf(line, next + 1);
         next = close === -1 ? lines.length : close + 1;
         continue;
       }
-      if (ATTR_ENTRY_RE.test(line)) return true;
-      if (DOCUMENT_TITLE_RE.test(line)) return !styled;
-      if (!isSkippableAboveTitle(line)) return false;
+      if (ATTR_ENTRY_RE.test(line)) {
+        result = true;
+        break;
+      }
+      if (DOCUMENT_TITLE_RE.test(line)) {
+        result = !styled;
+        break;
+      }
+      if (!isSkippableAboveTitle(line)) break;
       styled ||= namesBlockStyle(line);
       next += 1;
     }
-    return false;
+    this.scanEnd = next;
+    this.scanResult = result;
+    return result;
   }
 }
 
@@ -487,7 +508,7 @@ export function assembleIncludes(
     // The hide-mode placeholder for one include, attributed to its directive line; nothing where it
     // would break the document header.
     const placeholder = (target: string, directiveLine: number): string[] => {
-      if (header !== null && !header.allowsPlaceholder(lines, directiveLine - 1)) return [];
+      if (header !== null && !header.allowsPlaceholder(lines, directiveLine - 1, attributes)) return [];
       const block = buildPlaceholder(target);
       if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
       return [block];

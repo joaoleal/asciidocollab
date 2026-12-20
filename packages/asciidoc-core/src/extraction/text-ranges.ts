@@ -123,7 +123,7 @@ function isSpaceOrEdge(char: string | undefined): boolean {
 export function literalInlineRanges(content: string, excluded: readonly TextSpan[]): TextSpan[] {
   const ranges: TextSpan[] = [];
   const blanks = [...content.matchAll(BLANK_LINE_RE)].map((blank) => ({ from: blank.index, to: blank.index + blank[0].length }));
-  const barriers = [...excluded, ...blanks, ...blockBoundaries(content)].toSorted((left, right) => left.from - right.from);
+  const barriers = [...excluded, ...blanks, ...blockBoundaries(content, excluded)].toSorted((left, right) => left.from - right.from);
   let blockStart = 0;
   for (const barrier of barriers) {
     if (barrier.from > blockStart) scanBlock(content, blockStart, barrier.from, ranges);
@@ -135,15 +135,24 @@ export function literalInlineRanges(content: string, excluded: readonly TextSpan
 
 /**
  * Zero-width boundaries between blocks that no blank line separates: before a list item, around a
- * heading, block title, block attribute or delimiter line, and before each table cell.
+ * heading, block title, block attribute or delimiter line, and before each table cell. Lines inside
+ * `excluded` (a listing showing `|===`, say) are code, not structure, and are passed over.
  */
-function blockBoundaries(content: string): TextSpan[] {
+function blockBoundaries(content: string, excluded: readonly TextSpan[]): TextSpan[] {
   const boundaries: TextSpan[] = [];
+  const skipped = excluded.toSorted((left, right) => left.from - right.from);
+  let skip = 0;
   let inTable = false;
   let lineStart = 0;
   while (lineStart <= content.length) {
     const newline = content.indexOf('\n', lineStart);
     const lineEnd = newline === -1 ? content.length : newline;
+    while (skip < skipped.length && skipped[skip].to <= lineStart) skip++;
+    if (skip < skipped.length && skipped[skip].from <= lineStart) {
+      if (newline === -1) break;
+      lineStart = newline + 1;
+      continue;
+    }
     const line = content.slice(lineStart, lineEnd);
     const block = BLOCK_LINE_RE.exec(line);
     if (block !== null) {

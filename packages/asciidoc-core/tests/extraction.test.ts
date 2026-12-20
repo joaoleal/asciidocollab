@@ -1284,6 +1284,11 @@ describe('extractReferences over verbatim and empty targets', () => {
     expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef').map((r) => r.target)).toEqual(['date']);
   });
 
+  test('a table fence shown inside a listing does not split later passthroughs at each pipe', () => {
+    const content = '----\n|===\n----\n\nType `+{a|b}+` or stem:[x|{t}] here.\n';
+    expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef')).toEqual([]);
+  });
+
   test('a plus inside a listing does not pair with a plus after it', () => {
     const references = extractReferences('f1', '----\ni++;\n----\nSee <<setup>> in C++.\n');
     expect(references.filter((r) => r.kind === 'xref').map((r) => r.target)).toEqual(['setup']);
@@ -1368,5 +1373,16 @@ describe('resolveReference for an unknown attribute', () => {
 describe('parseIncludeLines with a non-numeric single token', () => {
   test('a token that is not a number and not a range is skipped', () => {
     expect(parseIncludeLines('lines=abc;6')).toEqual([[6, 6]]);
+  });
+});
+
+describe('anchor ids beyond ASCII letters', () => {
+  test.each([
+    ['a block anchor', '[[Übersicht]]\n== Übersicht\n', 'Übersicht'],
+    ['an inline anchor', 'See [[_intro]]here.\n', '_intro'],
+    ['an id attribute', '[#Überblick]\n== Überblick\n', 'Überblick'],
+    ['an anchor macro', 'anchor:größe[] Größe.\n', 'größe'],
+  ])('%s may start with any letter or an underscore, as in Asciidoctor', (_label, content, id) => {
+    expect(extractSymbols('f1', content).filter((s) => s.kind === 'anchor').map((s) => s.name)).toEqual([id]);
   });
 });

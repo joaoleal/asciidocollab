@@ -16,7 +16,7 @@ export const ATTR_REF_RE = /\{([A-Za-z0-9][\w-]*)\}/g;
 // An anchor: a bibliography entry `[[[id]]]` / `[[[id,label]]]`, `[[id]]` / `[[id,reftext]]`, `[#id]`, or
 // `anchor:id[]`. The bibliography form comes first so its id is matched from its own opening bracket.
 // The label / reftext excludes `[` as well as `]`, so a scan from one opener never runs past the next.
-export const ANCHOR_RE = /\[\[\[([A-Za-z][\w:.-]*)(?:,[^[\]\n]*)?\]\]\]|\[\[([A-Za-z][\w:.-]*)(?:,[^[\]\n]*)?\]\]|\[#([A-Za-z][\w:.-]*)\]|anchor:([A-Za-z](?:(?!anchor:)[\w:.-])*)\[/g;
+export const ANCHOR_RE = /\[\[\[([\p{L}_:][\p{L}\p{N}_:.-]*)(?:,[^[\]\n]*)?\]\]\]|\[\[([\p{L}_:][\p{L}\p{N}_:.-]*)(?:,[^[\]\n]*)?\]\]|\[#([\p{L}_:][\p{L}\p{N}_:.-]*)\]|anchor:([\p{L}_:](?:(?!anchor:)[\p{L}\p{N}_:.-])*)\[/gu;
 
 /**
  * The id an `ANCHOR_RE` match declares, whichever of its four forms matched.
@@ -56,7 +56,7 @@ export const SELECTOR_SEPARATOR_RE = /[;,]/;
 export const HEADING_RE = /^(={1,6})\s+(\S.*)$/gm;
 // An explicit block id (`[#id]` or `[[id]]`) on its own line. When it sits
 // immediately above a heading it overrides the auto-generated section id.
-export const SECTION_ID_ATTR_RE = /^[ \t]*\[(?:#([A-Za-z][\w:.-]*)|\[([A-Za-z][\w:.-]*)(?:,[^[\]\n]*)?\])\][ \t]*$/;
+export const SECTION_ID_ATTR_RE = /^[ \t]*\[(?:#([\p{L}_:][\p{L}\p{N}_:.-]*)|\[([\p{L}_:][\p{L}\p{N}_:.-]*)(?:,[^[\]\n]*)?\])\][ \t]*$/u;
 // A `==`-line is only a section title at a block boundary. Plain prose opens a paragraph that
 // absorbs every following non-blank line until a blank line, so `prose\n== Foo` is paragraph text,
 // not a heading. A blank line, a closing delimited block, or a single-line block construct keeps the

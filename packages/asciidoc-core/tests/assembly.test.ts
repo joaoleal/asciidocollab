@@ -395,6 +395,13 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.content).toContain('[placeholder part.adoc]');
   });
 
+  it('ignores entries in an inactive region when deciding whether the header goes on', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::missing.adoc[]\nifdef::never[]\n:x: 1\nendif::[]\nBody text',
+    }), hide);
+    expect(result.content).toContain('[placeholder missing.adoc]');
+  });
+
   it('places a placeholder for an include that opens a document without a header', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'Some prose.\ninclude::ch1.adoc[]',
