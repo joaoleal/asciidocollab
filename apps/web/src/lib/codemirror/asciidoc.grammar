@@ -27,7 +27,7 @@
   csvTableDelim, dsvTableDelim,
   stemAttrToken, admonAttrToken,
   diagramDeclToken,
-  conditionalToken, blockAttrToken,
+  conditionalToken, blockAttrToken, blockAnchorToken,
   checkDoneMarker, checkTodoMarker, unorderedMarker, orderedMarker,
   inlineMacroToken, footnoteToken,
   blockTitleToken,
@@ -68,6 +68,7 @@ block {
   TableCols |
   DiagramBlockDeclaration |
   BlockAttributeLine |
+  BlockAnchor |
   ThematicBreak |
   PageBreak |
   BlockTitle |
@@ -118,6 +119,9 @@ TableCols          { blockColsToken }
 // delimiter) so it highlights distinctly from a generic `[source,ruby]` block-attribute line.
 DiagramBlockDeclaration { diagramDeclToken }
 BlockAttributeLine { blockAttrToken }
+// A block anchor `[[id]]` / `[[id, reftext]]` alone on a line: block metadata naming the block below.
+// Its own node (not a `BlockAttributeLine`) so it keeps the anchor colour an inline `[[id]]` has.
+BlockAnchor        { blockAnchorToken }
 ThematicBreak     { thematicBreakToken }
 PageBreak         { pageBreakToken }
 

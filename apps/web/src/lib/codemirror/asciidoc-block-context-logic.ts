@@ -43,7 +43,7 @@ export const BODY = 3;
  */
 export function createBlockContextLogic(T: Record<string, number>): ContextTracker<number> {
   const {
-    docTitleToken, attrEntryToken, commentLineToken, blankLineToken, blockAttrToken,
+    docTitleToken, attrEntryToken, commentLineToken, blankLineToken, blockAttrToken, blockAnchorToken,
     authorLineToken, revisionLineToken,
   } = T;
 
@@ -61,7 +61,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
           // arrive as `blankLineToken`: the tokenizer claims a truly empty line for it while the
           // context is HEADER_START precisely because the grammar's `nl` has no exported term id here.
           //
-          // A block-attribute line (`[#custom-id]`, `[.lead]`) is likewise not content: Asciidoctor
+          // A block-attribute line (`[#custom-id]`, `[.lead]`, or the anchor `[[custom-id]]`) is likewise not content: Asciidoctor
           // runs `parse_block_metadata_lines` BEFORE it looks for the doctitle and carries the
           // attributes onto the document, so a byline still follows the title under one. A block TITLE
           // is deliberately NOT in this set — `.Caption` above a doctitle makes Asciidoctor abandon
@@ -70,7 +70,8 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
           //
           // Anything else is body: a document whose first block is a paragraph or a section heading
           // has no header.
-          const isPreTitleMetadata = isHeaderMetadata || term === blankLineToken || term === blockAttrToken;
+          const isPreTitleMetadata = isHeaderMetadata || term === blankLineToken || term === blockAttrToken ||
+            term === blockAnchorToken;
           return isPreTitleMetadata ? HEADER_START : BODY;
         }
         case HEADER_AFTER_TITLE: {

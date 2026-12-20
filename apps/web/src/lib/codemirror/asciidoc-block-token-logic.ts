@@ -6,6 +6,7 @@ import {
   APOSTROPHE, LANGLE, BANG,
   isBreakLine,
   isBlockAttributeLine,
+  isBlockAnchorLine,
   startsListMarker,
   startsDelimitedBlock,
   isLineStart,
@@ -140,7 +141,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken, admonImportantAttrToken, admonCautionAttrToken,
     admonNoteLineToken, admonTipLineToken, admonWarningLineToken, admonImportantLineToken, admonCautionLineToken,
     conditionalToken,
-    blockAttrToken: blockAttributeToken,
+    blockAttrToken: blockAttributeToken, blockAnchorToken,
     checkDoneMarker, checkTodoMarker, unorderedMarker, orderedMarker,
     inlineMacroToken, footnoteToken,
     blockTitleToken,
@@ -377,6 +378,8 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       // immediately above a delimited-block delimiter — emitted as its own token (before the generic
       // block-attribute branch) so a diagram declaration highlights distinctly from `[source,ruby]`.
       if (diagramDeclNotation(input) !== null) { consumeToEOL(input); return acceptBlockToken(input, stack, diagramDeclToken); }
+      // Block anchor `[[id]]` alone on its line — metadata for the block below, like `[#id]`.
+      if (isBlockAnchorLine(input)) { consumeToEOL(input); return acceptBlockToken(input, stack, blockAnchorToken); }
       // Generic block-attribute line `[source,ruby]`, `[.lead]`, and similar.
       if (isBlockAttributeLine(input)) { consumeToEOL(input); return acceptBlockToken(input, stack, blockAttributeToken); }
       return false;

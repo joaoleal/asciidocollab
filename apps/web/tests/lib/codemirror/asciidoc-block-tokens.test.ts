@@ -60,7 +60,7 @@ const TOKEN_NAMES = [
   'listingDelim', 'literalDelim', 'exampleDelim', 'sidebarDelim', 'quoteDelim', 'passthroughDelim',
   'openDelim', 'tableDelim', 'csvTableDelim', 'dsvTableDelim',
   'stemAttrToken', 'admonAttrToken',
-  'conditionalToken', 'blockAttrToken',
+  'conditionalToken', 'blockAttrToken', 'blockAnchorToken',
   'checkDoneMarker', 'checkTodoMarker', 'unorderedMarker', 'orderedMarker',
   'inlineMacroToken', 'footnoteToken',
   'blockTitleToken',
@@ -614,8 +614,8 @@ describe('createBlockTokenLogic block detection', () => {
     expect(runLogic('[source,ruby]\n').token).toBe('blockAttrToken');
   });
 
-  test('block anchor `[[id]]` is not a block-attribute line', () => {
-    expect(runLogic('[[anchor]]\n').token).toBeNull();
+  test('block anchor `[[id]]` is a block anchor, not a block-attribute line', () => {
+    expect(runLogic('[[anchor]]\n').token).toBe('blockAnchorToken');
   });
 
   test('unterminated `[` (no closing bracket) is not a block-attribute line', () => {

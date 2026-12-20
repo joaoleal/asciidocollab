@@ -99,6 +99,37 @@ export function isBlockAttributeLine(input: PeekInput): boolean {
 }
 
 /**
+ * Reports whether the current line is a block anchor `[[id]]` or `[[id, reftext]]` and nothing else,
+ * mirroring Asciidoctor's `BlockAnchorRx`: the id starts with a letter, `_` or `:` and continues with
+ * word chars, `-`, `:` and `.`. A bibliography anchor (`[[[ref]]]`) is excluded, and so is an anchor
+ * with text after it on the line, which is an inline anchor opening a paragraph.
+ *
+ * @param input - The look-ahead view over the input, at the line's opening `[`.
+ * @returns `true` when the whole line is a block anchor.
+ */
+export function isBlockAnchorLine(input: PeekInput): boolean {
+  if (input.peek(1) !== LBRACK) return false;
+  const first = input.peek(2);
+  const isIdStart = (code: number): boolean =>
+    (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === UNDERSCORE || code === COLON;
+  if (!isIdStart(first)) return false;
+  let offset = 3;
+  while (offset < 2000 && (isAlphaNumberOrDash(input.peek(offset)) || input.peek(offset) === COLON ||
+      input.peek(offset) === DOT)) offset++;
+  if (input.peek(offset) === COMMA) {
+    // Reference text runs to the closing `]]`; it may not itself contain a `]`.
+    offset++;
+    while (offset < 2000 && input.peek(offset) !== RBRACK && input.peek(offset) !== NEWLINE && input.peek(offset) !== -1) {
+      offset++;
+    }
+  }
+  if (input.peek(offset) !== RBRACK || input.peek(offset + 1) !== RBRACK) return false;
+  offset += 2;
+  while (input.peek(offset) === SPACE || input.peek(offset) === TAB) offset++;
+  return input.peek(offset) === NEWLINE || input.peek(offset) === -1;
+}
+
+/**
  * Reports whether a list marker begins at `offset` (used to allow leading whitespace before a
  * marker, which Asciidoctor permits). Each pattern requires a trailing space, so it never matches
  * a bare block delimiter line (`****`, `----`, `....`) — those have no space and are column-0 only.

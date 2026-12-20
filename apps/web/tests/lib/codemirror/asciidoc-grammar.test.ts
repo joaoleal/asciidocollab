@@ -833,6 +833,54 @@ describe('AsciiDoc Lezer Grammar', () => {
     });
   });
 
+  // `[[id]]` (or `[[id, reftext]]`) alone on a line is a block anchor: block metadata, like a
+  // `[#id]` attribute line. Read as a paragraph, it absorbed the block title and the attribute line
+  // below it, so `[cols=…]` and `.Title` reached the checker as prose.
+  describe('BlockAnchor', () => {
+    test('a block anchor above a titled table leaves the title and cols line to their own nodes', () => {
+      const source = '[[settings-table]]\n.Common settings\n[cols="3,1,4",options="header"]\n|===\n|a |b\n|===\n';
+      const tree = parseDocument(source);
+      expect(collectNodes(tree, 'BlockAnchor')).toEqual([{ from: 0, to: '[[settings-table]]\n'.length }]);
+      expect(hasNode(tree, 'BlockTitle')).toBe(true);
+      expect(hasNode(tree, 'TableCols')).toBe(true);
+      expect(hasNode(tree, 'TableBlock')).toBe(true);
+      expect(hasNode(tree, 'Paragraph')).toBe(false);
+    });
+
+    test('a block anchor with reference text above a heading', () => {
+      const tree = parseDocument('[[install,Installing]]\n== Installation\n');
+      expect(hasNode(tree, 'BlockAnchor')).toBe(true);
+      expect(hasNode(tree, 'Heading1')).toBe(true);
+    });
+
+    test('an anchor followed by text on the same line is an inline anchor in a paragraph', () => {
+      const tree = parseDocument('[[here]]Some text.\n');
+      expect(hasNode(tree, 'BlockAnchor')).toBe(false);
+      expect(hasNode(tree, 'InlineAnchor')).toBe(true);
+      expect(hasNode(tree, 'Paragraph')).toBe(true);
+    });
+
+    test('a bibliography anchor alone on a line is not a block anchor', () => {
+      expect(hasNode(parseDocument('[[[ref1]]]\n'), 'BlockAnchor')).toBe(false);
+    });
+
+    test('an id that starts with a digit is not a block anchor', () => {
+      expect(hasNode(parseDocument('[[1abc]]\n'), 'BlockAnchor')).toBe(false);
+    });
+
+    test('a block-anchor-shaped line inside a paragraph stays paragraph text', () => {
+      const tree = parseDocument('Some text.\n[[not-an-anchor]]\n');
+      expect(hasNode(tree, 'BlockAnchor')).toBe(false);
+      expect(collectNodes(tree, 'ParagraphContinuation')).toHaveLength(1);
+    });
+
+    test('a block anchor inside a listing block is verbatim', () => {
+      const tree = parseDocument('----\n[[id]]\n----\n');
+      expect(hasNode(tree, 'BlockAnchor')).toBe(false);
+      expect(hasNode(tree, 'ListingBlock')).toBe(true);
+    });
+  });
+
   // ── Admonitions ──────────────────────────────────────────────────────────────
 
   describe('AdmonitionParagraph', () => {

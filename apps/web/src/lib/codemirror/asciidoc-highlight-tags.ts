@@ -171,6 +171,7 @@ export const asciidocHighlightTags = styleTags({
   PageBreak:          t.special(t.contentSeparator),
   Passthrough:        t.special(t.string),
   InlineAnchor:       t.labelName,
+  BlockAnchor:        t.labelName,
   BiblioAnchor:       t.special(t.labelName),
   Replacement:        t.character,
   Entity:             t.special(t.character),
