@@ -295,6 +295,34 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.content).toContain('[placeholder ch1.adoc]');
   });
 
+  it('skips a comment block above the title, as Asciidoctor does', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '////\nCopyright 2026\n////\n= Guide\nAna Rita\ninclude::attrs.adoc[]\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': ':product: Tidewater',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('skips a comment block inside the header without counting its lines as the byline', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\n////\nnote one\nnote two\n////\nAna Rita\ninclude::attrs.adoc[]\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': ':product: Tidewater',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('reads a triple-slash line under the title as the author line, not a comment', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\n///x\nv1.0\nBody.\ninclude::ch1.adoc[]',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
   it('places a placeholder for an include that opens a document without a header', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'Some prose.\ninclude::ch1.adoc[]',

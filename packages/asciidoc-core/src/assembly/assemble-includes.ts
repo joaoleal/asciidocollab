@@ -170,9 +170,15 @@ const DOCUMENT_TITLE_RE = /^[=#][ \t]+\S/;
 // the title.
 const BLOCK_ATTRIBUTE_LINE_RE = /^\[[^\n]*\][ \t]*$/;
 
+// A comment line: `//` not followed by a third `/` (`///x` is text, as in Asciidoctor).
+const COMMENT_LINE_RE = /^\/\/(?!\/)/;
+
+// The fence of a comment block: four or more slashes and nothing else. The block ends at the same line.
+const COMMENT_FENCE_RE = /^\/{4,}$/;
+
 /** True for a root line Asciidoctor consumes without ending the header: a comment or an attribute entry. */
 function isHeaderMetadataLine(line: string): boolean {
-  return line.startsWith('//') || ATTR_ENTRY_RE.test(line);
+  return COMMENT_LINE_RE.test(line) || ATTR_ENTRY_RE.test(line);
 }
 
 /** True for a line the preprocessor resolves before the header parser sees it: an include or a conditional. */
@@ -180,7 +186,7 @@ function isPreprocessorLine(line: string): boolean {
   return INCLUDE_LINE_RE.test(line) || /^[ \t]*(?:if(?:def|ndef|eval)|endif)::/.test(line);
 }
 
-/** True for a line the header parser passes over while it looks for the document title. */
+/** True for a single line the header parser passes over while it looks for the document title. */
 function isSkippableAboveTitle(line: string): boolean {
   if (DOCUMENT_TITLE_RE.test(line)) return false;
   return line.trim() === '' || isHeaderMetadataLine(line) || isPreprocessorLine(line) || BLOCK_ATTRIBUTE_LINE_RE.test(line);
@@ -193,16 +199,23 @@ const HEADER_LINE_AFTER = { author: 'revision', revision: 'after', after: 'body'
 /**
  * Follows Asciidoctor's document-header parse over the root file, one line at a time.
  *
- * Above the title, blank, comment, attribute-entry and block-attribute lines are skipped. After it, attribute
- * entries and comments are consumed between an author line and a revision line (each simply the next line
- * that is not blank: Asciidoctor's revision pattern accepts almost any text), and the header ends at a blank
- * line or at the first other line after them. A hidden include contributes only attribute entries, so an
- * include or conditional line never moves the walk.
+ * Above the title, blank, comment, attribute-entry and block-attribute lines and comment blocks are
+ * skipped. After it, attribute entries, comments and comment blocks are consumed between an author line
+ * and a revision line (each simply the next line that is not blank: Asciidoctor's revision pattern
+ * accepts almost any text), and the header ends at a blank line or at the first other line after them.
+ * A hidden include contributes only attribute entries, so an include or conditional line never moves
+ * the walk.
  */
 class HeaderWalk {
   private phase: 'pre' | 'author' | 'revision' | 'after' | 'body' = 'pre';
-  /** True while the untitled document still sits in the run of entries it opened with. */
+  /**
+   * True while an untitled document still sits in the run of entries it opened with. Asciidoctor reads
+   * that run as the header, and a placeholder block inside it would end the header early, so the
+   * header-only attributes below it (`:toc:`, `:doctype:`) would no longer apply.
+   */
   private entryRun = false;
+  /** The fence of the comment block the walk is inside, or `null`. */
+  private commentFence: string | null = null;
 
   /**
    * Moves past `lines[index]` and reports whether that line belongs to the header.
@@ -214,6 +227,14 @@ class HeaderWalk {
   advance(lines: readonly string[], index: number): boolean {
     const line = lines[index];
     if (this.phase === 'body') return false;
+    if (this.commentFence !== null) {
+      if (line === this.commentFence) this.commentFence = null;
+      return true;
+    }
+    if (COMMENT_FENCE_RE.test(line)) {
+      this.commentFence = line;
+      return true;
+    }
     if (isPreprocessorLine(line)) {
       return this.phase !== 'pre' || this.entryRun || this.titleFollows(lines, index);
     }
@@ -222,7 +243,7 @@ class HeaderWalk {
       if (DOCUMENT_TITLE_RE.test(line)) this.phase = 'author';
       else if (ATTR_ENTRY_RE.test(line)) this.entryRun = true;
       else if (blank) this.entryRun = false;
-      else if (!line.startsWith('//') && !BLOCK_ATTRIBUTE_LINE_RE.test(line)) this.phase = 'body';
+      else if (!COMMENT_LINE_RE.test(line) && !BLOCK_ATTRIBUTE_LINE_RE.test(line)) this.phase = 'body';
     } else if (blank) {
       this.phase = 'body';
     } else if (!isHeaderMetadataLine(line)) {
@@ -235,11 +256,21 @@ class HeaderWalk {
   private scanEnd = -1;
   private scanFoundTitle = false;
 
-  /** True when, past the skippable lines below `index`, the next line is the document title. */
+  /** True when, past the skippable lines and comment blocks below `index`, the next line is the document title. */
   private titleFollows(lines: readonly string[], index: number): boolean {
     if (index < this.scanEnd) return this.scanFoundTitle;
     let next = index + 1;
-    while (next < lines.length && isSkippableAboveTitle(lines[next])) next += 1;
+    while (next < lines.length) {
+      const line = lines[next];
+      if (COMMENT_FENCE_RE.test(line)) {
+        const close = lines.indexOf(line, next + 1);
+        next = close === -1 ? lines.length : close + 1;
+      } else if (isSkippableAboveTitle(line)) {
+        next += 1;
+      } else {
+        break;
+      }
+    }
     this.scanEnd = next;
     this.scanFoundTitle = next < lines.length && DOCUMENT_TITLE_RE.test(lines[next]);
     return this.scanFoundTitle;
