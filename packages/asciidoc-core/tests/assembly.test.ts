@@ -440,6 +440,14 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.content).toBe(':toc:\n\n\n[placeholder missing.adoc]\n[[top]]\n// note\n.Caption\nParagraph.');
   });
 
+  it('keeps the anchor written for a second held include on that include, not on the block after both', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::a.adoc[]\n[#b]\ninclude::b.adoc[]\nText',
+    }), hide);
+    expect(result.content).toBe('[placeholder a.adoc]\n[#b]\n[placeholder b.adoc]\nText');
+    expect(result.sourceMap!.lineToSource.map((entry) => entry.sourceLine)).toEqual([1, 2, 3, 4]);
+  });
+
   it('puts the attribute entries of a hidden include before its placeholder, so they stay in the header', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'include::attrs.adoc[]\n\nText',

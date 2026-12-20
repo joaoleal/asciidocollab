@@ -467,25 +467,32 @@ export function assembleIncludes(
     // Placeholders held back above the title until it is known whether a header follows: the title
     // drops them (they would sit in the header), the first body line lets them out just before it.
     const pending: { block: string; directiveLine: number; at: number }[] = [];
-    const emitPlaceholder = (block: string, directiveLine: number): void => {
-      out.push(block);
-      if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
-    };
-    // Lets the held placeholders out above the run of anchor, block attribute and comment lines that
-    // ends the output, since those belong to the block that comes next, not to a placeholder.
+    // Lets each held placeholder out where its include stood, above the run of anchor, block attribute
+    // and comment lines that ends its stretch of output: those belong to the block that comes next (the
+    // next held include, or the first body block), not to this placeholder.
     const releasePending = (): void => {
-      // Never above where the first held include stood: the lines before it are not the next block's.
-      const floor = pending[0]?.at ?? out.length;
-      let at = out.length;
-      while (at > floor && (BLOCK_ATTRIBUTE_LINE_RE.test(out[at - 1]) || COMMENT_LINE_RE.test(out[at - 1]) || out[at - 1].trim() === '')) at--;
-      while (at < out.length && out[at].trim() === '') at++;
-      const tail = out.splice(at);
-      const tailLines = tail.reduce((count, entry) => count + entry.split('\n').length, 0);
-      const sourceTail = sources === null ? [] : sources.splice(sources.length - tailLines);
-      for (const held of pending) emitPlaceholder(held.block, held.directiveLine);
+      // Last first, so the positions of the earlier ones still hold.
+      for (let index = pending.length - 1; index >= 0; index--) {
+        const held = pending[index];
+        const end = index + 1 < pending.length ? pending[index + 1].at : out.length;
+        let at = end;
+        while (at > held.at && (BLOCK_ATTRIBUTE_LINE_RE.test(out[at - 1]) || COMMENT_LINE_RE.test(out[at - 1]) || out[at - 1].trim() === '')) at--;
+        while (at < end && out[at].trim() === '') at++;
+        // Attribute entries a later held include contributed are header material: every placeholder
+        // stays below them.
+        let entries = out.length;
+        while (entries > held.at && !ATTR_ENTRY_RE.test(out[entries - 1])) entries--;
+        if (at < entries) {
+          at = entries;
+          while (at < out.length && out[at].trim() === '') at++;
+        }
+        if (sources !== null) {
+          const lineAt = out.slice(0, at).reduce((count, entry) => count + entry.split('\n').length, 0);
+          sources.splice(lineAt, 0, ...held.block.split('\n').map(() => ({ path, sourceLine: held.directiveLine })));
+        }
+        out.splice(at, 0, held.block);
+      }
       pending.length = 0;
-      out.push(...tail);
-      if (sources !== null) sources.push(...sourceTail);
     };
 
     // The hide-mode placeholder for one include, attributed to its directive line; nothing where it
