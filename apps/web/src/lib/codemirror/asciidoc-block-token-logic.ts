@@ -15,6 +15,7 @@ import {
   descTermSeparatorLength,
   bareUrlLength,
   setextTitleLevel,
+  triplePassthroughLength,
   isFencedCodeLine,
   isMarkdownBreakLine,
   markdownTitleMarkerLength,
@@ -480,11 +481,8 @@ function roleAttributeLength(input: InputStream): number {
  */
 function passthroughLength(input: InputStream, stop: number | undefined, memo: { memo: SpanScanMemo; position: number }): number | null {
   if (input.peek(1) === PLUS && input.peek(2) === PLUS) {
-    let offset = 3;
-    while (input.peek(offset) !== -1 && input.peek(offset) !== NEWLINE) {
-      if (input.peek(offset) === PLUS && input.peek(offset + 1) === PLUS && input.peek(offset + 2) === PLUS) return offset > 3 ? offset + 3 : null;
-      offset++;
-    }
+    const length = triplePassthroughLength(input, stop, memo);
+    if (length !== null) return length;
   }
   return scanInlineMark(input, PLUS, input.peek(-1), stop, memo)?.length ?? null;
 }

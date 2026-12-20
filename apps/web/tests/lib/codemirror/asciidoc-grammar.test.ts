@@ -1156,6 +1156,17 @@ describe('AsciiDoc Lezer Grammar', () => {
 
   // A bare URL is matched as Asciidoctor matches one: after a boundary, and never ending in
   // sentence punctuation or a closing parenthesis, which stay prose.
+  test('a cross reference label may hold commas', () => {
+    const source = 'See <<sec,Installing, configuring>> now.\n';
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, 'XrefLabel')).toEqual([{ from: 10, to: 33 }]);
+    expect(hasNode(tree, '⚠')).toBe(false);
+  });
+
+  test('a +++ passthrough may close on the next line of its paragraph', () => {
+    expect(collectNodes(parseDocument('Start +++a\nb+++ end.\n'), 'Passthrough')).toEqual([{ from: 6, to: 15 }]);
+  });
+
   describe('A bare URL', () => {
     test.each([
       ['Visit https://x.org/a. Then', 'https://x.org/a'],

@@ -853,6 +853,16 @@ describe('extractProseSegments — markup inside a description-list term', () =>
   });
 });
 
+describe('extractProseSegments — labels with commas and multi-line passthroughs', () => {
+  test('a cross reference label keeps its commas', () => {
+    expect(segmentTexts('See <<sec,Installing, configuring>> now.\n')).toEqual(['See Installing, configuring now.']);
+  });
+
+  test('a +++ passthrough may run onto the next line of its paragraph', () => {
+    expect(segmentTexts('Start +++a\nb+++ end.\n')).toEqual(['Start Code end.']);
+  });
+});
+
 describe('extractProseSegments — Markdown-compatible syntax', () => {
   test('fenced code is no prose, and a # title or a > quote loses its marks', () => {
     expect(segmentTexts('```\nconst teh = 1;\n```\n\n## The setup\n\n> Quoted words\n> go on.\n')).toEqual([

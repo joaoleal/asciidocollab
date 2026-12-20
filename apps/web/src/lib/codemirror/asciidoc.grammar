@@ -374,7 +374,8 @@ CounterReference   { counterRef }
 // an xref whose interior ran on through every following block.
 CrossReference     { xrefOpen XrefTarget? (xrefSep XrefLabel)? xrefClose }
 XrefTarget         { xrefChunkChars }
-XrefLabel          { xrefChunkChars }
+// A label may hold commas: only the first one separates it from the target.
+XrefLabel          { (xrefChunkChars | xrefSep)+ }
 // The external tokenizer only fires at line start, so footnotes / inline macros that appear
 // MID-line are recognised by the `@token` alternatives below (FR-026/052). At line start the
 // external token wins (it runs first); mid-line it declines and the `@token` matches — both

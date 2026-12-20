@@ -771,6 +771,23 @@ function rememberedCloser(input: PeekInput, from: number, key: string,
 }
 
 /**
+ * The length of a `+++raw+++` passthrough at the cursor, its marks included: anything up to the next
+ * `+++`, which may sit on a later line of the same paragraph, as for the other spans.
+ *
+ * @param input - The look-ahead view (cursor on the first `+`).
+ * @param stop - A table's cell separator, when the cursor sits in a table cell.
+ * @param memo - The parse's scan memo and the cursor's absolute position.
+ * @returns The length, or `null` when no `+++` closes it or nothing is inside.
+ */
+export function triplePassthroughLength(input: PeekInput, stop: number | undefined,
+  memo?: { memo: SpanScanMemo; position: number }): number | null {
+  const closer = rememberedCloser(input, 3, '+++', memo,
+    (offset) => input.peek(offset) === PLUS && input.peek(offset + 1) === PLUS && input.peek(offset + 2) === PLUS,
+    (offset) => stop !== undefined && input.peek(offset) === stop);
+  return closer !== null && closer > 3 ? closer + 3 : null;
+}
+
+/**
  * Scan an inline emphasis span (`*bold*`/`_italic_`/`` `mono` ``) starting at the current cursor,
  * applying AsciiDoc's constrained/unconstrained boundary rules so an in-word mark (`a*b*c`,
  * `2*3*4`) never forms a span. `mark` is the delimiter char code (`*`, `_`, or backtick). The
