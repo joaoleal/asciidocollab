@@ -295,7 +295,8 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     commentBlockDelim, commentLineToken, blockMacroToken, descListToken,
     listingDelim, literalDelim, exampleDelim, sidebarDelim, quoteDelim, passthroughDelim,
     openDelim, tableDelim, csvTableDelim, dsvTableDelim, tableEndDelim,
-    cellMark, literalCellMark, monoCellMark, strongCellMark, emphasisCellMark, headerCellMark, asciidocCellMark,
+    cellMark, literalCellMark, monoCellMark, strongCellMark, emphasisCellMark, headerCellMark, headerStyleCellMark,
+    asciidocCellMark,
     literalCellText,
     exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim,
     stemAttrToken: stemAttributeToken,
@@ -325,7 +326,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
   const verbatimClosers = [listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim];
   const cellMarks = new Map<string, number>([
     ['l', literalCellMark], ['m', monoCellMark], ['s', strongCellMark], ['e', emphasisCellMark],
-    ['h', headerCellMark], ['a', asciidocCellMark],
+    ['H', headerCellMark], ['h', headerStyleCellMark], ['a', asciidocCellMark],
   ]);
 
   /**

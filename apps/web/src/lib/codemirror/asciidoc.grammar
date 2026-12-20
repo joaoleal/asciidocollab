@@ -25,7 +25,8 @@
   descListToken,
   listingDelim, literalDelim, exampleDelim, sidebarDelim, quoteDelim, passthroughDelim, openDelim, tableDelim,
   exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim,
-  cellMark, literalCellMark, monoCellMark, strongCellMark, emphasisCellMark, headerCellMark, asciidocCellMark,
+  cellMark, literalCellMark, monoCellMark, strongCellMark, emphasisCellMark, headerCellMark, headerStyleCellMark,
+  asciidocCellMark,
   literalCellText,
   csvTableDelim, dsvTableDelim,
   stemAttrToken, admonAttrToken,
@@ -235,7 +236,7 @@ bodyLine    { rawBodyLine | blankLine }
 tableBody   { blankLine* LeadingTableCell? tableCell* }
 tableCell {
   TableCell | LiteralTableCell | MonospaceTableCell | StrongTableCell | EmphasisTableCell | HeaderTableCell |
-  AsciidocTableCell
+  HeaderStyleTableCell | AsciidocTableCell
 }
 TableCell          { TableCellMark<cellMark>          cellText? }
 // Text before a table's first separator is a cell too: Asciidoctor recovers that way.
@@ -244,7 +245,9 @@ LiteralTableCell   { TableCellMark<literalCellMark>   literalCellBody }
 MonospaceTableCell { TableCellMark<monoCellMark>      cellText? }
 StrongTableCell    { TableCellMark<strongCellMark>    cellText? }
 EmphasisTableCell  { TableCellMark<emphasisCellMark>  cellText? }
+// A cell of the header row, and a body cell in a header-styled (`h`) column, which only looks like one.
 HeaderTableCell    { TableCellMark<headerCellMark>    cellText? }
+HeaderStyleTableCell { TableCellMark<headerStyleCellMark> cellText? }
 AsciidocTableCell  { TableCellMark<asciidocCellMark>  block* }
 cellText        { (inline | nl | blankLineToken)+ }
 literalCellBody { (LiteralCellText | nl | blankLineToken)* }

@@ -247,11 +247,11 @@ function placeCell(table: TableFrame, spec: CellSpec): TableFrame {
  *
  * @param table - The table before the cell.
  * @param spec - The cell's specifier.
- * @returns The style letter (`d` for the default, `h` for a header cell).
+ * @returns The style letter (`d` for the default), or `H` for a cell of the header row.
  */
 export function cellStyle(table: TableFrame, spec: CellSpec): string {
   const place = placeNextCell(table);
-  if (table.header && place.row === 0) return 'h';
+  if (table.header && place.row === 0) return 'H';
   return spec.style ?? table.styles[place.cells] ?? 'd';
 }
 
@@ -396,7 +396,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
   const opensBlock = new Map([[exampleDelim, '===='], [sidebarDelim, '****'], [quoteDelim, '____'], [openDelim, '--']]);
   const closesBlock = new Set([exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim]);
   const cellMarks = new Set(['cellMark', 'literalCellMark', 'monoCellMark', 'strongCellMark', 'emphasisCellMark',
-    'headerCellMark', 'asciidocCellMark', 'verseCellMark'].map((name) => T[name]).filter((term) => term !== undefined));
+    'headerCellMark', 'headerStyleCellMark', 'asciidocCellMark'].map((name) => T[name]).filter((term) => term !== undefined));
   // Lines that leave pending table attributes in force: Asciidoctor collects every metadata line, and
   // blank lines between them, before the block they describe.
   const keepsPending = new Set([blankLineToken, commentLineToken, blockAnchorToken, blockTitleToken]);

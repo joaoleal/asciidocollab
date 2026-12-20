@@ -36,6 +36,7 @@ export const TABLE_MONO_CELL_CLASS = 'cm-ad-table-mono-cell';
 /** The class each styled cell's text takes. */
 const CELL_CLASSES = new Map([
   ['HeaderTableCell', TABLE_HEADER_CELL_CLASS],
+  ['HeaderStyleTableCell', TABLE_HEADER_CELL_CLASS],
   ['StrongTableCell', TABLE_STRONG_CELL_CLASS],
   ['EmphasisTableCell', TABLE_EMPHASIS_CELL_CLASS],
   ['MonospaceTableCell', TABLE_MONO_CELL_CLASS],
@@ -87,6 +88,7 @@ export function computeBlockMarkerRanges(tree: Tree, text: string): BlockMarkerR
           break;
         }
         case 'HeaderTableCell':
+        case 'HeaderStyleTableCell':
         case 'StrongTableCell':
         case 'EmphasisTableCell':
         case 'MonospaceTableCell': {

@@ -23,10 +23,9 @@ export interface TableContext {
 
 /**
  * Reports whether a table's leading `[...]` block-attribute line marks the first row as a header via
- * the explicit `options="header"` long form or the `%header` / `[header,…]` shorthands. This
- * is the single source of truth for explicit-header detection, shared by the cursor-context parser
- * here and the header-cell bolding decoration (asciidoc-block-decorations.ts), so the two never
- * disagree on what counts as a header.
+ * the explicit `options="header"` long form or the `%header` / `[header,…]` shorthands. Only the text
+ * fallback of {@link parseTableContext} uses it: in the editor the parse decides, as it does for the
+ * header-cell decoration.
  */
 export function tableHasExplicitHeader(attributeLine: string): boolean {
   return /options\s*=\s*"[^"]*\bheader\b/i.test(attributeLine) || /(?:\[|,|%)\s*header\b/i.test(attributeLine);
@@ -37,15 +36,16 @@ export function tableHasExplicitHeader(attributeLine: string): boolean {
  *
  * @param text - The table block text (the `|===…|===` slice; may start with a `[...]` attribute line).
  * @param cursorOffset - Cursor offset relative to `text`.
- * @param explicitHeaderOption - True when the table's (separate) block-attribute line declares a header
- *   via `[%header]` / `options="header"`. The `TableBlock` node does not include that line, so the
- *   caller (the field) detects it on the preceding sibling and passes it here — keeping this parser in
- *   agreement with the header-cell decoration, which detects the same option from the same line.
+ * @param header - Whether the table's first row is its header row, as the parse decided it (the field
+ *   reads it off the first cell's node, the same node the header-cell decoration bolds); `undefined`
+ *   falls back to reading the text alone: an inline `[%header]` first line, or a blank line after the
+ *   first rows.
+ * @returns The cursor's row and column and the table's shape, or `null` when the table has no rows.
  */
 export function parseTableContext(
   text: string,
   cursorOffset: number,
-  explicitHeaderOption = false,
+  header?: boolean,
 ): Omit<TableContext, 'tableFrom' | 'tableTo'> | null {
   const lines = text.split('\n');
   let hasColSpec = false;
@@ -59,7 +59,7 @@ export function parseTableContext(
   // header even without a blank-line separator after it (applied post-classification below). The
   // option may be passed by the caller (production: attr line is outside the TableBlock node) or be
   // present inline in `text` (a `[...]` first line, as in direct-call tests).
-  const explicitHeader = explicitHeaderOption || (hasColSpec && tableHasExplicitHeader(lines[0] ?? ''));
+  const explicitHeader = header ?? (hasColSpec && tableHasExplicitHeader(lines[0] ?? ''));
 
   // Identify which line number the cursor is on.
   let cursorLine = -1;
@@ -107,6 +107,15 @@ export function parseTableContext(
     headerLines.length = 1;
     headerLineIndices.length = 1;
     foundHeaderSeparator = true;
+  }
+
+  // A table the parse says has no header row reads every row as a body row, blank line or not.
+  // (Every row moves to the body side and the header side stays empty.)
+  if (header === false && foundHeaderSeparator) {
+    bodyLines.unshift(...headerLines);
+    bodyLineIndices.unshift(...headerLineIndices);
+    headerLines.length = 0;
+    headerLineIndices.length = 0;
   }
 
   // For tables without a header/body separator every content row is a body row.
@@ -171,14 +180,12 @@ export const tableContextField = StateField.define<TableContext | null>({
 
       const tableText = tr.state.doc.sliceString(node.from, node.to);
       const cursorOffset = cursorPos - node.from;
-      // The `[%header]`/`options="header"` attribute line is a SEPARATE node before TableBlock, so
-      // read it off the preceding sibling and pass the header signal in — the decoration reads the
-      // same line, so both agree on whether the first row is a header.
-      const previous = node.node.prevSibling;
-      const explicitHeaderOption = previous
-        ? tableHasExplicitHeader(tr.state.doc.sliceString(previous.from, previous.to))
-        : false;
-      const context = parseTableContext(tableText, cursorOffset, explicitHeaderOption);
+      // Whether the first row is the header row is the parse's call (attribute lines above a title or
+      // blank line, `%noheader`, Asciidoctor's implicit rule), read off the first cell's node — the
+      // node the header-cell decoration bolds — so the two always agree.
+      // (An `h` column's cells are header cells too, so only the FIRST cell, after the fence, decides.)
+      const header = node.node.firstChild?.nextSibling?.name === 'HeaderTableCell';
+      const context = parseTableContext(tableText, cursorOffset, header);
 
       if (context) {
         found = { tableFrom: node.from, tableTo: node.to, ...context };

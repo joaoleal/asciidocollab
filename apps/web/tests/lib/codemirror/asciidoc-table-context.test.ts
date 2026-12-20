@@ -717,6 +717,17 @@ describe('parseTableContext: edge cases', () => {
 
 describe('tableContextField', () => {
   test.each([
+    ['a `%header` line above a block title', '[%header]\n.Prices\n|===\n|A |B\n|1 |2\n|===\n', true],
+    ['an unquoted `options=header`', '[options=header]\n|===\n|A |B\n|1 |2\n|===\n', true],
+    ['`%noheader` over a blank-separated first line', '[%noheader]\n|===\n|A |B\n\n|1 |2\n|===\n', false],
+    ['a first row spread over two lines', '[cols="1,1"]\n|===\n|A\n|B\n\n|1 |2\n|===\n', false],
+    ['a header-styled column with no header row', '[cols="h,1"]\n|===\n|A |B\n|1 |2\n|===\n', false],
+  ])('agrees with the parse on whether the first row is a header: %s', (_name, documentContent, header) => {
+    const context = fieldContextAt(documentContent, documentContent.indexOf('|A') + 1);
+    expect(context?.isInHeader).toBe(header);
+  });
+
+  test.each([
     ['an example block', '====\n', '====\n'],
     ['a sidebar', '****\n', '****\n'],
     ['a note block', '[NOTE]\n====\n', '====\n'],
