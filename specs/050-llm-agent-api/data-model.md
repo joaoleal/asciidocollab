@@ -57,7 +57,8 @@ One user's delegation to one client.
 | quotas | Json | `{ editsPerDay, openSuggestionsPerProject, suggestionsPerProposal }` |
 
 **AgentGrantProject** `(grantId, projectId, removedAt?, removedReason?)`: at least one live row per grant (FR-002).
-Removal reasons: `MEMBER_REMOVED` (permanent: re-adding the user does not restore it, FR-019), `OWNER_DISCONNECTED`,
+Removal reasons: `MEMBER_REMOVED` (written by `RemoveMemberUseCase`, which also closes the user's agent streams on the
+project; permanent: re-adding the user does not restore it, FR-019), `OWNER_DISCONNECTED`,
 `USER_NARROWED`. Rows are kept for the audit trail.
 
 Invariants (`@invariant` on the entity): never zero live projects while active; `expiresAt` within the instance
@@ -110,9 +111,11 @@ maximum; scopes non-empty; narrowing is the only change allowed without consent 
 | updatedById, updatedAt | | |
 
 Invariants: `allowDirectEdits` and `deleteMove = WITHOUT_APPROVAL` require a connected git repository at the time they
-are set; when the repository is disconnected, the disconnect use case resets them (publishing through
-`ProjectEventPublisher`) to `false` / `WITH_APPROVAL` and notifies
-members with agents (FR-028a). Clone copies the row (FR-026). A missing row reads as the default.
+are set. `AgentAuthorizer` also treats them as off whenever the project has no `GitRepository` row, so every path
+that removes the row (disconnect, a failed initialize in git-worker) is covered without a writer of its own. The
+disconnect use case additionally resets the stored values to `false` / `WITH_APPROVAL` (publishing through
+`ProjectEventPublisher`) and notifies members with agents (FR-028a). Clone copies the row before the owner
+`ProjectMember` row is written, as every clone write must (FR-026; apps/api AGENTS.md). A missing row reads as the default.
 
 ### Instance setting
 
@@ -124,7 +127,9 @@ members with agents (FR-028a). Clone copies the row (FR-026). A missing row read
 
 ### ReviewComment (existing) — new kind and columns
 
-`ReviewItemKind` gains `SUGGESTION`.
+`ReviewItemKind` gains `SUGGESTION`. `documentId` becomes nullable with `onDelete: SetNull` (it is required for
+comments and tasks, enforced by the entity), because file-creation and binary suggestions have no document and a
+suggestion must survive its file's deletion.
 
 | New column | Type | Meaning |
 |---|---|---|
@@ -132,6 +137,7 @@ members with agents (FR-028a). Clone copies the row (FR-026). A missing row read
 | suggestionText | text? | new text (≤ 256 KiB); null for `DELETE` and binaries |
 | suggestionAssetId | UUID? | staged binary (see StagedAsset) |
 | suggestionTargetPath | string? | for `CREATE_FILE` / `ADD_BINARY` |
+| targetFileNodeId | UUID? | the binary file a `REPLACE_BINARY` suggestion replaces |
 | baseAssetSha256 | string? | for `REPLACE_BINARY` |
 | outcome | enum? `OPEN`, `ACCEPTING`, `OUTDATED` | `ACCEPTING` only while collab applies an accept (research D9) |
 | rejectReason | text? | ≤ 1000 chars, reaches the agent |
@@ -153,6 +159,12 @@ OPEN ─accept→ ACCEPTING ─applied→ deleted
   ├─withdraw (agent)→ deleted
   └─30 days untouched / file deleted→ OUTDATED
 ```
+
+Target invariant: a text suggestion (`REPLACE`, `INSERT`, `DELETE`) has a `documentId`, or none once its file was
+deleted (the database sets it to null), and is then outdated by definition, with no write needed; `CREATE_FILE` and
+`ADD_BINARY` have a `suggestionTargetPath` and no document; `REPLACE_BINARY` has a `targetFileNodeId`. Comments and
+tasks always have a `documentId`. The agent learns of an orphaned suggestion from its next listing; the 30-day sweep
+deletes outdated ones with an audit record.
 
 A decided suggestion is deleted; its audit record (actor, proposal, originating grant, outcome) is all that remains
 (FR-045). Undo after an accept restores text, not the suggestion (FR-042).
@@ -254,4 +266,4 @@ Each is reached only through a domain port, so its storage can change without to
 | Agent awareness entries | `AgentPresencePublisher` / Yjs awareness, in collab | one synthetic awareness client per live edit session (research D11) |
 | Region claims | `RegionClaimStore` / in memory, in collab | per document: holder grant, range as relative positions, expiry = last request + 5 min (FR-064); a claim overlapping another grant's live claim is refused; lost on restart (research D11) |
 | Agent file activity | `AgentFileActivityStore` / in memory, in collab | last agent request per document and grant; drives retention and "active now" (10 min, FR-054, FR-078) |
-| Agent stream registry | `AgentStreamCloser` / in memory, in the API | open SSE responses indexed by grant, user, project, client (research D14) |
+| Agent stream registry | `StreamRegistry` / in memory, in the API | open SSE responses indexed by grant, user, project, client (research D14) |

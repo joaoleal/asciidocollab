@@ -51,7 +51,7 @@ field_summaries:
 ## Executive summary
 
 The plan carries every constraint from the specification-stage review (`security-constraints.md`): per-endpoint OAuth
-limits, idempotency keyed by grant, exact redirects with RFC 9207 and PKCE for everyone, the unchanged CSP, the
+limits, no request keys (a lost answer is resolved by re-reading), exact redirects with RFC 9207 and PKCE for everyone, the unchanged CSP, the
 constitution amendment, and the binary-file rules. The credential design is sound. Tokens are opaque, hashed and
 DPoP-bound, and refresh tokens rotate with reuse detection. Permission is evaluated live, twice.
 
@@ -72,7 +72,7 @@ SEC-014.
 ## Artifacts reviewed
 
 - `plan.md`
-- `research.md` (D1–D22)
+- `research.md` (D1–D23)
 - `data-model.md`
 - `contracts/oauth.md`, `contracts/agent-api.md`, `contracts/mcp.md`, `contracts/internal-collab.md`,
   `contracts/browser-api.md`

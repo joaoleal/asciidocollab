@@ -55,12 +55,12 @@ See [data-model.md](./data-model.md), [contracts/](./contracts/), [quickstart.md
 - New: `@modelcontextprotocol/sdk`, used only in `apps/mcp`.
 - No OAuth server library (research D1). No new store or broker.
 
-**Storage**: PostgreSQL (Prisma) for the new models in [data-model.md](./data-model.md). Staged agent binaries go under
-`<storageRoot>/<projectId>/.agent-staging/`. The revision journal and the synthetic awareness entries live in collab
+**Storage**: PostgreSQL (Prisma) for the new models in [data-model.md](./data-model.md). Staged agent binaries go through the
+`StagedAssetStore` port, under a root outside every project directory. The revision journal and the synthetic awareness entries live in collab
 memory.
 
-**Testing**: Jest + Testing Library; in-memory fakes for every new port; Testcontainers for Prisma adapters and the
-collab journal; `app.inject()` for every new route (happy path, 403, 404, plus 401 for agent auth); Playwright e2e for
+**Testing**: Jest + Testing Library; in-memory fakes for every new port; contract suites run against every adapter of a
+port (research D23); Testcontainers for Prisma adapters; `app.inject()` for every new route (happy path, 403, 404, plus 401 for agent auth); Playwright e2e for
 consent, suggestions, presence and policy. SC-001 is a collab integration property test.
 
 **Target Platform**: Linux containers behind the Caddy edge; modern browsers.
@@ -265,7 +265,7 @@ packages/
 │   ├── services/agent-authorizer.ts # effective-permission intersection
 │   ├── ports/agent/                 # grant, client, token, code, device, policy, session, usage,
 │   │                                #   pending-action, staged-asset, change-marker repos;
-│   │                                #   DpopProofVerifier, DpopReplayCache, DpopNonceIssuer; AgentStreamCloser
+│   │                                #   DpopProofVerifier, DpopReplayCache, DpopNonceIssuer
 │   ├── ports/storage/               # + CollaborativeDocumentService (API → live side), AgentPresencePublisher
 │   ├── ports/content/media-type-sniffer.ts
 │   ├── ports/content/svg-validator.ts
@@ -275,7 +275,10 @@ packages/
 │   │                                #   propose, edit, create, upload, delete/move, git, sessions, decline-all
 │   ├── use-cases/review/            # + accept/undo-accept/reject suggestions, mentions, agent requests
 │   ├── use-cases/notifications/
-│   └── use-cases/auth/{change-password,reset-password,remove-user}.ts  # + revoke grants, close streams
+│   ├── use-cases/auth/{change-password,reset-password,remove-user}.ts  # + revoke grants, close streams
+│   ├── use-cases/members/remove-member.ts   # + mark the user's grant-project rows MEMBER_REMOVED, close streams
+│   ├── use-cases/git/disconnect-repository.ts  # + reset the stored agent policy, notify members with agents
+│   └── use-cases/projects/clone-project.ts  # + copy ProjectAgentPolicy before the owner ProjectMember row
 ├── domain/tests/ports/agent/        # in-memory fakes (mirrors ports/agent/)
 ├── domain/tests/ports/live/         # fakes + contract suites every adapter must pass (incl. concurrent claims)
 └── infrastructure/src/
@@ -301,7 +304,7 @@ apps/
 │       ├── routes/agent/v1/         # contracts/agent-api.md, + openapi.json
 │       ├── routes/projects/         # + agent-policy, agents, suggestions, pending-actions, review-queue
 │       ├── routes/projects/assets.ts  # SVG responses: CSP sandbox + nosniff
-│       ├── routes/me/               # + agents, notifications
+│       ├── routes/auth/me/          # + agents, notifications, agent-consent (under /auth/me, already routed by the edge)
 │       └── routes/admin/agents.ts
 ├── collab/src/
 │   ├── yjs-live-document-gateway.ts # NEW LiveDocumentGateway adapter (the only Yjs-aware piece)
@@ -341,7 +344,7 @@ Each phase ships on its own and updates the Guided Tour chapter for what it deli
 | Phase | Delivers | Stories |
 |---|---|---|
 | 1. Foundation | Grants, clients, OAuth (code + device), DPoP, agent scope, `AgentAuthorizer`, policy and instance setting with UI, revocation hooks, stream registry, audit, rate limits and quotas, revision journal in collab, read routes with versions and change reports, account Connected agents section, admin section, consent pages, notification centre, `--agent` token, header agent list, security constitution amendment | US1, US2, US9 (read activity), US8 (visibility) |
-| 2. Suggestions | Suggestion kind, proposals, region split, accept/commit/reopen, bulk and decline-all, large-suggestion rendering, invisible-character marks, review queue, mentions and agent requests | US3, US10, US8 (decline-all) |
+| 2. Suggestions | Suggestion kind, proposals, region split, accept and Undo, reject, bulk and decline-all, large-suggestion rendering, invisible-character marks, review queue, mentions and agent requests | US3, US10, US8 (decline-all) |
 | 3. Direct edits and awareness | Anchored edits on the journal, threshold → pending action, edit sessions, claims, synthetic presence, change markers | US4, US5, US9 (editing) |
 | 4. Files, binaries and git | Create, upload with sniffing, binary replace, delete/move with the three-way choice and git gating, pending-action approvals, git read/commit/push request with re-authentication | US6, binary requirements |
 | 5. MCP | `apps/mcp`, token exchange, tools, resources, discovery | US7 |
@@ -358,7 +361,7 @@ Each phase ships on its own and updates the Guided Tour chapter for what it deli
 
 ## Phase 0 — Outline & Research
 
-**Output**: [research.md](./research.md), decisions D1–D22. No `NEEDS CLARIFICATION` remains. The spec's open item on
+**Output**: [research.md](./research.md), decisions D1–D23. No `NEEDS CLARIFICATION` remains. The spec's open item on
 where revision history lives is resolved in D6; the deferred latency targets are set in D22.
 
 ## Phase 1 — Design & Contracts

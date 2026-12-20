@@ -875,7 +875,9 @@ the task, and that every comment it reads carries its author and is marked untru
 - **SC-001**: In a test of 1,000 agent edits applied while scripted humans type in the same files, zero human
   keystrokes are lost and zero agent edits land on text other than the text they expected.
 - **SC-002**: After a role downgrade, removal, revocation, policy change or instance switch-off, 100% of the agent's
-  subsequent requests reflect it, including requests already in flight that had not yet written.
+  subsequent requests reflect it, including requests already in flight that had not yet written, except a write that
+  had passed its last permission check within the accepted window of one internal call (at most 5 seconds, after
+  which the write is dropped).
 - **SC-003**: A user connects an agent with read access to one project in under 2 minutes, without typing a password
   into the agent.
 - **SC-004**: An editor accepts or rejects a 50-suggestion proposal in a single click, and takes it back with one Undo

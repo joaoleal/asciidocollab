@@ -2,8 +2,10 @@
 
 **Feature**: `050-llm-agent-api` | Added to `apps/collab/src/internal-edit-server.ts`; same shared secret and optional
 mTLS as the existing endpoints; called only by `apps/api` through `HttpCollaborativeDocumentService`, the adapter of the
-`CollaborativeDocumentService` port (research D23). Each endpoint only translates to a domain use case. Body caps as today (4 MiB). The API checks the git write lock through the domain
-`GitWriteGuard` before every write call.
+`CollaborativeDocumentService` port (research D23). Each endpoint only translates to a domain use case. Body caps as today (4 MiB). Every write call runs inside the domain
+`GitWriteGuard.during`, which holds the git write announcement for the whole call. Every write request carries
+`deadline` (epoch ms); work still queued or not yet applied when it passes is dropped and answered
+`{ deadlineExceeded: true }`, nothing applied.
 
 Versions are time-based numbers that only increase (research D6).
 
@@ -26,8 +28,8 @@ or `{ tooOld: true, version }`.
   "edits": [{ "anchor": { "lines": [12, 18] }, "expected": "…", "replacement": "…" }] }
 ```
 
-Inside one `connection.transact`: resolve anchors at `baseVersion`, carry them over later revisions, compare
-`expected`, apply right to left (research D7). Response:
+Inside `exclusive`: read the journal and claims, resolve anchors at `baseVersion` and carry them over later
+revisions; then in one `transact`, compare `expected` and apply right to left (research D7, D23). Response:
 `{ version, outcomes: [{ index, status: "applied" | "changed" | "claimed", current?, heldBy?, range? }], removedChars, documentChars }`.
 `baseVersion` too old → `{ tooOld: true, version }`, nothing applied. A `deletionThreshold` in the request makes the answer
 `{ overThreshold: true, removedChars, documentChars }` with nothing applied (research D7). The

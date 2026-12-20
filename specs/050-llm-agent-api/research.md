@@ -110,8 +110,10 @@ reader can check them.
 - **Capabilities, not scopes, inside the domain**: scopes map to capabilities (`read`, `review.write`, `edit`,
   `create`, `delete_move`, `git.read`, `git.commit`, `git.push_request`), each with the minimum role of FR-015.
   The policy switches and the instance setting turn a capability off or into "needs approval".
-- **Residual window**: between the second check and the Yjs transaction there is one internal HTTP call (bounded by
-  its 5 s timeout). A downgrade that commits inside that window lands after the write. Recorded as a known limit; SC-002
+- **Residual window**: between the second check and the Yjs transaction there is one internal call. Every write
+  request carries an absolute `deadline` (the API's call timeout, 5 s); collab checks it when the work leaves the
+  `exclusive` queue and again just before `transact`, and drops the work with `deadlineExceeded` once it has passed,
+  so nothing lands after the API has given up. A downgrade that commits inside that window lands after the write. Recorded as a known limit; SC-002
   is tested with the downgrade committed before the second check. Accepted as residual risk in the plan's security
   review.
 - **Alternatives considered**: Checking inside collab (collab would need the membership, grant and policy tables and
@@ -152,9 +154,11 @@ reader can check them.
 
 - **Decision**: `apply-anchored-edits` receives `baseVersion`, an ordered list of edits (anchor by line range, by
   section id, or by n-th occurrence of a text; plus `expected` and `replacement`), `mode` (`atomic` | `partial`), and the
-  attribution. Inside one `connection.transact`: resolve each anchor in the base revision's text, carry the range over
-  every journal revision since `baseVersion` (an anchor whose range was touched by a later revision is a conflict),
-  compare the live text there with `expected`, then apply all (atomic) or the clean ones (partial) right to left.
+  attribution. Inside `LiveDocumentGateway.exclusive` (D23): read the journal since `baseVersion` and the live claims
+  through their async ports, resolve each anchor in the base revision's text and carry the range over every later
+  revision (an anchor whose range was touched by a later revision is a conflict); then, in one synchronous
+  `transact`, compare the live text there with `expected` and apply all (atomic) or the clean ones (partial) right to
+  left.
   When `baseVersion` is too old (D6), nothing is applied: the answer is `412` with the current version.
   Answer the new version, per-edit outcome and, for conflicts, the current text. The carry-over uses the existing
   first-party `carry-over.ts` edit algebra (Constitution IV: extend an in-repo asset), moved from `apps/collab` to
@@ -195,7 +199,7 @@ reader can check them.
      expected text. Collab resolves the anchors, checks the text (D7), and applies the matching ones in one
      transaction attributed to the accepting user.
   3. Applied suggestions are deleted and mismatches become `OUTDATED` with the current text. A call that fails or
-     times out may have been applied, so its suggestions also become `OUTDATED`, shown with the current text, so the
+     times out may have been applied (it can only land before its `deadline`, D5), so its suggestions also become `OUTDATED`, shown with the current text, so the
      person sees whether it landed; a sweep moves suggestions left in `ACCEPTING` longer than the collab call timeout
      (after a crash) to `OUTDATED` the same way. The audit records the user as the actor, with the proposal and the originating agent;
      the agent is notified. The accepted text is the user's edit: no agent change marker (D12).
@@ -225,7 +229,8 @@ reader can check them.
   effects Json, grantId, requestedById?, projectId, state, expiresAt)`. Approval re-runs `AgentAuthorizer` for the
   **agent's** user and checks the approver is that user or a project owner, plus the payload's preconditions (file
   version, path still free). Push approval additionally requires a fresh password re-entry (session `reauthAt` within
-  5 minutes) and calls the existing git push use case with `force: false`. A sweep expires rows after 24 hours.
+  5 minutes) and enqueues a `PUSH` `GitOperation` through the existing push path, with the approver as actor;
+  git-worker runs it as for any push (the push has no force option, so remote history is never rewritten). A sweep expires rows after 24 hours.
 - The review panel lists pending actions next to suggestions through one combined endpoint, so "accept all" and
   "decline all" over a filter cover both (FR-042a).
 
@@ -233,9 +238,9 @@ reader can check them.
 
 - **Decision**: `AgentEditSession` rows in Postgres (files, last-seen versions, activity). **Region claims live in
   collab memory** behind the `RegionClaimStore` port (D23), per document, beside the revision journal (D6). A claim is a line range or section id, held as a
-  relative-position pair so it follows the text as it changes. Collab handles one request at a time per document, so
-  checking for an overlapping claim and taking it cannot interleave: of two agents asking for the same section at once,
-  one gets it and the other is refused with the holder (FR-065). Collab also refuses, inside `apply-anchored-edits`,
+  relative-position pair so it follows the text as it changes. `TakeRegionClaims` runs inside
+  `LiveDocumentGateway.exclusive` and `RegionClaimStore.tryClaim` is atomic by contract (D23), so of two agents asking
+  for the same section at once, one gets it and the other is refused with the holder (FR-065). Collab also refuses, inside `apply-anchored-edits`,
   another agent's edit inside a live claim; humans are never checked. Claims expire 5 minutes after the agent's last
   request (the API refreshes them through `agent-presence`), are released when the session closes, and are lost on a
   collab restart, after which agents claim again.
@@ -312,10 +317,15 @@ reader can check them.
 - **Binary versions**: assets have no version today. `Asset` gains `sha256`, computed on upload; when it is empty it is
   computed and saved the first time the file is read (kept by decision over a startup backfill). Every other writer of
   asset bytes clears it, so the next read recomputes it: the git change reconciler (pull, including the
-  projection-only write of an existing asset), repository import, project clone and file create. A stale hash would let
+  projection-only write of an existing asset), repository import, project clone, file create and demo-project
+  provisioning. The rule is structural: an `Asset` is constructed without a hash unless the caller computed it from the
+  bytes it writes, and `AssetRepository.save` stores what it is given, so any writer that does not compute the hash
+  leaves it empty and the next read recomputes it. A stale hash would let
   an agent's `If-Match` replace a binary that changed under it. The binary `ETag` is `"sha256:<hex>"`. Replacing a binary requires `If-Match` with it (FR-100).
-- **Library**: `file-type` (MIT) for magic bytes is considered; a hand-written table of the 11 allowlisted signatures
-  is smaller and has no ESM-only friction in the domain-facing adapter. Decision: hand-written table in
+- **Library**: `file-type` (MIT) for magic bytes is considered; a hand-written table of signatures for the 8 allowlisted
+  types that have them is smaller (`application/octet-stream`, `text/plain` and `text/csv` have none: they are
+  accepted only if the bytes are valid UTF-8 text for the two text types, and as-is for `octet-stream`, which is never
+  served inline) and has no ESM-only friction in the domain-facing adapter. Decision: hand-written table in
   `packages/infrastructure`, tested against fixture files; revisit if the allowlist grows.
 
 ## D16. MCP: a separate thin delivery app
@@ -433,13 +443,16 @@ reader can check them.
     and set on `updatedAt`.
   - `DpopReplayCache.seenBefore(jti, jkt, expiresAt)` → boolean, atomic, and **shared by every API process** (stated
     in its JSDoc: an in-memory adapter passes atomicity and is still wrong). `DpopNonceIssuer` is stateless (HMAC).
-  - `StreamRegistry` (`register`, `countFor`, `close(selector, reason)`) and `AgentStreamCloser`; `ProjectEventPublisher`
+  - `StreamRegistry` (`register`, `countFor`, `close(selector, reason)`), the one port for open streams; `ProjectEventPublisher`
     for every event a use case emits (`proposal-changed`, `pending-action-changed`, `request`, the git-disconnect
     policy reset), whose adapter is today's in-process `fileTreeEventBus`.
   - `StagedAssetStore`: blob storage for staged binaries, with a root outside every project directory.
-  - A domain `GitWriteGuard` over the existing `ProjectContentWrites` and `GitOperationRepository` ports, returning
-    `GitOperationInProgressError`; API routes, approvals and accepts all use it instead of the Fastify-typed
-    `writeProjectFiles` helper.
+  - A domain `GitWriteGuard.during(projectId, work)` over the existing `ProjectContentWrites` and
+    `GitOperationRepository` ports: it refuses with `GitOperationInProgressError` when git holds the project and
+    otherwise **holds the `ProjectContentWrites` announcement for the whole of `work`**, exactly as
+    `writeProjectFiles` does today, so git cannot start between the check and the write. Agent routes, approvals and
+    accepts use it; `writeProjectFiles` becomes a thin caller of it. Every new writer is added to
+    `writes-during-git.test.ts` (apps/api and apps/git-worker AGENTS.md).
   - Each repository with an expiry rule gets `expireBefore(now)`.
 - **Use cases** (domain):
   - Live side, run by collab: `ApplyAnchoredEdits` (takes the deletion threshold and answers "over threshold" itself,

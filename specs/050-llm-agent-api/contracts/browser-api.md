@@ -17,12 +17,12 @@ Each write route has a configurable rate limit under `agent.browser.<route>` unl
 
 | Route | Notes |
 |---|---|
-| `GET /me/agents?q=&state=&cursor=` | grants with projects, scopes, expiry, last use, usage today, activity |
-| `PATCH /me/agents/:grantId` | narrow only; `{ projects?, scopes?, paths?, expiresAt?, allowRequestsFromEditors? }` |
-| `POST /me/agents/:grantId/pause` / `resume` / `revoke` | |
-| `POST /me/agents/revoke-all` | |
-| `GET /me/agents/:grantId/activity?cursor=` | from the audit log |
-| `POST /me/agents/:grantId/decline-all` | `{ items: [{ id, kind, version }] }` exactly as listed (FR-042a, FR-040) |
+| `GET /auth/me/agents?q=&state=&cursor=` | grants with projects, scopes, expiry, last use, usage today, activity |
+| `PATCH /auth/me/agents/:grantId` | narrow only; `{ projects?, scopes?, paths?, expiresAt?, allowRequestsFromEditors? }` |
+| `POST /auth/me/agents/:grantId/pause` / `resume` / `revoke` | |
+| `POST /auth/me/agents/revoke-all` | |
+| `GET /auth/me/agents/:grantId/activity?cursor=` | from the audit log |
+| `POST /auth/me/agents/:grantId/decline-all` | `{ items: [{ id, kind, updatedAt }] }` exactly as listed (FR-042a, FR-040) |
 
 ## Suggestions, proposals, pending actions
 
@@ -44,14 +44,14 @@ assignment; `GET /projects/:projectId/mention-candidates?q=` (members and connec
 
 | Route | Notes |
 |---|---|
-| `GET /me/notifications?unread=&cursor=` | |
-| `POST /me/notifications/read` | `{ ids } | { all: true }`; no limit: authenticated, cheap, single-row updates bounded by page size |
+| `GET /auth/me/notifications?unread=&cursor=` | |
+| `POST /auth/me/notifications/read` | `{ ids } | { all: true }`; no limit: authenticated, cheap, single-row updates bounded by page size |
 
 ## Consent and device pages
 
 See [oauth.md](./oauth.md): `GET /oauth/authorize`, `POST /oauth/authorize/decision`, `GET /device`,
 `POST /oauth/device/verify`. The consent page's project picker uses
-`GET /me/agent-consent/projects?requestId=&q=&policy=&cursor=` (FR-085).
+`GET /auth/me/agent-consent/projects?requestId=&q=&policy=&cursor=` (FR-085).
 
 ## Instance administration
 
