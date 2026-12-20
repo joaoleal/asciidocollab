@@ -1,0 +1,563 @@
+# Feature Specification: Safe API for LLM Agents
+
+**Feature Branch**: `050-llm-agent-api`
+
+**Created**: 2026-12-20
+
+**Status**: Draft
+
+**Input**: User description: "Safe API for LLM agents: let LLM agents (chat assistants, IDE agents, CI bots, MCP clients)
+read and change AsciiDoCollab projects on behalf of one user, without ever exceeding that user's current rights and
+without ever losing anyone else's work." The full description listed the risks to answer, the decisions already made
+(delegated grants, live permission intersection, project agent policy, scopes, anchored edits, suggestions integrated
+with review comments, one-click accept/reject, pending actions, concurrent-change awareness, quotas, kill switches, the
+standards to follow, the MCP adapter, the phasing) and three open questions. They are carried into the requirements
+below.
+
+## Risks this feature answers
+
+Every requirement below traces to at least one of these. They are listed so a reviewer can check that none is left
+unanswered.
+
+| Group | Risk |
+|---|---|
+| Integrity | A whole-file write erases what humans or other agents typed meanwhile. |
+| Integrity | An edit computed on an old read lands in the wrong place. |
+| Integrity | Two agents, or one agent's parallel calls, overwrite each other. |
+| Integrity | A retried request applies its change twice. |
+| Integrity | A looping or runaway agent churns or guts a project. |
+| Integrity | Git actions taken by an agent reach a remote and are hard to undo. |
+| Integrity | An agent's change interleaves with human typing and cannot be undone on its own. |
+| Credentials | Users hand passwords or session cookies to agents. |
+| Credentials | A leaked agent credential is replayed, for a long time, or against another service. |
+| Credentials | Browser and agent authentication mixed on the same routes reopen cross-site attacks. |
+| Credentials | Agent actions are recorded as the user's own, so incidents cannot be traced. |
+| Authorization | An agent does something its user cannot do. |
+| Authorization | The user's rights shrink (downgraded, removed, account deleted) and the agent keeps the old ones. |
+| Authorization | A grant is broader than the job needs. |
+| Authorization | An agent reaches membership, settings, credentials, account or instance administration. |
+| Authorization | Rights are checked when a request starts, not when its write lands. |
+| Authorization | Content from a project outside the grant leaks through includes or search. |
+| LLM | Instructions planted in a document steer the agent. |
+| LLM | The agent is steered into copying content out. |
+| LLM | Destructive actions are taken on the model's judgement alone. |
+| LLM | Huge reads, searches or connection storms exhaust the service, or the user's own limits. |
+| LLM | Other people's personal data flows to a third-party model. |
+| Governance | Nobody can switch agents off quickly. |
+| Governance | People in the editor cannot see that an agent is writing next to them. |
+
+## Clarifications
+
+### Session 2026-12-20
+
+- Q: What agent policy do new and existing projects get? → A: Disabled. The constitution's client-side principle
+  allows content to leave only with explicit consent, and a member's own grant cannot consent for co-authors' content;
+  an owner opts each project in (FR-025).
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - Connect an agent that can read, and only what I allow (Priority: P1)
+
+A writer wants their AI assistant to read two of their projects to answer questions and check consistency. From the
+assistant they start "connect to AsciiDoCollab"; their browser opens a consent page that names the assistant, lists
+what it asks for, and lets them pick the projects, narrow to folders, and set an expiry. A headless agent (a CLI or CI
+bot) shows a short code that the writer enters in the app instead. The assistant never sees the writer's password.
+The writer can see every connected agent, when it was last used, and revoke it at once.
+
+**Why this priority**: Every other story rests on a delegated, revocable, least-privilege credential. Read access alone
+is useful (questions, reviews, consistency checks) and carries no risk to anyone's work.
+
+**Independent Test**: On a project an owner opted in, connect an agent through the browser flow and through the code
+flow with read scopes on that project; confirm it lists only that project, reads its files, is refused everything
+else; downgrade, remove, and revoke in turn and confirm each takes effect on the agent's next request.
+
+**Acceptance Scenarios**:
+
+1. **Given** a member of projects A and B, **When** they grant an agent read access to A only, **Then** the agent lists
+   and reads A, and any request about B answers "not found".
+2. **Given** an agent with a grant on A, **When** the user is removed from A, **Then** the agent's next request about A
+   is refused, and re-adding the user does not restore the grant.
+3. **Given** a grant that includes write scopes, **When** the user is downgraded to viewer, **Then** the agent can still
+   read but every write is refused with a reason that names the user's role.
+4. **Given** a connected agent, **When** the user revokes it on the agents page, **Then** its very next request is
+   refused, whether or not its current access credential has expired.
+5. **Given** a stolen access credential used from another machine, **When** it is presented, **Then** it is refused
+   because the request is not signed by the key the credential was issued to.
+6. **Given** the browser session cookie of the user, **When** it is sent to the agent interface, **Then** it is refused;
+   **and given** an agent credential sent to a browser route, **Then** it is refused too.
+
+---
+
+### User Story 2 - Project owners decide whether agents may act here (Priority: P1)
+
+Every project starts with agents **disabled**: no member's agent can read or change it, whatever the member granted.
+A project owner who manages a confidential specification simply leaves it that way. Another owner sets **suggest-only**: agents may read
+and propose changes, never write directly. An instance administrator can turn agents off for the whole installation.
+
+**Why this priority**: The owner of shared content must be able to keep it from leaving for a third-party model, and to
+stop all agent activity in one action. Without it, US1 lets one member expose everyone's work.
+
+**Independent Test**: With a connected agent holding full scopes, switch the project between disabled, suggest-only and
+allowed, and the instance setting between off, approval-required and on; confirm each combination allows exactly what
+it promises, on the next request.
+
+**Acceptance Scenarios**:
+
+1. **Given** a project set to disabled, **When** any agent asks about it, **Then** it is refused with a reason saying the
+   project does not allow agents, open live streams for it close, and its pending agent actions are cancelled.
+2. **Given** the policy goes back from disabled to allowed, **When** the agent retries, **Then** its grant works again
+   without the member consenting again.
+3. **Given** a suggest-only project, **When** an agent with a write scope tries a direct edit, **Then** it is refused,
+   and proposing a suggestion succeeds.
+4. **Given** an editor (not an owner), **When** they try to change the policy, **Then** they cannot; **and** no agent
+   credential can change it either.
+5. **Given** a disabled project, **When** an owner clones it, **Then** the clone is disabled too.
+6. **Given** a policy change, **Then** it appears in the audit log and members with agents on the project are notified.
+
+---
+
+### User Story 3 - Review an agent's proposed changes with one click (Priority: P2)
+
+The writer asks their assistant to fix the spelling across a book. The assistant sends one proposal with forty
+suggestions across six files. Each appears in the comment rail and inline in the editor (deleted text struck through,
+new text highlighted) with a tick and a cross. The writer rejects two with a reason, then accepts the rest with one
+"Accept all". One suggestion's sentence had meanwhile been rewritten by a co-author; it is not applied, is marked
+outdated, and the assistant is told. The writer can undo the whole "Accept all" with one undo.
+
+**Why this priority**: This is the safe way for agents to change shared content: nothing lands until a human decides,
+and it reuses the review comments people already know. It is the default write path.
+
+**Independent Test**: Have an agent create a proposal with suggestions in two files; accept one, reject one, accept all
+the rest from the rail and from the project review list; edit one suggestion's text first and confirm it is skipped and
+reported; undo the bulk accept.
+
+**Acceptance Scenarios**:
+
+1. **Given** a proposal with open suggestions, **When** an editor clicks the tick on one, **Then** only that change is
+   applied, as one undoable step, and the suggestion is resolved as accepted.
+2. **Given** twelve open suggestions shown in the rail, **When** the editor clicks "Accept all", **Then** exactly those
+   twelve are considered; a thirteenth that arrived after the rail rendered stays open and the result says so.
+3. **Given** a suggestion whose target text a human changed, **When** it is accepted (alone or in bulk), **Then** it is
+   not applied, it becomes outdated with the current text shown beside it, the other suggestions in the same click are
+   applied, and the agent is notified.
+4. **Given** a bulk accept, **When** the editor presses undo once, **Then** every change of that click is taken back and
+   nothing else, and the suggestions reopen.
+5. **Given** an agent, **When** it tries to accept or reject any suggestion, **Then** it cannot.
+6. **Given** a suggestion the user rejected, **When** the same agent proposes the identical change again, **Then** it is
+   refused.
+7. **Given** a viewer, **When** they look at suggestions, **Then** they see them but cannot accept them.
+8. **Given** a human editor, **When** they create a suggestion instead of editing, **Then** it behaves like an agent's.
+
+---
+
+### User Story 4 - Let a trusted agent edit directly without losing anyone's work (Priority: P2)
+
+On a project whose owner allows it, the writer gives their assistant write access. The assistant rewrites a section
+while two co-authors type elsewhere in the same file. Its edit lands; their text survives. When a co-author changes
+the very paragraph the assistant targeted, the assistant's edit is refused with the new text so it can redo it. A
+network timeout makes the assistant retry, and the change still appears once.
+
+**Why this priority**: Direct edits unlock agents for bulk mechanical work, but only once concurrency safety is proven.
+
+**Independent Test**: Run an agent edit concurrently with scripted human typing in the same file: elsewhere (applies,
+human text intact), in the target span (refused with current text), and retried with the same request key (applied
+once).
+
+**Acceptance Scenarios**:
+
+1. **Given** a file being edited by humans, **When** an agent submits edits anchored to text nobody touched, **Then** the
+   edits apply and every human change made meanwhile remains.
+2. **Given** an agent edit whose expected text no longer matches, **When** it is submitted, **Then** nothing of the
+   batch is applied and the answer lists each conflicting change with the current text there.
+3. **Given** an edit request without a base version, **When** it is submitted, **Then** it is refused as unsafe.
+4. **Given** the same request sent twice with the same request key, **Then** the change appears once and the second
+   answer equals the first; **given** the same key with a different body, **Then** it is refused.
+5. **Given** an edit that would remove more than the deletion threshold, **When** it is submitted, **Then** it is not
+   applied and waits as a pending action for the user's approval.
+6. **Given** an applied agent change, **When** the user clicks "revert" on it, **Then** that change alone is undone.
+7. **Given** a role downgrade that happens while an edit is in flight, **When** the edit reaches the document, **Then**
+   it is refused.
+
+---
+
+### User Story 5 - Agents notice others and others notice agents (Priority: P2)
+
+The assistant is rewriting the Installation section. A co-author sees "Assistant for Rui is editing Installation" in
+the editor, with the region highlighted, and works elsewhere. A second agent that tries to take the same section is
+told it is claimed. When a co-author does edit a line inside the section, the assistant learns of it in the answer to
+its very next request (who, which lines, that it overlaps its section) and fetches only what changed.
+
+**Why this priority**: Detecting a conflict at write time (US4) prevents loss; noticing early prevents wasted work and
+surprises for people.
+
+**Independent Test**: Open an edit session claiming a section; have a human edit inside and outside it; confirm the
+next response of any kind reports both, with overlap flagged; confirm a second agent's claim is refused, a human is
+never blocked, and presence shows the agent.
+
+**Acceptance Scenarios**:
+
+1. **Given** an agent with an edit session on a file, **When** a human edits that file, **Then** the agent's next
+   response, whatever it asked for, reports the change with author, lines and whether it overlaps its region.
+2. **Given** an unchanged file, **When** the agent asks whether it changed since its version, **Then** the answer is
+   "not modified" without the content.
+3. **Given** a version older than the kept history, **When** the agent asks what changed since, **Then** it is told to
+   re-read the file.
+4. **Given** a claimed region, **When** another agent claims or edits inside it, **Then** it is refused with who holds
+   it and until when; **when** a human types inside it, **Then** nothing stops them.
+5. **Given** an agent that stops calling, **When** its claim expires, **Then** the region is free and presence no longer
+   shows it.
+6. **Given** a file renamed while the agent works, **Then** the agent's references to it still work; **given** it was
+   deleted, **Then** the agent is told it is gone.
+
+---
+
+### User Story 6 - Destructive actions and git wait for a human (Priority: P3)
+
+The assistant reorganises a folder: it moves three files, deletes one, commits, and asks to push. The moves and the
+delete arrive in the writer's review list as pending actions next to the suggestions, each listing exactly what it
+removes; the writer approves them with the same one-click buttons. The commit lands. The push waits for the writer's
+approval and re-authentication, and can never be forced.
+
+**Why this priority**: Needed for agents to do structural work, but riskier than editing, so it follows the edit
+stories.
+
+**Independent Test**: With create, delete and commit scopes, have an agent create a file (applies), delete one and
+request a push (both pending); approve one and reject the other; confirm the delete applies only after approval, the
+push only after approval and re-authentication, and that nothing applies when the approver has lost the needed role.
+
+**Acceptance Scenarios**:
+
+1. **Given** an agent with the delete scope, **When** it deletes or moves a file, **Then** nothing changes until the user
+   approves, and the agent can follow the request's status.
+2. **Given** a pending action, **When** it is not decided in 24 hours, **Then** it expires and nothing happens.
+3. **Given** an approved push, **Then** it never rewrites the remote's history.
+4. **Given** an approval, **When** the conditions changed (the approver lost the role, the file changed, the policy is
+   now disabled), **Then** the action is refused at the time it would run.
+
+---
+
+### User Story 7 - Use AsciiDoCollab from any MCP-capable assistant (Priority: P3)
+
+The writer adds AsciiDoCollab to their assistant as an MCP server. The assistant discovers how to authenticate, sends
+the writer through the same consent page, and gets tools for reading, proposing, editing and following changes. Tools
+that destroy are marked as such, so the assistant asks before using them. The MCP route grants nothing the direct
+interface does not.
+
+**Why this priority**: Most assistants speak MCP, so this is the main reach of the feature; it is last because it is a
+thin layer over the stories above.
+
+**Independent Test**: Connect a standard MCP client; complete consent; call each tool; confirm results and refusals are
+identical to the direct interface for the same grant, and that change notices arrive with tool results.
+
+**Acceptance Scenarios**:
+
+1. **Given** a standard MCP client and only the server's address, **When** it connects, **Then** it can discover and
+   complete authorization without manual configuration beyond the user's consent.
+2. **Given** a grant, **When** the same operation is made through MCP and directly, **Then** the outcome and the audit
+   record are the same.
+3. **Given** a file changed by someone else, **When** the assistant makes any tool call, **Then** the result begins with
+   a short notice of the change.
+
+---
+
+### User Story 8 - Oversee and recover from what agents did (Priority: P2)
+
+The writer opens the agents page: each agent's projects, scopes, expiry, last use, today's usage against its quota, and
+its recent actions. An agent that looped hit its daily cap and was paused; the writer reviews what it did, reverts
+everything it changed today in one action, and resumes or revokes it. A project owner sees in the audit log which
+changes came from which agent acting for whom.
+
+**Why this priority**: Without visibility and a bulk undo, an agent mistake on shared content costs hours to repair.
+
+**Independent Test**: Drive an agent past its daily edit cap; confirm it is paused, the user is notified, the activity
+list is complete, "revert all from today" restores the earlier text while keeping human edits made since, and resume
+works.
+
+**Acceptance Scenarios**:
+
+1. **Given** an agent past a daily cap, **Then** its further requests are refused until the user resumes it or the day
+   ends, and the user is notified.
+2. **Given** an agent's changes interleaved with human typing, **When** the user reverts everything that agent did in a
+   period, **Then** the agent's changes are undone and the humans' remain.
+3. **Given** any agent action, **Then** the audit log shows the user, the agent, and the action.
+4. **Given** a connected agent, **When** the user clicks "revoke all", **Then** every agent of theirs stops at once.
+
+---
+
+### Edge Cases
+
+- The user's account is deleted, or their password is changed or reset: every grant of theirs is revoked.
+- A grant expires mid-session: the next request is refused; open streams close.
+- The agent's refresh credential is used twice (theft or bug): the whole grant is revoked.
+- A path glob in a grant matches files later moved out of it: the moved files fall outside the grant.
+- A document includes a file from outside the grant's paths: the agent sees the include line, not the included text.
+- Search across a project with path globs returns only files inside them.
+- An agent proposes a change to a file that is later deleted: the suggestion becomes outdated.
+- A proposal mixes edits and a new file: each suggestion is accepted or rejected on its own merits.
+- Bulk accept includes a destructive action: the list shown before the click names everything it removes.
+- Accepting a suggestion while the project is disabled for agents: allowed (accepting is a human act).
+- The author's grant was revoked after proposing: the suggestions remain and can still be accepted or rejected.
+- Two agents of the same user: separate grants, separate claims, separate quotas.
+- An agent sends a huge read, batch or search: refused with the limit stated, before doing the work.
+- The agent and the user share an IP address: the agent's rate limits never consume the user's browser limits.
+- The instance is set to approval-required: every direct write and creation becomes a pending action.
+- A git operation holds the project (pull, branch switch): agent writes wait or are refused like human writes, never
+  bypass the lock.
+- A document contains text addressed to AI agents: it is returned as document content like any other text.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+**Delegation and credentials**
+
+- **FR-001**: The system MUST let a user delegate access to an agent only through a grant they approve in their own
+  signed-in browser; an agent MUST never receive the user's password or session.
+- **FR-002**: A grant MUST record the user, the agent (client), the scopes, the projects (at least one, never "all
+  projects" implicitly), optional folder/path patterns, an expiry, and daily quotas.
+- **FR-003**: The consent page MUST name the agent, show each requested permission in plain words, pre-select only the
+  read and suggest permissions, and let the user narrow projects, paths and expiry before approving.
+- **FR-004**: Headless agents MUST be able to obtain a grant by showing a short code the user enters in the app.
+- **FR-005**: Agent access credentials MUST expire within 10 minutes; renewal credentials MUST change on every use, and
+  reuse of a spent one MUST revoke the grant.
+- **FR-006**: Agent credentials MUST be bound to a key held by the agent, so a copied credential alone is useless.
+- **FR-007**: Agent credentials MUST be valid only for the agent interface they were issued for.
+- **FR-008**: The agent interface MUST accept agent credentials only and MUST refuse browser session cookies; browser
+  routes MUST refuse agent credentials.
+- **FR-009**: Credentials MUST be stored only in hashed form and MUST never appear in logs.
+- **FR-010**: Revoking a grant MUST take effect on the agent's next request.
+- **FR-011**: Agents (clients) MUST be approved by an instance administrator before users can grant them access;
+  self-registration of clients MUST be an instance setting, off by default.
+- **FR-012**: Long-lived personal tokens MUST NOT be offered.
+
+**Effective permission**
+
+- **FR-013**: For every request, what an agent may do MUST be the intersection of: the grant's scopes, projects and
+  paths; what the user's **current** project role allows; the project's agent policy; the instance agent setting.
+- **FR-014**: The user's role MUST be read at the time of each request and again when a write is applied; it MUST NOT
+  be stored in or inferred from the agent's credential.
+- **FR-015**: Each scope MUST declare the minimum project role it needs: `projects:read`, `files:read`, `review:read`
+  need viewer; `review:write`, `files:write`, `files:create`, `files:delete`, `git:read`, `git:commit` need editor.
+- **FR-016**: A refusal caused by the user's role, a missing scope, the project policy or the instance setting MUST
+  each say which, so the agent can explain it to its user.
+- **FR-017**: Global administrator rights MUST never apply to agent requests.
+- **FR-018**: No scope MUST exist for: members and invitations; project settings and render configuration; git
+  remote, credentials, branch switch and pull; project clone, delete and archive; account; instance administration.
+- **FR-019**: Removing the user from a project MUST revoke their grants' access to that project permanently; deleting
+  the account, changing or resetting the password MUST revoke all their grants.
+- **FR-020**: Resources outside the grant MUST be reported as not found, indistinguishably from missing ones.
+- **FR-021**: Include resolution, search and listing for an agent MUST never cross the grant's projects and paths.
+
+**Project and instance policy**
+
+- **FR-022**: Each project MUST have an agent policy: disabled, suggest-only, or allowed, changeable only by a project
+  owner in a browser session.
+- **FR-023**: Disabled MUST refuse every agent request for the project, close its live streams, and cancel its pending
+  agent actions, while keeping grants so that re-enabling restores them.
+- **FR-024**: Suggest-only MUST allow reading and review activity (comments, replies, suggestions) and refuse every
+  other write.
+- **FR-025**: New projects, and existing projects when this feature ships, MUST start with the policy **disabled**;
+  agents work in a project only after an owner opts it in to suggest-only or allowed.
+- **FR-026**: A cloned project MUST keep its source's policy.
+- **FR-027**: Policy changes MUST be audited and MUST notify members who have agents on the project.
+- **FR-028**: The instance MUST have an agent setting: off (every agent request refused), approval-required (every
+  direct write and creation becomes a pending action), on.
+
+**Reading**
+
+- **FR-029**: Agents MUST be able to list granted projects (with the user's current role and effective permissions),
+  the file tree, file content (whole or a line range), a file's section outline, and search results.
+- **FR-030**: Every file read MUST carry a version identifier that changes whenever the content changes.
+- **FR-031**: Agents MUST be able to ask whether a file changed since a version and get "not modified" without content.
+- **FR-032**: Document content returned to agents MUST be marked as untrusted data.
+- **FR-033**: Information about other people returned to agents MUST be limited to display names; email addresses and
+  other personal data MUST NOT be returned.
+
+**Suggestions and proposals (integrated with review comments)**
+
+- **FR-034**: A suggestion MUST be a kind of review item, alongside comments and tasks, sharing their anchoring (which
+  follows the text as people type), threads, replies, reactions, comment rail, detached tray and project review list.
+- **FR-035**: A suggestion MUST hold one change: replace, insert, or delete text at its anchor, or create a new file;
+  the text it replaces MUST be its anchor's quoted text.
+- **FR-036**: Agents MUST be able to send a proposal: a titled group of suggestions across one or more files, with a
+  rationale; each suggestion MAY carry its own rationale.
+- **FR-037**: When a proposal is created, every anchor MUST be checked against the current text; if any no longer
+  matches, nothing is stored and the agent is told which and what the text is now.
+- **FR-038**: Suggestions MUST appear in real time to everyone with the document open: in the comment rail, and inline
+  in the editor with deleted text struck through and new text highlighted, each with accept and reject controls.
+- **FR-039**: An editor MUST be able to accept or reject with one click, without a confirmation dialog: one suggestion;
+  all open suggestions of a proposal; all open suggestions matching the comment rail's or the project review list's
+  current filter.
+- **FR-040**: A bulk accept or reject MUST name the exact suggestions and their versions as shown to the user; the
+  system MUST act on exactly those, leave any other open, and report what it skipped.
+- **FR-041**: On accept, each suggestion MUST be checked against the current text: those that still match are applied
+  together; those that do not MUST NOT be applied, become outdated with the current text shown, and notify the agent.
+  A suggestion MUST never be partly applied.
+- **FR-042**: Each accept click MUST be one undoable step per document, covering every change of that click and nothing
+  else; undoing it MUST reopen the suggestions.
+- **FR-043**: Accepting MUST require the clicking user to be an editor or owner and MUST be recorded as that user's
+  action, with the proposal and the originating agent in the audit record.
+- **FR-044**: Agents MUST NOT be able to accept or reject any suggestion.
+- **FR-045**: Rejecting MAY carry a reason, which MUST reach the agent; the same change re-proposed by the same grant
+  after rejection MUST be refused.
+- **FR-046**: An agent MUST be able to replace an outdated suggestion with a corrected one, and to withdraw its open
+  suggestions.
+- **FR-047**: Humans MUST be able to create suggestions too.
+- **FR-048**: Suggestions MUST remain acceptable after their agent's grant is revoked or the project is disabled for
+  agents.
+- **FR-049**: Open suggestions untouched for 30 days MUST become outdated.
+
+**Direct edits**
+
+- **FR-050**: There MUST be no operation that replaces a whole file's content unconditionally.
+- **FR-051**: A direct edit MUST be a batch of changes, each anchored (by lines, by section, or by the n-th occurrence
+  of a text) and carrying the exact text it expects to replace, made against a stated file version.
+- **FR-052**: An edit without a stated version MUST be refused.
+- **FR-053**: A batch MUST be applied all at once or not at all by default, re-checking every expected text against the
+  live document at the moment of applying; on mismatch, the answer MUST list each conflicting change and the current
+  text. An agent MAY ask for the non-conflicting changes to be applied and the others reported.
+- **FR-054**: Edits made against an older version MUST be carried over the changes made since, as long as their
+  anchors are untouched; at least the last 60 minutes of each file's changes MUST be kept for this and for FR-062.
+- **FR-055**: A request carrying a request key MUST have its effect at most once for 24 hours; the same key with a
+  different body MUST be refused.
+- **FR-056**: A batch removing more than 20% of a document or more than 2,000 characters (instance-configurable) MUST
+  become a pending action.
+- **FR-057**: Agent edits MUST respect every lock and rule that applies to the user's own edits (for example, a project
+  held by a git operation).
+- **FR-058**: Each applied agent change MUST be revertible on its own, and all changes by one agent in a chosen period
+  MUST be revertible together, keeping human edits made in between.
+
+**Destructive actions and git**
+
+- **FR-059**: Deleting or moving a file, oversize deletions, and git pushes by an agent MUST become pending actions the
+  user approves in the app, shown in the project review list with the same accept/reject controls as suggestions, each
+  listing exactly what it removes or sends.
+- **FR-060**: Pending actions MUST expire after 24 hours; on approval, all permission and policy checks MUST run again
+  before the action executes; pushes MUST also require the user to re-authenticate and MUST never rewrite remote
+  history.
+- **FR-061**: Agents MUST be able to read git status, history and differences, and commit to the working branch, with
+  the matching scopes.
+
+**Concurrent-change awareness**
+
+- **FR-062**: An agent MUST be able to ask for the changes to a file since a version (who, which lines, the changed
+  text); when that version is older than the kept history it MUST be told to re-read the file.
+- **FR-063**: An agent MUST be able to open an edit session naming files and, optionally, regions (sections or line
+  ranges) it intends to change; every later response to that agent, whatever its purpose, MUST report files of the
+  session changed by others since the agent last saw them: author, lines, and whether they overlap its regions.
+- **FR-064**: Claimed regions MUST expire 5 minutes after the agent's last request unless renewed, and MUST be released
+  when the session closes.
+- **FR-065**: A region claimed by one agent MUST refuse other agents' claims and edits inside it, naming the holder and
+  expiry; it MUST NEVER block a human.
+- **FR-066**: People in the editor MUST see an agent at work as "<agent> for <user>", with its claimed region
+  highlighted; agents MUST be able to list who is in a file and where.
+- **FR-067**: Agents MUST be able to subscribe to live events for a granted project: file changed, review item and
+  proposal changes, pending action changes, access revoked.
+- **FR-068**: Files MUST be addressed by a stable identifier so that renames do not break an agent's work; a deleted
+  file MUST be reported as gone.
+
+**Limits and quotas**
+
+- **FR-069**: Agent requests MUST be rate-limited in their own buckets, never drawing on the user's browser limits or
+  the user's collaboration connection limits.
+- **FR-070**: Each grant MUST have daily quotas (defaults: 2,000 edits, 500 open suggestions per project, 200
+  suggestions per proposal); reaching one MUST pause the grant until the user resumes it or the day ends, and notify the
+  user.
+- **FR-071**: Size limits MUST be enforced before work is done (defaults: 1 MiB per read, 100 changes or 256 KiB per
+  batch, 200 search results); limits and remaining allowance MUST be announced in responses.
+
+**Oversight and audit**
+
+- **FR-072**: Every agent action MUST be audited with the user, the grant and the agent; every refusal MUST be audited
+  with the reason, as authorization denials are today.
+- **FR-073**: Users MUST have a page listing their grants with projects, scopes, expiry, last use, quota usage and
+  recent activity, with revoke, revoke-all, pause and resume.
+
+**Interoperability standards** (the request explicitly asks for a standards-compliant interface)
+
+- **FR-074**: Delegation MUST follow OAuth 2.1 and the OAuth 2.0 Security Best Current Practice (RFC 9700):
+  authorization code with PKCE (S256) and the device authorization grant (RFC 8628); no implicit or password grant.
+- **FR-075**: The service MUST publish authorization server metadata (RFC 8414) and protected resource metadata
+  (RFC 9728); support resource indicators (RFC 8707), rich authorization requests for projects and paths (RFC 9396),
+  DPoP sender-constrained credentials (RFC 9449), revocation (RFC 7009) and introspection (RFC 7662); dynamic client
+  registration (RFC 7591) only when the instance enables it.
+- **FR-076**: The agent interface MUST be described by an OpenAPI 3.1 document; errors MUST use Problem Details
+  (RFC 9457); versions and conditional requests MUST use HTTP validators (RFC 9110: `ETag`, `If-Match`,
+  `If-None-Match`, 304, 412, 428); retries MUST use the `Idempotency-Key` header; limits MUST be announced with the
+  `RateLimit` / `RateLimit-Policy` headers and `Retry-After`; live events MUST use Server-Sent Events; pagination MUST
+  use `Link` headers (RFC 8288).
+- **FR-077**: An MCP server MUST expose the agent interface as tools and file resources, authorize per the MCP
+  authorization specification, exchange its credential for an agent-interface credential (RFC 8693) so the user, grant
+  and agent stay visible, mark tools read-only, destructive or idempotent, and grant nothing the agent interface does
+  not.
+
+### Key Entities
+
+- **Agent client**: an agent application allowed on the instance (name, owner, how it authenticates, approval state).
+- **Agent grant**: one user's delegation to one client (projects, scopes, path patterns, expiry, quotas, state:
+  active, paused, revoked).
+- **Agent credential**: short-lived access and rotating renewal credentials of a grant, bound to the agent's key.
+- **Project agent policy**: per project: disabled, suggest-only, allowed.
+- **Instance agent setting**: off, approval-required, on; client self-registration on/off; default limits.
+- **Suggestion** (a review item kind): one proposed change with anchor, expected text, new text, rationale, outcome
+  (open, accepted, rejected, outdated, superseded, withdrawn), author user and originating grant.
+- **Proposal**: a titled group of suggestions from one agent request.
+- **Pending action**: a destructive request awaiting approval (kind, exact effects, requester, expiry, state).
+- **Edit session**: an agent's working context (files, last-seen versions, claimed regions, expiry).
+- **Agent change**: an applied agent edit or accepted batch, revertible as a unit.
+- **Audit record** (existing): extended with the originating grant.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: In a test of 1,000 agent edits applied while scripted humans type in the same files, zero human
+  keystrokes are lost and zero agent edits land on text other than the text they expected.
+- **SC-002**: After a role downgrade, removal, revocation, policy change or instance switch-off, 100% of the agent's
+  subsequent requests reflect it, including requests already in flight that had not yet written.
+- **SC-003**: A user connects an agent with read access to one project in under 2 minutes, without typing a password
+  into the agent.
+- **SC-004**: An editor accepts or rejects a 50-suggestion proposal in a single click, and undoes it in a single undo.
+- **SC-005**: An agent learns of a concurrent change to its file in the response to its next request, 100% of the time.
+- **SC-006**: A copied agent credential is refused 100% of the time when used without the agent's key, and expires
+  within 10 minutes even with it.
+- **SC-007**: A project owner stops every agent on their project in one action, effective on the next request.
+- **SC-008**: Every agent action in the audit log names the user and the agent; a reviewer can list everything one
+  agent did in a day in one view.
+- **SC-009**: An agent at its daily cap is paused within one request of reaching it; the user is notified.
+- **SC-010**: Agent traffic at its rate limit leaves the delegating user's own editing and collaboration unaffected.
+- **SC-011**: A standard MCP client connects and completes authorization using only the server address and the user's
+  consent.
+
+## Assumptions
+
+- **No server rendering for agents.** The constitution requires rendering to run in the browser and forbids sending
+  source to a server to render; agents receive AsciiDoc source only. This also removes rendered output as an
+  exfiltration channel.
+- **Egress consent.** Sending content to an agent is content leaving the system. The owner opting the project in
+  (FR-025) plus the member's grant naming the agent and the projects are together the explicit consent the constitution's client-side principle
+  requires; this is recorded as the feature's consent mechanism in the plan's Constitution Check.
+- **Constitution amendment.** The security constitution names session-based authentication as the authentication
+  standard; adding delegated agent credentials is an amendment, proposed with the plan.
+- **Roles** are the existing viewer, editor and owner; "editor" in this spec means editor or owner unless stated.
+- **Revision history** for rebasing and change reports: where it is kept is a planning decision, bounded by FR-054
+  (at least the last 60 minutes per file).
+- **Client approval**: instance administrators pre-approve agent clients; self-registration is an instance setting,
+  off by default (FR-011).
+- **Review module** (comments, tasks, anchoring, rail, detached tray, project review list) is reused, not duplicated.
+- **Agent edits land through the collaboration service**, as other server-side edits already do, so open editors see
+  them live.
+- **Pending actions** are approved by the user whose agent asked, or by a project owner.
+- **Defaults** (limits, quotas, expiries, thresholds) are instance-configurable; the values stated are defaults.
+- **Account suspension** does not exist today; account deletion and password change/reset are the revocation triggers.
+- **Phasing within the feature**: read-only (grants, credentials, read scopes, audit, policy, kill switches) →
+  suggestions → direct edits → create/delete/git behind approvals → MCP.
+- **Branch base**: this branch starts from the editor-ribbon branch (PR #21) and will be rebased onto `main` when that
+  merges.
+
+### Out of Scope
+
+- Server-side rendering or PDF generation for agents.
+- Agents managing members, settings, credentials, accounts or the instance.
+- Running a model inside AsciiDoCollab (the feature lets external agents in; it does not host one).
+- Branch switch and pull by agents.
