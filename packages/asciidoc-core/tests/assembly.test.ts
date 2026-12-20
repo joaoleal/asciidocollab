@@ -220,6 +220,54 @@ describe('assembleIncludes tag-filter wildcards', () => {
 describe('assembleIncludes hide mode (showIncludes:false)', () => {
   const hide = { showIncludes: false, withSourceMap: true } as const;
 
+  it('keeps an include in the document header out of the placeholders but keeps its attribute entries', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\nAna Rita\n:toc:\ninclude::attrs.adoc[]\n\nIntro {product}.\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': ':product: Tidewater\n',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
+    expect(result.content).toContain(':product: Tidewater');
+    expect(result.content).toContain('Intro Tidewater.');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+    expect(result.sourceMap!.lineToSource).toHaveLength(result.content.split('\n').length);
+  });
+
+  it('treats a leading run of attribute entries as a header', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\ninclude::attrs.adoc[]\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': ':product: Tidewater',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('drops the placeholder for a missing include in the header but keeps the one after it', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\ninclude::gone.adoc[]\n\ninclude::gone.adoc[]',
+    }), hide);
+    expect(result.content.match(/\[placeholder gone\.adoc\]/g)).toHaveLength(1);
+    expect(result.unresolved).toHaveLength(2);
+  });
+
+  it('places a placeholder for an include that opens a document without a header', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'Some prose.\ninclude::ch1.adoc[]',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('places a placeholder for a header-looking include in an included file', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\n\ninclude::part.adoc[]',
+      'part.adoc': '= Part\ninclude::ch1.adoc[]',
+      'ch1.adoc': '== One',
+    }), { showIncludes: false });
+    expect(result.content).toContain('[placeholder part.adoc]');
+  });
+
   it('emits a placeholder for a rejected (remote) target and tracks the source map', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'include::https://evil/x.adoc[]',

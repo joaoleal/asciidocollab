@@ -163,6 +163,9 @@ const DEFAULT_MAX_EXPANSIONS = 10_000;
 const ATTR_ENTRY_RE =
   /^:([A-Za-z0-9][\w-]*):.*$|^:!([A-Za-z0-9][\w-]*):[ \t]*$|^:([A-Za-z0-9][\w-]*)!:[ \t]*$/;
 
+// The document title line (`= Title`, or the Markdown-style `# Title`) that opens a header.
+const DOCUMENT_TITLE_RE = /^[=#][ \t]+\S/;
+
 /**
  * Format an ABSOLUTE `:leveloffset:` value entry body. The assembler emits absolute offsets (a bare
  * number, e.g. `2` or `0`) — never a relative `+N`/`-N` — so re-emitting one deterministically sets
@@ -336,6 +339,21 @@ export function assembleIncludes(
     // ancestor suffices to skip it. An empty/unparseable opener (`ifeval::[]`) still balances its
     // `endif`. The directive lines that open/close regions are still emitted verbatim for the renderer.
     const conditionals = new ConditionalRegionStack();
+    // Asciidoctor reads the root's document header (title, author and revision lines, attribute entries)
+    // up to the first blank line, and a passthrough block inside it is not parsed as a block: its
+    // opening `++++` is swallowed by the header, which leaves every later `++++` paired with the wrong
+    // partner and turns each later placeholder into escaped text. A hidden include in the header
+    // therefore contributes only its attribute entries. Only the root can have a header.
+    let inHeader = depth === 0 && overrideContent === undefined;
+    let headerStarted = false;
+
+    // The hide-mode placeholder for one include, attributed to its directive line; nothing in the header.
+    const placeholder = (target: string, directiveLine: number): string[] => {
+      if (inHeader) return [];
+      const block = buildPlaceholder(target);
+      if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
+      return [block];
+    };
 
     // Resolve + expand a single include target (sandbox-confined) at the current `offset`, returning
     // the lines to emit: the inlined child wrapped in absolute `:leveloffset:` set/restore entries, or
@@ -351,9 +369,7 @@ export function assembleIncludes(
         unresolved.push({ from: path, target: rawTarget, reason: resolved.reason });
         if (!emit) return [];
         if (hideMode) {
-          const block = buildPlaceholder(rawTarget);
-          if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
-          return [block];
+          return placeholder(rawTarget, directiveLine);
         }
         if (sources !== null) sources.push({ path, sourceLine: directiveLine });
         return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
@@ -362,9 +378,7 @@ export function assembleIncludes(
         unresolved.push({ from: path, target: rawTarget, reason: 'cycle' });
         if (!emit) return [];
         if (hideMode) {
-          const block = buildPlaceholder(resolved.path);
-          if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
-          return [block];
+          return placeholder(resolved.path, directiveLine);
         }
         if (sources !== null) sources.push({ path, sourceLine: directiveLine });
         return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
@@ -373,9 +387,7 @@ export function assembleIncludes(
         unresolved.push({ from: path, target: rawTarget, reason: 'depth' });
         if (!emit) return [];
         if (hideMode) {
-          const block = buildPlaceholder(resolved.path);
-          if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
-          return [block];
+          return placeholder(resolved.path, directiveLine);
         }
         if (sources !== null) sources.push({ path, sourceLine: directiveLine });
         return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
@@ -385,9 +397,7 @@ export function assembleIncludes(
         unresolved.push({ from: path, target: rawTarget, reason: 'not-found' });
         if (!emit) return [];
         if (hideMode) {
-          const block = buildPlaceholder(resolved.path);
-          if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
-          return [block];
+          return placeholder(resolved.path, directiveLine);
         }
         if (sources !== null) sources.push({ path, sourceLine: directiveLine });
         return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
@@ -401,9 +411,7 @@ export function assembleIncludes(
         unresolved.push({ from: path, target: rawTarget, reason: 'limit' });
         if (!emit) return [];
         if (hideMode) {
-          const block = buildPlaceholder(resolved.path);
-          if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
-          return [block];
+          return placeholder(resolved.path, directiveLine);
         }
         if (sources !== null) sources.push({ path, sourceLine: directiveLine });
         return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
@@ -439,9 +447,7 @@ export function assembleIncludes(
         const childAttributes = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, false, null);
         const lines: string[] = [];
         if (hideMode && emit) {
-          const block = buildPlaceholder(resolved.path);
-          if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
-          lines.push(block);
+          lines.push(...placeholder(resolved.path, directiveLine));
         }
         if (childOffset !== offset) {
           lines.push(`:leveloffset: ${absolute(childOffset)}`);
@@ -484,6 +490,15 @@ export function assembleIncludes(
     const lines = content.split('\n');
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
       const line = lines[lineIndex];
+      if (inHeader) {
+        if (line.trim() === '') {
+          if (headerStarted) inHeader = false;
+        } else if (!headerStarted) {
+          headerStarted = true;
+          // A document that opens with neither a title nor an attribute entry has no header.
+          if (!DOCUMENT_TITLE_RE.test(line) && !ATTR_ENTRY_RE.test(line) && !line.startsWith('//')) inHeader = false;
+        }
+      }
       // A region opener (`ifeval::[expr]`, or empty-bracket `ifdef`/`ifndef`) or closer (`endif::[]`)
       // moves the shared region stack; in emit:true mode the directive line is emitted verbatim so
       // the renderer sees the conditional. In emit:false (hidden-subtree attribute scan) the directive
