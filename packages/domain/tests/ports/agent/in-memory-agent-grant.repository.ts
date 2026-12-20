@@ -28,6 +28,13 @@ export class InMemoryAgentGrantRepository implements AgentGrantRepository {
     return [...this.storage.values()].filter((grant) => grant.agentClientId.equals(agentClientId) && grant.state !== 'REVOKED');
   }
 
+  async resumeQuotaPausedBefore(before: Date, at: Date): Promise<AgentGrant[]> {
+    return this.changeEach(
+      (grant) => grant.state === 'PAUSED' && grant.pauseReason === 'QUOTA' && grant.updatedAt.getTime() < before.getTime(),
+      (grant) => grant.resume(at),
+    );
+  }
+
   async recordUse(id: AgentGrantId, at: Date): Promise<void> {
     const stored = this.storage.get(id.value);
     if (stored === undefined || stored.state === 'REVOKED' || stored.lastUsedAt.getTime() >= at.getTime()) return;

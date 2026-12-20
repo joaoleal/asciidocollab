@@ -17,6 +17,7 @@ export async function usersRemoveRoute(app: FastifyInstance): Promise<void> {
       request.server.repos.projectMember,
       request.server.repos.session,
       request.server.repos.auditLog,
+      request.server.agent.endAgentGrant,
     );
     const result = await useCase.execute(actorId, targetId);
 

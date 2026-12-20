@@ -252,3 +252,4 @@ export {
   type NotifyUsersCommand,
 } from './notifications/notify-users';
 export * from './agent';
+export * from './sweeps';

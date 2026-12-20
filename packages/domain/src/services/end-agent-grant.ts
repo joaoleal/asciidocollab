@@ -15,6 +15,7 @@ import type { RequestContext } from '../types/request-context';
 import { recordAuditSuccess } from '../use-cases/audit-recording';
 import type { AgentRevokedCause, NotificationContent, NotifyUsersUseCase } from '../use-cases/notifications/notify-users';
 import type { AgentGrantId } from '../value-objects/ids/agent-grant-id';
+import type { ProjectId } from '../value-objects/ids/project-id';
 import type { UserId } from '../value-objects/ids/user-id';
 
 /** The stores and services ending a grant touches. */
@@ -134,6 +135,27 @@ export class EndAgentGrant {
       }
       await this.audit(grant, AUDIT_AGENT_GRANT_REVOKED, reason, options);
     }
+  }
+
+  /**
+   * Takes a project out of every grant of a member who left or was removed from it. The removal is
+   * permanent (re-adding the member restores nothing), the member's agent streams on the project close
+   * at once, and a grant left with no live project is revoked (`NO_PROJECTS`) with its notice.
+   *
+   * @param userId - The member who is no longer in the project.
+   * @param projectId - The project the member is no longer in.
+   * @param options - Who acts and from where.
+   * @returns The grants this call changed, those revoked included.
+   * @throws {Error} Only on a storage failure while changing the grants.
+   */
+  async removeMember(userId: UserId, projectId: ProjectId, options: EndAgentGrantOptions): Promise<AgentGrant[]> {
+    const changed = await this.deps.grants.markProjectRemoved(userId, projectId, 'MEMBER_REMOVED', this.deps.clock.now());
+    this.deps.streams.close({ kind: 'member', userId, projectId }, 'role');
+    await this.settleRevoked(
+      changed.filter((grant) => grant.state === 'REVOKED'),
+      options,
+    );
+    return changed;
   }
 
   /**

@@ -1,3 +1,4 @@
+import type { EndAgentGrant } from '../../services/end-agent-grant';
 import { UserId } from '../../value-objects/ids/user-id';
 import { UserRepository } from '../../ports/user/user.repository';
 import { DomainError } from '../../errors/domain-error';
@@ -37,6 +38,7 @@ export class ChangePasswordUseCase {
    * @param breachChecker - Service to check if a password appears in breach databases.
    * @param auditLogRepo - Repository the change is recorded in.
    * @param sessionRepo - Repository used to end the user's other sessions.
+   * @param endAgentGrant - Revokes every agent grant of the user, closing streams and notifying them.
    * @param logger - Reports an audit entry that could not be written.
    */
   constructor(
@@ -46,6 +48,7 @@ export class ChangePasswordUseCase {
     private readonly breachChecker: BreachChecker,
     private readonly auditLogRepo: AuditLogRepository,
     private readonly sessionRepo: SessionRepository,
+    private readonly endAgentGrant: EndAgentGrant,
     private readonly logger?: Logger,
   ) {}
 
@@ -122,6 +125,8 @@ export class ChangePasswordUseCase {
       return { success: false, error: new InvalidPasswordError('Current password is incorrect') };
     }
     await this.sessionRepo.deleteByUserId(userId, currentSessionId);
+    // A changed password ends every agent's access too: the old one may be how an agent was let in.
+    await this.endAgentGrant.revokeAllForUser(userId, 'PASSWORD_CHANGED', { actorId: userId, ...(context === undefined ? {} : { context }) });
 
     // Best-effort: the password change already committed before the audit write, so an
     // audit-store failure must NOT surface as the result (the failure reason must stay

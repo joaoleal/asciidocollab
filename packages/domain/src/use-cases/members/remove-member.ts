@@ -1,3 +1,4 @@
+import type { EndAgentGrant } from '../../services/end-agent-grant';
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { ProjectRepository } from '../../ports/project/project.repository';
@@ -26,6 +27,7 @@ export class RemoveMemberUseCase {
     private readonly projectRepo: ProjectRepository,
     private readonly projectMemberRepo: ProjectMemberRepository,
     private readonly auditLogRepo: AuditLogRepository,
+    private readonly endAgentGrant: EndAgentGrant,
     private readonly logger?: Logger,
   ) {}
 
@@ -85,6 +87,11 @@ export class RemoveMemberUseCase {
     }
 
     await this.projectMemberRepo.removeMember(projectId, targetUserId);
+    // The member's agents lose the project for good, at once.
+    await this.endAgentGrant.removeMember(targetUserId, projectId, {
+      actorId,
+      ...(context === undefined ? {} : { context }),
+    });
 
     await recordAuditSuccess(
       this.auditLogRepo,

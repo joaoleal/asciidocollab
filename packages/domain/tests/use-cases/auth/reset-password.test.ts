@@ -3,6 +3,8 @@ import { InMemoryUserRepository } from '../../ports/user/in-memory-user.reposito
 import { InMemoryPasswordResetTokenRepository } from '../../ports/auth-tokens/in-memory-password-reset-token.repository';
 import { InMemorySessionRepository } from '../../ports/user/in-memory-session.repository';
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
+import { agentRevocationWorld } from '../../services/agent-revocation-world';
+import { ProjectId } from '../../../src/value-objects/ids/project-id';
 import { User } from '../../../src/entities/user';
 import { UserId } from '../../../src/value-objects/ids/user-id';
 import { Email } from '../../../src/value-objects/identity/email';
@@ -59,8 +61,10 @@ describe('ResetPasswordUseCase', () => {
   let tokenRepo: InMemoryPasswordResetTokenRepository;
   let auditLogRepo: InMemoryAuditLogRepository;
   let sessionRepo: InMemorySessionRepository;
+  let agents: Awaited<ReturnType<typeof agentRevocationWorld>>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    agents = await agentRevocationWorld();
     userRepo = new InMemoryUserRepository();
     tokenRepo = new InMemoryPasswordResetTokenRepository();
     auditLogRepo = new InMemoryAuditLogRepository();
@@ -68,7 +72,7 @@ describe('ResetPasswordUseCase', () => {
   });
 
   function makeUseCase(hasher = makePasswordHasher()) {
-    return new ResetPasswordUseCase(userRepo, tokenRepo, hasher, makeTokenGenerator(), defaultPolicy, auditLogRepo, sessionRepo);
+    return new ResetPasswordUseCase(userRepo, tokenRepo, hasher, makeTokenGenerator(), defaultPolicy, auditLogRepo, sessionRepo, agents.endAgentGrant);
   }
 
   test('returns InvalidTokenError when token not found', async () => {
@@ -105,6 +109,21 @@ describe('ResetPasswordUseCase', () => {
     const result = await makeUseCase(hasher).execute(RAW_TOKEN, VALID_PASSWORD, 5);
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(PasswordReuseError);
+  });
+
+  test('revokes every agent grant of the user and tells the user the reset is why', async () => {
+    const userId = UserId.create(randomUUID());
+    await userRepo.save(makeUser(userId));
+    await tokenRepo.save(makeToken(userId));
+    const grant = await agents.grant(randomUUID(), userId, [ProjectId.create('550e8400-e29b-41d4-a716-446655440077')]);
+
+    const result = await makeUseCase().execute(RAW_TOKEN, VALID_PASSWORD, 5);
+
+    expect(result.success).toBe(true);
+    expect(await agents.grants.findById(grant.id)).toMatchObject({ state: 'REVOKED', revokedReason: 'PASSWORD_RESET' });
+    expect(agents.closed).toHaveLength(1);
+    const notices = await agents.notifications.listForUser(userId, { unreadOnly: false, limit: 10 });
+    expect(notices.map((notice) => notice.kind)).toEqual(['AGENT_REVOKED']);
   });
 
   test('resets password, updates history, and marks token used on success', async () => {
@@ -156,7 +175,7 @@ describe('ResetPasswordUseCase', () => {
     const throwingAudit = { save: jest.fn().mockRejectedValue(new Error('audit db down')) } as never;
     const logger = { warn: jest.fn() };
     const useCase = new ResetPasswordUseCase(
-      userRepo, tokenRepo, makePasswordHasher(), makeTokenGenerator(), defaultPolicy, throwingAudit, sessionRepo, logger,
+      userRepo, tokenRepo, makePasswordHasher(), makeTokenGenerator(), defaultPolicy, throwingAudit, sessionRepo, agents.endAgentGrant, logger,
     );
 
     // The password reset (the business operation) committed before the audit write,

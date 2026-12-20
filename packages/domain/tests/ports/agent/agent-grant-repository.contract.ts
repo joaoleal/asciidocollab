@@ -95,6 +95,22 @@ export interface AgentGrantContractDriver {
    */
   recordUse(id: string, at: Date): Promise<void>;
   /**
+   * Loads the grant and saves it paused for its quota (reason QUOTA) at the given time.
+   *
+   * @param id - The grant id.
+   * @param at - When the quota ran out.
+   * @returns Resolves once saved.
+   */
+  pauseForQuota(id: string, at: Date): Promise<void>;
+  /**
+   * Calls `resumeQuotaPausedBefore`.
+   *
+   * @param before - The start of the current UTC day.
+   * @param at - The sweep time.
+   * @returns The returned grant ids, sorted.
+   */
+  resumeQuotaPausedBefore(before: Date, at: Date): Promise<string[]>;
+  /**
    * Calls `listForClient`.
    *
    * @param client - The client.
@@ -254,6 +270,20 @@ export function describeAgentGrantRepositoryContract(makeDriver: () => Promise<A
       await driver.revokeAllForUser('bob', at(1000));
       await driver.recordUse(revoked, at(5 * 60_000));
       expect(await driver.find(revoked)).toMatchObject({ state: 'REVOKED', lastUsedAt: T0 });
+    });
+
+    it('resumes the grants paused for their quota on an earlier day, once, and no other paused grant', async () => {
+      const yesterday = await issue('alice', ['first']);
+      const byUser = await issue('alice', ['first']);
+      const today = await issue('bob', ['first']);
+      await driver.pauseForQuota(yesterday, at(2 * 60_000));
+      await driver.change(byUser, 'pause', at(2 * 60_000));
+      await driver.pauseForQuota(today, at(DAY + 60_000));
+      expect(await driver.resumeQuotaPausedBefore(at(DAY), at(DAY + 120_000))).toEqual([yesterday]);
+      expect(await driver.find(yesterday)).toMatchObject({ state: 'ACTIVE', pauseReason: null });
+      expect(await driver.find(byUser)).toMatchObject({ state: 'PAUSED', pauseReason: 'USER' });
+      expect(await driver.find(today)).toMatchObject({ state: 'PAUSED', pauseReason: 'QUOTA' });
+      expect(await driver.resumeQuotaPausedBefore(at(DAY), at(DAY + 180_000))).toEqual([]);
     });
 
     it('lists the grants of a client that are not revoked', async () => {

@@ -26,6 +26,7 @@ function buildTestServer() {
       email: { templates: { passwordChanged: { subject: 'changed', html: '<p>changed</p>' } } },
     },
   });
+  decorateApp(app, 'agent', { endAgentGrant: { revokeAllForUser: jest.fn().mockResolvedValue([]) } });
   app.register(passwordChangeRoute);
   return app;
 }

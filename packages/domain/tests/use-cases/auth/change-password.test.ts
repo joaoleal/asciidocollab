@@ -9,6 +9,8 @@ import { PasswordHasher } from '../../../src/services/password-hasher';
 import { BreachChecker } from '../../../src/services/breach-checker';
 import { InMemorySessionRepository } from '../../ports/user/in-memory-session.repository';
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
+import { agentRevocationWorld } from '../../services/agent-revocation-world';
+import { ProjectId } from '../../../src/value-objects/ids/project-id';
 
 const CURRENT_SESSION = 'current-session';
 
@@ -33,6 +35,7 @@ describe('ChangePasswordUseCase', () => {
   let breachChecker: BreachChecker;
   let auditLogRepo: InMemoryAuditLogRepository;
   let sessionRepo: InMemorySessionRepository;
+  let agents: Awaited<ReturnType<typeof agentRevocationWorld>>;
 
   const defaultPolicy: PasswordPolicy = {
     minLength: 8,
@@ -42,7 +45,8 @@ describe('ChangePasswordUseCase', () => {
     requireSymbols: false,
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    agents = await agentRevocationWorld();
     const testUser = createTestUser();
 
     userRepo = {
@@ -73,6 +77,7 @@ describe('ChangePasswordUseCase', () => {
       breachChecker,
       auditLogRepo,
       sessionRepo,
+      agents.endAgentGrant,
     );
   });
 
@@ -103,6 +108,31 @@ describe('ChangePasswordUseCase', () => {
       expect([...sessionRepo.sessions.keys()]).toEqual([CURRENT_SESSION, 'somebody-else']);
     });
 
+    test('revokes every agent grant of the user, closes their streams and tells the user why', async () => {
+      const userId = UserId.create('550e8400-e29b-41d4-a716-446655440000');
+      const project = ProjectId.create('550e8400-e29b-41d4-a716-446655440077');
+      const grant = await agents.grant('550e8400-e29b-41d4-a716-446655440071', userId, [project]);
+      const other = await agents.grant('550e8400-e29b-41d4-a716-446655440072', UserId.create('550e8400-e29b-41d4-a716-446655440009'), [project]);
+
+      await useCase.execute(userId, 'CurrentP@ssw0rd1', 'NewSecureP@ssw0rd1', 5, CURRENT_SESSION);
+
+      expect(await agents.grants.findById(grant.id)).toMatchObject({ state: 'REVOKED', revokedReason: 'PASSWORD_CHANGED' });
+      expect(await agents.grants.findById(other.id)).toMatchObject({ state: 'ACTIVE' });
+      expect(agents.closed.map((entry) => entry.id)).toEqual([`${grant.id.value}:${project.value}`]);
+      const notices = await agents.notifications.listForUser(userId, { unreadOnly: false, limit: 10 });
+      expect(notices.map((notice) => notice.kind)).toEqual(['AGENT_REVOKED']);
+    });
+
+    test('leaves agent grants alone when the change is refused', async () => {
+      const userId = UserId.create('550e8400-e29b-41d4-a716-446655440000');
+      const grant = await agents.grant('550e8400-e29b-41d4-a716-446655440071', userId, [ProjectId.create('550e8400-e29b-41d4-a716-446655440077')]);
+      jest.mocked(passwordHasher.verify).mockResolvedValue(false);
+
+      await useCase.execute(userId, 'WrongP@ssw0rd1', 'NewSecureP@ssw0rd1', 5, CURRENT_SESSION);
+
+      expect(await agents.grants.findById(grant.id)).toMatchObject({ state: 'ACTIVE' });
+    });
+
     test('records an audit log entry on successful password change', async () => {
       const result = await useCase.execute(
         UserId.create('550e8400-e29b-41d4-a716-446655440000'),
@@ -130,6 +160,7 @@ describe('ChangePasswordUseCase', () => {
         breachChecker,
         throwingAudit,
         sessionRepo,
+        agents.endAgentGrant,
         logger,
       );
 

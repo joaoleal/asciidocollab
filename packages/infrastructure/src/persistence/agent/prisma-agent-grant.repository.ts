@@ -168,7 +168,7 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
   }
 
   /**
-   * @param agentClientId - The client.
+   * @param agentClientId - The client whose grants are listed.
    * @returns Its active and paused grants.
    * @throws {Error} Only on a storage failure.
    */
@@ -182,7 +182,28 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
   }
 
   /**
-   * @param id - The grant.
+   * @param before - The start of the current UTC day.
+   * @param at - When the sweep runs.
+   * @returns The grants resumed, read back after the conditional update.
+   * @throws {Error} Only on a storage failure.
+   */
+  async resumeQuotaPausedBefore(before: Date, at: Date): Promise<AgentGrant[]> {
+    const resumed = await this.prisma.agentGrant.updateManyAndReturn({
+      where: { state: 'PAUSED', pauseReason: 'QUOTA', updatedAt: { lt: before } },
+      data: { state: 'ACTIVE', pauseReason: null, updatedAt: at },
+      select: { id: true },
+    });
+    if (resumed.length === 0) return [];
+    const rows = await this.prisma.agentGrant.findMany({
+      where: { id: { in: resumed.map((row) => row.id) } },
+      include: WITH_PROJECTS,
+      orderBy: { id: 'asc' },
+    });
+    return rows.map((row) => toDomain(row));
+  }
+
+  /**
+   * @param id - The grant the agent used.
    * @param at - When the agent used it.
    * @returns Resolves once recorded; a revoked grant or an earlier time changes nothing.
    * @throws {Error} Only on a storage failure.

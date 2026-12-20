@@ -15,6 +15,7 @@ import { ProjectMember } from '../../../src/entities/project-member';
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
 import { Role } from '../../../src/value-objects/identity/role';
 import { randomUUID } from 'crypto';
+import { agentRevocationWorld } from '../../services/agent-revocation-world';
 
 // Stands in for the window where another request demotes an admin between the target lookup and
 // the admin count, so the count reports fewer admins than the store still holds.
@@ -46,13 +47,15 @@ describe('RemoveUserUseCase', () => {
   let sessionRepo: InMemorySessionRepository;
   let auditLogRepo: InMemoryAuditLogRepository;
   let useCase: RemoveUserUseCase;
+  let agents: Awaited<ReturnType<typeof agentRevocationWorld>>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    agents = await agentRevocationWorld();
     userRepo = new InMemoryUserRepository();
     projectMemberRepo = new InMemoryProjectMemberRepository();
     sessionRepo = new InMemorySessionRepository();
     auditLogRepo = new InMemoryAuditLogRepository();
-    useCase = new RemoveUserUseCase(userRepo, projectMemberRepo, sessionRepo, auditLogRepo);
+    useCase = new RemoveUserUseCase(userRepo, projectMemberRepo, sessionRepo, auditLogRepo, agents.endAgentGrant);
   });
 
   test('returns PermissionDeniedError when actor is not admin', async () => {
@@ -120,6 +123,30 @@ describe('RemoveUserUseCase', () => {
     expect(logs.some((l) => l.action === 'user.removed')).toBe(true);
   });
 
+  test('revokes every agent grant of the removed user and closes their streams, without a notice', async () => {
+    const admin = makeUser(true);
+    const target = makeUser(false);
+    await userRepo.save(admin);
+    await userRepo.save(target);
+    const grant = await agents.grant(randomUUID(), target.id, [ProjectId.create(randomUUID())]);
+
+    await useCase.execute(admin.id, target.id);
+
+    expect(await agents.grants.findById(grant.id)).toMatchObject({ state: 'REVOKED', revokedReason: 'ACCOUNT_DELETED' });
+    expect(agents.closed).toHaveLength(1);
+    expect(await agents.notifications.listForUser(target.id, { unreadOnly: false, limit: 10 })).toEqual([]);
+  });
+
+  test('leaves agent grants alone when the removal is refused', async () => {
+    const admin = makeUser(true);
+    await userRepo.save(admin);
+    const grant = await agents.grant(randomUUID(), admin.id, [ProjectId.create(randomUUID())]);
+
+    await useCase.execute(admin.id, admin.id);
+
+    expect(await agents.grants.findById(grant.id)).toMatchObject({ state: 'ACTIVE' });
+  });
+
   test('returns PermissionDeniedError when the acting account no longer exists', async () => {
     const target = makeUser(false);
     await userRepo.save(target);
@@ -155,6 +182,7 @@ describe('RemoveUserUseCase', () => {
       projectMemberRepo,
       sessionRepo,
       auditLogRepo,
+      agents.endAgentGrant,
     );
 
     const result = await guarded.execute(admin.id, target.id);

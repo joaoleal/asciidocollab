@@ -1,0 +1,179 @@
+import { AUDIT_AGENT_CLIENT_APPROVED, AUDIT_AGENT_CLIENT_REMOVED, AUDIT_AGENT_CLIENT_SUSPENDED } from '../../audit-actions';
+import type { AgentClient } from '../../entities/agent/agent-client';
+import { AgentClientChangedError } from '../../errors/agent/agent-client-changed';
+import { AgentClientNotFoundError } from '../../errors/agent/agent-client-not-found';
+import { AgentStateTransitionError } from '../../errors/agent/agent-state-transition';
+import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
+import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
+import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
+import type { StreamRegistry } from '../../ports/events/stream-registry';
+import type { Logger } from '../../ports/observability/logger';
+import type { Clock } from '../../ports/time/clock';
+import type { EndAgentGrant } from '../../services/end-agent-grant';
+import type { Result } from '../../types/result';
+import type { RequestContext } from '../../types/request-context';
+import type { AgentClientId } from '../../value-objects/ids/agent-client-id';
+import type { UserId } from '../../value-objects/ids/user-id';
+import { recordAuditSuccess } from '../audit-recording';
+
+/** The stores and services client administration touches. */
+export interface ManageAgentClientsDependencies {
+  /** Registered clients. */
+  readonly clients: AgentClientRepository;
+  /** Grants, counted and revoked on removal. */
+  readonly grants: AgentGrantRepository;
+  /** Ends every grant of a removed client. */
+  readonly endAgentGrant: EndAgentGrant;
+  /** Open agent streams, closed when a client is suspended or removed. */
+  readonly streams: StreamRegistry;
+  /** The audit log. */
+  readonly auditLogs: AuditLogRepository;
+  /** The time of the change. */
+  readonly clock: Clock;
+  /** Sink for an audit write that failed. */
+  readonly logger?: Logger;
+}
+
+/** Who acts on a client, from where. */
+export interface AgentClientAction {
+  /** The instance administrator. */
+  readonly actorId: UserId;
+  /** The client's record id. */
+  readonly agentClientId: AgentClientId;
+  /** Request origin, for the audit. */
+  readonly context?: RequestContext;
+}
+
+/** A removal, carrying what the administrator was shown, so a change since refuses it. */
+export interface RemoveAgentClientCommand extends AgentClientAction {
+  /** The client's `updatedAt` as shown. */
+  readonly updatedAt: Date;
+  /** How many live grants the client had, as shown. */
+  readonly grantCount: number;
+}
+
+type ClientChangeError = AgentClientNotFoundError | AgentStateTransitionError;
+
+/**
+ * Loads a client, applies a state change and audits it; a change the state does not allow is an error
+ * result, not an exception.
+ *
+ * @param deps - Clients, audit and clock.
+ * @param action - Who acts on which client.
+ * @param change - The entity transition.
+ * @param auditAction - The audit action to record.
+ * @returns The changed client.
+ */
+async function changeClient(
+  deps: ManageAgentClientsDependencies,
+  action: AgentClientAction,
+  change: (client: AgentClient, at: Date) => AgentClient,
+  auditAction: string,
+): Promise<Result<AgentClient, ClientChangeError>> {
+  const client = await deps.clients.findById(action.agentClientId);
+  if (client === null || client.state === 'REMOVED') return { success: false, error: new AgentClientNotFoundError() };
+  let changed: AgentClient;
+  try {
+    changed = change(client, deps.clock.now());
+  } catch (error) {
+    if (error instanceof AgentStateTransitionError) return { success: false, error };
+    throw error;
+  }
+  await deps.clients.save(changed);
+  await recordAuditSuccess(
+    deps.auditLogs,
+    {
+      actorId: action.actorId,
+      projectId: null,
+      action: auditAction,
+      resourceType: 'AgentClient',
+      resourceId: changed.id.value,
+      metadata: { agentClientId: changed.id.value, name: changed.name, from: client.state, to: changed.state },
+      ...(action.context === undefined ? {} : { context: action.context }),
+    },
+    deps.logger,
+  );
+  return { success: true, value: changed };
+}
+
+/** Approves a pending client, or reinstates a suspended one, so users can grant it access. */
+export class ApproveAgentClientUseCase {
+  /**
+   * @param deps - Clients, grants, streams, audit and clock.
+   */
+  constructor(private readonly deps: ManageAgentClientsDependencies) {}
+
+  /**
+   * Approves the client.
+   *
+   * @param action - Who approves which client.
+   * @returns The approved client, "not found", or a transition error for an approved client.
+   * @throws {Error} Only on a storage failure.
+   */
+  async execute(action: AgentClientAction): Promise<Result<AgentClient, ClientChangeError>> {
+    return changeClient(
+      this.deps,
+      action,
+      (client, at) => (client.state === 'SUSPENDED' ? client.reinstate(at) : client.approve(at)),
+      AUDIT_AGENT_CLIENT_APPROVED,
+    );
+  }
+}
+
+/** Suspends an approved client: its tokens stop working at once and its open streams close. */
+export class SuspendAgentClientUseCase {
+  /**
+   * @param deps - Clients, grants, streams, audit and clock.
+   */
+  constructor(private readonly deps: ManageAgentClientsDependencies) {}
+
+  /**
+   * Suspends the client.
+   *
+   * @param action - Who suspends which client.
+   * @returns The suspended client, "not found", or a transition error for a client not approved.
+   * @throws {Error} Only on a storage failure.
+   */
+  async execute(action: AgentClientAction): Promise<Result<AgentClient, ClientChangeError>> {
+    const result = await changeClient(this.deps, action, (client, at) => client.suspend(at), AUDIT_AGENT_CLIENT_SUSPENDED);
+    if (result.success) this.deps.streams.close({ kind: 'client', agentClientId: action.agentClientId }, 'client_not_allowed');
+    return result;
+  }
+}
+
+/**
+ * Removes a client for good and revokes every grant of it (`CLIENT_REMOVED`). The administrator confirms
+ * the client as shown: when it changed since, or its live grant count differs, the removal is refused so
+ * nobody destroys more than they saw.
+ */
+export class RemoveAgentClientUseCase {
+  /**
+   * @param deps - Clients, grants, revocation, streams, audit and clock.
+   */
+  constructor(private readonly deps: ManageAgentClientsDependencies) {}
+
+  /**
+   * Removes the client.
+   *
+   * @param command - Who removes which client, and what they were shown.
+   * @returns The removed client, "not found", or "changed since shown".
+   * @throws {Error} Only on a storage failure.
+   */
+  async execute(command: RemoveAgentClientCommand): Promise<Result<AgentClient, ClientChangeError | AgentClientChangedError>> {
+    const client = await this.deps.clients.findById(command.agentClientId);
+    if (client === null || client.state === 'REMOVED') return { success: false, error: new AgentClientNotFoundError() };
+    const grants = await this.deps.grants.listForClient(client.id);
+    if (client.updatedAt.getTime() !== command.updatedAt.getTime() || grants.length !== command.grantCount) {
+      return { success: false, error: new AgentClientChangedError() };
+    }
+    const removed = await changeClient(this.deps, command, (current, at) => current.remove(at), AUDIT_AGENT_CLIENT_REMOVED);
+    if (!removed.success) return removed;
+    this.deps.streams.close({ kind: 'client', agentClientId: client.id }, 'client_not_allowed');
+    const options = { actorId: command.actorId, ...(command.context === undefined ? {} : { context: command.context }) };
+    // Every grant, including one made between the count and the removal: none may outlive the client.
+    for (const grant of await this.deps.grants.listForClient(client.id)) {
+      await this.deps.endAgentGrant.revoke(grant.id, 'CLIENT_REMOVED', options);
+    }
+    return removed;
+  }
+}

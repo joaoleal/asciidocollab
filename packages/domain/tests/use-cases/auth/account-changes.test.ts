@@ -24,6 +24,7 @@ import { InMemoryEmailVerificationTokenRepository } from '../../ports/auth-token
 import { InMemoryPasswordResetTokenRepository } from '../../ports/auth-tokens/in-memory-password-reset-token.repository';
 import { InMemorySessionRepository } from '../../ports/user/in-memory-session.repository';
 import { InMemoryUserRepository } from '../../ports/user/in-memory-user.repository';
+import { agentRevocationWorld } from '../../services/agent-revocation-world';
 
 const USER_ID = UserId.create('550e8400-e29b-41d4-a716-446655440000');
 const ADMIN_ID = UserId.create('550e8400-e29b-41d4-a716-446655440001');
@@ -66,8 +67,10 @@ describe('Changing one thing about an account', () => {
   let users: InMemoryUserRepository;
   let auditLog: InMemoryAuditLogRepository;
   let sessions: InMemorySessionRepository;
+  let agents: Awaited<ReturnType<typeof agentRevocationWorld>>;
 
   beforeEach(async () => {
+    agents = await agentRevocationWorld();
     users = new InMemoryUserRepository();
     auditLog = new InMemoryAuditLogRepository();
     sessions = new InMemorySessionRepository();
@@ -79,7 +82,7 @@ describe('Changing one thing about an account', () => {
   const changes: Array<[string, () => Promise<{ success: boolean }>, object]> = [
     [
       'the password',
-      () => new ChangePasswordUseCase(users, hasher, policy, breachChecker, auditLog, sessions)
+      () => new ChangePasswordUseCase(users, hasher, policy, breachChecker, auditLog, sessions, agents.endAgentGrant)
         .execute(USER_ID, 'old', NEW_PASSWORD, 5, 'session'),
       { passwordHash: `hash of ${NEW_PASSWORD}`, passwordHistory: ['hash of older', 'hash of old'] },
     ],
@@ -90,7 +93,7 @@ describe('Changing one thing about an account', () => {
         await tokens.save(
           new PasswordResetToken(PasswordResetTokenId.create(TOKEN_ID), USER_ID, 'hash of raw', IN_AN_HOUR, null, new Date()),
         );
-        return new ResetPasswordUseCase(users, tokens, hasher, tokenGenerator, policy, auditLog, sessions)
+        return new ResetPasswordUseCase(users, tokens, hasher, tokenGenerator, policy, auditLog, sessions, agents.endAgentGrant)
           .execute('raw', NEW_PASSWORD, 5);
       },
       { passwordHash: `hash of ${NEW_PASSWORD}`, passwordHistory: ['hash of older', 'hash of old'] },

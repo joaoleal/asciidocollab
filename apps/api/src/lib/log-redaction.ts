@@ -28,6 +28,10 @@ export const API_LOG_REDACT_PATHS: readonly string[] = [
   'req.body.token',
   'req.body.email',
   'req.body.accountUsername',
+  // The device page's typed user code and the consent page's request id stand in for a device code
+  // and an authorization request.
+  'req.body.userCode',
+  'req.body.requestId',
   ...AGENT_CREDENTIAL_FIELDS.map((field) => `req.body.${field}`),
   ...AGENT_CREDENTIAL_FIELDS.map((field) => `req.query.${field}`),
 ];

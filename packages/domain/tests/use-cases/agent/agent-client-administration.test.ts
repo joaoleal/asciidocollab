@@ -1,0 +1,202 @@
+import type { AgentRefusalReason } from '@asciidocollab/primitives';
+import {
+  AgentClientChangedError,
+  AgentClientNotFoundError,
+  AgentOAuthError,
+  AgentRefusedError,
+  AgentStateTransitionError,
+  ApproveAgentClientUseCase,
+  AUDIT_AGENT_CLIENT_REGISTERED,
+  ListAgentClientsUseCase,
+  RegisterAgentClientUseCase,
+  RemoveAgentClientUseCase,
+  secretMatches,
+  SuspendAgentClientUseCase,
+} from '../../../src';
+import type { RegisterAgentClientCommand } from '../../../src';
+import { AgentClientId } from '../../../src/value-objects/ids/agent-client-id';
+import { CONFIDENTIAL_CLIENT, connectedAgent, NOW, oauthWorld, PENDING_CLIENT, PROJECT, PUBLIC_CLIENT, USER } from './oauth-world';
+import type { OAuthWorld } from './oauth-world';
+
+const ADMIN = USER;
+const MISSING = AgentClientId.create('550e8400-e29b-41d4-a716-446655440029');
+
+/**
+ * Builds the administration use cases over the world.
+ *
+ * @param world - The server.
+ * @returns The use cases and the reasons streams were closed with.
+ */
+function administration(world: OAuthWorld) {
+  const deps = {
+    clients: world.clients,
+    grants: world.grants,
+    endAgentGrant: world.endAgentGrant,
+    streams: world.streams,
+    auditLogs: world.auditLogs,
+    clock: world.clock,
+  };
+  return {
+    register: new RegisterAgentClientUseCase({ clients: world.clients, settings: world.settings, auditLogs: world.auditLogs, clock: world.clock }),
+    approve: new ApproveAgentClientUseCase(deps),
+    suspend: new SuspendAgentClientUseCase(deps),
+    remove: new RemoveAgentClientUseCase(deps),
+    list: new ListAgentClientsUseCase(world.clients, world.grants),
+  };
+}
+
+/**
+ * Opens a stream for the public client's grant and records the reason it is closed with.
+ *
+ * @param world - The server.
+ * @param grantId - The grant's id.
+ * @returns The reasons it was closed with.
+ */
+function openStream(world: OAuthWorld, grantId: Parameters<OAuthWorld['streams']['tryRegister']>[0]['grantId']): AgentRefusalReason[] {
+  const closed: AgentRefusalReason[] = [];
+  world.streams.tryRegister(
+    { id: 'stream-1', grantId, userId: USER, projectId: PROJECT, agentClientId: PUBLIC_CLIENT, close: (reason) => closed.push(reason) },
+    4,
+  );
+  return closed;
+}
+
+const registration = (overrides: Partial<RegisterAgentClientCommand> = {}): RegisterAgentClientCommand => ({
+  actorId: null,
+  via: 'DYNAMIC_REGISTRATION',
+  name: 'Writing helper',
+  redirectUris: ['https://helper.example.com/cb'],
+  grantTypes: ['authorization_code', 'refresh_token'],
+  confidential: true,
+  ...overrides,
+});
+
+describe('registering an agent client', () => {
+  it('stores a pending client, returns its secret once and keeps only the hash, and audits', async () => {
+    const world = await oauthWorld();
+    await world.settings.setClientSelfRegistration(true);
+    const result = await administration(world).register.execute(registration());
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    const stored = await world.clients.findById(result.value.client.id);
+    expect(stored?.state).toBe('PENDING');
+    expect(stored?.secretHash).not.toBe(result.value.clientSecret);
+    expect(secretMatches(result.value.clientSecret ?? '', stored?.secretHash ?? '')).toBe(true);
+    const entries = await world.auditLogs.findAll();
+    expect(entries.map((entry) => entry.action)).toContain(AUDIT_AGENT_CLIENT_REGISTERED);
+  });
+
+  it('gives a public client no secret', async () => {
+    const world = await oauthWorld();
+    const result = await administration(world).register.execute(registration({ via: 'ADMIN', actorId: ADMIN, confidential: false }));
+    expect(result.success && result.value.clientSecret).toBeNull();
+  });
+
+  it.each<[string, Partial<RegisterAgentClientCommand>]>([
+    ['a wildcard redirect URI', { redirectUris: ['https://*.example.com/cb'] }],
+    ['a redirect URI with a fragment', { redirectUris: ['https://helper.example.com/cb#x'] }],
+    ['a plain http redirect URI to another host', { redirectUris: ['http://helper.example.com/cb'] }],
+    ['a name with a bidirectional control character', { name: 'Helper\u202Egnp.exe' }],
+    ['a name with a control character', { name: 'Helper\u0007' }],
+    ['a name longer than 60 characters', { name: 'x'.repeat(61) }],
+    ['an unknown grant type', { grantTypes: ['password'] }],
+    ['the token exchange grant, which only an administrator sets up', { grantTypes: ['token_exchange'] }],
+  ])('refuses %s', async (_label, overrides) => {
+    const world = await oauthWorld();
+    await world.settings.setClientSelfRegistration(true);
+    const result = await administration(world).register.execute(registration(overrides));
+    expect(result.success ? null : result.error).toBeInstanceOf(AgentOAuthError);
+  });
+
+  it('accepts a loopback redirect URI for a native client', async () => {
+    const world = await oauthWorld();
+    await world.settings.setClientSelfRegistration(true);
+    const result = await administration(world).register.execute(registration({ redirectUris: ['http://127.0.0.1/callback'], confidential: false }));
+    expect(result.success).toBe(true);
+  });
+
+  it('refuses a dynamic registration while self-registration is closed or agents are off, but not an administrator’s', async () => {
+    const world = await oauthWorld();
+    const { register } = administration(world);
+    const closed = await register.execute(registration());
+    expect(closed.success ? null : closed.error).toBeInstanceOf(AgentRefusedError);
+    await world.settings.setClientSelfRegistration(true);
+    await world.settings.setMode('off');
+    const off = await register.execute(registration());
+    expect(off.success ? null : off.error).toBeInstanceOf(AgentRefusedError);
+    const admin = await register.execute(registration({ via: 'ADMIN', actorId: ADMIN }));
+    expect(admin.success).toBe(true);
+  });
+});
+
+describe('approving, suspending and removing a client', () => {
+  it('approves a pending client and reinstates a suspended one', async () => {
+    const world = await oauthWorld();
+    const { approve, suspend } = administration(world);
+    const approved = await approve.execute({ actorId: ADMIN, agentClientId: PENDING_CLIENT });
+    expect(approved.success && approved.value.state).toBe('APPROVED');
+    await suspend.execute({ actorId: ADMIN, agentClientId: PENDING_CLIENT });
+    const reinstated = await approve.execute({ actorId: ADMIN, agentClientId: PENDING_CLIENT });
+    expect(reinstated.success && reinstated.value.state).toBe('APPROVED');
+    const again = await approve.execute({ actorId: ADMIN, agentClientId: PENDING_CLIENT });
+    expect(again.success ? null : again.error).toBeInstanceOf(AgentStateTransitionError);
+    const missing = await approve.execute({ actorId: ADMIN, agentClientId: MISSING });
+    expect(missing.success ? null : missing.error).toBeInstanceOf(AgentClientNotFoundError);
+  });
+
+  it('closes the client’s open streams when it is suspended', async () => {
+    const world = await oauthWorld();
+    const { grant } = await connectedAgent(world);
+    const closed = openStream(world, grant.id);
+    await administration(world).suspend.execute({ actorId: ADMIN, agentClientId: PUBLIC_CLIENT });
+    expect(closed).toEqual(['client_not_allowed']);
+  });
+
+  it('removes a client as shown, revoking every grant of it and closing its streams', async () => {
+    const world = await oauthWorld();
+    const { grant } = await connectedAgent(world);
+    const closed = openStream(world, grant.id);
+    const client = await world.clients.findById(PUBLIC_CLIENT);
+    const result = await administration(world).remove.execute({
+      actorId: ADMIN,
+      agentClientId: PUBLIC_CLIENT,
+      updatedAt: client?.updatedAt ?? NOW,
+      grantCount: 1,
+    });
+    expect(result.success && result.value.state).toBe('REMOVED');
+    expect(await world.grants.findById(grant.id)).toMatchObject({ state: 'REVOKED', revokedReason: 'CLIENT_REMOVED' });
+    expect(closed.length).toBeGreaterThan(0);
+  });
+
+  it('refuses a removal when the grant count or the client changed since it was shown', async () => {
+    const world = await oauthWorld();
+    await connectedAgent(world);
+    const { remove, suspend } = administration(world);
+    const stale = await remove.execute({ actorId: ADMIN, agentClientId: PUBLIC_CLIENT, updatedAt: NOW, grantCount: 0 });
+    expect(stale.success ? null : stale.error).toBeInstanceOf(AgentClientChangedError);
+    world.clock.advance(1000);
+    await suspend.execute({ actorId: ADMIN, agentClientId: PUBLIC_CLIENT });
+    const changed = await remove.execute({ actorId: ADMIN, agentClientId: PUBLIC_CLIENT, updatedAt: NOW, grantCount: 1 });
+    expect(changed.success ? null : changed.error).toBeInstanceOf(AgentClientChangedError);
+  });
+});
+
+describe('listing clients', () => {
+  it('searches by name or client id, filters by state, pages, and counts live grants', async () => {
+    const world = await oauthWorld();
+    await connectedAgent(world);
+    const { list } = administration(world);
+    const pending = await list.execute({ state: 'PENDING' });
+    expect(pending.items.map((item) => item.client.id)).toEqual([PENDING_CLIENT]);
+    const searched = await list.execute({ q: 'CONFIDENTIAL' });
+    expect(searched.items.map((item) => item.client.id)).toEqual([CONFIDENTIAL_CLIENT]);
+    const first = await list.execute({ limit: 2 });
+    expect(first.items).toHaveLength(2);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await list.execute({ limit: 2, cursor: first.nextCursor ?? '' });
+    expect(second.items).toHaveLength(1);
+    expect(second.nextCursor).toBeNull();
+    const all = [...first.items, ...second.items];
+    expect(all.find((item) => item.client.id.equals(PUBLIC_CLIENT))?.grantCount).toBe(1);
+  });
+});

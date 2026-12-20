@@ -200,11 +200,16 @@ function tooManyRequests(reply: FastifyReply, retryAfterSeconds: number): Error 
  * authentication too often. The token endpoint installs it too and reports its failures itself.
  *
  * @param scope - The encapsulated Fastify instance to guard.
- * @param limiter - The failure counter shared across the agent interface and the token endpoint.
+ * @param limiter - The failure counter shared across the agent interface and the token endpoint, or a
+ * function reading it off the request when the scope is registered before the counter exists.
  */
-export function installFailedAuthenticationGuard(scope: FastifyInstance, limiter: FailedAuthenticationLimiter): void {
+export function installFailedAuthenticationGuard(
+  scope: FastifyInstance,
+  limiter: FailedAuthenticationLimiter | ((request: FastifyRequest) => FailedAuthenticationLimiter),
+): void {
   scope.addHook('onRequest', async (request, reply) => {
-    const wait = limiter.retryAfterSeconds(request.ip);
+    const counter = typeof limiter === 'function' ? limiter(request) : limiter;
+    const wait = counter.retryAfterSeconds(request.ip);
     if (wait !== null) throw tooManyRequests(reply, wait);
   });
 }

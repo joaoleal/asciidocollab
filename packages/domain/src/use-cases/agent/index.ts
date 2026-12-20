@@ -15,3 +15,6 @@ export * from './refresh-agent-token';
 export * from './revoke-agent-token';
 export * from './introspect-agent-token';
 export * from './authenticate-agent-request';
+export * from './register-agent-client';
+export * from './manage-agent-clients';
+export * from './list-agent-clients';

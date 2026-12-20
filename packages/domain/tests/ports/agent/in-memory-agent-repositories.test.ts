@@ -186,6 +186,11 @@ describeAgentGrantRepositoryContract(async () => {
       await repository.save(stale.pause('USER', at));
     },
     recordUse: (id, at) => repository.recordUse(AgentGrantId.create(id), at),
+    async pauseForQuota(id, at) {
+      const grant = await load(id);
+      await repository.save(grant.pause('QUOTA', at));
+    },
+    resumeQuotaPausedBefore: async (before, at) => ids(await repository.resumeQuotaPausedBefore(before, at)),
     listForClient: async (key) => ids(await repository.listForClient(key === 'other' ? POLICY_CLIENTS.a : CLIENT)),
     find: async (id) => grantSnapshot(await repository.findById(AgentGrantId.create(id))),
     listForUser: async (user) => idsInOrder(await repository.listForUser(USERS[user])),

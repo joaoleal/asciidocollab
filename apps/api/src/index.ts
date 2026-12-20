@@ -61,6 +61,9 @@ import { createStores } from './di/stores';
 import { createServices } from './di/services';
 import { registerPlugins } from './di/plugins';
 import { registerRoutes } from './di/routes';
+import { createAgentContainer } from './di/agent';
+import type { AgentContainer } from './di/agent';
+import { agentSweepsPlugin } from './plugins/agent-sweeps';
 import { createInternalServer } from './internal-server';
 import type { GitCredentialRenewal } from './lib/git-credential-renewal';
 import { createShutdown } from './lib/graceful-shutdown';
@@ -200,6 +203,8 @@ export interface AppContainer {
     /** Per-provider signature verification and payload parsing for inbound webhook deliveries. */
     webhookProviderAdapters: WebhookProviderAdapterRegistry;
   };
+  /** The authorization server and agent services; built from the database when not supplied. */
+  agent?: AgentContainer;
 }
 
 /**
@@ -261,6 +266,24 @@ export async function buildServer(overrides?: Partial<AppContainer>) {
   }
 
   await registerPlugins(app);
+
+  // After the plugins: the container closes this process's agent streams, which a plugin decorates.
+  if (overrides?.agent) {
+    app.decorate('agent', overrides.agent);
+  } else if (app.prisma) {
+    app.decorate(
+      'agent',
+      createAgentContainer({
+        config: appConfig,
+        prisma: app.prisma,
+        streams: app.agentStreams,
+        auditLogs: app.repos.auditLog,
+        members: app.repos.projectMember,
+        systemSettings: app.repos.systemSetting,
+      }),
+    );
+    await app.register(agentSweepsPlugin);
+  }
 
   return app;
 }
@@ -344,6 +367,7 @@ declare module 'fastify' {
   interface FastifyInstance {
     config: ReturnType<typeof getConfig>;
     prisma: PrismaClient;
+    agent: AgentContainer;
     repos: {
       user: UserRepository;
       project: ProjectRepository;

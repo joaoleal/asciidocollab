@@ -257,11 +257,13 @@ export type OAuthWorld = Awaited<ReturnType<typeof oauthWorld>>;
  *
  * @param world - The server.
  * @param overrides - Authorization parameters to replace.
+ * @param expiresAt - When the consented grant ends; in 30 days by default.
  * @returns The issued tokens and the grant id.
  */
 export async function connectedAgent(
   world: OAuthWorld,
   overrides: Partial<Record<keyof AuthorizationQuery, string | undefined>> = {},
+  expiresAt: Date = new Date(NOW.getTime() + 30 * DAY_MS),
 ) {
   const started = await world.startAuthorization.execute(authorizeQuery(overrides), USER);
   if (!started.success) throw new Error(`authorize failed: ${started.error.message}`);
@@ -272,7 +274,7 @@ export async function connectedAgent(
     scopes: ['files:read', 'review:write'],
     projectIds: [PROJECT.value, SECOND_PROJECT.value],
     pathPatterns: [],
-    expiresAt: new Date(NOW.getTime() + 30 * DAY_MS),
+    expiresAt,
     allowRequestsFromEditors: false,
   });
   if (!decided.success) throw new Error(`consent failed: ${decided.error.message}`);

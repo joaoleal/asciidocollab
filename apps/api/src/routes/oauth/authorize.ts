@@ -1,0 +1,90 @@
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import { AgentOAuthError, UserId } from '@asciidocollab/domain';
+import type { AuthorizationQuery, DomainError } from '@asciidocollab/domain';
+import { routeRateLimit } from './oauth-http';
+import '../../types/session';
+
+/** The query parameters of `GET /oauth/authorize`, by their wire names. */
+const QUERY_NAMES: Readonly<Record<string, keyof AuthorizationQuery>> = {
+  response_type: 'responseType',
+  client_id: 'clientId',
+  redirect_uri: 'redirectUri',
+  scope: 'scope',
+  state: 'state',
+  code_challenge: 'codeChallenge',
+  code_challenge_method: 'codeChallengeMethod',
+  resource: 'resource',
+  authorization_details: 'authorizationDetails',
+  dpop_jkt: 'dpopJkt',
+};
+
+/**
+ * Escapes text for an HTML page.
+ *
+ * @param text - Plain text.
+ * @returns The text with `& < > " '` escaped.
+ */
+function escapeHtml(text: string): string {
+  return text.replaceAll(/[&<>"']/g, (character) => `&#${character.codePointAt(0)};`);
+}
+
+/**
+ * Shows an authorization error to the person in the browser. The client is never redirected to: its
+ * identity or redirect URI may be what is wrong.
+ *
+ * @param reply - Fastify reply the answer is sent on.
+ * @param status - 400 for a bad request, 403 while agents are off.
+ * @param code - The OAuth error code.
+ * @param description - What went wrong, in a sentence.
+ * @returns The sent reply.
+ */
+function errorPage(reply: FastifyReply, status: number, code: string, description: string): FastifyReply {
+  const html =
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Agent authorization failed</title></head>' +
+    `<body><h1>The agent could not be authorized</h1><p>${escapeHtml(description)}</p><p><code>${escapeHtml(code)}</code></p></body></html>`;
+  return reply.status(status).header('cache-control', 'no-store').type('text/html; charset=utf-8').send(html);
+}
+
+/**
+ * Shows a use case's error as a page.
+ *
+ * @param reply - Fastify reply the answer is sent on.
+ * @param error - The use case's error.
+ * @returns The sent reply.
+ */
+function failurePage(reply: FastifyReply, error: DomainError): FastifyReply {
+  if (error instanceof AgentOAuthError) return errorPage(reply, 400, error.code, error.description);
+  return errorPage(reply, 403, 'access_denied', 'Agents are turned off on this instance.');
+}
+
+/**
+ * Registers `GET /oauth/authorize`: a person not signed in is sent to sign in and back; a signed-in
+ * person's request is validated and, when valid, the browser goes to the consent page with the request
+ * id. An invalid request is shown as an error page and never redirected to the client.
+ *
+ * @param app - The Fastify instance.
+ */
+export async function oauthAuthorizeRoute(app: FastifyInstance): Promise<void> {
+  app.get('/oauth/authorize', { config: { rateLimit: routeRateLimit(app.config.agent.oauth.authorize) } }, async (request, reply) => {
+    const { agent } = request.server;
+    const { userId } = request.session;
+    if (userId === undefined || request.session.emailVerified !== true) {
+      return reply.redirect(`${agent.addresses.issuer}/login?redirect=${encodeURIComponent(request.url)}`, 302);
+    }
+    const raw = request.query;
+    const query: Record<string, string> = {};
+    if (raw !== null && typeof raw === 'object') {
+      for (const [name, value] of Object.entries(raw)) {
+        const key = QUERY_NAMES[name];
+        if (key === undefined) continue;
+        if (typeof value !== 'string') return errorPage(reply, 400, 'invalid_request', `The ${name} parameter is repeated.`);
+        query[key] = value;
+      }
+    }
+    const started = await agent.startAuthorization.execute(query, UserId.create(userId));
+    if (!started.success) return failurePage(reply, started.error);
+    return reply
+      .header('cache-control', 'no-store')
+      .redirect(`${agent.addresses.issuer}/agent-consent?requestId=${encodeURIComponent(started.value.requestId)}`, 302);
+  });
+}

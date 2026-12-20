@@ -105,3 +105,4 @@ export {
 export { GitWorkerRepositoryWebhookDeregistrar } from './git-worker-repository-webhook-deregistrar';
 export { JoseDpopProofVerifier, DPOP_ALGORITHMS, normaliseHtu } from './dpop-proof-verifier';
 export { HmacDpopNonceIssuer, DPOP_NONCE_SLOT_MS } from './dpop-nonce-issuer';
+export { SignedAgentConsentRequests } from './signed-agent-consent-requests';

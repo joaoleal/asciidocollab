@@ -42,6 +42,14 @@ describe('API log redaction', () => {
     expect(logged.req.body.grant_type).toBe('refresh_token');
   });
 
+  it('blanks the device page’s typed user code and the consent page’s request id', () => {
+    const lines: string[] = [];
+    capturingLogger(lines).info({ req: { body: { userCode: SECRET, requestId: SECRET, approve: true } } }, 'probe');
+
+    expect(lines.join('')).not.toContain(SECRET);
+    expect(JSON.parse(lines[0]).req.body.approve).toBe(true);
+  });
+
   it('still blanks the browser credentials it always did', () => {
     const lines: string[] = [];
     capturingLogger(lines).info(

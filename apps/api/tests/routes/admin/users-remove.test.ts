@@ -30,6 +30,7 @@ function buildTestServer() {
     session: { deleteByUserId: jest.fn() },
     auditLog: { save: jest.fn() },
   });
+  decorateApp(app, 'agent', { endAgentGrant: { revokeAllForUser: jest.fn().mockResolvedValue([]) } });
   app.register(usersRemoveRoute);
   return app;
 }

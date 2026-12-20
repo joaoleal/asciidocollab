@@ -1,3 +1,4 @@
+import { agentRevocationWorld } from '../../services/agent-revocation-world';
 import { RemoveMemberUseCase } from '../../../src/use-cases/members/remove-member';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
@@ -24,12 +25,15 @@ describe('RemoveMemberUseCase', () => {
   const secondOwnerId = UserId.create('550e8400-e29b-41d4-a716-446655440003');
   const nonMemberId = UserId.create('550e8400-e29b-41d4-a716-446655440004');
   const projectId = ProjectId.create('660e8400-e29b-41d4-a716-446655440001');
+  const otherProjectId = ProjectId.create('660e8400-e29b-41d4-a716-446655440002');
+  let agents: Awaited<ReturnType<typeof agentRevocationWorld>>;
 
   beforeEach(async () => {
+    agents = await agentRevocationWorld();
     projectRepo = new InMemoryProjectRepository();
     projectMemberRepo = new InMemoryProjectMemberRepository();
     auditLogRepo = new InMemoryAuditLogRepository();
-    useCase = new RemoveMemberUseCase(projectRepo, projectMemberRepo, auditLogRepo);
+    useCase = new RemoveMemberUseCase(projectRepo, projectMemberRepo, auditLogRepo, agents.endAgentGrant);
 
     const project = new Project(
       projectId, ProjectName.create('Test Project'), null, [], null,
@@ -73,6 +77,42 @@ describe('RemoveMemberUseCase', () => {
     expect(log!.resourceType).toBe('ProjectMember');
     expect(log!.resourceId).toBe(ownerId.value);
     expect(log!.metadata.reason).toBe('last_owner');
+  });
+
+  test('takes the project out of the removed member’s grants for good and closes their agent streams there', async () => {
+    const both = await agents.grant('550e8400-e29b-41d4-a716-446655440081', editorId, [projectId, otherProjectId]);
+    const owners = await agents.grant('550e8400-e29b-41d4-a716-446655440082', ownerId, [projectId]);
+
+    await useCase.execute(ownerId, projectId, editorId);
+
+    const stored = await agents.grants.findById(both.id);
+    expect(stored).toMatchObject({ state: 'ACTIVE' });
+    expect(stored?.liveProjectIds()).toEqual([otherProjectId]);
+    expect(stored?.projects.find((row) => row.projectId.equals(projectId))?.removedReason).toBe('MEMBER_REMOVED');
+    expect(agents.closed).toEqual([{ id: `${both.id.value}:${projectId.value}`, reason: 'role' }]);
+    expect(await agents.grants.findById(owners.id)).toMatchObject({ state: 'ACTIVE' });
+
+    await projectMemberRepo.addMember(new ProjectMember(projectId, editorId, Role.create('editor')));
+    const readded = await agents.grants.findById(both.id);
+    expect(readded?.liveProjectIds()).toEqual([otherProjectId]);
+  });
+
+  test('revokes a grant left with no project and tells its user', async () => {
+    const only = await agents.grant('550e8400-e29b-41d4-a716-446655440083', editorId, [projectId]);
+
+    await useCase.execute(ownerId, projectId, editorId);
+
+    expect(await agents.grants.findById(only.id)).toMatchObject({ state: 'REVOKED', revokedReason: 'NO_PROJECTS' });
+    const notices = await agents.notifications.listForUser(editorId, { unreadOnly: false, limit: 10 });
+    expect(notices.map((notice) => notice.kind)).toEqual(['AGENT_REVOKED']);
+  });
+
+  test('leaves agent grants alone when the removal is refused', async () => {
+    const grant = await agents.grant('550e8400-e29b-41d4-a716-446655440084', editorId, [projectId]);
+
+    await useCase.execute(viewerId, projectId, editorId);
+
+    expect(await agents.grants.findById(grant.id)).toMatchObject({ state: 'ACTIVE' });
   });
 
   test('owner removes a viewer - succeeds', async () => {
@@ -135,7 +175,7 @@ describe('RemoveMemberUseCase', () => {
   test('a failed audit write does NOT fail the operation and is logged', async () => {
     const throwingAudit = { save: jest.fn().mockRejectedValue(new Error('audit db down')) } as never;
     const logger = { warn: jest.fn() };
-    useCase = new RemoveMemberUseCase(projectRepo, projectMemberRepo, throwingAudit, logger);
+    useCase = new RemoveMemberUseCase(projectRepo, projectMemberRepo, throwingAudit, agents.endAgentGrant, logger);
     const result = await useCase.execute(ownerId, projectId, editorId);
     expect(result.success).toBe(true);
     expect(logger.warn).toHaveBeenCalled();

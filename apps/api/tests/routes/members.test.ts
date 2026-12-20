@@ -48,6 +48,7 @@ function buildTestServer() {
     },
     auditLog: { save: jest.fn() },
   });
+  decorateApp(app, 'agent', { endAgentGrant: { removeMember: jest.fn().mockResolvedValue([]) } });
   app.register(memberRoutes);
   return app;
 }
