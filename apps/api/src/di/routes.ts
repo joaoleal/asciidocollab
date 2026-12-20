@@ -25,6 +25,7 @@ import { usersRemoveRoute } from '../routes/admin/users-remove';
 import { adminAgentsRoute } from '../routes/admin/agents';
 import { oauthRoutes, oauthDecisionRoute, oauthDeviceVerifyRoute } from '../routes/oauth';
 import { agentV1Routes } from '../routes/agent/v1';
+import { agentConsentRoutes } from '../routes/auth/me/agent-consent';
 import { verifyEmailRoute } from '../routes/auth/verify-email';
 import { resendVerificationRoute } from '../routes/auth/resend-verification';
 import { openRegistrationStatusRoute } from '../routes/auth/open-registration-status';
@@ -213,6 +214,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await innerApp.register(adminAgentsRoute);
       await innerApp.register(oauthDecisionRoute);
       await innerApp.register(oauthDeviceVerifyRoute);
+      await innerApp.register(agentConsentRoutes);
       await innerApp.register(projectDownloadRoute);
       await innerApp.register(fileDownloadRoute);
     });

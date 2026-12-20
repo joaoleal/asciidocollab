@@ -97,16 +97,28 @@ export interface DecideConsentDependencies {
 }
 
 /** What was requested, in the shape both flows share. */
-interface RequestedAccess {
+export interface RequestedAccess {
+  /** The agent's registered client. */
   readonly client: AgentClient;
+  /** The scopes asked for. */
   readonly scopes: readonly AgentScope[];
+  /** The projects asked for; empty when the agent let the user choose. */
   readonly projectIds: readonly ProjectId[];
+  /** The path patterns asked for; empty for whole projects. */
   readonly pathPatterns: readonly string[];
+  /** The latest expiry the user may choose. */
   readonly latestExpiry: Date;
+  /** Whether the tokens are for the agent interface or the MCP server. */
   readonly audience: AgentTokenAudience;
 }
 
 type DecisionError = AgentOAuthError | AgentRefusedError;
+
+/** What a consent page shows: the flow and the access the agent asked for. */
+export interface ConsentRequestDetails extends RequestedAccess {
+  /** Whether the agent is waiting on a browser redirect or on a device code. */
+  readonly kind: 'authorize' | 'device';
+}
 
 /**
  * Appends query parameters to a redirect URI that may already carry some.
@@ -182,6 +194,71 @@ export class DecideConsentUseCase {
   }
 
   /**
+   * Reads what an open consent request asks for, so the page can show it before the user decides.
+   * Validates exactly as the decision will, so a page never offers what the decision would refuse.
+   *
+   * @param requestId - The id the page carries.
+   * @param userId - The signed-in user the request was opened for.
+   * @returns The client and the requested scopes, projects, paths and latest expiry, or why the request
+   *   cannot be decided.
+   * @throws {Error} Only on a storage failure.
+   */
+  async describe(requestId: string, userId: UserId): Promise<Result<ConsentRequestDetails, DecisionError>> {
+    const off = await refuseWhileAgentsOff(this.deps.settings);
+    if (off !== null) return { success: false, error: off };
+    const now = this.deps.clock.now();
+    const pending = await this.deps.consentRequests.find(requestId, userId, now);
+    if (pending === null) return oauthFailure('invalid_request', 'The consent request is unknown or has expired.');
+    if (pending.kind === 'authorize') {
+      const validated = await this.deps.startAuthorization.validate(pending.query);
+      if (!validated.success) return validated;
+      const { client, scopes, projectIds, pathPatterns, latestExpiry, audience } = validated.value;
+      return { success: true, value: { kind: 'authorize', client, scopes, projectIds, pathPatterns, latestExpiry, audience } };
+    }
+    const access = await this.pendingDeviceAccess(pending.deviceAuthorizationId, now);
+    if (!access.success) return access;
+    return { success: true, value: { kind: 'device', ...access.value.access } };
+  }
+
+  /**
+   * Reads a device authorization still waiting for a decision and what it asks for.
+   *
+   * @param deviceAuthorizationId - The device authorization the entered code opened.
+   * @param now - The time of the lookup.
+   * @returns The authorization's id and requested access, or why it cannot be decided.
+   */
+  private async pendingDeviceAccess(
+    deviceAuthorizationId: string,
+    now: Date,
+  ): Promise<Result<{ readonly deviceId: string; readonly access: RequestedAccess }, DecisionError>> {
+    const device = await this.deps.devices.findById(deviceAuthorizationId);
+    if (device === null || device.state !== 'PENDING' || device.expiresAt.getTime() <= now.getTime()) {
+      return oauthFailure('invalid_request', 'The device request is no longer waiting for a decision.');
+    }
+    const client = await this.deps.clients.findById(device.agentClientId);
+    if (client === null) return oauthFailure('invalid_client', 'The client is unknown.');
+    const unauthorized = refuseUnauthorizedClient(client, 'device_code');
+    if (unauthorized !== null) return { success: false, error: unauthorized };
+    const defaults = await this.deps.settings.defaults();
+    const maxLifetimeMs = defaults.maxGrantLifetimeDays * DAY_MS;
+    const requestedMs = device.requested.expiresInSeconds === null ? maxLifetimeMs : device.requested.expiresInSeconds * 1000;
+    return {
+      success: true,
+      value: {
+        deviceId: device.id,
+        access: {
+          client,
+          scopes: device.requested.scopes,
+          projectIds: device.requested.projectIds,
+          pathPatterns: device.requested.pathPatterns,
+          latestExpiry: new Date(now.getTime() + Math.min(requestedMs, maxLifetimeMs)),
+          audience: device.requested.resource,
+        },
+      },
+    };
+  }
+
+  /**
    * Decides a device authorization: denies it, or creates the grant and approves it once.
    *
    * @param decision - The user's answer.
@@ -193,32 +270,17 @@ export class DecideConsentUseCase {
     deviceAuthorizationId: string,
   ): Promise<Result<ConsentOutcome, DecisionError>> {
     const now = this.deps.clock.now();
-    const device = await this.deps.devices.findById(deviceAuthorizationId);
-    if (device === null || device.state !== 'PENDING' || device.expiresAt.getTime() <= now.getTime()) {
-      return oauthFailure('invalid_request', 'The device request is no longer waiting for a decision.');
-    }
-    const client = await this.deps.clients.findById(device.agentClientId);
-    if (client === null) return oauthFailure('invalid_client', 'The client is unknown.');
-    const unauthorized = refuseUnauthorizedClient(client, 'device_code');
-    if (unauthorized !== null) return { success: false, error: unauthorized };
+    const pending = await this.pendingDeviceAccess(deviceAuthorizationId, now);
+    if (!pending.success) return pending;
+    const { deviceId, access } = pending.value;
     const done = (status: string): string => withQuery(this.deps.addresses.verificationUri, { status });
     if (!decision.approve) {
-      await this.deps.devices.deny(device.id, now);
+      await this.deps.devices.deny(deviceId, now);
       return { success: true, value: { redirectTo: done('denied') } };
     }
-    const defaults = await this.deps.settings.defaults();
-    const maxLifetimeMs = defaults.maxGrantLifetimeDays * DAY_MS;
-    const requestedMs = device.requested.expiresInSeconds === null ? maxLifetimeMs : device.requested.expiresInSeconds * 1000;
-    const grant = await this.createGrant(decision, {
-      client,
-      scopes: device.requested.scopes,
-      projectIds: device.requested.projectIds,
-      pathPatterns: device.requested.pathPatterns,
-      latestExpiry: new Date(now.getTime() + Math.min(requestedMs, maxLifetimeMs)),
-      audience: device.requested.resource,
-    });
+    const grant = await this.createGrant(decision, access);
     if (!grant.success) return grant;
-    if (!(await this.deps.devices.approveOnce(device.id, grant.value.id, now))) {
+    if (!(await this.deps.devices.approveOnce(deviceId, grant.value.id, now))) {
       // Decided in another tab first: the grant made here must not stay usable.
       await this.deps.endAgentGrant.revoke(grant.value.id, 'USER', { actorId: decision.userId });
       return oauthFailure('invalid_request', 'The device request is no longer waiting for a decision.');

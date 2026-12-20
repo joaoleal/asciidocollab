@@ -15,6 +15,7 @@ import {
   IntrospectAgentTokenUseCase,
   IssueAgentTokensUseCase,
   ListAgentClientsUseCase,
+  ListConsentableProjectsUseCase,
   ListGrantedFilesUseCase,
   ListGrantedProjectsUseCase,
   NotifyUsersUseCase,
@@ -155,6 +156,8 @@ export interface AgentContainer {
   readonly outline: GetFileOutlineUseCase;
   /** Searches a project within the grant's paths. */
   readonly search: SearchGrantedProjectUseCase;
+  /** Lists the projects the consent page may offer. */
+  readonly listConsentableProjects: ListConsentableProjectsUseCase;
 }
 
 /** What the agent container is built from. */
@@ -263,6 +266,23 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   const issueTokens = new IssueAgentTokensUseCase(tokens, auditLogs, clock, lifetimes, addresses, logger);
   const startAuthorization = new StartAuthorizationUseCase({ clients, settings, clock, addresses, consentRequests });
   const manage = { clients, grants, endAgentGrant, streams, auditLogs, clock, logger };
+  const decideConsent = new DecideConsentUseCase({
+    startAuthorization,
+    consentRequests,
+    devices,
+    clients,
+    grants,
+    policies,
+    members,
+    codes,
+    settings,
+    endAgentGrant,
+    auditLogs,
+    clock,
+    addresses,
+    lifetimes,
+    logger,
+  });
   const authorizer = new AgentAuthorizer({
     grants,
     clients,
@@ -310,23 +330,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     endAgentGrant,
     failedAuthentication: new FailedAuthenticationLimiter(config.agent.failedAuthentication),
     startAuthorization,
-    decideConsent: new DecideConsentUseCase({
-      startAuthorization,
-      consentRequests,
-      devices,
-      clients,
-      grants,
-      policies,
-      members,
-      codes,
-      settings,
-      endAgentGrant,
-      auditLogs,
-      clock,
-      addresses,
-      lifetimes,
-      logger,
-    }),
+    decideConsent,
     exchangeCode: new ExchangeAuthorizationCodeUseCase({ clients, codes, grants, endAgentGrant, issueTokens, settings, clock }),
     startDevice: new StartDeviceAuthorizationUseCase({ clients, devices, settings, clock, addresses, lifetimes }),
     verifyUserCode: new VerifyUserCodeUseCase({ devices, clients, attempts, consentRequests, clock }),
@@ -349,5 +353,12 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     readFile: new ReadAgentFileUseCase(reads),
     outline: new GetFileOutlineUseCase(reads),
     search: new SearchGrantedProjectUseCase(reads, search, config.project.search.maxFileBytes),
+    listConsentableProjects: new ListConsentableProjectsUseCase({
+      consent: decideConsent,
+      members,
+      projects: input.projects,
+      policies,
+      settings,
+    }),
   };
 }

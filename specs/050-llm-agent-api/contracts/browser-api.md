@@ -50,8 +50,13 @@ assignment; `GET /projects/:projectId/mention-candidates?q=` (members and connec
 ## Consent and device pages
 
 See [oauth.md](./oauth.md): `GET /oauth/authorize`, `POST /oauth/authorize/decision`, `GET /device`,
-`POST /oauth/device/verify`. The consent page's project picker uses
-`GET /auth/me/agent-consent/projects?requestId=&q=&policy=&cursor=` (FR-085).
+`POST /oauth/device/verify`. The consent page reads what it shows from
+`GET /auth/me/agent-consent?requestId=` → `{ data: { kind, agent: { name, state }, account: { displayName, email },
+scopes, projects, paths, latestExpiry, audience } }` (validated exactly as the decision will be; `400 invalid_request`
+for an unknown, expired or other user's request). Its project picker uses
+`GET /auth/me/agent-consent/projects?requestId=&q=&policy=allowing|all&cursor=&limit=` →
+`{ data: [{ id, name, role, policyMode, unavailable: null | "project_policy" | "client_not_allowed" }], total, nextCursor }`
+(FR-085).
 
 ## Instance administration
 
