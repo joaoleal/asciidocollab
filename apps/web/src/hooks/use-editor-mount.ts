@@ -90,6 +90,13 @@ const CROSS_FILE_LINT_ATTEMPTS = 3;
 /** Quiet period, in milliseconds, before a superseded cross-file pass tries again. */
 const CROSS_FILE_LINT_RETRY_MS = 1500;
 
+/**
+ * Quiet period, in milliseconds, after the include tree's attribute names change before the checks re-run.
+ * Typing inside an attribute entry changes the defined name on every keystroke; without the wait each one
+ * forced a lint pass and restarted the whole-document pass behind the typing.
+ */
+export const NAMES_REFRESH_DELAY_MS = 800;
+
 /** True when two name sets hold the same names. */
 function sameNames(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
   return left.size === right.size && [...left].every((name) => right.has(name));
@@ -420,15 +427,24 @@ export function useEditorMount({
   const crossDocumentNamesReference = useRef<ReadonlySet<string>>(knownAttributeNames());
   // The spell and grammar checkers read these names too (a redefined built-in is not its built-in
   // value), but lint only on an edit, so a change of names re-runs them.
-  // `namesVersion` lets the whole-document pass over the other files re-run too.
+  // `namesVersion` lets the whole-document pass over the other files re-run too. The reference updates at
+  // once, so the next lint reads the new names; the re-run waits for the names to settle.
   const [namesVersion, setNamesVersion] = useState(0);
+  const namesRefreshTimerReference = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     const names = knownAttributeNames();
     if (sameNames(names, crossDocumentNamesReference.current)) return;
     crossDocumentNamesReference.current = names;
-    setNamesVersion((version) => version + 1);
-    if (viewReference.current) refreshGrammarLints(viewReference.current);
+    if (namesRefreshTimerReference.current !== null) clearTimeout(namesRefreshTimerReference.current);
+    namesRefreshTimerReference.current = setTimeout(() => {
+      namesRefreshTimerReference.current = null;
+      setNamesVersion((version) => version + 1);
+      if (viewReference.current) refreshGrammarLints(viewReference.current);
+    }, NAMES_REFRESH_DELAY_MS);
   }, [resolvedScope]);
+  useEffect(() => () => {
+    if (namesRefreshTimerReference.current !== null) clearTimeout(namesRefreshTimerReference.current);
+  }, []);
   // The full resolved cross-document scope (name → value), read by the section outline to resolve
   // `{attr}` titles and exclude inactive conditional-branch headings.
   const resolvedScopeReference = useRef<ReadonlyMap<string, string>>(resolvedScope);

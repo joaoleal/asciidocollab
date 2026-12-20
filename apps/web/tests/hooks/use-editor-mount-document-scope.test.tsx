@@ -1,6 +1,6 @@
 import { render, act } from '@testing-library/react';
 import type { EditorView } from '@codemirror/view';
-import { useEditorMount } from '@/hooks/use-editor-mount';
+import { NAMES_REFRESH_DELAY_MS, useEditorMount } from '@/hooks/use-editor-mount';
 import { refreshGrammarLints } from '@/lib/codemirror/editor-grammar-linter';
 import { getDocumentScopeSnapshot, resetDocumentScope } from '@/lib/codemirror/harper/document-scope-store';
 import type { PositionedGrammarDiagnostic } from '@/lib/codemirror/harper/grammar-diagnostics';
@@ -221,6 +221,10 @@ describe('useEditorMount check-scope wiring', () => {
     index = fakeIndex([OPEN_FILE, CHAPTER], OPEN_FILE, content, new Map([['zwsp', '-']]));
     act(() => {
       utilities.rerender(<Harness options={options()} />);
+    });
+    // The re-check waits for the names to stop changing, as they do while an entry is typed.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, NAMES_REFRESH_DELAY_MS + 50));
     });
     await settle();
     expect(getDocumentScopeSnapshot().issues).toEqual([]);
