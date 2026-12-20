@@ -1,3 +1,5 @@
+import type { TextRange } from '@asciidocollab/asciidoc-core';
+
 /** A replacement in a text: the characters from `from` up to `to` make way for `insert`. */
 export interface TextEdit {
   /** Offset of the first character that goes. */
@@ -223,4 +225,101 @@ export function holdsChange(base: string, target: string, live: string): boolean
   const distance = (from: string): number =>
     findEdits(from, live, 'word').reduce((total, edit) => total + edit.insert.length + edit.to - edit.from, 0);
   return distance(target) < distance(base);
+}
+
+/**
+ * Whether an edit changes anything in a range. Typing right at either edge of a non-empty range is
+ * outside it; for an empty range, a place to insert at, any edit there counts, typing included.
+ *
+ * @param edit - One edit, in the coordinates the range is in.
+ * @param range - The anchored range.
+ * @returns True when the edit touches the range.
+ */
+function touches(edit: TextEdit, range: TextRange): boolean {
+  if (edit.from === edit.to && edit.insert === '') return false;
+  if (range.from === range.to) return edit.from <= range.from && edit.to >= range.from;
+  if (edit.from === edit.to) return edit.from > range.from && edit.from < range.to;
+  return edit.from < range.to && edit.to > range.from;
+}
+
+/**
+ * Carries an anchored range over the revisions made to a text since the anchor was resolved.
+ *
+ * @param range - The range in the text the anchor was resolved in.
+ * @param revisions - Each later revision's edits in order, each list in the coordinates of the text
+ *   before that revision, ordered by position and not overlapping.
+ * @returns The range in the latest text, or null when a revision touched it: the anchored text is no
+ *   longer the text the agent read, which is a conflict.
+ */
+export function carryRange(range: TextRange, revisions: readonly (readonly TextEdit[])[]): TextRange | null {
+  let current = range;
+  for (const edits of revisions) {
+    let shift = 0;
+    for (const edit of edits) {
+      if (touches(edit, current)) return null;
+      if (edit.to <= current.from) shift += edit.insert.length - (edit.to - edit.from);
+    }
+    current = { from: current.from + shift, to: current.to + shift };
+  }
+  return current;
+}
+
+/**
+ * The rule direct edits and accepted suggestions share: a change applies only where the text it was
+ * made against is still exactly there.
+ *
+ * @param live - The text now.
+ * @param range - Where the anchor is in `live`.
+ * @param expected - The text the change expects there.
+ * @returns True when `live` holds exactly `expected` over `range`.
+ */
+export function expectedTextHolds(live: string, range: TextRange, expected: string): boolean {
+  return range.to <= live.length && live.slice(range.from, range.to) === expected;
+}
+
+/** What checking an anchored change against the live text found. */
+export type AnchorCheck =
+  | {
+      /** The expected text is there; the change may apply over `range`. */
+      readonly kind: 'holds';
+      /** Where the expected text is in the live text. */
+      readonly range: TextRange;
+    }
+  | {
+      /** A later revision changed the anchored text. */
+      readonly kind: 'touched';
+    }
+  | {
+      /** Nothing touched the anchor, yet the live text there differs from the expected text. */
+      readonly kind: 'mismatch';
+      /** Where the anchor is in the live text. */
+      readonly range: TextRange;
+      /** What the live text holds there. */
+      readonly actual: string;
+    };
+
+/** The inputs of {@link expectedTextAtAnchor}. */
+export interface AnchoredExpectation {
+  /** The anchor's range in the text it was resolved in. */
+  readonly range: TextRange;
+  /** The revisions made since, as {@link carryRange} takes them. */
+  readonly revisions: readonly (readonly TextEdit[])[];
+  /** The text now. */
+  readonly live: string;
+  /** The text the change expects at the anchor. */
+  readonly expected: string;
+}
+
+/**
+ * Carries an anchor to the live text and checks that the expected text is still there, the one place
+ * this rule is decided for direct edits and accepted suggestions alike.
+ *
+ * @param input - The anchor, the revisions since, the live text and the expected text.
+ * @returns Whether the change may apply and where, or why not.
+ */
+export function expectedTextAtAnchor(input: AnchoredExpectation): AnchorCheck {
+  const range = carryRange(input.range, input.revisions);
+  if (range === null) return { kind: 'touched' };
+  if (expectedTextHolds(input.live, range, input.expected)) return { kind: 'holds', range };
+  return { kind: 'mismatch', range, actual: input.live.slice(range.from, range.to) };
 }

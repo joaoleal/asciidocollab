@@ -14,7 +14,7 @@ import {
   type SearchQuery,
   type ReplaceSelection,
 } from '@asciidocollab/domain';
-import { carryOver, holdsChange } from './carry-over.js';
+import { carryOver, holdsChange } from '@asciidocollab/domain';
 import { rememberLineEnding } from './line-endings.js';
 import { COLLAB_TEXT_NAME } from '@asciidocollab/shared';
 

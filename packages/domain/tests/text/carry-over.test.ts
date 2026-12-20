@@ -1,4 +1,4 @@
-import { carryOver, findEdits, holdsChange, type TextEdit } from '../src/carry-over';
+import { carryOver, carryRange, expectedTextAtAnchor, expectedTextHolds, findEdits, holdsChange, type TextEdit } from '../../src/text/carry-over';
 
 /** Applies edits that are in descending order, as the caller of {@link carryOver} does. */
 function apply(text: string, edits: readonly TextEdit[]): string {
@@ -74,5 +74,88 @@ describe('telling whether a change was made already', () => {
     expect(holdsChange('a b c\n', 'a X c\n', 'a X c typed\n')).toBe(true);
     expect(holdsChange('a b c\n', 'a X c\n', 'a b c typed\n')).toBe(false);
     expect(holdsChange('a b c\n', 'a X c\n', 'a b c\n')).toBe(false);
+  });
+});
+
+/** Typing at one place. */
+function insertAt(at: number, insert: string): TextEdit {
+  return { from: at, to: at, insert };
+}
+
+describe('the expected text is still at its anchor', () => {
+  describe('carryRange', () => {
+    it('moves a range over edits before it and keeps it over edits behind it', () => {
+      // "abc|def|ghi": the range is "def" (3..6).
+      expect(carryRange({ from: 3, to: 6 }, [[insertAt(0, 'XX')]])).toEqual({ from: 5, to: 8 });
+      expect(carryRange({ from: 3, to: 6 }, [[{ from: 0, to: 2, insert: '' }]])).toEqual({ from: 1, to: 4 });
+      expect(carryRange({ from: 3, to: 6 }, [[insertAt(6, 'tail'), insertAt(9, '!')]])).toEqual({ from: 3, to: 6 });
+    });
+
+    it('treats typing right at either edge of a range as outside it', () => {
+      expect(carryRange({ from: 3, to: 6 }, [[insertAt(3, 'pre')]])).toEqual({ from: 6, to: 9 });
+      expect(carryRange({ from: 3, to: 6 }, [[insertAt(6, 'post')]])).toEqual({ from: 3, to: 6 });
+    });
+
+    it('carries the range over several revisions in turn', () => {
+      expect(carryRange({ from: 3, to: 6 }, [[insertAt(0, 'A')], [{ from: 0, to: 1, insert: 'BB' }]])).toEqual({
+        from: 5,
+        to: 8,
+      });
+    });
+
+    it.each<[string, TextEdit]>([
+      ['a removal overlapping its start', { from: 2, to: 4, insert: '' }],
+      ['a removal overlapping its end', { from: 5, to: 7, insert: '' }],
+      ['a replacement inside it', { from: 4, to: 5, insert: 'x' }],
+      ['typing inside it', insertAt(4, 'x')],
+      ['a removal covering it', { from: 0, to: 9, insert: '' }],
+    ])('reports %s as touching the range', (_case, edit) => {
+      expect(carryRange({ from: 3, to: 6 }, [[edit]])).toBeNull();
+    });
+
+    it('treats any edit at an empty range, typing included, as touching it', () => {
+      expect(carryRange({ from: 3, to: 3 }, [[insertAt(3, 'x')]])).toBeNull();
+      expect(carryRange({ from: 3, to: 3 }, [[{ from: 2, to: 4, insert: '' }]])).toBeNull();
+      expect(carryRange({ from: 3, to: 3 }, [[insertAt(2, 'x')]])).toEqual({ from: 4, to: 4 });
+    });
+
+    it('ignores edits that change nothing', () => {
+      expect(carryRange({ from: 3, to: 3 }, [[insertAt(3, '')]])).toEqual({ from: 3, to: 3 });
+    });
+  });
+
+  describe('expectedTextHolds', () => {
+    it('is true only when the live text at the range is exactly the expected text', () => {
+      expect(expectedTextHolds('abc def ghi', { from: 4, to: 7 }, 'def')).toBe(true);
+      expect(expectedTextHolds('abc dEf ghi', { from: 4, to: 7 }, 'def')).toBe(false);
+      expect(expectedTextHolds('abc', { from: 2, to: 7 }, 'c')).toBe(false);
+    });
+  });
+
+  describe('expectedTextAtAnchor', () => {
+    it('finds the expected text where the anchor moved to', () => {
+      const result = expectedTextAtAnchor({
+        range: { from: 4, to: 7 },
+        revisions: [[insertAt(0, '>> ')]],
+        live: '>> abc def ghi',
+        expected: 'def',
+      });
+      expect(result).toEqual({ kind: 'holds', range: { from: 7, to: 10 } });
+    });
+
+    it('reports a later edit to the anchored text as a conflict', () => {
+      const result = expectedTextAtAnchor({
+        range: { from: 4, to: 7 },
+        revisions: [[{ from: 5, to: 6, insert: 'E' }]],
+        live: 'abc dEf ghi',
+        expected: 'def',
+      });
+      expect(result).toEqual({ kind: 'touched' });
+    });
+
+    it('reports different text at an untouched anchor as a mismatch', () => {
+      const result = expectedTextAtAnchor({ range: { from: 4, to: 7 }, revisions: [], live: 'abc xyz ghi', expected: 'def' });
+      expect(result).toEqual({ kind: 'mismatch', range: { from: 4, to: 7 }, actual: 'xyz' });
+    });
   });
 });
