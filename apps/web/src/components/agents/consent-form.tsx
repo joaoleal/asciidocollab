@@ -1,0 +1,345 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Bot, ShieldAlert } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { agentsApi } from "@/lib/api/agents";
+import type { ConsentableProject, ConsentRequestDetails } from "@/lib/api/agents";
+import { navigateTo } from "@/lib/navigate";
+
+/** Each scope said in plain words, in the order the page lists them. */
+export const SCOPE_WORDS: Readonly<Record<string, string>> = {
+  "projects:read": "See which projects it can work in",
+  "files:read": "Read files",
+  "review:read": "Read comments and suggestions",
+  "review:write": "Suggest changes and comment",
+  "files:write": "Edit files directly",
+  "files:create": "Create and upload files",
+  "files:delete": "Delete and move files",
+  "git:read": "See git history",
+  "git:commit": "Commit, and ask for pushes",
+};
+
+/** The scopes ticked before the user chooses: reading and suggesting only. */
+const PRESELECTED_SCOPES: ReadonlySet<string> = new Set(["projects:read", "files:read", "review:read", "review:write"]);
+
+/** Why a project cannot be chosen, in words. */
+const UNAVAILABLE_WORDS: Readonly<Record<string, string>> = {
+  project_policy: "The owner has turned agents off",
+  client_not_allowed: "The owner allows only other agents",
+};
+
+type PolicyFilter = "allowing" | "all";
+
+/** Props of the consent form. */
+interface ConsentFormProperties {
+  /** The consent request the form decides. */
+  requestId: string;
+}
+
+/**
+ * Turns a failed request into a sentence for the page.
+ *
+ * @param error - What the request threw.
+ * @param what - What was being loaded.
+ * @returns A sentence naming what failed to load, with the reason when there is one.
+ */
+function failureMessage(error: unknown, what: string): string {
+  return error instanceof Error && error.message !== "" ? `Could not load ${what}: ${error.message}` : `Could not load ${what}.`;
+}
+
+/**
+ * Formats an ISO instant as the `yyyy-mm-dd` a date field holds.
+ *
+ * @param iso - The instant.
+ * @returns The calendar date, in UTC.
+ */
+function dateOnly(iso: string): string {
+  return iso.slice(0, 10);
+}
+
+/**
+ * The instant a chosen end day stands for: its last second in UTC, never past the latest expiry allowed.
+ *
+ * @param day - The chosen `yyyy-mm-dd`.
+ * @param latest - The latest expiry the request allows, ISO 8601.
+ * @returns The expiry to send, ISO 8601.
+ */
+export function expiryInstant(day: string, latest: string): string {
+  const endOfDay = new Date(`${day}T23:59:59.000Z`);
+  return endOfDay.getTime() > new Date(latest).getTime() ? latest : endOfDay.toISOString();
+}
+
+/**
+ * The consent form an agent's request opens: who asks and for which account, each permission in plain
+ * words (reading and suggesting pre-selected), a searchable, paged project picker, path narrowing, an
+ * expiry, whether other editors may send the agent requests, and a warning that content leaves for the
+ * agent's provider. Allow and Deny navigate by script to where the server says.
+ */
+export function ConsentForm({ requestId }: ConsentFormProperties) {
+  const [details, setDetails] = useState<ConsentRequestDetails | null>(null);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [scopes, setScopes] = useState<Set<string>>(new Set());
+  const [query, setQuery] = useState("");
+  const [policy, setPolicy] = useState<PolicyFilter>("allowing");
+  const [projects, setProjects] = useState<ConsentableProject[]>([]);
+  const [total, setTotal] = useState(0);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [projectsLoading, setProjectsLoading] = useState(true);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [paths, setPaths] = useState("");
+  const [expiry, setExpiry] = useState("");
+  const [allowEditors, setAllowEditors] = useState(false);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
+  const [deciding, setDeciding] = useState<"allow" | "deny" | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    agentsApi
+      .consentRequest(requestId)
+      .then((loaded) => {
+        if (cancelled) return;
+        setDetails(loaded);
+        setScopes(new Set(loaded.scopes.filter((scope) => PRESELECTED_SCOPES.has(scope))));
+        setPaths(loaded.paths.join("\n"));
+        setExpiry(dateOnly(loaded.latestExpiry));
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setDetailsError(failureMessage(error, "this request"));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [requestId]);
+
+  const loadProjects = useCallback(
+    async (cursor: string | null) => {
+      setProjectsLoading(true);
+      setProjectsError(null);
+      try {
+        const page = await agentsApi.consentableProjects(requestId, query, policy, cursor);
+        setProjects((current) => (cursor === null ? page.data : [...current, ...page.data]));
+        setTotal(page.total);
+        setNextCursor(page.nextCursor);
+      } catch (error) {
+        setProjectsError(failureMessage(error, "your projects"));
+      } finally {
+        setProjectsLoading(false);
+      }
+    },
+    [requestId, query, policy],
+  );
+
+  useEffect(() => {
+    void loadProjects(null);
+  }, [loadProjects]);
+
+  const choosable = useMemo(() => projects.filter((project) => project.unavailable === null), [projects]);
+
+  function toggle(set: Set<string>, value: string, on: boolean): Set<string> {
+    const next = new Set(set);
+    if (on) next.add(value);
+    else next.delete(value);
+    return next;
+  }
+
+  async function decide(approve: boolean) {
+    if (details === null) return;
+    setDecisionError(null);
+    setDeciding(approve ? "allow" : "deny");
+    try {
+      const { redirectTo } = await agentsApi.decide({
+        requestId,
+        approve,
+        scopes: details.scopes.filter((scope) => scopes.has(scope)),
+        projects: [...selected],
+        paths: paths
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line !== ""),
+        expiresAt: expiryInstant(expiry, details.latestExpiry),
+        allowRequestsFromEditors: allowEditors,
+      });
+      navigateTo(redirectTo);
+    } catch (error) {
+      setDecisionError(error instanceof Error ? error.message : "The decision could not be recorded.");
+      setDeciding(null);
+    }
+  }
+
+  if (detailsError !== null) {
+    return (
+      <p role="alert" className="text-sm text-destructive">
+        {detailsError}
+      </p>
+    );
+  }
+  if (details === null) return <p className="text-sm text-muted-foreground">Loading the request…</p>;
+
+  let allowReason: string | null = null;
+  if (scopes.size === 0) allowReason = "Choose at least one permission";
+  else if (selected.size === 0) allowReason = "Choose at least one project";
+  else if (expiry === "") allowReason = "Choose when the access ends";
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Bot aria-hidden="true" className="h-5 w-5" />
+          {details.agent.name} wants to work in your projects
+        </CardTitle>
+        <CardDescription>
+          It will act as {details.account.displayName} ({details.account.email}).{" "}
+          <Badge variant="secondary">{details.agent.state === "APPROVED" ? "Approved by your administrator" : details.agent.state}</Badge>
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        <p className="flex items-start gap-2 rounded-md border p-3 text-sm border-[hsl(var(--warning-border))] bg-[hsl(var(--warning-bg))] text-[hsl(var(--warning))]">
+          <ShieldAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+          What the agent reads leaves this server for the agent&apos;s provider.
+        </p>
+
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">What it may do</legend>
+          {details.scopes.map((scope) => (
+            <div key={scope} className="flex items-center gap-3">
+              <input
+                type="checkbox"
+                id={`scope-${scope}`}
+                checked={scopes.has(scope)}
+                onChange={(event) => setScopes((current) => toggle(current, scope, event.target.checked))}
+                className="h-4 w-4 rounded border"
+              />
+              <Label htmlFor={`scope-${scope}`}>{SCOPE_WORDS[scope] ?? scope}</Label>
+            </div>
+          ))}
+        </fieldset>
+
+        <fieldset className="space-y-3">
+          <legend className="text-sm font-medium">Projects</legend>
+          <div className="flex flex-wrap items-center gap-3">
+            <Input
+              aria-label="Search projects"
+              placeholder="Search projects"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <SegmentedControl<PolicyFilter>
+              label="Which projects"
+              kind="radio"
+              value={policy}
+              onChange={setPolicy}
+              options={[
+                { value: "allowing", label: "Allowing agents" },
+                { value: "all", label: "All" },
+              ]}
+            />
+          </div>
+          <div className="flex items-center justify-between text-sm text-muted-foreground">
+            <span>
+              {selected.size} of {total} selected
+            </span>
+            <Button
+              size="compact"
+              variant="ghost"
+              disabledReason={choosable.length === 0 ? "No project here can be chosen" : null}
+              onClick={() => setSelected(new Set(choosable.map((project) => project.id)))}
+            >
+              Select all shown
+            </Button>
+          </div>
+          {projectsError !== null && (
+            <p role="alert" className="text-sm text-destructive">
+              {projectsError}
+            </p>
+          )}
+          <ul className="space-y-1" aria-label="Your projects">
+            {projects.map((project) => (
+              <li key={project.id} className="flex items-center gap-3">
+                <input
+                  type="checkbox"
+                  id={`project-${project.id}`}
+                  checked={selected.has(project.id)}
+                  disabled={project.unavailable !== null}
+                  onChange={(event) => setSelected((current) => toggle(current, project.id, event.target.checked))}
+                  className="h-4 w-4 rounded border"
+                />
+                <Label htmlFor={`project-${project.id}`} className="flex-1">
+                  {project.name}
+                </Label>
+                <span className="text-xs text-muted-foreground">
+                  {project.role} · {project.policyMode.toLowerCase().replaceAll("_", " ")}
+                </span>
+                {project.unavailable !== null && (
+                  <span className="text-xs text-muted-foreground">{UNAVAILABLE_WORDS[project.unavailable]}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+          {projectsLoading && <p className="text-sm text-muted-foreground">Loading projects…</p>}
+          {!projectsLoading && projects.length === 0 && projectsError === null && (
+            <p className="text-sm text-muted-foreground">No project matches.</p>
+          )}
+          {nextCursor !== null && (
+            <Button size="compact" variant="outline" busy={projectsLoading} onClick={() => void loadProjects(nextCursor)}>
+              Show more projects
+            </Button>
+          )}
+        </fieldset>
+
+        <div className="space-y-1">
+          <Label htmlFor="consent-paths">Only these paths (one pattern per line, empty for whole projects)</Label>
+          <textarea
+            id="consent-paths"
+            value={paths}
+            onChange={(event) => setPaths(event.target.value)}
+            rows={3}
+            className="w-full rounded-md border bg-background p-2 font-mono text-sm"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <Label htmlFor="consent-expiry">Access ends on</Label>
+          <Input
+            id="consent-expiry"
+            type="date"
+            value={expiry}
+            max={dateOnly(details.latestExpiry)}
+            onChange={(event) => setExpiry(event.target.value)}
+          />
+        </div>
+
+        <div className="flex items-center gap-3">
+          <input
+            type="checkbox"
+            id="consent-editors"
+            checked={allowEditors}
+            onChange={(event) => setAllowEditors(event.target.checked)}
+            className="h-4 w-4 rounded border"
+          />
+          <Label htmlFor="consent-editors">Allow requests from other editors of these projects</Label>
+        </div>
+
+        {decisionError !== null && (
+          <p role="alert" className="text-sm text-destructive">
+            {decisionError}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" busy={deciding === "deny"} disabledReason={deciding === "allow" ? "Allowing…" : null} onClick={() => void decide(false)}>
+            Deny
+          </Button>
+          <Button busy={deciding === "allow"} disabledReason={allowReason ?? (deciding === "deny" ? "Denying…" : null)} onClick={() => void decide(true)}>
+            Allow
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

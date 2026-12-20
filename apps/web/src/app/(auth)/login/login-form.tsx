@@ -15,7 +15,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { authApi, adminApi, ApiError } from "@/lib/api";
-import { isInternalPath } from "@/lib/redirect";
+import { isAgentAuthorizationPath, isInternalPath } from "@/lib/redirect";
+import { navigateTo } from "@/lib/navigate";
 
 const loginSchema = z.object({
   email: z.email("Please enter a valid email address"),
@@ -68,7 +69,9 @@ export function LoginForm({ redirectTo, showExpiredNotice }: LoginFormProperties
     startTransition(async () => {
       try {
         await authApi.login(email, password);
-        router.push(safeRedirect);
+        // An agent authorization continues on the API: load it in full, not through the app router.
+        if (isAgentAuthorizationPath(safeRedirect)) navigateTo(safeRedirect);
+        else router.push(safeRedirect);
       } catch (error_) {
         if (error_ instanceof ApiError && error_.status === 429) {
           const minutes = error_.retryAfter

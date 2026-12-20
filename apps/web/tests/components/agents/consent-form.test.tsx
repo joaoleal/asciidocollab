@@ -1,0 +1,226 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ConsentForm, expiryInstant } from '@/components/agents/consent-form';
+import { DeviceCodeEntry } from '@/components/agents/device-code-entry';
+import { navigateTo } from '@/lib/navigate';
+
+jest.mock('@/lib/navigate', () => ({ navigateTo: jest.fn() }));
+
+const DETAILS = {
+  kind: 'authorize',
+  agent: { name: 'Writer', state: 'APPROVED' },
+  account: { displayName: 'Ada', email: 'ada@example.com' },
+  scopes: ['projects:read', 'files:read', 'review:write', 'files:write'],
+  projects: [],
+  paths: [],
+  latestExpiry: '2027-03-01T00:00:00.000Z',
+  audience: 'AGENT_API',
+};
+
+const PROJECTS = {
+  data: [
+    { id: 'p1', name: 'Book', role: 'editor', policyMode: 'ALLOWED', unavailable: null },
+    { id: 'p2', name: 'Diary', role: 'owner', policyMode: 'DISABLED', unavailable: 'project_policy' },
+  ],
+  total: 2,
+  nextCursor: null,
+};
+
+type Route = (url: string, init?: RequestInit) => Promise<Partial<Response>>;
+
+/**
+ * Answers a JSON body with a status.
+ *
+ * @param body - The JSON body.
+ * @param status - The HTTP status.
+ * @returns The fake response.
+ */
+function json(body: unknown, status = 200): Partial<Response> {
+  return { ok: status < 400, status, json: async () => body };
+}
+
+/**
+ * Routes fetch calls by path: details, projects, decision and device verification.
+ *
+ * @param overrides - Replacement answers by path prefix.
+ * @returns The fetch mock.
+ */
+function serve(overrides: Record<string, Route> = {}): jest.Mock {
+  const defaults: Record<string, Route> = {
+    '/auth/me/agent-consent/projects': async () => json(PROJECTS),
+    '/auth/me/agent-consent': async () => json({ data: DETAILS }),
+    '/oauth/authorize/decision': async () => json({ redirectTo: 'https://agent.example.com/cb?code=abc' }),
+    '/oauth/device/verify': async () => json({ requestId: 'req-from-code' }),
+  };
+  const routes = { ...defaults, ...overrides };
+  const fetchMock = jest.fn();
+  fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
+    const path = new URL(input, 'http://localhost').pathname;
+    const route = routes[path];
+    if (route === undefined) throw new Error(`unexpected ${path}`);
+    return route(input, init);
+  });
+  globalThis.fetch = fetchMock;
+  return fetchMock;
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+});
+
+describe('ConsentForm', () => {
+  it('shows the agent, the account, the warning and plain-word permissions with only read and suggest ticked', async () => {
+    serve();
+    render(<ConsentForm requestId="req-1" />);
+    expect(await screen.findByText(/Writer wants to work in your projects/)).toBeInTheDocument();
+    expect(screen.getByText(/act as Ada \(ada@example.com\)/)).toBeInTheDocument();
+    expect(screen.getByText(/leaves this server for the agent's provider/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Read files')).toBeChecked();
+    expect(screen.getByLabelText('Suggest changes and comment')).toBeChecked();
+    expect(screen.getByLabelText('Edit files directly')).not.toBeChecked();
+  });
+
+  it('lists projects with role and policy, and shows an unavailable one disabled with why', async () => {
+    serve();
+    render(<ConsentForm requestId="req-1" />);
+    expect(await screen.findByLabelText('Book')).toBeEnabled();
+    expect(screen.getByLabelText('Diary')).toBeDisabled();
+    expect(screen.getByText('The owner has turned agents off')).toBeInTheDocument();
+    expect(screen.getByText('0 of 2 selected')).toBeInTheDocument();
+  });
+
+  it('keeps Allow disabled until a project is chosen, then sends the narrowed decision and follows the redirect', async () => {
+    const fetchMock = serve();
+    render(<ConsentForm requestId="req-1" />);
+    await screen.findByLabelText('Book');
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/oauth/authorize/decision'))).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }));
+    expect(screen.getByText('1 of 2 selected')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith('https://agent.example.com/cb?code=abc'));
+    const decision = fetchMock.mock.calls.find(([url]) => String(url).includes('/oauth/authorize/decision'));
+    expect(JSON.parse(String(decision?.[1]?.body))).toEqual({
+      requestId: 'req-1',
+      approve: true,
+      scopes: ['projects:read', 'files:read', 'review:write'],
+      projects: ['p1'],
+      paths: [],
+      expiresAt: '2027-03-01T00:00:00.000Z',
+      allowRequestsFromEditors: false,
+    });
+  });
+
+  it('sends a denial and follows the redirect', async () => {
+    const fetchMock = serve();
+    render(<ConsentForm requestId="req-1" />);
+    await screen.findByLabelText('Book');
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalled());
+    const decision = fetchMock.mock.calls.find(([url]) => String(url).includes('/oauth/authorize/decision'));
+    expect(JSON.parse(String(decision?.[1]?.body)).approve).toBe(false);
+  });
+
+  it('searches and filters projects through the server', async () => {
+    const fetchMock = serve();
+    render(<ConsentForm requestId="req-1" />);
+    await screen.findByLabelText('Book');
+    fireEvent.change(screen.getByLabelText('Search projects'), { target: { value: 'bo' } });
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('q=bo') && String(url).includes('policy=allowing'))).toBe(true),
+    );
+  });
+
+  it('shows an error, not a stuck loading state, when the request cannot be read', async () => {
+    serve({ '/auth/me/agent-consent': async () => json({ error: { code: 'invalid_request', message: 'expired' } }, 400) });
+    render(<ConsentForm requestId="req-1" />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('expired');
+    expect(screen.queryByText(/Loading the request/)).not.toBeInTheDocument();
+  });
+
+  it('shows an error when the network fails while reading the request', async () => {
+    serve({
+      '/auth/me/agent-consent': async () => {
+        throw new Error('network down');
+      },
+    });
+    render(<ConsentForm requestId="req-1" />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('network down');
+  });
+
+  it('shows an error, not a stuck loading state, when the projects cannot be listed', async () => {
+    serve({ '/auth/me/agent-consent/projects': async () => json({}, 500) });
+    render(<ConsentForm requestId="req-1" />);
+    expect(await screen.findByText(/Could not load your projects/)).toBeInTheDocument();
+    expect(screen.queryByText('Loading projects…')).not.toBeInTheDocument();
+  });
+
+  it('shows an error when the network fails while listing projects', async () => {
+    serve({
+      '/auth/me/agent-consent/projects': async () => {
+        throw new Error('offline');
+      },
+    });
+    render(<ConsentForm requestId="req-1" />);
+    expect(await screen.findByText(/Could not load your projects: offline/)).toBeInTheDocument();
+  });
+
+  it('shows why a decision was refused', async () => {
+    serve({ '/oauth/authorize/decision': async () => json({ error: { code: 'invalid_request', message: 'A chosen project is not one of yours.' } }, 400) });
+    render(<ConsentForm requestId="req-1" />);
+    await screen.findByLabelText('Book');
+    fireEvent.click(screen.getByLabelText('Book'));
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+    expect(await screen.findByText('A chosen project is not one of yours.')).toBeInTheDocument();
+    expect(navigateTo).not.toHaveBeenCalled();
+  });
+});
+
+describe('expiryInstant', () => {
+  it('ends the chosen day, but never after the latest expiry allowed', () => {
+    expect(expiryInstant('2027-01-10', '2027-03-01T00:00:00.000Z')).toBe('2027-01-10T23:59:59.000Z');
+    expect(expiryInstant('2027-03-01', '2027-03-01T00:00:00.000Z')).toBe('2027-03-01T00:00:00.000Z');
+  });
+});
+
+describe('DeviceCodeEntry', () => {
+  it('opens the consent form for the request a valid code names', async () => {
+    const fetchMock = serve();
+    render(<DeviceCodeEntry initialCode="WDJB-MJHT" status={null} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText(/Writer wants to work in your projects/)).toBeInTheDocument();
+    const verify = fetchMock.mock.calls.find(([url]) => String(url).includes('/oauth/device/verify'));
+    expect(JSON.parse(String(verify?.[1]?.body))).toEqual({ userCode: 'WDJB-MJHT' });
+  });
+
+  it('says a wrong code is not valid', async () => {
+    serve({ '/oauth/device/verify': async () => json({ error: { code: 'invalid_code', message: 'no' } }, 400) });
+    render(<DeviceCodeEntry initialCode="NOPE-NOPE" status={null} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('not valid');
+  });
+
+  it('says when too many wrong codes locked the entry', async () => {
+    serve({ '/oauth/device/verify': async () => json({ error: { code: 'DEVICE_CODE_LOCKED', message: 'locked' } }, 429) });
+    render(<DeviceCodeEntry initialCode="NOPE-NOPE" status={null} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many wrong codes');
+  });
+
+  it('says the code could not be checked when the network fails', async () => {
+    serve({
+      '/oauth/device/verify': async () => {
+        throw new Error('offline');
+      },
+    });
+    render(<DeviceCodeEntry initialCode="WDJB-MJHT" status={null} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be checked');
+  });
+
+  it('shows the outcome after a decision', () => {
+    render(<DeviceCodeEntry initialCode="" status="approved" />);
+    expect(screen.getByText('The agent is connected')).toBeInTheDocument();
+  });
+});
