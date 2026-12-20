@@ -90,3 +90,6 @@ export {
   DATABASE_PASSWORD_MISSING_MESSAGE,
   type DatabaseProbe,
 } from './persistence/database/database-credentials';
+
+// live/
+export { SystemClock } from './live/system-clock';

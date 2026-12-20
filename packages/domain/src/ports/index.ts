@@ -177,3 +177,6 @@ export type {
   DiscoveredPdfExtension,
   ExcludedPdfExtension,
 } from './pdf-extensions/pdf-extension-source.port';
+
+// time/
+export type { Clock } from './time/clock';

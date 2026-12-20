@@ -64,3 +64,6 @@ export { ReviewCommentId } from './ids/review-comment-id';
 export { ReviewReactionId } from './ids/review-reaction-id';
 export { ReviewAnchor } from './review/review-anchor';
 export type { AnchorQuote } from './review/review-anchor';
+
+// agent/
+export * from './agent';
