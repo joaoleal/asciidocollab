@@ -74,6 +74,8 @@ unanswered.
 - Q: How do the agent screens cope with many projects and agents? → A: Every list of projects or agents (consent,
   account, project options, administration) can be searched, filtered by policy or state and paged; the consent page
   shows only projects whose owners allow agents unless the user asks for all (FR-028a, FR-084–FR-086).
+- Q: Where do connected agents live in the account? → A: In their own section: the account page gains the same
+  section navigation as the project options (FR-084).
 - Q: How are suggestions that change a lot of text shown? → A: In the editor, the replaced lines are marked in place
   and the new text appears as one block below them, with word-level highlights, its size, and a side-by-side view;
   the rail shows it collapsed to its size and first lines. Changes to separate regions are split into one suggestion
@@ -656,7 +658,9 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-082**: The review panel and the project header MUST show the count of open suggestions and pending actions;
   pending actions MUST be listed with suggestions and approvable from there (FR-059).
 - **FR-083**: The dashboard's project card MUST show the project's agent policy and whether agents are active now.
-- **FR-084**: The account settings MUST have a **Connected agents** page (FR-073) that also lets the user: start a
+- **FR-084**: The account page MUST be split into sections with the same section navigation as the project options
+  (profile, password, email, connected agents), and MUST have a **Connected agents** section (FR-073) that also lets the
+  user: start a
   connection by showing the MCP server address and the device-code entry with copy buttons; see each grant's projects,
   scopes, path patterns, expiry, last use, today's usage against each quota, current activity and recent actions; narrow
   a grant's projects, scopes, paths or expiry (widening goes through consent again); pause, resume, revoke, revoke all;
