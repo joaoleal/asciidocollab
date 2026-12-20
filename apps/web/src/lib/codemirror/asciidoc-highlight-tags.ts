@@ -128,6 +128,7 @@ export const asciidocHighlightTags = styleTags({
   OrderedMark:        ad.markup,
   CalloutListMark:    ad.markup,
   ListContinuation:   ad.markup,
+  AttachedContinuation: ad.markup,
   CheckDoneMark:      ad.checkDone,
   CheckTodoMark:      ad.checkTodo,
   // Parent list-item nodes → body inherits foreground

@@ -44,7 +44,7 @@
   paragraphLineToken,
   verbatimParagraphToken, commentParagraphToken,
   boldMarkToken, italicMarkToken, monoMarkToken, highlightMarkToken, subscriptMarkToken, superscriptMarkToken,
-  passthroughMarkToken, listContinuationToken,
+  passthroughMarkToken, listContinuationToken, attachedContinuationToken,
   xrefOpen,
   blockColsToken,
   authorLineToken, revisionLineToken,
@@ -61,6 +61,7 @@ block {
   AttributeEntry |
   CommentBlock |
   CommentLine |
+  AttachedContinuation |
   StemBlock |
   ListingBlock |
   LiteralBlock |
@@ -170,6 +171,8 @@ CalloutListItem   { CalloutListMark inlineContent? lineEnd itemContinuation* }
 Continuation            { continuationLineToken continuationText }
 // A `+` line joining the next block to the list item or entry above (a list continuation).
 ListContinuation        { listContinuationToken }
+// A `+` after a block attached to a list item, which attaches the next block too.
+AttachedContinuation    { attachedContinuationToken }
 itemContinuation        { Continuation | ListContinuation | ItemComment }
 // A comment line inside a list item's or a description's text: Asciidoctor drops it and the text goes on.
 ItemComment[@name=CommentLine] { itemCommentToken }

@@ -73,6 +73,7 @@ const TOKEN_NAMES = [
   'boldMarkToken', 'italicMarkToken', 'monoMarkToken', 'endOfInputToken',
   'setextDocTitleToken', 'setextHeading1Token', 'setextHeading2Token', 'setextHeading3Token', 'setextHeading4Token',
   'setextUnderlineToken', 'descTermSeparator', 'bareUrlToken', 'quoteMarkToken', 'itemCommentToken', 'roleSpanToken', 'indexTermToken', 'concealedIndexTermToken',
+  'attachedContinuationToken',
 ];
 
 const TERMS: Record<string, number> = Object.fromEntries(

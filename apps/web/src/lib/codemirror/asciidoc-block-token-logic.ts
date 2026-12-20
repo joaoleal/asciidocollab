@@ -18,6 +18,7 @@ import {
   triplePassthroughLength,
   indexTermAt,
   inlineMacroAt,
+  isSpaceOrEdge,
   type InlineMacroKind,
   isFencedCodeLine,
   isMarkdownBreakLine,
@@ -389,8 +390,93 @@ function startsBlockAttributesAt(input: InputStream, offset: number): boolean {
 function paragraphLength(input: InputStream, offset: number): number {
   let at = nextLineOffset(input, offset);
   while (input.peek(at) !== -1 && !isBlankLine(input, at) && !startsDelimitedBlock(input, at) &&
-      !startsBlockAttributesAt(input, at)) at = nextLineOffset(input, at);
+      !startsBlockAttributesAt(input, at) && !isPlusLine(input, at)) at = nextLineOffset(input, at);
   return at - offset;
+}
+
+/** The longest stretch of lines read back from a `+` to the block it closes, so a stray one stays cheap. */
+const MAX_ATTACHED_BLOCK_LINES = 2000;
+
+/**
+ * The offset where the line before the one at `offset` starts, or `null` when none precedes it.
+ *
+ * @param input - The token position.
+ * @param offset - The first char of a line.
+ * @returns The previous line's first char.
+ */
+function previousLineStart(input: InputStream, offset: number): number | null {
+  if (input.peek(offset - 1) !== NEWLINE) return null;
+  let start = offset - 1;
+  while (input.peek(start - 1) !== NEWLINE && input.peek(start - 1) !== -1) start--;
+  return start;
+}
+
+/** The text of the line at `offset`, without its newline. */
+function lineTextAt(input: InputStream, offset: number): string {
+  let end = offset;
+  while (input.peek(end) !== NEWLINE && input.peek(end) !== -1 && end - offset < 2000) end++;
+  return readText(input, end, offset);
+}
+
+/** Whether the line at `offset` is a block title or a block attribute line: metadata of the block below. */
+function isBlockMetadataLine(input: InputStream, offset: number): boolean {
+  if (startsBlockAttributesAt(input, offset)) return true;
+  const after = input.peek(offset + 1);
+  return input.peek(offset) === DOT && after !== DOT && !isSpaceOrEdge(after) && after !== LBRACK;
+}
+
+/**
+ * The first line past the block metadata (titles, attribute lines) starting at `offset`.
+ *
+ * @param input - The token position.
+ * @param offset - The first char of a line.
+ * @returns The offset of the first line that is no metadata.
+ */
+function skipBlockMetadata(input: InputStream, offset: number): number {
+  let at = offset;
+  while (input.peek(at) !== -1 && isBlockMetadataLine(input, at)) at = nextLineOffset(input, at);
+  return at;
+}
+
+/**
+ * Whether the line at the cursor, a block title under a list continuation, titles the delimited block
+ * it attaches to the list item, rather than running on the item's text. Asciidoctor reads the line
+ * after a `+` as the start of a block.
+ *
+ * @param input - The token position, at a line start.
+ * @returns `true` when the line is the title of an attached delimited block.
+ */
+function titlesAttachedBlock(input: InputStream): boolean {
+  if (input.next !== DOT || !isBlockMetadataLine(input, 0)) return false;
+  const previous = previousLineStart(input, 0);
+  return previous !== null && isPlusLine(input, previous) && startsDelimitedBlock(input, skipBlockMetadata(input, 0));
+}
+
+/**
+ * Whether the `+` line at `offset` follows a delimited block that a list continuation attached to a list
+ * item, so that it attaches the next block to the same item, as Asciidoctor reads it. The block's
+ * closing fence is matched to its opening one, above which (past its title and attribute lines) a `+`
+ * must stand.
+ *
+ * @param input - The token position.
+ * @param offset - The first char of the `+` line.
+ * @returns `true` when the `+` continues a list item.
+ */
+function followsAttachedBlock(input: InputStream, offset: number): boolean {
+  const closing = previousLineStart(input, offset);
+  if (closing === null || !startsDelimitedBlock(input, closing)) return false;
+  const fence = lineTextAt(input, closing).trimEnd();
+  let opening = closing;
+  for (let lines = 0; ; lines++) {
+    const above = lines < MAX_ATTACHED_BLOCK_LINES ? previousLineStart(input, opening) : null;
+    if (above === null) return false;
+    opening = above;
+    const text = lineTextAt(input, opening).trimEnd();
+    if (fence === '```' ? text.startsWith('```') : text === fence) break;
+  }
+  let before = previousLineStart(input, opening);
+  while (before !== null && isBlockMetadataLine(input, before)) before = previousLineStart(input, before);
+  return before !== null && (isPlusLine(input, before) && before !== offset);
 }
 
 /**
@@ -540,7 +626,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     continuationLineToken, paragraphLineToken, verbatimParagraphToken, commentParagraphToken,
     authorLineToken, revisionLineToken,
     boldMarkToken, italicMarkToken, monoMarkToken, highlightMarkToken, subscriptMarkToken, superscriptMarkToken, xrefOpen,
-    passthroughMarkToken, listContinuationToken,
+    passthroughMarkToken, listContinuationToken, attachedContinuationToken,
     blockColsToken,
     blankLineToken, endOfInputToken,
   } = T;
@@ -1303,7 +1389,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // The token is a ZERO-WIDTH marker: the line's text is parsed as inline content after it, so the
     // markup on a continuation line is recognised exactly as on the paragraph's first line.
     if (input.next !== NEWLINE && stack.canShift(paragraphLineToken) && !startsDelimitedBlock(input) &&
-        !startsConditionalDirective(input) && !startsBlockAttributesAt(input, 0)) {
+        !startsConditionalDirective(input) && !startsBlockAttributesAt(input, 0) && !isPlusLine(input, 0)) {
       input.acceptToken(paragraphLineToken);
       return;
     }
@@ -1326,7 +1412,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         input.acceptToken(itemCommentToken);
         return;
       }
-      if (!endsItemText(input)) {
+      if (!endsItemText(input) && !titlesAttachedBlock(input)) {
         input.acceptToken(continuationLineToken);
         return;
       }
@@ -1335,6 +1421,12 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // A `+` alone on its line joins the next block to the list item or entry above.
     if (firstChar === PLUS && isPlusLine(input, lineStart - input.pos) && stack.canShift(listContinuationToken)) {
       input.acceptTokenTo(listContinuationToken, lineStart + nextLineOffset(input, lineStart - input.pos));
+      return;
+    }
+    // One after a block the list item's `+` attached joins the next block to the same item.
+    if (firstChar === PLUS && isPlusLine(input, lineStart - input.pos) && stack.canShift(attachedContinuationToken) &&
+        followsAttachedBlock(input, lineStart - input.pos)) {
+      input.acceptTokenTo(attachedContinuationToken, lineStart + nextLineOffset(input, lineStart - input.pos));
       return;
     }
     if (firstChar !== NEWLINE && firstChar !== -1 && stack.canShift(continuationLineToken)) {

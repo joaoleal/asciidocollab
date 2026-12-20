@@ -1188,6 +1188,37 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(hasNode(tree, '⚠')).toBe(false);
   });
 
+  test('a lone `+` line ends a paragraph and opens the next one, as Asciidoctor reads it', () => {
+    const tree = parseDocument('Para *b\n+\nmore* x\n');
+    expect(collectNodes(tree, 'Paragraph')).toEqual([{ from: 0, to: 8 }, { from: 8, to: 18 }]);
+    expect(collectNodes(tree, 'Bold')).toEqual([]);
+  });
+
+  test('a block title after a list continuation titles the attached block, not the item text', () => {
+    const source = '* item\n+\n.Title\n----\ncode\n----\n';
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, 'BlockTitle')).toEqual([{ from: 9, to: 16 }]);
+    expect(collectNodes(tree, 'ListingBlock')).toEqual([{ from: 16, to: 31 }]);
+  });
+
+  test.each([
+    ['* item\n+\n----\ncode\n----\n+\nAttached.\n', 24],
+    ['* item\n+\n.T\n[source]\n====\nex\n====\n+\nAttached.\n', 34],
+    ['* a\n+\n----\nx\n----\n+\n....\ny\n....\n+\nAttached.\n', 32],
+  ])('a `+` after a block attached to a list item in %j attaches the next one too', (source, from) => {
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, 'AttachedContinuation').at(-1)).toEqual({ from, to: from + 2 });
+    expect(hasNode(tree, '⚠')).toBe(false);
+  });
+
+  test.each([
+    '----\ncode\n----\n+\nAttached.\n',
+    'Para\n\n+\nAttached.\n',
+    'Para\n+\nmore\n',
+  ])('a `+` line in %j that no list item owns is paragraph text', (source) => {
+    expect(collectNodes(parseDocument(source), 'AttachedContinuation')).toEqual([]);
+  });
+
   test('an index term shows its text, a concealed one is hidden', () => {
     const source = 'Index ((Big Cats)) and (((cats,lions))) Lions.\n';
     const tree = parseDocument(source);

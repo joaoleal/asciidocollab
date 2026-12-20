@@ -860,6 +860,33 @@ describe('extractProseSegments — macros across lines', () => {
   });
 });
 
+describe('extractProseSegments — paragraphs with no blank line between', () => {
+  test('a paragraph glued to a delimited block is its own text, as Asciidoctor renders it', () => {
+    expect(segmentTexts('Para one\n====\ninside the example\n====\nAfter it\n')).toEqual(['Para one', 'inside the example', 'After it']);
+    expect(segmentTexts('Text\n****\nside\n****\n')).toEqual(['Text', 'side']);
+  });
+
+  test('a lone `+` line ends the paragraph above it', () => {
+    expect(segmentTexts('Para\n+\nmore\n')).toEqual(['Para', '+\nmore']);
+  });
+
+  test('admonition, quote and literal paragraphs glued to a paragraph stay apart', () => {
+    expect(segmentTexts('NOTE: A note\n====\nbody\n====\n')).toEqual(['A note', 'body']);
+  });
+});
+
+describe('extractProseSegments — blocks attached to a list item', () => {
+  test('a `+` after an attached block joins the next paragraph to the item, so it is no text', () => {
+    expect(segmentTexts('* item\n+\n----\ncode\n----\n+\nAttached.\n')).toEqual(['item', 'Attached.']);
+    expect(segmentTexts('Term:: def\n+\n.Title\n[source]\n----\nx\n----\n+\nMore.\n')).toEqual(['Term', 'def', 'Title', 'More.']);
+  });
+
+  test('a `+` after a block no list item owns stays text, as Asciidoctor renders it', () => {
+    expect(segmentTexts('----\ncode\n----\n+\nAttached.\n')).toEqual(['+\nAttached.']);
+    expect(segmentTexts('Para\n\n+\nAttached.\n')).toEqual(['Para', '+\nAttached.']);
+  });
+});
+
 describe('extractProseSegments — index terms', () => {
   test('a flow index term is its text, and a concealed one leaves nothing', () => {
     expect(segmentTexts('Index ((Big Cats)) and (((cats,lions))) Lions.\n')).toEqual(['Index Big Cats and Lions.']);

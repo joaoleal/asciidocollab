@@ -92,14 +92,23 @@ const QUOTE_MARK_NODE = 'QuoteMark';
 /** The underline of a two-line section title. */
 const SETEXT_UNDERLINE_NODE = 'SetextUnderline';
 
-/** A `+` line joining the next block to a list item. */
-const LIST_CONTINUATION_NODE = 'ListContinuation';
+/** A `+` line joining the next block to a list item, directly or after a block it attached. */
+const LIST_CONTINUATION_NODES = new Set(['ListContinuation', 'AttachedContinuation']);
 
 /** A `.Title` line: its text is prose, its leading `.` is markup. */
 const BLOCK_TITLE_NODE = 'BlockTitle';
 
 /** A description-list term: its text is prose, its trailing `::` / `;;` separator is markup. */
 const DESCRIPTION_TERM_NODE = 'DescTerm';
+
+/**
+ * Paragraphs: each is its own text even with no blank line before it, as when glued under a delimited
+ * block or below a lone `+`.
+ */
+const PARAGRAPH_NODES = new Set([
+  'Paragraph', 'QuoteParagraph', 'AdmonitionParagraph', 'AdmonitionNoteParagraph', 'AdmonitionTipParagraph',
+  'AdmonitionWarningParagraph', 'AdmonitionImportantParagraph', 'AdmonitionCautionParagraph',
+]);
 
 /**
  * Nodes each of which is a unit of prose of its own: a list item, a description entry. Joined into one
@@ -222,6 +231,7 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
   const blockPlaceholders = new Set<number>();
   const substitutions = new Map<number, { end: number; text: string }>();
   const redefined = new Set([...definedElsewhere, ...Array.from(text.matchAll(ATTRIBUTE_ENTRY_NAME_RE), (match) => match[1].toLowerCase())]);
+  const resumedParagraphs = new Set<number>();
   const startSegment = (offset: number, fragment: boolean): void => {
     segmentStarts.set(offset, (segmentStarts.get(offset) ?? false) || fragment);
   };
@@ -269,19 +279,22 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       const continuesSentence = before?.name === 'Paragraph' && after?.name === 'Paragraph' &&
         previous > 0 && !/[.!?]/.test(text[previous - 1]) && after.from === next && /\p{Ll}/u.test(text[next]);
       if (continuesSentence) {
+        resumedParagraphs.add(next);
         for (let index = previous; index < next - 1; index++) cls[index] = PLACEHOLDER_CLASS;
         placeholderEnds.set(previous, next - 1); // the newline before the resumed line stays
         blockPlaceholders.add(previous);
       }
       return false;
     }
-    if (node.name === LIST_CONTINUATION_NODE) {
+    if (LIST_CONTINUATION_NODES.has(node.name)) {
       // The `+` joins a new block to the item: markup, and the end of the item's text.
       for (let index = node.from; index < node.to; index++) cls[index] = DROP;
       startSegment(node.from, true);
       startSegment(node.to, false);
       return false;
     }
+    // A paragraph that resumes a sentence around a display formula continues its segment.
+    if (PARAGRAPH_NODES.has(node.name) && !resumedParagraphs.has(node.from)) startSegment(node.from, false);
     if (OWN_SEGMENT_NODES.has(node.name)) {
       startSegment(node.from, true);
       startSegment(node.to, false);
