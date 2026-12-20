@@ -15,10 +15,8 @@ import {
 import { useEditorPreferences, EditorThemeValue } from '@/hooks/use-editor-preferences';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
-import { Select } from '@/components/ui/select';
 import { PreviewStyleControl } from '@/components/preview-style-control';
-
-const FONT_SIZE_OPTIONS = [12, 13, 14, 16, 18, 20].map((size) => ({ value: String(size), label: `${size}px` }));
+import { FontSizeStepper } from '@/components/editor/editor-settings-panel';
 
 /**
  * A preference's label with the glyph that stands for it.
@@ -63,15 +61,13 @@ export function EditorPreferencesCard() {
       </CardHeader>
       <CardContent className="space-y-5">
         <div className="space-y-1">
-          <Label htmlFor="editorFontSize">
+          <Label>
             <SettingLabel icon={ALargeSmall}>Font Size</SettingLabel>
           </Label>
-          <Select
-            id="editorFontSize"
-            value={String(fontSize)}
-            options={FONT_SIZE_OPTIONS}
-            onChange={(size) => setFontSize(Number(size))}
-          />
+          {/* The same control as the editor's Settings row, so the setting looks and steps alike in both places. */}
+          <div>
+            <FontSizeStepper fontSize={fontSize} setFontSize={setFontSize} size="form" />
+          </div>
         </div>
 
         <div className="space-y-1">

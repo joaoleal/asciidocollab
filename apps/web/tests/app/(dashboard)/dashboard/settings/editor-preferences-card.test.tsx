@@ -1,6 +1,5 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { EditorPreferencesCard } from '@/app/(dashboard)/dashboard/settings/editor-preferences-card';
-import { chosenOption, pickOption } from '../../../../helpers/select';
 
 const setFontSize = jest.fn();
 const setTheme = jest.fn();
@@ -65,15 +64,17 @@ describe('EditorPreferencesCard', () => {
     preferences.privateCommitEmail = false;
   });
 
-  test('renders the font-size select with the current value', () => {
+  test('shows the font size in the same stepper as the editor', () => {
     render(<EditorPreferencesCard />);
-    expect(chosenOption(screen.getByLabelText(/font size/i))).toBe('14px');
+    expect(screen.getByRole('spinbutton', { name: 'Font size' })).toHaveAttribute('aria-valuetext', '14 px');
   });
 
-  test('calls setFontSize with a number when the select changes', () => {
+  test('steps the font size with its buttons and its arrow keys', () => {
     render(<EditorPreferencesCard />);
-    pickOption(screen.getByLabelText(/font size/i), '18px');
-    expect(setFontSize).toHaveBeenCalledWith(18);
+    fireEvent.click(screen.getByRole('button', { name: 'Increase font size' }));
+    expect(setFontSize).toHaveBeenLastCalledWith(15);
+    fireEvent.keyDown(screen.getByRole('spinbutton', { name: 'Font size' }), { key: 'ArrowDown' });
+    expect(setFontSize).toHaveBeenLastCalledWith(13);
   });
 
   test('renders all editor theme options and marks the active one', () => {

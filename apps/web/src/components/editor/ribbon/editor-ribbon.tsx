@@ -2,7 +2,7 @@
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { EditorView } from '@codemirror/view';
 import {
-  ListTree, Map as MapIcon, Palette, PenLine, Replace, Settings, SquarePlus, Table as TableIcon, UserRoundSearch, WrapText,
+  ALargeSmall, ListTree, Map as MapIcon, Palette, PenLine, Replace, Settings, SquarePlus, Table as TableIcon, UserRoundSearch, WrapText,
 } from 'lucide-react';
 import { Button, IconButton } from '@/components/ui/button';
 import {
@@ -439,8 +439,13 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
   const settingsGroups = (): RowItem[][] => {
     const { smaller, larger } = fontSizeSteps(fontSize);
     const fontSizeItem: RowItem = {
-      id: 'font-size', keepRank: 1000,
-      render: () => <FontSizeStepper fontSize={fontSize} setFontSize={setFontSize} />,
+      id: 'font-size', nameRank: 5, keepRank: 1000,
+      render: (named) => (
+        <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+          {named && <ALargeSmall className="h-4 w-4" aria-hidden="true" />}
+          <FontSizeStepper fontSize={fontSize} setFontSize={setFontSize} size="toolbar" />
+        </span>
+      ),
       more: [
         { kind: 'action', id: 'font-smaller', name: 'Decrease font size', hint: String(fontSize), reason: smaller.reason, onSelect: () => setFontSize(smaller.size) },
         { kind: 'action', id: 'font-larger', name: 'Increase font size', hint: String(fontSize), reason: larger.reason, onSelect: () => setFontSize(larger.size) },
@@ -451,7 +456,7 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
       render: (named) => (
         <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
           {named && <Palette className="h-4 w-4" aria-hidden="true" />}
-          <Select aria-label="Theme" size="compact" layout="hug" options={THEME_OPTIONS} value={theme} onChange={setTheme} />
+          <Select aria-label="Theme" size="toolbar" layout="hug" options={THEME_OPTIONS} value={theme} onChange={setTheme} />
         </span>
       ),
       more: [{ kind: 'choice', id: 'theme', name: 'Theme', value: theme, options: THEME_OPTIONS, onValueChange: (value) => {
@@ -474,7 +479,7 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
       id: 'toolbar-rows', keepRank: 95,
       render: () => (
         <SegmentedControl
-          label="Toolbar rows" kind="radio" size="compact" options={ROW_OPTIONS} value={rowsValue}
+          label="Toolbar rows" kind="radio" size="toolbar" options={ROW_OPTIONS} value={rowsValue}
           onChange={(value) => setToolbarRows(value === '1' ? 1 : 2)}
         />
       ),

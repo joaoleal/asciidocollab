@@ -24,9 +24,9 @@ What tests and screen readers rely on. Names are the accessible names.
   settings" (`aria-expanded`, `aria-controls`) that shows and hides a region named "Editor settings" holding the Settings
   row (the gear keeps today's name, so existing selectors keep working for read-only views).
 - Keyboard: Tab enters the tab row, Tab again enters the tools row, Tab again leaves; ArrowLeft/ArrowRight, Home and End
-  move inside a row; inside a text field (the Font size field) Home, End and the arrows move its caret, an arrow at the
-  edge of the text moves on to the next control, ArrowUp/ArrowDown change the value, and Tab leaves it, so no control
-  traps focus (changed after the code review, decided with the user).
+  move inside a row, from every control. The Font size is a stepper: its value is a spinbutton stepped, not typed, by
+  ArrowUp/ArrowDown (1) and Page Up/Page Down (5), so no control traps focus (changed after the code review, decided
+  with the user).
 - Every ribbon command returns focus to the editor after it runs, as today's buttons do.
 - Overflow on every tab: the Table and Settings rows fit like the others; an overflowed table action appears in More
   tools with its reason; overflowed settings appear as menu entries (toggles as checkable entries, Theme as a

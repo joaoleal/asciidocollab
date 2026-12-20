@@ -43,7 +43,7 @@ describe('EditorSettingsPanel', () => {
         setTheme={mockSetTheme}
       />
     );
-    expect(screen.getByDisplayValue('14')).toBeInTheDocument();
+    expect(screen.getByRole('spinbutton', { name: 'Font size' })).toHaveTextContent('14 px');
   });
 
   test('incrementing calls setFontSize with +1', () => {
@@ -102,19 +102,6 @@ describe('EditorSettingsPanel', () => {
     }
   });
 
-  test('onChange on font size input calls setFontSize for a valid value', () => {
-    render(
-      <EditorSettingsPanel
-        fontSize={14}
-        theme="default"
-        setFontSize={mockSetFontSize}
-        setTheme={mockSetTheme}
-      />
-    );
-    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '18' } });
-    expect(mockSetFontSize).toHaveBeenCalledWith(18);
-  });
-
   test('steps the font size with ArrowUp and ArrowDown, and not past the largest size', () => {
     const { rerender } = render(<EditorSettingsPanel fontSize={14} theme="default" setFontSize={mockSetFontSize} setTheme={mockSetTheme} />);
     const field = screen.getByRole('spinbutton', { name: 'Font size' });
@@ -128,17 +115,12 @@ describe('EditorSettingsPanel', () => {
     expect(mockSetFontSize).not.toHaveBeenCalled();
   });
 
-  test('onChange on font size input does not call setFontSize for an out-of-range value', () => {
-    render(
-      <EditorSettingsPanel
-        fontSize={14}
-        theme="default"
-        setFontSize={mockSetFontSize}
-        setTheme={mockSetTheme}
-      />
-    );
-    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '1' } });
-    expect(mockSetFontSize).not.toHaveBeenCalled();
+  test('shows the size with its unit, as a value that is stepped rather than typed', () => {
+    render(<EditorSettingsPanel fontSize={14} theme="default" setFontSize={mockSetFontSize} setTheme={mockSetTheme} />);
+    const value = screen.getByRole('spinbutton', { name: 'Font size' });
+    expect(value).toHaveTextContent('14 px');
+    expect(value).toHaveAttribute('aria-valuemax', String(FONT_SIZE_MAX));
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
   test('selecting a valid theme calls setTheme', () => {

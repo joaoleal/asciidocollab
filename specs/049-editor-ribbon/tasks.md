@@ -314,9 +314,12 @@ End-of-feature code review (`/code-review`, after the full gate passed):
   a `====` delimiter is never read as a heading; a selection of styled text with its marks toggles the style off; style
   entries in More tools show and announce their on-state, and heading entries the current level.
 - Second pass, decided with the user: the Font size field trapped keyboard focus (arrows stayed in it, and Tab back
-  into the row returned to it). An arrow at the edge of its text now moves on to the next control; Home, End and the
-  arrows inside the text still move the caret. The field became `type="text"` with `role="spinbutton"`, its
-  ArrowUp/ArrowDown stepping the size. Tests added.
+  into the row returned to it). Following the WAI-ARIA toolbar example, the size is now a spinbutton that is stepped,
+  not typed (ArrowUp/ArrowDown by 1, Page Up/Page Down by 5), so the toolbar keeps its arrows, Home and End. It is
+  drawn by a new `Stepper` (`components/ui`): − value + in one frame, at the height of the controls beside it. For
+  one look across the app the same `Stepper` now draws the font size on the Settings page (was a drop-down of six
+  sizes) and in the gear panel, and the zoom of the HTML and PDF previews (a joined `Select` between the steps). The
+  ribbon's Theme and row choice moved to the row's 32 px height. Checked in a real browser, light and dark. Tests added.
 
 Polish results:
 

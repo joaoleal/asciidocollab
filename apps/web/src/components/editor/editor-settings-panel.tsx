@@ -1,6 +1,6 @@
-import { IconButton } from '@/components/ui/button';
+import { Stepper, StepperValue } from '@/components/ui/stepper';
 import { Select } from '@/components/ui/select';
-import { ALargeSmall, Minus, Palette, Plus, WrapText, Map as MapIcon, UserRoundSearch } from 'lucide-react';
+import { ALargeSmall, Palette, WrapText, Map as MapIcon, UserRoundSearch } from 'lucide-react';
 import type { EditorThemeValue } from '@/hooks/use-editor-preferences';
 import { FONT_SIZE_MIN, FONT_SIZE_MAX } from '@/lib/editor-config';
 
@@ -47,58 +47,42 @@ export function fontSizeSteps(fontSize: number): { smaller: FontSizeStep; larger
   };
 }
 
+/** How far Page Up and Page Down move the font size. */
+const FONT_SIZE_LARGE_STEP = 5;
+
 /**
- * The font size control: decrease, the size as a field that ArrowUp/ArrowDown step, increase. Each end is unavailable, with its reason, at
- * the smallest and largest size.
+ * The font size control: a `Stepper` with the size between its two steps. Each step is unavailable, with its reason,
+ * at the smallest and largest size; on the size, ArrowUp/ArrowDown step by 1 and Page Up/Page Down by 5.
  *
- * @param props - The size and its setter.
+ * @param props - The size, its setter and where the control sits.
  * @param props.fontSize - Editor font size in px.
  * @param props.setFontSize - Sets the font size; called only with a size inside the allowed range.
- * @returns The three controls in a row.
+ * @param props.size - The control's height, matching the controls beside it.
+ * @returns The decrease button, the size and the increase button in one frame.
  */
-export function FontSizeStepper({ fontSize, setFontSize }: { fontSize: number; setFontSize: (size: number) => void }) {
+export function FontSizeStepper({ fontSize, setFontSize, size = 'compact' }: {
+  fontSize: number;
+  setFontSize: (size: number) => void;
+  size?: 'form' | 'toolbar' | 'compact';
+}) {
   const { smaller, larger } = fontSizeSteps(fontSize);
   return (
-    <div className="flex items-center gap-1">
-      <IconButton
-        size="compact"
-        variant="outline"
-        label="Decrease font size"
-        icon={<Minus />}
-        onClick={() => setFontSize(smaller.size)}
-        disabledReason={smaller.reason}
-      />
-      {/* Text rather than `number`, so the caret position is known and the arrows can leave the field at its edges. */}
-      <input
-        type="text"
-        inputMode="numeric"
-        role="spinbutton"
+    <Stepper
+      size={size}
+      decrease={{ label: 'Decrease font size', onStep: () => setFontSize(smaller.size), disabledReason: smaller.reason }}
+      increase={{ label: 'Increase font size', onStep: () => setFontSize(larger.size), disabledReason: larger.reason }}
+    >
+      <StepperValue
+        label="Font size"
         value={fontSize}
-        aria-valuenow={fontSize}
-        aria-valuemin={FONT_SIZE_MIN}
-        aria-valuemax={FONT_SIZE_MAX}
-        aria-label="Font size"
-        className="h-6 w-11 text-center text-sm border rounded"
-        onChange={(event) => {
-          const value = Number(event.target.value);
-          if (value >= FONT_SIZE_MIN && value <= FONT_SIZE_MAX) setFontSize(value);
-        }}
-        onKeyDown={(event) => {
-          const step = { ArrowUp: larger, ArrowDown: smaller }[event.key];
-          if (step === undefined) return;
-          event.preventDefault();
-          if (step.reason === null) setFontSize(step.size);
-        }}
+        min={FONT_SIZE_MIN}
+        max={FONT_SIZE_MAX}
+        text={`${fontSize} px`}
+        largeStep={FONT_SIZE_LARGE_STEP}
+        onChange={setFontSize}
+        size={size}
       />
-      <IconButton
-        size="compact"
-        variant="outline"
-        label="Increase font size"
-        icon={<Plus />}
-        onClick={() => setFontSize(larger.size)}
-        disabledReason={larger.reason}
-      />
-    </div>
+    </Stepper>
   );
 }
 

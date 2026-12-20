@@ -39,6 +39,8 @@ export interface SelectProperties<Value extends string> {
   size?: "form" | "toolbar" | "compact";
   // As wide as its container, or as its longest label.
   layout?: "fill" | "hug";
+  // `joined` inside a `Stepper`, whose frame draws the outer border: the box keeps only its dividers.
+  frame?: "own" | "joined";
   "data-testid"?: string;
 }
 
@@ -129,6 +131,7 @@ export function Select<Value extends string>({
   placeholder,
   size = "form",
   layout = "fill",
+  frame = "own",
   "aria-label": label,
   "aria-describedby": describedBy,
   "data-testid": testId,
@@ -174,7 +177,8 @@ export function Select<Value extends string>({
             data-testid={testId}
             {...behaviour}
             className={cn(
-              "flex items-center gap-2 rounded-md border border-input bg-background text-left text-foreground transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50",
+              "flex items-center gap-2 border-input bg-background text-left text-foreground transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50",
+              frame === "own" ? "rounded-md border" : "rounded-none border-x focus-visible:ring-inset",
               SIZES[size],
               layout === "fill" ? "w-full" : "w-fit min-w-24 max-w-full"
             )}

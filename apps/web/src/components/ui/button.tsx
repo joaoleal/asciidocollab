@@ -26,6 +26,8 @@ const buttonVariants = cva(
         outline: "border border-input bg-background",
         secondary: "bg-secondary text-secondary-foreground",
         ghost: "",
+        // Only for the ends of a `Stepper`, whose frame draws the border and the corners.
+        segment: "rounded-none focus-visible:ring-inset focus-visible:ring-offset-0",
       },
       size: {
         form: "h-9 gap-2 text-sm [&_svg]:h-4 [&_svg]:w-4",
@@ -52,6 +54,7 @@ const buttonVariants = cva(
       { enabled: true, variant: "outline", class: "hover:bg-accent hover:text-accent-foreground" },
       { enabled: true, variant: "secondary", class: "hover:bg-secondary/80" },
       { enabled: true, variant: "ghost", class: "hover:bg-accent hover:text-accent-foreground" },
+      { enabled: true, variant: "segment", class: "hover:bg-accent hover:text-accent-foreground" },
     ],
   }
 );
@@ -63,7 +66,7 @@ const buttonVariants = cva(
 export type ButtonSize = "form" | "toolbar" | "compact";
 
 /** How much weight a button carries. One `default` or `destructive` button per dialog or toolbar. */
-export type ButtonVariant = "default" | "destructive" | "outline" | "secondary" | "ghost";
+export type ButtonVariant = "default" | "destructive" | "outline" | "secondary" | "ghost" | "segment";
 
 /** What pressing a button opens, when it does not simply act. */
 export type ButtonOpens = "menu" | "dialog";
