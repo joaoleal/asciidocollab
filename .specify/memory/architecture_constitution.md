@@ -172,13 +172,17 @@ dropped; the rest of the path is preserved.
 
 ## Database Migration Policy
 
-Agents MUST ask the user before generating or applying Prisma migration scripts.
+Until version 1 ships there is one migration, `0_init`, and every schema change folds into it.
 
 - Agents MAY update `packages/db/prisma/schema.prisma` as part of a task.
-- When a schema change is made, the agent MUST ask the user: "Do you want me to generate a Prisma migration script for this change?" and wait for confirmation before running any migrate command.
-- Agents MUST NOT run `prisma migrate dev`, `prisma migrate deploy`, or create files under `packages/db/prisma/migrations/` unless the user explicitly confirms.
+- After a schema change, agents MUST run `prisma migrate dev`, fold the generated SQL into
+  `packages/db/prisma/migrations/0_init/migration.sql` and delete the generated directory, without asking. A schema
+  change without its SQL never reaches production (`scripts/ci/check-migrations.sh` fails the gate on that drift).
+- Agents MUST NOT run `prisma migrate deploy` against any database, and MUST NOT add a second migration directory.
+- Once version 1 ships, agents MUST ask the user before generating a new migration.
 
-This rule exists because the application has not been released yet — there are no live systems to migrate, so migration scripts are not required for schema changes during development.
+This rule exists because the application has not been released yet: there are no live databases to migrate, so one
+initial migration is enough, but it must always match the schema.
 
 ---
 
@@ -193,7 +197,8 @@ The following violations MUST block merge:
 5. `any` type in production code.
 6. `as` casts in production code.
 7. Test files placed in `__tests__/` directories or co-located with source files.
-8. Prisma migration files committed without the user first being asked and confirming.
+8. A schema change committed without its SQL folded into `0_init` (before version 1), a second migration directory
+   before version 1, or a new migration after version 1 committed without the user first being asked and confirming.
 9. A package (`packages/*`) imports from an app (`apps/*`). Dependencies flow inward; apps are the
    outermost delivery layer. App-provided capabilities MUST be injected via ports, never imported.
 
@@ -234,7 +239,16 @@ Architecture rules may evolve over time. When repeated drift is detected:
 | Domain testing         | In-memory fakes                           | Every domain repository has an in-memory fake in the test suite        |
 | Infrastructure testing | testcontainers                            | Integration tests spin up real PostgreSQL/Docker containers            |
 
-**Version**: 2.6.0 | **Ratified**: 2026-05-27 | **Last Amended**: 2026-08-24
+**Version**: 2.7.0 | **Ratified**: 2026-05-27 | **Last Amended**: 2026-12-20
+
+<!--
+AMENDMENT 2.6.0 → 2.7.0 (2026-12-20, MINOR) — driven by feature 050. The Database Migration Policy codifies the
+pre-version-1 rule already in the root AGENTS.md: run `prisma migrate dev` and fold the SQL into `0_init` without
+asking; ask again once version 1 ships. Blocking violation 8 is reworded to match. No layer rule changed.
+-->
+
+<!-- Prior version line retained for context:
+**Version**: 2.6.0 | **Ratified**: 2026-05-27 | **Last Amended**: 2026-08-24 -->
 
 <!--
 AMENDMENT 2.5.0 → 2.6.0 (2026-08-24, MINOR) — driven by feature 048 (git repository synchronization).

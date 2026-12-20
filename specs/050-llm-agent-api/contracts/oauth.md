@@ -4,8 +4,10 @@
 
 Every endpoint has its own configurable limit in `apps/api/src/config/schema-agent.ts` (`agent.oauth.<endpoint>.
 rateLimitMax` / `rateLimitWindow`, env `ASCIIDOCOLLAB_AGENT_OAUTH_<ENDPOINT>_RATE_LIMIT_{MAX,WINDOW}`) and answers
-`429` with `Retry-After` when exceeded (SEC-007). Errors follow RFC 6749 §5.2 (`{ error, error_description }`). Every
-endpoint refuses while `agents.mode = off` with `access_denied` / `temporarily_unavailable` as fits the endpoint.
+`429` with `Retry-After` when exceeded (SEC-007). Errors follow RFC 6749 §5.2 (`{ error, error_description }`). While
+`agents.mode = off`, `authorize`, `decision`, `device_authorization`, `token` (every grant type, token exchange
+included), `introspect` and `register` refuse with `access_denied` / `temporarily_unavailable` as fits the endpoint;
+`revoke`, `device/verify` and discovery stay available so people can end what they started.
 
 The public base URL is the existing `ASCIIDOCOLLAB_API_FRONTEND_URL` setting. It gives the `issuer`, the RFC 9728
 `resource`, and the expected DPoP `htu` (base URL plus request path); request headers are never used for any of them
@@ -15,7 +17,7 @@ The public base URL is the existing `ASCIIDOCOLLAB_API_FRONTEND_URL` setting. It
 
 | Route | Body | Notes |
 |---|---|---|
-| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata | `issuer`, endpoints below, `grant_types_supported` = `authorization_code`, `refresh_token`, `urn:ietf:params:oauth:grant-type:device_code`, `urn:ietf:params:oauth:grant-type:token-exchange`; `code_challenge_methods_supported: ["S256"]`; `dpop_signing_alg_values_supported: ["ES256","EdDSA"]`; `authorization_response_iss_parameter_supported: true`; `authorization_details_types_supported: ["asciidocollab_project"]`; `registration_endpoint` only when self-registration is on. Rate limit: `discovery`. |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata | `issuer`, endpoints below, `grant_types_supported` = `authorization_code`, `refresh_token`, `urn:ietf:params:oauth:grant-type:device_code`, `urn:ietf:params:oauth:grant-type:token-exchange` (listed once the MCP server ships); `code_challenge_methods_supported: ["S256"]`; `dpop_signing_alg_values_supported: ["ES256","EdDSA"]`; `authorization_response_iss_parameter_supported: true`; `authorization_details_types_supported: ["asciidocollab_project"]`; `registration_endpoint` only when self-registration is on. Rate limit: `discovery`. |
 | `GET /.well-known/oauth-protected-resource/agent/v1` | RFC 9728 | `resource`, `authorization_servers`, `scopes_supported`, `dpop_bound_access_tokens_required: true` |
 
 ## Authorization code + PKCE
@@ -55,7 +57,7 @@ Rate limit: `decision`.
 | `authorization_code` | `code`, `redirect_uri`, `code_verifier`, `client_id` (+ secret for confidential) | access + refresh, both bound to the proof's `jkt` |
 | `urn:ietf:params:oauth:grant-type:device_code` | `device_code`, `client_id` | `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, or tokens |
 | `refresh_token` | `refresh_token` | new access + new refresh (same family); a spent refresh token revokes the grant and answers `invalid_grant` |
-| `urn:ietf:params:oauth:grant-type:token-exchange` | `subject_token` (an `MCP`-audience access token), `subject_token_type=…:access_token`, `resource=…/agent/v1`, `subject_dpop` (the DPoP proof the agent sent with its MCP request: `htu` = the MCP URL, at most 60 s old) | any caller: the result can never be broader. An `AGENT_API` access token for the same grant, user and permissions, bound to the key of the caller's own `DPoP` proof, lifetime ≤ 5 minutes, no refresh token, revoked with the subject token; audit records carry `via: mcp` (research D16) |
+| `urn:ietf:params:oauth:grant-type:token-exchange` | `subject_token` (an `MCP`-audience access token), `subject_token_type=…:access_token`, `resource=…/agent/v1`, `subject_dpop` (the DPoP proof the agent sent with its MCP request: `htu` = the MCP URL, at most 60 s old) | any caller: the result can never be broader. An `AGENT_API` access token for the same grant, user and permissions, bound to the key of the caller's own `DPoP` proof, lifetime ≤ 5 minutes, no refresh token, revoked with the subject token (`AgentToken.subjectTokenId`); audit records carry `via: 'mcp'` (research D16) |
 
 Success: `{ access_token, token_type: "DPoP", expires_in: 600, refresh_token, scope, authorization_details }`.
 `DPoP` nonce: a missing or stale nonce answers `400 use_dpop_nonce` with a `DPoP-Nonce` header.

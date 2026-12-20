@@ -284,6 +284,12 @@ the exception, never the default.
   to Principle IX (Untrusted Input Boundary), which governs **inbound** content; the "explicit,
   reviewed allow-list decision" required for a remote fetch in Principle IX is the SAME gate this
   principle requires for egress — they MUST NOT be satisfied by two divergent mechanisms.
+- **Delegated agents** are the one other sanctioned egress: content MAY reach an external agent (and its model
+  provider) only through a grant the member made to an approved agent client, naming the projects and paths, on a
+  project whose owner opted in (disabled by default), while the instance setting allows agents. The grant and the
+  opt-in are the explicit consent; the approved client, the project's allowed clients and the grant's paths are the
+  allowlisted path. The consent screen MUST say that content leaves for the agent's provider. Nothing is sent to an
+  agent implicitly, and no server-side rendering is offered to agents.
 - Rationale: content is frequently confidential (e.g. GB smart-metering specifications); privacy is
   the default, not a setting a user must discover and enable.
 
@@ -510,4 +516,11 @@ task, or PR. In particular:
   intentional and justified, it MUST be documented in the PR description and the plan's
   complexity tracking section.
 
-**Version**: 2.6.0 | **Ratified**: 2026-05-27 | **Last Amended**: 2026-07-11
+**Version**: 2.7.0 | **Ratified**: 2026-05-27 | **Last Amended**: 2026-12-20
+
+<!--
+AMENDMENT 2.6.0 → 2.7.0 (2026-12-20, MINOR) — driven by feature 050 (LLM agent API). Principle X gains a
+"Delegated agents" bullet naming the second sanctioned egress (a member's grant to an approved agent client on an
+opted-in project) and what counts as its consent and allowlisted path. The principle stays NON-NEGOTIABLE; rendering
+stays client-side; nothing removed.
+-->

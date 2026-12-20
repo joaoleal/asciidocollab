@@ -12,7 +12,9 @@ that document must state.
 - **Permission**: `AgentAuthorizer` at the start of the use case and again before any write lands (research D5).
   Outside the grant or missing → `404` identical bodies (FR-020).
 - **Errors**: `application/problem+json` (RFC 9457) with `type`, `title`, `status`, `detail` and, when relevant,
-  `refusal: { reason: "role" | "scope" | "project_policy" | "project_switch" | "client_not_allowed" | "instance_setting" | "grant_state" | "claimed" | "quota" | "limit", detail }` (FR-016) or `conflicts: [...]`.
+  `refusal: { reason: "role" | "scope" | "project_policy" | "project_switch" | "client_not_allowed" | "instance_setting" | "grant_state" | "claimed" | "quota" | "limit", detail }` (FR-016; this is the one list: the
+  domain's internal `not_in_grant` is always answered as the 404 of a missing resource, and a suspended or removed
+  client is `client_not_allowed`) or `conflicts: [...]`.
 - **Untrusted data**: every response carrying document or comment text sets `Agent-Content-Trust: untrusted` and wraps
   text in `{ "untrusted": true, "text": "…" }` objects in JSON bodies (FR-032, FR-092).
 - **People**: only `{ displayName, kind: "person" | "agent" }` (FR-033).
@@ -20,8 +22,11 @@ that document must state.
   Writes require `If-Match` or a `baseVersion` member → missing `428`, stale `412` with the current version.
 - **Retries**: no request keys (research D8). After a lost answer the agent re-reads the file; the version shows
   whether its change landed.
-- **Limits**: `RateLimit-Policy`, `RateLimit` on every response; `429` + `Retry-After`; size limits checked before work
-  (FR-071) → `413` / `422` with the limit. Quota reached → `403 refusal.reason=quota` and the grant is paused.
+- **Limits**: `RateLimit-Policy`, `RateLimit` on every response, plus `Agent-Quota: edits=<left today>;
+  open-suggestions=<left in this project>` and `Agent-Limits: read=<bytes>; batch=<changes>,<bytes>; upload=<bytes>`
+  (FR-071); `429` + `Retry-After`; size limits checked before work
+  (FR-071) → `413` / `422` with the limit; an edit batch over 100 changes or 256 KiB is refused before any work. A
+  grant paused by its quota resumes when the UTC day ends. Quota reached → `403 refusal.reason=quota` and the grant is paused.
 - **Change notices**: when the agent has an open edit session, every response carries `Agent-Changes: files=<n>;
   overlapping=<n>` and JSON bodies carry `changes: [{ fileId, path, by, lines: [from,to], overlapsClaim }]`
   (FR-063).
@@ -94,7 +99,7 @@ connected.
 
 | Method & path | Scope | Notes |
 |---|---|---|
-| `POST /agent/v1/projects/{p}/edit-sessions` | `files:read` | `{ files[], regions?: [{ fileId, lines | section }], activity }` → `201 { id, expiresAt }` or `409 claimed { holder, until }` (FR-065) |
+| `POST /agent/v1/projects/{p}/edit-sessions` | `files:read` | `{ files[], regions?: [{ fileId, lines | section }], activity }` → `201 { id, expiresAt }` or `409 claimed { holder, until }` (FR-065); `expiresAt` is 10 minutes after the agent's last request and every request renews it |
 | `PATCH /agent/v1/projects/{p}/edit-sessions/{id}` | | change regions / activity |
 | `DELETE /agent/v1/projects/{p}/edit-sessions/{id}` | | releases claims |
 | `GET /agent/v1/projects/{p}/events` | `projects:read` | SSE: `file-changed`, `review-changed`, `proposal-changed`, `pending-action-changed`, `request` (FR-094), `access-revoked` (then close, FR-010a); closed after 2 hours at most (FR-067), the client reconnects; per-grant stream cap |

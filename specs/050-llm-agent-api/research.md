@@ -102,7 +102,8 @@ reader can check them.
 
 - **Decision**: `AgentAuthorizer.evaluate(principal, projectId, capability, path?)` in the domain returns either an
   allowed decision or a typed refusal (`role`, `scope`, `project_policy`, `project_switch`, `client_not_allowed`,
-  `instance_setting`, `grant_state`, `not_in_grant`). It reads the user's current `ProjectMember` row, the grant, the
+  `instance_setting`, `grant_state`, `not_in_grant`; the API adds `claimed`, `quota` and `limit`, and contracts/agent-api.md holds
+  the one list). A suspended or removed client is refused as `client_not_allowed`. It reads the user's current `ProjectMember` row, the grant, the
   project agent policy, and the instance setting each time. Every agent use case calls it at the start and **again
   immediately before handing a write to collab or to storage**. `not_in_grant` and a missing resource map to the same
   404 (FR-020). Each refusal is audited with `recordAuthorizationDenial` (`reason` = the refusal code).
@@ -244,7 +245,8 @@ reader can check them.
   for the same section at once, one gets it and the other is refused with the holder (FR-065). Collab also refuses, inside `apply-anchored-edits`,
   another agent's edit inside a live claim; humans are never checked. Claims expire 5 minutes after the agent's last
   request (the API refreshes them through `agent-presence`), are released when the session closes, and are lost on a
-  collab restart, after which agents claim again.
+  collab restart, after which agents claim again. A session expires 10 minutes after the agent's last request (every
+  request renews it); a lapsed claim leaves the presence entry's `claimedRanges` at once, so presence never shows it.
 - **Alternatives considered**: Claim rows in Postgres (check-then-insert races between requests and needs an extra
   per-file row to serialize them).
 - **Change reports** (FR-063): the agent hook calls the `ReportConcurrentChanges` use case (D23), which loads the
@@ -265,7 +267,7 @@ reader can check them.
 
 - **Decision**: Each applied direct agent edit stores an `AgentChangeMarker(documentId,
   anchorRelPos, grantId, agentName, userId, appliedAt)`, using the review anchor packing. The editor shows a marker on
-  the range while it still resolves; hover names agent, user and time (FR-080). Rows older than 30 days are swept.
+  the range while it still resolves; hover names agent, user and time (FR-080). Rows older than 30 days are swept; the audit record keeps the attribution after that (FR-058).
   They are attribution, not history: no old text is stored (FR-058). An accepted suggestion gets no marker: the
   accepting user is its author (FR-043).
 
@@ -301,7 +303,8 @@ reader can check them.
   same use case (Principle IX: one path).
 - **SVG** (FR-099): an uploaded SVG is **never modified**; it is accepted or refused. For people's and agents' uploads:
   1. **Check on upload**: an `SvgValidator` port; the infrastructure adapter parses with a strict XML parser (no DTD,
-     no entities, limits on size, depth and node count) and walks the tree against an allowlist of drawing elements
+     no entities; size up to the instance upload limit, depth and element count under `agents.svg.maxDepth`, default
+     64, and `agents.svg.maxElements`, default 50,000) and walks the tree against an allowlist of drawing elements
      and presentation attributes. A file containing anything else is refused with the reason: `script`,
      `foreignObject`, event-handler attributes, animation elements that change links or attributes, or any link or
      CSS `url()` except a same-file `#id`. A file that does not parse is refused.
@@ -343,8 +346,8 @@ reader can check them.
   and permissions, so it is open to any caller, not only `apps/mcp`. The caller presents the `MCP` token together with
   the DPoP proof the agent sent with its MCP request (checked like any proof, `htu` = the MCP URL, at most 60 s old),
   and its own DPoP proof, to whose key the issued token is bound. The issued token lives at most 5 minutes, has no
-  refresh token, is held only in memory for the MCP session, and is revoked with the subject token. Audit records
-  carry `via: mcp`. The real exposure, `apps/mcp` holding many users' tokens at once, is bounded by those limits.
+  refresh token, is held only in memory for the MCP session, and is revoked with the subject token (`AgentToken.subjectTokenId`). Audit records
+  carry `via: 'mcp'`. The real exposure, `apps/mcp` holding many users' tokens at once, is bounded by those limits.
 - **Rationale**: As a plain client of the agent API it cannot grant more than the API (FR-077) by construction, and its
   audit records are the API's. A separate process keeps the SDK's dependencies out of the API.
 - **Alternatives considered**: MCP inside `apps/api` (shares the process but needs its own principal model; easy to
@@ -363,10 +366,13 @@ reader can check them.
 
 - **Decision**: A new config fragment `apps/api/src/config/schema-agent.ts` with one `rateLimitMax`/`rateLimitWindow`
   pair per OAuth endpoint (SEC-007) and per agent route family (read, search, write, upload, events), keyed by grant
-  id (never by IP, so the user's browser buckets are untouched, FR-069). Daily quotas use `AgentUsageDay(grantId, day,
-  edits, suggestions, uploads)` behind `AgentUsageRepository.consume`, an atomic check-and-increment by contract (D23);
-  the audit is written separately. `RateLimit-Policy` and
-  `RateLimit` headers are added by a hook from the limiter's state.
+  id (never by IP, so the user's browser buckets are untouched, FR-069). The daily quota uses `AgentUsageDay(grantId, day,
+  edits)` (every applied write counts) behind `AgentUsageRepository.consume`, an atomic check-and-increment by contract (D23);
+  the audit is written separately. Open suggestions per project are counted from the review rows inside the insert's
+  transaction; suggestions per proposal are checked on the request. A `QUOTA` pause is lifted when the UTC day ends.
+  `RateLimit-Policy` and `RateLimit` headers are added by a hook from the limiter's state; `Agent-Quota` (remaining
+  edits today, open suggestions left in the project) and `Agent-Limits` (read, batch and upload sizes) announce the
+  allowance (FR-071).
 
 ## D19. Revision of the security constitution
 

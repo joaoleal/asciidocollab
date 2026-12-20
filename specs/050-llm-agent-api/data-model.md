@@ -45,7 +45,7 @@ One user's delegation to one client.
 |---|---|---|
 | id | UUID | |
 | userId | UUID | cascade delete with the user |
-| clientId | UUID | |
+| agentClientId | UUID | `AgentClient.id` (not the public `clientId` string) |
 | scopes | enum[] | `projects:read files:read review:read review:write files:write files:create files:delete git:read git:commit` |
 | pathPatterns | string[] | optional globs, project-relative, validated (no `..`, no absolute) |
 | allowRequestsFromEditors | bool | default `false` (FR-094) |
@@ -53,8 +53,8 @@ One user's delegation to one client.
 | lastUsedAt | DateTime | bumped at most once a minute |
 | state | enum | `ACTIVE` ⇄ `PAUSED`; `REVOKED` terminal |
 | pauseReason | enum? | `USER`, `QUOTA` |
-| revokedReason | enum? | `USER`, `REVOKE_ALL`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `ACCOUNT_DELETED`, `REFRESH_REUSE`, `IDLE`, `EXPIRED`, `CLIENT_REMOVED` |
-| quotas | Json | `{ editsPerDay, openSuggestionsPerProject, suggestionsPerProposal }` |
+| revokedReason | enum? | `USER`, `REVOKE_ALL`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `ACCOUNT_DELETED`, `REFRESH_REUSE`, `CODE_REUSE`, `KEY_MISMATCH`, `TOKEN_REVOKED`, `NO_PROJECTS`, `IDLE`, `EXPIRED`, `CLIENT_REMOVED` |
+| quotas | Json | `{ editsPerDay, openSuggestionsPerProject, suggestionsPerProposal }`: only `editsPerDay` is a daily counter (`AgentUsageDay.edits`, every applied write: edits, creations, uploads, deletes, moves, commits); open suggestions are counted from the review rows; suggestions per proposal are checked on the request |
 
 **AgentGrantProject** `(grantId, projectId, removedAt?, removedReason?)`: at least one live row per grant (FR-002).
 Removal reasons: `MEMBER_REMOVED` (written by `RemoveMemberUseCase`, which also closes the user's agent streams on the
@@ -68,8 +68,8 @@ maximum; scopes non-empty; narrowing is the only change allowed without consent 
 
 | Model | Fields | Rules |
 |---|---|---|
-| AgentAuthorizationCode | codeHash, clientId, userId, requested (scopes, projects, paths, expiry), redirectUri, codeChallenge (S256), dpopJkt?, resource, expiresAt (60 s), usedAt? | single use; a second use revokes the grant it produced |
-| AgentDeviceAuthorization | deviceCodeHash, userCodeHash, clientId, requested, state (`PENDING`, `APPROVED`, `DENIED`, `EXPIRED`), approvedGrantId?, expiresAt (10 min), lastPolledAt, interval | user code 8 chars from an unambiguous alphabet; poll faster than `interval` → `slow_down` |
+| AgentAuthorizationCode | codeHash, agentClientId, userId, requested (scopes, projects, paths, expiry), redirectUri, codeChallenge (S256), dpopJkt?, resource, expiresAt (60 s), usedAt? | single use; a second use revokes the grant it produced |
+| AgentDeviceAuthorization | deviceCodeHash, userCodeHash, agentClientId, requested, state (`PENDING`, `APPROVED`, `DENIED`, `EXPIRED`), approvedGrantId?, expiresAt (10 min), lastPolledAt, interval | user code 8 chars from an unambiguous alphabet; poll faster than `interval` → `slow_down` |
 
 **DeviceCodeAttempt** `(sessionId | ipHash, window, count, lockedUntil)`: attempt limit per session and per address
 (FR-004), counted in Postgres.
@@ -86,6 +86,7 @@ maximum; scopes non-empty; narrowing is the only change allowed without consent 
 | familyId | UUID | refresh rotation family |
 | expiresAt | DateTime | access 10 min; refresh ≤ grant `expiresAt` |
 | usedAt | DateTime? | refresh: set on rotation; use of a row with `usedAt` → revoke grant (FR-005) |
+| subjectTokenId | UUID? | an exchanged `AGENT_API` token: the `MCP` token it was exchanged for; revoking that token revokes this one (research D16) |
 
 ### DpopProofReplay
 
@@ -127,7 +128,7 @@ disconnect use case additionally resets the stored values to `false` / `WITH_APP
 
 ### ReviewComment (existing) — new kind and columns
 
-`ReviewItemKind` gains `SUGGESTION`. `documentId` becomes nullable with `onDelete: SetNull` (it is required for
+`kind` (enum `ReviewItemKind`) gains `SUGGESTION`. `documentId` becomes nullable with `onDelete: SetNull` (it is required for
 comments and tasks, enforced by the entity), because file-creation and binary suggestions have no document and a
 suggestion must survive its file's deletion.
 
@@ -163,8 +164,8 @@ OPEN ─accept→ ACCEPTING ─applied→ deleted
 Target invariant: a text suggestion (`REPLACE`, `INSERT`, `DELETE`) has a `documentId`, or none once its file was
 deleted (the database sets it to null), and is then outdated by definition, with no write needed; `CREATE_FILE` and
 `ADD_BINARY` have a `suggestionTargetPath` and no document; `REPLACE_BINARY` has a `targetFileNodeId`. Comments and
-tasks always have a `documentId`. The agent learns of an orphaned suggestion from its next listing; the 30-day sweep
-deletes outdated ones with an audit record.
+tasks always have a `documentId`. The agent learns of an orphaned suggestion from its next listing; an outdated suggestion stays until the agent
+replaces or withdraws it or a person rejects it (FR-045, FR-046).
 
 A decided suggestion is deleted; its audit record (actor, proposal, originating grant, outcome) is all that remains
 (FR-045). Undo after an accept restores text, not the suggestion (FR-042).
@@ -228,17 +229,17 @@ file create) and computed and saved on the next read when empty (research D15).
 
 | Model | Fields |
 |---|---|
-| AgentEditSession | id, grantId, projectId, fileNodeIds[], lastSeen Json (fileNodeId → version), activity enum (`READING`, `EDITING`, `PROPOSING`, `WAITING_APPROVAL`), expiresAt, closedAt? |
+| AgentEditSession | id, grantId, projectId, fileNodeIds[], lastSeen Json (fileNodeId → version), activity enum (`READING`, `EDITING`, `PROPOSING`, `WAITING_APPROVAL`), expiresAt (10 minutes after the agent's last request; every request renews it), closedAt? |
 
 Region claims are not stored in Postgres: they live in collab memory (see Live state below, research D11).
 
 ### AgentChangeMarker
 
-`(id, documentId, anchorRelPos Bytes, grantId, agentName, userId, appliedAt)`; swept after 30 days (research D12).
+`(id, documentId, anchorRelPos Bytes, grantId, agentName, userId, appliedAt)`; swept after 30 days (research D12); the audit record keeps the attribution after that (FR-058).
 
 ### AgentUsageDay
 
-`(grantId, day, edits, suggestions, uploads)`, unique `(grantId, day)`; day in UTC.
+`(grantId, day, edits)`, unique `(grantId, day)`; day in UTC. A grant paused with `QUOTA` resumes when its day ends.
 
 ### Notification
 
@@ -247,9 +248,14 @@ Region claims are not stored in Postgres: they live in collab memory (see Live s
 `PROJECT_AGENT_POLICY_CHANGED`, `MENTIONED`, `AGENT_FALLBACK_NO_GIT` (FR-087). `text` is built server-side from
 templates; agent-supplied strings inside it are plain text.
 
+### Session (existing)
+
+No schema change: `data` gains `reauthAt` (epoch ms), stamped by `POST /auth/reauthenticate`; approving a push needs
+it within 5 minutes (research D10).
+
 ### AuditLog (existing)
 
-No schema change: `metadata` gains `{ via: 'agent', grantId, clientId, agentName, requestedById? }` for agent actions.
+No schema change: `metadata` gains `{ via: 'agent' | 'mcp', grantId, agentClientId, agentName, requestedById? }` for agent actions.
 New action constants in `packages/domain/src/audit-actions.ts` (`AUDIT_AGENT_*`). A `(metadata->>'grantId')` index is
 added through Prisma's `@@index` on a generated column only if the "everything one agent did in a day" view (SC-008)
 measures slow; the existing `(timestamp, userId, action)` index is the first try.

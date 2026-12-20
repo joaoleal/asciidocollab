@@ -20,6 +20,8 @@
 | Tool | Agent route | Hints |
 |---|---|---|
 | `list_projects` | `GET /projects` | readOnly |
+| `get_project` | `GET /projects/{p}` | readOnly |
+| `whoami` | `GET /me` | readOnly |
 | `list_files` | `GET /projects/{p}/files` | readOnly |
 | `read_file` | `GET …/files/{f}` (text) | readOnly |
 | `file_outline` | `GET …/outline` | readOnly |
@@ -30,13 +32,15 @@
 | `reply` | `POST …/replies` | — |
 | `propose_changes` | `POST …/proposals` | — |
 | `withdraw_suggestions` | `POST …/suggestions/withdraw` | — |
+| `replace_suggestion` | `POST …/suggestions/{id}/replace` | — |
+| `stage_asset` | `POST …/staged-assets` | `{ mimeType, base64 }`, decoded size ≤ instance limit; for binary suggestions (FR-101) |
 | `edit_file` | `POST …/edits` | — |
 | `create_file` | `POST …/files` | — |
 | `upload_file` | `POST …/uploads` | `{ path, mimeType, base64 }`, decoded size ≤ instance limit (FR-102) |
 | `replace_binary` | `PUT …/content` | destructive |
 | `delete_file` | `DELETE …/files/{f}` | destructive |
 | `move_file` | `POST …/move` | destructive |
-| `open_edit_session` / `close_edit_session` | edit-sessions | — |
+| `open_edit_session` / `update_edit_session` / `close_edit_session` | edit-sessions (`POST`, `PATCH`, `DELETE`) | — |
 | `git_status` / `git_log` / `git_diff` | git reads | readOnly |
 | `git_commit` | `POST …/git/commits` | — |
 | `request_push` | `POST …/git/push-requests` | destructive |

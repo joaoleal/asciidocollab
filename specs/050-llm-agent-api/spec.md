@@ -185,7 +185,7 @@ it promises, on the next request.
 4. **Given** an editor (not an owner), **When** they try to change the policy, **Then** they cannot; **and** no agent
    credential can change it either.
 5. **Given** a disabled project, **When** an owner clones it, **Then** the clone is disabled too.
-6. **Given** a policy change, **Then** it appears in the audit log and members with agents on the project are notified.
+6. **Given** a policy change, **Then** it appears in the audit log and every member of the project is notified.
 7. **Given** an owner on the AI agents section of the project options, **When** the project is set to allowed, **Then**
    they can also choose which kinds of change agents may make there (direct edits, new files, git commits, push
    requests), whether deletes and moves are never allowed, need approval or need none, and the deletion threshold; an
@@ -703,8 +703,8 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-057**: Agent edits MUST respect every lock and rule that applies to the user's own edits (for example, a project
   held by a git operation).
 - **FR-058**: AsciiDoCollab MUST NOT keep a history of applied changes for reverting them, for agents as for people;
-  applied agent changes are recovered through git. Every applied agent change MUST stay attributed (audit record and
-  change markers, FR-080) so people can tell what to recover.
+  applied agent changes are recovered through git. Every applied agent change MUST stay attributed (the audit record always, and
+  change markers for 30 days, FR-080) so people can tell what to recover.
 
 **Destructive actions and git**
 
@@ -791,8 +791,8 @@ the task, and that every comment it reads carries its author and is marked untru
   agent clients (searchable and paged) with approve, suspend and remove, the self-registration switch (FR-011), and the default limits,
   quotas, expiries and threshold.
 - **FR-087**: Users MUST be notified when: an agent of theirs is paused by a quota, disconnected by an owner, or revoked
-  by a rights change; a proposal or pending action awaits them; a project's agent policy changes for a project where
-  they have an agent; someone mentions them in a comment (FR-093a). Notifications MUST be delivered in the app only, through a notification centre in the header
+  by a rights change; a proposal or pending action awaits them; a project's agent policy changes for a project they are a member of
+  (FR-027); someone mentions them in a comment (FR-093a). Notifications MUST be delivered in the app only, through a notification centre in the header
   (the app has none today) that shows an unread count and links each notification to where it can be acted on; no
   email is sent.
 - **FR-088**: Every agent indicator MUST identify the agent and its user in text (not by colour or icon alone), be

@@ -88,7 +88,7 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
 
 *GATE: must pass before Phase 0 and re-checked after Phase 1 design.*
 
-**Governance constitution (v2.6.0)**
+**Governance constitution (v2.6.0, amended here to 2.7.0)**
 
 - **II TDD (NON-NEGOTIABLE)**: PASS. Every use case, adapter, route and component is built through `/tdd`, one
   deliverable per task.
@@ -120,8 +120,8 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
   - Binaries go through the single upload path, now with content sniffing; an SVG outside the safe subset is refused,
     never modified, and every SVG is served sandboxed (research D15).
   - Document and comment text is returned to agents marked untrusted. Its residual risk (SEC-014) is accepted.
-- **X No source egress without consent (NON-NEGOTIABLE)**: PASS, at feature scope; Principle X text unchanged, as
-  feature 048 did for git publishing (security constitution amendment note). Mapping: the "explicit consent" is the
+- **X No source egress without consent (NON-NEGOTIABLE)**: AMENDED (governance constitution 2.7.0, 2026-12-20):
+  Principle X gains a "Delegated agents" bullet naming this egress, so it passes on the principle's own text. Mapping: the "explicit consent" is the
   owner's opt-in plus the member's grant; the "allowlisted path" is an approved agent client, limited by the project's
   `allowedClientIds`, reaching only the grant's projects and paths.
   - Sending content to an agent's provider is egress, but not rendering. The explicit consent is two-sided: a project
@@ -134,7 +134,7 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
 - **XIII Non-blocking responsiveness**: PASS. Diff and highlight work for large suggestions is lazy and bounded.
   Presence updates are coalesced.
 
-**Architecture constitution (v2.6.0)**
+**Architecture constitution (v2.6.0, amended here to 2.7.0)**
 
 - **Layers**: PASS.
   - Grants, authorization, suggestions, pending actions, sessions and notifications are domain entities and use
@@ -157,9 +157,8 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
   suites, not assumed from an adapter.
 - **Contracts**: PASS. DTOs live in `packages/shared/src/agent/`. Agent routes get Fastify JSON schemas, and the
   OpenAPI 3.1 document is generated from them.
-- **Migration policy**: the constitution says to ask before generating migrations. The project owner has given a
-  standing pre-version-1 instruction to run `prisma migrate dev` and fold the SQL into `0_init` without asking. Tasks
-  follow that instruction and state it.
+- **Migration policy**: AMENDED (architecture constitution 2.7.0): before version 1, run `prisma migrate dev` and fold
+  the SQL into `0_init` without asking. Tasks follow it.
 - **P0 list**: PASS by design. No `any` or `as`, tests under `tests/`, no package importing an app.
 - **Architecture model**: the `docs/architecture` change (AGENTS.md rule) adds the `apps/mcp` container, its deployment
   node and CI job; the new domain ports (`DpopProofVerifier`, `SvgValidator`, `MediaTypeSniffer`, the `ports/agent/*`
@@ -192,7 +191,7 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
 - **Secrets**: PASS.
   - Tokens, codes and client secrets are stored as sha256 only and never logged.
   - The pino `redact` arrays gain `authorization`, `dpop`, `refresh_token`, `access_token`, `code`, `code_verifier`,
-    `device_code`, `user_code`, `subject_token` and `client_secret`.
+    `device_code`, `user_code`, `subject_token`, `subject_dpop` and `client_secret`.
   - DPoP nonces are HMAC'd with a new `ASCIIDOCOLLAB_AGENT_NONCE_SECRET`.
 - **Input validation and typed errors**: PASS. Problem Details carry no internals.
 - **Rate limiting**: PASS (SEC-007). Every OAuth endpoint and agent route family has a configurable pair in
@@ -215,7 +214,8 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
 - **Untrusted marking does not stop prompt injection.** The structural controls are the defence: live permission
   cap, review, threshold, quotas, and no agent-triggered requests.
 
-**Gate result**: PASS, with one constitution amendment (security 1.4.0, ratified) and the migration instruction noted.
+**Gate result**: PASS, with three constitution amendments: security 1.4.0, governance 2.7.0 (Principle X) and
+architecture 2.7.0 (migration policy).
 No NON-NEGOTIABLE principle is waived.
 
 ## Project Structure
@@ -266,10 +266,10 @@ packages/
 │   ├── use-cases/live/              # run in collab: ApplyAnchoredEdits, ApplySuggestions, UndoAcceptedChanges,
 │   │                                #   ReadChangesSince, RecordRevision, TakeRegionClaims, ReleaseIdleJournals
 │   ├── use-cases/sweeps/            # one per expiry rule, over repository expireBefore(now)
-│   ├── value-objects/agent/         # Scope, Capability, PathPattern, ContentVersion, AgentRefusal
+│   ├── value-objects/agent/         # Scope, Capability, PathPattern, AgentRefusal
 │   ├── services/agent-authorizer.ts # effective-permission intersection
 │   ├── ports/agent/                 # grant, client, token, code, device, policy, session, usage,
-│   │                                #   pending-action, staged-asset, change-marker repos;
+│   │                                #   pending-action, staged-asset (metadata), change-marker repos;
 │   │                                #   DpopProofVerifier, DpopReplayCache, DpopNonceIssuer
 │   ├── ports/storage/               # + CollaborativeDocumentService (API → live side), AgentPresencePublisher
 │   ├── ports/content/media-type-sniffer.ts
@@ -283,7 +283,7 @@ packages/
 │   ├── use-cases/auth/{change-password,reset-password,remove-user}.ts  # + revoke grants, close streams
 │   ├── use-cases/members/remove-member.ts   # + mark the user's grant-project rows MEMBER_REMOVED, close streams
 │   ├── use-cases/git/disconnect-repository.ts  # + reset the stored agent policy, notify members with agents
-│   └── use-cases/projects/clone-project.ts  # + copy ProjectAgentPolicy before the owner ProjectMember row
+│   └── use-cases/project/clone-project.ts  # + copy ProjectAgentPolicy before the owner ProjectMember row
 ├── domain/tests/ports/agent/        # in-memory fakes (mirrors ports/agent/)
 ├── domain/tests/ports/live/         # fakes + contract suites every adapter must pass (incl. concurrent claims)
 └── infrastructure/src/
@@ -293,8 +293,8 @@ packages/
     ├── services/dpop-proof-verifier.ts        # jose
     ├── services/media-type-sniffer.ts         # magic bytes
     ├── services/svg-validator.ts              # strict XML parse, allowlist check; refuses, never modifies
-    └── services/http-collaborative-document-service.ts  # CollaborativeDocumentService over the internal collab
-                                                         #   endpoints
+    └── services/http-collaborative-content-editor.ts    # existing; also implements CollaborativeDocumentService
+                                                         #   over the internal collab endpoints
 apps/
 ├── api/
 │   ├── data/demo-project/chapters/07-ai-agents.adoc  # NEW chapter; + index.adoc include, chapter edits
@@ -348,7 +348,7 @@ Each phase ships on its own and updates the Guided Tour chapter for what it deli
 
 | Phase | Delivers | Stories |
 |---|---|---|
-| 1. Foundation | Grants, clients, OAuth (code + device), DPoP, agent scope, `AgentAuthorizer`, policy and instance setting with UI, revocation hooks, stream registry, audit, rate limits and quotas, revision journal in collab, read routes with versions (change reports arrive with edit sessions, phase 3), account Connected agents section, admin section, consent pages, notification centre, `--agent` token, header agent list, security constitution amendment | US1, US2, US9 (read activity), US8 (visibility) |
+| 1. Foundation | Grants, clients, OAuth (code + device), DPoP, agent scope, `AgentAuthorizer`, policy and instance setting with UI, revocation hooks, stream registry, audit, rate limits and quotas, revision journal in collab, read routes with versions (change reports arrive with edit sessions, phase 3), the one revoke-or-pause path that closes streams at once, account Connected agents section, admin section, consent pages, notification centre, `--agent` token, header agent list, security constitution amendment | US1, US2, US9 (read activity) |
 | 2. Suggestions | Suggestion kind, proposals, region split, accept and Undo, reject, bulk and decline-all, large-suggestion rendering, invisible-character marks, review queue, mentions and agent requests | US3, US10, US8 (decline-all) |
 | 3. Direct edits and awareness | Anchored edits on the journal, threshold → pending action, edit sessions, claims, synthetic presence, change markers | US4, US5, US9 (editing) |
 | 4. Files, binaries and git | Create, upload with sniffing, binary replace, delete/move with the three-way choice and git gating, pending-action approvals, git read/commit/push request with re-authentication | US6, binary requirements |

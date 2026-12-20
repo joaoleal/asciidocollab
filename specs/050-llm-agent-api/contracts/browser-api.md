@@ -17,10 +17,10 @@ Each write route has a configurable rate limit under `agent.browser.<route>` unl
 
 | Route | Notes |
 |---|---|
-| `GET /auth/me/agents?q=&state=&cursor=` | grants with projects, scopes, expiry, last use, usage today, activity |
+| `GET /auth/me/agents?q=&state=&policy=&cursor=` | grants with projects, scopes, path patterns, expiry, last use, usage today, activity; each grant's project list searchable, filterable and paged through `GET /auth/me/agents/:grantId/projects?q=&cursor=` |
 | `PATCH /auth/me/agents/:grantId` | narrow only; `{ projects?, scopes?, paths?, expiresAt?, allowRequestsFromEditors? }` |
 | `POST /auth/me/agents/:grantId/pause` / `resume` / `revoke` | |
-| `POST /auth/me/agents/revoke-all` | |
+| `POST /auth/me/agents/revoke-all` | `{ grants: [{ id, updatedAt }] }` exactly as listed; refused when the user's live grants differ (the button stays disabled until the complete list is shown) |
 | `GET /auth/me/agents/:grantId/activity?cursor=` | from the audit log |
 | `POST /auth/me/agents/:grantId/decline-all` | `{ items: [{ id, kind, updatedAt }] }` exactly as listed (FR-042a, FR-040) |
 
@@ -60,4 +60,4 @@ See [oauth.md](./oauth.md): `GET /oauth/authorize`, `POST /oauth/authorize/decis
 | `GET` / `PATCH /admin/agents/settings` | `{ mode, clientSelfRegistration, defaults }` (FR-086) |
 | `GET /admin/agents/clients?q=&state=&cursor=` | |
 | `POST /admin/agents/clients` | register `{ name, redirectUris, grantTypes, confidential }` → client id (and secret once) |
-| `POST /admin/agents/clients/:id/approve` / `suspend` / `remove` | |
+| `POST /admin/agents/clients/:id/approve` / `suspend` / `remove` | `remove`: `{ updatedAt, grantCount }` as shown; refused when the client or its live grant count changed |

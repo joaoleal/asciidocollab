@@ -61,14 +61,18 @@ session's region claims, which collab holds in memory (research D11): a claim ov
 is refused and listed in `refused`. `apply-anchored-edits` refuses another grant's edit inside a live claim with
 status `claimed`. Entries also expire in collab 10 minutes after the last upsert, so a lost `remove` cannot leave a ghost.
 A session-less call carries only `touch` (a plain read by a grant): it records the file activity for
-`agent-activity` and publishes nothing. Each shape is a thin call into the `UpdateAgentPresence` live use case.
+`agent-activity` and publishes nothing; it is a thin call into the `RecordAgentFileActivity` live use case (delivery
+phase 1). `upsert` and `remove` are thin calls into the `UpdateAgentPresence` live use case (delivery phase 3); a
+claim leaves the entry's `claimedRanges` as soon as it lapses, so presence never shows an expired claim.
 
 ## `POST /internal/collab/agent-activity`
 
 `{ projectId }` → `{ agents: [{ grantId, agentName, onBehalfOf, fileNodeIds, lastActivityAt }] }`. The agents with a
-request in the last 10 minutes, read from `AgentFileActivityStore`. Read-only; no `deadline`.
+request in the last 10 minutes, read from `AgentFileActivityStore` by the `ListActiveAgents` live use case. Read-only;
+no `deadline`.
 
 ## `POST /internal/collab/presence-read`
 
 `{ projectId, fileNodeId }` → `{ entries: [{ agentName, onBehalfOf, activity, claims: [{ from, to }] }] }`. The live
-agent presence on one file, read from `AgentPresencePublisher`. Read-only; no `deadline`.
+agent presence on one file, read from `AgentPresencePublisher` (delivery phase 3, with edit sessions). Read-only; no
+`deadline`.
