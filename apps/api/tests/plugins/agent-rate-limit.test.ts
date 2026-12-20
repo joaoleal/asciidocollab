@@ -172,6 +172,18 @@ describe('agent rate limits', () => {
     await app.close();
   });
 
+  it('reads the failure counter off each request when given a function, so the scope needs no counter to register', async () => {
+    const clock = { now: 1_000_000 };
+    const counter = new FailedAuthenticationLimiter({ rateLimitMax: 1, rateLimitWindow: MINUTE }, () => clock.now);
+    const resolve = jest.fn(() => counter);
+    const { app } = await build({ failedAuthentication: resolve });
+    expect(resolve).not.toHaveBeenCalled();
+    expect(await statusOf(app, 'GET', '/agent/v1/files')).toBe(401);
+    expect(await statusOf(app, 'GET', '/agent/v1/files', asAgent(GRANT_A))).toBe(429);
+    expect(resolve).toHaveBeenCalled();
+    await app.close();
+  });
+
   it('lets an address authenticate again once the failure window ends', async () => {
     const { app, clock } = await build();
     await app.inject({ method: 'GET', url: '/agent/v1/files' });

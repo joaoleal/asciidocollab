@@ -162,8 +162,11 @@ export interface AgentRateLimitOptions {
   api: AgentConfig['api'];
   /** Per-family limits shared by every grant of one client. */
   apiPerClient: AgentConfig['apiPerClient'];
-  /** Failed-authentication counter shared with the token endpoint. */
-  failedAuthentication: FailedAuthenticationLimiter;
+  /**
+   * Failed-authentication counter shared with the token endpoint, or a function reading it off the
+   * request when the scope is registered before the counter exists.
+   */
+  failedAuthentication: FailedAuthenticationLimiter | ((request: FastifyRequest) => FailedAuthenticationLimiter);
   /**
    * Reads the identity the authentication hook (an `onRequest` hook) attached.
    *
@@ -286,6 +289,9 @@ export function installAgentRateLimit(scope: FastifyInstance, options: AgentRate
   });
 
   scope.addHook('onResponse', async (request, reply) => {
-    if (reply.statusCode === 401) options.failedAuthentication.recordFailure(request.ip);
+    if (reply.statusCode === 401) {
+      const counter = typeof options.failedAuthentication === 'function' ? options.failedAuthentication(request) : options.failedAuthentication;
+      counter.recordFailure(request.ip);
+    }
   });
 }

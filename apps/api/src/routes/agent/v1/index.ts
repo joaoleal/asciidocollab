@@ -50,7 +50,9 @@ export async function agentV1Routes(app: FastifyInstance): Promise<void> {
         installAgentRateLimit(scope, {
           api: scope.config.agent.api,
           apiPerClient: scope.config.agent.apiPerClient,
-          failedAuthentication: scope.agent.failedAuthentication,
+          // Read per request, as the token endpoint does: building the route table must not need the
+          // agent container, which exists only once a database does.
+          failedAuthentication: (request) => request.server.agent.failedAuthentication,
           identify: agentIdentity,
           limits: agentSizeLimits,
           quota: agentAllowance,
