@@ -110,7 +110,8 @@ maximum; scopes non-empty; narrowing is the only change allowed without consent 
 | updatedById, updatedAt | | |
 
 Invariants: `allowDirectEdits` and `deleteMove = WITHOUT_APPROVAL` require a connected git repository at the time they
-are set; when the repository is disconnected, a domain event resets them to `false` / `WITH_APPROVAL` and notifies
+are set; when the repository is disconnected, the disconnect use case resets them (publishing through
+`ProjectEventPublisher`) to `false` / `WITH_APPROVAL` and notifies
 members with agents (FR-028a). Clone copies the row (FR-026). A missing row reads as the default.
 
 ### Instance setting
@@ -198,7 +199,8 @@ agent-assigned task. A task closes when every suggestion with `answersThreadId =
 ### StagedAsset
 
 A binary uploaded by an agent for a suggestion or pending action, not yet in the tree: `(id, projectId, grantId,
-mimeType, sizeBytes, sha256, storageKey, expiresAt)`. Stored under `<storageRoot>/<projectId>/.agent-staging/`, removed
+mimeType, sizeBytes, sha256, storageKey, expiresAt)`. Bytes go through the `StagedAssetStore` port, whose root is outside
+every project directory (so they never appear in the file tree or the git working tree); removed
 when its suggestion or action closes or after 24 h.
 
 ### Asset (existing)
@@ -248,7 +250,7 @@ Each is reached only through a domain port, so its storage can change without to
 
 | State | Port / adapter today | Notes |
 |---|---|---|
-| Revision journal | `RevisionJournalStore` / in memory, in collab | per `yjsStateId`, kept while the room is loaded or an agent is using the file; lost on restart (research D6) |
+| Revision journal | `RevisionJournalStore` / in memory, in collab | per document, kept while the room is loaded or an agent is using the file; lost on restart (research D6) |
 | Agent awareness entries | `AgentPresencePublisher` / Yjs awareness, in collab | one synthetic awareness client per live edit session (research D11) |
 | Region claims | `RegionClaimStore` / in memory, in collab | per document: holder grant, range as relative positions, expiry = last request + 5 min (FR-064); a claim overlapping another grant's live claim is refused; lost on restart (research D11) |
 | Agent file activity | `AgentFileActivityStore` / in memory, in collab | last agent request per document and grant; drives retention and "active now" (10 min, FR-054, FR-078) |

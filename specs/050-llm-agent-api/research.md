@@ -77,8 +77,9 @@ reader can check them.
 ## D3. DPoP nonces and replay cache: Postgres, short-lived rows
 
 - **Decision**: Server nonces are HMAC-derived from a time slot (rotating every 5 minutes, current and previous slot
-  accepted), so issuing them needs no storage. Seen `jti` values are stored in `DpopProofReplay(jti, jkt, expiresAt)`
-  with a unique key and a periodic sweep; an insert conflict means replay.
+  accepted), so issuing them needs no storage. Seen `jti` values go through the `DpopReplayCache` port (D23), whose
+  contract is atomic and shared by every API process; the adapter stores `DpopProofReplay(jti, jkt, expiresAt)` in
+  Postgres, swept through `expireBefore(now)`.
 - **Rationale**: The API may run as more than one process; an in-memory cache would let a proof replay on a sibling.
 - **Alternatives considered**: In-memory LRU (unsafe with two API replicas); Redis (a new service).
 
@@ -86,8 +87,9 @@ reader can check them.
 
 - **Decision**: The agent routes live in one encapsulated Fastify scope `/agent/v1` registered outside the
   `protectedRoutes` scope, with its own `preHandler` (`requireAgentToken`) that (1) refuses any request carrying the
-  `sessionId` cookie with 401 `agent_credentials_required`, (2) verifies DPoP and the token, (3) loads the grant and
-  builds an `AgentPrincipal`. Browser routes keep `requireAuth`, which reads only the session, so an `Authorization`
+  `sessionId` cookie with 401 `agent_credentials_required`, (2) parses the headers and calls the
+  `AuthenticateAgentRequest` use case (D23), which verifies DPoP and the token, loads the grant and returns an
+  `AgentPrincipal`. Browser routes keep `requireAuth`, which reads only the session, so an `Authorization`
   header there is ignored and the request is refused for lack of a session; a test pins this. The token audience is
   checked: an `/agent/v1` token is refused by `/mcp` and the reverse (FR-007).
 - **Origin check**: agent requests send no `Origin`, so the global check lets them through. The agent scope refuses
@@ -159,8 +161,9 @@ reader can check them.
   `packages/domain` (it is pure and dependency-free) so collab and the API import it from there instead of one app
   importing another. The rule "the expected text is still at this anchor" lives there once, used by direct edits and
   by accepts; the browser never decides it.
-- **Deletion threshold** (FR-056) and quotas are checked in the API before dispatch, using the resolved sizes the
-  collab `dry-run` flag returns; a dry run applies nothing.
+- **Deletion threshold** (FR-056): passed into `ApplyAnchoredEdits`, which answers "over threshold" without applying,
+  inside the same exclusive step as the apply (D23); the API then creates the pending action. No dry run. Quotas are
+  consumed through `AgentUsageRepository.consume` before dispatch.
 - **Alternatives considered**: Reusing `apply-structured-replacement` (it skips mismatches silently and is keyed by
   match ordinal over the whole document: no base version, no atomicity, no conflict report). Reusing
   `apply-full-content` (a whole-file replace, banned by FR-050).
@@ -198,8 +201,8 @@ reader can check them.
      the agent is notified. The accepted text is the user's edit: no agent change marker (D12).
   The answer carries, per applied change, its new range (relative positions) and the replaced text. The browser keeps
   them only in the accept notice; **Undo** sends them back to `…/suggestions/undo-accept`. Undo is a new edit by the
-  person, checked like any edit: the use case requires every `yjsStateId` to belong to a document of the project in
-  the route (otherwise 404) and the user to be an editor or owner, and collab applies it through the `undo` item shape
+  person, checked like any edit: the use case requires every `fileId` to be a file of the project in the route
+  (otherwise 404) and the user to be an editor or owner, and collab applies it through the `undo` item shape
   of `apply-suggestions` with the accepted text as expected text, so a change someone has since touched is left alone
   and reported.
   Nothing is stored on the server for Undo, and the suggestions do not come back (FR-042).
@@ -273,12 +276,13 @@ reader can check them.
 ## D14. Live events for agents
 
 - **Decision**: `GET /agent/v1/projects/{projectId}/events` (SSE), fed by the same `fileTreeEventBus` plus new event
-  types, filtered by the grant's path patterns and by `AgentAuthorizer` at subscribe time. The stream registers in an
-  `AgentStreamRegistry` indexed by grant, user and project; every revocation trigger of FR-010a calls
+  types published through the `ProjectEventPublisher` port, filtered per event by the `AuthorizeStreamEvent` use case
+  (grant path patterns, `AgentAuthorizer`). The stream registers through the `StreamRegistry` port, indexed by grant,
+  user and project, with the per-grant cap checked by `countFor`; every revocation trigger of FR-010a calls
   `registry.close(selector, reason)`, which writes `event: access-revoked` and ends the response. Streams are capped
   per grant (default 4) and announce `retry:`.
 - **Multiple API replicas**: the bus is in-process today (an existing limitation); revocation is additionally caught by
-  re-checking the grant state every 30 s on each stream, so a stream on another replica closes within 30 s (FR-010a,
+  re-checking the grant state every 30 s on each stream (the `RecheckStream` use case), so a stream on another replica closes within 30 s (FR-010a,
   accepted in the plan's security review).
 
 ## D15. Binary files: one upload path, now checked against content
@@ -348,7 +352,8 @@ reader can check them.
 - **Decision**: A new config fragment `apps/api/src/config/schema-agent.ts` with one `rateLimitMax`/`rateLimitWindow`
   pair per OAuth endpoint (SEC-007) and per agent route family (read, search, write, upload, events), keyed by grant
   id (never by IP, so the user's browser buckets are untouched, FR-069). Daily quotas use `AgentUsageDay(grantId, day,
-  edits, suggestions, uploads)` incremented in the same transaction as the action's audit. `RateLimit-Policy` and
+  edits, suggestions, uploads)` behind `AgentUsageRepository.consume`, an atomic check-and-increment by contract (D23);
+  the audit is written separately. `RateLimit-Policy` and
   `RateLimit` headers are added by a hook from the limiter's state.
 
 ## D19. Revision of the security constitution
@@ -381,47 +386,79 @@ reader can check them.
   presence visible within 5 s (SC-012). Measured by an opt-in performance tool, not asserted in unit tests
   (Constitution II).
 
-## D23. Storage stays behind ports: live state can move to a database without touching use cases
+## D23. Storage and transport stay behind ports: state can move without touching use cases
 
-- **Decision**: Every rule about versions, the journal, claims, agent activity and accepts lives in `packages/domain`;
-  where the state is kept is an adapter choice made in a composition root. Moving the journal, the version counters or
-  the claims to Postgres (or anything else) means writing one adapter and changing one line of wiring; no entity, use
-  case, route or contract changes.
-- **Domain rules (pure, no I/O)**:
-  - `ContentVersion.next(previous, now)`: `max(previous + 1, now in ms)`; a journal that starts empty takes `now`
-    (D6).
-  - `Revision` (edits, author, time) and the carry-over algebra with the "expected text still at the anchor" rule
-    (`text/carry-over.ts`, D7).
-  - `RegionClaim` (holder, anchored range, expiry) with `overlaps()` and `isLive(now)` (D11).
-  - The retention rule (kept while the document is loaded or an agent used it in the last 10 minutes or holds a
-    session or stream) and the agent-activity window (FR-054, FR-078).
-- **Ports** (`packages/domain/src/ports/live/`), each with a written contract:
-  - `RevisionJournalStore`: `append`, `since(version)` (revisions or "too old"), `current`, `discard`.
-  - `RegionClaimStore`: `tryClaim(document, claim, now)` returns the claim or the conflicting holder. Contract: the
-    overlap check and the take are **atomic** (no two overlapping live claims, whatever the adapter). Also `refresh`,
-    `release`, `liveFor`.
+- **Decision**: Every rule about versions, the journal, claims, agent activity, accepts, quotas, streams, sweeps and
+  time lives in `packages/domain`; where state is kept, and how the API reaches collab, are adapter choices made in a
+  composition root. Moving the journal, the version counters, the claims or the activity windows to Postgres or Redis
+  is a new adapter that passes the port's contract suite plus one change of wiring; no entity, use case, route or
+  wire contract changes.
+- **Every port is asynchronous** (returns a `Promise`), so an in-memory adapter today and a database adapter later
+  have the same shape. Nothing a database adapter would need to do runs inside a synchronous Yjs transaction.
+- **Serialization is a stated contract, not an accident.** Collab does not process requests one at a time today (they
+  interleave at every `await`). `LiveDocumentGateway.exclusive(document, work)` runs `work` with no other `exclusive`
+  work on the same document at the same time (today: a per-document promise queue in collab; with several collab
+  processes, the adapter would take a lock). `ApplyAnchoredEdits`, `ApplySuggestions`, `UndoAcceptedChanges` and
+  `TakeRegionClaims` run inside it: they read claims and the journal through the async ports, then call
+  `transact(document, work)`, whose synchronous `work` only re-checks the expected text against the live text and
+  replaces. Human typing can still land between the reads and `transact`; the expected-text check inside `transact`
+  covers that, as it does today.
+- **Domain rules (pure)**:
+  - `ContentVersion.next(previous, now)`: `max(previous + 1, now in ms)`; an empty journal starts at `now` (D6).
+  - `Revision` (edits, author, time); the carry-over algebra and the expected-text rule (`text/carry-over.ts`, D7).
+  - `RegionClaim` with `overlaps()` and `isLive(now)` (D11).
+  - The retention rule, the 10-minute agent-activity window, the 10-minute presence expiry, the 2-hour stream limit,
+    the per-grant stream cap and the deletion threshold (FR-054, FR-056, FR-067, FR-078).
+- **Live ports** (`packages/domain/src/ports/live/`), keyed by `DocumentId` (the adapter maps it to a Yjs room):
+  - `RevisionJournalStore`: `append(document, revision, now) → version`, where the store assigns
+    `ContentVersion.next` atomically (no read-compute-write across the port); `since(document, version)` → revisions
+    or "too old"; `current`; `discard`. The open revision being coalesced (1 s window, D6) is held by the store, not
+    by the Yjs observer: `RecordRevision` appends changes and the store closes a revision on a read, an agent edit or
+    after 1 s.
+  - `RegionClaimStore`: `tryClaim(document, claim, now)` → the claim or the conflicting holder, atomic by contract;
+    `refresh`, `release`, `liveFor`.
   - `AgentFileActivityStore`: `touch(document, grant, now)`, `isInUse(document, now)`.
-  - `LiveDocumentGateway`: `transact(document, work)`, where `work` receives a `LiveTextDocument` (`text`, `resolve`
-    an opaque anchor, `anchorFor` a range, `replace` edits with an attribution) and every replace inside one `work`
+  - `LiveDocumentGateway`: `exclusive`, and `transact(document, work)` where `work` gets a `LiveTextDocument` (`text`,
+    `resolve` an opaque anchor, `anchorFor` a range, `replace` with an attribution) and every replace in one `work`
     lands as one change. The only port that knows a live editor exists; Yjs stays in its adapter.
-  - `AgentPresencePublisher`, `AgentStreamCloser`, `DpopReplayCache` (atomic "seen before?"), `DpopNonceIssuer`, and a
-    `Clock` (`now()`) so time-based rules are tested without real time.
-  - Existing repository ports gain atomic methods where a rule needs one, stated in their contract, e.g.
-    `SuggestionRepository.claimForAccept(ids)` returns only the ids it moved from `OPEN` to `ACCEPTING`.
-- **Use cases** (domain): the live-document side (`ApplyAnchoredEdits`, `ApplySuggestions`, `UndoAcceptedChanges`,
-  `ReadChangesSince`, `RecordRevision`, `TakeRegionClaims`, `ReleaseIdleJournals`) runs in collab; the API side
-  (`AgentEditFile`, `AcceptSuggestions`, `ReportConcurrentChanges`, …) reaches the live side only through the
-  `CollaborativeDocumentService` port, whose adapter is the HTTP client of the internal collab endpoints. So an API use
-  case cannot tell where the journal or claims are kept, and a collab use case cannot tell either.
-- **Adapters today**: `InMemoryRevisionJournalStore`, `InMemoryRegionClaimStore`, `InMemoryAgentFileActivityStore` and
-  `SystemClock` in `packages/infrastructure` (atomic because collab handles one request at a time per document);
-  `YjsLiveDocumentGateway` and the synthetic-awareness `AgentPresencePublisher` in `apps/collab` (they need the
-  Hocuspocus connection); Prisma adapters for `DpopReplayCache` and the repositories. Collab's internal endpoints and
-  Yjs observers only translate HTTP or Yjs events into use-case calls.
-- **Proof that a swap is safe**: each port has a contract test suite in `packages/domain/tests/ports/live/`
-  (`describeRegionClaimStoreContract(factory)` and so on), including a concurrent `tryClaim` race, run against the
-  domain fake and against every adapter. A new database adapter is accepted when it passes the same suite.
-- **Also moved out of delivery code**: change reports (FR-063) are a `ReportConcurrentChanges` use case that the
-  Fastify hook calls, not logic in the hook.
-- **Alternatives considered**: Journal and claim logic inside `apps/collab` (the earlier draft): storage and rules mixed
-  in a delivery app, so moving storage would rewrite the logic.
+- **Other ports this feature adds or tightens** (in their existing areas):
+  - `Clock` (`now()`) in a general ports folder; every new time rule takes it, never `new Date()`.
+  - `CollaborativeDocumentService`: how API use cases reach the live side; its adapter is the HTTP client of the
+    internal collab endpoints. Its contract returns typed results, including `ApplyOutcomeUnknown` when the apply may
+    or may not have happened (today: a timeout). Domain rules never mention HTTP or timeouts.
+  - `AgentUsageRepository.consume(grantId, day, kind, limit)` → ok or exhausted, an atomic check-and-increment by
+    contract; `day` comes from `Clock`. The audit record is written separately (the action itself lands in collab, so
+    no shared transaction is assumed).
+  - `SuggestionRepository.claimForAccept([{ id, updatedAt }])` → the ids moved from `OPEN` to `ACCEPTING`, compare
+    and set on `updatedAt`.
+  - `DpopReplayCache.seenBefore(jti, jkt, expiresAt)` → boolean, atomic, and **shared by every API process** (stated
+    in its JSDoc: an in-memory adapter passes atomicity and is still wrong). `DpopNonceIssuer` is stateless (HMAC).
+  - `StreamRegistry` (`register`, `countFor`, `close(selector, reason)`) and `AgentStreamCloser`; `ProjectEventPublisher`
+    for every event a use case emits (`proposal-changed`, `pending-action-changed`, `request`, the git-disconnect
+    policy reset), whose adapter is today's in-process `fileTreeEventBus`.
+  - `StagedAssetStore`: blob storage for staged binaries, with a root outside every project directory.
+  - A domain `GitWriteGuard` over the existing `ProjectContentWrites` and `GitOperationRepository` ports, returning
+    `GitOperationInProgressError`; API routes, approvals and accepts all use it instead of the Fastify-typed
+    `writeProjectFiles` helper.
+  - Each repository with an expiry rule gets `expireBefore(now)`.
+- **Use cases** (domain):
+  - Live side, run by collab: `ApplyAnchoredEdits` (takes the deletion threshold and answers "over threshold" itself,
+    so no dry run is needed), `ApplySuggestions`, `UndoAcceptedChanges`, `ReadChangesSince`, `RecordRevision`,
+    `TakeRegionClaims`, `ReleaseIdleJournals`.
+  - API side: `AuthenticateAgentRequest` (token lookup, DPoP checks, key-mismatch revocation, `AgentPrincipal`),
+    `AuthorizeStreamEvent`, `RecheckStream`, `ReportConcurrentChanges`, the edit, accept and agent use cases.
+  - Sweeps, each a use case over `expireBefore(now)`: pending actions (24 h), `ACCEPTING` left after a crash, change
+    markers (30 d), replay rows, staged assets, idle grants, outdated suggestions (30 d). Timers live only in
+    composition roots; ages come from config.
+- **Delivery code only translates**: Fastify plugins (`agent-auth.ts`: cookie and `Origin` refusal, header parsing,
+  the `htu` from config; the SSE route: writing events), collab endpoints and Yjs observers, the MCP app and web hooks
+  turn requests and events into use-case calls and results into responses.
+- **Proof that a swap is safe**: each port has a contract suite in `packages/domain/tests/ports/<area>/`
+  (`describeRegionClaimStoreContract(factory)` and so on), including concurrent `tryClaim`, concurrent `append` and
+  concurrent `consume` races, run against the domain fake and every adapter. A new adapter is accepted when it passes.
+- **Adapters today**: in-memory `RevisionJournalStore`, `RegionClaimStore`, `AgentFileActivityStore` and `SystemClock`
+  in `packages/infrastructure`; `YjsLiveDocumentGateway` (with the per-document queue) and the synthetic-awareness
+  `AgentPresencePublisher` in `apps/collab`; an in-memory `StreamRegistry` in the API; Prisma adapters for the
+  repositories and `DpopReplayCache`; a filesystem `StagedAssetStore`.
+- **Alternatives considered**: Journal and claim logic inside `apps/collab` (the earlier draft: storage and rules
+  mixed in a delivery app). Relying on collab handling one request at a time (it does not).

@@ -1,9 +1,9 @@
 # Contract: Internal Collab Endpoints (apps/collab)
 
 **Feature**: `050-llm-agent-api` | Added to `apps/collab/src/internal-edit-server.ts`; same shared secret and optional
-mTLS as the existing endpoints; called only by `apps/api` through new methods on `HttpCollaborativeContentEditor`
-behind new domain ports. Body caps as today (4 MiB). The API checks the git write lock (`writeProjectFiles`) before
-every write call, as for existing callers.
+mTLS as the existing endpoints; called only by `apps/api` through `HttpCollaborativeDocumentService`, the adapter of the
+`CollaborativeDocumentService` port (research D23). Each endpoint only translates to a domain use case. Body caps as today (4 MiB). The API checks the git write lock through the domain
+`GitWriteGuard` before every write call.
 
 Versions are time-based numbers that only increase (research D6).
 
@@ -21,7 +21,7 @@ or `{ tooOld: true, version }`.
 ## `POST /internal/collab/apply-anchored-edits`
 
 ```json
-{ "projectId": "…", "yjsStateId": "…", "baseVersion": 1797800000412, "mode": "atomic", "dryRun": false,
+{ "projectId": "…", "yjsStateId": "…", "baseVersion": 1797800000412, "mode": "atomic", "deletionThreshold": { "percent": 20, "chars": 2000 },
   "attribution": { "userId": "…", "grantId": "…", "agentName": "…" },
   "edits": [{ "anchor": { "lines": [12, 18] }, "expected": "…", "replacement": "…" }] }
 ```
@@ -29,7 +29,8 @@ or `{ tooOld: true, version }`.
 Inside one `connection.transact`: resolve anchors at `baseVersion`, carry them over later revisions, compare
 `expected`, apply right to left (research D7). Response:
 `{ version, outcomes: [{ index, status: "applied" | "changed" | "claimed", current?, heldBy?, range? }], removedChars, documentChars }`.
-`baseVersion` too old → `{ tooOld: true, version }`, nothing applied. `dryRun` applies nothing (used for the deletion threshold). The
+`baseVersion` too old → `{ tooOld: true, version }`, nothing applied. A `deletionThreshold` in the request makes the answer
+`{ overThreshold: true, removedChars, documentChars }` with nothing applied (research D7). The
 applied revision is journaled with the attribution, and the applied ranges are returned as relative position pairs
 for change markers (research D12).
 

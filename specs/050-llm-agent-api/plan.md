@@ -150,10 +150,11 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
 - **Business logic placement**: PASS. Route handlers only parse, call a use case and map the result. Effective
   permission lives in the domain `AgentAuthorizer`.
 - **Storage independence**: PASS. Versions, journal, claims, agent activity and accept rules are domain code behind
-  ports with contract test suites; in-memory adapters today, wired in the collab composition root. Moving any of them
+  asynchronous ports with contract test suites; serialization per document is the `LiveDocumentGateway.exclusive`
+  contract; in-memory adapters today, wired in composition roots. Moving any of them
   to a database is a new adapter that passes the same suite, with no use-case change (research D23).
-- **Data access**: PASS. Prisma only. The replay cache uses unique constraints (Prisma `P2002`),
-  never raw SQL.
+- **Data access**: PASS. Prisma only, never raw SQL; atomicity is stated in port contracts and proven by contract
+  suites, not assumed from an adapter.
 - **Contracts**: PASS. DTOs live in `packages/shared/src/agent/`. Agent routes get Fastify JSON schemas, and the
   OpenAPI 3.1 document is generated from them.
 - **Migration policy**: the constitution says to ask before generating migrations. The project owner has given a
@@ -252,9 +253,14 @@ packages/
 │   ├── text/carry-over.ts           # MOVED from apps/collab: edit algebra + "expected text still at anchor" rule
 │   ├── value-objects/live/          # ContentVersion.next, Revision, RegionClaim, retention rule (research D23)
 │   ├── ports/live/                  # RevisionJournalStore, RegionClaimStore, AgentFileActivityStore,
-│   │                                #   LiveDocumentGateway, Clock (atomicity stated in each contract)
+│   │                                #   LiveDocumentGateway (exclusive + transact); all async, contracts state atomicity
+│   ├── ports/time/clock.ts          # Clock: every new time rule takes it
+│   ├── ports/events/                # ProjectEventPublisher, StreamRegistry
+│   ├── ports/content/staged-asset-store.ts  # blob root outside project directories
+│   ├── services/git-write-guard.ts  # domain git-lock check (replaces the Fastify-typed helper for new callers)
 │   ├── use-cases/live/              # run in collab: ApplyAnchoredEdits, ApplySuggestions, UndoAcceptedChanges,
 │   │                                #   ReadChangesSince, RecordRevision, TakeRegionClaims, ReleaseIdleJournals
+│   ├── use-cases/sweeps/            # one per expiry rule, over repository expireBefore(now)
 │   ├── value-objects/agent/         # Scope, Capability, PathPattern, ContentVersion, AgentRefusal
 │   ├── services/agent-authorizer.ts # effective-permission intersection
 │   ├── ports/agent/                 # grant, client, token, code, device, policy, session, usage,
@@ -264,7 +270,8 @@ packages/
 │   ├── ports/content/media-type-sniffer.ts
 │   ├── ports/content/svg-validator.ts
 │   ├── ports/notification/          # NotificationRepository
-│   ├── use-cases/agent/             # consent, device, token, refresh, revoke, narrow, pause, read, search, report-changes,
+│   ├── use-cases/agent/             # authenticate-request, authorize-stream-event, recheck-stream, report-changes,
+│   │                                #   consent, device, token, refresh, revoke, narrow, pause, read, search,
 │   │                                #   propose, edit, create, upload, delete/move, git, sessions, decline-all
 │   ├── use-cases/review/            # + accept/undo-accept/reject suggestions, mentions, agent requests
 │   ├── use-cases/notifications/
@@ -287,9 +294,9 @@ apps/
 │   └── src/
 │       ├── bootstrap/demo-project/manifest.ts  # + chapter entry (fixed UUID v4s)
 │       ├── config/schema-agent.ts   # NEW fragment: limits, quotas, lifetimes, nonce secret
-│       ├── plugins/agent-auth.ts    # requireAgentToken (DPoP, cookie/Origin refusal, principal)
+│       ├── plugins/agent-auth.ts    # cookie/Origin refusal, header parsing, htu from config → AuthenticateAgentRequest
 │       ├── plugins/agent-problem-details.ts
-│       ├── plugins/agent-stream-registry.ts
+│       ├── plugins/agent-stream-registry.ts  # StreamRegistry adapter (in memory); rules live in use cases
 │       ├── routes/oauth/            # authorize, decision, device, token, revoke, introspect, register, well-known
 │       ├── routes/agent/v1/         # contracts/agent-api.md, + openapi.json
 │       ├── routes/projects/         # + agent-policy, agents, suggestions, pending-actions, review-queue
