@@ -120,7 +120,15 @@ function onlyPlaceholders(span: EngineLint['span'], segment: ProseSegment): bool
   return true;
 }
 
-/** The placeholder nouns `span` shares at least one character with. */
+/**
+ * The placeholder nouns `span` shares at least one character with. The space extraction inserts before
+ * a noun maps onto the construct's first character, as the noun's own first letter does, so it counts as
+ * part of the noun: a fix ending on it would reach into the construct.
+ */
 function touchedPlaceholders(span: EngineLint['span'], segment: ProseSegment): PlaceholderSpan[] {
-  return (segment.placeholders ?? []).filter((placeholder) => span.start < placeholder.end && placeholder.start < span.end);
+  return (segment.placeholders ?? []).filter((placeholder) => {
+    let start = placeholder.start;
+    while (start > 0 && segment.map[start - 1] === segment.map[placeholder.start]) start--;
+    return span.start < placeholder.end && start < span.end;
+  });
 }

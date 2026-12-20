@@ -131,3 +131,24 @@ describe('lints that touch a display formula placeholder', () => {
     expect(isReportableLint(lint({ span: { start: 9, end: 13 }, suggestions: [{ text: ',', kind: 'insert-after' }] }), formulaSegment)).toBe(false);
   });
 });
+
+// `_word_{attr} rest`: the emphasis marks are dropped, so a separator space is inserted before the
+// placeholder, and it maps onto the construct's first character (`{`).
+describe('a lint ending on the space inserted before a placeholder', () => {
+  const segment: ProseSegment = {
+    text: 'word Code rest',
+    map: [1, 2, 3, 4, 6, 6, 7, 8, 11, 12, 13, 14, 15, 16],
+    placeholders: [{ start: 5, end: 9 }],
+  };
+
+  test('offers no fix that would overwrite the construct', () => {
+    const diagnostic = lintToDiagnostic(lint({ span: { start: 0, end: 5 }, suggestions: [{ text: 'words', kind: 'replace' }] }), segment);
+    expect(diagnostic.to).toBe(7);
+    expect(diagnostic.grammarSuggestions).toEqual([]);
+  });
+
+  test('still offers a fix that ends before it', () => {
+    const diagnostic = lintToDiagnostic(lint({ span: { start: 0, end: 4 }, suggestions: [{ text: 'words', kind: 'replace' }] }), segment);
+    expect(diagnostic.grammarSuggestions).toEqual([{ text: 'words', kind: 'replace' }]);
+  });
+});
