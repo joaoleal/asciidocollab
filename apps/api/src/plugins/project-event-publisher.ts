@@ -26,16 +26,63 @@ function toWire(event: ProjectEvent): ProjectEventDto {
       return { type: event.type, documentId: event.documentId };
     }
     case 'proposal-changed': {
-      return { type: event.type, proposalId: event.proposalId };
+      return {
+        type: event.type,
+        proposalId: event.proposalId,
+        grantId: event.grantId,
+        suggestionIds: [...event.suggestionIds],
+        reason: event.reason,
+      };
     }
     case 'pending-action-changed': {
-      return { type: event.type, pendingActionId: event.pendingActionId, state: event.state };
+      return { type: event.type, pendingActionId: event.pendingActionId, state: event.state, grantId: event.grantId };
     }
     case 'agent-request': {
-      return { type: event.type, requestId: event.requestId, grantId: event.grantId };
+      return {
+        type: event.type,
+        requestId: event.requestId,
+        grantId: event.grantId,
+        threadId: event.threadId,
+        from: { displayName: event.from.displayName, kind: event.from.kind },
+        text: event.text,
+      };
     }
     case 'agent-policy-changed': {
       return { type: event.type };
+    }
+  }
+}
+
+/**
+ * Reads a project stream event back as the domain event it came from, for the agent streams, which
+ * filter domain events. Events only browsers act on (the file tree, the main file, git) have no domain
+ * twin and give null.
+ *
+ * @param wire - An event from the project event bus.
+ * @returns The domain event, or null.
+ */
+export function fromWire(wire: ProjectEventDto): ProjectEvent | null {
+  switch (wire.type) {
+    case 'content-changed': {
+      return { type: wire.type, fileNodeId: wire.fileNodeId };
+    }
+    case 'review-items-changed': {
+      return { type: wire.type, documentId: wire.documentId };
+    }
+    case 'proposal-changed': {
+      return { type: wire.type, proposalId: wire.proposalId, grantId: wire.grantId, suggestionIds: wire.suggestionIds, reason: wire.reason };
+    }
+    case 'pending-action-changed': {
+      return { type: wire.type, pendingActionId: wire.pendingActionId, state: wire.state, grantId: wire.grantId };
+    }
+    case 'agent-request': {
+      return { type: wire.type, requestId: wire.requestId, grantId: wire.grantId, threadId: wire.threadId, from: wire.from, text: wire.text };
+    }
+    case 'agent-policy-changed': {
+      return { type: wire.type };
+    }
+    default: {
+      return null;
     }
   }
 }

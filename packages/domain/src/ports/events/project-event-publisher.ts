@@ -23,6 +23,12 @@ export type ProjectEvent =
       readonly type: 'proposal-changed';
       /** The proposal. */
       readonly proposalId: string;
+      /** The grant the proposal came from, whose agent is told; null for a person's proposal. */
+      readonly grantId: string | null;
+      /** The suggestions whose state changed. */
+      readonly suggestionIds: readonly string[];
+      /** The reviewer's reason, on a rejection; null otherwise. */
+      readonly reason: string | null;
     }
   | {
       /** A pending action was requested or decided. */
@@ -31,6 +37,8 @@ export type ProjectEvent =
       readonly pendingActionId: string;
       /** Its state now. */
       readonly state: PendingActionState;
+      /** The grant whose agent asked for the action, the only agent told. */
+      readonly grantId: string;
     }
   | {
       /** An editor sent an agent a request. */
@@ -39,6 +47,12 @@ export type ProjectEvent =
       readonly requestId: string;
       /** The grant of the agent asked. */
       readonly grantId: string;
+      /** The comment or task carrying the request: the thread the agent answers. */
+      readonly threadId: string;
+      /** Who asked, by display name only. */
+      readonly from: { readonly displayName: string; readonly kind: 'person' | 'agent' };
+      /** The request's text as written. */
+      readonly text: string;
     }
   | {
       /** The project's agent policy changed, by an owner or because its git repository went away. */

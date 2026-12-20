@@ -26,3 +26,6 @@ export * from './get-file-outline';
 export * from './search-granted-project';
 export * from './list-consentable-projects';
 export * from './manage-own-agent-grants';
+export * from './recheck-stream';
+export * from './open-agent-stream';
+export * from './authorize-stream-event';

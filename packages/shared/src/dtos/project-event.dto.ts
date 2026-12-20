@@ -68,6 +68,12 @@ export interface ProposalChangedEventDto {
   type: 'proposal-changed';
   /** The proposal; the client re-reads the review list. */
   proposalId: string;
+  /** The grant the proposal came from, or null for a person's; only that grant's agent is told. */
+  grantId: string | null;
+  /** The suggestions whose state changed. */
+  suggestionIds: string[];
+  /** The reviewer's reason, on a rejection; null otherwise. */
+  reason: string | null;
 }
 
 /** Emitted via SSE when an agent's pending action was requested or decided. */
@@ -78,6 +84,8 @@ export interface PendingActionChangedEventDto {
   pendingActionId: string;
   /** The action's state now. */
   state: PendingActionState;
+  /** The grant whose agent asked for the action; only that grant's agent is told. */
+  grantId: string;
 }
 
 /** Emitted via SSE when an editor sent an agent a request in the project. */
@@ -88,6 +96,12 @@ export interface AgentRequestEventDto {
   requestId: string;
   /** The grant of the agent asked; only its streams act on the request. */
   grantId: string;
+  /** The comment or task carrying the request. */
+  threadId: string;
+  /** Who asked, by display name only. */
+  from: { displayName: string; kind: 'person' | 'agent' };
+  /** The request's text as written. */
+  text: string;
 }
 
 /** Emitted via SSE when the project's agent policy changed; the header re-reads it. */

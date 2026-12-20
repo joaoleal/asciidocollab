@@ -15,6 +15,7 @@ import {
 import type { AgentAuthenticationError, AuthenticatedAgent, Result } from '@asciidocollab/domain';
 import type { AgentApiFamily, AgentRateLimit } from '../../../../src/config/schema-agent';
 import { FailedAuthenticationLimiter } from '../../../../src/plugins/agent-rate-limit';
+import { fileTreeEventBusPlugin } from '../../../../src/plugins/file-tree-event-bus';
 import { agentV1Routes } from '../../../../src/routes/agent/v1';
 import { decorateApp } from '../../../helpers/decorate-app';
 
@@ -37,6 +38,10 @@ export interface ReadStubs {
   readFile: jest.Mock;
   outline: jest.Mock;
   search: jest.Mock;
+  openStream: jest.Mock;
+  recheckStream: jest.Mock;
+  authorizeStreamEvent: jest.Mock;
+  unregisterStream: jest.Mock;
 }
 
 /** A built server and the stubs behind it. */
@@ -129,9 +134,13 @@ export async function buildAgentV1Server(): Promise<AgentV1Server> {
     readFile: jest.fn(),
     outline: jest.fn(),
     search: jest.fn(),
+    openStream: jest.fn(),
+    recheckStream: jest.fn(),
+    authorizeStreamEvent: jest.fn(),
+    unregisterStream: jest.fn(),
   };
   decorateApp(app, 'config', {
-    agent: { api: each(1000), apiPerClient: each(1000) },
+    agent: { api: each(1000), apiPerClient: each(1000), streams: { perGrantCap: 4, maxAgeMs: 7_200_000, recheckPeriodMs: 30_000 } },
     storage: { maxUploadSizeBytes: 10_485_760 },
   });
   decorateApp(app, 'agent', {
@@ -166,7 +175,12 @@ export async function buildAgentV1Server(): Promise<AgentV1Server> {
     readFile: { execute: stubs.readFile },
     outline: { execute: stubs.outline },
     search: { execute: stubs.search },
+    openStream: { execute: stubs.openStream },
+    recheckStream: { execute: stubs.recheckStream },
+    authorizeStreamEvent: { execute: stubs.authorizeStreamEvent },
+    streams: { unregister: stubs.unregisterStream },
   });
+  await app.register(fileTreeEventBusPlugin);
   const routes: RouteOptions[] = [];
   app.addHook('onRoute', (route) => {
     routes.push(route);

@@ -5,6 +5,7 @@ import {
   AgentAuthorizer,
   ApproveAgentClientUseCase,
   AuthenticateAgentRequestUseCase,
+  AuthorizeStreamEventUseCase,
   ChangeOwnAgentGrantUseCase,
   DecideConsentUseCase,
   DpopProofCheck,
@@ -22,8 +23,10 @@ import {
   ListGrantedFilesUseCase,
   ListGrantedProjectsUseCase,
   NotifyUsersUseCase,
+  OpenAgentStreamUseCase,
   PollDeviceTokenUseCase,
   ReadAgentFileUseCase,
+  RecheckStreamUseCase,
   RefreshAgentTokenUseCase,
   RegisterAgentClientUseCase,
   RemoveAgentClientUseCase,
@@ -168,6 +171,14 @@ export interface AgentContainer {
   readonly listOwnGrantProjects: ListOwnGrantProjectsUseCase;
   /** Pauses, resumes and revokes the user's grants. */
   readonly changeOwnGrant: ChangeOwnAgentGrantUseCase;
+  /** This process's open agent streams. */
+  readonly streams: StreamRegistry;
+  /** Authorizes and registers an agent event stream. */
+  readonly openStream: OpenAgentStreamUseCase;
+  /** Re-runs an open stream's authorization, closing it when refused. */
+  readonly recheckStream: RecheckStreamUseCase;
+  /** Decides which project events an agent stream carries. */
+  readonly authorizeStreamEvent: AuthorizeStreamEventUseCase;
 }
 
 /** What the agent container is built from. */
@@ -376,6 +387,15 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     readFile: new ReadAgentFileUseCase(reads),
     outline: new GetFileOutlineUseCase(reads),
     search: new SearchGrantedProjectUseCase(reads, search, config.project.search.maxFileBytes),
+    streams,
+    openStream: new OpenAgentStreamUseCase({
+      authorizer,
+      streams,
+      clock,
+      limits: { perGrantCap: config.agent.streams.perGrantCap, maxAgeMs: config.agent.streams.maxAgeMs },
+    }),
+    recheckStream: new RecheckStreamUseCase({ authorizer, streams }),
+    authorizeStreamEvent: new AuthorizeStreamEventUseCase({ fileNodes: input.fileNodes, documents: input.documents }),
     listOwnGrants: new ListOwnAgentGrantsUseCase(own),
     listOwnGrantProjects: new ListOwnGrantProjectsUseCase(own),
     changeOwnGrant: new ChangeOwnAgentGrantUseCase(own),

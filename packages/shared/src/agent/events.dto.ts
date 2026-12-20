@@ -20,10 +20,10 @@ export interface AgentFileChangedEventDto {
   fileId: string;
   /** Path inside the project. */
   path: string;
-  /** New version. */
-  version: number;
-  /** Who changed it. */
-  by: AgentPersonDto;
+  /** New version, or null when the change was announced without one: read the file for it. */
+  version: number | null;
+  /** Who changed it, or null when not known: `changes?since=` names each author. */
+  by: AgentPersonDto | null;
 }
 
 /** Review items of a file changed. */

@@ -193,9 +193,21 @@ describe('ProjectEvent DTOs', () => {
       { type: 'review-items-changed', documentId: null },
       { type: 'tree-changed' },
       { type: 'git-state-changed' },
-      { type: 'proposal-changed', proposalId: '550e8400-e29b-41d4-a716-446655440005' },
-      { type: 'pending-action-changed', pendingActionId: '550e8400-e29b-41d4-a716-446655440006', state: 'PENDING' },
-      { type: 'agent-request', requestId: '550e8400-e29b-41d4-a716-446655440007', grantId: '550e8400-e29b-41d4-a716-446655440008' },
+      { type: 'proposal-changed', proposalId: '550e8400-e29b-41d4-a716-446655440005', grantId: null, suggestionIds: [], reason: null },
+      {
+        type: 'pending-action-changed',
+        pendingActionId: '550e8400-e29b-41d4-a716-446655440006',
+        state: 'PENDING',
+        grantId: '550e8400-e29b-41d4-a716-446655440008',
+      },
+      {
+        type: 'agent-request',
+        requestId: '550e8400-e29b-41d4-a716-446655440007',
+        grantId: '550e8400-e29b-41d4-a716-446655440008',
+        threadId: '550e8400-e29b-41d4-a716-446655440009',
+        from: { displayName: 'Ana', kind: 'person' },
+        text: 'Please tighten chapter 2',
+      },
       { type: 'agent-policy-changed' },
     ];
 

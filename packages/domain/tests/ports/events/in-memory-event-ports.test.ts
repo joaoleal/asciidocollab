@@ -3,6 +3,8 @@ import type { AgentStreamEntry, AgentStreamSelector } from '../../../src';
 import type { AgentRefusalReason } from '@asciidocollab/primitives';
 import { InMemoryProjectEventPublisher } from './in-memory-project-event-publisher';
 import { InMemoryStreamRegistry } from './in-memory-stream-registry';
+import { describeStreamRegistryContract } from './stream-registry.contract';
+import type { StreamContractSelector } from './stream-registry.contract';
 
 const GRANT_A = AgentGrantId.create('550e8400-e29b-41d4-a716-446655440001');
 const GRANT_B = AgentGrantId.create('550e8400-e29b-41d4-a716-446655440002');
@@ -81,4 +83,43 @@ describe('InMemoryProjectEventPublisher', () => {
       { projectId: P2.value, event: { type: 'content-changed', fileNodeId: 'f' } },
     ]);
   });
+});
+
+describeStreamRegistryContract(() => {
+  const registry = new InMemoryStreamRegistry();
+  const grants = { first: { grantId: GRANT_A, userId: ALICE, agentClientId: CLIENT_A }, second: { grantId: GRANT_B, userId: BOB, agentClientId: CLIENT_B } };
+  const projects = { one: P1, two: P2 };
+  const closed = new Map<string, string[]>();
+  const selectorFor = (selector: StreamContractSelector): AgentStreamSelector => {
+    switch (selector.kind) {
+      case 'grant': {
+        return { kind: 'grant', grantId: grants[selector.grant].grantId };
+      }
+      case 'user': {
+        return { kind: 'user', userId: grants[selector.grant].userId };
+      }
+      case 'project': {
+        return { kind: 'project', projectId: projects[selector.project] };
+      }
+      case 'member': {
+        return { kind: 'member', userId: grants[selector.grant].userId, projectId: projects[selector.project] };
+      }
+      case 'client': {
+        return { kind: 'client', agentClientId: grants[selector.grant].agentClientId };
+      }
+      case 'all': {
+        return { kind: 'all' };
+      }
+    }
+  };
+  return {
+    register(id, grant, project, cap) {
+      const reasons: string[] = [];
+      closed.set(id, reasons);
+      return registry.tryRegister({ id, ...grants[grant], projectId: projects[project], close: (reason) => reasons.push(reason) }, cap);
+    },
+    unregister: (id) => registry.unregister(id),
+    close: (selector, reason) => registry.close(selectorFor(selector), reason),
+    closedWith: (id) => closed.get(id) ?? [],
+  };
 });
