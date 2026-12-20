@@ -37,6 +37,9 @@
 - One clarification was asked and answered (default project agent policy: disabled); three open questions from the
   input were resolved as assumptions (revision history storage → plan, bounded by FR-054; client approval → admin
   pre-approval, self-registration off by default; rendered HTML → no server rendering, per the client-side principle).
+- UI requirements (FR-028a–c, FR-078–FR-088) name surfaces (project options, header, editor, file tree, review panel,
+  dashboard, account, admin) and behaviours, not components or layouts; the shared-UI-components rule in FR-088
+  restates an existing project rule.
 - Constitution touchpoints for the plan's Constitution Check: client-side principle (egress consent, no server
   render), untrusted input boundary (content marked untrusted, include confinement), and a security constitution
   amendment for delegated agent credentials alongside sessions.

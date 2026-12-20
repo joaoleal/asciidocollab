@@ -53,6 +53,10 @@ unanswered.
 - Q: What agent policy do new and existing projects get? → A: Disabled. The constitution's client-side principle
   allows content to leave only with explicit consent, and a member's own grant cannot consent for co-authors' content;
   an owner opts each project in (FR-025).
+- Q: What UI must the feature have? → A: Full UI support: configuration in the project options, and every connected
+  agent visible to people. Added an AI agents section in project options (FR-028a–FR-028c), the connected-agent
+  surfaces in the project header, editor, file tree, review panel and dashboard (FR-078–FR-083, FR-088), the account,
+  consent and administration pages (FR-084–FR-086), notifications (FR-087), and User Story 9.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -94,6 +98,10 @@ Every project starts with agents **disabled**: no member's agent can read or cha
 A project owner who manages a confidential specification simply leaves it that way. Another owner sets **suggest-only**: agents may read
 and propose changes, never write directly. An instance administrator can turn agents off for the whole installation.
 
+All of this is set in a new **AI agents** section of the project options page, which also lists every agent
+connected to the project, who it acts for, what it may do there and what it is doing now; an owner can disconnect any
+of them from the project.
+
 **Why this priority**: The owner of shared content must be able to keep it from leaving for a third-party model, and to
 stop all agent activity in one action. Without it, US1 lets one member expose everyone's work.
 
@@ -113,6 +121,13 @@ it promises, on the next request.
    credential can change it either.
 5. **Given** a disabled project, **When** an owner clones it, **Then** the clone is disabled too.
 6. **Given** a policy change, **Then** it appears in the audit log and members with agents on the project are notified.
+7. **Given** an owner on the AI agents section of the project options, **When** the project is set to allowed, **Then**
+   they can also choose which kinds of change agents may make there (direct edits, new files, deletes and moves, git
+   commits, push requests) and the deletion threshold; an agent is refused anything switched off, whatever its grant.
+8. **Given** an editor or viewer opening the same section, **Then** they see the policy and the connected agents but
+   cannot change anything except disconnecting their own agents.
+9. **Given** an owner who disconnects another member's agent from the project, **Then** that agent's next request about
+   the project is refused, the member is notified, and the agent's access to the member's other projects is unchanged.
 
 ---
 
@@ -284,6 +299,43 @@ works.
 
 ---
 
+### User Story 9 - See every agent connected, and what it is doing (Priority: P1)
+
+A co-author opens the book. The project header shows "2 agents connected". Opening it lists "Assistant for Rui —
+editing *Installation* in `install.adoc`" and "Spellbot for Ana — reading". In the editor, the agents appear among the
+participants' avatars with an agent badge; the Installation section carries a highlighted band labelled with the
+agent's name, and the agent's edits appear live with its own cursor. The file tree marks the files agents are working
+in. When the assistant sends a proposal, a badge on the review panel counts the open suggestions and pending actions
+waiting for a decision. On the dashboard, the project card shows its agent policy and whether agents are active now.
+
+**Why this priority**: People share a document with an agent only if they can see it. Invisible agents are one of the
+risks this feature exists to answer, and every other story assumes people can tell an agent's work from a person's.
+
+**Independent Test**: Connect two agents to one project for two different members; have one open an edit session with
+a claimed section and edit, the other only read; confirm every surface (project header, avatars, editor band and
+cursor, file tree marks, review badge, project card, project options list, account agents page) shows each agent,
+for whom, and its current activity within 5 seconds, and clears it within 5 seconds after its session closes or 5
+minutes after its last request.
+
+**Acceptance Scenarios**:
+
+1. **Given** an agent that made a request in the last 5 minutes or holds a live stream on the project, **Then** it is
+   shown as connected in the project header, with the member it acts for and its current activity (reading, editing a
+   named section or file, proposing, waiting for approval).
+2. **Given** an agent editing a file a person has open, **Then** the person sees the agent among the participants with
+   an agent badge (not by colour alone), its claimed region highlighted and labelled, and its edits arriving live.
+3. **Given** text an agent changed, **When** a person points at the change marker, **Then** they see which agent, for
+   whom, when, and a "revert" action if they may edit.
+4. **Given** open suggestions or pending actions, **Then** the review panel and the project header show their count,
+   and each pending action is reachable in one click.
+5. **Given** an agent connected to the project, **When** an owner or the agent's own user opens the connected-agent
+   list, **Then** each entry offers its actions in place (owner: disconnect from project; own user: pause, resume,
+   disconnect, open its activity).
+6. **Given** a screen reader user, **Then** each agent indicator has a text name stating it is an agent and for whom,
+   and agents connecting or disconnecting are announced politely.
+
+---
+
 ### Edge Cases
 
 - The user's account is deleted, or their password is changed or reset: every grant of theirs is revoked.
@@ -362,6 +414,15 @@ works.
 - **FR-027**: Policy changes MUST be audited and MUST notify members who have agents on the project.
 - **FR-028**: The instance MUST have an agent setting: off (every agent request refused), approval-required (every
   direct write and creation becomes a pending action), on.
+- **FR-028a**: The project options page MUST have an **AI agents** section, offered to every member, editable only by
+  owners, containing: the policy with a plain explanation of each choice and of the default; when allowed, a toggle per
+  kind of change agents may make (direct edits, new files, deletes and moves, git commits, push requests) and the
+  deletion threshold; an optional list of the agent clients allowed in the project (default: every client the instance
+  approved); and the list of connected agents (FR-078).
+- **FR-028b**: The section's per-project switches and client list MUST be part of the effective-permission
+  intersection (FR-013); a refusal they cause MUST say so.
+- **FR-028c**: An owner MUST be able to disconnect any member's agent from the project; this removes the project from
+  that grant, notifies the member, and leaves the grant's other projects untouched.
 
 **Reading**
 
@@ -473,6 +534,39 @@ works.
 - **FR-073**: Users MUST have a page listing their grants with projects, scopes, expiry, last use, quota usage and
   recent activity, with revoke, revoke-all, pause and resume.
 
+**User interface**
+
+- **FR-078**: An agent MUST count as **connected** to a project while it has an active grant on it, and as **active
+  now** while it has made a request in the last 5 minutes or holds a live stream on the project.
+- **FR-079**: The project header MUST show the number of agents active now and open a list of them: agent name, the
+  member it acts for, current activity (reading, editing a named file or section, proposing, waiting for approval),
+  and actions allowed to the viewer (FR-028c, FR-073).
+- **FR-080**: The editor MUST show active agents among the participants with an agent badge and "<agent> for <user>",
+  their claimed regions as labelled highlights, their edits live with their own cursor, and markers on text they
+  changed that show agent, user and time and offer revert to editors.
+- **FR-081**: The file tree MUST mark files an active agent is reading or editing, with the agent named on hover and in
+  the accessible name.
+- **FR-082**: The review panel and the project header MUST show the count of open suggestions and pending actions;
+  pending actions MUST be listed with suggestions and approvable from there (FR-059).
+- **FR-083**: The dashboard's project card MUST show the project's agent policy and whether agents are active now.
+- **FR-084**: The account settings MUST have a **Connected agents** page (FR-073) that also lets the user: start a
+  connection by showing the MCP server address and the device-code entry with copy buttons; see each grant's projects,
+  scopes, path patterns, expiry, last use, today's usage against each quota, current activity and recent actions; narrow
+  a grant's projects, scopes, paths or expiry (widening goes through consent again); pause, resume, revoke, revoke all.
+- **FR-085**: The consent page and the device-code entry page MUST show the agent's name and approval state, the
+  account it will act for, each permission in plain words with the defaults pre-selected (FR-003), the projects with
+  their agent policy (projects whose policy is disabled shown as unavailable, with why), path narrowing and expiry, and
+  MUST warn that content read by the agent leaves AsciiDoCollab for the agent's provider.
+- **FR-086**: The instance administration MUST have an **AI agents** section: the instance setting (FR-028), the list of
+  agent clients with approve, suspend and remove, the self-registration switch (FR-011), and the default limits,
+  quotas, expiries and threshold.
+- **FR-087**: Users MUST be notified in the app when: an agent of theirs is paused by a quota, disconnected by an owner,
+  or revoked by a rights change; a proposal or pending action awaits them; a project's agent policy changes for a
+  project where they have an agent.
+- **FR-088**: Every agent indicator MUST identify the agent and its user in text (not by colour or icon alone), be
+  reachable and operable by keyboard, and agents connecting or disconnecting MUST be announced to assistive technology
+  without stealing focus; all new controls MUST be built from the shared UI components and design tokens.
+
 **Interoperability standards** (the request explicitly asks for a standards-compliant interface)
 
 - **FR-074**: Delegation MUST follow OAuth 2.1 and the OAuth 2.0 Security Best Current Practice (RFC 9700):
@@ -497,7 +591,10 @@ works.
 - **Agent grant**: one user's delegation to one client (projects, scopes, path patterns, expiry, quotas, state:
   active, paused, revoked).
 - **Agent credential**: short-lived access and rotating renewal credentials of a grant, bound to the agent's key.
-- **Project agent policy**: per project: disabled, suggest-only, allowed.
+- **Project agent policy**: per project: disabled, suggest-only, allowed; when allowed, the kinds of change permitted,
+  the deletion threshold and the optional allowed clients.
+- **Agent activity**: what an active agent is doing now (project, files, claimed regions, kind of work), derived from
+  its edit session and requests, shown in the UI.
 - **Instance agent setting**: off, approval-required, on; client self-registration on/off; default limits.
 - **Suggestion** (a review item kind): one proposed change with anchor, expected text, new text, rationale, outcome
   (open, accepted, rejected, outdated, superseded, withdrawn), author user and originating grant.
@@ -528,6 +625,12 @@ works.
 - **SC-010**: Agent traffic at its rate limit leaves the delegating user's own editing and collaboration unaffected.
 - **SC-011**: A standard MCP client connects and completes authorization using only the server address and the user's
   consent.
+- **SC-012**: Every person with the project open sees an agent connect, start editing, and disconnect within 5 seconds
+  of it happening, on every surface listed in FR-079–FR-083.
+- **SC-013**: An owner turns agents on for a project, restricts them to suggestions, or disconnects one agent, each in
+  at most two clicks from the project options page.
+- **SC-014**: In usability checks, 9 of 10 participants correctly tell which edits in a document came from an agent and
+  for whom, without help.
 
 ## Assumptions
 
