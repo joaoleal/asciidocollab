@@ -17,6 +17,8 @@ import {
   setextTitleLevel,
   triplePassthroughLength,
   indexTermAt,
+  inlineMacroAt,
+  type InlineMacroKind,
   isFencedCodeLine,
   isMarkdownBreakLine,
   markdownTitleMarkerLength,
@@ -532,7 +534,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     conditionalToken,
     blockAttrToken: blockAttributeToken, blockAnchorToken,
     checkDoneMarker, checkTodoMarker, unorderedMarker, orderedMarker, calloutListMarker,
-    inlineMacroToken, footnoteToken,
+    inlineMacroToken, footnoteToken, inlineStemToken,
     blockTitleToken,
     thematicBreakToken, pageBreakToken, hardBreakToken,
     continuationLineToken, paragraphLineToken, verbatimParagraphToken, commentParagraphToken,
@@ -585,6 +587,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     ...['source', 'listing', 'literal', 'pass', 'stem', 'latexmath', 'asciimath'].map((style): [string, number] => [style, verbatimParagraphToken]),
     ['comment', commentParagraphToken],
   ]);
+  const macroTokens: Record<InlineMacroKind, number> = { footnote: footnoteToken, stem: inlineStemToken, macro: inlineMacroToken };
   const emphasisTokens = new Map([[STAR, boldMarkToken], [UNDERSCORE, italicMarkToken], [BACKTICK, monoMarkToken], [HASH, highlightMarkToken]]);
   const verbatimClosers = [listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim];
   const cellMarks = new Map<string, number>([
@@ -921,12 +924,11 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       // Accepted here, the parser could shift it only by closing the item and opening a paragraph.
       const continuesItem = stack.canShift(continuationLineToken);
 
-      // footnoteToken (works at non-line-start too but checked here as well)
-      if (!continuesItem && peekString(input, 'footnote:[')) {
-        let offset = 'footnote:['.length;
-        while (input.peek(offset) !== 93 && input.peek(offset) !== NEWLINE && input.peek(offset) !== -1) offset++;
-        if (input.peek(offset) === 93) {
-          for (let index = 0; index < offset + 1; index++) input.advance();
+      // A footnote opening the line, its text possibly closing on a later line.
+      if (!continuesItem && peekString(input, 'footnote:')) {
+        const macro = inlineMacroAt(input, undefined, scanMemo(input));
+        if (macro !== null) {
+          input.advance(macro.length);
           return acceptBlockToken(input, stack, footnoteToken);
         }
       }
@@ -950,20 +952,12 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       let nameLength = 0;
       while (nameLength < 200 && isAlphaNumberOrDash(input.peek(nameLength))) nameLength++;
 
-      // inlineMacroToken (only at line-start for this path; non-start is handled elsewhere)
+      // An inline macro opening the line (`link:…[…]`, `stem:[…]`), its text possibly closing on a later line.
       if (!continuesItem && nameLength > 0 && input.peek(nameLength) === COLON && input.peek(nameLength + 1) !== COLON) {
-        const afterColon = input.peek(nameLength + 1);
-        if (afterColon !== SPACE && afterColon !== COLON && afterColon !== LBRACK && afterColon !== NEWLINE && afterColon !== -1) {
-          let offset = nameLength + 1;
-          while (input.peek(offset) !== LBRACK && input.peek(offset) !== NEWLINE && input.peek(offset) !== -1) offset++;
-          if (input.peek(offset) === LBRACK) {
-            offset++;
-            while (input.peek(offset) !== 93 && input.peek(offset) !== NEWLINE && input.peek(offset) !== -1) offset++;
-            if (input.peek(offset) === 93) {
-              for (let index = 0; index < offset + 1; index++) input.advance();
-              return acceptBlockToken(input, stack, inlineMacroToken);
-            }
-          }
+        const macro = inlineMacroAt(input, undefined, scanMemo(input));
+        if (macro !== null) {
+          input.advance(macro.length);
+          return acceptBlockToken(input, stack, macroTokens[macro.kind]);
         }
       }
 
@@ -1123,6 +1117,17 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         : null;
       if (token !== undefined && span !== null) {
         input.advance(rolePrefix + span.length);
+        input.acceptToken(token);
+        return;
+      }
+    }
+
+    // An inline macro, `name:target[text]`, whose text may close on a later line of the paragraph.
+    if (!startsOwnLineAt(input, stack)) {
+      const macro = inlineMacroAt(input, cellStop, scanMemo(input));
+      const token = macro === null ? undefined : macroTokens[macro.kind];
+      if (macro !== null && token !== undefined && stack.canShift(token)) {
+        input.advance(macro.length);
         input.acceptToken(token);
         return;
       }

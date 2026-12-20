@@ -658,7 +658,6 @@ export class SpanScanMemo {
 }
 
 /** The labels that open an admonition paragraph. */
-const ADMONITION_LABELS = ['NOTE: ', 'TIP: ', 'WARNING: ', 'IMPORTANT: ', 'CAUTION: '];
 
 /** Read the line starting at `offset`, without its newline. */
 function lineAt(input: PeekInput, offset: number): string {
@@ -697,10 +696,10 @@ export function continuesInline(input: PeekInput, offset: number): boolean {
   const first = input.peek(offset);
   if (first === NEWLINE || first === -1 || first === SPACE || first === TAB) return false;
   if (startsDelimitedBlock(input, offset) || startsListMarker(input, offset)) return false;
-  // Block attributes, comments, attribute entries, sections, titles, continuations, table rows, callouts.
-  if ([LBRACK, SLASH, COLON, EQUALS, DOT, PLUS, PIPE, LANGLE].includes(first)) return false;
+  // Block attributes, comments, continuations, table rows, callouts. A title, an attribute entry or an
+  // admonition label under a paragraph's or a list item's line is its text, so a span runs on over it.
+  if ([LBRACK, SLASH, PLUS, PIPE, LANGLE].includes(first)) return false;
   const line = lineAt(input, offset);
-  if (ADMONITION_LABELS.some((label) => line.startsWith(label))) return false;
   if (/^[a-z]+::\S*\[/.test(line)) return false; // a block macro or a preprocessor directive
   return !holdsDescriptionSeparator(line);
 }
@@ -785,6 +784,58 @@ export function indexTermAt(input: PeekInput, memo?: { memo: SpanScanMemo; posit
     (offset) => input.peek(offset) === 41 && input.peek(offset + 1) === 41 && input.peek(offset + 2) !== 41, () => false);
   if (closer === null || closer <= 2) return null;
   return { length: closer + 2, concealed: input.peek(2) === 40 && input.peek(closer - 1) === 41 };
+}
+
+/** Inline macros whose target may be empty: `footnote:[…]`, `pass:[…]`, `stem:[…]` and the rest. */
+const TARGETLESS_MACROS = new Set(['footnote', 'footnoteref', 'pass', 'stem', 'latexmath', 'asciimath', 'indexterm', 'indexterm2']);
+
+/** The math macros: their brackets hold a formula, read by the stem rules. */
+const STEM_MACROS = new Set(['stem', 'latexmath', 'asciimath']);
+
+/** What kind of inline macro opens at the cursor, which picks its token. */
+export type InlineMacroKind = 'footnote' | 'stem' | 'macro';
+
+/**
+ * An inline macro at the cursor, `name:target[text]`, as Asciidoctor matches one: its text runs to the
+ * first `]` no backslash escapes, which may sit on a later line of the same paragraph. The keyboard and
+ * button macros stay on their line, as Asciidoctor reads them, and are left to the grammar.
+ *
+ * @param input - The look-ahead view (cursor on the macro name's first letter).
+ * @param stop - A table's cell separator, when the cursor sits in a table cell.
+ * @param memo - The parse's scan memo and the cursor's absolute position.
+ * @returns The macro's length and kind, or `null` when none opens here.
+ */
+export function inlineMacroAt(input: PeekInput, stop: number | undefined,
+  memo?: { memo: SpanScanMemo; position: number }): { length: number; kind: InlineMacroKind } | null {
+  const first = input.peek(0) | 32; // lower-cased
+  if (first < 97 || first > 122 || input.peek(-1) === BACKSLASH) return null;
+  let name = '';
+  let offset = 0;
+  while (offset < 64 && (isAlphaNumberOrDash(input.peek(offset)) || input.peek(offset) === UNDERSCORE)) {
+    name += String.fromCodePoint(input.peek(offset));
+    offset++;
+  }
+  if (input.peek(offset) !== COLON || input.peek(offset + 1) === COLON) return null;
+  offset++;
+  const targetStart = offset;
+  if (input.peek(offset) !== LBRACK) {
+    // A target: no space, never opening with a colon, running up to the `[`.
+    if (input.peek(offset) === COLON) return null;
+    while (offset < 4000 && !isSpaceOrEdge(input.peek(offset)) && input.peek(offset) !== LBRACK) offset++;
+    if (input.peek(offset) !== LBRACK) return null;
+  }
+  const targetless = offset === targetStart;
+  const kind: InlineMacroKind = name === 'footnote' || name === 'footnoteref'
+    ? 'footnote'
+    : (STEM_MACROS.has(name) ? 'stem' : 'macro');
+  // A footnote's target is its id; a math macro's names its substitutions.
+  if (targetless ? !TARGETLESS_MACROS.has(name) : name === 'pass' || name === 'indexterm' || name === 'indexterm2') return null;
+  const open = offset + 1;
+  const closer = rememberedCloser(input, open, 'macro]', memo,
+    (at) => input.peek(at) === RBRACK && input.peek(at - 1) !== BACKSLASH,
+    (at) => stop !== undefined && input.peek(at) === stop && input.peek(at - 1) !== BACKSLASH);
+  if (closer === null || (kind === 'stem' && closer === open)) return null;
+  return { length: closer + 1, kind };
 }
 
 /**

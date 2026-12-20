@@ -36,7 +36,7 @@
   diagramDeclToken,
   conditionalToken, blockAttrToken, blockAnchorToken,
   checkDoneMarker, checkTodoMarker, unorderedMarker, orderedMarker, calloutListMarker,
-  inlineMacroToken, footnoteToken,
+  inlineMacroToken, footnoteToken, inlineStemToken,
   blockTitleToken,
   thematicBreakToken, pageBreakToken,
   hardBreakToken,
@@ -400,7 +400,7 @@ Replacement   { replacementMark }
 Entity        { entityMark }
 Callout       { calloutMark }
 UiMacro       { uiMacroMark }
-InlineStem    { stemMark }
+InlineStem    { inlineStemToken | stemMark }
 Link          { bareUrlToken }
 SmartQuote    { smartDoubleQuote | smartSingleQuote }
 // Trailing " +" before a line end. Emitted by the external tokenizer (it needs the

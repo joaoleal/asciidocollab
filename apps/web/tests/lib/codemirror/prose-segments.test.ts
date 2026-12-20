@@ -853,6 +853,13 @@ describe('extractProseSegments — markup inside a description-list term', () =>
   });
 });
 
+describe('extractProseSegments — macros across lines', () => {
+  test('a footnote or link whose brackets close on the next line leaves no markup', () => {
+    expect(segmentTexts('A sentence.footnote:[A footnote that\nspans two lines.] And more.\n')).toEqual(['A sentence. And more.']);
+    expect(segmentTexts('See link:https://x.org[a link\nlabel] now.\n')).toEqual(['See a link\nlabel now.']);
+  });
+});
+
 describe('extractProseSegments — index terms', () => {
   test('a flow index term is its text, and a concealed one leaves nothing', () => {
     expect(segmentTexts('Index ((Big Cats)) and (((cats,lions))) Lions.\n')).toEqual(['Index Big Cats and Lions.']);

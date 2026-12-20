@@ -1176,6 +1176,18 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(hasNode(tree, 'Highlight')).toBe(true);
   });
 
+  test.each([
+    ['A sentence.footnote:[A footnote that\nspans two lines.] And more.\n', 'Footnote', 11, 54],
+    ['See link:https://x.org[a link\nlabel] now.\n', 'InlineMacro', 4, 36],
+    ['x stem:[sqrt(4)\n= 2] y\n', 'InlineStem', 2, 20],
+    ['x footnote:[a \\] b] y\n', 'Footnote', 2, 19],
+    ['x link:a.html[A [b\\] c] y\n', 'InlineMacro', 2, 23],
+  ])('%j holds a %s whose brackets Asciidoctor closes there', (source, node, from, to) => {
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, node)).toEqual([{ from, to }]);
+    expect(hasNode(tree, '⚠')).toBe(false);
+  });
+
   test('an index term shows its text, a concealed one is hidden', () => {
     const source = 'Index ((Big Cats)) and (((cats,lions))) Lions.\n';
     const tree = parseDocument(source);
