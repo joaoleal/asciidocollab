@@ -56,6 +56,7 @@ export const
   authorLineToken = 170,
   revisionLineToken = 171,
   blankLineToken = 172,
+  endOfInputToken = 173,
   Document = 1,
   DocumentTitle = 2,
   AuthorLine = 3,

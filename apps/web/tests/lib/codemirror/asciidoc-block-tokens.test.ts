@@ -67,6 +67,7 @@ const TOKEN_NAMES = [
   'thematicBreakToken', 'pageBreakToken', 'hardBreakToken',
   'continuationLineToken', 'paragraphLineToken',
   'authorLineToken', 'revisionLineToken',
+  'boldMarkToken', 'italicMarkToken', 'monoMarkToken', 'endOfInputToken',
 ];
 
 const TERMS: Record<string, number> = Object.fromEntries(
@@ -93,7 +94,8 @@ interface MockResult {
  * The default models a parser at a BLOCK BOUNDARY — the position these line-recognition tests
  * describe — so every block token may start here, while `paragraphLineToken`/`continuationLineToken`
  * may NOT: those two shift only mid-paragraph / inside a list item, and admitting them would absorb
- * every line as continuation text before any block branch is reached. Pass an explicit `canShift` to
+ * every line as continuation text before any block branch is reached. `endOfInputToken` ends only a
+ * continuation line, so it is not shiftable at a boundary either. Pass an explicit `canShift` to
  * model a restricted position (mid-paragraph, inside a list item, or inside a delimited block body).
  *
  * `context` is the second gate, and the one that decides the byline: `Stack.context` carries the
@@ -110,7 +112,8 @@ function runLogic(
   const canShift =
     options.canShift ??
     ((term) =>
-      term !== TERMS['paragraphLineToken'] && term !== TERMS['continuationLineToken']);
+      term !== TERMS['paragraphLineToken'] && term !== TERMS['continuationLineToken'] &&
+      term !== TERMS['endOfInputToken']);
   const codes = [...documentContent].map((char) => char.codePointAt(0) ?? 0);
   let pos = startPos;
   let accepted: number | null = null;
@@ -137,6 +140,10 @@ function runLogic(
     acceptToken(term: number, endOffset = 0): void {
       accepted = term;
       acceptedAt = pos + endOffset;
+    },
+    acceptTokenTo(term: number, endPos: number): void {
+      accepted = term;
+      acceptedAt = endPos;
     },
   } as unknown as InputStream;
 
@@ -185,11 +192,45 @@ describe('createBlockTokenLogic block detection', () => {
     expect(runLogic('', { startPos: 0 }).token).toBeNull();
   });
 
-  test('mid-paragraph line (canShift paragraphLineToken) consumes line as paragraph', () => {
+  test('at EOF ending a continuation line: emits the zero-width end-of-input token', () => {
+    const result = runLogic('a', { startPos: 1, canShift: (term) => term === TERMS.endOfInputToken });
+    expect(result.token).toBe('endOfInputToken');
+    expect(result.acceptedAt).toBe(1);
+  });
+
+  test('mid-paragraph line (canShift paragraphLineToken) is marked as paragraph text', () => {
     const result = runLogic('= Heading\n', {
       canShift: (term) => term === TERMS.paragraphLineToken,
     });
     expect(result.token).toBe('paragraphLineToken');
+    // Zero-width: the line's text is parsed as inline content after the marker.
+    expect(result.acceptedAt).toBe(0);
+  });
+
+  test('a line opening with emphasis inside a paragraph is marked as paragraph text first', () => {
+    // Every inline token is shiftable too (the real stack could close the paragraph and open another).
+    const result = runLogic('_Title_ here\n', { canShift: (term) => term !== TERMS.continuationLineToken });
+    expect(result.token).toBe('paragraphLineToken');
+    expect(result.acceptedAt).toBe(0);
+  });
+
+  test('a line opening with emphasis inside a list item is marked as its continuation first', () => {
+    const result = runLogic('_Title_ here\n', { canShift: (term) => term !== TERMS.paragraphLineToken });
+    expect(result.token).toBe('continuationLineToken');
+    expect(result.acceptedAt).toBe(0);
+  });
+
+  test('a line opening with a footnote inside a list item is marked as its continuation first', () => {
+    const result = runLogic('footnote:[x] here\n', { canShift: (term) => term !== TERMS.paragraphLineToken });
+    expect(result.token).toBe('continuationLineToken');
+    expect(result.acceptedAt).toBe(0);
+  });
+
+  test('emphasis opening a line outside any paragraph is read as emphasis', () => {
+    const result = runLogic('_Title_ here\n', {
+      canShift: (term) => term !== TERMS.paragraphLineToken && term !== TERMS.continuationLineToken,
+    });
+    expect(result.token).toBe('italicMarkToken');
   });
 
   // A delimited-block delimiter ends an open paragraph even when a continuation is shiftable
@@ -692,11 +733,22 @@ describe('createBlockTokenLogic block detection', () => {
   });
 
   // ── Continuation line ───────────────────────────────────────────────────────────
-  test('continuation line consumed when canShift continuationLineToken', () => {
+  test('continuation line marked when canShift continuationLineToken', () => {
     const result = runLogic('continued text\n', {
       canShift: (term) => term === TERMS.continuationLineToken,
     });
     expect(result.token).toBe('continuationLineToken');
+    expect(result.acceptedAt).toBe(0);
+  });
+
+  test('a near-miss block line inside a list item is still its continuation', () => {
+    // `_word_` is no `____` fence and `.5` no block title: the branches bail out, and the line must
+    // still be marked as the item's text rather than left to open a paragraph.
+    for (const line of ['_word_ text\n', '.5 seconds\n', '=x\n', '[not an attribute line\n']) {
+      const result = runLogic(line, { canShift: (term) => term === TERMS.continuationLineToken });
+      expect(result.token).toBe('continuationLineToken');
+      expect(result.acceptedAt).toBe(0);
+    }
   });
 
   test('continuation branch skipped on blank line even when shiftable', () => {

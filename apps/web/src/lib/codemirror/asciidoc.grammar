@@ -38,7 +38,8 @@
   boldMarkToken, italicMarkToken, monoMarkToken,
   blockColsToken,
   authorLineToken, revisionLineToken,
-  blankLineToken
+  blankLineToken,
+  endOfInputToken
 }
 
 block {
@@ -93,7 +94,7 @@ CommentLine       { commentLineToken }
 // Legacy fallback: `admonitionLineToken` is never emitted (per-severity tokens handle all valid
 // label prefixes). This rule is unreachable at runtime but kept so the token declaration compiles.
 AdmonitionParagraph { admonitionLineToken AdmonitionContinuation* }
-AdmonitionContinuation { paragraphLineToken }
+AdmonitionContinuation { paragraphLineToken continuationText }
 AdmonitionNoteParagraph      { AdmonNotePfx      inlineContent? nl AdmonitionContinuation* }
 AdmonitionTipParagraph       { AdmonTipPfx       inlineContent? nl AdmonitionContinuation* }
 AdmonitionWarningParagraph   { AdmonWarningPfx   inlineContent? nl AdmonitionContinuation* }
@@ -132,8 +133,8 @@ PageBreak         { pageBreakToken }
 // the list (it would otherwise error-recover and drop the rest of the list to a paragraph).
 UnorderedListItem { UnorderedMark inlineContent? nl Continuation* }
 OrderedListItem   { OrderedMark   inlineContent? nl Continuation* }
-Continuation            { continuationLineToken }
-DescriptionContinuation { continuationLineToken }
+Continuation            { continuationLineToken continuationText }
+DescriptionContinuation { continuationLineToken continuationText }
 
 // ── Delimited blocks ──────────────────────────────────────────────────────────
 ListingBlock     { ListingFence     blockBody ListingFence }
@@ -224,7 +225,16 @@ blankLine   { nl | blankLineToken }
 // block constructs at a block boundary). The external tokenizer emits paragraphLineToken for
 // those lines, so the markers never start a new block mid-paragraph.
 Paragraph             { inlineContent nl ParagraphContinuation* }
-ParagraphContinuation { paragraphLineToken }
+ParagraphContinuation { paragraphLineToken continuationText }
+// The text of an absorbed line. `paragraphLineToken` / `continuationLineToken` are ZERO-WIDTH markers
+// the external tokenizer emits at the start of a line it has decided belongs to the open block; the
+// line itself is ordinary inline content, because Asciidoctor substitutes a paragraph's (or a list
+// item's) later lines exactly as it does its first. When the marker spanned the whole line, nothing
+// on it was parsed: an xref key, a stem expression or a code span on line two was plain text to the
+// highlighter and to the spell and grammar checkers. The last line of a file may lack its newline, so
+// the zero-width `endOfInputToken` stands in for it there (an optional `nl` would be ambiguous: a line
+// may begin with the same inline tokens a new paragraph does).
+continuationText { inlineContent (nl | endOfInputToken) }
 inlineContent { inline+ }
 
 // CONSTRAINED-FORMATTING NOTE: Bold / Italic / Monospace are now boundary-aware (US12/FR-044) —

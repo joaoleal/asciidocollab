@@ -115,9 +115,12 @@ function startsConditionalDirective(input: InputStream): boolean {
  * @param input - The token position (already advanced over the construct by the calling branch).
  * @param stack - The parser stack, consulted for whether `token` can be shifted here.
  * @param token - The block-start term id the branch matched.
+ * @returns Whether the token was accepted.
  */
-function acceptBlockToken(input: InputStream, stack: Stack, token: number): void {
-  if (stack.canShift(token)) input.acceptToken(token);
+function acceptBlockToken(input: InputStream, stack: Stack, token: number): boolean {
+  if (!stack.canShift(token)) return false;
+  input.acceptToken(token);
+  return true;
 }
 
 /**
@@ -146,10 +149,353 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     authorLineToken, revisionLineToken,
     boldMarkToken, italicMarkToken, monoMarkToken,
     blockColsToken,
-    blankLineToken,
+    blankLineToken, endOfInputToken,
   } = T;
 
+  /**
+   * Recognise a block construct that starts the line at the cursor (a heading, a delimiter, a list
+   * marker, an attribute entry…) and accept its token.
+   *
+   * Separate from the main read so the caller learns whether ANY construct was taken: a line that
+   * starts none is, inside a list item or description entry, that block's continuation. Several
+   * branches bail out on a near-miss (`_word_` is not a `____` fence, `.5 s` is not a title), and
+   * when they simply returned, the continuation check below them never ran, so the parser closed the
+   * list item and opened a paragraph that swallowed the rest of the list.
+   *
+   * @param input - The token position, at the start of a line.
+   * @param stack - The parser stack every accepted token is gated on.
+   * @returns Whether a block token was accepted.
+   */
+  function readBlockStart(input: InputStream, stack: Stack): boolean {
+    // Asciidoctor allows list markers to be indented. Skip leading whitespace only when a real
+    // list marker follows, so the accepted marker token still spans from the line start.
+    let leadingWs = 0;
+    while (input.peek(leadingWs) === SPACE || input.peek(leadingWs) === TAB) leadingWs++;
+    if (leadingWs > 0 && startsListMarker(input, leadingWs)) {
+      for (let index = 0; index < leadingWs; index++) input.advance();
+    }
+
+    const ch = input.next;
+    if (ch === -1) return false;
+
+    // ── '=' : docTitle, headings, exampleDelim ────────────────────────────────
+    if (ch === EQUALS) {
+      let count = 0;
+      while (input.peek(count) === EQUALS) count++;
+      const afterEquals = input.peek(count);
+
+      if (afterEquals === SPACE || afterEquals === TAB) {
+        const afterSpace = input.peek(count + 1);
+        // The marker is separated from the title by a space OR a tab (Asciidoctor `[ \t]+`). A section
+        // title must have actual title text: skip the run of spaces/tabs after the marker and require a
+        // non-whitespace char before the line ends. `== ` (empty) / `==   ` (whitespace only) is a
+        // paragraph, matching Asciidoctor and the outline's `HEADING_RE` (`^(={1,6})\s+\S`), so the
+        // editor highlight and the Outline panel can never disagree on what is a heading.
+        let titlePos = count + 1;
+        while (input.peek(titlePos) === SPACE || input.peek(titlePos) === TAB) titlePos++;
+        const titleChar = input.peek(titlePos);
+        const hasTitle = titleChar !== NEWLINE && titleChar !== -1;
+        if (hasTitle && count === 1 && afterSpace !== EQUALS) { consumeToEOL(input); return acceptBlockToken(input, stack, documentTitleToken); }
+        if (hasTitle && count === 2 && afterSpace !== EQUALS) { consumeToEOL(input); return acceptBlockToken(input, stack, heading1Token); }
+        if (hasTitle && count === 3 && afterSpace !== EQUALS) { consumeToEOL(input); return acceptBlockToken(input, stack, heading2Token); }
+        if (hasTitle && count === 4 && afterSpace !== EQUALS) { consumeToEOL(input); return acceptBlockToken(input, stack, heading3Token); }
+        if (hasTitle && count === 5 && afterSpace !== EQUALS) { consumeToEOL(input); return acceptBlockToken(input, stack, heading4Token); }
+        // Exactly 6 `=` is level 5 — the deepest heading. A run of 7+ `=` is NOT a heading (it falls
+        // through to a paragraph), matching Asciidoctor: `=======  Not a Section` is plain text.
+        if (hasTitle && count === 6) { consumeToEOL(input); return acceptBlockToken(input, stack, heading5Token); }
+      }
+      if (count >= 4 && (afterEquals === NEWLINE || afterEquals === -1)) {
+        consumeToEOL(input); return acceptBlockToken(input, stack, exampleDelim);
+      }
+      return false;
+    }
+
+    // ── '-' : listingDelim, openDelim, unorderedMarker "- " ───────────────────
+    if (ch === DASH) {
+      let count = 0;
+      while (input.peek(count) === DASH) count++;
+      const afterDash = input.peek(count);
+      if (count >= 4 && (afterDash === NEWLINE || afterDash === -1)) { consumeToEOL(input); return acceptBlockToken(input, stack, listingDelim); }
+      if (count === 2 && (afterDash === NEWLINE || afterDash === -1)) { consumeToEOL(input); return acceptBlockToken(input, stack, openDelim); }
+      if (count === 1 && afterDash === SPACE) {
+        // Dash checklist `- [ ] ` — checked before the plain dash bullet (Asciidoctor allows
+        // checkboxes on `-` as well as `*`); produces the existing ChecklistItem node.
+        if (input.peek(count + 1) === LBRACK) {
+          const boxChar = input.peek(count + 2);
+          // Checked box: `x`, `X`, or `*`; unchecked: a space. (Asciidoctor accepts all three.)
+          if ((boxChar === SPACE || boxChar === 120 || boxChar === 88 || boxChar === STAR) &&
+              input.peek(count + 3) === 93 && input.peek(count + 4) === SPACE) {
+            for (let index = 0; index < count + 5; index++) input.advance();
+            const isDone = boxChar === 120 || boxChar === 88 || boxChar === STAR;
+            return acceptBlockToken(input, stack, isDone ? checkDoneMarker : checkTodoMarker);
+          }
+        }
+        input.advance(); input.advance(); return acceptBlockToken(input, stack, unorderedMarker);
+      }
+      return false;
+    }
+
+    // ── '*' : sidebarDelim, checkDoneMarker/checkTodoMarker, unorderedMarker ──
+    if (ch === STAR) {
+      let count = 0;
+      while (input.peek(count) === STAR) count++;
+      const afterStar = input.peek(count);
+      if (count >= 4 && (afterStar === NEWLINE || afterStar === -1)) { consumeToEOL(input); return acceptBlockToken(input, stack, sidebarDelim); }
+      if (afterStar === SPACE && input.peek(count + 1) === LBRACK) {
+        const boxChar = input.peek(count + 2);
+        if ((boxChar === SPACE || boxChar === 120 || boxChar === 88 || boxChar === STAR) &&
+            input.peek(count + 3) === 93 && input.peek(count + 4) === SPACE) {
+          for (let index = 0; index < count + 5; index++) input.advance();
+          const isDone = boxChar === 120 || boxChar === 88 || boxChar === STAR;
+          return acceptBlockToken(input, stack, isDone ? checkDoneMarker : checkTodoMarker);
+        }
+      }
+      if (afterStar === SPACE) {
+        for (let index = 0; index <= count; index++) input.advance();
+        return acceptBlockToken(input, stack, unorderedMarker);
+      }
+      return false;
+    }
+
+    // ── '_' : quoteDelim ───────────────────────────────────────────────────────
+    if (ch === UNDERSCORE) {
+      let count = 0;
+      while (input.peek(count) === UNDERSCORE) count++;
+      const afterU = input.peek(count);
+      if (count >= 4 && (afterU === NEWLINE || afterU === -1)) { consumeToEOL(input); return acceptBlockToken(input, stack, quoteDelim); }
+      return false;
+    }
+
+    // ── '+' : passthroughDelim ────────────────────────────────────────────────
+    if (ch === PLUS) {
+      let count = 0;
+      while (input.peek(count) === PLUS) count++;
+      const afterPlus = input.peek(count);
+      if (count >= 4 && (afterPlus === NEWLINE || afterPlus === -1)) { consumeToEOL(input); return acceptBlockToken(input, stack, passthroughDelim); }
+      return false;
+    }
+
+    // ── "'" : thematicBreak (`'''`) ───────────────────────────────────────────
+    if (ch === APOSTROPHE) {
+      if (isBreakLine(input, APOSTROPHE, 3)) { consumeToEOL(input); return acceptBlockToken(input, stack, thematicBreakToken); }
+      return false;
+    }
+
+    // ── '<' : pageBreak (`<<<`) ────────────────────────────────────────────────
+    if (ch === LANGLE) {
+      if (isBreakLine(input, LANGLE, 3)) { consumeToEOL(input); return acceptBlockToken(input, stack, pageBreakToken); }
+      return false;
+    }
+
+    // ── '/' : commentBlockDelim, commentLineToken ─────────────────────────────
+    if (ch === SLASH) {
+      if (input.peek(1) !== SLASH) return false;
+      let count = 0;
+      while (input.peek(count) === SLASH) count++;
+      const afterSlash = input.peek(count);
+      if (count >= 4 && (afterSlash === NEWLINE || afterSlash === -1)) { consumeToEOL(input); return acceptBlockToken(input, stack, commentBlockDelim); }
+      consumeToEOL(input); return acceptBlockToken(input, stack, commentLineToken);
+    }
+
+    // ── ',' : csvTableDelim (`,===`) ──────────────────────────────────────────
+    if (ch === COMMA) {
+      if (input.peek(1) === EQUALS && input.peek(2) === EQUALS && input.peek(3) === EQUALS) {
+        consumeToEOL(input); return acceptBlockToken(input, stack, csvTableDelim);
+      }
+      return false;
+    }
+
+    // ── ':' : dsvTableDelim (`:===`), attrEntryToken ──────────────────────────
+    if (ch === COLON) {
+      if (input.peek(1) === EQUALS && input.peek(2) === EQUALS && input.peek(3) === EQUALS) {
+        consumeToEOL(input); return acceptBlockToken(input, stack, dsvTableDelim);
+      }
+      let offset = 1;
+      // UNSET entries count too, in both of Asciidoctor's spellings — `:!name:` (bang before the name)
+      // and `:name!:` (bang after). Only the set form was recognised, so an unset entry emitted no
+      // token, fell through to paragraph text, and reached the spell checker as prose; the shared
+      // `ATTR_ENTRY_LINE_RE` has always accepted all three, so this closes a drift between the
+      // tokenizer and the engine every other layer resolves attributes with.
+      if (input.peek(offset) === BANG) offset++;
+      const firstChar = input.peek(offset);
+      if (!isAlphaNumber(firstChar)) return false;
+      offset++;
+      while (offset < 200 && isAlphaNumberOrDash(input.peek(offset))) offset++;
+      if (input.peek(offset) === BANG) offset++;
+      if (input.peek(offset) === COLON) { consumeAttributeEntry(input); return acceptBlockToken(input, stack, attributeEntryToken); }
+      return false;
+    }
+
+    // ── '|' : tableDelim ──────────────────────────────────────────────────────
+    if (ch === PIPE) {
+      if (input.peek(1) === EQUALS && input.peek(2) === EQUALS && input.peek(3) === EQUALS) {
+        consumeToEOL(input); return acceptBlockToken(input, stack, tableDelim);
+      }
+      return false;
+    }
+
+    // ── '.' : blockTitleToken, orderedMarker ─────────────────────────────────
+    if (ch === DOT) {
+      let count = 0;
+      while (input.peek(count) === DOT) count++;
+      const afterDots = input.peek(count);
+      // Literal block delimiter: 4+ dots alone on a line (`....`). Checked before the ordered
+      // marker so `.... ` (4 dots + space) still tokenizes as an ordered depth-4 item.
+      if (count >= 4 && (afterDots === NEWLINE || afterDots === -1)) {
+        consumeToEOL(input); return acceptBlockToken(input, stack, literalDelim);
+      }
+      if (afterDots === SPACE) {
+        for (let index = 0; index <= count; index++) input.advance();
+        return acceptBlockToken(input, stack, orderedMarker);
+      }
+      // Block title: single '.' followed by non-whitespace, non-'.', non-'['
+      if (count === 1) {
+        const afterDot = input.peek(1);
+        if (afterDot !== SPACE && afterDot !== 9 /* TAB */ && afterDot !== DOT &&
+            afterDot !== LBRACK && afterDot !== NEWLINE && afterDot !== -1) {
+          consumeToEOL(input); return acceptBlockToken(input, stack, blockTitleToken);
+        }
+      }
+      return false;
+    }
+
+    // ── '[' : stemAttributeToken, admonitionAttributeToken, generic block-attr ─
+    if (ch === LBRACK) {
+      if (peekString(input, '[stem]')) { consumeToEOL(input); return acceptBlockToken(input, stack, stemAttributeToken); }
+      if (peekString(input, '[NOTE]'))      { consumeToEOL(input); return acceptBlockToken(input, stack, admonNoteAttrToken); }
+      if (peekString(input, '[TIP]'))       { consumeToEOL(input); return acceptBlockToken(input, stack, admonTipAttrToken); }
+      if (peekString(input, '[WARNING]'))   { consumeToEOL(input); return acceptBlockToken(input, stack, admonWarningAttrToken); }
+      if (peekString(input, '[IMPORTANT]')) { consumeToEOL(input); return acceptBlockToken(input, stack, admonImportantAttrToken); }
+      if (peekString(input, '[CAUTION]'))   { consumeToEOL(input); return acceptBlockToken(input, stack, admonCautionAttrToken); }
+      // Table column-format specifier line `[cols="1,>2"]` / `[cols=2*]` — emitted as a
+      // distinct token (before the generic block-attribute branch) so the cols spec highlights
+      // distinctly. Matched only when it is a well-formed block-attribute line beginning `[cols`.
+      if ((peekString(input, '[cols=') || peekString(input, '[cols ')) && isBlockAttributeLine(input)) {
+        consumeToEOL(input); return acceptBlockToken(input, stack, blockColsToken);
+      }
+      // Diagram block declaration `[mermaid]` / `[graphviz]` / `[vega]` / `[vegalite]` sitting
+      // immediately above a delimited-block delimiter — emitted as its own token (before the generic
+      // block-attribute branch) so a diagram declaration highlights distinctly from `[source,ruby]`.
+      if (diagramDeclNotation(input) !== null) { consumeToEOL(input); return acceptBlockToken(input, stack, diagramDeclToken); }
+      // Generic block-attribute line `[source,ruby]`, `[.lead]`, and similar.
+      if (isBlockAttributeLine(input)) { consumeToEOL(input); return acceptBlockToken(input, stack, blockAttributeToken); }
+      return false;
+    }
+
+    // ── Letters ───────────────────────────────────────────────────────────────
+    if ((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122)) {
+      // Conditional preprocessor directives — distinct from generic block macros.
+      for (const directive of CONDITIONAL_DIRECTIVES) {
+        if (peekString(input, directive)) { consumeToEOL(input); return acceptBlockToken(input, stack, conditionalToken); }
+      }
+
+      // A footnote or inline macro opening a line is INLINE content, not a block start. On a line the
+      // open list item or description entry can absorb, it is that item's text: declining here lets
+      // the zero-width continuation marker come first, and the macro is then read as its first inline.
+      // Accepted here, the parser could shift it only by closing the item and opening a paragraph.
+      const continuesItem = stack.canShift(continuationLineToken);
+
+      // footnoteToken (works at non-line-start too but checked here as well)
+      if (!continuesItem && peekString(input, 'footnote:[')) {
+        let offset = 'footnote:['.length;
+        while (input.peek(offset) !== 93 && input.peek(offset) !== NEWLINE && input.peek(offset) !== -1) offset++;
+        if (input.peek(offset) === 93) {
+          for (let index = 0; index < offset + 1; index++) input.advance();
+          return acceptBlockToken(input, stack, footnoteToken);
+        }
+      }
+
+      // Per-severity admonition paragraph tokens (NOTE: , TIP: , etc.). The trailing space is REQUIRED
+      // to recognise the label (so `NOTE:foo` is not an admonition) but is NOT consumed into the token:
+      // the prefix spans only `NOTE:` so the label chip hugs the label and the separating space reads as
+      // plain body — `inlineContent? nl` then parses ` <body>`. Lengths are the label without the space.
+      if (peekString(input, 'NOTE: '))      { advanceBy(input, 5);  return acceptBlockToken(input, stack, admonNoteLineToken); }
+      if (peekString(input, 'TIP: '))       { advanceBy(input, 4);  return acceptBlockToken(input, stack, admonTipLineToken); }
+      if (peekString(input, 'WARNING: '))   { advanceBy(input, 8);  return acceptBlockToken(input, stack, admonWarningLineToken); }
+      if (peekString(input, 'IMPORTANT: ')) { advanceBy(input, 10); return acceptBlockToken(input, stack, admonImportantLineToken); }
+      if (peekString(input, 'CAUTION: '))   { advanceBy(input, 8);  return acceptBlockToken(input, stack, admonCautionLineToken); }
+
+      // Author/revision line detection is not implemented in the tokenizer: the grammar
+      // includes AuthorLine/RevisionLine as grammar-level stubs (for tag mapping purposes),
+      // but they require document-header context that cannot be enforced via canShift alone.
+      // The tokens remain in the grammar and highlight-tags but are never emitted.
+
+      // Read identifier name
+      let nameLength = 0;
+      while (nameLength < 200 && isAlphaNumberOrDash(input.peek(nameLength))) nameLength++;
+
+      // inlineMacroToken (only at line-start for this path; non-start is handled elsewhere)
+      if (!continuesItem && nameLength > 0 && input.peek(nameLength) === COLON && input.peek(nameLength + 1) !== COLON) {
+        const afterColon = input.peek(nameLength + 1);
+        if (afterColon !== SPACE && afterColon !== COLON && afterColon !== LBRACK && afterColon !== NEWLINE && afterColon !== -1) {
+          let offset = nameLength + 1;
+          while (input.peek(offset) !== LBRACK && input.peek(offset) !== NEWLINE && input.peek(offset) !== -1) offset++;
+          if (input.peek(offset) === LBRACK) {
+            offset++;
+            while (input.peek(offset) !== 93 && input.peek(offset) !== NEWLINE && input.peek(offset) !== -1) offset++;
+            if (input.peek(offset) === 93) {
+              for (let index = 0; index < offset + 1; index++) input.advance();
+              return acceptBlockToken(input, stack, inlineMacroToken);
+            }
+          }
+        }
+      }
+
+      // blockMacroToken or descListToken
+      if (nameLength > 0 && input.peek(nameLength) === COLON && input.peek(nameLength + 1) === COLON) {
+        let offset = nameLength + 2;
+        let lastClosePosition = -1;
+        while (true) {
+          const code = input.peek(offset);
+          if (code === NEWLINE || code === -1) break;
+          if (code === 93) lastClosePosition = offset;
+          offset++;
+        }
+        if (lastClosePosition === offset - 1) {
+          consumeToEOL(input); return acceptBlockToken(input, stack, blockMacroToken);
+        }
+        consumeDescTerm(input, nameLength, COLON); return acceptBlockToken(input, stack, descListToken);
+      }
+
+      // `;;` description-list term separator (research D3).
+      if (nameLength > 0 && input.peek(nameLength) === SEMICOLON && input.peek(nameLength + 1) === SEMICOLON) {
+        consumeDescTerm(input, nameLength, SEMICOLON); return acceptBlockToken(input, stack, descListToken);
+      }
+    }
+
+    // ── Digit-starting: explicit-number ordered list, then description lists ────
+    if (ch >= 48 && ch <= 57) {
+      // Explicit-number ordered marker `\d+. ` (digits + dot + space) — emits the existing
+      // OrderedListItem node so `1.` is highlighted like implicit `.` (research D3).
+      let digits = 0;
+      while (digits < 200 && input.peek(digits) >= 48 && input.peek(digits) <= 57) digits++;
+      if (input.peek(digits) === DOT && input.peek(digits + 1) === SPACE) {
+        for (let index = 0; index <= digits + 1; index++) input.advance();
+        return acceptBlockToken(input, stack, orderedMarker);
+      }
+      let offset = 1;
+      while (offset < 200) {
+        const code = input.peek(offset);
+        if (code === COLON && input.peek(offset + 1) === COLON) {
+          consumeDescTerm(input, offset, COLON); return acceptBlockToken(input, stack, descListToken);
+        }
+        if (code === SEMICOLON && input.peek(offset + 1) === SEMICOLON) {
+          consumeDescTerm(input, offset, SEMICOLON); return acceptBlockToken(input, stack, descListToken);
+        }
+        if (code === NEWLINE || code === -1 || code === SPACE) break;
+        offset++;
+      }
+    }
+    return false;
+  }
+
   return (input, stack) => {
+    // The end of a continuation line that is the last line of the file, which has no newline to end it.
+    if (input.next === -1) {
+      if (stack.canShift(endOfInputToken)) input.acceptToken(endOfInputToken);
+      return;
+    }
+
     // Hard line break: a `+` preceded by whitespace and immediately followed by a line end.
     // Checked before the line-start gate so it is recognised mid-document; consumes only the
     // `+` (the newline stays a separate token). `peek(-1)` sees the already-consumed space.
@@ -178,7 +524,14 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // shift — it closed the block at its opening fence and read the CLOSING fence as a new block that
     // ran to EOF, swallowing the rest of the document out of the checker. Declining leaves the line to
     // `rawBodyLine`. Mid-line and in real prose the parser can shift these, so nothing else changes.
-    if (input.next === STAR || input.next === UNDERSCORE || input.next === BACKTICK) {
+    //
+    // At a line start inside an open paragraph, list item or description entry the line belongs to
+    // that block first: its zero-width continuation marker is emitted below, and only then is the
+    // emphasis read as the line's first inline. Taken here instead, the parser could shift the span
+    // only by closing the block and opening a new paragraph, which then absorbed every following line
+    // (a list item's `_Title_.` line swallowed the rest of the list).
+    if ((input.next === STAR || input.next === UNDERSCORE || input.next === BACKTICK) &&
+        !(isLineStart(input) && (stack.canShift(paragraphLineToken) || stack.canShift(continuationLineToken)))) {
       const token = input.next === STAR ? boldMarkToken : (input.next === UNDERSCORE ? italicMarkToken : monoMarkToken);
       if (stack.canShift(token)) {
         const span = scanInlineMark(input, input.next, input.peek(-1));
@@ -287,335 +640,26 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // conditional preprocessor directive (`endif::[]` closing a region under its content, and the
     // opening forms) is likewise resolved before block parsing, so it too must not be absorbed —
     // otherwise `endif::[]` right under a paragraph goes unhighlighted (see startsConditionalDirective).
+    // The token is a ZERO-WIDTH marker: the line's text is parsed as inline content after it, so the
+    // markup on a continuation line is recognised exactly as on the paragraph's first line.
     if (input.next !== NEWLINE && stack.canShift(paragraphLineToken) &&
         !startsDelimitedBlock(input) && !startsConditionalDirective(input)) {
-      consumeToEOL(input);
       input.acceptToken(paragraphLineToken);
       return;
     }
 
-    // Asciidoctor allows list markers to be indented. Skip leading whitespace only when a real
-    // list marker follows, so the accepted marker token still spans from the line start.
-    let leadingWs = 0;
-    while (input.peek(leadingWs) === SPACE || input.peek(leadingWs) === TAB) leadingWs++;
-    if (leadingWs > 0 && startsListMarker(input, leadingWs)) {
-      for (let index = 0; index < leadingWs; index++) input.advance();
-    }
-
-    const ch = input.next;
-    if (ch === -1) return;
-
-    // ── '=' : docTitle, headings, exampleDelim ────────────────────────────────
-    if (ch === EQUALS) {
-      let count = 0;
-      while (input.peek(count) === EQUALS) count++;
-      const afterEquals = input.peek(count);
-
-      if (afterEquals === SPACE || afterEquals === TAB) {
-        const afterSpace = input.peek(count + 1);
-        // The marker is separated from the title by a space OR a tab (Asciidoctor `[ \t]+`). A section
-        // title must have actual title text: skip the run of spaces/tabs after the marker and require a
-        // non-whitespace char before the line ends. `== ` (empty) / `==   ` (whitespace only) is a
-        // paragraph, matching Asciidoctor and the outline's `HEADING_RE` (`^(={1,6})\s+\S`), so the
-        // editor highlight and the Outline panel can never disagree on what is a heading.
-        let titlePos = count + 1;
-        while (input.peek(titlePos) === SPACE || input.peek(titlePos) === TAB) titlePos++;
-        const titleChar = input.peek(titlePos);
-        const hasTitle = titleChar !== NEWLINE && titleChar !== -1;
-        if (hasTitle && count === 1 && afterSpace !== EQUALS) { consumeToEOL(input); acceptBlockToken(input, stack, documentTitleToken); return; }
-        if (hasTitle && count === 2 && afterSpace !== EQUALS) { consumeToEOL(input); acceptBlockToken(input, stack, heading1Token); return; }
-        if (hasTitle && count === 3 && afterSpace !== EQUALS) { consumeToEOL(input); acceptBlockToken(input, stack, heading2Token); return; }
-        if (hasTitle && count === 4 && afterSpace !== EQUALS) { consumeToEOL(input); acceptBlockToken(input, stack, heading3Token); return; }
-        if (hasTitle && count === 5 && afterSpace !== EQUALS) { consumeToEOL(input); acceptBlockToken(input, stack, heading4Token); return; }
-        // Exactly 6 `=` is level 5 — the deepest heading. A run of 7+ `=` is NOT a heading (it falls
-        // through to a paragraph), matching Asciidoctor: `=======  Not a Section` is plain text.
-        if (hasTitle && count === 6) { consumeToEOL(input); acceptBlockToken(input, stack, heading5Token); return; }
-      }
-      if (count >= 4 && (afterEquals === NEWLINE || afterEquals === -1)) {
-        consumeToEOL(input); acceptBlockToken(input, stack, exampleDelim); return;
-      }
-      return;
-    }
-
-    // ── '-' : listingDelim, openDelim, unorderedMarker "- " ───────────────────
-    if (ch === DASH) {
-      let count = 0;
-      while (input.peek(count) === DASH) count++;
-      const afterDash = input.peek(count);
-      if (count >= 4 && (afterDash === NEWLINE || afterDash === -1)) { consumeToEOL(input); acceptBlockToken(input, stack, listingDelim); return; }
-      if (count === 2 && (afterDash === NEWLINE || afterDash === -1)) { consumeToEOL(input); acceptBlockToken(input, stack, openDelim); return; }
-      if (count === 1 && afterDash === SPACE) {
-        // Dash checklist `- [ ] ` — checked before the plain dash bullet (Asciidoctor allows
-        // checkboxes on `-` as well as `*`); produces the existing ChecklistItem node.
-        if (input.peek(count + 1) === LBRACK) {
-          const boxChar = input.peek(count + 2);
-          // Checked box: `x`, `X`, or `*`; unchecked: a space. (Asciidoctor accepts all three.)
-          if ((boxChar === SPACE || boxChar === 120 || boxChar === 88 || boxChar === STAR) &&
-              input.peek(count + 3) === 93 && input.peek(count + 4) === SPACE) {
-            for (let index = 0; index < count + 5; index++) input.advance();
-            const isDone = boxChar === 120 || boxChar === 88 || boxChar === STAR;
-            acceptBlockToken(input, stack, isDone ? checkDoneMarker : checkTodoMarker); return;
-          }
-        }
-        input.advance(); input.advance(); acceptBlockToken(input, stack, unorderedMarker); return;
-      }
-      return;
-    }
-
-    // ── '*' : sidebarDelim, checkDoneMarker/checkTodoMarker, unorderedMarker ──
-    if (ch === STAR) {
-      let count = 0;
-      while (input.peek(count) === STAR) count++;
-      const afterStar = input.peek(count);
-      if (count >= 4 && (afterStar === NEWLINE || afterStar === -1)) { consumeToEOL(input); acceptBlockToken(input, stack, sidebarDelim); return; }
-      if (afterStar === SPACE && input.peek(count + 1) === LBRACK) {
-        const boxChar = input.peek(count + 2);
-        if ((boxChar === SPACE || boxChar === 120 || boxChar === 88 || boxChar === STAR) &&
-            input.peek(count + 3) === 93 && input.peek(count + 4) === SPACE) {
-          for (let index = 0; index < count + 5; index++) input.advance();
-          const isDone = boxChar === 120 || boxChar === 88 || boxChar === STAR;
-          acceptBlockToken(input, stack, isDone ? checkDoneMarker : checkTodoMarker); return;
-        }
-      }
-      if (afterStar === SPACE) {
-        for (let index = 0; index <= count; index++) input.advance();
-        acceptBlockToken(input, stack, unorderedMarker); return;
-      }
-      return;
-    }
-
-    // ── '_' : quoteDelim ───────────────────────────────────────────────────────
-    if (ch === UNDERSCORE) {
-      let count = 0;
-      while (input.peek(count) === UNDERSCORE) count++;
-      const afterU = input.peek(count);
-      if (count >= 4 && (afterU === NEWLINE || afterU === -1)) { consumeToEOL(input); acceptBlockToken(input, stack, quoteDelim); return; }
-      return;
-    }
-
-    // ── '+' : passthroughDelim ────────────────────────────────────────────────
-    if (ch === PLUS) {
-      let count = 0;
-      while (input.peek(count) === PLUS) count++;
-      const afterPlus = input.peek(count);
-      if (count >= 4 && (afterPlus === NEWLINE || afterPlus === -1)) { consumeToEOL(input); acceptBlockToken(input, stack, passthroughDelim); return; }
-      return;
-    }
-
-    // ── "'" : thematicBreak (`'''`) ───────────────────────────────────────────
-    if (ch === APOSTROPHE) {
-      if (isBreakLine(input, APOSTROPHE, 3)) { consumeToEOL(input); acceptBlockToken(input, stack, thematicBreakToken); return; }
-      return;
-    }
-
-    // ── '<' : pageBreak (`<<<`) ────────────────────────────────────────────────
-    if (ch === LANGLE) {
-      if (isBreakLine(input, LANGLE, 3)) { consumeToEOL(input); acceptBlockToken(input, stack, pageBreakToken); return; }
-      return;
-    }
-
-    // ── '/' : commentBlockDelim, commentLineToken ─────────────────────────────
-    if (ch === SLASH) {
-      if (input.peek(1) !== SLASH) return;
-      let count = 0;
-      while (input.peek(count) === SLASH) count++;
-      const afterSlash = input.peek(count);
-      if (count >= 4 && (afterSlash === NEWLINE || afterSlash === -1)) { consumeToEOL(input); acceptBlockToken(input, stack, commentBlockDelim); return; }
-      consumeToEOL(input); acceptBlockToken(input, stack, commentLineToken); return;
-    }
-
-    // ── ',' : csvTableDelim (`,===`) ──────────────────────────────────────────
-    if (ch === COMMA) {
-      if (input.peek(1) === EQUALS && input.peek(2) === EQUALS && input.peek(3) === EQUALS) {
-        consumeToEOL(input); acceptBlockToken(input, stack, csvTableDelim); return;
-      }
-      return;
-    }
-
-    // ── ':' : dsvTableDelim (`:===`), attrEntryToken ──────────────────────────
-    if (ch === COLON) {
-      if (input.peek(1) === EQUALS && input.peek(2) === EQUALS && input.peek(3) === EQUALS) {
-        consumeToEOL(input); acceptBlockToken(input, stack, dsvTableDelim); return;
-      }
-      let offset = 1;
-      // UNSET entries count too, in both of Asciidoctor's spellings — `:!name:` (bang before the name)
-      // and `:name!:` (bang after). Only the set form was recognised, so an unset entry emitted no
-      // token, fell through to paragraph text, and reached the spell checker as prose; the shared
-      // `ATTR_ENTRY_LINE_RE` has always accepted all three, so this closes a drift between the
-      // tokenizer and the engine every other layer resolves attributes with.
-      if (input.peek(offset) === BANG) offset++;
-      const firstChar = input.peek(offset);
-      if (!isAlphaNumber(firstChar)) return;
-      offset++;
-      while (offset < 200 && isAlphaNumberOrDash(input.peek(offset))) offset++;
-      if (input.peek(offset) === BANG) offset++;
-      if (input.peek(offset) === COLON) { consumeAttributeEntry(input); acceptBlockToken(input, stack, attributeEntryToken); return; }
-      return;
-    }
-
-    // ── '|' : tableDelim ──────────────────────────────────────────────────────
-    if (ch === PIPE) {
-      if (input.peek(1) === EQUALS && input.peek(2) === EQUALS && input.peek(3) === EQUALS) {
-        consumeToEOL(input); acceptBlockToken(input, stack, tableDelim); return;
-      }
-      return;
-    }
-
-    // ── '.' : blockTitleToken, orderedMarker ─────────────────────────────────
-    if (ch === DOT) {
-      let count = 0;
-      while (input.peek(count) === DOT) count++;
-      const afterDots = input.peek(count);
-      // Literal block delimiter: 4+ dots alone on a line (`....`). Checked before the ordered
-      // marker so `.... ` (4 dots + space) still tokenizes as an ordered depth-4 item.
-      if (count >= 4 && (afterDots === NEWLINE || afterDots === -1)) {
-        consumeToEOL(input); acceptBlockToken(input, stack, literalDelim); return;
-      }
-      if (afterDots === SPACE) {
-        for (let index = 0; index <= count; index++) input.advance();
-        acceptBlockToken(input, stack, orderedMarker); return;
-      }
-      // Block title: single '.' followed by non-whitespace, non-'.', non-'['
-      if (count === 1) {
-        const afterDot = input.peek(1);
-        if (afterDot !== SPACE && afterDot !== 9 /* TAB */ && afterDot !== DOT &&
-            afterDot !== LBRACK && afterDot !== NEWLINE && afterDot !== -1) {
-          consumeToEOL(input); acceptBlockToken(input, stack, blockTitleToken); return;
-        }
-      }
-      return;
-    }
-
-    // ── '[' : stemAttributeToken, admonitionAttributeToken, generic block-attr ─
-    if (ch === LBRACK) {
-      if (peekString(input, '[stem]')) { consumeToEOL(input); acceptBlockToken(input, stack, stemAttributeToken); return; }
-      if (peekString(input, '[NOTE]'))      { consumeToEOL(input); acceptBlockToken(input, stack, admonNoteAttrToken); return; }
-      if (peekString(input, '[TIP]'))       { consumeToEOL(input); acceptBlockToken(input, stack, admonTipAttrToken); return; }
-      if (peekString(input, '[WARNING]'))   { consumeToEOL(input); acceptBlockToken(input, stack, admonWarningAttrToken); return; }
-      if (peekString(input, '[IMPORTANT]')) { consumeToEOL(input); acceptBlockToken(input, stack, admonImportantAttrToken); return; }
-      if (peekString(input, '[CAUTION]'))   { consumeToEOL(input); acceptBlockToken(input, stack, admonCautionAttrToken); return; }
-      // Table column-format specifier line `[cols="1,>2"]` / `[cols=2*]` — emitted as a
-      // distinct token (before the generic block-attribute branch) so the cols spec highlights
-      // distinctly. Matched only when it is a well-formed block-attribute line beginning `[cols`.
-      if ((peekString(input, '[cols=') || peekString(input, '[cols ')) && isBlockAttributeLine(input)) {
-        consumeToEOL(input); acceptBlockToken(input, stack, blockColsToken); return;
-      }
-      // Diagram block declaration `[mermaid]` / `[graphviz]` / `[vega]` / `[vegalite]` sitting
-      // immediately above a delimited-block delimiter — emitted as its own token (before the generic
-      // block-attribute branch) so a diagram declaration highlights distinctly from `[source,ruby]`.
-      if (diagramDeclNotation(input) !== null) { consumeToEOL(input); acceptBlockToken(input, stack, diagramDeclToken); return; }
-      // Generic block-attribute line `[source,ruby]`, `[.lead]`, and similar.
-      if (isBlockAttributeLine(input)) { consumeToEOL(input); acceptBlockToken(input, stack, blockAttributeToken); return; }
-      return;
-    }
-
-    // ── Letters ───────────────────────────────────────────────────────────────
-    if ((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122)) {
-      // Conditional preprocessor directives — distinct from generic block macros.
-      for (const directive of CONDITIONAL_DIRECTIVES) {
-        if (peekString(input, directive)) { consumeToEOL(input); acceptBlockToken(input, stack, conditionalToken); return; }
-      }
-
-      // footnoteToken (works at non-line-start too but checked here as well)
-      if (peekString(input, 'footnote:[')) {
-        let offset = 'footnote:['.length;
-        while (input.peek(offset) !== 93 && input.peek(offset) !== NEWLINE && input.peek(offset) !== -1) offset++;
-        if (input.peek(offset) === 93) {
-          for (let index = 0; index < offset + 1; index++) input.advance();
-          acceptBlockToken(input, stack, footnoteToken); return;
-        }
-      }
-
-      // Per-severity admonition paragraph tokens (NOTE: , TIP: , etc.). The trailing space is REQUIRED
-      // to recognise the label (so `NOTE:foo` is not an admonition) but is NOT consumed into the token:
-      // the prefix spans only `NOTE:` so the label chip hugs the label and the separating space reads as
-      // plain body — `inlineContent? nl` then parses ` <body>`. Lengths are the label without the space.
-      if (peekString(input, 'NOTE: '))      { advanceBy(input, 5);  acceptBlockToken(input, stack, admonNoteLineToken);      return; }
-      if (peekString(input, 'TIP: '))       { advanceBy(input, 4);  acceptBlockToken(input, stack, admonTipLineToken);       return; }
-      if (peekString(input, 'WARNING: '))   { advanceBy(input, 8);  acceptBlockToken(input, stack, admonWarningLineToken);   return; }
-      if (peekString(input, 'IMPORTANT: ')) { advanceBy(input, 10); acceptBlockToken(input, stack, admonImportantLineToken); return; }
-      if (peekString(input, 'CAUTION: '))   { advanceBy(input, 8);  acceptBlockToken(input, stack, admonCautionLineToken);   return; }
-
-      // Author/revision line detection is not implemented in the tokenizer: the grammar
-      // includes AuthorLine/RevisionLine as grammar-level stubs (for tag mapping purposes),
-      // but they require document-header context that cannot be enforced via canShift alone.
-      // The tokens remain in the grammar and highlight-tags but are never emitted.
-
-      // Read identifier name
-      let nameLength = 0;
-      while (nameLength < 200 && isAlphaNumberOrDash(input.peek(nameLength))) nameLength++;
-
-      // inlineMacroToken (only at line-start for this path; non-start is handled elsewhere)
-      if (nameLength > 0 && input.peek(nameLength) === COLON && input.peek(nameLength + 1) !== COLON) {
-        const afterColon = input.peek(nameLength + 1);
-        if (afterColon !== SPACE && afterColon !== COLON && afterColon !== LBRACK && afterColon !== NEWLINE && afterColon !== -1) {
-          let offset = nameLength + 1;
-          while (input.peek(offset) !== LBRACK && input.peek(offset) !== NEWLINE && input.peek(offset) !== -1) offset++;
-          if (input.peek(offset) === LBRACK) {
-            offset++;
-            while (input.peek(offset) !== 93 && input.peek(offset) !== NEWLINE && input.peek(offset) !== -1) offset++;
-            if (input.peek(offset) === 93) {
-              for (let index = 0; index < offset + 1; index++) input.advance();
-              acceptBlockToken(input, stack, inlineMacroToken); return;
-            }
-          }
-        }
-      }
-
-      // blockMacroToken or descListToken
-      if (nameLength > 0 && input.peek(nameLength) === COLON && input.peek(nameLength + 1) === COLON) {
-        let offset = nameLength + 2;
-        let lastClosePosition = -1;
-        while (true) {
-          const code = input.peek(offset);
-          if (code === NEWLINE || code === -1) break;
-          if (code === 93) lastClosePosition = offset;
-          offset++;
-        }
-        if (lastClosePosition === offset - 1) {
-          consumeToEOL(input); acceptBlockToken(input, stack, blockMacroToken); return;
-        }
-        consumeDescTerm(input, nameLength, COLON); acceptBlockToken(input, stack, descListToken); return;
-      }
-
-      // `;;` description-list term separator (research D3).
-      if (nameLength > 0 && input.peek(nameLength) === SEMICOLON && input.peek(nameLength + 1) === SEMICOLON) {
-        consumeDescTerm(input, nameLength, SEMICOLON); acceptBlockToken(input, stack, descListToken); return;
-      }
-    }
-
-    // ── Digit-starting: explicit-number ordered list, then description lists ────
-    if (ch >= 48 && ch <= 57) {
-      // Explicit-number ordered marker `\d+. ` (digits + dot + space) — emits the existing
-      // OrderedListItem node so `1.` is highlighted like implicit `.` (research D3).
-      let digits = 0;
-      while (digits < 200 && input.peek(digits) >= 48 && input.peek(digits) <= 57) digits++;
-      if (input.peek(digits) === DOT && input.peek(digits + 1) === SPACE) {
-        for (let index = 0; index <= digits + 1; index++) input.advance();
-        acceptBlockToken(input, stack, orderedMarker); return;
-      }
-      let offset = 1;
-      while (offset < 200) {
-        const code = input.peek(offset);
-        if (code === COLON && input.peek(offset + 1) === COLON) {
-          consumeDescTerm(input, offset, COLON); acceptBlockToken(input, stack, descListToken); return;
-        }
-        if (code === SEMICOLON && input.peek(offset + 1) === SEMICOLON) {
-          consumeDescTerm(input, offset, SEMICOLON); acceptBlockToken(input, stack, descListToken); return;
-        }
-        if (code === NEWLINE || code === -1 || code === SPACE) break;
-        offset++;
-      }
-    }
+    const lineStart = input.pos;
+    const firstChar = input.next;
 
     // ── List / description continuation ─────────────────────────────────────────
     // The line began no block construct above. If it is non-blank and the parser is currently
-    // inside a list item or description entry (i.e. it can shift a continuation line), consume
-    // the whole line as the principal-text continuation. `Stack.canShift` keeps ordinary
-    // paragraphs — where no continuation is expected — untouched.
-    if (input.next !== NEWLINE && input.next !== -1 && stack.canShift(continuationLineToken)) {
-      consumeToEOL(input);
-      input.acceptToken(continuationLineToken);
+    // inside a list item or description entry (i.e. it can shift a continuation line), mark the line
+    // as the principal-text continuation. `Stack.canShift` keeps ordinary paragraphs — where no
+    // continuation is expected — untouched. The marker is ZERO-WIDTH, ending where the line starts
+    // even if a declined branch above advanced: the line's text is parsed as inline content after it.
+    if (readBlockStart(input, stack)) return;
+    if (firstChar !== NEWLINE && firstChar !== -1 && stack.canShift(continuationLineToken)) {
+      input.acceptTokenTo(continuationLineToken, lineStart);
     }
   };
 }

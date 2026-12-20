@@ -357,6 +357,97 @@ describe('AsciiDoc Lezer Grammar', () => {
     });
   });
 
+  // A paragraph, list item, description entry or admonition paragraph absorbs its glued following
+  // lines, and Asciidoctor applies the SAME inline substitutions to them as to the first line. The
+  // continuation line must therefore carry inline nodes: without them an xref key, a stem expression,
+  // a code span or a macro target on line two reached the spell and grammar checkers as prose.
+  describe('inline markup on a continuation line', () => {
+    const containers: Array<[string, string, string]> = [
+      ['a paragraph', 'First line.\n', 'ParagraphContinuation'],
+      ['an unordered list item', '* First item\n', 'Continuation'],
+      ['an ordered list item', '. First item\n', 'Continuation'],
+      ['a description entry', 'Term:: definition\n', 'DescriptionContinuation'],
+      ['an admonition paragraph', 'NOTE: First line.\n', 'AdmonitionContinuation'],
+    ];
+    const constructs: Array<[string, string]> = [
+      ['CrossReference', '<<haldane2019>>'],
+      ['InlineStem', 'stem:[W \\cdot T]'],
+      ['Monospace', '`journal.retention_days`'],
+      ['Bold', '*strong*'],
+      ['Italic', '_emphasis_'],
+      ['Footnote', 'footnote:[A note.]'],
+      ['InlineMacro', 'link:https://example.com[the site]'],
+      ['Link', 'https://example.com/path'],
+      ['Passthrough', '+{date}+'],
+      ['AttributeReference', '{product}'],
+      ['InlineAnchor', '[[anchor-id]]'],
+      ['BiblioAnchor', '[[[okafor2021,1]]]'],
+      ['UiMacro', 'kbd:[Ctrl+C]'],
+      ['Entity', '&amp;'],
+      ['RoleSpan', '[.term]#word#'],
+    ];
+    for (const [containerName, firstLine, continuationNode] of containers) {
+      for (const [construct, markup] of constructs) {
+        test(`${construct} mid-line on a continuation of ${containerName}`, () => {
+          const second = `See ${markup} here.\n`;
+          const source = firstLine + second;
+          const tree = parseDocument(source);
+          const lineStart = firstLine.length;
+          expect(collectNodes(tree, continuationNode)).toEqual([{ from: lineStart, to: source.length }]);
+          expect(nodeAt(tree, construct, lineStart + 'See '.length)).toBe(true);
+          expect(hasNode(tree, '⚠')).toBe(false);
+        });
+        test(`${construct} at the start of a continuation of ${containerName}`, () => {
+          const second = `${markup} here.\n`;
+          const source = firstLine + second;
+          const tree = parseDocument(source);
+          expect(collectNodes(tree, continuationNode)).toEqual([{ from: firstLine.length, to: source.length }]);
+          expect(nodeAt(tree, construct, firstLine.length)).toBe(true);
+          expect(hasNode(tree, '⚠')).toBe(false);
+        });
+      }
+    }
+
+    test('a hard line break on a continuation line is a HardBreak', () => {
+      const tree = parseDocument('First line.\nSecond line +\nThird line.\n');
+      expect(collectNodes(tree, 'ParagraphContinuation')).toHaveLength(2);
+      expect(hasNode(tree, 'HardBreak')).toBe(true);
+    });
+
+    test('a continuation line still absorbs a heading or list marker as text', () => {
+      const tree = parseDocument('First line.\n== Not a heading\n* not an item\n');
+      expect(hasNode(tree, 'Heading1')).toBe(false);
+      expect(hasNode(tree, 'UnorderedListItem')).toBe(false);
+      expect(collectNodes(tree, 'ParagraphContinuation')).toHaveLength(2);
+    });
+
+    test('the last line of a document without a trailing newline is still a continuation', () => {
+      const tree = parseDocument('First line.\nSee <<x1>> here.');
+      expect(collectNodes(tree, 'ParagraphContinuation')).toHaveLength(1);
+      expect(hasNode(tree, 'CrossReference')).toBe(true);
+    });
+
+    // A list item's continuation that OPENS with emphasis was taken by the inline-emphasis branch,
+    // which runs before the line-start checks: the parser could shift the italic only by closing the
+    // list item and opening a new paragraph, and that paragraph then absorbed every following item
+    // (in a bibliography, each later `[[[ref]]]` anchor became paragraph text).
+    test('an emphasised continuation line does not end the list item and swallow the next items', () => {
+      const source = '* [[[a,1]]] Author.\n_Title_.\nPublisher, 2021.\n* [[[b,2]]] Other.\n';
+      const tree = parseDocument(source);
+      expect(collectNodes(tree, 'UnorderedListItem')).toHaveLength(2);
+      expect(collectNodes(tree, 'BiblioAnchor')).toHaveLength(2);
+      expect(hasNode(tree, 'Paragraph')).toBe(false);
+      expect(hasNode(tree, 'Italic')).toBe(true);
+    });
+
+    test('an emphasised continuation line stays in its paragraph', () => {
+      const tree = parseDocument('First line.\n*Bold* start.\n');
+      expect(collectNodes(tree, 'Paragraph')).toHaveLength(1);
+      expect(collectNodes(tree, 'ParagraphContinuation')).toHaveLength(1);
+      expect(hasNode(tree, 'Bold')).toBe(true);
+    });
+  });
+
   // Heading markers are 1–6 `=` (levels 0–5). A run of 7+ `=` then space+text is NOT a heading — it
   // is plain text. Reported regression: `=================== Not a Section` was tokenized as Heading5.
   describe('a run of 7+ equals is not a heading', () => {

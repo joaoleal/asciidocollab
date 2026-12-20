@@ -385,6 +385,40 @@ describe('extractProseSegments', () => {
     });
   });
 
+  describe('inline markup on a paragraph or list item continuation line', () => {
+    test.each([
+      ['a cross-reference', 'First line.\nSee <<haldane2019>> here.\n', 'haldane2019'],
+      ['an inline stem expression', 'First line.\nSecond stem:[W \\cdot T] here.\n', 'cdot'],
+      ['a footnote', 'First line.\nSecond footnote:[Zzqx note.] here.\n', 'Zzqx'],
+      ['an inline macro', 'First line.\nSee link:https://zzqx.test[] here.\n', 'zzqx'],
+      ['a bare URL', 'First line.\nSee https://zzqx.test/a here.\n', 'zzqx'],
+      ['a passthrough', 'First line.\nSee +{zzqx}+ here.\n', 'zzqx'],
+      ['an attribute reference', 'First line.\nSee {zzqx} here.\n', 'zzqx'],
+      ['an inline anchor', 'First line.\nSee [[zzqx-id]]here.\n', 'zzqx'],
+      ['a list item continuation xref', '* First item\nsee <<zzqx2019>> here.\n', 'zzqx2019'],
+      ['a description continuation stem', 'Term:: first\nsee stem:[\\zzqx] here.\n', 'zzqx'],
+    ])('%s on line two never reaches the checker', (_label, snippet, hidden) => {
+      const joined = segmentTexts(snippet).join(' | ');
+      expect(joined).not.toContain(hidden);
+      expect(joined).toContain('here.');
+    });
+
+    test('a bibliography item with an emphasised second line keeps the next anchor out of the prose', () => {
+      const text = [
+        '* [[[okafor2021,1]]] Chidinma Okafor.',
+        '_Backpressure in Pipelines_.',
+        'Technical report, 2021.',
+        '* [[[haldane2019,2]]] Rosalind Haldane.',
+        '',
+      ].join('\n');
+      const joined = segmentTexts(text).join(' | ');
+      expect(joined).not.toContain('haldane2019');
+      expect(joined).not.toContain('[[[');
+      expect(joined).not.toContain('*');
+      expect(joined).toContain('Rosalind Haldane.');
+    });
+  });
+
   describe('no manufactured spacing (skipped markup must not invent lints)', () => {
     test('an inline skip does not leave a run of spaces behind', () => {
       // `In section <<install-guide>>.` used to extract as `In section  .` — the author's space plus
