@@ -137,7 +137,13 @@ export function asciidocSpellcheckSource(
     // delimiters, so the underline includes them).
     const ignore = getIgnore();
     for (const segment of extractProseSegments(tree, text)) {
-      for (const token of selectMisspelled(tokenizeWords(segment.text), checker.correct, ignore)) {
+      // A placeholder noun stands for a construct, not a word the author wrote, and need not be in the
+      // dictionary of the language being checked.
+      const placeholders = segment.placeholders ?? [];
+      const words = tokenizeWords(segment.text).filter(
+        (token) => !placeholders.some((placeholder) => token.from < placeholder.end && placeholder.start < token.to),
+      );
+      for (const token of selectMisspelled(words, checker.correct, ignore)) {
         const { from, to } = spanToDocumentRange(segment, token.from, token.to);
         diagnostics.push({
           from,
