@@ -10,7 +10,7 @@ import type { DocumentOrderEvent, ProjectSymbol, Reference } from '../types';
 import { XREF_RE, INCLUDE_RE, IMAGE_RE, ATTR_REF_RE, ANCHOR_RE, anchorId, ATTR_DEF_RE, INLINE_SET_RE, HEADING_RE, SECTION_ID_ATTR_RE } from './grammar';
 import { verbatimRanges, literalInlineRanges, isInRanges, rangeOf } from './text-ranges';
 import { realHeadingOffsets, headingToId, DEFAULT_ID_PREFIX, DEFAULT_ID_SEPARATOR } from './headings';
-import { documentOrderEvents, applyAttributeEvent, attributeEntryValueRanges } from './document-order';
+import { documentOrderEvents, applyAttributeEvent, attributeEntryValueRanges, attributeEntryLineRanges } from './document-order';
 
 /** Extract all references (xref/include/image/attributeRef) from a file's content. */
 export function extractReferences(fileId: string, content: string): Reference[] {
@@ -19,7 +19,7 @@ export function extractReferences(fileId: string, content: string): Reference[] 
   const skip = (match: RegExpMatchArray) => isInRanges(match.index ?? 0, verbatim);
   // Inline formulas and passthroughs substitute nothing, so an xref, image or `{name}` inside one is
   // literal text. The include directive is a whole line and so never sits inside one.
-  const literal = literalInlineRanges(content);
+  const literal = literalInlineRanges(content, [...verbatim, ...attributeEntryLineRanges(content)]);
   const skipInline = (match: RegExpMatchArray) => skip(match) || isInRanges(match.index ?? 0, literal);
 
   for (const match of content.matchAll(XREF_RE)) {
@@ -108,7 +108,7 @@ export function extractSymbols(fileId: string, content: string, seed?: ReadonlyM
       symbols.push({ kind: 'section', name: headingToId(match[2], { idprefix, idseparator }), fileId, range: rangeOf(match) });
     }
   }
-  const literal = literalInlineRanges(content);
+  const literal = literalInlineRanges(content, [...verbatim, ...attributeEntryLineRanges(content)]);
   for (const match of content.matchAll(ANCHOR_RE)) {
     if (skip(match) || isInRanges(match.index ?? 0, literal)) continue;
     const name = anchorId(match);

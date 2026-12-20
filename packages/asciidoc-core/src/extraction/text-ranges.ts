@@ -86,7 +86,8 @@ function isSpaceOrEdge(char: string | undefined): boolean {
  *
  * Mirrors Asciidoctor's matching: a macro ends at its first unescaped `]` (so a formula may contain
  * `[`), a plus passthrough at the first closer of its kind (so it may contain `+`), each may wrap onto
- * the next line, and none reaches across a blank line. An escaped opener (`\+…`) is plain text.
+ * the next line, and none reaches across a blank line or into an excluded span. An escaped opener
+ * (`\+…`) is plain text.
  *
  * A hand-written left-to-right scan rather than one regex: the bodies may contain their own opening
  * characters, which a regex can only allow with backtracking that is polynomial on a line of unclosed
@@ -94,16 +95,20 @@ function isSpaceOrEdge(char: string | undefined): boolean {
  * later opener of its kind exists, so the scan stays linear.
  *
  * @param content - The document text.
+ * @param excluded - Spans that are not inline text: verbatim blocks, whose `+` is code, and attribute
+ *   entries, each a value of its own. Nothing opens or closes inside them.
  * @returns The literal spans, ascending and non-overlapping.
  */
-export function literalInlineRanges(content: string): TextSpan[] {
+export function literalInlineRanges(content: string, excluded: readonly TextSpan[]): TextSpan[] {
   const ranges: TextSpan[] = [];
+  const blanks = [...content.matchAll(BLANK_LINE_RE)].map((blank) => ({ from: blank.index, to: blank.index + blank[0].length }));
+  const barriers = [...excluded, ...blanks].toSorted((left, right) => left.from - right.from);
   let blockStart = 0;
-  for (const blank of content.matchAll(BLANK_LINE_RE)) {
-    scanBlock(content, blockStart, blank.index, ranges);
-    blockStart = blank.index + blank[0].length;
+  for (const barrier of barriers) {
+    if (barrier.from > blockStart) scanBlock(content, blockStart, barrier.from, ranges);
+    blockStart = Math.max(blockStart, barrier.to);
   }
-  scanBlock(content, blockStart, content.length, ranges);
+  if (blockStart < content.length) scanBlock(content, blockStart, content.length, ranges);
   return ranges;
 }
 

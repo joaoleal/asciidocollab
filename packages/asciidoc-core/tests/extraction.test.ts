@@ -1251,6 +1251,21 @@ describe('extractReferences over verbatim and empty targets', () => {
     expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef')).toEqual([]);
   });
 
+  test('a plus inside a listing does not pair with a plus after it', () => {
+    const references = extractReferences('f1', '----\ni++;\n----\nSee <<setup>> in C++.\n');
+    expect(references.filter((r) => r.kind === 'xref').map((r) => r.target)).toEqual(['setup']);
+  });
+
+  test('a plus in one attribute entry does not pair with a plus in the next', () => {
+    const references = extractReferences('f1', ':cpp: C++\n:tool: {cpp} kit\n:std: C++20\n');
+    expect(references.filter((r) => r.kind === 'attributeRef').map((r) => r.target)).toEqual(['cpp']);
+  });
+
+  test('a plus in an attribute entry does not hide an anchor after it', () => {
+    const symbols = extractSymbols('f1', ':cpp: C++\n[[setup]]Setup in C++ terms.\n');
+    expect(symbols.filter((s) => s.kind === 'anchor').map((s) => s.name)).toEqual(['setup']);
+  });
+
   test('a reference beside a passthrough or formula is still a reference', () => {
     const content = 'The {product} mean stem:[\\bar{t}] and `+{date}+` for {daemon}.\n';
     const targets = extractReferences('f1', content).filter((r) => r.kind === 'attributeRef').map((r) => r.target);
