@@ -20,3 +20,17 @@ export type { PasswordResetNotifier } from './password-reset-notifier';
 export type { EmailChangeNotifier } from './email-change-notifier';
 export type { RegistrationInvitationNotifier } from './registration-invitation-notifier';
 export type { EmailVerificationNotifier } from './email-verification-notifier';
+export {
+  InstanceAgentSettings,
+  SETTING_AGENTS_MODE,
+  SETTING_AGENTS_CLIENT_SELF_REGISTRATION,
+  SETTING_AGENTS_DEFAULTS,
+  type AgentInstanceDefaults,
+} from './instance-agent-settings';
+export {
+  AgentAuthorizer,
+  type AgentAuthorization,
+  type AgentAuthorizationOptions,
+  type AgentAuthorizerDependencies,
+  type AgentPrincipal,
+} from './agent-authorizer';
