@@ -443,6 +443,22 @@ describe('extractProseSegments', () => {
       });
     });
 
+    test('letters glued to the construct become part of the placeholder', () => {
+      const text = 'Run {tool}ctl now, then pre``fix`` and v{major}.\n';
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.text).toBe('Run Code now, then Code and Code.');
+      const first = segment.text.indexOf('Code');
+      expect(spanToDocumentRange(segment, first, first + 4)).toEqual({
+        from: text.indexOf('{tool}'),
+        to: text.indexOf('{tool}ctl') + '{tool}ctl'.length,
+      });
+      const second = segment.text.indexOf('Code', first + 4);
+      expect(spanToDocumentRange(segment, second, second + 4)).toEqual({
+        from: text.indexOf('pre``'),
+        to: text.indexOf('``fix``') + '``fix``'.length,
+      });
+    });
+
     test('an invisible index term leaves no placeholder', () => {
       expect(segmentTexts('The journal indexterm:[journal] keeps events.\n')).toEqual(['The journal keeps events.']);
     });
@@ -459,6 +475,15 @@ describe('extractProseSegments', () => {
       const at = segment.text.indexOf('Code');
       const { from, to } = spanToDocumentRange(segment, at, at + 4);
       expect(text.slice(from, to)).toContain(String.raw`\frac{Q}{C}`);
+    });
+
+    test.each([
+      ['a heading', '== Results\n\n[stem]\n++++\nE = mc^2\n++++\n\nwhere E is energy.\n', ['Results', 'where E is energy.']],
+      ['a finished sentence', 'It holds.\n\n[stem]\n++++\nE = mc^2\n++++\n\nwhere E is energy.\n', ['It holds.', 'where E is energy.']],
+      ['a list item', '* the rate\n\n[stem]\n++++\nE = mc^2\n++++\n\nwhere E is energy.\n', ['the rate', 'where E is energy.']],
+      ['a block title', '.Energy\n[stem]\n++++\nE = mc^2\n++++\n\nwhere E is energy.\n', ['Energy', 'where E is energy.']],
+    ])('stands apart after %s', (_label, text, expected) => {
+      expect(segmentTexts(text)).toEqual(expected);
     });
 
     test('stands apart when the text after it starts a new sentence', () => {
@@ -487,6 +512,10 @@ describe('extractProseSegments', () => {
   });
 
   describe('units of prose that are not paragraphs', () => {
+    test('a heading is its own segment, without its marker', () => {
+      expect(segmentTexts('== Results\nThe rate rose.\n')).toEqual(['Results', 'The rate rose.']);
+    });
+
     test('each list item is its own segment, so a list of fragments is not one long sentence', () => {
       const text = 'The gateway:\n\n. checks the token;\n. parses the body\nas JSON;\n. answers the producer.\n';
       expect(segmentTexts(text)).toEqual([

@@ -64,6 +64,9 @@ const ROLE_SPAN_NODE = 'RoleSpan';
 /** The table block whose `|` cell separators are markup even where the grammar leaves them untokenized. */
 const TABLE_BLOCK_NODE = 'TableBlock';
 
+/** Section headings: the text is prose, the leading `=` marker is markup. */
+const HEADING_NODES = new Set(['Heading1', 'Heading2', 'Heading3', 'Heading4', 'Heading5']);
+
 /** A `.Title` line: its text is prose, its leading `.` is markup. */
 const BLOCK_TITLE_NODE = 'BlockTitle';
 
@@ -94,6 +97,9 @@ const PLACEHOLDER_NODES = new Set([
 
 /** A display formula block (`[stem]` / `[latexmath]` / `[asciimath]` over a `++++` fence). */
 const DISPLAY_FORMULA_NODE = 'StemBlock';
+
+/** Lines that may sit between a display formula and the paragraph above it without ending the sentence. */
+const FORMULA_METADATA_NODES = new Set(['BlockAnchor', 'BlockAttributeLine']);
 
 /** Inline macros that render nothing, so they stand for no word and are removed like an anchor. */
 const INVISIBLE_MACROS = new Set(['indexterm', 'anchor']);
@@ -164,14 +170,21 @@ function classify(tree: Tree | SyntaxNode, text: string): Classification {
     }
     if (node.name === DISPLAY_FORMULA_NODE) {
       for (let index = node.from; index < node.to; index++) cls[index] = BOUNDARY;
-      // Authors set a formula inside a sentence (`…which takes` / formula / `seconds.`); the text after
-      // it then begins in lowercase. There, the formula is a word of that sentence: everything from the
-      // end of the text before it up to the line the sentence resumes on becomes one placeholder.
+      // Authors set a formula inside a sentence (`…which takes` / formula / `seconds.`): a paragraph
+      // that stops mid-sentence, then a paragraph that resumes it in lowercase. There, the formula is a
+      // word of that sentence: everything from the end of the text before it up to the line the
+      // sentence resumes on becomes one placeholder. After a heading, a title, a list item or a
+      // finished sentence, the formula stands alone and so does the text after it.
+      let before = node.node.prevSibling;
+      while (before !== null && FORMULA_METADATA_NODES.has(before.name)) before = before.prevSibling;
+      const after = node.node.nextSibling;
       let next = node.to;
       while (next < text.length && isSpace(text[next])) next++;
-      let previous = node.from;
+      let previous = before?.to ?? 0;
       while (previous > 0 && isSpace(text[previous - 1])) previous--;
-      if (previous > 0 && next < text.length && /\p{Ll}/u.test(text[next])) {
+      const continuesSentence = before?.name === 'Paragraph' && after?.name === 'Paragraph' &&
+        previous > 0 && !/[.!?]/.test(text[previous - 1]) && after.from === next && /\p{Ll}/u.test(text[next]);
+      if (continuesSentence) {
         for (let index = previous; index < next - 1; index++) cls[index] = PLACEHOLDER_CLASS;
         placeholderEnds.set(previous, next - 1); // the newline before the resumed line stays
       }
@@ -189,6 +202,16 @@ function classify(tree: Tree | SyntaxNode, text: string): Classification {
       }
       for (let index = separatorFrom; index < node.to; index++) cls[index] = DROP;
       startSegment(node.to, true); // the definition
+      return;
+    }
+    if (HEADING_NODES.has(node.name)) {
+      // A heading is a unit of its own, and its `==` marker is markup.
+      let textFrom = node.from;
+      while (textFrom < node.to && (text[textFrom] === '=' || text[textFrom] === '#')) textFrom++;
+      while (textFrom < node.to && (text[textFrom] === ' ' || text[textFrom] === '\t')) textFrom++;
+      for (let index = node.from; index < textFrom; index++) cls[index] = DROP;
+      startSegment(node.from, false);
+      startSegment(node.to, false);
       return;
     }
     if (node.name === BLOCK_TITLE_NODE) {
@@ -356,6 +379,11 @@ function documentHeaderEnd(text: string, entryRanges: ReadonlyArray<{ from: numb
   return position;
 }
 
+/** True for a letter or digit, which glues onto an adjacent placeholder as part of one word. */
+function isWordChar(char: string | undefined): boolean {
+  return char !== undefined && /[\p{L}\p{N}]/u.test(char);
+}
+
 /** True when a document character is horizontal/vertical whitespace. */
 function isSpace(char: string): boolean {
   return char === ' ' || char === '\t' || char === '\n' || char === '\r';
@@ -413,18 +441,30 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
     const kind = cls[index];
     const placeholderEnd = kind === PLACEHOLDER_CLASS ? placeholderEnds.get(index) : undefined;
     if (placeholderEnd !== undefined) {
-      const last = chars.at(-1);
-      if (last !== undefined && /[\p{L}\p{N}]/u.test(last)) {
+      // Letters glued to the construct (`{tool}ctl`, `pre``fix```) belong to the same word, so the
+      // placeholder takes them in: kept beside it, they fused with the noun into a misspelling.
+      // Only text touching the construct counts: a display formula's placeholder begins and ends on
+      // whitespace, so the words around it stay words.
+      let from = index;
+      const gluedBefore = !isSpace(text[index]);
+      while (gluedBefore && map.at(-1) === from - 1 && isWordChar(chars.at(-1)) && !forcedBreaks.has(chars.length)) {
+        chars.pop();
+        from = map.pop() ?? from;
+      }
+      let to = placeholderEnd;
+      const gluedAfter = !isSpace(text[placeholderEnd - 1]);
+      while (gluedAfter && to < text.length && cls[to] === KEEP && isWordChar(text[to]) && !segmentStarts.has(to)) to++;
+      if (isWordChar(chars.at(-1))) {
         chars.push(' ');
-        map.push(index);
+        map.push(from);
       }
       const word = followsAn() ? PLACEHOLDER_AFTER_AN : PLACEHOLDER;
       for (let offset = 0; offset < word.length; offset++) {
         chars.push(word[offset]);
-        map.push(offset === word.length - 1 ? placeholderEnd - 1 : Math.min(index + offset, placeholderEnd - 1));
+        map.push(offset === word.length - 1 ? to - 1 : Math.min(from + offset, to - 1));
       }
       trailingSpaceFollowsRemovedMarkup = false;
-      index = placeholderEnd;
+      index = to;
     } else if (kind === KEEP) {
       const char = text[index];
       const isHorizontalSpace = char === ' ' || char === '\t';
