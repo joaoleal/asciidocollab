@@ -1,0 +1,31 @@
+= AsciiDoCollab
+:page-layout: home
+:description: A self-hosted editor where a team writes AsciiDoc together, previews it live, exports PDF and keeps it in Git.
+
+[.hero]
+--
+[.lead]
+Write AsciiDoc together.
+
+A self-hosted editor for teams that write documentation, books and specifications in AsciiDoc, with your Git repository as the source of truth.
+
+[.actions]
+xref:self-host.adoc[Run it with Docker,role=button primary] {repo-url}[Source on GitHub,role=button]
+
+video::{media}/hero.mp4[opts="autoplay,loop,muted,nocontrols",poster={media}/hero.jpg,width=1280,height=800]
+--
+
+[.cards]
+* *xref:writing.adoc[Writing]* +
+An AsciiDoc editor with a live preview beside it, including diagrams and math.
+* *xref:collaboration.adoc[Working together]* +
+Several people in one document at once, each with their own cursor.
+* *xref:review.adoc[Review]* +
+Comment on a passage, reply, and turn comments into tasks.
+* *xref:pdf.adoc[PDF]* +
+Export to PDF in the browser, styled by your own theme.
+* *xref:git.adoc[Git]* +
+Pull, commit and push to GitHub, GitLab or Bitbucket from the editor.
+
+[.status-line]
+AsciiDoCollab has not reached 1.0 yet. The xref:status.adoc[status page] says what you can use today and what to expect.

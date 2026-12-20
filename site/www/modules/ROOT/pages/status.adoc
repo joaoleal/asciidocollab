@@ -1,0 +1,32 @@
+= Status
+:description: What you can use in AsciiDoCollab today, what is not available yet, and what to expect before 1.0.
+
+[.lead]
+AsciiDoCollab has not reached 1.0. This page says what you can use today and what to expect until then.
+
+== Available now
+
+* xref:writing.adoc[Writing] with a live preview.
+* xref:collaboration.adoc[Editing together], with invitations and roles.
+* xref:review.adoc[Review] comments and tasks.
+* xref:pdf.adoc[PDF] export, preview and themes.
+* xref:git.adoc[Git] sync with GitHub, GitLab and Bitbucket.
+* xref:self-host.adoc[Self-hosting] with Docker.
+
+== Not available yet
+
+* Opening pull requests from AsciiDoCollab.
+* Single sign-on (SAML 2.0, Microsoft Entra ID).
+* Two-factor authentication and IP-based access rules.
+
+== Before 1.0
+
+* An upgrade may need a manual step.
+* Keep your documents in a Git repository, so you always have a copy outside AsciiDoCollab.
+
+== Try it
+
+It takes four commands on a server with Docker.
+
+[.actions]
+xref:self-host.adoc[Run it with Docker,role=button primary] xref:writing.adoc[See how it works,role=button]

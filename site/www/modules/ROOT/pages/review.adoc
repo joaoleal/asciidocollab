@@ -1,0 +1,19 @@
+= Review
+:description: Comment on passages, reply, resolve, and turn comments into tasks with an owner and a due date.
+
+[.lead]
+Reviewers comment on the exact passage they mean, and the writer answers in the same place. Nothing is pasted into email or a spreadsheet.
+
+video::{media}/review.mp4[poster={media}/review.jpg,width=1280,height=800]
+
+== What you can do
+
+* Select a passage and comment on it. The comment stays attached to that passage as the text around it changes.
+* Reply, react, and resolve a thread when it's done. Reopen it if it isn't.
+* Turn a comment into a task, assign it to someone, and give it a due date.
+* See every open comment and task across the project in one list, and jump to any of them.
+
+.Limits today
+****
+* Comments and tasks stay in AsciiDoCollab. They are not written into your `.adoc` files or pushed to Git.
+****

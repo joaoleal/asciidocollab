@@ -1,0 +1,36 @@
+= Self-host
+:description: Run AsciiDoCollab on your own server with Docker Compose.
+
+[.lead]
+AsciiDoCollab runs on your own server. There is no hosted version, no telemetry, and no account to create anywhere else.
+
+== What you need
+
+* A server with Docker Engine 24 or later and the Compose plugin, about 4 GB of memory and 10 GB of disk.
+* A domain name pointing at it, with ports 80 and 443 open. A fixed IP address or a LAN hostname also works.
+* An SMTP account. Email is required: sign-up, invitations and password resets depend on it.
+
+== Install
+
+[source,bash]
+----
+git clone https://github.com/joaoleal/asciidocollab.git && cd asciidocollab
+./docker/generate-secrets.sh --domain docs.example.com --acme-email ops@example.com
+$EDITOR docker/.env   # add your SMTP details
+docker compose -f docker/docker-compose.prod.yml up -d --build
+----
+
+Then open `https://docs.example.com` and create an account.
+The first account to register becomes the administrator, so do it straight away.
+
+The script generates every password, key and internal certificate. Caddy obtains the HTTPS certificate, and the database schema is applied on first start.
+
+== Next
+
+* {repo-url}/blob/main/docker/README.md[Deployment guide]: deploying without a domain, backups, upgrades, and the security measures in the stack.
+* {repo-url}/blob/main/CONFIGURATION.md[Configuration reference]: every setting, with its default.
+
+.Before you rely on it
+****
+AsciiDoCollab has not reached 1.0, and until then an upgrade may need a manual step. The xref:status.adoc[status page] says what to expect.
+****

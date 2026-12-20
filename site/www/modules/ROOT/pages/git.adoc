@@ -1,0 +1,21 @@
+= Git
+:description: Connect a project to a Git repository and commit, pull, push and branch from the editor.
+
+[.lead]
+Connect a project to a repository on GitHub, GitLab or Bitbucket. Your writers commit, pull and push without learning Git commands, and the repository stays where your team already keeps its work.
+
+video::{media}/git.mp4[poster={media}/git.jpg,width=1280,height=800]
+
+== What you can do
+
+* Import an existing repository, or start a new one from a project.
+* Commit, pull, push, create and switch branches from the editor's toolbar.
+* Undo a pull or a branch switch with one click. A conflict is resolved file by file in the editor, or abandoned back to where you started, and uncommitted work is kept.
+* Read the history of a file, and who last changed each line.
+* Connect with a personal access token, or with OAuth when your administrator turns it on. Bitbucket Data Center servers work too.
+
+.Limits today
+****
+* Pull requests are opened on the provider's website; creating one from AsciiDoCollab is planned.
+* Repositories up to 500 MB can be imported by default. An administrator can change the limit.
+****

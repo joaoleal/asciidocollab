@@ -1,0 +1,20 @@
+= PDF
+:description: PDF export and a live PDF preview, produced in your browser by Asciidoctor PDF.
+
+[.lead]
+Export a PDF, or keep a PDF preview open while you write. It is made in your browser by Asciidoctor PDF, the same converter you would run on the command line.
+
+video::{media}/pdf.mp4[poster={media}/pdf.jpg,width=1280,height=800]
+
+== What you can do
+
+* Export with one click. Nothing is uploaded to a server to be converted.
+* Include your images, fonts, citations, math and diagrams.
+* Edit the project's PDF theme beside a sample document, with completion and documentation for each setting.
+* Turn on optional layout extensions per project: numbered paragraphs, a licence page, multi-column sections, landscape pages for wide tables, and more.
+
+.Limits today
+****
+* The first export downloads the PDF engine to your browser, so it takes longer than the ones after it.
+* Extensions beyond the bundled ones are added by the server's administrator, not from inside a project.
+****

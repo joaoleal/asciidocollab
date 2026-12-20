@@ -1,0 +1,20 @@
+= Writing
+:description: Write AsciiDoc with the rendered page beside it, updated as you type.
+
+[.lead]
+Write AsciiDoc with the rendered page beside it. The preview updates as you type, so you don't run a build to see what you wrote.
+
+video::{media}/writing.mp4[poster={media}/writing.jpg,width=1280,height=800]
+
+== What you can do
+
+* Write with syntax highlighting, folding and an outline of the document's sections.
+* Complete image paths, includes and cross-references as you type.
+* See the HTML preview update as you write, with Mermaid, Graphviz and Vega diagrams and STEM math drawn in place.
+* Edit tables without counting pipes, and choose from several editor themes.
+* Jump to where an attribute or section is defined, across included files.
+
+.Limits today
+****
+* The preview uses Asciidoctor.js. Ruby-only Asciidoctor extensions don't run in it.
+****

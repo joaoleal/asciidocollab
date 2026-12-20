@@ -1,0 +1,16 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{#if (eq page.layout 'home')}}{{site.title}}: collaborative AsciiDoc editing{{else}}{{page.title}} · {{site.title}}{{/if}}</title>
+{{#if page.description}}
+<meta name="description" content="{{page.description}}">
+{{/if}}
+{{#if page.canonicalUrl}}
+<link rel="canonical" href="{{page.canonicalUrl}}">
+{{/if}}
+<meta property="og:title" content="{{#if page.title}}{{page.title}}{{else}}{{site.title}}{{/if}}">
+{{#if page.description}}
+<meta property="og:description" content="{{page.description}}">
+{{/if}}
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="{{{uiRootPath}}}/img/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="{{{uiRootPath}}}/css/site.css">

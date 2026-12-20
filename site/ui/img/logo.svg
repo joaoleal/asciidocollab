@@ -1,0 +1,10 @@
+<svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1e7d8b"/>
+      <stop offset="1" stop-color="#0c3a42"/>
+    </linearGradient>
+  </defs>
+  <rect width="40" height="40" rx="11" fill="url(#tile)"/>
+  <path d="M11 14h11M11 21h18M11 28h8" stroke="#8ef0fb" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

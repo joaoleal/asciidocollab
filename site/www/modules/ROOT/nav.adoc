@@ -1,0 +1,9 @@
+// The site header is drawn from this list: a top-level entry with children becomes a menu.
+* Features
+** xref:writing.adoc[Writing]
+** xref:collaboration.adoc[Working together]
+** xref:review.adoc[Review]
+** xref:pdf.adoc[PDF]
+** xref:git.adoc[Git]
+* xref:self-host.adoc[Self-host]
+* xref:status.adoc[Status]

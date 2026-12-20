@@ -1,0 +1,31 @@
+<header class="site-header">
+  <div class="bar">
+    <a class="brand" href="{{{siteRootPath}}}/index.html">
+      <img src="{{{uiRootPath}}}/img/logo.svg" alt="" width="28" height="28">
+      <span>Asciido<em>collab</em></span>
+    </a>
+    <nav class="site-nav" aria-label="Site">
+      <ul>
+        {{#each page.navigation}}
+        {{#each ./items}}
+        <li{{#if ./items}} class="has-menu"{{/if}}>
+          {{#if ./items}}
+          <details>
+            <summary>{{{./content}}}</summary>
+            <ul class="menu">
+              {{#each ./items}}
+              <li><a href="{{{relativize ./url}}}"{{#if (eq ./url @root.page.url)}} aria-current="page"{{/if}}>{{{./content}}}</a></li>
+              {{/each}}
+            </ul>
+          </details>
+          {{else}}
+          <a href="{{{relativize ./url}}}"{{#if (eq ./url @root.page.url)}} aria-current="page"{{/if}}>{{{./content}}}</a>
+          {{/if}}
+        </li>
+        {{/each}}
+        {{/each}}
+        <li><a class="external" href="https://github.com/joaoleal/asciidocollab">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>

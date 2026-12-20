@@ -1,0 +1,138 @@
+/* The website's only stylesheet. Colours follow the banner in docs/assets/banner.svg. No web fonts
+   are fetched: IBM Plex Sans is used when the visitor has it, the system font otherwise. */
+
+:root {
+  --ink: #16242a;
+  --muted: #51646b;
+  --paper: #ffffff;
+  --panel: #f2f6f7;
+  --line: #d9e3e5;
+  --accent: #1a7f8d;
+  --accent-strong: #0f5f6a;
+  --night: #0a1519;
+  --night-text: #eaf6f7;
+  --night-muted: #9fb8bd;
+  --glow: #45c3d3;
+  --radius: 10px;
+  --measure: 44rem;
+  --page: 64rem;
+  --wide: 72rem;
+  font-family: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  line-height: 1.6;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #e3eef0;
+    --muted: #a3b7bc;
+    --paper: #0d1a1f;
+    --panel: #13252b;
+    --line: #23393f;
+    --accent: #5fd0de;
+    --accent-strong: #8ef0fb;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: var(--accent); }
+a:hover { color: var(--accent-strong); }
+img, video { max-width: 100%; height: auto; display: block; }
+
+/* Header */
+.site-header { background: var(--night); color: var(--night-text); position: sticky; top: 0; z-index: 10; }
+.site-header .bar {
+  max-width: var(--wide); margin: 0 auto; padding: 0.7rem 1.5rem;
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+}
+.brand { display: flex; align-items: center; gap: 0.6rem; color: var(--night-text); text-decoration: none; font-weight: 700; font-size: 1.15rem; }
+.brand em { font-style: normal; color: var(--glow); }
+.site-nav ul { list-style: none; margin: 0; padding: 0; display: flex; gap: 1.4rem; align-items: center; }
+.site-nav a, .site-nav summary { color: var(--night-muted); text-decoration: none; cursor: pointer; }
+.site-nav a:hover, .site-nav summary:hover, .site-nav a[aria-current='page'] { color: var(--night-text); }
+.site-nav summary { list-style: none; }
+.site-nav summary::-webkit-details-marker { display: none; }
+.site-nav summary::after { content: ' ▾'; font-size: 0.8em; }
+.site-nav .has-menu { position: relative; }
+.site-nav .menu {
+  position: absolute; top: 2rem; left: -1rem; min-width: 12rem; display: block;
+  background: var(--night); border: 1px solid #1d3a41; border-radius: var(--radius); padding: 0.5rem 0;
+}
+.site-nav .menu a { display: block; padding: 0.4rem 1rem; }
+.site-nav .external::after { content: ' ↗'; }
+
+/* Content */
+.site-main { max-width: var(--page); margin: 0 auto; padding: 3rem 1.5rem 4rem; }
+.page-title { font-size: 2.4rem; line-height: 1.2; margin: 0 0 1rem; letter-spacing: -0.02em; }
+.doc h2 { font-size: 1.4rem; margin: 2.5rem 0 0.75rem; }
+.lead p, .paragraph.lead p { font-size: 1.25rem; color: var(--muted); }
+.ulist ul { padding-left: 1.2rem; }
+.ulist li { margin: 0.35rem 0; }
+.ulist li p { margin: 0; }
+code { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 0.9em; }
+.listingblock pre {
+  background: var(--night); color: var(--night-text); padding: 1rem 1.2rem;
+  border-radius: var(--radius); overflow-x: auto; line-height: 1.5;
+}
+.videoblock { margin: 2rem 0; }
+.videoblock video {
+  width: 100%; border-radius: var(--radius); border: 1px solid var(--line);
+  background: var(--night); aspect-ratio: 16 / 10;
+}
+
+/* "Limits today" and other asides */
+.sidebarblock {
+  margin: 2.5rem 0 0; padding: 1rem 1.3rem; border-radius: var(--radius);
+  background: var(--panel); border-left: 4px solid var(--accent);
+}
+.sidebarblock .title { font-weight: 700; margin-bottom: 0.3rem; }
+
+.pager { margin-top: 3rem; padding-top: 1.2rem; border-top: 1px solid var(--line); text-align: right; }
+
+/* Buttons */
+.button {
+  display: inline-block; padding: 0.65rem 1.2rem; margin: 0 0.6rem 0.6rem 0;
+  border-radius: var(--radius); border: 1px solid #2b5560; color: var(--night-text); text-decoration: none; font-weight: 600;
+}
+.button:hover { border-color: var(--glow); color: #fff; }
+/* On light pages the outline button takes the page's colours. */
+.page .button { color: var(--ink); border-color: var(--line); }
+.page .button:hover { color: var(--accent-strong); border-color: var(--accent); }
+.button.primary, .page .button.primary { background: var(--glow); border-color: var(--glow); color: var(--night); }
+.button.primary { background: var(--glow); border-color: var(--glow); color: var(--night); }
+.button.primary:hover { background: #8ef0fb; color: var(--night); }
+
+/* Home */
+.home-content { max-width: none; padding: 0; }
+.home-content .hero {
+  color: var(--night-text);
+  background: radial-gradient(ellipse at 85% 0%, #12454f 0%, transparent 55%), var(--night);
+  padding: 4rem 1.5rem 3rem;
+}
+.home-content .hero > .content { max-width: var(--wide); margin: 0 auto; }
+.home-content .hero .paragraph.lead p { font-size: clamp(1.8rem, 4vw, 2.8rem); line-height: 1.2; font-weight: 700; color: var(--night-text); letter-spacing: -0.02em; margin: 0 0 1rem; }
+.home-content .hero .paragraph p { max-width: var(--measure); color: var(--night-muted); font-size: 1.1rem; }
+.home-content .hero .videoblock video { border-color: #1d3a41; box-shadow: 0 24px 60px rgb(0 0 0 / 45%); }
+
+.home-content .cards { max-width: var(--wide); margin: 0 auto; padding: 3rem 1.5rem 1rem; }
+.home-content .cards ul {
+  list-style: none; padding: 0; margin: 0;
+  display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+}
+.home-content .cards li {
+  margin: 0; padding: 1.2rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel);
+}
+.home-content .cards strong a { font-size: 1.1rem; text-decoration: none; }
+
+.home-content .status-line { max-width: var(--wide); margin: 0 auto; padding: 1rem 1.5rem 3rem; color: var(--muted); }
+
+/* Footer */
+.site-footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 0.9rem; }
+.site-footer p { max-width: var(--wide); margin: 0 auto; padding: 1.5rem; }
+
+@media (max-width: 40rem) {
+  .site-header .bar { flex-direction: column; align-items: flex-start; }
+  .site-nav ul { gap: 1rem; flex-wrap: wrap; }
+}

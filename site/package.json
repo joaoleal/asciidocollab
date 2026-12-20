@@ -1,0 +1,16 @@
+{
+  "name": "@asciidocollab/site",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The project website, built with Antora and published to GitHub Pages.",
+  "scripts": {
+    "build": "antora antora-playbook.yml",
+    "media:placeholders": "./scripts/placeholder-media.sh build/site/_media",
+    "media:fetch": "./scripts/fetch-media.sh build/site/_media",
+    "preview": "pnpm build && pnpm media:placeholders && python3 -m http.server 8090 --directory build/site"
+  },
+  "devDependencies": {
+    "@antora/cli": "3.2.3",
+    "@antora/site-generator": "3.2.3"
+  }
+}
