@@ -123,7 +123,7 @@ reader can check them.
   each revision, the text changes (as `TextEdit` lists in the coordinates of the previous revision), the author
   (`user` or `agent` with grant and user), and the time. Updates are coalesced: a revision closes on any read through
   the internal API, on an agent edit, or 1 s after its first change. The journal lives **in collab memory**, keyed by
-  `yjsStateId`. A document's journal is kept while its room is loaded or an agent is using the file (a live edit
+  `yjsStateId`, behind the `RevisionJournalStore` port (D23). A document's journal is kept while its room is loaded or an agent is using the file (a live edit
   session on it, a live event stream on its project, or an agent request about it in the last 10 minutes, which the API reports to collab with
   `agent-presence`); after that it is dropped, and it is lost on restart. The version is a time-based number that only
   increases: a revision takes `max(previous + 1, now in ms)`, and a document whose journal starts empty (room loaded,
@@ -229,7 +229,7 @@ reader can check them.
 ## D11. Edit sessions, region claims and agent presence
 
 - **Decision**: `AgentEditSession` rows in Postgres (files, last-seen versions, activity). **Region claims live in
-  collab memory**, per document, beside the revision journal (D6). A claim is a line range or section id, held as a
+  collab memory** behind the `RegionClaimStore` port (D23), per document, beside the revision journal (D6). A claim is a line range or section id, held as a
   relative-position pair so it follows the text as it changes. Collab handles one request at a time per document, so
   checking for an overlapping claim and taking it cannot interleave: of two agents asking for the same section at once,
   one gets it and the other is refused with the holder (FR-065). Collab also refuses, inside `apply-anchored-edits`,
@@ -238,7 +238,8 @@ reader can check them.
   collab restart, after which agents claim again.
 - **Alternatives considered**: Claim rows in Postgres (check-then-insert races between requests and needs an extra
   per-file row to serialize them).
-- **Change reports** (FR-063): the agent hook loads the agent's open sessions after the handler runs and asks collab
+- **Change reports** (FR-063): the agent hook calls the `ReportConcurrentChanges` use case (D23), which loads the
+  agent's open sessions after the handler runs and asks collab
   `changes-since` for each file at the session's last-seen version, excluding the agent's own revisions; the summary
   goes into an `Agent-Changes` response header (counts) and a `changes` member of JSON bodies; MCP prefixes tool
   results with it.
@@ -379,3 +380,48 @@ reader can check them.
 - Agent read of a 1 MiB file: p95 under 300 ms on the dev stack; anchored edit batch of 100 changes: p95 under 500 ms;
   presence visible within 5 s (SC-012). Measured by an opt-in performance tool, not asserted in unit tests
   (Constitution II).
+
+## D23. Storage stays behind ports: live state can move to a database without touching use cases
+
+- **Decision**: Every rule about versions, the journal, claims, agent activity and accepts lives in `packages/domain`;
+  where the state is kept is an adapter choice made in a composition root. Moving the journal, the version counters or
+  the claims to Postgres (or anything else) means writing one adapter and changing one line of wiring; no entity, use
+  case, route or contract changes.
+- **Domain rules (pure, no I/O)**:
+  - `ContentVersion.next(previous, now)`: `max(previous + 1, now in ms)`; a journal that starts empty takes `now`
+    (D6).
+  - `Revision` (edits, author, time) and the carry-over algebra with the "expected text still at the anchor" rule
+    (`text/carry-over.ts`, D7).
+  - `RegionClaim` (holder, anchored range, expiry) with `overlaps()` and `isLive(now)` (D11).
+  - The retention rule (kept while the document is loaded or an agent used it in the last 10 minutes or holds a
+    session or stream) and the agent-activity window (FR-054, FR-078).
+- **Ports** (`packages/domain/src/ports/live/`), each with a written contract:
+  - `RevisionJournalStore`: `append`, `since(version)` (revisions or "too old"), `current`, `discard`.
+  - `RegionClaimStore`: `tryClaim(document, claim, now)` returns the claim or the conflicting holder. Contract: the
+    overlap check and the take are **atomic** (no two overlapping live claims, whatever the adapter). Also `refresh`,
+    `release`, `liveFor`.
+  - `AgentFileActivityStore`: `touch(document, grant, now)`, `isInUse(document, now)`.
+  - `LiveDocumentGateway`: `transact(document, work)`, where `work` receives a `LiveTextDocument` (`text`, `resolve`
+    an opaque anchor, `anchorFor` a range, `replace` edits with an attribution) and every replace inside one `work`
+    lands as one change. The only port that knows a live editor exists; Yjs stays in its adapter.
+  - `AgentPresencePublisher`, `AgentStreamCloser`, `DpopReplayCache` (atomic "seen before?"), `DpopNonceIssuer`, and a
+    `Clock` (`now()`) so time-based rules are tested without real time.
+  - Existing repository ports gain atomic methods where a rule needs one, stated in their contract, e.g.
+    `SuggestionRepository.claimForAccept(ids)` returns only the ids it moved from `OPEN` to `ACCEPTING`.
+- **Use cases** (domain): the live-document side (`ApplyAnchoredEdits`, `ApplySuggestions`, `UndoAcceptedChanges`,
+  `ReadChangesSince`, `RecordRevision`, `TakeRegionClaims`, `ReleaseIdleJournals`) runs in collab; the API side
+  (`AgentEditFile`, `AcceptSuggestions`, `ReportConcurrentChanges`, …) reaches the live side only through the
+  `CollaborativeDocumentService` port, whose adapter is the HTTP client of the internal collab endpoints. So an API use
+  case cannot tell where the journal or claims are kept, and a collab use case cannot tell either.
+- **Adapters today**: `InMemoryRevisionJournalStore`, `InMemoryRegionClaimStore`, `InMemoryAgentFileActivityStore` and
+  `SystemClock` in `packages/infrastructure` (atomic because collab handles one request at a time per document);
+  `YjsLiveDocumentGateway` and the synthetic-awareness `AgentPresencePublisher` in `apps/collab` (they need the
+  Hocuspocus connection); Prisma adapters for `DpopReplayCache` and the repositories. Collab's internal endpoints and
+  Yjs observers only translate HTTP or Yjs events into use-case calls.
+- **Proof that a swap is safe**: each port has a contract test suite in `packages/domain/tests/ports/live/`
+  (`describeRegionClaimStoreContract(factory)` and so on), including a concurrent `tryClaim` race, run against the
+  domain fake and against every adapter. A new database adapter is accepted when it passes the same suite.
+- **Also moved out of delivery code**: change reports (FR-063) are a `ReportConcurrentChanges` use case that the
+  Fastify hook calls, not logic in the hook.
+- **Alternatives considered**: Journal and claim logic inside `apps/collab` (the earlier draft): storage and rules mixed
+  in a delivery app, so moving storage would rewrite the logic.

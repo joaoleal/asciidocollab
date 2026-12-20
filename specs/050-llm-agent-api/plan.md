@@ -149,6 +149,9 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
   - `packages/shared` gains browser-safe DTOs only.
 - **Business logic placement**: PASS. Route handlers only parse, call a use case and map the result. Effective
   permission lives in the domain `AgentAuthorizer`.
+- **Storage independence**: PASS. Versions, journal, claims, agent activity and accept rules are domain code behind
+  ports with contract test suites; in-memory adapters today, wired in the collab composition root. Moving any of them
+  to a database is a new adapter that passes the same suite, with no use-case change (research D23).
 - **Data access**: PASS. Prisma only. The replay cache uses unique constraints (Prisma `P2002`),
   never raw SQL.
 - **Contracts**: PASS. DTOs live in `packages/shared/src/agent/`. Agent routes get Fastify JSON schemas, and the
@@ -220,7 +223,7 @@ specs/050-llm-agent-api/
 ├── security-constraints.md      # constraints the plan and tasks must satisfy
 ├── security-review-plan.md      # plan-stage security review and decisions
 ├── plan.md                      # this file
-├── research.md                  # Phase 0 decisions D1–D22
+├── research.md                  # Phase 0 decisions D1–D23
 ├── data-model.md                # entities, Prisma changes, transitions
 ├── contracts/
 │   ├── oauth.md                 # authorization server
@@ -247,28 +250,36 @@ packages/
 │   ├── entities/agent-*.ts          # AgentClient, AgentGrant, ProjectAgentPolicy, PendingAction, AgentEditSession…
 │   ├── entities/review-comment.ts   # extend: suggestion kind, outcome transitions, agent assignee
 │   ├── text/carry-over.ts           # MOVED from apps/collab: edit algebra + "expected text still at anchor" rule
+│   ├── value-objects/live/          # ContentVersion.next, Revision, RegionClaim, retention rule (research D23)
+│   ├── ports/live/                  # RevisionJournalStore, RegionClaimStore, AgentFileActivityStore,
+│   │                                #   LiveDocumentGateway, Clock (atomicity stated in each contract)
+│   ├── use-cases/live/              # run in collab: ApplyAnchoredEdits, ApplySuggestions, UndoAcceptedChanges,
+│   │                                #   ReadChangesSince, RecordRevision, TakeRegionClaims, ReleaseIdleJournals
 │   ├── value-objects/agent/         # Scope, Capability, PathPattern, ContentVersion, AgentRefusal
 │   ├── services/agent-authorizer.ts # effective-permission intersection
 │   ├── ports/agent/                 # grant, client, token, code, device, policy, session, usage,
 │   │                                #   pending-action, staged-asset, change-marker repos;
-│   │                                #   DpopProofVerifier; AgentStreamCloser
-│   ├── ports/storage/               # + VersionedContentReader, AnchoredEditApplier, AgentPresencePublisher
+│   │                                #   DpopProofVerifier, DpopReplayCache, DpopNonceIssuer; AgentStreamCloser
+│   ├── ports/storage/               # + CollaborativeDocumentService (API → live side), AgentPresencePublisher
 │   ├── ports/content/media-type-sniffer.ts
 │   ├── ports/content/svg-validator.ts
 │   ├── ports/notification/          # NotificationRepository
-│   ├── use-cases/agent/             # consent, device, token, refresh, revoke, narrow, pause, read, search,
+│   ├── use-cases/agent/             # consent, device, token, refresh, revoke, narrow, pause, read, search, report-changes,
 │   │                                #   propose, edit, create, upload, delete/move, git, sessions, decline-all
 │   ├── use-cases/review/            # + accept/undo-accept/reject suggestions, mentions, agent requests
 │   ├── use-cases/notifications/
 │   └── use-cases/auth/{change-password,reset-password,remove-user}.ts  # + revoke grants, close streams
 ├── domain/tests/ports/agent/        # in-memory fakes (mirrors ports/agent/)
+├── domain/tests/ports/live/         # fakes + contract suites every adapter must pass (incl. concurrent claims)
 └── infrastructure/src/
     ├── persistence/agent/           # Prisma adapters
+    ├── live/                        # InMemoryRevisionJournalStore, InMemoryRegionClaimStore,
+    │                                #   InMemoryAgentFileActivityStore, SystemClock (swappable, research D23)
     ├── services/dpop-proof-verifier.ts        # jose
     ├── services/media-type-sniffer.ts         # magic bytes
     ├── services/svg-validator.ts              # strict XML parse, allowlist check; refuses, never modifies
-    └── services/http-collaborative-content-editor.ts  # + read-versioned, changes-since, apply-anchored-edits,
-                                                       #   apply-suggestions, agent-presence
+    └── services/http-collaborative-document-service.ts  # CollaborativeDocumentService over the internal collab
+                                                         #   endpoints
 apps/
 ├── api/
 │   ├── data/demo-project/chapters/07-ai-agents.adoc  # NEW chapter; + index.adoc include, chapter edits
@@ -286,10 +297,10 @@ apps/
 │       ├── routes/me/               # + agents, notifications
 │       └── routes/admin/agents.ts
 ├── collab/src/
-│   ├── revision-journal.ts          # NEW per-document journal (research D6)
-│   ├── apply-anchored-edits.ts      # NEW (carry-over from packages/domain); also serves accepts
-│   ├── agent-presence.ts            # NEW synthetic awareness entries
-│   └── internal-edit-server.ts      # + new endpoints (contracts/internal-collab.md)
+│   ├── yjs-live-document-gateway.ts # NEW LiveDocumentGateway adapter (the only Yjs-aware piece)
+│   ├── agent-presence.ts            # NEW AgentPresencePublisher adapter: synthetic awareness entries
+│   ├── composition-root.ts          # + wires the live ports to their adapters (the one place to swap storage)
+│   └── internal-edit-server.ts      # + new endpoints, each a thin call into a use case (contracts/internal-collab.md)
 ├── mcp/                             # NEW delivery app: MCP SDK server, token exchange, agent API client
 └── web/src/
     ├── app/(dashboard)/dashboard/account/       # sectioned page + Connected agents section
