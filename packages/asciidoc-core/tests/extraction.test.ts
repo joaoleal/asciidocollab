@@ -1403,6 +1403,11 @@ test('an anchor whose reference text holds brackets is defined, as in Asciidocto
   expect(symbols.filter((s) => s.kind === 'anchor' || s.kind === 'section').map((s) => s.name)).toEqual(expect.arrayContaining(['fig', 'tbl']));
 });
 
+test('a block id whose reference text ends in a bracket names the heading below it, as in Asciidoctor', () => {
+  const symbols = extractSymbols('f1', '[[fig,Figure [1]]]\n== Results\n');
+  expect(symbols.filter((s) => s.kind === 'section').map((s) => s.name)).toEqual(['fig']);
+});
+
 test('scanning many unclosed anchors with reference text stays fast', () => {
   const content = '[[a,x ['.repeat(20_000) + '[[tail]]\n';
   const started = performance.now();

@@ -56,8 +56,9 @@ export const SELECTOR_SEPARATOR_RE = /[;,]/;
 // `\s+(\S.*)` is linear and, since `\s+` is greedy, captures the identical title.
 export const HEADING_RE = /^(={1,6})\s+(\S.*)$/gm;
 // An explicit block id (`[#id]` or `[[id]]`) on its own line. When it sits
-// immediately above a heading it overrides the auto-generated section id.
-export const SECTION_ID_ATTR_RE = /^[ \t]*\[(?:#([\p{L}_:][\p{L}\p{N}_:.-]*)|\[([\p{L}_:][\p{L}\p{N}_:.-]*)(?:,(?:[^[\]\n]|\[(?!\[)|\](?!\]))*)?\])\][ \t]*$/u;
+// immediately above a heading it overrides the auto-generated section id. As in Asciidoctor, the
+// reference text of `[[id,text]]` runs to the last `]]` on the line, so it may end in a bracket.
+export const SECTION_ID_ATTR_RE = /^[ \t]*(?:\[#([\p{L}_:][\p{L}\p{N}_:.-]*)\]|\[\[([\p{L}_:][\p{L}\p{N}_:.-]*)(?:,.*)?\]\])[ \t]*$/u;
 // A `==`-line is only a section title at a block boundary. Plain prose opens a paragraph that
 // absorbs every following non-blank line until a blank line, so `prose\n== Foo` is paragraph text,
 // not a heading. A blank line, a closing delimited block, or a single-line block construct keeps the
