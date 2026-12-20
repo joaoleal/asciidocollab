@@ -62,10 +62,12 @@ export function wrapWith(selected: string, mark: string, placeholder = ''): { in
 const STEM_BLOCK: ReadonlySet<string> = new Set(['StemBlock']);
 
 /**
- * Line starts that are not inline text: a section marker, a block-title dot, or a list marker (with a checkbox). They
- * are stripped so the rest parses as a plain paragraph line, where the grammar reads inline styles.
+ * Line starts that are not inline text: indentation, a section marker, a block-title dot, or a list marker (with a
+ * checkbox). They are stripped so the rest parses as a plain paragraph line, where the grammar reads inline styles.
+ * Indentation goes too: an indented line read alone is a literal paragraph, while the positions where one really is
+ * verbatim are refused before this.
  */
-const LINE_PREFIX = /^(?:={1,6}[ \t]+|\.(?=[^.\s])|[ \t]*(?:\*{1,5}|-|\.{1,5}|\d+\.)[ \t]+(?:\[[ xX*]\][ \t]+)?)/;
+const LINE_PREFIX = /^[ \t]*(?:={1,6}[ \t]+|\.(?=[^.\s])|(?:\*{1,5}|-|\.{1,5}|\d+\.)[ \t]+(?:\[[ xX*]\][ \t]+)?)?/;
 
 /** The style spans of `text` containing `[from, to]` (relative to `text`), shifted by `base`, innermost last. */
 function spansIn(parser: Parser, text: string, base: number, from: number, to: number, found: Map<InlineFormat, InlineSpan>): void {
