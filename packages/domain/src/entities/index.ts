@@ -28,3 +28,22 @@ export { ProjectDictionaryTerm } from './project-dictionary-term';
 export { IgnoredLint } from './ignored-lint';
 export { ReviewComment } from './review-comment';
 export { ReviewReaction } from './review-reaction';
+export { AgentClient, AGENT_CLIENT_NAME_MAX_LENGTH, type AgentClientData } from './agent/agent-client';
+export {
+  AgentGrant,
+  AGENT_GRANT_USE_RECORD_INTERVAL_MS,
+  type AgentGrantIssue,
+  type AgentGrantNarrowing,
+  type AgentGrantProject,
+  type AgentGrantProjectData,
+  type AgentGrantData,
+  type AgentGrantQuotas,
+} from './agent/agent-grant';
+export {
+  ProjectAgentPolicy,
+  type AgentDeletionThresholds,
+  type ProjectAgentPolicyChange,
+  type ProjectAgentPolicyChangeContext,
+  type ProjectAgentPolicyData,
+} from './agent/project-agent-policy';
+export { PendingAction, PENDING_ACTION_LIFETIME_MS, type PendingActionData } from './agent/pending-action';

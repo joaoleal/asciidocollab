@@ -1,11 +1,10 @@
 import { ValidationError } from '../../errors/common/validation-error';
 import { toProjectRelative } from '../files/relative-project-path';
+import { hasUnsafeCharacters } from './plain-text';
 
 /** Longest pattern accepted, in characters. */
 export const PATH_PATTERN_MAX_LENGTH = 512;
 
-/** Control characters and text-direction overrides, which make a pattern read differently from what it matches. */
-const UNSAFE_CHARACTERS = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u;
 
 /**
  * Matches one path segment against one pattern segment, where `*` stands for any run of characters and
@@ -114,7 +113,7 @@ export class PathPattern {
     if (value.startsWith('/')) {
       throw new ValidationError(`Invalid path pattern: must be relative to the project. Got: ${value}`);
     }
-    if (value.includes('\\') || UNSAFE_CHARACTERS.test(value)) {
+    if (value.includes('\\') || hasUnsafeCharacters(value)) {
       throw new ValidationError('Invalid path pattern: backslashes and control characters are not allowed');
     }
     if (value.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')) {

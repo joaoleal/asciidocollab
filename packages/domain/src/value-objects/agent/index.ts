@@ -4,3 +4,4 @@ export { Capability, SCOPE_CAPABILITIES, capabilitiesGrantedBy } from './capabil
 export { PathPattern, PATH_PATTERN_MAX_LENGTH, pathAllowedByPatterns } from './path-pattern';
 export { AgentRefusal, AGENT_REFUSAL_DETAIL_MAX_LENGTH } from './agent-refusal';
 export type { AgentDenialReason } from './agent-refusal';
+export { hasUnsafeCharacters } from './plain-text';
