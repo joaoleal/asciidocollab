@@ -250,3 +250,8 @@ export { streamMatches } from './events/stream-registry';
 
 // time/
 export type { Clock } from './time/clock';
+
+// live/
+export type { RevisionJournalStore, JournalChange, JournalSince } from './live/revision-journal-store';
+export type { AgentFileActivityStore, AgentFileTouch, ActiveAgent } from './live/agent-file-activity-store';
+export type { LiveDocumentGateway, LiveTextDocument, LiveRange } from './live/live-document-gateway';

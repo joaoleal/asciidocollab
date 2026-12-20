@@ -10,3 +10,4 @@ export {
   type AnchoredExpectation,
   type TextEdit,
 } from './carry-over';
+export { composeEdits } from './compose-edits';

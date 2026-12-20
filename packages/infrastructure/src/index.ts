@@ -108,3 +108,5 @@ export {
 
 // live/
 export { SystemClock } from './live/system-clock';
+export { InMemoryRevisionJournalStore, DEFAULT_MAX_REVISIONS_PER_DOCUMENT } from './live/in-memory-revision-journal-store';
+export { InMemoryAgentFileActivityStore } from './live/in-memory-agent-file-activity-store';
