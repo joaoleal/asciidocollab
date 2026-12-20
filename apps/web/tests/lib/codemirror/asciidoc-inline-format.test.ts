@@ -100,3 +100,10 @@ describe('toggleInlineFormatChange', () => {
     expect(toggle('----\n*bo‸ld*\n----', 'bold').doc).toBe('----\n*bo*bold*ld*\n----');
   });
 });
+
+describe('a selection of a styled text with its marks', () => {
+  it('counts as inside the style, so the toggle removes the marks', () => {
+    expect(active('a ‸*bold*‸ b')).toContain('bold');
+    expect(toggle('a ‸*bold*‸ b', 'bold').doc).toBe('a bold b');
+  });
+});

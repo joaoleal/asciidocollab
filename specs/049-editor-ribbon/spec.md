@@ -168,7 +168,7 @@ Keyboard users reach the toolbar with few Tab presses: each toolbar row is one T
 - For read-only users the toolbar's height follows the gear: the Settings row appears below the tab row when opened, as today's settings panel does; FR-005's fixed height applies to people who can edit.
 - The editor opens on the Write tab each time; the last-used tab is not remembered between sessions.
 - Settings keep today's storage: font size, theme, soft wrap and text preview persist as they do now, and blame stays a toggle that is not saved, as today; the row layout is stored the same way as the account-level ones.
-- The 240 px lower bound is the narrowest editor panel the layout allows: the panel cannot be dragged narrower (it could reach 150 px, 20 % of the space beside the widest file tree, before this feature). Nothing narrower is designed for.
+- The 240 px lower bound is the narrowest editor panel the layout allows: the panel cannot be dragged narrower (it could reach 150 px, 20 % of the space beside the widest file tree, before this feature). Nothing narrower is designed for. When the preview and comments are both open beside an editor area narrower than about 414 px, their own minimums win and the editor panel can go below 240 px.
 - Admonitions and headings are grouped into menus; the individual Heading 1-5 and admonition buttons are not kept alongside them.
 - The Description List action keeps today's markup, even though it is not a complete description-list entry; changing it is out of scope.
 - A contextual tab that appears only in a context is a known ribbon pattern; a patent check before commercial release should include it (raised during design, not a blocker for implementation).

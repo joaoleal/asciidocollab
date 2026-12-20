@@ -487,7 +487,7 @@ export function ProjectEditorLayout({
   const sharedSize = rightPanelShown ? 100 - RIGHT_PANEL_SIZE : 100;
   // The library sizes panels in percentages; the editor's floor is in pixels, so it follows the group's width.
   const panelsReference = useRef<HTMLDivElement>(null);
-  const editorMinSize = editorPanelMinSize(useElementWidth(panelsReference));
+  const editorMinSize = editorPanelMinSize(useElementWidth(panelsReference), { preview: previewShown, comments: rightPanelShown });
 
   return (
     // The editor is full-bleed: it cancels the dashboard <main>'s `p-6` with a negative margin and adds

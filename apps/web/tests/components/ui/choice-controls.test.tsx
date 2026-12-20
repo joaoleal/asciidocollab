@@ -215,6 +215,14 @@ describe('Select', () => {
       ]);
     });
 
+    test('inside a toolbar, only up and down change the value; left, right, Home and End are the toolbar\'s', () => {
+      const onChange = jest.fn();
+      render(<div role="toolbar" aria-label="Settings tools"><Cities start="lima" onChange={onChange} /></div>);
+      expect(press('ArrowRight', 'ArrowLeft', 'End', 'Home')).toEqual(['Lima', 'Lima', 'Lima', 'Lima']);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(press('ArrowDown')).toEqual(['Lisbon']);
+    });
+
     test('a step past either end changes nothing', () => {
       const onChange = jest.fn();
       render(<Cities start="bern" onChange={onChange} />);

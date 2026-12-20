@@ -148,7 +148,7 @@ test.describe('editor ribbon', () => {
     await page.getByRole('tab', { name: 'Write' }).click();
 
     await ribbon(page).getByRole('button', { name: 'More tools' }).click();
-    const superscript = page.getByRole('menuitem', { name: /Superscript/ });
+    const superscript = page.getByRole('menuitemcheckbox', { name: /Superscript/ });
     await expect(superscript).toContainText('^sup^');
     await superscript.click();
     await expect(editorContent(page)).toBeFocused();

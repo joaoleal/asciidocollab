@@ -55,6 +55,9 @@ const toKey = (value: string) => (value === "" ? UNSET : value);
 /** How long a pause ends the word being typed to find an option, in ms. */
 const TYPING_PAUSE_MS = 1000;
 
+/** The keys a toolbar moves its focus with, which a select inside one leaves to it. */
+const ROVING_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
+
 /** Finds the option that a key moves to while the list is closed. A key that does not move gives undefined. */
 function movedTo<Option extends SelectOption>(key: string, options: readonly Option[], value: string): Option | undefined {
   const pickable = options.filter((option) => !option.unavailable);
@@ -91,6 +94,8 @@ function useClosedKeys<Option extends SelectOption>(options: readonly Option[], 
   const typed = React.useRef({ text: "", at: 0 });
   return (event: React.KeyboardEvent) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    // In a toolbar, left, right, Home and End move between its controls; only up and down change the value.
+    if (ROVING_KEYS.has(event.key) && event.currentTarget instanceof Element && event.currentTarget.closest("[role='toolbar']") !== null) return;
     let target: Option | undefined;
     if (event.key.length === 1) {
       const pending = event.timeStamp - typed.current.at < TYPING_PAUSE_MS ? typed.current.text : "";

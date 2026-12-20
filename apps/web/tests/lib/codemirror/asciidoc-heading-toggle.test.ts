@@ -46,7 +46,11 @@ describe('setHeadingLevel', () => {
 
   test('prefixes a line that is not a heading, as the toolbar always has', () => {
     expect(choose('Plain‸ text', 2)).toBe('== Plain text');
-    expect(choose('== ‸', 2)).toBe('== == ');
+  });
+
+  test('treats markers with no title yet as that level: the same level removes them, another replaces them', () => {
+    expect(choose('== ‸', 2)).toBe('');
+    expect(choose('== ‸', 3)).toBe('=== ');
   });
 
   test('prefixes a heading-like line inside a listing block rather than replacing it', () => {
@@ -71,5 +75,16 @@ describe('setHeadingLevel and the cursor', () => {
     const next = state.update(setHeadingLevel(state, 3)).state;
     expect(next.doc.toString()).toBe('= Doc\n\n=== Title');
     expect(next.doc.sliceString(next.selection.main.head - 2, next.selection.main.head + 3)).toBe('Title');
+  });
+
+  it('replaces markers that have no title yet instead of stacking a second set', () => {
+    const state = asciidocState('= Doc\n\n== ‸');
+    const next = state.update(setHeadingLevel(state, 3)).state;
+    expect(next.doc.toString()).toBe('= Doc\n\n=== ');
+    expect(next.selection.main.head).toBe(next.doc.length);
+  });
+
+  it('leaves an example block delimiter, which has no space after its marks, to be prefixed like any line', () => {
+    expect(choose('= Doc\n\n‸====', 2)).toBe('= Doc\n\n== ====');
   });
 });

@@ -130,3 +130,31 @@ describe('tableTools', () => {
     expect(parsed.bodyRows[1]?.cells.map((cell) => cell.trim())).toContain('A');
   });
 });
+
+/** The actions as the ribbon last drew them, for the table the cursor is in now. */
+function drawn(view: EditorView): TableTool[] {
+  const context = view.state.field(tableContextField);
+  if (context === null) throw new Error('cursor not in a table');
+  return tableTools(context, view.state.sliceDoc(context.tableFrom, context.tableTo));
+}
+
+describe('a table action run after the document changed', () => {
+  test('does nothing once the table is gone, instead of rewriting the text now in its place', () => {
+    const doc = `Intro\n\n${TABLE_2X2}\n`;
+    const view = editor(doc, doc.indexOf('|c') + 1);
+    const tools = drawn(view);
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'Plain text that is no table at all' } });
+    named(tools, 'Format Table').run(view);
+    expect(view.state.doc.toString()).toBe('Plain text that is no table at all');
+  });
+
+  test('removes the row the cursor is in now, when a row was added above it since', () => {
+    const doc = `Intro\n\n${TABLE_2X2}\n`;
+    const view = editor(doc, doc.indexOf('|c') + 1);
+    const tools = drawn(view);
+    const above = view.state.doc.toString().indexOf('|c');
+    view.dispatch({ changes: { from: above, insert: '|x |y\n' } });
+    named(tools, 'Remove Row').run(view);
+    expect(cellsOf(parseTable(view.state.doc.toString().slice('Intro\n\n'.length)))).toEqual(['a,b', 'x,y']);
+  });
+});

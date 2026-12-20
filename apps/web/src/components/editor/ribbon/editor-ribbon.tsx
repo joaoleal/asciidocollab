@@ -392,7 +392,7 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
       ) : (
         <IconButton size="toolbar" label={tool.name} icon={<Icon />} tooltip={tooltip} pressed={pressed} disabledReason={reason} onClick={() => run(tool.run)} />
       )),
-      more: [{ kind: 'action', id: tool.id, name: tool.name, hint: tool.markup, reason: reason || null, onSelect: () => run(tool.run) }],
+      more: [{ kind: 'action', id: tool.id, name: tool.name, hint: tool.markup, reason: reason || null, checked: pressed, onSelect: () => run(tool.run) }],
     };
   };
 
@@ -404,7 +404,9 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
     more: [
       { kind: 'label', id: `${tool.id}-label`, name: tool.name },
       ...tool.entries.map((entry): MoreEntry => ({
-        kind: 'action', id: entry.id, name: entry.name, hint: entry.markup, reason: view === null ? LOADING : null, onSelect: () => run(entry.run),
+        kind: 'action', id: entry.id, name: entry.name, hint: entry.markup, reason: view === null ? LOADING : null,
+        checked: entry.headingLevel === undefined ? undefined : entry.headingLevel === editorState.headingLevel,
+        onSelect: () => run(entry.run),
       })),
     ],
   });

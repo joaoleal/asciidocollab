@@ -35,28 +35,30 @@ export interface TableTool {
 
 type TableOp = (text: string) => string | TableOpResult<string>;
 
+/** An action before it is bound to an editor: what it would do to the table text it is given. */
+type TableAction = Omit<TableTool, 'run'> & { op: TableOp };
+
 /**
- * Applies `op` to the table as the document holds it now, re-reading its bounds from the editor so an edit made since
- * the ribbon last rendered (by the author or a collaborator) is not overwritten; falls back to `context` when the
- * editor reports no table.
+ * Runs action `id` on the table as the document holds it now. The bounds, the cursor's row and column and the reason
+ * are all read again from the editor, so an edit made since the ribbon last rendered (by the author or a collaborator)
+ * is never overwritten and the action never runs where it is now unavailable. With the cursor no longer in a table it
+ * does nothing; only an editor without table tracking falls back to `context`.
  */
-function applyToTable(view: EditorView, context: TableContext, op: TableOp): void {
-  const live = view.state.field(tableContextField, false) ?? context;
+function runLive(view: EditorView, context: TableContext, id: string): void {
+  const tracked = view.state.field(tableContextField, false);
+  const live = tracked === undefined ? context : tracked;
+  if (live === null) return;
   const text = view.state.sliceDoc(live.tableFrom, live.tableTo);
-  const result = op(text);
+  const action = tableActions(live, text).find((candidate) => candidate.id === id);
+  if (action === undefined || action.reason !== null) return;
+  const result = action.op(text);
   const rewritten = typeof result === 'string' ? result : (result.ok ? result.value : null);
   if (rewritten === null) return;
   view.dispatch({ changes: { from: live.tableFrom, to: live.tableTo, insert: rewritten } });
 }
 
-/**
- * The Table tab's actions at the cursor, each with why it is unavailable, if it is.
- *
- * @param context - Where the cursor is in the table and the table's shape.
- * @param tableText - The table's text, for the spanning-cell checks.
- * @returns The nine table actions in order.
- */
-export function tableTools(context: TableContext, tableText: string): TableTool[] {
+/** The Table tab's actions with what each does to a table text, computed for `context`. */
+function tableActions(context: TableContext, tableText: string): TableAction[] {
   const { cursorRowIndex: row, cursorColumnIndex: column, rowCount, columnCount, isInHeader } = context;
   const spanAtCursor = checkSpanConflict(tableText, column);
   const spanAtLeft = column > 0 && checkSpanConflict(tableText, column, column - 1);
@@ -66,7 +68,7 @@ export function tableTools(context: TableContext, tableText: string): TableTool[
   const tool = (
     id: string, name: string, icon: RibbonIcon, group: TableTool['group'], nameRank: number, keepRank: number,
     reason: string | null, op: TableOp,
-  ): TableTool => ({ id, name, icon, group, nameRank, keepRank, reason, run: (view) => applyToTable(view, context, op) });
+  ): TableAction => ({ id, name, icon, group, nameRank, keepRank, reason, op });
 
   let removeRowReason: string | null = null;
   if (isInHeader) removeRowReason = 'Cannot remove the header row';
@@ -95,4 +97,15 @@ export function tableTools(context: TableContext, tableText: string): TableTool[
     tool('move-column-right', 'Move Column Right', ArrowRight, 'move', 3, 61, rightReason, (text) => moveColumn(text, column, 'right')),
     tool('format-table', 'Format Table', AlignJustify, 'format', 6, 80, null, (text) => formatTable(text)),
   ];
+}
+
+/**
+ * The Table tab's actions at the cursor, each with why it is unavailable, if it is.
+ *
+ * @param context - Where the cursor is in the table and the table's shape.
+ * @param tableText - The table's text, for the spanning-cell checks.
+ * @returns The nine table actions in order.
+ */
+export function tableTools(context: TableContext, tableText: string): TableTool[] {
+  return tableActions(context, tableText).map(({ op: _op, ...action }) => ({ ...action, run: (view) => runLive(view, context, action.id) }));
 }

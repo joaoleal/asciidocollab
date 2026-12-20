@@ -307,6 +307,12 @@ End-of-feature code review (`/code-review`, after the full gate passed):
   title typed next landed before it (the list tools carried this from the old toolbar). Tests added.
 - Changed, decided with the user: inside the Font size field, ArrowLeft/ArrowRight, Home and End move the caret instead
   of roving the toolbar (research R1 and `contracts/ribbon-ui.md` updated).
+- Second pass, fixed with tests: a Select inside a toolbar no longer changes its value on ArrowLeft/ArrowRight, Home or
+  End (they rove); a table action run after the document changed re-reads the table the cursor is in, and does nothing
+  once it is gone, instead of rewriting the old range; the editor panel's floor is capped so the preview and comments
+  keep their own minimums; a bare `== ` line counts as level 2, so choosing a level replaces it instead of stacking, and
+  a `====` delimiter is never read as a heading; a selection of styled text with its marks toggles the style off; style
+  entries in More tools show and announce their on-state, and heading entries the current level.
 
 Polish results:
 

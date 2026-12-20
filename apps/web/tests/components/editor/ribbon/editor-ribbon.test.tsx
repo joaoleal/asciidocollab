@@ -404,10 +404,21 @@ describe('EditorRibbon in a narrow editor', () => {
     const more = tool('More tools');
     expect(within(tools()).queryByRole('button', { name: 'Superscript' })).not.toBeInTheDocument();
     fireEvent.keyDown(more, { key: 'Enter' });
-    const entry = screen.getByRole('menuitem', { name: /^Superscript/ });
+    const entry = screen.getByRole('menuitemcheckbox', { name: /^Superscript/ });
     expect(entry).toHaveTextContent('Superscript^sup^');
     fireEvent.click(entry);
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  test('checks the styles that apply at the cursor and the current heading level in More tools', () => {
+    mockWidth.value = 40;
+    render(<EditorRibbon {...settings({ view: editor('== Title with ^s‸up^') })} />);
+    fireEvent.keyDown(tool('More tools'), { key: 'Enter' });
+    expect(screen.getByRole('menuitemcheckbox', { name: /^Superscript/ })).toBeChecked();
+    expect(screen.getByRole('menuitemcheckbox', { name: /^Bold/ })).not.toBeChecked();
+    expect(screen.getByRole('menuitemcheckbox', { name: /^Heading 2/ })).toBeChecked();
+    expect(screen.getByRole('menuitemcheckbox', { name: /^Heading 3/ })).not.toBeChecked();
+    expect(screen.getByRole('menuitem', { name: /^Link/ })).toBeInTheDocument();
   });
 
   test('drops names before moving any tool', () => {

@@ -83,7 +83,9 @@ function spansIn(parser: Parser, text: string, base: number, from: number, to: n
         end += 1;
         markerLength = 2;
       }
-      if (start + markerLength > from || to > end - markerLength) return;
+      // Inside means within the marks, or a selection of exactly the styled text marks included.
+      const covered = from === start && to === end;
+      if (!covered && (start + markerLength > from || to > end - markerLength)) return;
       found.set(format, { from: base + start, to: base + end, markerLength });
       inner.push([start + markerLength, end - markerLength]);
     },

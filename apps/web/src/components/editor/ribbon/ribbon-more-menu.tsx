@@ -24,6 +24,8 @@ export interface MoreAction {
   hint?: string;
   /** Why the entry cannot run now; it is shown and the entry does nothing. */
   reason?: string | null;
+  /** For a style or a heading level: whether it applies at the cursor, so the entry shows and announces it as checked. */
+  checked?: boolean;
   /** Runs the entry. */
   onSelect: () => void;
 }
@@ -159,21 +161,25 @@ export function RibbonMoreMenu({ groups, closeSignal, onRan }: RibbonMoreMenuPro
                 }
                 default: {
                   const unavailable = entry.reason !== undefined && entry.reason !== null;
-                  return (
-                    <DropdownMenuItem
-                      key={entry.id}
-                      aria-disabled={unavailable || undefined}
-                      hint={unavailable ? (entry.reason ?? undefined) : entry.hint}
-                      onSelect={(event) => {
-                        if (unavailable) {
-                          event.preventDefault();
-                          return;
-                        }
-                        runAndClose(entry.onSelect);
-                      }}
-                    >
+                  const shared = {
+                    'aria-disabled': unavailable || undefined,
+                    hint: unavailable ? (entry.reason ?? undefined) : entry.hint,
+                    onSelect: (event: Event) => {
+                      if (unavailable) {
+                        event.preventDefault();
+                        return;
+                      }
+                      runAndClose(entry.onSelect);
+                    },
+                  };
+                  return entry.checked === undefined ? (
+                    <DropdownMenuItem key={entry.id} {...shared}>
                       {entry.name}
                     </DropdownMenuItem>
+                  ) : (
+                    <DropdownMenuCheckboxItem key={entry.id} checked={entry.checked} {...shared}>
+                      {entry.name}
+                    </DropdownMenuCheckboxItem>
                   );
                 }
               }
