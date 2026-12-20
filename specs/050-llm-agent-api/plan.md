@@ -164,7 +164,11 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
 - **Architecture model**: the `docs/architecture` change (AGENTS.md rule) adds the `apps/mcp` container, its deployment
   node and CI job; the new domain ports (`DpopProofVerifier`, `SvgValidator`, `MediaTypeSniffer`, the `ports/agent/*`
   repositories, `NotificationRepository`, the collab ports) and their infrastructure adapters; the new api→collab
-  internal endpoints; and the mcp→api and mcp→oauth calls.
+  internal endpoints; and the mcp→api and mcp→oauth calls. The planned model is the `llmAgentApi` diff in
+  `docs/architecture/diff-050-llm-agent-api.c4`. Its six static views wait in
+  `specs/050-llm-agent-api/architecture/views-agents.c4` and move into `views.c4` when the diff is applied. Applying it
+  also means *Sync with latest* and a manual arrangement in every saved view the new elements reach, as the README's
+  *Saved layouts* section describes.
 
 **Security constitution (v1.3.0)**
 
