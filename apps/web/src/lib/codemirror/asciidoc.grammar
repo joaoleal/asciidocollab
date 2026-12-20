@@ -41,6 +41,7 @@
   paragraphLineToken,
   verbatimParagraphToken, commentParagraphToken,
   boldMarkToken, italicMarkToken, monoMarkToken, highlightMarkToken, subscriptMarkToken, superscriptMarkToken,
+  passthroughMarkToken, listContinuationToken,
   xrefOpen,
   blockColsToken,
   authorLineToken, revisionLineToken,
@@ -117,7 +118,7 @@ BlockMacro        { blockMacroToken }
 // A description-list entry. The external tokenizer emits `descListToken` for ONLY the term plus its
 // `::`/`;;` separator (not the rest of the line), so any definition on the same line is parsed as
 // `inlineContent` and reads as body text — keeping it the same colour as a wrapped continuation line.
-DescriptionList   { DescTerm inlineContent? lineEnd DescriptionContinuation* }
+DescriptionList   { DescTerm inlineContent? lineEnd (DescriptionContinuation | ListContinuation)* }
 DescTerm          { descListToken }
 // A block title `.Title`: the token is the leading `.`, and the title text carries inline markup.
 BlockTitle        { blockTitleToken inlineContent? lineEnd }
@@ -153,11 +154,14 @@ PageBreak         { pageBreakToken }
 // Principal text is OPTIONAL: an empty marker line (`. ` / `* ` with nothing after) is still a list
 // item, and a glued following line is its principal-text continuation — so an empty item never breaks
 // the list (it would otherwise error-recover and drop the rest of the list to a paragraph).
-UnorderedListItem { UnorderedMark inlineContent? lineEnd Continuation* }
-OrderedListItem   { OrderedMark   inlineContent? lineEnd Continuation* }
+UnorderedListItem { UnorderedMark inlineContent? lineEnd itemContinuation* }
+OrderedListItem   { OrderedMark   inlineContent? lineEnd itemContinuation* }
 // A callout list item `<1> text` / `<.> text`, explaining the numbered callout in the code above it.
-CalloutListItem   { CalloutListMark inlineContent? lineEnd Continuation* }
+CalloutListItem   { CalloutListMark inlineContent? lineEnd itemContinuation* }
 Continuation            { continuationLineToken continuationText }
+// A `+` line joining the next block to the list item or entry above (a list continuation).
+ListContinuation        { listContinuationToken }
+itemContinuation        { Continuation | ListContinuation }
 DescriptionContinuation { continuationLineToken continuationText }
 
 // ── Delimited blocks ──────────────────────────────────────────────────────────
@@ -236,8 +240,8 @@ AdmonitionWarningBlock   { AdmonWarningAnnotation   admonitionMeta* ExampleFence
 AdmonitionImportantBlock { AdmonImportantAnnotation admonitionMeta* ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
 AdmonitionCautionBlock   { AdmonCautionAnnotation   admonitionMeta* ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
 
-CheckDoneItem  { CheckDoneMark inlineContent? lineEnd Continuation* }
-CheckTodoItem  { CheckTodoMark inlineContent? lineEnd Continuation* }
+CheckDoneItem  { CheckDoneMark inlineContent? lineEnd itemContinuation* }
+CheckTodoItem  { CheckTodoMark inlineContent? lineEnd itemContinuation* }
 
 AuthorLine   { authorLineToken }
 RevisionLine { revisionLineToken }
@@ -305,7 +309,7 @@ inlineContent { inline+ }
 inline {
   Bold | Italic | Monospace | Highlight | Subscript | Superscript |
   RoleSpan |
-  InlineSet | AttributeReference | CrossReference | Footnote | InlineMacro |
+  InlineSet | AttributeReference | CounterReference | CrossReference | Footnote | InlineMacro |
   Passthrough | BiblioAnchor | InlineAnchor | Replacement | Entity | Callout |
   UiMacro | InlineStem | Link | SmartQuote | HardBreak |
   inlineWord | spaceTok | punctFallback | ltFallback | quoteFallback | markFallback | sentencePunct | Escape
@@ -340,6 +344,8 @@ RoleSpan   { roleSpanMark }
 Escape             { escapeMark }
 InlineSet          { inlineSet }
 AttributeReference { attrRef }
+// `{counter:name}` / `{counter2:name:start}`: a counter, which Asciidoctor renders as its next value.
+CounterReference   { counterRef }
 // A cross-reference `<<target>>` or `<<target,label>>`. The target id and the optional display
 // label are distinct sub-nodes (FR-045) so the theme can colour them differently (target = link,
 // label = body text). The interior tokens come from the scoped `@local tokens` group (below the main
@@ -365,7 +371,8 @@ InlineMacro        { inlineMacroToken | inlineMacroMark | targetlessMacroMark }
 // Each only matches its full shape; an unmatched lone starter char falls through to
 // `punctFallback` / `ltFallback` so ordinary prose (arithmetic, parentheses, `Q&A`,
 // comparisons) still tokenizes without parser errors.
-Passthrough   { passMark }
+// `+++raw+++`, `++raw++` anywhere, and `+raw+` at word boundaries, as Asciidoctor matches them.
+Passthrough   { passthroughMarkToken }
 InlineAnchor  { anchorMark }
 BiblioAnchor  { biblioMark }
 Replacement   { replacementMark }
@@ -383,7 +390,7 @@ HardBreak     { hardBreakToken }
   // UI/math macros share a letter prefix with `inlineWord`, so the DFA needs an explicit
   // order. Precedence only applies when the macro token actually matches its full `name:[…]`
   // shape; a plain word that merely starts with the same letters still falls to `inlineWord`.
-  @precedence { inlineSet, attrRef, footnoteMark, stemMark, targetlessMacroMark, uiMacroMark, inlineMacroMark, bareUrl, inlineWord }
+  @precedence { inlineSet, counterRef, attrRef, footnoteMark, stemMark, targetlessMacroMark, uiMacroMark, inlineMacroMark, bareUrl, inlineWord }
 
   // Raw body line — any non-empty line inside delimited blocks
   rawBodyLine { ![\n]+ "\n" }
@@ -407,6 +414,7 @@ HardBreak     { hardBreakToken }
 
   // Inline construct tokens
   attrRef { "{" $[a-zA-Z0-9_] $[a-zA-Z0-9_-]* "}" }
+  counterRef { "{" ("counter" | "counter2") ":" ![}\n]+ "}" }
   // Inline attribute assignment `{set:name:value}` (set) or `{set:name!}` (unset). The `set:` literal
   // and the `!`/`:`-gated tail keep it from colliding with a plain `{name}` reference (which forbids
   // `:`). Wins over `attrRef` by the explicit precedence (both begin with `{`).
@@ -414,8 +422,6 @@ HardBreak     { hardBreakToken }
 
   // Inline constructs (T019). Each is a single token spanning its full shape so a partial
   // match (e.g. a lone starter char) never leaks a stray sub-token into surrounding prose.
-  // passMark's inner run forbids spaces so spaced arithmetic (`1 + 2`) is not a passthrough.
-  passMark        { "+" ![+ \t\n]+ "+" }
   biblioMark      { "[[[" ![\]\n]+ "]]]" }
   anchorMark      { "[[" ![\]\n]+ "]]" }
   replacementMark { "(C)" | "(R)" | "(TM)" }
@@ -450,7 +456,7 @@ HardBreak     { hardBreakToken }
 
   // Lone narrowed-out starter chars that began no construct — kept as plain text so prose
   // tokenizes without parser errors (`1 + 2`, `f(x)`, `Q&A`, `a < b`, `[note]`, `don't`, `"x"`).
-  punctFallback { $[+\[(&\\] }
+  punctFallback { $[+\[(&\\{] }
   // A backslash escapes the markup character after it (`\*not bold*`, a table's `\|`): the pair is
   // plain text, so the character opens nothing. A lone backslash (`C:\Users`) is plain text too.
   escapeMark { "\\" $[*_`#^~+{\[<|'"\\] }

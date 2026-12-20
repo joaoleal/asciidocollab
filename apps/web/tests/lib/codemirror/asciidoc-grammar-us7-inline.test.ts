@@ -312,3 +312,41 @@ describe('block — callout lists', () => {
     expect(hasToken('<1>: x\n', 'CalloutListItem')).toBe(false);
   });
 });
+
+describe('inline — passthroughs follow Asciidoctor\'s forms', () => {
+  test('triple, double and spaced single passthroughs', () => {
+    const source = 'Pass +++<b>x</b>+++ and ++Code++ and +literal x+ end.\n';
+    expect(textsOf(source, 'Passthrough')).toEqual(['+++<b>x</b>+++', '++Code++', '+literal x+']);
+  });
+
+  test.each(['1 + 2 + 3\n', 'a+b+c\n', '+ a+\n'])('%j has no passthrough', (source) => {
+    expect(hasToken(source, 'Passthrough')).toBe(false);
+  });
+
+  test('C++ twice on a line is a passthrough, as Asciidoctor renders it ("C and C")', () => {
+    expect(textsOf('C++ and C++\n', 'Passthrough')).toEqual(['++ and C++']);
+  });
+
+  test('a ++++ passthrough block keeps its fences', () => {
+    const tree = 'x\n\n++++\n<b>raw</b>\n++++\n';
+    expect(hasToken(tree, 'PassthroughBlock')).toBe(true);
+    expect(hasToken(tree, 'Passthrough')).toBe(false);
+  });
+});
+
+describe('inline — a role in front of a formatting mark', () => {
+  test('[.role] before bold, italic and code belongs to the span', () => {
+    const source = 'A [.role]*bold role* and [.role]_x_ and [.role]`y` here.\n';
+    expect(textsOf(source, 'Bold')).toEqual(['[.role]*bold role*']);
+    expect(textsOf(source, 'Italic')).toEqual(['[.role]_x_']);
+    expect(textsOf(source, 'Monospace')).toEqual(['[.role]`y`']);
+  });
+});
+
+describe('inline — braces', () => {
+  test('a counter is a reference, and a lone brace is text', () => {
+    const source = 'Count {counter:item} and {counter2:x:1} and {1, 2, 3} here.\n';
+    expect(textsOf(source, 'CounterReference')).toEqual(['{counter:item}', '{counter2:x:1}']);
+    expect(hasToken(source, '⚠')).toBe(false);
+  });
+});

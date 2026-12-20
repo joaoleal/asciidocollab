@@ -370,6 +370,41 @@ function startsStyledBody(input: InputStream): boolean {
   return isOpenFenceLine(input, 0) || !startsDelimitedBlock(input);
 }
 
+/** Whether the line at `offset` is a `+` alone (trailing spaces aside). */
+function isPlusLine(input: InputStream, offset: number): boolean {
+  return input.peek(offset) === PLUS && isBlankLine(input, offset + 1);
+}
+
+/** The length of an attribute list `[…]` at the cursor (no newline or nested bracket inside), or `0`. */
+function roleAttributeLength(input: InputStream): number {
+  for (let offset = 1; offset < 120; offset++) {
+    const code = input.peek(offset);
+    if (code === RBRACK) return offset > 1 ? offset + 1 : 0;
+    if (code === NEWLINE || code === -1 || code === LBRACK) return 0;
+  }
+  return 0;
+}
+
+/**
+ * The length of an inline passthrough at the cursor: `+++raw+++` (anything up to the closing triple),
+ * else `++raw++` or `+raw+` by the bold rules, as Asciidoctor matches them.
+ *
+ * @param input - The token position, on the first `+`.
+ * @param stop - A table's cell separator, when the cursor sits in a table cell.
+ * @param memo - The parse's scan memo and the cursor's absolute position.
+ * @returns The passthrough's length, marks included, or `null`.
+ */
+function passthroughLength(input: InputStream, stop: number | undefined, memo: { memo: SpanScanMemo; position: number }): number | null {
+  if (input.peek(1) === PLUS && input.peek(2) === PLUS) {
+    let offset = 3;
+    while (input.peek(offset) !== -1 && input.peek(offset) !== NEWLINE) {
+      if (input.peek(offset) === PLUS && input.peek(offset + 1) === PLUS && input.peek(offset + 2) === PLUS) return offset > 3 ? offset + 3 : null;
+      offset++;
+    }
+  }
+  return scanInlineMark(input, PLUS, input.peek(-1), stop, memo)?.length ?? null;
+}
+
 /** One scan memo per parse: each parse reads its own input, so positions never mean other text. */
 const scanMemos = new WeakMap<InputStream, SpanScanMemo>();
 
@@ -417,6 +452,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     continuationLineToken, paragraphLineToken, verbatimParagraphToken, commentParagraphToken,
     authorLineToken, revisionLineToken,
     boldMarkToken, italicMarkToken, monoMarkToken, highlightMarkToken, subscriptMarkToken, superscriptMarkToken, xrefOpen,
+    passthroughMarkToken, listContinuationToken,
     blockColsToken,
     blankLineToken, endOfInputToken,
   } = T;
@@ -430,6 +466,15 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
   ]);
   // By the count of `=`: one is the document title, six the deepest section; seven or more is text.
   const titleTokens = [documentTitleToken, heading1Token, heading2Token, heading3Token, heading4Token, heading5Token];
+  /**
+   * Whether the line at the cursor is read by the line-start branches before any inline token: it
+   * belongs to the open block, or starts a description-list term (`` `code`:: ``).
+   */
+  function startsOwnLineAt(input: InputStream, stack: Stack): boolean {
+    return isLineStart(input) && (stack.canShift(paragraphLineToken) || stack.canShift(continuationLineToken) ||
+      (stack.canShift(descListToken) && findDescriptionTerm(input) !== null));
+  }
+
   // The styles that make a paragraph or an open block verbatim, and the one that makes it a comment.
   const styledBodyTokens = new Map([
     ...['source', 'listing', 'literal', 'pass', 'stem', 'latexmath', 'asciimath'].map((style): [string, number] => [style, verbatimParagraphToken]),
@@ -900,11 +945,38 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // emphasis read as the line's first inline. Taken here instead, the parser could shift the span
     // only by closing the block and opening a new paragraph, which then absorbed every following line
     // (a list item's `_Title_.` line swallowed the rest of the list).
+    // A role in front of a formatting mark (`[.role]*bold*`) belongs to the span; the boundary before
+    // the mark is the one before the `[`. `[.role]#x#` stays the role span the grammar reads.
+    const rolePrefix = input.next === LBRACK && !startsOwnLineAt(input, stack) ? roleAttributeLength(input) : 0;
+    if (rolePrefix > 0) {
+      const mark = input.peek(rolePrefix);
+      const token = mark === PLUS ? passthroughMarkToken : (mark === HASH ? undefined : emphasisTokens.get(mark));
+      const view = { peek: (offset: number): number => input.peek(rolePrefix + offset) };
+      const span = token !== undefined && stack.canShift(token)
+        ? scanInlineMark(view, mark, input.peek(-1), cellStop, { memo: scanMemo(input).memo, position: input.pos + rolePrefix })
+        : null;
+      if (token !== undefined && span !== null) {
+        input.advance(rolePrefix + span.length);
+        input.acceptToken(token);
+        return;
+      }
+    }
+
+    // An inline passthrough: `+++raw+++`, `++raw++`, or `+raw+` at word boundaries.
+    if (input.next === PLUS && !startsOwnLineAt(input, stack) && stack.canShift(passthroughMarkToken) &&
+        !(isLineStart(input) && startsDelimitedBlock(input))) {
+      const length = passthroughLength(input, cellStop, scanMemo(input));
+      if (length !== null) {
+        input.advance(length);
+        input.acceptToken(passthroughMarkToken);
+        return;
+      }
+    }
+
     const emphasis = emphasisTokens.get(input.next);
     // A line that belongs to the open block, or that starts a description-list term (`` `code`:: ``),
     // is read by the line-start branches first.
-    const startsOwnLine = isLineStart(input) && (stack.canShift(paragraphLineToken) || stack.canShift(continuationLineToken) ||
-      (stack.canShift(descListToken) && findDescriptionTerm(input) !== null));
+    const startsOwnLine = startsOwnLineAt(input, stack);
     if (emphasis !== undefined && !startsOwnLine) {
       const token = emphasis;
       if (stack.canShift(token)) {
@@ -1055,6 +1127,11 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // continuation is expected — untouched. The marker is ZERO-WIDTH, ending where the line starts
     // even if a declined branch above advanced: the line's text is parsed as inline content after it.
     if (readBlockStart(input, stack)) return;
+    // A `+` alone on its line joins the next block to the list item or entry above.
+    if (firstChar === PLUS && isPlusLine(input, lineStart - input.pos) && stack.canShift(listContinuationToken)) {
+      input.acceptTokenTo(listContinuationToken, lineStart + nextLineOffset(input, lineStart - input.pos));
+      return;
+    }
     if (firstChar !== NEWLINE && firstChar !== -1 && stack.canShift(continuationLineToken)) {
       input.acceptTokenTo(continuationLineToken, lineStart);
       return;

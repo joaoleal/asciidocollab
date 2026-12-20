@@ -125,6 +125,7 @@ export const asciidocHighlightTags = styleTags({
   UnorderedMark:      ad.markup,
   OrderedMark:        ad.markup,
   CalloutListMark:    ad.markup,
+  ListContinuation:   ad.markup,
   CheckDoneMark:      ad.checkDone,
   CheckTodoMark:      ad.checkTodo,
   // Parent list-item nodes → body inherits foreground
@@ -147,6 +148,7 @@ export const asciidocHighlightTags = styleTags({
   XrefTarget:         t.link,
   XrefLabel:          ad.xrefLabel,
   AttributeReference: ad.attrRef,
+  CounterReference:   ad.attrRef,
   AttributeEntry:     t.meta,
   InlineSet:          t.meta,
   Callout:            ad.callout,

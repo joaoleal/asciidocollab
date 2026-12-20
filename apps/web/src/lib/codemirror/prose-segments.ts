@@ -86,6 +86,9 @@ const INLINE_FORMAT_NODES = new Set(Object.keys(INLINE_FORMAT_MARKS));
 /** Section headings: the text is prose, the leading `=` marker is markup. */
 const HEADING_NODES = new Set(['Heading1', 'Heading2', 'Heading3', 'Heading4', 'Heading5']);
 
+/** A `+` line joining the next block to a list item. */
+const LIST_CONTINUATION_NODE = 'ListContinuation';
+
 /** A `.Title` line: its text is prose, its leading `.` is markup. */
 const BLOCK_TITLE_NODE = 'BlockTitle';
 
@@ -110,7 +113,7 @@ const OWN_SEGMENT_NODES = new Set([
  * author wrote (`an` → {@link PLACEHOLDER_AFTER_AN}), so it never provokes an a/an lint either.
  */
 const PLACEHOLDER_NODES = new Set([
-  'Monospace', 'AttributeReference', 'CrossReference', 'InlineStem', 'Passthrough', 'Link', 'InlineMacro',
+  'Monospace', 'AttributeReference', 'CounterReference', 'CrossReference', 'InlineStem', 'Passthrough', 'Link', 'InlineMacro',
   'UiMacro',
 ]);
 
@@ -300,6 +303,13 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       }
       return false;
     }
+    if (node.name === LIST_CONTINUATION_NODE) {
+      // The `+` joins a new block to the item: markup, and the end of the item's text.
+      for (let index = node.from; index < node.to; index++) cls[index] = DROP;
+      startSegment(node.from, true);
+      startSegment(node.to, false);
+      return false;
+    }
     if (OWN_SEGMENT_NODES.has(node.name)) {
       startSegment(node.from, true);
       startSegment(node.to, false);
@@ -319,11 +329,18 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       // `*bold*`, `__italic__`, `H~2~O`, `mc^2^`, `#marked#`: the marks go, so the text inside joins
       // the words around it (`**str**ong` → `strong`).
       const mark = INLINE_FORMAT_MARKS[node.name];
+      // A role in front of the marks (`[.role]*bold*`) is markup too.
+      let from = node.from;
+      if (text[from] === '[') {
+        const close = text.indexOf(']', from);
+        for (let index = from; index <= close; index++) cls[index] = DROP;
+        from = close + 1;
+      }
       // One token each. Bold, italic and highlight are constrained or unconstrained, and a constrained
       // span never opens with a doubled mark; a sub- or superscript has single marks.
       const doubles = node.name !== 'Subscript' && node.name !== 'Superscript';
-      const width = doubles && text[node.from + 1] === mark ? 2 : 1;
-      for (let index = node.from; index < node.from + width; index++) cls[index] = DROP;
+      const width = doubles && text[from + 1] === mark ? 2 : 1;
+      for (let index = from; index < from + width; index++) cls[index] = DROP;
       for (let index = node.to - width; index < node.to; index++) cls[index] = DROP;
       return; // keep descending: a construct inside is classified below
     }

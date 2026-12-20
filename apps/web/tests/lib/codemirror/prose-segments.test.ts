@@ -849,3 +849,18 @@ describe('extractProseSegments — callout lists', () => {
     expect(segmentTexts('<1> loads the library\n<.> prints a number\n')).toEqual(['loads the library', 'prints a number']);
   });
 });
+
+describe('extractProseSegments — list continuation and inline leaks', () => {
+  test('a + line attaching a block to a list item is markup between two units', () => {
+    expect(segmentTexts('* item\n+\nSecond paragraph here.\n')).toEqual(['item', 'Second paragraph here.']);
+  });
+
+  test('a role in front of bold, and passthroughs, leave no markup', () => {
+    expect(segmentTexts('A [.role]*bold role* word.\n')).toEqual(['A bold role word.']);
+    expect(segmentTexts('Pass ++Code++ and +literal x+ end.\n')).toEqual(['Pass Code and Code end.']);
+  });
+
+  test('a counter stands as a placeholder', () => {
+    expect(segmentTexts('Step {counter:item} here.\n')).toEqual(['Step Code here.']);
+  });
+});

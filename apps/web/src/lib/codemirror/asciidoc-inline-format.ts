@@ -15,6 +15,8 @@ export interface InlineSpan {
   to: number;
   /** Characters in each of the opening and closing marks: 1 constrained, 2 unconstrained. */
   markerLength: number;
+  /** Characters of opening markup, a role in front of the marks included (`[.role]*`); the marks alone when absent. */
+  openLength?: number;
 }
 
 interface FormatSpec {
@@ -76,6 +78,16 @@ function spansIn(parser: Parser, text: string, base: number, from: number, to: n
       let start = node.from;
       let end = node.to;
       let markerLength = 1;
+      // A role in front of the marks (`[.role]*bold*`) is part of the span's opening markup.
+      const role = text[start] === '[' ? text.indexOf(']', start) + 1 - start : 0;
+      if (role > 0) {
+        markerLength = text[start + role + 1] === mark && text[end - 2] === mark ? 2 : 1;
+        const coversSpan = from === start && to === end;
+        if (!coversSpan && (start + role + markerLength > from || to > end - markerLength)) return;
+        found.set(format, { from: base + start, to: base + end, markerLength, openLength: role + markerLength });
+        inner.push([start + role + markerLength, end - markerLength]);
+        return;
+      }
       if (doubledNode && text.startsWith(mark.repeat(2), start) && end - start >= 4 && text.slice(end - 2, end) === mark.repeat(2)) {
         markerLength = 2;
       } else if (!doubledNode && text[start - 1] === mark && text[end] === mark) {
@@ -155,7 +167,7 @@ export function toggleInlineFormatChange(state: EditorState, format: InlineForma
   if (span !== null) {
     return {
       changes: [
-        { from: span.from, to: span.from + span.markerLength },
+        { from: span.from, to: span.from + (span.openLength ?? span.markerLength) },
         { from: span.to - span.markerLength, to: span.to },
       ],
     };

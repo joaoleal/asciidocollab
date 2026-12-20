@@ -78,6 +78,10 @@ describe('toggleInlineFormatChange', () => {
     expect(next.selection.main.head).toBe(7);
   });
 
+  test('removes a role-prefixed bold with its role, which would otherwise show as text', () => {
+    expect(toggle('a [.role]*‸x‸* b', 'bold')).toEqual({ doc: 'a x b', selected: 'x' });
+  });
+
   test('removes unconstrained markers and keeps a selection on the same text', () => {
     expect(toggle('a ##‸mark‸## b', 'highlight')).toEqual({ doc: 'a mark b', selected: 'mark' });
   });
