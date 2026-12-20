@@ -251,3 +251,4 @@ export {
   type NotificationContent,
   type NotifyUsersCommand,
 } from './notifications/notify-users';
+export * from './agent';
