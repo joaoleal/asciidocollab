@@ -1,8 +1,13 @@
 /** @file A project's agent policy on the wire: the owner's form and the header every member sees. */
 import { z } from 'zod';
 import {
+  AGENT_INSTANCE_DEFAULT_KEYS,
+  AGENT_INSTANCE_MODES,
   PROJECT_AGENT_DELETE_MOVE_CHOICES,
   PROJECT_AGENT_POLICY_MODES,
+  type AgentGrantState,
+  type AgentInstanceDefaultKey,
+  type AgentInstanceMode,
   type ProjectAgentDeleteMoveChoice,
   type ProjectAgentPolicyMode,
 } from '@asciidocollab/primitives';
@@ -49,3 +54,55 @@ export const updateProjectAgentPolicySchema = z
   .strict();
 /** A parsed policy change. */
 export type UpdateProjectAgentPolicyInput = z.infer<typeof updateProjectAgentPolicySchema>;
+
+/** What a member may do with one agent connected to a project. */
+export type ProjectAgentActionDto = 'disconnect';
+
+/** One agent connected to a project, as its AI agents section lists it. */
+export interface ProjectAgentDto {
+  /** The grant's id. */
+  id: string;
+  /** The agent client's name. */
+  agentName: string;
+  /** The member who connected it. */
+  userName: string;
+  /** Whether the viewer connected it. */
+  own: boolean;
+  /** Active, paused, or revoked. */
+  state: AgentGrantState;
+  /** Why a paused grant is paused, or null. */
+  pauseReason: string | null;
+  /** What the grant allows. */
+  scopes: string[];
+  /** The paths it is confined to; empty for the whole project. */
+  pathPatterns: string[];
+  /** ISO time the grant ends. */
+  expiresAt: string;
+  /** ISO time the agent last used it. */
+  lastUsedAt: string;
+  /** What the viewer may do with it; the page shows only these. */
+  allowedActions: ProjectAgentActionDto[];
+}
+
+/** The instance's agent settings, as the administration page shows and changes them. */
+export interface InstanceAgentSettingsDto {
+  /** Off, approval required, or on. */
+  mode: AgentInstanceMode;
+  /** Whether a client may register itself, to wait for an administrator's approval. */
+  clientSelfRegistration: boolean;
+  /** The instance-wide limits. */
+  defaults: Record<AgentInstanceDefaultKey, number>;
+}
+
+/** Body of `PATCH /admin/agents/settings`: any subset of the settings, any subset of the limits. */
+export const updateInstanceAgentSettingsSchema = z
+  .object({
+    mode: z.enum(AGENT_INSTANCE_MODES).optional(),
+    clientSelfRegistration: z.boolean().optional(),
+    defaults: z
+      .partialRecord(z.enum(AGENT_INSTANCE_DEFAULT_KEYS), z.number().int().min(0).max(Number.MAX_SAFE_INTEGER))
+      .optional(),
+  })
+  .strict();
+/** A parsed instance settings change. */
+export type UpdateInstanceAgentSettingsInput = z.infer<typeof updateInstanceAgentSettingsSchema>;

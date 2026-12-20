@@ -9,6 +9,7 @@ import {
   AGENT_GRANT_PROJECT_REMOVED_REASONS,
   AGENT_GRANT_REVOKED_REASONS,
   AGENT_GRANT_STATES,
+  AGENT_INSTANCE_DEFAULT_KEYS,
   AGENT_INSTANCE_MODES,
   AGENT_REFUSAL_REASONS,
   AGENT_REQUEST_NOT_DELIVERED_REASONS,
@@ -94,6 +95,19 @@ describe('agent closed value sets', () => {
     expect([...PROJECT_AGENT_POLICY_MODES]).toEqual(['DISABLED', 'SUGGEST_ONLY', 'ALLOWED']);
     expect([...PROJECT_AGENT_DELETE_MOVE_CHOICES]).toEqual(['NEVER', 'WITH_APPROVAL', 'WITHOUT_APPROVAL']);
     expect([...AGENT_INSTANCE_MODES]).toEqual(['off', 'approval_required', 'on']);
+    expect([...AGENT_INSTANCE_DEFAULT_KEYS]).toEqual([
+      'readMaxBytes',
+      'batchMaxChanges',
+      'batchMaxBytes',
+      'searchMaxResults',
+      'editsPerDay',
+      'openSuggestionsPerProject',
+      'suggestionsPerProposal',
+      'maxGrantLifetimeDays',
+      'idleRevokeDays',
+      'deletionThresholdPercent',
+      'deletionThresholdChars',
+    ]);
     expect([...AGENT_GRANT_STATES]).toEqual(['ACTIVE', 'PAUSED', 'REVOKED']);
     expect([...AGENT_GRANT_PAUSE_REASONS]).toEqual(['USER', 'QUOTA']);
     expect([...AGENT_GRANT_REVOKED_REASONS]).toEqual([

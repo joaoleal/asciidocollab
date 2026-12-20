@@ -19,6 +19,26 @@ export const AGENT_INSTANCE_MODES = ['off', 'approval_required', 'on'] as const;
 export type AgentInstanceMode = (typeof AGENT_INSTANCE_MODES)[number];
 
 /**
+ * The instance-wide limits an administrator may change, in a fixed order: read and batch sizes,
+ * search results, the default quotas, grant lifetimes and the deletion thresholds.
+ */
+export const AGENT_INSTANCE_DEFAULT_KEYS = [
+  'readMaxBytes',
+  'batchMaxChanges',
+  'batchMaxBytes',
+  'searchMaxResults',
+  'editsPerDay',
+  'openSuggestionsPerProject',
+  'suggestionsPerProposal',
+  'maxGrantLifetimeDays',
+  'idleRevokeDays',
+  'deletionThresholdPercent',
+  'deletionThresholdChars',
+] as const;
+/** The name of one instance-wide agent limit. */
+export type AgentInstanceDefaultKey = (typeof AGENT_INSTANCE_DEFAULT_KEYS)[number];
+
+/**
  * Narrows any value to a project agent policy mode.
  *
  * @param value - The candidate mode string.

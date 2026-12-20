@@ -23,6 +23,8 @@ import { usersRoute } from '../routes/admin/users';
 import { usersAdminStatusRoute } from '../routes/admin/users-admin-status';
 import { usersRemoveRoute } from '../routes/admin/users-remove';
 import { adminAgentsRoute } from '../routes/admin/agents';
+import { projectAgentPolicyRoutes } from '../routes/projects/agent-policy';
+import { projectAgentsRoutes } from '../routes/projects/agents';
 import { oauthRoutes, oauthDecisionRoute, oauthDeviceVerifyRoute } from '../routes/oauth';
 import { agentV1Routes } from '../routes/agent/v1';
 import { agentConsentRoutes } from '../routes/auth/me/agent-consent';
@@ -217,6 +219,8 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await innerApp.register(oauthDeviceVerifyRoute);
       await innerApp.register(agentConsentRoutes);
       await innerApp.register(ownAgentsRoutes);
+      await innerApp.register(projectAgentPolicyRoutes);
+      await innerApp.register(projectAgentsRoutes);
       await innerApp.register(projectDownloadRoute);
       await innerApp.register(fileDownloadRoute);
     });

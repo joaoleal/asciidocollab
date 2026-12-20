@@ -1,5 +1,5 @@
-import { isAgentInstanceMode } from '@asciidocollab/primitives';
-import type { AgentInstanceMode } from '@asciidocollab/primitives';
+import { AGENT_INSTANCE_DEFAULT_KEYS, isAgentInstanceMode } from '@asciidocollab/primitives';
+import type { AgentInstanceDefaultKey, AgentInstanceMode } from '@asciidocollab/primitives';
 import { ValidationError } from '../errors/common/validation-error';
 import type { SystemSettingRepository } from '../ports/admin/system-setting.repository';
 
@@ -38,22 +38,10 @@ export interface AgentInstanceDefaults {
   readonly deletionThresholdChars: number;
 }
 
-/** The keys of the defaults, in a fixed order. */
-const DEFAULT_KEYS = [
-  'readMaxBytes',
-  'batchMaxChanges',
-  'batchMaxBytes',
-  'searchMaxResults',
-  'editsPerDay',
-  'openSuggestionsPerProject',
-  'suggestionsPerProposal',
-  'maxGrantLifetimeDays',
-  'idleRevokeDays',
-  'deletionThresholdPercent',
-  'deletionThresholdChars',
-] as const satisfies ReadonlyArray<keyof AgentInstanceDefaults>;
+/** The keys of the defaults, in a fixed order; the browser's form reads the same list. */
+const DEFAULT_KEYS = AGENT_INSTANCE_DEFAULT_KEYS satisfies ReadonlyArray<keyof AgentInstanceDefaults>;
 
-type DefaultKey = (typeof DEFAULT_KEYS)[number];
+type DefaultKey = AgentInstanceDefaultKey;
 
 /**
  * Tells whether a value is acceptable for one default.

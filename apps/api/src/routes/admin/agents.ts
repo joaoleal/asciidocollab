@@ -6,9 +6,12 @@ import {
   AgentOAuthError,
   AgentStateTransitionError,
   UserId,
+  ValidationError,
 } from '@asciidocollab/domain';
-import type { AgentClient, AgentClientAction, DomainError } from '@asciidocollab/domain';
+import type { AgentClient, AgentClientAction, DomainError, InstanceAgentSettingsView } from '@asciidocollab/domain';
 import { AGENT_CLIENT_STATES, isAgentClientState } from '@asciidocollab/primitives';
+import { updateInstanceAgentSettingsSchema } from '@asciidocollab/shared';
+import type { InstanceAgentSettingsDto } from '@asciidocollab/shared';
 import { requireAuth, getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requireAdmin } from '../../plugins/require-admin';
 import { requestContextFrom } from '../../lib/request-context';
@@ -74,15 +77,63 @@ const idParameters = {
 } as const;
 
 /**
- * Registers the instance administrators' agent client routes: list, register, approve, suspend and
- * remove. Removal carries the `updatedAt` and grant count the administrator was shown and is refused
- * when either changed.
+ * Copies the settings view into the wire shape.
+ *
+ * @param view - The mode, self-registration switch and limits the use case returned.
+ * @returns The body the administration page reads.
+ */
+function settingsDto(view: InstanceAgentSettingsView): InstanceAgentSettingsDto {
+  return { mode: view.mode, clientSelfRegistration: view.clientSelfRegistration, defaults: { ...view.defaults } };
+}
+
+/** The refusal sent to anyone but an instance administrator. */
+const NOT_ADMIN = { error: { code: 'FORBIDDEN', message: 'Administrator access required' } } as const;
+
+/**
+ * Registers the instance administrators' agent routes: the instance settings (mode, client
+ * self-registration, default limits), and the clients' list, register, approve, suspend and remove.
+ * Removal carries the `updatedAt` and grant count the administrator was shown and is refused when either
+ * changed.
  *
  * @param app - The Fastify instance.
  */
 export async function adminAgentsRoute(app: FastifyInstance): Promise<void> {
   const limits = app.config.agent.browser;
   const preHandler = [requireAuth, requireAdmin];
+
+  app.get('/admin/agents/settings', { preHandler }, async (request, reply) => {
+    const result = await request.server.agent.getInstanceSettings.execute(
+      UserId.create(getAuthenticatedUserId(request)),
+      requestContextFrom(request),
+    );
+    if (!result.success) return reply.status(403).send(NOT_ADMIN);
+    return reply.header('cache-control', 'no-store').send(settingsDto(result.value));
+  });
+
+  app.patch<{ Body: unknown }>(
+    '/admin/agents/settings',
+    { preHandler, schema: { body: { type: 'object' } }, config: { rateLimit: routeRateLimit(limits.adminSettings) } },
+    async (request, reply) => {
+      const parsed = updateInstanceAgentSettingsSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'The settings change is not valid' } });
+      }
+      try {
+        const result = await request.server.agent.updateInstanceSettings.execute(
+          UserId.create(getAuthenticatedUserId(request)),
+          parsed.data,
+          requestContextFrom(request),
+        );
+        if (!result.success) return reply.status(403).send(NOT_ADMIN);
+        return reply.send(settingsDto(result.value));
+      } catch (error) {
+        if (error instanceof ValidationError) {
+          return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: error.message } });
+        }
+        throw error;
+      }
+    },
+  );
 
   app.get<{ Querystring: { q?: string; state?: string; cursor?: string; limit?: number } }>(
     '/admin/agents/clients',

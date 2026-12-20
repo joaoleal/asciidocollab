@@ -11,6 +11,7 @@ import {
   revokeAllAgentGrantsSchema,
   undoAcceptSuggestionsSchema,
   untrustedText,
+  updateInstanceAgentSettingsSchema,
   updateProjectAgentPolicySchema,
 } from '../../src/agent';
 import type { ProblemDetailsDto } from '../../src/agent';
@@ -88,6 +89,21 @@ describe('project agent policy', () => {
     expect(updateProjectAgentPolicySchema.safeParse({ deletionThresholdPercent: 101 }).success).toBe(false);
     expect(updateProjectAgentPolicySchema.safeParse({ deletionThresholdPercent: 0 }).success).toBe(false);
     expect(updateProjectAgentPolicySchema.safeParse({ deletionThresholdPercent: 1 }).success).toBe(true);
+  });
+});
+
+describe('instance agent settings', () => {
+  it('accepts any subset of the mode, the switch and the named limits', () => {
+    expect(updateInstanceAgentSettingsSchema.safeParse({ mode: 'on' }).success).toBe(true);
+    expect(updateInstanceAgentSettingsSchema.safeParse({ clientSelfRegistration: true, defaults: { editsPerDay: 50 } }).success).toBe(true);
+  });
+
+  it('refuses an unknown mode, an unknown limit, a fractional or negative limit and an unknown field', () => {
+    expect(updateInstanceAgentSettingsSchema.safeParse({ mode: 'sometimes' }).success).toBe(false);
+    expect(updateInstanceAgentSettingsSchema.safeParse({ defaults: { tokensPerDay: 5 } }).success).toBe(false);
+    expect(updateInstanceAgentSettingsSchema.safeParse({ defaults: { editsPerDay: 1.5 } }).success).toBe(false);
+    expect(updateInstanceAgentSettingsSchema.safeParse({ defaults: { editsPerDay: -1 } }).success).toBe(false);
+    expect(updateInstanceAgentSettingsSchema.safeParse({ approveEveryone: true }).success).toBe(false);
   });
 });
 
