@@ -22,7 +22,7 @@ function Row({ extra = false }: { extra?: boolean }) {
     <Toolbar label="Write tools">
       <Button size="toolbar" variant="ghost">Bold</Button>
       <Button size="toolbar" variant="ghost" disabledReason="The editor is still loading">Italic</Button>
-      <input aria-label="Font size" type="number" defaultValue={14} />
+      <input aria-label="Font size" type="text" defaultValue="14" />
       <Button size="toolbar" variant="ghost">Link</Button>
       {extra && <Button size="toolbar" variant="ghost">Footnote</Button>}
     </Toolbar>
@@ -43,9 +43,12 @@ describe('Toolbar', () => {
     press('ArrowRight');
     expect(screen.getByRole('button', { name: 'Italic' })).toHaveFocus();
     press('ArrowRight');
-    expect(screen.getByRole('spinbutton', { name: 'Font size' })).toHaveFocus();
-    // The field keeps the arrows for its own text; Link is reached from it by Tab order or the mouse.
-    act(() => screen.getByRole('button', { name: 'Link' }).focus());
+    const field = screen.getByRole('textbox', { name: 'Font size' });
+    expect(field).toHaveFocus();
+    if (!(field instanceof HTMLInputElement)) throw new Error('the field is not an input');
+    field.setSelectionRange(2, 2);
+    press('ArrowRight');
+    expect(screen.getByRole('button', { name: 'Link' })).toHaveFocus();
     press('ArrowRight');
     expect(screen.getByRole('button', { name: 'Bold' })).toHaveFocus();
     press('ArrowLeft');
@@ -59,7 +62,7 @@ describe('Toolbar', () => {
 
   test('leaves the up and down arrows to a number field, so it can still change its value', () => {
     render(<Row />);
-    const field = screen.getByRole('spinbutton', { name: 'Font size' });
+    const field = screen.getByRole('textbox', { name: 'Font size' });
     act(() => field.focus());
     const event = new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true });
     field.dispatchEvent(event);
@@ -67,16 +70,34 @@ describe('Toolbar', () => {
     expect(field).toHaveFocus();
   });
 
-  test('leaves the left and right arrows, Home and End to a text field, so its caret moves', () => {
+  test('leaves Home, End and the arrows inside the text to a text field, so its caret moves', () => {
     render(<Row />);
-    const field = screen.getByRole('spinbutton', { name: 'Font size' });
+    const field = screen.getByRole('textbox', { name: 'Font size' });
+    if (!(field instanceof HTMLInputElement)) throw new Error('the field is not an input');
     act(() => field.focus());
-    for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'End']) {
+    const kept = (key: string, caret: number, end = caret) => {
+      field.setSelectionRange(caret, end);
       const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
       field.dispatchEvent(event);
-      expect(event.defaultPrevented).toBe(false);
-      expect(field).toHaveFocus();
-    }
+      return !event.defaultPrevented && document.activeElement === field;
+    };
+    expect(kept('Home', 1)).toBe(true);
+    expect(kept('End', 1)).toBe(true);
+    expect(kept('ArrowLeft', 1)).toBe(true);
+    expect(kept('ArrowRight', 1)).toBe(true);
+    expect(kept('ArrowLeft', 0, 2)).toBe(true);
+    expect(kept('ArrowRight', 0, 2)).toBe(true);
+  });
+
+  test('moves on from a text field when an arrow points past the edge of its text', () => {
+    render(<Row />);
+    const field = screen.getByRole('textbox', { name: 'Font size' });
+    if (!(field instanceof HTMLInputElement)) throw new Error('the field is not an input');
+    act(() => field.focus());
+    field.setSelectionRange(0, 0);
+    press('ArrowLeft');
+    expect(screen.getByRole('button', { name: 'Italic' })).toHaveFocus();
+    expect(tabStops()).toEqual([screen.getByRole('button', { name: 'Italic' })]);
   });
 
   test('gives an item mounted later no Tab stop of its own', async () => {

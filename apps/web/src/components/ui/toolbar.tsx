@@ -3,10 +3,10 @@
 import * as React from "react";
 import { cn } from "@/lib/utilities";
 
-/** The controls a toolbar roves between. */
-/** Controls that take typed text, where the arrows, Home and End move the caret rather than the toolbar's focus. */
+/** Controls that take typed text, where Home, End and the arrows inside the text move the caret. */
 const TEXT_ENTRY = "textarea, input:not([type='button'], [type='checkbox'], [type='radio'], [type='submit'], [type='reset'])";
 
+/** The controls a toolbar roves between. */
 const ITEM_SELECTOR = "button, input, select, textarea, a[href], [role='combobox']";
 
 /** Settings of a row of controls that is one Tab stop. */
@@ -21,6 +21,24 @@ export interface ToolbarProperties {
   "data-testid"?: string;
 }
 
+/**
+ * Whether a key pressed in a text field moves its caret rather than the toolbar's focus: Home and End always, and an
+ * arrow unless the caret is at the edge of the text it points past, so the arrows still leave the field.
+ *
+ * @param field - The focused text field.
+ * @param key - The key pressed.
+ * @returns `true` when the field keeps the key.
+ */
+function keptByField(field: Element, key: string): boolean {
+  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || !field.matches(TEXT_ENTRY)) return false;
+  const { selectionStart, selectionEnd, value } = field;
+  // A field type without a caret position (such as `number`) gives no edge to leave at, so it keeps the keys.
+  if (selectionStart === null || selectionStart !== selectionEnd) return true;
+  if (key === "ArrowLeft") return selectionStart > 0;
+  if (key === "ArrowRight") return selectionStart < value.length;
+  return true;
+}
+
 /** Every control of the toolbar in document order, leaving out those under an `inert` subtree. */
 function itemsOf(container: HTMLElement): HTMLElement[] {
   return [...container.querySelectorAll<HTMLElement>(ITEM_SELECTOR)].filter((item) => item.closest("[inert]") === null);
@@ -28,7 +46,8 @@ function itemsOf(container: HTMLElement): HTMLElement[] {
 
 /**
  * A `role="toolbar"` row that is one Tab stop: ArrowLeft/ArrowRight (wrapping), Home and End move focus across its
- * controls in document order.
+ * controls in document order. In a text field Home, End and the arrows move the caret, and an arrow at the edge of the
+ * text moves on to the next control, so the field never traps focus.
  *
  * One keydown listener on the container serves every control, including unavailable buttons, which drop their own key
  * handlers. The container re-applies the Tab order whenever its contents change and whenever focus enters, so a control
@@ -83,8 +102,7 @@ export const Toolbar = React.forwardRef<HTMLDivElement, ToolbarProperties>(
     const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
       const element = container.current;
       if (element === null || !(event.target instanceof Node) || !element.contains(event.target)) return;
-      // A field that takes text keeps these keys for its caret; Tab still leaves it, so nothing traps focus.
-      if (event.target instanceof Element && event.target.matches(TEXT_ENTRY)) return;
+      if (event.target instanceof Element && keptByField(event.target, event.key)) return;
       const items = itemsOf(element);
       if (items.length === 0) return;
       const at = items.findIndex((item) => item.contains(event.target instanceof Node ? event.target : null));

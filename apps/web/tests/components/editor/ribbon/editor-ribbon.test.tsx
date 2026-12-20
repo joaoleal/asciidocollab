@@ -301,7 +301,7 @@ describe('EditorRibbon Settings tab', () => {
     for (const name of ['Decrease font size', 'Increase font size', 'Soft Wrap', 'Text preview', 'Blame']) {
       expect(within(row).getByRole('button', { name })).toBeInTheDocument();
     }
-    expect(within(row).getByRole('spinbutton', { name: 'Font size' })).toHaveValue(14);
+    expect(within(row).getByRole('spinbutton', { name: 'Font size' })).toHaveAttribute('aria-valuenow', '14');
     expect(within(row).getByRole('combobox', { name: 'Theme' })).toBeInTheDocument();
     expect(within(row).getByRole('radio', { name: '2 rows' })).toHaveAttribute('aria-checked', 'true');
   });

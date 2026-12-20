@@ -313,6 +313,10 @@ End-of-feature code review (`/code-review`, after the full gate passed):
   keep their own minimums; a bare `== ` line counts as level 2, so choosing a level replaces it instead of stacking, and
   a `====` delimiter is never read as a heading; a selection of styled text with its marks toggles the style off; style
   entries in More tools show and announce their on-state, and heading entries the current level.
+- Second pass, decided with the user: the Font size field trapped keyboard focus (arrows stayed in it, and Tab back
+  into the row returned to it). An arrow at the edge of its text now moves on to the next control; Home, End and the
+  arrows inside the text still move the caret. The field became `type="text"` with `role="spinbutton"`, its
+  ArrowUp/ArrowDown stepping the size. Tests added.
 
 Polish results:
 

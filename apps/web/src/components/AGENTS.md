@@ -31,7 +31,8 @@ component cannot do what you need, extend it there; never add an exception.
 - A button inside a form that submits it needs `type="submit"`; the default is `button`.
 - One `default` or `destructive` button per dialog or toolbar.
 - **A row of controls is a `Toolbar`**: one Tab stop for the whole row, the arrow keys (wrapping), Home and End
-  move inside it (a text field keeps them for its caret), and Tab leaves it. It remembers the item last focused, starts on a selected tab, and skips items
+  move inside it (in a text field Home, End and the arrows move the caret, and an arrow at the edge of the text moves on, so
+  use `type="text"`, not `number`, which hides the caret), and Tab leaves it. It remembers the item last focused, starts on a selected tab, and skips items
   under `[inert]`. Keys from a menu or popup it opened (a portal) are not its own, so a menu keeps its arrows. Never
   give the items their own `tabIndex`; the toolbar manages it.
 - **On is fill plus an underline.** A pressed `Button`/`IconButton` and the chosen `SegmentedControl` option draw

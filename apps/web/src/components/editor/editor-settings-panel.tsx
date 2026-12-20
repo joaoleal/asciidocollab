@@ -48,7 +48,7 @@ export function fontSizeSteps(fontSize: number): { smaller: FontSizeStep; larger
 }
 
 /**
- * The font size control: decrease, the size as a number field, increase. Each end is unavailable, with its reason, at
+ * The font size control: decrease, the size as a field that ArrowUp/ArrowDown step, increase. Each end is unavailable, with its reason, at
  * the smallest and largest size.
  *
  * @param props - The size and its setter.
@@ -68,16 +68,26 @@ export function FontSizeStepper({ fontSize, setFontSize }: { fontSize: number; s
         onClick={() => setFontSize(smaller.size)}
         disabledReason={smaller.reason}
       />
+      {/* Text rather than `number`, so the caret position is known and the arrows can leave the field at its edges. */}
       <input
-        type="number"
+        type="text"
+        inputMode="numeric"
+        role="spinbutton"
         value={fontSize}
-        min={FONT_SIZE_MIN}
-        max={FONT_SIZE_MAX}
+        aria-valuenow={fontSize}
+        aria-valuemin={FONT_SIZE_MIN}
+        aria-valuemax={FONT_SIZE_MAX}
         aria-label="Font size"
         className="h-6 w-11 text-center text-sm border rounded"
         onChange={(event) => {
           const value = Number(event.target.value);
           if (value >= FONT_SIZE_MIN && value <= FONT_SIZE_MAX) setFontSize(value);
+        }}
+        onKeyDown={(event) => {
+          const step = { ArrowUp: larger, ArrowDown: smaller }[event.key];
+          if (step === undefined) return;
+          event.preventDefault();
+          if (step.reason === null) setFontSize(step.size);
         }}
       />
       <IconButton
