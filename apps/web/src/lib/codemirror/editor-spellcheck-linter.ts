@@ -1,6 +1,7 @@
 import { linter } from '@codemirror/lint';
 import type { Extension } from '@codemirror/state';
 import { asciidocSpellcheckSource } from '@/lib/codemirror/asciidoc-spellcheck';
+import { grammarRefreshEffect } from '@/lib/codemirror/editor-grammar-linter';
 
 /**
  * Builds the prose spell-check lint extension bound to the given ignore-list accessor, language, and
@@ -19,5 +20,10 @@ export function createSpellcheckLinter(
   enabled: boolean,
   getDefinedAttributeNames?: () => ReadonlySet<string>,
 ): Extension {
-  return linter(asciidocSpellcheckSource(getSpellIgnore, language, enabled, getDefinedAttributeNames));
+  // A refresh request (an input outside the document changed) re-runs it too, as it does the grammar
+  // check: with grammar off, nothing else would.
+  return linter(asciidocSpellcheckSource(getSpellIgnore, language, enabled, getDefinedAttributeNames), {
+    needsRefresh: (update) =>
+      update.transactions.some((transaction) => transaction.effects.some((effect) => effect.is(grammarRefreshEffect))),
+  });
 }
