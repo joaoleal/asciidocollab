@@ -1,0 +1,384 @@
+import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
+import type { FileNodeId } from '../../value-objects/ids/file-node-id';
+import type { ProjectId } from '../../value-objects/ids/project-id';
+import type { UserId } from '../../value-objects/ids/user-id';
+import type { YjsStateId } from '../../value-objects/ids/yjs-state-id';
+import type { AgentActivity } from '@asciidocollab/primitives';
+import type { TextEdit } from '../../text/carry-over';
+import type { Result } from '../../types/result';
+import type { ApplyOutcomeUnknownError } from '../../errors/content/apply-outcome-unknown';
+import type { DeadlineExceededError } from '../../errors/content/deadline-exceeded';
+import type { CollaborativeDocumentUnavailableError } from '../../errors/content/collaborative-document-unavailable';
+
+/** One live document: the project it belongs to and its collaborative state. */
+export interface LiveDocumentKey {
+  /** Project the document belongs to; the caller has already checked the document is in it. */
+  readonly projectId: ProjectId;
+  /** Collaborative state of the document. */
+  readonly yjsStateId: YjsStateId;
+}
+
+/**
+ * A document version: a time-based number that only increases, so a later version always means
+ * later content.
+ */
+export type ContentVersionNumber = number;
+
+/** Why a read failed: the live side could not be reached; nothing changed. */
+export type CollaborativeReadError = CollaborativeDocumentUnavailableError;
+
+/**
+ * Why a write did not report success: refused before it ran (nothing applied), dropped at its
+ * deadline (nothing applied), or lost on the way back (it may have applied; re-read).
+ */
+export type CollaborativeWriteError =
+  | CollaborativeDocumentUnavailableError
+  | DeadlineExceededError
+  | ApplyOutcomeUnknownError;
+
+/** Content with the version it is at. */
+export interface VersionedContent {
+  /** The live text, or null when the document has no content yet. */
+  readonly content: string | null;
+  /** The version that covers exactly this content. */
+  readonly version: ContentVersionNumber;
+}
+
+/** Who made a revision. */
+export interface RevisionAuthor {
+  /** A person typing, or an agent acting for one. */
+  readonly kind: 'user' | 'agent';
+  /** The person, or the person the agent acts for. */
+  readonly userId: UserId;
+  /** The agent's grant, for an agent revision. */
+  readonly grantId: AgentGrantId | null;
+}
+
+/** One journaled change to a live document. */
+export interface DocumentRevision {
+  /** Position in the document's journal. */
+  readonly seq: number;
+  /** Who made it. */
+  readonly by: RevisionAuthor;
+  /** When it closed. */
+  readonly at: Date;
+  /** Its edits, each in the coordinates of the text before it. */
+  readonly edits: readonly TextEdit[];
+}
+
+/** The revisions since a version, or a note that the journal no longer reaches back that far. */
+export type ChangesSince =
+  | {
+      /** The journal covers the requested version. */
+      readonly kind: 'revisions';
+      /** The version after the last revision. */
+      readonly version: ContentVersionNumber;
+      /** Revisions in order. */
+      readonly revisions: readonly DocumentRevision[];
+    }
+  | {
+      /** The version is older than the journal; the caller re-reads the document. */
+      readonly kind: 'too_old';
+      /** The current version. */
+      readonly version: ContentVersionNumber;
+    };
+
+/** Where an agent's change applies; resolved in the document at the batch's base version. */
+export type EditAnchor =
+  | {
+      /** Inclusive 1-based line range. */
+      readonly kind: 'lines';
+      /** First line. */
+      readonly from: number;
+      /** Last line. */
+      readonly to: number;
+    }
+  | {
+      /** A section, by its generated or explicit id. */
+      readonly kind: 'section';
+      /** Section id. */
+      readonly id: string;
+    }
+  | {
+      /** The n-th occurrence of a text. */
+      readonly kind: 'occurrence';
+      /** Text to look for. */
+      readonly text: string;
+      /** Which occurrence, 1-based. */
+      readonly n: number;
+    };
+
+/** One change of an agent's batch. */
+export interface AnchoredEdit {
+  /** Where it applies. */
+  readonly anchor: EditAnchor;
+  /** The text the agent saw there; the change applies only when it is still there. */
+  readonly expected: string;
+  /** The text that replaces it. */
+  readonly replacement: string;
+}
+
+/** Who a change is attributed to in the journal and in the editor. */
+export interface ChangeAttribution {
+  /** The person, or the person the agent acts for. */
+  readonly userId: UserId;
+  /** The agent's grant, when an agent made the change. */
+  readonly grantId: AgentGrantId | null;
+  /** The agent's display name, when an agent made the change. */
+  readonly agentName: string | null;
+}
+
+/** The deletion share and size above which a batch is refused for approval instead of applied. */
+export interface DeletionThreshold {
+  /** Largest share of the document a batch may remove, in percent. */
+  readonly percent: number;
+  /** Most characters a batch may remove. */
+  readonly chars: number;
+}
+
+/** An agent's edit batch. */
+export interface ApplyAnchoredEditsRequest {
+  /** The document. */
+  readonly document: LiveDocumentKey;
+  /** The version the agent read; anchors resolve there and are carried over later revisions. */
+  readonly baseVersion: ContentVersionNumber;
+  /** `atomic`: all changes or none; `partial`: every change that still matches. */
+  readonly mode: 'atomic' | 'partial';
+  /** When set, a batch removing more than this is refused whole, nothing applied. */
+  readonly deletionThreshold: DeletionThreshold | null;
+  /** Who the changes are attributed to. */
+  readonly attribution: ChangeAttribution;
+  /** The changes, in request order. */
+  readonly edits: readonly AnchoredEdit[];
+  /** Absolute time after which the live side drops the work unapplied. */
+  readonly deadline: Date;
+}
+
+/** An opaque anchor that follows a range through later edits (a packed relative-position pair). */
+export type FollowingRange = Uint8Array;
+
+/** What happened to one change of a batch. */
+export type AnchoredEditOutcome =
+  | {
+      /** Position in the request. */
+      readonly index: number;
+      /** The change landed. */
+      readonly status: 'applied';
+      /** Where it landed, for change markers. */
+      readonly range: FollowingRange;
+    }
+  | {
+      /** Position in the request. */
+      readonly index: number;
+      /** The expected text is no longer there. */
+      readonly status: 'changed';
+      /** The text now at the anchor, or null when the anchor no longer resolves. */
+      readonly current: string | null;
+    }
+  | {
+      /** Position in the request. */
+      readonly index: number;
+      /** Another agent's live claim covers the anchor. */
+      readonly status: 'claimed';
+      /** The claim's holder. */
+      readonly heldBy: ClaimHolder;
+    };
+
+/** Who holds a region claim, as people and agents are told. */
+export interface ClaimHolder {
+  /** The holding agent's name. */
+  readonly agentName: string;
+  /** Display name of the person it acts for. */
+  readonly onBehalfOf: string;
+}
+
+/** The answer to an edit batch. */
+export type ApplyAnchoredEditsResult =
+  | {
+      /**
+       * The batch was evaluated. In partial mode there is one outcome per change; in atomic mode either
+       * every change applied, or nothing did and only the changes that failed are listed.
+       */
+      readonly kind: 'evaluated';
+      /** The version after the batch (unchanged when nothing applied). */
+      readonly version: ContentVersionNumber;
+      /** Outcomes in request order. */
+      readonly outcomes: readonly AnchoredEditOutcome[];
+      /** Characters the applied changes removed. */
+      readonly removedChars: number;
+      /** Length of the document before the batch. */
+      readonly documentChars: number;
+    }
+  | {
+      /** The base version is older than the journal; nothing applied. */
+      readonly kind: 'too_old';
+      /** The current version. */
+      readonly version: ContentVersionNumber;
+    }
+  | {
+      /** The batch would remove more than the threshold; nothing applied. */
+      readonly kind: 'over_threshold';
+      /** Characters it would remove. */
+      readonly removedChars: number;
+      /** Length of the document. */
+      readonly documentChars: number;
+    };
+
+/** One accepted suggestion, or one undo of an accepted one. */
+export interface SuggestionApplication {
+  /** The suggestion's id, or null for an undo (the suggestion is gone by then). */
+  readonly id: string | null;
+  /** Where it applies in the live document. */
+  readonly anchor: FollowingRange;
+  /** The text that must be there. */
+  readonly expected: string;
+  /** The text that replaces it. */
+  readonly replacement: string;
+}
+
+/** Suggestions accepted together, applied in one transaction. */
+export interface ApplySuggestionsRequest {
+  /** The document; loaded when nobody has it open. */
+  readonly document: LiveDocumentKey;
+  /** The person accepting. */
+  readonly attribution: ChangeAttribution;
+  /** What to apply; an item is never partly applied. */
+  readonly items: readonly SuggestionApplication[];
+  /** Absolute time after which the live side drops the work unapplied. */
+  readonly deadline: Date;
+}
+
+/** What happened to one suggestion. */
+export type SuggestionApplicationOutcome =
+  | {
+      /** The suggestion's id, or null for an undo. */
+      readonly id: string | null;
+      /** It landed. */
+      readonly status: 'applied';
+      /** Where, so the accept notice can offer Undo. */
+      readonly range: FollowingRange;
+      /** The text it replaced. */
+      readonly replaced: string;
+    }
+  | {
+      /** The suggestion's id, or null for an undo. */
+      readonly id: string | null;
+      /** The expected text is no longer there. */
+      readonly status: 'changed';
+      /** The text now at the anchor, or null when it no longer resolves. */
+      readonly current: string | null;
+    };
+
+/** The answer to an accept or undo. */
+export interface ApplySuggestionsResult {
+  /** The version after the transaction. */
+  readonly version: ContentVersionNumber;
+  /** One outcome per item, in request order. */
+  readonly outcomes: readonly SuggestionApplicationOutcome[];
+}
+
+/** A region an agent's edit session claims in one document. */
+export interface RegionClaimRequest {
+  /** The document. */
+  readonly yjsStateId: YjsStateId;
+  /** First character offset. */
+  readonly from: number;
+  /** Offset just past the last character. */
+  readonly to: number;
+}
+
+/** A claim refused because another grant holds an overlapping one. */
+export interface RefusedClaim extends RegionClaimRequest {
+  /** Who holds the overlapping claim. */
+  readonly heldBy: ClaimHolder;
+}
+
+/** An agent's presence update: a plain read touch, an edit session's entry, or its removal. */
+export interface AgentPresenceRequest {
+  /** The project. */
+  readonly projectId: ProjectId;
+  /** The edit session, absent for a plain read. */
+  readonly sessionId: string | null;
+  /** A plain read by a grant: recorded as file activity, nothing published. */
+  readonly touch: { readonly grantId: AgentGrantId; readonly fileNodeId: FileNodeId } | null;
+  /** Publish or refresh the session's presence entry and take its claims. */
+  readonly upsert: {
+    readonly grantId: AgentGrantId;
+    readonly yjsStateId: YjsStateId | null;
+    readonly fileNodeId: FileNodeId | null;
+    readonly agentName: string;
+    readonly onBehalfOf: string;
+    readonly activity: AgentActivity;
+    readonly claims: readonly RegionClaimRequest[];
+  } | null;
+  /** Remove the session's entry and release its claims. */
+  readonly remove: boolean;
+  /** Absolute time after which the live side drops the update. */
+  readonly deadline: Date;
+}
+
+/** The answer to a presence update. */
+export interface AgentPresenceResult {
+  /** Claims not taken because another grant holds an overlapping live one. */
+  readonly refused: readonly RefusedClaim[];
+}
+
+/**
+ * How API use cases reach live documents, whose source of truth is the collaboration server. Reads
+ * fail only with "unavailable". Every write carries an absolute deadline: work the live side has not
+ * applied when it passes is dropped and answered "deadline exceeded" with nothing applied; a write
+ * whose answer is lost answers "outcome unknown", and the caller re-reads the version to learn whether
+ * it landed. No result mentions the transport.
+ */
+export interface CollaborativeDocumentService {
+  /**
+   * Reads a document's content with the version that covers it, closing the open revision first.
+   *
+   * @param document - The document to read.
+   * @returns The content and its version, or "unavailable".
+   * @throws {Error} Never for a live-side failure, which is returned; only on a programming error.
+   */
+  readVersioned(document: LiveDocumentKey): Promise<Result<VersionedContent, CollaborativeReadError>>;
+
+  /**
+   * Lists the revisions made since a version.
+   *
+   * @param document - The document whose journal is read.
+   * @param since - The version the caller has.
+   * @param excludeGrantId - Leaves out the revisions of this grant, so an agent is not told of its own.
+   * @returns The revisions, a "too old" note, or "unavailable".
+   * @throws {Error} Never for a live-side failure, which is returned; only on a programming error.
+   */
+  changesSince(
+    document: LiveDocumentKey,
+    since: ContentVersionNumber,
+    excludeGrantId: AgentGrantId | null,
+  ): Promise<Result<ChangesSince, CollaborativeReadError>>;
+
+  /**
+   * Applies an agent's anchored edit batch, checking each expected text inside the transaction.
+   *
+   * @param request - The batch, its base version, mode, threshold, attribution and deadline.
+   * @returns The per-change outcomes, "too old", "over threshold", or a write error.
+   * @throws {Error} Never for a live-side failure, which is returned; only on a programming error.
+   */
+  applyAnchoredEdits(request: ApplyAnchoredEditsRequest): Promise<Result<ApplyAnchoredEditsResult, CollaborativeWriteError>>;
+
+  /**
+   * Applies accepted suggestions (or undoes accepted ones) in one transaction attributed to the person.
+   *
+   * @param request - The document, the items, the attribution and the deadline.
+   * @returns The per-item outcomes, or a write error.
+   * @throws {Error} Never for a live-side failure, which is returned; only on a programming error.
+   */
+  applySuggestions(request: ApplySuggestionsRequest): Promise<Result<ApplySuggestionsResult, CollaborativeWriteError>>;
+
+  /**
+   * Records an agent's file activity, or publishes, refreshes or removes its edit session's presence and claims.
+   *
+   * @param request - The touch, upsert or removal, with its deadline.
+   * @returns The claims refused, or a write error.
+   * @throws {Error} Never for a live-side failure, which is returned; only on a programming error.
+   */
+  updateAgentPresence(request: AgentPresenceRequest): Promise<Result<AgentPresenceResult, CollaborativeWriteError>>;
+}

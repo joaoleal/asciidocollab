@@ -149,6 +149,34 @@ export type { CollaborativeContentReader } from './storage/collaborative-content
 export type { CollaborativeContentWriter } from './storage/collaborative-content-writer';
 export type { CollaborativeWritebackFlusher, FlushWritebacksOptions } from './storage/collaborative-writeback-flusher';
 export type { StructuredCollaborativeEditor, StructuredReplacementSpec } from './storage/structured-collaborative-editor';
+export type {
+  CollaborativeDocumentService,
+  LiveDocumentKey,
+  ContentVersionNumber,
+  CollaborativeReadError,
+  CollaborativeWriteError,
+  VersionedContent,
+  RevisionAuthor,
+  DocumentRevision,
+  ChangesSince,
+  EditAnchor,
+  AnchoredEdit,
+  ChangeAttribution,
+  DeletionThreshold,
+  ApplyAnchoredEditsRequest,
+  FollowingRange,
+  AnchoredEditOutcome,
+  ClaimHolder,
+  ApplyAnchoredEditsResult,
+  SuggestionApplication,
+  ApplySuggestionsRequest,
+  SuggestionApplicationOutcome,
+  ApplySuggestionsResult,
+  RegionClaimRequest,
+  RefusedClaim,
+  AgentPresenceRequest,
+  AgentPresenceResult,
+} from './storage/collaborative-document-service';
 
 // text/
 export type { RegexEngine, RegexFlags, MatchBudget, MatchSpan, CompiledMatcher } from './text/regex-engine';

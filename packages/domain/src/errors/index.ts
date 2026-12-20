@@ -35,6 +35,9 @@ export { CollabConnectionDeniedError } from './content/collab-connection-denied'
 export type { CollabConnectionDenialReason } from './content/collab-connection-denied';
 export { KeyBindingConflictError } from './editor/key-binding-conflict';
 export { ActiveCollaborationSessionError } from './content/active-collaboration-session';
+export { ApplyOutcomeUnknownError } from './content/apply-outcome-unknown';
+export { DeadlineExceededError } from './content/deadline-exceeded';
+export { CollaborativeDocumentUnavailableError } from './content/collaborative-document-unavailable';
 export { ReviewItemNotFoundError } from './review/review-item-not-found';
 export { DictionaryTermNotFoundError } from './grammar/dictionary-term-not-found';
 export { AnchorInvalidError } from './review/anchor-invalid';
