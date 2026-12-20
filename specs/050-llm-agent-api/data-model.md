@@ -245,7 +245,8 @@ Region claims are not stored in Postgres: they live in collab memory (see Live s
 
 `(id, userId, kind, projectId?, subjectType, subjectId, text ≤ 300, createdAt, readAt?)`. Kinds: `AGENT_PAUSED_QUOTA`,
 `AGENT_DISCONNECTED_BY_OWNER`, `AGENT_REVOKED`, `AGENT_IDLE_REVOKED`, `PROPOSAL_WAITING`, `PENDING_ACTION_WAITING`,
-`PROJECT_AGENT_POLICY_CHANGED`, `MENTIONED`, `AGENT_FALLBACK_NO_GIT` (FR-087). `text` is built server-side from
+`PROJECT_AGENT_POLICY_CHANGED`, `MENTIONED`, `AGENT_FALLBACK_NO_GIT` (FR-087). `AGENT_REVOKED` covers rights changes
+and leaked credentials (`CODE_REUSE`, `REFRESH_REUSE`, `KEY_MISMATCH`); its text names which. `text` is built server-side from
 templates; agent-supplied strings inside it are plain text.
 
 ### Session (existing)

@@ -790,8 +790,9 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-086**: The instance administration MUST have an **AI agents** section: the instance setting (FR-028), the list of
   agent clients (searchable and paged) with approve, suspend and remove, the self-registration switch (FR-011), and the default limits,
   quotas, expiries and threshold.
-- **FR-087**: Users MUST be notified when: an agent of theirs is paused by a quota, disconnected by an owner, or revoked
-  by a rights change; a proposal or pending action awaits them; a project's agent policy changes for a project they are a member of
+- **FR-087**: Users MUST be notified when: an agent of theirs is paused by a quota, disconnected by an owner, revoked
+  by a rights change, or revoked because one of its credentials leaked (a reused code or refresh token, or a token
+  presented with the wrong key); a proposal or pending action awaits them; a project's agent policy changes for a project they are a member of
   (FR-027); someone mentions them in a comment (FR-093a). Notifications MUST be delivered in the app only, through a notification centre in the header
   (the app has none today) that shows an unread count and links each notification to where it can be acted on; no
   email is sent.
